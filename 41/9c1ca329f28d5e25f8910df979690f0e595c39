@@ -1,0 +1,19 @@
+go.mod
+  s_bbce7901f67aad::t_f0c94d0bb85a2c 15
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "419c1ca329f28d5e25f8910df979690f0e595c39",
+  "prompts": {},
+  "sessions": {
+    "s_bbce7901f67aad": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a21ccd-8e57-7cf1-b434-7fa613cb3253",
+        "model": "gpt-6.2-sol"
+      },
+      "human_author": "Dipjyoti Metia <dipjyotimetia@gmail.com>"
+    }
+  }
+}
