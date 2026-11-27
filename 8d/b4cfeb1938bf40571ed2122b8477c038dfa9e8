@@ -1,0 +1,117 @@
+internal/gaps/trace_test.go
+  s_bbce7901f67aad::t_99760c70792124 1-132
+examples/banking/README.md
+  s_bbce7901f67aad::t_7a4ddb2e97b8df 15-25
+internal/demo/investigation_live_test.go
+  s_bbce7901f67aad::t_3cde59932bd40c 4,8,17,28,34,142-158,160-163,180-182,185,279-284,313-334,336-345,361,381-384
+  s_bbce7901f67aad::t_eba53ce1fe2c51 178-179,183-184,335
+internal/traces/trace_test.go
+  s_bbce7901f67aad::t_99760c70792124 5,30-45,47-57,59-68
+  s_bbce7901f67aad::t_1f4e83d6ca1337 4,46,58
+internal/config/config.go
+  s_bbce7901f67aad::t_ac3622ca1b870d 20,105-115,127-128,140-141,176-186
+  s_bbce7901f67aad::t_9c00b7a80e69ca 11
+internal/traces/file_unix.go
+  s_bbce7901f67aad::t_ac3622ca1b870d 1-70
+internal/traces/file_other.go
+  s_bbce7901f67aad::t_ac3622ca1b870d 1-9
+internal/traces/store.go
+  s_bbce7901f67aad::t_ac3622ca1b870d 1-64,66,70-105
+  s_bbce7901f67aad::t_a8230de792fff2 65,67-69
+internal/traces/file_unix_test.go
+  s_bbce7901f67aad::t_99760c70792124 1-45
+examples/banking/tests/trace.json
+  s_bbce7901f67aad::t_3cde59932bd40c 1-12
+docs/operations-guide.md
+  s_bbce7901f67aad::t_7a4ddb2e97b8df 561
+docs/security.md
+  s_bbce7901f67aad::t_7a4ddb2e97b8df 20,26-27
+internal/auth/auth.go
+  s_bbce7901f67aad::t_ac3622ca1b870d 27,49-51,70
+examples/banking/config.yaml
+  s_bbce7901f67aad::t_3cde59932bd40c 16,20,25,29-35
+docs/runbooks/trace-upgrade.md
+  s_bbce7901f67aad::t_7a4ddb2e97b8df 1-66
+docs/runbooks/publication.md
+  s_bbce7901f67aad::t_7a4ddb2e97b8df 4-5
+cmd/factoryd/main.go
+  s_bbce7901f67aad::t_1f9d6c92e6e7d9 99,106-107,115,134,143
+cmd/kfactory/gaps.go
+  s_bbce7901f67aad::t_2e8d695cb24937 9,132-140
+cmd/kfactory/main.go
+  s_bbce7901f67aad::t_7129076c1115a2 29
+cmd/kfactory/search.go
+  s_bbce7901f67aad::t_73199ee493be3d 18,30,42
+cmd/kfactory/serve.go
+  s_bbce7901f67aad::t_d3c84b8aec223a 50-56
+cmd/kfactory/traces.go
+  s_bbce7901f67aad::t_90017b2c275144 1-57
+cmd/kfactory/traces_test.go
+  s_bbce7901f67aad::t_d803e665332adc 1-63
+docs/plan-status.md
+  s_bbce7901f67aad::t_a6a8bf02e4abe2 27
+internal/api/gap_intake.go
+  s_bbce7901f67aad::t_48ecff26af9fd3 1-71
+internal/api/gap_intake_test.go
+  s_bbce7901f67aad::t_75231188f948e3 1-80
+internal/api/knowledge.go
+  s_bbce7901f67aad::t_d053af63d7cbf1 30-34
+internal/api/ops.go
+  s_bbce7901f67aad::t_c734b2d67ee8c8 41-43,62
+internal/api/server.go
+  s_bbce7901f67aad::t_4ddd086bd69f0b 14,34,52-53,82
+internal/demo/revision_isolation_test.go
+  s_bbce7901f67aad::t_9a757f3fb6e425 1-224
+internal/domain/gap.go
+  s_bbce7901f67aad::t_0c581ea6ef4091 29,62-63,66-70
+internal/domain/identity.go
+  s_bbce7901f67aad::t_403429bf74da86 1-24
+internal/gaps/memory.go
+  s_bbce7901f67aad::t_6c36e563e117c0 10,12,32-36,40-42
+internal/gaps/service.go
+  s_bbce7901f67aad::t_89683244de271d 13,17,50-54,58-65,75,78,81-86,89-96,121,129,399,411,415,419
+internal/index/index.go
+  s_bbce7901f67aad::t_2163c35c2edbeb 106,136,138-140,146-152,159,163-166,199,201-207,210,256,266-269,362-364,366,438,443,445,447-448,461-484,488-489,493-494,496-497,499,503-504,506-507,544,561,563-564,568-569,572-574
+internal/index/reader.go
+  s_bbce7901f67aad::t_f3cf0516ae279a 1-152
+internal/mcpserver/server.go
+  s_bbce7901f67aad::t_3c095e76b81fd4 10,20,26,36,85,102,111,119-121,136,194,199-201
+internal/mcpserver/server_test.go
+  s_bbce7901f67aad::t_018839a1913b8a 121
+internal/publication/service.go
+  s_bbce7901f67aad::t_b281ff4459264e 193-194,204,208,213,236,238,244,438
+internal/publication/service_test.go
+  s_bbce7901f67aad::t_a43eb5284fefef 251-255,263-265,271-290,304-324
+internal/storage/postgres/db.go
+  s_bbce7901f67aad::t_2a8159799a04ee 178-181
+internal/storage/postgres/retain.go
+  s_bbce7901f67aad::t_c8153393944c95 17-21,27,30
+internal/storage/postgres/v2_upgrade_test.go
+  s_bbce7901f67aad::t_03734daaae998e 19-66,97,106,112-135,148-157,159-160
+internal/traces/trace.go
+  s_bbce7901f67aad::t_97ede90354e3a6 1,5,7-8,11,16-20,30-32,34-35,37,39-59,61-109,111,113,116-150,164-166,170-172,175
+internal/workflows/gate.go
+  s_bbce7901f67aad::t_e192510f1d7733 112,119-124
+internal/workflows/investigation_activities.go
+  s_bbce7901f67aad::t_ded00ef5a90abf 21,161-171
+migrations/010_trace_records.sql
+  s_bbce7901f67aad::t_a9437a3d003f3c 1-39
+schemas/gap-report.schema.json
+  s_bbce7901f67aad::t_a976ea143b402d 46-52
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "8db4cfeb1938bf40571ed2122b8477c038dfa9e8",
+  "prompts": {},
+  "sessions": {
+    "s_bbce7901f67aad": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a21ccd-8e57-7cf1-b434-7fa613cb3253",
+        "model": "gpt-6.2-sol"
+      },
+      "human_author": "Dipjyoti Metia <dipjyotimetia@gmail.com>"
+    }
+  }
+}
