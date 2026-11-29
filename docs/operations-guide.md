@@ -274,7 +274,7 @@ File: path in `AKF_CONFIG`. Sample: `examples/banking/config.yaml`.
 | `http_addr` | Listen address if `AKF_HTTP_ADDR` is empty | `:8080` |
 | `database_url` | API DSN if `AKF_DATABASE_URL` is empty | empty |
 | `installer_database_url` | Installer DSN if `AKF_INSTALLER_DATABASE_URL` is empty | empty |
-| `operator.actor_id` | Stable non-secret ID recorded as the actor of every control action. Must not equal any token `actor_id`, `stdio.actor_id` or a platform identity (`publication`, `publication-worker`, `migration`, `system`) | empty |
+| `operator.actor_id` | Stable non-secret ID recorded as the actor of every control action. Must not equal any token `actor_id`, `stdio.actor_id` or a platform identity (`publication`, `publication-worker`, `migration`, `system`, `detector`) | empty |
 | `operator.database_url` | Operator DSN if `AKF_OPERATOR_DATABASE_URL` is empty. Prefer the environment variable | empty |
 | `tokens[].token` | Inline bearer token. Prefer `token_env` outside tests | skipped when empty |
 | `tokens[].token_env` | Environment variable that holds the token | empty |
@@ -312,8 +312,17 @@ File: path in `AKF_CONFIG`. Sample: `examples/banking/config.yaml`.
 | `experience.allow_correction_text` | Store sanitised correction text. | `false` |
 | `experience.retention_days` | Content retention. Zero uses `workspace.retention_days`. | 0 |
 | `experience.receipt_retention_days` | Receipt retention. Zero means twice the content retention. | 0 |
+| `learning.discovery_enabled` | Turns proactive gap discovery on. Requires `experience.enabled`. See [Gap discovery](runbooks/gap-discovery.md). | `false` |
+| `learning.interval` | Evaluation schedule interval, `1m` to `24h`. The schedule is created once. | `15m` |
+| `learning.window` | Rolling evidence window, `1h` to `720h`. | `168h` |
+| `learning.expiry_grace` | A candidate expires after its newest signal is older than the window plus this grace. | `24h` |
+| `learning.threshold` | Distinct failed runs with one signature, 2 to 100. | 3 |
+| `learning.correction_threshold` | Distinct runs with a human correction of the same scoped type, 2 to 100. | 2 |
+| `learning.min_distinct_actors` | Distinct actors that must contribute. | 1 |
+| `learning.max_candidates_per_scan` | Lowers the 100 ceiling on candidates touched per scan. | 100 |
+| `learning.max_new_gaps_per_day` | Lowers the 20 ceiling on new gaps per rolling 24 hours. | 20 |
 | `traces.operator_actor_id`, `traces.run_owners` | Also used by `kfactory experience import` for the audited operator and delegated run owners. | empty |
-| `tokens[].actor_id` | Stable non-secret actor. Required to submit or read experience. | empty |
+| `tokens[].actor_id` | Stable non-secret actor. Required to submit or read experience. `detector` is reserved for the discovery detector and is refused. | empty |
 
 Banking sample budgets and cases: `examples/banking/config.yaml` sets `cases: examples/banking/tests/cases.json`.
 
@@ -453,6 +462,11 @@ Config and workspace flags are `--config` and `--workspace` on every command tha
 | `kfactory serve --config <file>` | HTTP API. Enqueues signed webhook events using the workspace database. |
 | `kfactory experience import --format native\|otel-json\|trace-json --file <path> [--run-id <id>]` | Operator import of experience events under the configured operator and run owners. Prints counts and reason codes. |
 | `kfactory experience stats` | Event, run, outcome-coverage and receipt counters for the workspace. |
+| `kfactory learning list [--status eligible] [--kind <kind>] [--cursor <c>] [--limit 100]` | Candidate metadata, 100 per page. `--status eligible` is the quota backlog. |
+| `kfactory learning show <id>` | One candidate and its evidencing event IDs. |
+| `kfactory learning status` | Detector lag, unread events, candidate and link counts, quota and classification counters. |
+| `kfactory learning scan` | Run one bounded scan now. Records candidates, creates no gap. Needs `learning.discovery_enabled`. |
+| `kfactory learning dismiss <id> --reason <code> [--note <text>] --yes` | Operator dismissal of an observed or eligible candidate. Uses `operator.actor_id` and the operator database role. Audited. |
 | `kfactory retain --workspace <id>` | Delete old query logs, source snapshots and expired experience content. Keeps audit rows. |
 | `kfactory export --workspace <id>` | Write gap metadata JSON to stdout. Snapshot bodies are omitted. Refuses the payload if it looks like a secret. |
 | `kfactory audit verify --workspace <id>` | Check the hash chain. Prints `audit chain ok`. |
@@ -485,6 +499,8 @@ Bearer token: `Authorization: Bearer <token>`. The token's workspace is the only
 | `POST /v1/experience/events` | bearer, agent with actor ID | Batch of up to 100 events and 1 MiB. Per-event receipts. See [Experience ingestion](runbooks/experience-ingestion.md). Disabled answers 503. |
 | `GET /v1/experience/runs`, `GET /v1/experience/runs/{run_id}` | bearer, agent (own) or curator | Run summaries with a cursor. Another actor's run is 404. |
 | `GET /v1/experience/stats` | bearer, curator | Counters. No IDs or payloads. |
+| `GET /v1/learning-candidates?status=&kind=&cursor=&limit=` | bearer, curator or reviewer | Learning candidate metadata, 100 per page. Disabled answers 503. Agents get 403. |
+| `GET /v1/learning-candidates/{id}` | bearer, curator or reviewer | One candidate with evidencing event IDs. Another workspace's candidate is 404. |
 
 ### Reconciliation and missed webhooks
 

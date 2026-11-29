@@ -46,7 +46,7 @@ type Authenticator struct {
 func New(tokens []config.Token) (*Authenticator, error) {
 	seen := map[string]struct{}{}
 	for _, token := range tokens {
-		if token.ActorID != "" && !domain.ValidActorID(token.ActorID) {
+		if token.ActorID != "" && !domain.ValidClientActorID(token.ActorID) {
 			return nil, errors.New("invalid token actor id")
 		}
 		if token.Token == "" {

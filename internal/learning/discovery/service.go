@@ -1,0 +1,160 @@
+package discovery
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"time"
+
+	"github.com/dipjyotimetia/agent-knowledge-factory/internal/auth"
+	"github.com/dipjyotimetia/agent-knowledge-factory/internal/config"
+	"github.com/dipjyotimetia/agent-knowledge-factory/internal/domain"
+	"github.com/dipjyotimetia/agent-knowledge-factory/internal/experience"
+	"github.com/dipjyotimetia/agent-knowledge-factory/internal/learning"
+	"github.com/dipjyotimetia/agent-knowledge-factory/internal/storage/postgres"
+	"github.com/jackc/pgx/v5"
+)
+
+// GapReporter files a gap through the existing intake service. It is
+// *gaps.Service in production.
+type GapReporter interface {
+	ReportRecurrence(ctx context.Context, report domain.GapReport, principal auth.Principal, recurrenceOf string) (domain.Gap, error)
+}
+
+// Starter queues an investigation through the canonical start path. It is
+// workflows.AttemptStarter in production.
+type Starter interface {
+	StartInvestigation(ctx context.Context, gapID string) error
+}
+
+// EffectChecker reports whether a verified gap's proof is still effective. It
+// is *publication.Service in production. It is optional and only annotates a
+// recurrence link.
+type EffectChecker interface {
+	GapEffective(ctx context.Context, gapID string) (bool, string, error)
+}
+
+// Service runs discovery for one workspace. Construct it with New.
+type Service struct {
+	DB          *postgres.DB
+	WorkspaceID string
+	Experience  experience.Store
+	Gaps        GapReporter
+	Starter     Starter
+	Effects     EffectChecker
+	Settings    Settings
+	Detectors   []learning.Detector
+	Kinds       map[learning.Kind]learning.KindSpec
+	// Clock supplies the evaluation time. Nil means time.Now.
+	Clock func() time.Time
+	// Paused stops dispatch (not scanning) while intake is paused.
+	Paused bool
+
+	// BeforeCommit is a test seam called inside the scan transaction after
+	// every write and before the checkpoint commits. An error rolls it back.
+	BeforeCommit func() error
+}
+
+// New builds a service over the application database connection with the
+// default detectors and kinds.
+func New(db *postgres.DB, workspace string, cfg config.Learning) *Service {
+	kinds := learning.DefaultKinds()
+	return &Service{
+		DB: db, WorkspaceID: workspace, Experience: experience.Store{DB: db},
+		Settings: SettingsFrom(cfg, kinds), Detectors: learning.DefaultDetectors(), Kinds: kinds,
+	}
+}
+
+// Enabled reports whether discovery is configured on and backed by a store.
+func (s *Service) Enabled() bool {
+	return s != nil && s.Settings.Enabled && s.DB != nil
+}
+
+func (s *Service) now() time.Time {
+	if s.Clock != nil {
+		return s.Clock().UTC()
+	}
+	return time.Now().UTC()
+}
+
+func (s *Service) ready() error {
+	if s == nil || s.DB == nil || s.Experience.DB == nil || s.WorkspaceID == "" {
+		return ErrNotConfigured
+	}
+	return nil
+}
+
+// Checkpoint is the persisted position of the detector.
+type Checkpoint struct {
+	Cursor        experience.Cursor
+	Scans         int64
+	EventsScanned int64
+	LastScanAt    *time.Time
+	Counters      map[string]int64
+}
+
+func (s *Service) loadCheckpoint(ctx context.Context, tx pgx.Tx, forUpdate bool) (Checkpoint, error) {
+	query := `SELECT cursor_received_at, coalesce(cursor_event_id::text,''), scans, events_scanned, counters, last_scan_at
+		FROM detector_checkpoints WHERE workspace_id=$1 AND detector=$2 AND detector_version=$3`
+	if forUpdate {
+		query += " FOR UPDATE"
+	}
+	var cp Checkpoint
+	var raw []byte
+	var at *time.Time
+	var id string
+	err := tx.QueryRow(ctx, query, s.WorkspaceID, DetectorName, learning.DetectorVersion).
+		Scan(&at, &id, &cp.Scans, &cp.EventsScanned, &raw, &cp.LastScanAt)
+	switch {
+	case errors.Is(err, pgx.ErrNoRows):
+		cp.Counters = map[string]int64{}
+		return cp, nil
+	case err != nil:
+		return Checkpoint{}, err
+	}
+	if at != nil {
+		cp.Cursor = experience.Cursor{At: at.UTC(), ID: id}
+	}
+	cp.Counters = map[string]int64{}
+	if err := json.Unmarshal(raw, &cp.Counters); err != nil {
+		return Checkpoint{}, err
+	}
+	return cp, nil
+}
+
+// Checkpoint reads the current detector position.
+func (s *Service) Checkpoint(ctx context.Context) (Checkpoint, error) {
+	if err := s.ready(); err != nil {
+		return Checkpoint{}, err
+	}
+	var cp Checkpoint
+	err := s.DB.WithWorkspace(ctx, s.WorkspaceID, func(ctx context.Context, tx pgx.Tx) error {
+		var err error
+		cp, err = s.loadCheckpoint(ctx, tx, false)
+		return err
+	})
+	return cp, err
+}
+
+func sameCursor(a, b experience.Cursor) bool {
+	return a.ID == b.ID && a.At.Equal(b.At)
+}
+
+func (s *Service) saveCheckpoint(ctx context.Context, tx pgx.Tx, cp Checkpoint, now time.Time) error {
+	counters, err := json.Marshal(cp.Counters)
+	if err != nil {
+		return err
+	}
+	var at *time.Time
+	var id *string
+	if !cp.Cursor.IsZero() {
+		t, i := cp.Cursor.At.UTC(), cp.Cursor.ID
+		at, id = &t, &i
+	}
+	_, err = tx.Exec(ctx, `INSERT INTO detector_checkpoints(workspace_id,detector,detector_version,cursor_received_at,cursor_event_id,scans,events_scanned,counters,last_scan_at,updated_at)
+		VALUES($1,$2,$3,$4,$5::uuid,$6,$7,$8,$9,$9)
+		ON CONFLICT (workspace_id,detector,detector_version) DO UPDATE SET cursor_received_at=$4,cursor_event_id=$5::uuid,
+		scans=$6,events_scanned=$7,counters=$8,last_scan_at=$9,updated_at=$9`,
+		s.WorkspaceID, DetectorName, learning.DetectorVersion, at, id, cp.Scans, cp.EventsScanned, counters, now)
+	return err
+}

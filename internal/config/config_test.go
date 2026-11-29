@@ -4,6 +4,7 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 )
 
 func TestLoadDevTokensRequireExplicitDevMode(t *testing.T) {
@@ -203,5 +204,92 @@ tokens:
 	}
 	if cfg, err = Load(write(""), none); err != nil || cfg.Operator.ActorID != "" {
 		t.Fatalf("an unconfigured operator must stay empty: %+v %v", cfg.Operator, err)
+	}
+}
+
+// 27: discovery is off by default, needs experience ingestion, and every bound
+// rejects out-of-range values instead of silently clamping them.
+func TestLearningConfigDefaultsOffAndValidates(t *testing.T) {
+	write := func(body string) string {
+		path := filepath.Join(t.TempDir(), "config.yaml")
+		if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		return path
+	}
+	none := func(string) string { return "" }
+	cfg, err := Load(write("workspace:\n  workspace_id: banking-demo\n"), none)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.Learning.DiscoveryEnabled {
+		t.Fatal("learning discovery must default to off")
+	}
+	interval, window, grace := cfg.Learning.Intervals()
+	if interval != 15*time.Minute || window != 7*24*time.Hour || grace != 24*time.Hour {
+		t.Fatalf("defaults = %v %v %v", interval, window, grace)
+	}
+	cfg, err = Load(write(`
+workspace:
+  workspace_id: banking-demo
+experience:
+  enabled: true
+learning:
+  discovery_enabled: true
+  interval: 30m
+  window: 72h
+  threshold: 4
+  correction_threshold: 3
+  min_distinct_actors: 2
+  max_candidates_per_scan: 50
+  max_new_gaps_per_day: 5
+`), none)
+	if err != nil {
+		t.Fatal(err)
+	}
+	l := cfg.Learning
+	if !l.DiscoveryEnabled || l.Threshold != 4 || l.CorrectionThreshold != 3 || l.MinDistinctActors != 2 || l.MaxNewGapsPerDay != 5 {
+		t.Fatalf("learning = %+v", l)
+	}
+	if interval, window, _ = l.Intervals(); interval != 30*time.Minute || window != 72*time.Hour {
+		t.Fatalf("intervals = %v %v", interval, window)
+	}
+	for _, body := range []string{"threshold: 1", "threshold: 101", "correction_threshold: 1", "interval: 10s", "interval: 48h", "interval: soon",
+		"window: 30m", "window: 800h", "expiry_grace: -1h", "min_distinct_actors: -1",
+		"max_candidates_per_scan: 101", "max_new_gaps_per_day: 21", "max_new_gaps_per_day: -1"} {
+		if _, err := Load(write("workspace:\n  workspace_id: banking-demo\nexperience:\n  enabled: true\nlearning:\n  "+body+"\n"), none); err == nil {
+			t.Errorf("%q accepted", body)
+		}
+	}
+	if _, err := Load(write("workspace:\n  workspace_id: banking-demo\nlearning:\n  discovery_enabled: true\n"), none); err == nil {
+		t.Error("discovery without experience ingestion accepted")
+	}
+}
+
+// 27-F: the detector identity belongs to the platform. No client credential,
+// stdio binding, trace owner or operator can claim it.
+func TestDetectorIdentityCannotBeClaimedByClients(t *testing.T) {
+	write := func(body string) string {
+		path := filepath.Join(t.TempDir(), "config.yaml")
+		if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		return path
+	}
+	none := func(string) string { return "" }
+	for name, body := range map[string]string{
+		"stdio":    "stdio:\n  actor_id: detector\n",
+		"operator": "traces:\n  operator_actor_id: Detector\n",
+		"owner":    "traces:\n  run_owners:\n    run-1: detector\n",
+	} {
+		if _, err := Load(write("workspace:\n  workspace_id: banking-demo\n"+body), none); err == nil {
+			t.Errorf("%s: detector identity accepted", name)
+		}
+	}
+	if _, err := Load(write("workspace:\n  workspace_id: banking-demo\noperator:\n  actor_id: detector\n"), none); err == nil {
+		t.Error("operator took the detector identity")
+	}
+	if _, err := Load(write("workspace:\n  workspace_id: banking-demo\nstdio:\n  actor_id: qe-agent\n"), none); err != nil {
+		t.Errorf("ordinary actor rejected: %v", err)
 	}
 }

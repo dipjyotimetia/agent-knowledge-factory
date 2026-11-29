@@ -1,0 +1,54 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://akf.invalid/schemas/learning-candidate.schema.json",
+  "title": "GET /v1/learning-candidates response",
+  "description": "Metadata of learning candidates (KF-27). A candidate is an untrusted hypothesis. It holds identifiers, enumerated reasons and counts. It never holds run text, correction text or tool arguments.",
+  "type": "object",
+  "required": ["candidates"],
+  "additionalProperties": false,
+  "properties": {
+    "candidates": { "type": "array", "maxItems": 100, "items": { "$ref": "#/$defs/candidate" } },
+    "next_cursor": { "type": "string", "maxLength": 200 }
+  },
+  "$defs": {
+    "candidate": {
+      "type": "object",
+      "required": ["id", "detector_version", "kind", "signature", "family", "scope", "failure_class", "entity", "observed_release", "window_start", "first_seen", "last_seen", "distinct_run_count", "distinct_actor_count", "correction_run_count", "signal_count", "severity", "score", "status", "reason_codes", "created_at", "updated_at"],
+      "additionalProperties": false,
+      "properties": {
+        "id": { "type": "string", "format": "uuid" },
+        "detector_version": { "type": "integer", "minimum": 1 },
+        "kind": { "enum": ["retrieval-miss", "recurring-knowledge-failure", "human-correction", "repeated-tool-misuse", "drift", "procedure-opportunity"] },
+        "signature": { "type": "string", "pattern": "^[a-f0-9]{64}$" },
+        "family": { "type": "string", "pattern": "^[a-f0-9]{64}$" },
+        "scope": { "type": "string", "maxLength": 128 },
+        "failure_class": { "type": "string", "pattern": "^[a-z][a-z0-9_]{1,47}$" },
+        "entity": { "type": "string", "maxLength": 500 },
+        "observed_release": { "type": "string", "pattern": "^(unknown|[0-9a-f]{7,64})$" },
+        "window_start": { "type": "string", "format": "date-time" },
+        "first_seen": { "type": "string", "format": "date-time" },
+        "last_seen": { "type": "string", "format": "date-time" },
+        "distinct_run_count": { "type": "integer", "minimum": 0 },
+        "distinct_actor_count": { "type": "integer", "minimum": 0 },
+        "correction_run_count": { "type": "integer", "minimum": 0 },
+        "signal_count": { "type": "integer", "minimum": 0 },
+        "signal_ids": { "type": "array", "items": { "type": "string", "format": "uuid" }, "maxItems": 100 },
+        "severity": { "enum": ["high", "medium", "low"] },
+        "score": { "type": "integer", "minimum": 0, "description": "Deterministic ordering key. Not a probability." },
+        "status": { "enum": ["observed", "eligible", "linked", "dismissed", "expired"] },
+        "reason_codes": { "type": "array", "items": { "type": "string", "pattern": "^[a-z][a-z0-9_]{1,47}$" } },
+        "prior_candidate_id": { "type": "string", "format": "uuid" },
+        "created_at": { "type": "string", "format": "date-time" },
+        "updated_at": { "type": "string", "format": "date-time" },
+        "gap_id": { "type": "string", "format": "uuid" },
+        "link_state": { "enum": ["pending", "created", "started", "failed"] },
+        "recurrence_of": { "type": "string", "format": "uuid" },
+        "dismiss_reason_code": { "type": "string" },
+        "dismissed_at": { "type": "string", "format": "date-time" },
+        "dismissed_by": { "type": "string" },
+        "eligible_at": { "type": "string", "format": "date-time" },
+        "expired_at": { "type": "string", "format": "date-time" }
+      }
+    }
+  }
+}
