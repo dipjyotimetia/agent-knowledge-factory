@@ -126,7 +126,7 @@ func Test23RestartDuringBankingReviewAndReplay(t *testing.T) {
 	ix := index.New(app)
 	release := &publication.Service{DB: app, Index: ix, Workspace: ws, Forge: forge, Identity: identity,
 		CasesPath: cases, PolicyDigest: "fixture-policy", Sources: func(context.Context) (publication.EvidenceSet, error) { return publication.EvidenceSet(evidence), nil }}
-	if err = app.WithWorkspace(ctx, ws, func(ctx context.Context, tx pgx.Tx) error {
+	if err = admin.WithWorkspace(ctx, ws, func(ctx context.Context, tx pgx.Tx) error {
 		_, err := tx.Exec(ctx, `UPDATE workspaces SET publication_hold=false WHERE id=$1`, ws)
 		return err
 	}); err != nil {

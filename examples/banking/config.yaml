@@ -33,6 +33,10 @@ stdio:
 experience:
   enabled: false
   allow_correction_text: false
+# Publication control (hold, rollback, resume, quarantine). The operator is a
+# local administrator, never a bearer token. Connect with AKF_OPERATOR_DATABASE_URL.
+operator:
+  actor_id: banking-publisher
 traces:
   operator_actor_id: banking-operator
   run_owners:

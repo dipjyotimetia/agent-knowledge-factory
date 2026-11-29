@@ -20,9 +20,12 @@ import (
 var (
 	ErrUnmapped = errors.New("unmapped PR or gap")
 	ErrIdentity = errors.New("publication identity mismatch")
-	ErrHeld     = errors.New("publication is held pending KF-24 and KF-25")
+	ErrHeld     = errors.New("publication is held")
 	ErrStale    = errors.New("publication lease or baseline changed")
 	ErrRejected = errors.New("publication candidate rejected")
+	// ErrQuarantined is a rejection. A quarantined commit or its invalid content
+	// cannot be promoted until a reviewed remediation passes every gate.
+	ErrQuarantined = fmt.Errorf("%w: release or content is quarantined", ErrRejected)
 )
 
 type Service struct {
@@ -34,6 +37,14 @@ type Service struct {
 	CasesPath    string
 	PolicyDigest string
 	Sources      func(context.Context) (EvidenceSet, error)
+
+	hooks testHooks
+}
+
+// testHooks pause the service at crash and race boundaries in tests. They are
+// unexported so no other package can install them.
+type testHooks struct {
+	beforePromoteCAS func()
 }
 
 type Request struct {
@@ -47,6 +58,14 @@ type Request struct {
 type operation struct {
 	id, trigger, proposal string
 	token                 int64
+	// retain keeps a passing private index so a control action can install it.
+	retain bool
+	// full applies the merge-evidence gate for an evaluation with no queue row.
+	full bool
+	// clearing names a quarantined SHA that is being revalidated for release.
+	clearing string
+	// pending are quarantines about to be recorded, applied to this evaluation.
+	pending []quarantineRecord
 }
 
 type Baseline struct {
@@ -64,63 +83,80 @@ type Receipt struct {
 }
 
 func (s *Service) RequestRelease(ctx context.Context, req Request) (string, error) {
-	if s.Identity.Repository == "" || s.Identity.Branch == "" || s.Identity.Installation == "" {
-		return "", ErrIdentity
-	}
-	if len(req.DeliveryID) > 128 || (req.ObservedSHA != "" && !shaPattern.MatchString(req.ObservedSHA)) {
-		return "", ErrIdentity
+	if err := s.validRequest(req); err != nil {
+		return "", err
 	}
 	var id string
 	err := s.DB.WithWorkspace(ctx, s.Workspace, func(ctx context.Context, tx pgx.Tx) error {
-		var repository string
-		if err := tx.QueryRow(ctx, `SELECT knowledge_repo FROM workspaces WHERE id=$1 FOR UPDATE`, s.Workspace).Scan(&repository); err != nil {
-			return err
-		}
-		if !strings.EqualFold(repository, s.Identity.Repository) {
-			return ErrIdentity
-		}
-		if req.DeliveryID != "" {
-			err := tx.QueryRow(ctx, `SELECT id::text FROM publication_operations WHERE workspace_id=$1 AND delivery_id=$2`, s.Workspace, req.DeliveryID).Scan(&id)
-			if !errors.Is(err, pgx.ErrNoRows) {
-				return err
-			}
-		}
-		if req.Trigger == "reconcile" {
-			err := tx.QueryRow(ctx, `SELECT id::text FROM publication_operations WHERE workspace_id=$1 AND trigger='reconcile'
-                AND state IN ('queued','validating','staged')`, s.Workspace).Scan(&id)
-			if !errors.Is(err, pgx.ErrNoRows) {
-				return err
-			}
-		}
-		var proposal string
-		if req.Trigger == "pr-merge" || req.Trigger == "pr-head" {
-			if req.PRNumber == 0 && req.GapID == "" {
-				return ErrUnmapped
-			}
-			err := tx.QueryRow(ctx, `SELECT id::text FROM proposals WHERE workspace_id=$1 AND forge_repository=$2
-                AND forge_installation=$3 AND forge_base_branch=$4 AND git_pr_number>0
-                AND ($5=0 OR git_pr_number=$5) AND ($6='' OR $6=ANY(gap_ids::text[]))
-                ORDER BY created_at DESC LIMIT 1`, s.Workspace, s.Identity.Repository, s.Identity.Installation,
-				s.Identity.Branch, req.PRNumber, req.GapID).Scan(&proposal)
-			if errors.Is(err, pgx.ErrNoRows) {
-				return ErrUnmapped
-			}
-			if err != nil {
-				return err
-			}
-		}
-		if req.DeliveryID != "" {
-			if _, err := tx.Exec(ctx, `INSERT INTO webhook_deliveries(workspace_id,delivery_id) VALUES ($1,$2)
-                ON CONFLICT DO NOTHING`, s.Workspace, req.DeliveryID); err != nil {
-				return err
-			}
-		}
-		id = uuid.NewString()
-		_, err := tx.Exec(ctx, `INSERT INTO publication_operations(workspace_id,id,trigger,repository,branch,installation,
-            observed_sha,proposal_id,delivery_id) VALUES ($1,$2,$3,$4,$5,$6,$7,NULLIF($8,'')::uuid,NULLIF($9,''))`,
-			s.Workspace, id, req.Trigger, s.Identity.Repository, s.Identity.Branch, s.Identity.Installation, req.ObservedSHA, proposal, req.DeliveryID)
+		var err error
+		id, err = s.enqueueTx(ctx, tx, req)
 		return err
 	})
+	return id, err
+}
+
+func (s *Service) validRequest(req Request) error {
+	if s.Identity.Repository == "" || s.Identity.Branch == "" || s.Identity.Installation == "" {
+		return ErrIdentity
+	}
+	if len(req.DeliveryID) > 128 || (req.ObservedSHA != "" && !shaPattern.MatchString(req.ObservedSHA)) {
+		return ErrIdentity
+	}
+	return nil
+}
+
+// enqueueTx records one durable request. It locks the workspace row first, so
+// it serialises with promotion, hold, rollback and resume. A held workspace
+// still accepts requests: validation and observation are allowed, promotion is not.
+func (s *Service) enqueueTx(ctx context.Context, tx pgx.Tx, req Request) (string, error) {
+	var id string
+	var repository string
+	if err := tx.QueryRow(ctx, `SELECT knowledge_repo FROM workspaces WHERE id=$1 FOR UPDATE`, s.Workspace).Scan(&repository); err != nil {
+		return "", err
+	}
+	if !strings.EqualFold(repository, s.Identity.Repository) {
+		return "", ErrIdentity
+	}
+	if req.DeliveryID != "" {
+		err := tx.QueryRow(ctx, `SELECT id::text FROM publication_operations WHERE workspace_id=$1 AND delivery_id=$2`, s.Workspace, req.DeliveryID).Scan(&id)
+		if !errors.Is(err, pgx.ErrNoRows) {
+			return id, err
+		}
+	}
+	if req.Trigger == "reconcile" {
+		err := tx.QueryRow(ctx, `SELECT id::text FROM publication_operations WHERE workspace_id=$1 AND trigger='reconcile'
+            AND state IN ('queued','validating','staged')`, s.Workspace).Scan(&id)
+		if !errors.Is(err, pgx.ErrNoRows) {
+			return id, err
+		}
+	}
+	var proposal string
+	if req.Trigger == "pr-merge" || req.Trigger == "pr-head" {
+		if req.PRNumber == 0 && req.GapID == "" {
+			return "", ErrUnmapped
+		}
+		err := tx.QueryRow(ctx, `SELECT id::text FROM proposals WHERE workspace_id=$1 AND forge_repository=$2
+            AND forge_installation=$3 AND forge_base_branch=$4 AND git_pr_number>0
+            AND ($5=0 OR git_pr_number=$5) AND ($6='' OR $6=ANY(gap_ids::text[]))
+            ORDER BY created_at DESC LIMIT 1`, s.Workspace, s.Identity.Repository, s.Identity.Installation,
+			s.Identity.Branch, req.PRNumber, req.GapID).Scan(&proposal)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return "", ErrUnmapped
+		}
+		if err != nil {
+			return "", err
+		}
+	}
+	if req.DeliveryID != "" {
+		if _, err := tx.Exec(ctx, `INSERT INTO webhook_deliveries(workspace_id,delivery_id) VALUES ($1,$2)
+            ON CONFLICT DO NOTHING`, s.Workspace, req.DeliveryID); err != nil {
+			return "", err
+		}
+	}
+	id = uuid.NewString()
+	_, err := tx.Exec(ctx, `INSERT INTO publication_operations(workspace_id,id,trigger,repository,branch,installation,
+        observed_sha,proposal_id,delivery_id) VALUES ($1,$2,$3,$4,$5,$6,$7,NULLIF($8,'')::uuid,NULLIF($9,''))`,
+		s.Workspace, id, req.Trigger, s.Identity.Repository, s.Identity.Branch, s.Identity.Installation, req.ObservedSHA, proposal, req.DeliveryID)
 	return id, err
 }
 
@@ -249,17 +285,30 @@ func (s *Service) promote(ctx context.Context, claim operation, candidateID stri
 		return "", fmt.Errorf("%w: default head diverged", ErrRejected)
 	}
 	var id string
+	if s.hooks.beforePromoteCAS != nil {
+		s.hooks.beforePromoteCAS()
+	}
 	err = s.DB.WithWorkspace(ctx, s.Workspace, func(ctx context.Context, tx pgx.Tx) error {
 		var current Baseline
 		if err := tx.QueryRow(ctx, `SELECT published_sha,publication_generation,publication_hold FROM workspaces WHERE id=$1 FOR UPDATE`,
 			s.Workspace).Scan(&current.SHA, &current.Generation, &current.Held); err != nil {
 			return err
 		}
+		// The persisted control state is read under the workspace row lock, so a
+		// hold, rollback or quarantine that committed first always wins.
 		if current.Held {
 			return ErrHeld
 		}
 		if current.SHA != receipt.Baseline.SHA || current.Generation != expectedGeneration {
 			return ErrStale
+		}
+		var quarantined bool
+		if err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM release_quarantines WHERE workspace_id=$1 AND git_sha=$2 AND cleared_at IS NULL)`,
+			s.Workspace, receipt.SHA).Scan(&quarantined); err != nil {
+			return err
+		}
+		if quarantined {
+			return ErrQuarantined
 		}
 		if err := s.lockOperation(ctx, tx, op); err != nil {
 			return err
@@ -288,7 +337,8 @@ func (s *Service) promote(ctx context.Context, claim operation, candidateID stri
 		if err := installIndex(ctx, tx, s.Workspace, candidateID, current.SHA, receipt.SHA); err != nil {
 			return err
 		}
-		if _, err := tx.Exec(ctx, `UPDATE workspaces SET published_sha=$2,active_release_id=$3,active_publication_receipt_id=$4,publication_generation=publication_generation+1
+		if _, err := tx.Exec(ctx, `UPDATE workspaces SET published_sha=$2,last_safe_release_id=coalesce(active_release_id,last_safe_release_id),
+            active_release_id=$3,active_publication_receipt_id=$4,retrieval_unavailable=false,publication_generation=publication_generation+1
             WHERE id=$1`, s.Workspace, receipt.SHA, id, candidateID); err != nil {
 			return err
 		}

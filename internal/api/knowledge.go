@@ -36,6 +36,10 @@ func (s *Server) search(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "query is required")
 		return
 	}
+	if errors.Is(err, index.ErrUnavailable) {
+		writeUnavailable(w)
+		return
+	}
 	if err != nil {
 		s.log.Error("search", "err", err)
 		writeError(w, http.StatusInternalServerError, "internal error")
@@ -58,12 +62,21 @@ func (s *Server) getKnowledge(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotFound, "knowledge item not found")
 		return
 	}
+	if errors.Is(err, index.ErrUnavailable) {
+		writeUnavailable(w)
+		return
+	}
 	if err != nil {
 		s.log.Error("get knowledge", "err", err)
 		writeError(w, http.StatusInternalServerError, "internal error")
 		return
 	}
 	writeJSON(w, http.StatusOK, item)
+}
+
+// writeUnavailable is returned while the workspace has no safe release to serve.
+func writeUnavailable(w http.ResponseWriter) {
+	writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "retrieval is unavailable", "code": "retrieval_unavailable"})
 }
 
 func (s *Server) principal(w http.ResponseWriter, r *http.Request) (auth.Principal, bool) {

@@ -71,6 +71,9 @@ const readScopeSQL = `
 			WHEN 'published' THEN CASE WHEN w.published_sha <> ''
 				AND w.published_sha NOT LIKE 'candidate:%'
 				AND ($3::text = '' OR $3 = w.published_sha)
+				AND NOT w.retrieval_unavailable
+				AND NOT EXISTS (SELECT 1 FROM release_quarantines q WHERE q.workspace_id=w.id AND q.cleared_at IS NULL
+					AND (q.git_sha=w.published_sha OR q.release_id=w.active_release_id))
 				AND ($6::boolean OR EXISTS (
 					SELECT 1 FROM knowledge_releases r WHERE (r.workspace_id,r.id,r.git_sha)=(w.id,w.active_release_id,w.published_sha)
 				)) THEN w.published_sha END

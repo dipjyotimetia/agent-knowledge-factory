@@ -10,7 +10,7 @@ Git is the source of truth for approved knowledge. Postgres holds operational st
 |---|---|---|
 | `factoryd` | `cmd/factoryd` | HTTP control API. With `-mcp`, the same process also serves MCP on stdio. |
 | `factory-worker` | `cmd/factory-worker` | Temporal worker on a workspace-scoped task queue. Dispatches attempts and processes durable release requests. |
-| `kfactory` | `cmd/kfactory` | Operator CLI, including `serve`, `curate`, `audit verify`, and `rollback`. |
+| `kfactory` | `cmd/kfactory` | Operator CLI, including `serve`, `curate`, `audit verify`, and `publication` (hold, rollback, resume, quarantine). |
 
 MCP and `kfactory gaps report` store gaps and enqueue canonical investigation attempts. The worker opens PRs for human review in GitHub. Signed GitHub events, manual merge hints, periodic reconciliation and `kfactory index` enqueue release operations. See the [architecture guide](architecture.md), [publication runbook](runbooks/publication.md) and [investigation upgrade runbook](runbooks/investigation-upgrade.md).
 
@@ -114,6 +114,15 @@ GRANT CONNECT ON DATABASE akf TO akf_app;
 ```
 
 The password `akf` is a local default. Do not reuse it outside Compose. `make db-init` creates the same role against a local `akf` database.
+
+Publication control (KF-25) needs a second role, `akf_operator`. It is a member of `akf_app`, so it can do everything the runtime can, and it is the only role that may lift a publication hold, write quarantines, or record rollback, resume and quarantine events. The runtime role is never a member of it. Migration 011 creates the role without a login if it is missing. Give it a login and a secret password in your own secret manager:
+
+```sql
+ALTER ROLE akf_operator LOGIN PASSWORD '<from your secret manager>' NOSUPERUSER NOBYPASSRLS;
+GRANT CONNECT ON DATABASE akf TO akf_operator;
+```
+
+`GrantAppRole` (run by `factoryd` with the installer URL) grants the operator role its extra privileges when the role exists. If your installer cannot create roles, a superuser can create `akf_operator` before the first start. Until it exists only a superuser can resume a hold.
 
 Use two URLs:
 
@@ -221,6 +230,8 @@ Process environment overrides the YAML file passed with `-config`, `--config`, o
 | `AKF_DEV` | Load `dev_tokens` from YAML | off | `1` only on a laptop |
 | `AKF_DATABASE_URL` | API role DSN | `database_url` in YAML | `postgres://akf_app:akf@127.0.0.1:5432/akf?sslmode=disable` |
 | `AKF_INSTALLER_DATABASE_URL` | Migration and `init` DSN | `installer_database_url` in YAML | `postgres:///akf?host=/var/run/postgresql&sslmode=disable` |
+| `AKF_OPERATOR_ID` | Stable actor ID of the local publication operator. Overrides `operator.actor_id` | empty, and control commands refuse to run | `ops-alice` |
+| `AKF_OPERATOR_DATABASE_URL` | DSN that connects as `akf_operator`. Used only by `kfactory publication` | `operator.database_url` in YAML | `postgres://akf_operator:<secret>@db:5432/akf?sslmode=require` |
 | `AKF_AGENT_TOKEN` | Bearer token when a token's `token_env` is this name | empty | a random secret |
 | `AKF_CURATOR_TOKEN` | Same, for the curator sample entry | empty | a different random secret |
 | `AKF_KNOWLEDGE_ROOT` | Overrides `workspace.knowledge_root` | the YAML value | `examples/banking/fixture-knowledge` |
@@ -248,6 +259,7 @@ Process environment overrides the YAML file passed with `-config`, `--config`, o
 | `TEMPORAL_TLS_SERVER_NAME` | TLS server name | empty | the frontend hostname |
 | `AKF_TEST_ADMIN_DSN` | Installer DSN for `make test` only | local socket `postgres:///akf?host=/var/run/postgresql&sslmode=disable` | the CI Postgres 18 URL |
 | `AKF_TEST_APP_DSN` | API-role DSN for tests | `postgres://akf_app:akf@127.0.0.1:5432/akf?sslmode=disable` | set only if the test role differs |
+| `AKF_TEST_OPERATOR_DSN` | Operator-role DSN for tests | the app DSN with user `akf_operator`, password `akf` | set only if the test role differs |
 
 `RUN_GITHUB_SANDBOX` is a GitHub Actions repository variable, not a process environment variable. See section 10.
 
@@ -262,6 +274,8 @@ File: path in `AKF_CONFIG`. Sample: `examples/banking/config.yaml`.
 | `http_addr` | Listen address if `AKF_HTTP_ADDR` is empty | `:8080` |
 | `database_url` | API DSN if `AKF_DATABASE_URL` is empty | empty |
 | `installer_database_url` | Installer DSN if `AKF_INSTALLER_DATABASE_URL` is empty | empty |
+| `operator.actor_id` | Stable non-secret ID recorded as the actor of every control action. Must not equal any token `actor_id`, `stdio.actor_id` or a platform identity (`publication`, `publication-worker`, `migration`, `system`) | empty |
+| `operator.database_url` | Operator DSN if `AKF_OPERATOR_DATABASE_URL` is empty. Prefer the environment variable | empty |
 | `tokens[].token` | Inline bearer token. Prefer `token_env` outside tests | skipped when empty |
 | `tokens[].token_env` | Environment variable that holds the token | empty |
 | `tokens[].workspace_id` | Workspace the token can access | required to match the caller |
@@ -411,10 +425,11 @@ There is no HTTP MCP listener. Streamable HTTP MCP is deferred.
 7. Run `kfactory init`, then `kfactory index --bootstrap` with a required retrieval suite and pinned sources. Confirm that the operation reached a held receipt.
 8. Point the GitHub App webhook at `https://<factory-host>/v1/github/webhook`.
 
-Production publication requires KF-24 and KF-25. Use the
-[publication runbook](runbooks/publication.md) and the
-[investigation upgrade runbook](runbooks/investigation-upgrade.md) for staged
-validation and migration.
+Every workspace starts in a publication hold. Nothing is published until an
+operator resumes it. Follow the [publication runbook](runbooks/publication.md)
+for held bootstrap, the [rollback and recovery runbook](runbooks/rollback.md)
+for an emergency, and the
+[investigation upgrade runbook](runbooks/investigation-upgrade.md) for migration.
 
 ## 9. Day-2 operations
 
@@ -441,7 +456,12 @@ Config and workspace flags are `--config` and `--workspace` on every command tha
 | `kfactory retain --workspace <id>` | Delete old query logs, source snapshots and expired experience content. Keeps audit rows. |
 | `kfactory export --workspace <id>` | Write gap metadata JSON to stdout. Snapshot bodies are omitted. Refuses the payload if it looks like a secret. |
 | `kfactory audit verify --workspace <id>` | Check the hash chain. Prints `audit chain ok`. |
-| `kfactory rollback --sha <sha> --workspace <id>` | Reports the rollback rollout hold pending KF-25. |
+| `kfactory publication status` | Mode, generation, hold reason and actor, active and head SHA, open quarantines, pending operation IDs and proof counts. No content. |
+| `kfactory publication hold --reason <code> --yes` | Stop every promotion. Idempotent. `--expected-generation` is optional here. |
+| `kfactory publication rollback --sha <sha> --reason <code> --expected-generation <n> --yes` | Hold, revalidate a previously installed release under current policy, and serve it. Stays held. `--quarantine-previous` also quarantines the release rolled back from. |
+| `kfactory publication resume --reason <code> --expected-generation <n> --yes` | Validate the current Git head under the full release gate, return to normal mode and queue one promotion. |
+| `kfactory publication quarantine --sha <sha> --reason <code> --expected-generation <n> --yes` | Persistently deny a commit and its invalid content. If it affects the active release, move atomically to a safe release or disable retrieval. |
+| `kfactory publication clear-quarantine --sha <sha> --reason <code> --expected-generation <n> --yes` | Revalidate the quarantined commit with the quarantine suspended, then clear it. Does not publish or resume. |
 
 Gap states the service uses: `new`, `triaged`, `investigating`, `proposal-ready`, `awaiting-review`, `accepted`, `rejected`, `published`, `verified`, `duplicate`, `insufficient-evidence`, `cancelled`, `failed`.
 
@@ -491,11 +511,31 @@ kfactory export --workspace banking-demo > gaps.json
 
 `export` selects gap id, state, category, and summary. It does not write snapshot bodies.
 
-### Rollback
+### Publication control and rollback
 
-Legacy index rollback is held pending KF-25. A human can review a Git revert
-using the normal knowledge repository process. The publication gate evaluates
-the resulting tree.
+Publication control is a local operator capability. The HTTP API, MCP tools,
+reviewer approval and the worker have no way to start it, and the runtime
+database role cannot lift a hold or write a quarantine. See
+[security](security.md) for the trust model and the
+[rollback and recovery runbook](runbooks/rollback.md) for the procedures.
+
+- Identity comes from `operator.actor_id` (or `AKF_OPERATOR_ID`) and the
+  `akf_operator` connection, never from a flag. There is no `--actor`.
+- Every mutating command needs `--yes` (or typing the workspace ID at a prompt)
+  and, except `hold`, `--expected-generation` from `status`. A stale generation
+  fails without changing anything. An identical retry returns the first result.
+- `--reason` is a stable code: `incident`, `bad-release`, `regression-confirmed`,
+  `source-revoked`, `policy-change`, `security-review`, `maintenance`,
+  `remediation-reviewed`, `false-positive` or `other`. `--note` is optional,
+  at most 200 bytes, and is rejected if it looks like a secret.
+- Rollback never changes Git. To remove a bad change for good, merge a Git
+  revert through the normal knowledge repository process, then resume.
+- While held, the worker keeps validating pushes, reconciliation and
+  `kfactory index`, but nothing promotes. A restart or a new Git head cannot
+  reverse a rollback.
+- If no safe release can be proven (for example the only release is
+  quarantined), retrieval returns HTTP 503 with code `retrieval_unavailable`
+  instead of serving compromised knowledge.
 
 ## 10. CI and release
 
@@ -547,7 +587,10 @@ The same form is used for `factory-worker` and `kfactory`. The job has `id-token
 | Webhook 403 | Check the repository and installation identity. |
 | Webhook 404 for a PR | Check the exact persisted proposal mapping for that PR number. |
 | Webhook 503 | Check the workspace database and forge configuration. |
-| Publication operation is held | The worker validated the candidate. Publication activation is gated on KF-24 and KF-25. |
+| Publication operation is held | The worker validated the candidate, but the workspace is held. Run `kfactory publication status`, then follow the rollback and recovery runbook to resume. |
+| `GET /v1/search` returns 503 `retrieval_unavailable` | The workspace has no safe release to serve: it was quarantined with no fallback, or it is a migrated legacy pointer. Resume with a validated head or roll back to a safe release. |
+| `kfactory publication ...` says the generation changed | Another action committed first. Run `status` and retry with the new generation. |
+| `kfactory publication ...` says the connection lacks `akf_operator` | `AKF_OPERATOR_DATABASE_URL` points at the runtime role. Use the operator role. |
 | Publication operation is rejected | Inspect the receipt and audit event for the gate outcome. |
 | `kfactory audit verify` fails | A row was deleted or rewritten. Retention does not do this. Investigate `audit_events` before continuing. |
 | `kfactory export` refuses the payload | A gap field matched the secret redactor. Fix the stored summary before exporting. |

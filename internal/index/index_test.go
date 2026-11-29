@@ -8,7 +8,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/dipjyotimetia/agent-knowledge-factory/internal/audit"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/evaluations"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/index"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/storage/postgres"
@@ -207,34 +206,21 @@ func TestFixtureAnswersSurviveRanking(t *testing.T) {
 	}
 }
 
-func TestRollbackRepublishesThePreviousSHA(t *testing.T) {
+// 25: the legacy index rollback no longer exists. Pointer changes go through
+// the publication control service, which honors the persisted hold.
+func Test25LegacyIndexRollbackIsRemoved(t *testing.T) {
 	admin, app := testutil.OpenMigrated(t)
 	ctx := context.Background()
 	root := filepath.Join(repoRoot(t), "examples/banking/fixture-knowledge")
 	reset(t, "rollback-demo")
 	mustWorkspace(t, admin, postgres.Workspace{ID: "rollback-demo", DisplayName: "Rollback", KnowledgeRepo: "knowledge", KnowledgeRoot: root})
-	svc := index.NewFixture(app)
-	if err := svc.Reindex(ctx, "rollback-demo", "sha-old", root); err != nil {
-		t.Fatal(err)
+	if _, ok := any(index.NewFixture(app)).(interface {
+		Rollback(context.Context, string, string, string) error
+	}); ok {
+		t.Fatal("index.Service must not expose a direct rollback")
 	}
-	if err := svc.Reindex(ctx, "rollback-demo", "sha-new", root); err != nil {
-		t.Fatal(err)
-	}
-	hits, err := svc.Search(ctx, "rollback-demo", "dedupe movement", "", 5)
-	if err != nil || len(hits) == 0 || hits[0].Revision != "sha-new" {
-		t.Fatalf("published = %+v %v", hits, err)
-	}
-	if err := svc.Rollback(ctx, "rollback-demo", "sha-old", "test"); err != nil {
-		t.Fatal(err)
-	}
-	hits, err = svc.Search(ctx, "rollback-demo", "dedupe movement", "", 5)
-	if err != nil || len(hits) == 0 || hits[0].Revision != "sha-old" {
-		t.Fatalf("rolled back = %+v %v", hits, err)
-	}
-	if err := svc.DB.WithWorkspace(ctx, "rollback-demo", func(ctx context.Context, tx pgx.Tx) error {
-		return audit.Verify(ctx, tx, "rollback-demo")
-	}); err != nil {
-		t.Fatal(err)
+	if err := index.New(app).Reindex(ctx, "rollback-demo", "sha-old", root); err == nil {
+		t.Fatal("non-fixture index service wrote the pointer")
 	}
 }
 

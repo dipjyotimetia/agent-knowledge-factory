@@ -15,7 +15,6 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"github.com/dipjyotimetia/agent-knowledge-factory/internal/audit"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/knowledge/okf"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/knowledge/skills"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/policy"
@@ -29,6 +28,12 @@ var ErrInvalidQuery = errors.New("invalid search query")
 
 // ErrNotFound means the URI is not in the published revision.
 var ErrNotFound = errors.New("knowledge item not found")
+
+// ErrUnavailable means retrieval is disabled for the workspace. This happens
+// after a quarantine of the active release with no safe release to serve, and
+// for legacy pointers that have no verified release. It is distinct from an
+// empty result so a caller cannot mistake it for "no knowledge".
+var ErrUnavailable = errors.New("retrieval is unavailable")
 
 // Service indexes one workspace at a time.
 type Service struct {
@@ -249,63 +254,6 @@ func (s *Service) loadDocs(root string) ([]Document, error) {
 	return documents(bundle, loaded, s.now()), nil
 }
 
-// Rollback points the workspace at a revision that is already indexed and
-// clears the superseded mark on that revision so search can return it again.
-// It records an audit event. It does not delete the newer rows.
-func (s *Service) Rollback(ctx context.Context, workspaceID, sha, actor string) error {
-	if !s.fixture || strings.HasPrefix(sha, "candidate:") {
-		return errDirectPublication
-	}
-	if strings.TrimSpace(sha) == "" {
-		return errors.New("sha is required")
-	}
-	if actor == "" {
-		actor = "cli"
-	}
-	return s.DB.WithWorkspace(ctx, workspaceID, func(ctx context.Context, tx pgx.Tx) error {
-		var workspace string
-		if err := tx.QueryRow(ctx, `SELECT id FROM workspaces WHERE id=$1 FOR NO KEY UPDATE`, workspaceID).Scan(&workspace); err != nil {
-			return err
-		}
-		var n int
-		if err := tx.QueryRow(ctx, `
-			SELECT count(*) FROM knowledge_items WHERE workspace_id = $1 AND git_sha = $2
-		`, workspaceID, sha).Scan(&n); err != nil {
-			return err
-		}
-		if n == 0 {
-			return fmt.Errorf("no indexed revision %s", sha)
-		}
-		if _, err := tx.Exec(ctx, `
-			UPDATE knowledge_items SET superseded_by = NULL
-			WHERE workspace_id = $1 AND git_sha = $2
-		`, workspaceID, sha); err != nil {
-			return err
-		}
-		if _, err := tx.Exec(ctx, `
-			UPDATE knowledge_search_index SET superseded_by = NULL
-			WHERE workspace_id = $1 AND git_sha = $2
-		`, workspaceID, sha); err != nil {
-			return err
-		}
-		tag, err := tx.Exec(ctx, `UPDATE workspaces SET published_sha = $1 WHERE id = $2`, sha, workspaceID)
-		if err != nil {
-			return err
-		}
-		if tag.RowsAffected() != 1 {
-			return postgres.ErrNotFound
-		}
-		_, err = audit.Append(ctx, tx, workspaceID, audit.Event{
-			Actor:      actor,
-			Action:     "rollback",
-			ObjectType: "workspace",
-			ObjectID:   workspaceID,
-			Revision:   sha,
-		})
-		return err
-	})
-}
-
 // SyncDelivery reindexes sha once per webhook delivery id. A repeated delivery
 // is a no-op and does not move the published SHA again.
 func (s *Service) SyncDelivery(ctx context.Context, workspaceID, deliveryID, sha, root string) (bool, error) {
@@ -459,6 +407,9 @@ func (s *Service) queryHits(ctx context.Context, scope readScope, rawQuery, item
 	}
 	var hits []Hit
 	err := s.DB.WithWorkspace(ctx, scope.workspace, func(ctx context.Context, tx pgx.Tx) error {
+		if err := requireAvailable(ctx, tx, scope); err != nil {
+			return err
+		}
 		if scope.kind == "published" && scope.revision != "" {
 			var current string
 			if err := tx.QueryRow(ctx, `SELECT published_sha FROM workspaces WHERE id=$1 FOR SHARE`, scope.workspace).Scan(&current); err != nil {
@@ -548,6 +499,29 @@ func (s *Service) queryHits(ctx context.Context, scope readScope, rawQuery, item
 	return hits, nil
 }
 
+// requireAvailable refuses public reads while retrieval is disabled or the
+// active release is quarantined. Reads use the same transaction as the query.
+func requireAvailable(ctx context.Context, tx pgx.Tx, scope readScope) error {
+	if scope.kind != "published" {
+		return nil
+	}
+	var unavailable bool
+	err := tx.QueryRow(ctx, `SELECT w.retrieval_unavailable OR EXISTS (
+			SELECT 1 FROM release_quarantines q WHERE q.workspace_id=w.id AND q.cleared_at IS NULL
+			AND (q.git_sha=w.published_sha OR q.release_id=w.active_release_id))
+		FROM workspaces w WHERE w.id=$1`, scope.workspace).Scan(&unavailable)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return ErrNotFound
+	}
+	if err != nil {
+		return err
+	}
+	if unavailable {
+		return ErrUnavailable
+	}
+	return nil
+}
+
 func (s *Service) logQuery(ctx context.Context, workspaceID, redacted string, count int) error {
 	return s.DB.WithWorkspace(ctx, workspaceID, func(ctx context.Context, tx pgx.Tx) error {
 		_, err := tx.Exec(ctx, `
@@ -561,6 +535,9 @@ func (s *Service) logQuery(ctx context.Context, workspaceID, redacted string, co
 func (s *Service) get(ctx context.Context, scope readScope, uri string) (Item, error) {
 	var item Item
 	err := s.DB.WithWorkspace(ctx, scope.workspace, func(ctx context.Context, tx pgx.Tx) error {
+		if err := requireAvailable(ctx, tx, scope); err != nil {
+			return err
+		}
 		row := tx.QueryRow(ctx, readScopeSQL+`
 			SELECT ki.uri, ki.title, ki.description, ki.body, ki.git_sha, ki.path,
 			       ki.item_type, ki.trust_tier, ki.stale, ki.warnings, ki.metadata, ki.last_reviewed_at

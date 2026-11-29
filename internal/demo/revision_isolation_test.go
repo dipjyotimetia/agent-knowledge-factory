@@ -101,7 +101,7 @@ func Test24HTTPAndMCPUseTheActiveRelease(t *testing.T) {
 			return publication.EvidenceSet{{ID: "policy", Location: authoritative, Classification: "policy",
 				Revision: strings.Repeat("d", 40), Digest: "fixture", Content: "The pipeline protocol is approved."}}, nil
 		}}
-	if err := app.WithWorkspace(ctx, workspace, func(ctx context.Context, tx pgx.Tx) error {
+	if err := admin.WithWorkspace(ctx, workspace, func(ctx context.Context, tx pgx.Tx) error {
 		_, err := tx.Exec(ctx, `UPDATE workspaces SET publication_hold=false WHERE id=$1`, workspace)
 		return err
 	}); err != nil {

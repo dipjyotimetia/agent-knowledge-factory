@@ -33,7 +33,7 @@ Agents can also report what happened during a task, not only what was missing. `
 
 The worker rechecks Git history and fences installation with the active generation and its operation lease. Reconciliation verifies each proposal's exact PR and surviving merged changes. An explicit gap-to-case link can establish retrieval proof from a failing baseline and passing release. Follow the [publication runbook](runbooks/publication.md) for held bootstrap and recovery.
 
-Legacy rollback is disabled pending KF-25. Production rollout remains held through KF-24 and KF-25.
+Rollback and recovery are persistent operator actions. `kfactory publication hold|rollback|resume|quarantine|clear-quarantine` change the workspace control state in PostgreSQL, never Git, and the worker, reconciliation and `kfactory index` read that state under the workspace row lock before every promotion. A rollback holds the workspace, revalidates a previously installed release against the current trust policy and serves it. Nothing publishes again until an operator resumes under a validated head. Quarantine is persistent per commit and denies the invalid content, not only the SHA. If no safe release can be proven, retrieval returns 503. See [security](security.md) and the [rollback and recovery runbook](runbooks/rollback.md).
 
 ## Investigation recovery
 

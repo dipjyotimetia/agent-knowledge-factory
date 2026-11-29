@@ -43,18 +43,3 @@ func newAuditVerify() *cobra.Command {
 	cmd.Flags().StringVar(&workspace, "workspace", "", "workspace id")
 	return cmd
 }
-
-func newRollback() *cobra.Command {
-	var configPath, workspace, sha string
-	cmd := &cobra.Command{
-		Use:   "rollback",
-		Short: "Show the rollback rollout hold",
-		RunE: func(_ *cobra.Command, _ []string) error {
-			return fmt.Errorf("rollback is held pending KF-25")
-		},
-	}
-	cmd.Flags().StringVar(&configPath, "config", "", "config file")
-	cmd.Flags().StringVar(&workspace, "workspace", "", "workspace id")
-	cmd.Flags().StringVar(&sha, "sha", "", "indexed revision to publish again")
-	return cmd
-}

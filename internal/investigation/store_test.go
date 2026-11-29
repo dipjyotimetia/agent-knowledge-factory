@@ -24,7 +24,7 @@ func Test23InterleavedEvidenceAndExpiredLease(t *testing.T) {
 	}
 	store := Store{DB: app, Workspace: ws, PolicyVersion: "test"}
 	base := uuid.NewString()
-	if err := app.WithWorkspace(ctx, ws, func(ctx context.Context, tx pgx.Tx) error {
+	if err := admin.WithWorkspace(ctx, ws, func(ctx context.Context, tx pgx.Tx) error {
 		if _, err := tx.Exec(ctx, `INSERT INTO publication_receipts(workspace_id,candidate_id,lease_token,baseline_sha,generation,git_sha,
             tree_digest,policy_digest,dataset_digest,evaluator_digest,outcome,reason,results)
             VALUES($1,$2,0,'',0,'base','tree','policy','dataset','evaluator','passed','fixture','[]')`, ws, base); err != nil {

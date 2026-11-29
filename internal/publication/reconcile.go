@@ -342,7 +342,7 @@ func (s *Service) reconcileMatch(ctx context.Context, tx pgx.Tx, release, head s
 		return err
 	}
 	for _, id := range ids {
-		if err := s.advanceGap(ctx, tx, id, head, reports, scoredAt); err != nil {
+		if err := s.advanceGap(ctx, tx, id, release, head, reports, scoredAt); err != nil {
 			return err
 		}
 	}
@@ -351,7 +351,7 @@ func (s *Service) reconcileMatch(ctx context.Context, tx pgx.Tx, release, head s
 	return err
 }
 
-func (s *Service) advanceGap(ctx context.Context, tx pgx.Tx, id, head string, reports [2]evaluations.Report, scoredAt time.Time) error {
+func (s *Service) advanceGap(ctx context.Context, tx pgx.Tx, id, release, head string, reports [2]evaluations.Report, scoredAt time.Time) error {
 	var state string
 	var targets []string
 	err := tx.QueryRow(ctx, `SELECT state,ARRAY(SELECT case_id FROM gap_retrieval_cases c WHERE c.workspace_id=g.workspace_id AND c.gap_id=g.id AND c.created_at<=$3)
@@ -380,6 +380,14 @@ func (s *Service) advanceGap(ctx context.Context, tx pgx.Tx, id, head string, re
 		if _, err := tx.Exec(ctx, `INSERT INTO gap_events(id,workspace_id,gap_id,from_state,to_state,actor,reason,correlation_id)
             VALUES ($1,$2,$3,$4,$5,'publication','forge-confirmed release',$6)`, uuid.NewString(), s.Workspace, id, state, next, head); err != nil {
 			return err
+		}
+		if next == domain.StateVerified {
+			// Proof is bound to the release that was evaluated. A later rollback or
+			// quarantine changes this row, never the gap lifecycle.
+			if _, err := tx.Exec(ctx, `INSERT INTO gap_release_effects(workspace_id,gap_id,release_id,proof_kind,effect)
+                VALUES ($1,$2,$3,'retrieval','effective') ON CONFLICT DO NOTHING`, s.Workspace, id, release); err != nil {
+				return err
+			}
 		}
 		state = next
 	}

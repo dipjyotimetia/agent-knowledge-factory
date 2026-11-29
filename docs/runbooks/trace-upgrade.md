@@ -8,7 +8,8 @@ the original local fixture.
 
 ## Upgrade the database and services
 
-1. Keep the production publication hold in place pending KF-25. Record the
+1. Keep the publication hold in place. KF-25 migration 011 holds every workspace.
+   Record the
    active release metadata and take a protected database backup. Handle any
    pre-upgrade backup under the existing retention policy because it can still
    contain legacy reference values.

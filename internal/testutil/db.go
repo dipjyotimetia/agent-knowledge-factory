@@ -3,6 +3,7 @@ package testutil
 
 import (
 	"context"
+	"net/url"
 	"os"
 	"testing"
 
@@ -25,6 +26,30 @@ func AppDSN() string {
 		return dsn
 	}
 	return "postgres://akf_app:akf@127.0.0.1:5432/akf?sslmode=disable"
+}
+
+// OperatorDSN is the non-superuser operator role used by publication control.
+func OperatorDSN() string {
+	if dsn := os.Getenv("AKF_TEST_OPERATOR_DSN"); dsn != "" {
+		return dsn
+	}
+	uri, err := url.Parse(AppDSN())
+	if err != nil {
+		return ""
+	}
+	uri.User = url.UserPassword("akf_operator", "akf")
+	return uri.String()
+}
+
+// OpenOperator connects as the operator role after OpenMigrated has run.
+func OpenOperator(t *testing.T) *postgres.DB {
+	t.Helper()
+	db, err := postgres.Open(context.Background(), OperatorDSN())
+	if err != nil {
+		t.Fatalf("operator database: %v", err)
+	}
+	t.Cleanup(db.Close)
+	return db
 }
 
 // OpenMigrated migrates as the installer and returns the API connection.
@@ -68,6 +93,18 @@ func ensureRole(t *testing.T) {
 		t.Fatal(err)
 	}
 	if _, err := pool.Exec(ctx, "GRANT CONNECT ON DATABASE akf TO akf_app"); err != nil {
+		t.Fatal(err)
+	}
+	// The operator role is created by the test harness with a login. Migration
+	// 011 creates it without a login when it is absent.
+	if _, err := pool.Exec(ctx, `
+		DO $$ BEGIN
+			CREATE ROLE akf_operator LOGIN PASSWORD 'akf' NOSUPERUSER NOBYPASSRLS;
+		EXCEPTION WHEN duplicate_object THEN NULL;
+		END $$`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(ctx, "ALTER ROLE akf_operator LOGIN PASSWORD 'akf'"); err != nil {
 		t.Fatal(err)
 	}
 }
