@@ -1,0 +1,157 @@
+cmd/factory-worker/main.go
+  s_cf154f16d6944c::t_aed2210ee3b7b1 132,136,148-151,168-195
+cmd/kfactory/main.go
+  s_0178c01955f5f6::t_295a8c12eeb4a5 29
+cmd/kfactory/sources.go
+  s_0178c01955f5f6::t_cfa183ddf84a05 1-213
+docs/architecture.md
+  s_0178c01955f5f6::t_f437cb28021f7c 19,40-42
+docs/operations-guide.md
+  s_0178c01955f5f6::t_d3aa625620553e 291-305,495-498,699
+docs/plan-status.md
+  s_0178c01955f5f6::t_15615a050287c0 56-59
+docs/runbooks/sources.md
+  s_0178c01955f5f6::t_d30afa759fe0ef 1-73
+docs/security.md
+  s_0178c01955f5f6::t_5bed2dcd5580b9 14,30,63-79
+examples/banking/config.yaml
+  s_0178c01955f5f6::t_d1d975af73546b 73-81,91-114
+internal/config/config.go
+  s_cf154f16d6944c::t_7f6d584efa6d62 8,40,42-49,63-212,420-424,588-599
+internal/config/config_test.go
+  s_0178c01955f5f6::t_155c45b614f8da 331-382
+internal/curator/curator.go
+  s_0178c01955f5f6::t_6d518a3801d4ed 16-18
+internal/demo/sources_live_test.go
+  s_0178c01955f5f6::t_b6ff3735c50066 1-121
+internal/index/index.go
+  s_0178c01955f5f6::t_6ccb028d91acf5 444,549
+internal/index/reader.go
+  s_0178c01955f5f6::t_8b4e0e6e0eb240 91-95,100-112
+internal/ingestion/connector.go
+  s_0178c01955f5f6::t_fad16dda8e5fa8 1-236
+internal/ingestion/github/adapter.go
+  s_0178c01955f5f6::t_48c9be5f129578 20-22,32,35,38,76-83,88,100,104-126,162,164,184,243,273-277,292-294,301,311,381,389-392,415-419,423-424,429-444,457-458,467-468
+internal/ingestion/github/connector.go
+  s_0178c01955f5f6::t_4fb72b0bfb2493 1-412
+internal/ingestion/notion/connector.go
+  s_0178c01955f5f6::t_3655bead75229a 1-349
+internal/ingestion/notion/notion.go
+  s_0178c01955f5f6::t_612bd216360ab9 1,11,22-36,40-41,43,48-49,51-58,61-64,66-67
+internal/ingestion/safehttp/safehttp.go
+  s_0178c01955f5f6::t_669d7bf0e6a97b 1-496
+internal/ingestion/safehttp/safehttp_test.go
+  s_0178c01955f5f6::t_e0c86e5a45afe4 1-233
+internal/ingestion/slack/connector.go
+  s_0178c01955f5f6::t_3e15740ca6297f 1-358
+internal/ingestion/slack/slack.go
+  s_0178c01955f5f6::t_0d515c17a6dd4d 1,11,22-35,39,43-49,52-55,57-58
+internal/investigation/curator_scope.go
+  s_0178c01955f5f6::t_409d23ae50a1fe 155-185
+internal/investigation/evidence.go
+  s_0178c01955f5f6::t_cf1a8df35c0ad7 11,33-34,44-45,48-52,78-80
+internal/investigation/feedback_test.go
+  s_0178c01955f5f6::t_e6eae325ea44ef 139
+internal/investigation/store.go
+  s_0178c01955f5f6::t_c0807ed5374b2f 23-25
+internal/learning/discovery/dispatch.go
+  s_0178c01955f5f6::t_f2c66e05ae56b0 440-445
+internal/learning/discovery/drift.go
+  s_0178c01955f5f6::t_9b84080df523e1 1-240
+internal/learning/discovery/service.go
+  s_0178c01955f5f6::t_5342537dadeb22 133-137
+internal/learning/discovery/settings.go
+  s_0178c01955f5f6::t_ad950d75be27c0 111-113
+internal/learning/discovery/store.go
+  s_cf154f16d6944c::t_cc8d6b88f45c03 37-39,174-179
+internal/learning/types.go
+  s_cf154f16d6944c::t_dbd8e6b0fdb41c 73-80,231-237
+internal/publication/control_ops.go
+  s_0178c01955f5f6::t_06d9f2782ba2b5 142-146
+internal/publication/service.go
+  s_0178c01955f5f6::t_b785f9b66d7f59 22,140-156
+internal/publication/source_access_test.go
+  s_0178c01955f5f6::t_1402a939b5e147 1-461
+internal/publication/store.go
+  s_0178c01955f5f6::t_a4678f800a9ee5 15,41-46,344-348,420-442
+internal/runtime/wire.go
+  s_0178c01955f5f6::t_55d65bb35369a9 16,88,105-115
+internal/sources/access.go
+  s_0178c01955f5f6::t_47a308468e48b3 1-118
+internal/sources/drift_test.go
+  s_0178c01955f5f6::t_2ba76a8689182e 1-293
+internal/sources/evidence.go
+  s_0178c01955f5f6::t_feecadf069d06b 1-93
+internal/sources/factory.go
+  s_0178c01955f5f6::t_f7d472b2281044 1-74
+internal/sources/gate.go
+  s_0178c01955f5f6::t_24e62f3e0a8fa1 1-72
+internal/sources/github_sync_test.go
+  s_0178c01955f5f6::t_8f13e53d0ae0c7 1-286
+internal/sources/links.go
+  s_0178c01955f5f6::t_f9d9608f3a3bac 1-191
+internal/sources/paging_test.go
+  s_0178c01955f5f6::t_0586fe69db3165 1-204
+internal/sources/providers_test.go
+  s_0178c01955f5f6::t_89a8d38f5b509a 1-288
+internal/sources/registry.go
+  s_0178c01955f5f6::t_e501ddc1142204 1-313
+internal/sources/revoke.go
+  s_0178c01955f5f6::t_92ec493a8ac17e 1-219
+internal/sources/rig_test.go
+  s_0178c01955f5f6::t_170fe5f1c799de 1-415
+internal/sources/security_test.go
+  s_0178c01955f5f6::t_48a56318d908b4 1-415
+internal/sources/status.go
+  s_0178c01955f5f6::t_8b5818914d610b 1-79
+internal/sources/sync.go
+  s_0178c01955f5f6::t_013e35954a9b7c 1-861
+internal/sources/types.go
+  s_0178c01955f5f6::t_32421a46a82741 1-79
+internal/storage/postgres/db.go
+  s_0178c01955f5f6::t_abc7823cf612ec 199-206
+internal/storage/postgres/retain.go
+  s_0178c01955f5f6::t_c1c8e2b97165a2 70,74-83
+internal/workflows/agentic.go
+  s_cf154f16d6944c::t_1b5ddc8e6ea953 55,98-109,168-171,173-176
+internal/workflows/agentic_config_test.go
+  s_0178c01955f5f6::t_ce683109928ad6 32
+internal/workflows/evidence.go
+  s_0178c01955f5f6::t_70ae8b50c17387 9,12,14,49-53,61-70,73,75,78-81,87-88,93-94,101-102,107-108,122-127,135,147-153
+internal/workflows/evidence_notion_test.go
+  s_0178c01955f5f6::t_9131c6e4ce7adc 20
+internal/workflows/investigation_activities.go
+  s_0178c01955f5f6::t_353d0af5a249d4 320
+internal/workflows/record.go
+  s_0178c01955f5f6::t_e68b5a65ccdfa9 9,40-45
+internal/workflows/sources.go
+  s_0178c01955f5f6::t_9eb6cc5154f0e9 1-191
+internal/workflows/sources_test.go
+  s_0178c01955f5f6::t_c2d31f891dca7a 1-89
+migrations/016_source_connectors.sql
+  s_0178c01955f5f6::t_c48f9622c34a02 1-307
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "71731d744c46c5c09eb67c9d0ee5968ce6a7b7b5",
+  "prompts": {},
+  "sessions": {
+    "s_0178c01955f5f6": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "agent-a0af6c414b0a6da53",
+        "model": "unknown"
+      },
+      "human_author": "Dipjyoti Metia <dipjyotimetia@gmail.com>"
+    },
+    "s_cf154f16d6944c": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "agent-a096e0dd5ae5f93f8",
+        "model": "unknown"
+      },
+      "human_author": "Dipjyoti Metia <dipjyotimetia@gmail.com>"
+    }
+  }
+}
