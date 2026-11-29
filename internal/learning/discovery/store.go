@@ -31,6 +31,9 @@ type View struct {
 type Detail struct {
 	View
 	Signals []SignalView `json:"signals"`
+	// Drift is set for a drift candidate: the digests and versions of the
+	// source changes behind it. It carries no source content.
+	Drift []DriftView `json:"drift,omitempty"`
 }
 
 // SignalView is one evidencing event. It names the run and event so a curator
@@ -160,7 +163,14 @@ func (s *Service) Get(ctx context.Context, id string) (Detail, error) {
 			d.Signals = append(d.Signals, sv)
 			d.SignalIDs = append(d.SignalIDs, sv.EventID)
 		}
-		return rows.Err()
+		if err := rows.Err(); err != nil {
+			return err
+		}
+		rows.Close()
+		if d.Kind == learning.KindDrift {
+			d.Drift, err = driftDetails(ctx, tx, s.WorkspaceID, id)
+		}
+		return err
 	})
 	if errors.Is(err, pgx.ErrNoRows) {
 		return Detail{}, ErrNotFound

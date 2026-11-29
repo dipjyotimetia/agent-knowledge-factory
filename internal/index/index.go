@@ -441,7 +441,7 @@ func (s *Service) queryHits(ctx context.Context, scope readScope, rawQuery, item
 			WHERE si.workspace_id = $1
 			  AND si.approved = true
 			  AND si.status = 'stable'
-			  AND ($2 <> 'published' OR coalesce(si.superseded_by, '') = '')
+			  AND ($2 <> 'published' OR coalesce(si.superseded_by, '') = '')`+sourceWithdrawnSQL+`
 			  AND ($7 = '' OR ki.item_type = $7)
 			  AND (
 			    si.document @@ websearch_to_tsquery('english', $8)
@@ -546,7 +546,7 @@ func (s *Service) get(ctx context.Context, scope readScope, uri string) (Item, e
 			WHERE ki.workspace_id = $1 AND ki.uri = $7
 			  AND ki.approved = true
 			  AND ki.status = 'stable'
-			  AND ($2 <> 'published' OR coalesce(ki.superseded_by, '') = '')
+			  AND ($2 <> 'published' OR coalesce(ki.superseded_by, '') = '')`+sourceWithdrawnSQL+`
 		`, append(scope.args(), uri)...)
 
 		var warnings, meta []byte

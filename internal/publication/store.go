@@ -12,6 +12,7 @@ import (
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/evaluations"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/index"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/publish"
+	"github.com/dipjyotimetia/agent-knowledge-factory/internal/sources"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/storage/postgres"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
@@ -37,6 +38,12 @@ type Service struct {
 	CasesPath    string
 	PolicyDigest string
 	Sources      func(context.Context) (EvidenceSet, error)
+	// EnforceSources makes the shared source permission decision part of the
+	// release gate (KF-31): every source a tree cites must be registered and
+	// shareable at evaluation, at promotion and at rollback, and the release's
+	// reverse links are written with the release. Production wiring sets it.
+	// A nil-registry fixture leaves it off.
+	EnforceSources bool
 
 	hooks testHooks
 }
@@ -334,6 +341,11 @@ func (s *Service) promote(ctx context.Context, claim operation, candidateID stri
 		} else if err != nil {
 			return err
 		}
+		if s.EnforceSources {
+			if err := s.linkRelease(ctx, tx, id, candidateKey(candidateID)); err != nil {
+				return err
+			}
+		}
 		if err := installIndex(ctx, tx, s.Workspace, candidateID, current.SHA, receipt.SHA); err != nil {
 			return err
 		}
@@ -404,4 +416,27 @@ func (s *Service) priorReceipt(ctx context.Context, op operation, receipt Receip
 		return err
 	})
 	return previous, err
+}
+
+// linkRelease writes the reverse links and manifest of a release in the
+// promotion transaction and refuses the promotion if any cited source is not
+// shareable now. The workspace row is locked, so a revocation that committed
+// first has already bumped the generation and a later one waits for this
+// transaction.
+func (s *Service) linkRelease(ctx context.Context, tx pgx.Tx, releaseID, itemKey string) error {
+	built, err := sources.BuildLinksTx(ctx, tx, s.Workspace, releaseID, itemKey, sources.ManifestComplete)
+	if err != nil {
+		return err
+	}
+	if !built.Complete {
+		return fmt.Errorf("%w: source-unregistered", ErrRejected)
+	}
+	ok, err := sources.LinksAllowedTx(ctx, tx, s.Workspace, releaseID)
+	if err != nil {
+		return err
+	}
+	if !ok {
+		return fmt.Errorf("%w: source-revoked", ErrRejected)
+	}
+	return nil
 }

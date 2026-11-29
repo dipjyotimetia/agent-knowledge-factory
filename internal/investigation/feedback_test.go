@@ -136,7 +136,7 @@ func (r *fbRig) evidence(in Input, digest, class string) {
 	r.t.Helper()
 	snap := uuid.NewString()
 	r.exec(`INSERT INTO source_snapshots(id,workspace_id,location,digest,revision,observed_at,classification,content) VALUES($1,$2,$3,$4,'rev',now(),$5,'x')
-		ON CONFLICT (workspace_id,location,revision) DO NOTHING`, snap, r.ws, "github://x/"+digest, digest, class)
+		ON CONFLICT (workspace_id,location,revision) WHERE connection_id IS NULL DO NOTHING`, snap, r.ws, "github://x/"+digest, digest, class)
 	if err := r.admin.WithWorkspace(context.Background(), r.ws, func(ctx context.Context, tx pgx.Tx) error {
 		return tx.QueryRow(ctx, `SELECT id::text FROM source_snapshots WHERE workspace_id=$1 AND location=$2`, r.ws, "github://x/"+digest).Scan(&snap)
 	}); err != nil {

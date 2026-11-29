@@ -5,6 +5,7 @@ package config
 import (
 	"fmt"
 	"os"
+	"regexp"
 	"strings"
 	"time"
 
@@ -36,8 +37,16 @@ type Workspace struct {
 	RetentionDays  int    `yaml:"retention_days"`
 }
 
-// Source is a read-only evidence repository. CredentialRef is an env reference,
+// Source is a read-only evidence source. CredentialRef is an env reference,
 // never the secret itself.
+//
+// KF-31 fields: Mode is "pinned" (default) or "tracked". A GitHub source sets
+// exactly one of PinSHA (pinned) and TrackedRef (tracked). Classification is
+// operator configuration and is never inferred from content.
+// WorkspaceShareable defaults to false: a source is searchable by agents only
+// when an operator sets it. A provider without a reliable permission API
+// (Notion, Slack) also needs ShareableUntil, an RFC 3339 attestation expiry.
+// The new fields are omitted from the policy digest while unset.
 type Source struct {
 	ID             string            `yaml:"id"`
 	Provider       string            `yaml:"provider"`
@@ -51,6 +60,156 @@ type Source struct {
 	AllowPaths     []string          `yaml:"allow_paths"`
 	Paths          []string          `yaml:"paths"`
 	Classification map[string]string `yaml:"classification"`
+
+	Mode               string `yaml:"mode" json:",omitempty"`
+	TrackedRef         string `yaml:"tracked_ref" json:",omitempty"`
+	WorkspaceShareable bool   `yaml:"workspace_shareable" json:",omitempty"`
+	ShareableUntil     string `yaml:"shareable_until" json:",omitempty"`
+	PermissionTTL      string `yaml:"permission_ttl" json:",omitempty"`
+	PollInterval       string `yaml:"poll_interval" json:",omitempty"`
+	MaxBytes           int    `yaml:"max_bytes" json:",omitempty"`
+	MaxRequests        int    `yaml:"max_requests" json:",omitempty"`
+	MaxChanges         int    `yaml:"max_changes" json:",omitempty"`
+	OverlapSeconds     int    `yaml:"overlap_seconds" json:",omitempty"`
+}
+
+// Source limits. They bound a single sync run and cannot be raised by config.
+const (
+	SourceDefaultMaxBytes    = 1 << 20
+	SourceHardMaxBytes       = 2 << 20
+	SourceDefaultMaxRequests = 200
+	SourceHardMaxRequests    = 2000
+	SourceDefaultMaxChanges  = 500
+	SourceHardMaxChanges     = 5000
+	SourceDefaultOverlap     = 300
+	SourceDefaultTTL         = 24 * time.Hour
+	SourceMinTTL             = time.Minute
+	SourceMaxTTL             = 7 * 24 * time.Hour
+	SourceDefaultPoll        = 15 * time.Minute
+	SourceMinPoll            = time.Minute
+)
+
+var credentialRefPattern = regexp.MustCompile(`^env:[A-Za-z_][A-Za-z0-9_]{0,63}$`)
+
+var sourceIDPattern = regexp.MustCompile(`^[a-z0-9][a-z0-9_.-]{0,62}$`)
+
+// SourceMode returns the effective mode.
+func (s Source) SourceMode() string {
+	if s.Mode == "" {
+		return "pinned"
+	}
+	return s.Mode
+}
+
+// TTL is how long a successful permission check stays valid.
+func (s Source) TTL() time.Duration {
+	if d, err := time.ParseDuration(s.PermissionTTL); err == nil && d >= SourceMinTTL && d <= SourceMaxTTL {
+		return d
+	}
+	return SourceDefaultTTL
+}
+
+// Poll is the scheduled sync interval.
+func (s Source) Poll() time.Duration {
+	if d, err := time.ParseDuration(s.PollInterval); err == nil && d >= SourceMinPoll {
+		return d
+	}
+	return SourceDefaultPoll
+}
+
+// ByteLimit is the per-response and per-snapshot cap.
+func (s Source) ByteLimit() int {
+	return clampDefault(s.MaxBytes, SourceDefaultMaxBytes, SourceHardMaxBytes)
+}
+
+// RequestLimit is the HTTP request budget of one sync run.
+func (s Source) RequestLimit() int {
+	return clampDefault(s.MaxRequests, SourceDefaultMaxRequests, SourceHardMaxRequests)
+}
+
+// ChangeLimit is the most changes one sync run records.
+func (s Source) ChangeLimit() int {
+	return clampDefault(s.MaxChanges, SourceDefaultMaxChanges, SourceHardMaxChanges)
+}
+
+// Overlap is the Slack re-read window.
+func (s Source) Overlap() int {
+	if s.OverlapSeconds > 0 && s.OverlapSeconds <= 86400 {
+		return s.OverlapSeconds
+	}
+	return SourceDefaultOverlap
+}
+
+// ShareableExpiry parses ShareableUntil. The zero time means no expiry.
+func (s Source) ShareableExpiry() (time.Time, error) {
+	if s.ShareableUntil == "" {
+		return time.Time{}, nil
+	}
+	return time.Parse(time.RFC3339, s.ShareableUntil)
+}
+
+func clampDefault(v, def, hard int) int {
+	switch {
+	case v <= 0:
+		return def
+	case v > hard:
+		return hard
+	}
+	return v
+}
+
+// Validate checks the KF-31 source fields. It is lenient about pinned sources
+// that predate KF-31 so an existing configuration keeps loading.
+func (s Source) Validate() error {
+	if s.ID != "" && !sourceIDPattern.MatchString(s.ID) {
+		return fmt.Errorf("source id %q is not a stable lowercase identifier", s.ID)
+	}
+	mode := s.SourceMode()
+	if mode != "pinned" && mode != "tracked" {
+		return fmt.Errorf("source %s: mode must be pinned or tracked", s.ID)
+	}
+	if s.Provider == "" || s.Provider == "github" {
+		if s.PinSHA != "" && s.TrackedRef != "" {
+			return fmt.Errorf("source %s: set pin_sha or tracked_ref, not both", s.ID)
+		}
+		if mode == "tracked" && s.TrackedRef == "" {
+			return fmt.Errorf("source %s: tracked mode needs tracked_ref", s.ID)
+		}
+		if mode == "pinned" && s.TrackedRef != "" {
+			return fmt.Errorf("source %s: tracked_ref needs mode tracked", s.ID)
+		}
+		if s.TrackedRef != "" && (strings.Contains(s.TrackedRef, "..") || strings.ContainsAny(s.TrackedRef, " \t\\") || strings.HasPrefix(s.TrackedRef, "/")) {
+			return fmt.Errorf("source %s: invalid tracked_ref", s.ID)
+		}
+	} else if s.TrackedRef != "" || s.PinSHA != "" {
+		return fmt.Errorf("source %s: pin_sha and tracked_ref apply to github only", s.ID)
+	}
+	if s.CredentialRef != "" && !credentialRefPattern.MatchString(s.CredentialRef) {
+		return fmt.Errorf("source %s: credential_ref must be an env reference such as env:NAME", s.ID)
+	}
+	if strings.Contains(s.BaseURL, "@") {
+		return fmt.Errorf("source %s: base_url must not carry credentials", s.ID)
+	}
+	if s.PermissionTTL != "" {
+		if d, err := time.ParseDuration(s.PermissionTTL); err != nil || d < SourceMinTTL || d > SourceMaxTTL {
+			return fmt.Errorf("source %s: permission_ttl must be between 1m and 168h", s.ID)
+		}
+	}
+	if s.PollInterval != "" {
+		if d, err := time.ParseDuration(s.PollInterval); err != nil || d < SourceMinPoll {
+			return fmt.Errorf("source %s: poll_interval must be at least 1m", s.ID)
+		}
+	}
+	if s.MaxBytes < 0 || s.MaxRequests < 0 || s.MaxChanges < 0 || s.OverlapSeconds < 0 {
+		return fmt.Errorf("source %s: limits must not be negative", s.ID)
+	}
+	if _, err := s.ShareableExpiry(); err != nil {
+		return fmt.Errorf("source %s: shareable_until must be RFC 3339", s.ID)
+	}
+	if s.WorkspaceShareable && (s.Provider == "notion" || s.Provider == "slack") && s.ShareableUntil == "" {
+		return fmt.Errorf("source %s: %s has no permission API, so workspace_shareable needs an expiring attestation (shareable_until)", s.ID, s.Provider)
+	}
+	return nil
 }
 
 // Extractor is an explicit deterministic contract extractor. It is data, so a
@@ -251,6 +410,11 @@ type Learning struct {
 	MinDistinctActors    int `yaml:"min_distinct_actors"`
 	MaxCandidatesPerScan int `yaml:"max_candidates_per_scan"`
 	MaxNewGapsPerDay     int `yaml:"max_new_gaps_per_day"`
+	// DriftCreatesGap sends eligible source-drift candidates (KF-31) through
+	// the same candidate-to-gap outbox as the other kinds. Off by default: a
+	// drift candidate is then a visible hypothesis that no one acts on
+	// automatically.
+	DriftCreatesGap bool `yaml:"drift_creates_gap"`
 }
 
 // Learning defaults and hard ceilings.
@@ -413,6 +577,18 @@ func Load(path string, lookup Lookup) (Config, error) {
 	}
 	if err := cfg.Curation.Validate(); err != nil {
 		return Config{}, err
+	}
+	seen := map[string]bool{}
+	for _, src := range cfg.Sources {
+		if err := src.Validate(); err != nil {
+			return Config{}, err
+		}
+		if src.ID != "" {
+			if seen[src.ID] {
+				return Config{}, fmt.Errorf("duplicate source id %q", src.ID)
+			}
+			seen[src.ID] = true
+		}
 	}
 	if cfg.Learning.DiscoveryEnabled && !cfg.Experience.Enabled {
 		return Config{}, fmt.Errorf("learning discovery requires experience.enabled")
