@@ -1,0 +1,33 @@
+internal/config/config_test.go
+  s_083cba5d69327b::t_42637f6c39352a 330-381
+internal/demo/sources_live_test.go
+  s_083cba5d69327b::t_8533483ec7f4db 1-121
+internal/publication/source_access_test.go
+  s_083cba5d69327b::t_b060e67cf3204b 1-461
+internal/sources/drift_test.go
+  s_083cba5d69327b::t_1c02bbca02a7fe 1-293
+internal/sources/github_sync_test.go
+  s_083cba5d69327b::t_361841bba0fed1 7,253-286
+internal/sources/rig_test.go
+  s_083cba5d69327b::t_1fd906c5c391eb 9,403
+internal/sources/security_test.go
+  s_083cba5d69327b::t_8e257d5625deaa 381-415
+internal/workflows/sources_test.go
+  s_083cba5d69327b::t_1e7c3f13b0d2af 1-89
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "53951dd8f13346c4457f36f05744b7ac9093eea9",
+  "prompts": {},
+  "sessions": {
+    "s_083cba5d69327b": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "agent-a7222f148d1468fd2",
+        "model": "unknown"
+      },
+      "human_author": "Dipjyoti Metia <dipjyotimetia@gmail.com>"
+    }
+  }
+}
