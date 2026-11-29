@@ -1,0 +1,29 @@
+docs/architecture.md
+  s_083cba5d69327b::t_9fc1892a242587 19,40-43
+docs/operations-guide.md
+  s_083cba5d69327b::t_ee4183f98ecc3a 291-305,487-490,649
+docs/plan-status.md
+  s_083cba5d69327b::t_652f50ea8b57fa 48-51
+docs/runbooks/sources.md
+  s_083cba5d69327b::t_69fccba9fcb49c 1-73
+docs/security.md
+  s_083cba5d69327b::t_959349aedce1b5 14,30,63-79
+examples/banking/config.yaml
+  s_083cba5d69327b::t_90a1fe25704be7 59-67,77-100
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "427af3de1bce6bf0289418a2cb974b13aee12c6e",
+  "prompts": {},
+  "sessions": {
+    "s_083cba5d69327b": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "agent-a7222f148d1468fd2",
+        "model": "unknown"
+      },
+      "human_author": "Dipjyoti Metia <dipjyotimetia@gmail.com>"
+    }
+  }
+}
