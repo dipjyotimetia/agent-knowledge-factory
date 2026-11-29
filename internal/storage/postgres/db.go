@@ -174,6 +174,11 @@ func (db *DB) GrantAppRole(ctx context.Context, role string) error {
 		"GRANT SELECT, INSERT ON publication_receipts, knowledge_releases, proposal_merge_links, gap_retrieval_cases TO akf_app",
 		"GRANT SELECT, INSERT, UPDATE ON investigation_attempts, operation_ledger TO akf_app",
 		"GRANT SELECT, INSERT ON attempt_evidence, attempt_feedback TO akf_app",
+		// The runtime role reads control state, may record a hold and may record
+		// proof. Quarantine rows and every other control event need the
+		// operator role. The database triggers enforce the event kinds.
+		"GRANT SELECT ON release_quarantines TO akf_app",
+		"GRANT SELECT, INSERT ON publication_control_events, gap_release_effects TO akf_app",
 		"GRANT DELETE ON attempt_feedback TO akf_app",
 		"GRANT SELECT, INSERT, DELETE ON trace_records TO akf_app",
 		// PostgreSQL requires UPDATE privilege on at least one column for
@@ -185,6 +190,22 @@ func (db *DB) GrantAppRole(ctx context.Context, role string) error {
 		if _, err := db.pool.Exec(ctx, statement); err != nil {
 			return fmt.Errorf("grant: %w", err)
 		}
+	}
+	return grantOperator(ctx, db)
+}
+
+// grantOperator lets the optional akf_operator role use the same tables as the
+// runtime role plus the control tables. The runtime role is never made a member.
+func grantOperator(ctx context.Context, db *DB) error {
+	_, err := db.pool.Exec(ctx, `DO $$ BEGIN
+		IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'akf_operator') THEN
+			GRANT akf_app TO akf_operator;
+			GRANT INSERT, UPDATE ON release_quarantines TO akf_operator;
+			GRANT UPDATE ON gap_release_effects TO akf_operator;
+		END IF;
+	END $$`)
+	if err != nil {
+		return fmt.Errorf("grant operator: %w", err)
 	}
 	return nil
 }

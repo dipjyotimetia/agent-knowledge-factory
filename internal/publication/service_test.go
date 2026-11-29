@@ -94,7 +94,7 @@ func Test22DurableLeaseHoldAndCandidateIsolation(t *testing.T) {
 	if _, err := svc.Promote(ctx, receipt.CandidateID, base.Generation); !errors.Is(err, ErrHeld) {
 		t.Fatalf("rollout hold: %v", err)
 	}
-	if err := app.WithWorkspace(ctx, ws, func(ctx context.Context, tx pgx.Tx) error {
+	if err := admin.WithWorkspace(ctx, ws, func(ctx context.Context, tx pgx.Tx) error {
 		_, err := tx.Exec(ctx, `UPDATE workspaces SET publication_hold=false WHERE id=$1`, ws)
 		return err
 	}); err != nil {
@@ -324,7 +324,8 @@ func Test22HeadRecheckAndConcurrentGenerationCAS(t *testing.T) {
 	}
 }
 
-func publicationFixture(t *testing.T) (*Service, Baseline, map[string]string) {
+// heldPublicationService is a new workspace in the default held mode with no release.
+func heldPublicationService(t *testing.T) (*Service, map[string]string) {
 	t.Helper()
 	ctx := context.Background()
 	admin, app := testutil.OpenMigrated(t)
@@ -360,7 +361,16 @@ func publicationFixture(t *testing.T) (*Service, Baseline, map[string]string) {
 			return EvidenceSet{{ID: "policy", Location: "github://fixture/sources/policy.md", Revision: strings.Repeat("b", 40),
 				Digest: "test-digest", Classification: "policy", Content: "The pipeline protocol marker is `blue`."}}, nil
 		}}
-	if err := app.WithWorkspace(ctx, ws, func(ctx context.Context, tx pgx.Tx) error {
+	return svc, files
+}
+
+func publicationFixture(t *testing.T) (*Service, Baseline, map[string]string) {
+	t.Helper()
+	ctx := context.Background()
+	svc, files := heldPublicationService(t)
+	admin, _ := testutil.OpenMigrated(t)
+	ws := svc.Workspace
+	if err := admin.WithWorkspace(ctx, ws, func(ctx context.Context, tx pgx.Tx) error {
 		_, err := tx.Exec(ctx, `UPDATE workspaces SET publication_hold=false WHERE id=$1`, ws)
 		return err
 	}); err != nil {

@@ -171,3 +171,71 @@ func withDatabaseName(t *testing.T, dsn, name string) string {
 	uri.Path = "/" + name
 	return uri.String()
 }
+
+// 25: upgrading puts every existing workspace into a hold, treats a pointer
+// without a verified release as legacy and unavailable, and records the
+// bootstrap in the immutable control log. The runtime role cannot lift it.
+func Test25UpgradeHoldsExistingWorkspacesAndKeepsLegacyUnavailable(t *testing.T) {
+	ctx := context.Background()
+	admin, name := databaseAtMigration(t, "011", 10)
+	for _, ws := range []string{"was-serving", "was-empty", "already-held"} {
+		sha := ""
+		if ws == "was-serving" {
+			sha = "legacy-sha"
+		}
+		if err := admin.CreateWorkspace(ctx, postgres.Workspace{ID: ws, DisplayName: ws, KnowledgeRepo: "fixture/knowledge", PublishedSHA: sha}); err != nil {
+			t.Fatal(err)
+		}
+		if ws != "already-held" {
+			// An operator resumed under the KF-22 baseline, before KF-25 existed.
+			if err := admin.WithWorkspace(ctx, ws, func(ctx context.Context, tx pgx.Tx) error {
+				_, err := tx.Exec(ctx, `UPDATE workspaces SET publication_hold=false,publication_generation=4 WHERE id=$1`, ws)
+				return err
+			}); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	if err := admin.Migrate(ctx, migrations.Files); err != nil {
+		t.Fatal(err)
+	}
+	if err := admin.GrantAppRole(ctx, "akf_app"); err != nil {
+		t.Fatal(err)
+	}
+	app, err := postgres.Open(ctx, withDatabaseName(t, appDatabaseURL(), name))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(app.Close)
+	type row struct {
+		mode, reason, actor string
+		generation          int64
+		unavailable         bool
+		events              int
+	}
+	want := map[string]row{
+		"was-serving":  {"held", "upgrade-bootstrap", "migration", 5, true, 1},
+		"was-empty":    {"held", "upgrade-bootstrap", "migration", 5, false, 1},
+		"already-held": {"held", "", "", 0, false, 1},
+	}
+	for ws, expected := range want {
+		var got row
+		if err := app.WithWorkspace(ctx, ws, func(ctx context.Context, tx pgx.Tx) error {
+			return tx.QueryRow(ctx, `SELECT publication_mode,hold_reason_code,hold_actor,publication_generation,retrieval_unavailable,
+				(SELECT count(*) FROM publication_control_events WHERE workspace_id=$1) FROM workspaces WHERE id=$1`, ws).
+				Scan(&got.mode, &got.reason, &got.actor, &got.generation, &got.unavailable, &got.events)
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if got != expected {
+			t.Errorf("%s: %+v, want %+v", ws, got, expected)
+		}
+		err := app.WithWorkspace(ctx, ws, func(ctx context.Context, tx pgx.Tx) error {
+			_, err := tx.Exec(ctx, `UPDATE workspaces SET publication_hold=false WHERE id=$1`, ws)
+			return err
+		})
+		if err == nil {
+			t.Errorf("%s: the runtime role lifted the upgrade hold", ws)
+		}
+	}
+}
