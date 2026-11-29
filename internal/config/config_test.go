@@ -114,3 +114,42 @@ func TestLoadRejectsUnknownRole(t *testing.T) {
 		t.Fatal("expected unknown role to fail")
 	}
 }
+
+func TestExperienceConfigDefaultsOffAndValidates(t *testing.T) {
+	write := func(body string) string {
+		path := filepath.Join(t.TempDir(), "config.yaml")
+		if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		return path
+	}
+	cfg, err := Load(write("workspace:\n  workspace_id: banking-demo\n"), func(string) string { return "" })
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.Experience.Enabled || cfg.Experience.AllowCorrectionText {
+		t.Fatalf("experience must default to off: %+v", cfg.Experience)
+	}
+	cfg, err = Load(write(`
+workspace:
+  workspace_id: banking-demo
+experience:
+  enabled: true
+  max_batch_bytes: 4096
+  max_events_per_batch: 10
+  rate_events_per_minute: 20
+  clock_skew: 2m
+  retention_days: 7
+`), func(string) string { return "" })
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !cfg.Experience.Enabled || cfg.Experience.MaxEventsPerBatch != 10 || cfg.Experience.ClockSkew != "2m" || cfg.Experience.RetentionDays != 7 {
+		t.Fatalf("experience = %+v", cfg.Experience)
+	}
+	for _, body := range []string{"max_batch_bytes: -1", "rate_events_per_minute: -5", "clock_skew: banana", "clock_skew: -1m", "clock_skew: 5h"} {
+		if _, err := Load(write("workspace:\n  workspace_id: banking-demo\nexperience:\n  "+body+"\n"), func(string) string { return "" }); err == nil {
+			t.Errorf("%q accepted", body)
+		}
+	}
+}

@@ -113,6 +113,39 @@ type Traces struct {
 	RunOwners       map[string]string `yaml:"run_owners"`
 }
 
+// Experience configures KF-26 experience ingestion. Ingestion is off unless
+// Enabled is set. Zero values select the documented defaults.
+type Experience struct {
+	Enabled             bool   `yaml:"enabled"`
+	MaxBatchBytes       int    `yaml:"max_batch_bytes"`
+	MaxEventsPerBatch   int    `yaml:"max_events_per_batch"`
+	AllowCorrectionText bool   `yaml:"allow_correction_text"`
+	RateEventsPerMinute int    `yaml:"rate_events_per_minute"`
+	MaxEventsPerRun     int    `yaml:"max_events_per_run"`
+	ClockSkew           string `yaml:"clock_skew"`
+	// RetentionDays bounds sanitised content. Zero uses the workspace retention.
+	RetentionDays int `yaml:"retention_days"`
+	// ReceiptRetentionDays bounds the content-free receipts. Zero means twice
+	// the content retention.
+	ReceiptRetentionDays int `yaml:"receipt_retention_days"`
+}
+
+// Validate rejects negative values and an unparsable clock skew.
+func (e Experience) Validate() error {
+	for _, v := range []int{e.MaxBatchBytes, e.MaxEventsPerBatch, e.RateEventsPerMinute, e.MaxEventsPerRun, e.RetentionDays, e.ReceiptRetentionDays} {
+		if v < 0 {
+			return fmt.Errorf("experience limits must not be negative")
+		}
+	}
+	if e.ClockSkew != "" {
+		d, err := time.ParseDuration(e.ClockSkew)
+		if err != nil || d < 0 || d > time.Hour {
+			return fmt.Errorf("experience clock_skew must be a duration between 0 and 1h")
+		}
+	}
+	return nil
+}
+
 // Config is the resolved process configuration.
 type Config struct {
 	HTTPAddr             string
@@ -126,19 +159,21 @@ type Config struct {
 	ConfigPath           string
 	Stdio                Stdio
 	Traces               Traces
+	Experience           Experience
 }
 
 type fileConfig struct {
-	HTTPAddr             string    `yaml:"http_addr"`
-	DatabaseURL          string    `yaml:"database_url"`
-	InstallerDatabaseURL string    `yaml:"installer_database_url"`
-	Tokens               []Token   `yaml:"tokens"`
-	DevTokens            []Token   `yaml:"dev_tokens"`
-	Workspace            Workspace `yaml:"workspace"`
-	Sources              []Source  `yaml:"sources"`
-	Curation             Curation  `yaml:"curation"`
-	Stdio                Stdio     `yaml:"stdio"`
-	Traces               Traces    `yaml:"traces"`
+	HTTPAddr             string     `yaml:"http_addr"`
+	DatabaseURL          string     `yaml:"database_url"`
+	InstallerDatabaseURL string     `yaml:"installer_database_url"`
+	Tokens               []Token    `yaml:"tokens"`
+	DevTokens            []Token    `yaml:"dev_tokens"`
+	Workspace            Workspace  `yaml:"workspace"`
+	Sources              []Source   `yaml:"sources"`
+	Curation             Curation   `yaml:"curation"`
+	Stdio                Stdio      `yaml:"stdio"`
+	Traces               Traces     `yaml:"traces"`
+	Experience           Experience `yaml:"experience"`
 }
 
 // Lookup reads an environment variable. Tests replace it.
@@ -175,6 +210,10 @@ func Load(path string, lookup Lookup) (Config, error) {
 		ConfigPath:           path,
 		Stdio:                file.Stdio,
 		Traces:               file.Traces,
+		Experience:           file.Experience,
+	}
+	if err := cfg.Experience.Validate(); err != nil {
+		return Config{}, err
 	}
 	if (cfg.Stdio.ActorID != "" && !domain.ValidActorID(cfg.Stdio.ActorID)) ||
 		(cfg.Traces.OperatorActorID != "" && !domain.ValidActorID(cfg.Traces.OperatorActorID)) {

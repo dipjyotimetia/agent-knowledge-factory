@@ -1,0 +1,94 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/dipjyotimetia/agent-knowledge-factory/schemas/experience-envelope.schema.json",
+  "title": "ExperienceBatchV1",
+  "description": "POST /v1/experience/events body. A batch holds 1 to 100 ExperienceEnvelopeV1 events and must stay under 1 MiB. The server assigns workspace, actor, received_at and the event UUID; clients cannot supply them. Experience is a hypothesis input, never evidence. This schema covers structure; secret scanning, clock-skew limits, duplicate JSON keys and run ownership are enforced by the server and are not expressible here.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema_version", "events"],
+  "properties": {
+    "schema_version": {"const": 1},
+    "events": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 100,
+      "items": {"$ref": "#/$defs/event"}
+    }
+  },
+  "$defs": {
+    "id": {"type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$"},
+    "outcome": {"enum": ["success", "failure", "cancelled", "unknown"]},
+    "count": {"type": "integer", "minimum": 0, "maximum": 1000000000000},
+    "knowledgeRef": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["uri", "release_sha"],
+      "properties": {
+        "uri": {"type": "string", "pattern": "^kb://[A-Za-z0-9._~/@:+%-]{1,490}$"},
+        "release_sha": {"type": "string", "pattern": "^(unknown|[0-9a-f]{7,64})$"}
+      }
+    },
+    "attributes": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "agent_version": {"type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:+/-]{0,63}$"},
+        "model": {"type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:+/-]{0,63}$"},
+        "tool_config_version": {"type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:+/-]{0,63}$"},
+        "active_revision": {"type": "string", "pattern": "^(unknown|[0-9a-f]{7,64})$"},
+        "check_ref": {"$ref": "#/$defs/id"},
+        "check_outcome": {"$ref": "#/$defs/outcome"},
+        "turn_count": {"type": "integer", "minimum": 0, "maximum": 1000000},
+        "retry_count": {"type": "integer", "minimum": 0, "maximum": 1000000}
+      },
+      "dependentRequired": {"check_ref": ["check_outcome"], "check_outcome": ["check_ref"]}
+    },
+    "event": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["schema_version", "client_event_id", "run_id", "event_type", "occurred_at", "sequence"],
+      "properties": {
+        "schema_version": {"const": 1},
+        "client_event_id": {"$ref": "#/$defs/id"},
+        "run_id": {"$ref": "#/$defs/id"},
+        "event_type": {"enum": ["run.started", "knowledge.retrieved", "knowledge.used", "tool.completed", "human.corrected", "run.completed"]},
+        "occurred_at": {"type": "string", "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\\.[0-9]{1,9})?Z$"},
+        "sequence": {"type": "integer", "minimum": 0, "maximum": 1000000000},
+        "trace_id": {"type": "string", "pattern": "^[0-9a-f]{32}$", "not": {"pattern": "^0{32}$"}},
+        "span_id": {"type": "string", "pattern": "^[0-9a-f]{16}$", "not": {"pattern": "^0{16}$"}},
+        "parent_span_id": {"type": "string", "pattern": "^[0-9a-f]{16}$", "not": {"pattern": "^0{16}$"}},
+        "task_kind": {"$ref": "#/$defs/id"},
+        "knowledge_refs": {"type": "array", "maxItems": 20, "uniqueItems": true, "items": {"$ref": "#/$defs/knowledgeRef"}},
+        "tool_name": {"$ref": "#/$defs/id"},
+        "outcome": {"$ref": "#/$defs/outcome"},
+        "duration_ms": {"$ref": "#/$defs/count"},
+        "input_tokens": {"$ref": "#/$defs/count"},
+        "output_tokens": {"$ref": "#/$defs/count"},
+        "error_code": {"type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]{0,63}$"},
+        "correction_text": {"type": "string", "maxLength": 2048, "description": "Optional and untrusted. Stored only when the deployment sets experience.allow_correction_text. The server limit is 2048 bytes."},
+        "attributes": {"$ref": "#/$defs/attributes"}
+      },
+      "dependentRequired": {"parent_span_id": ["span_id"]},
+      "allOf": [
+        {
+          "if": {"properties": {"event_type": {"enum": ["knowledge.retrieved", "knowledge.used"]}}},
+          "then": {"required": ["knowledge_refs"], "properties": {"knowledge_refs": {"minItems": 1}}},
+          "else": {"not": {"required": ["knowledge_refs"]}}
+        },
+        {
+          "if": {"properties": {"event_type": {"const": "tool.completed"}}},
+          "then": {"required": ["tool_name"]},
+          "else": {"not": {"required": ["tool_name"]}}
+        },
+        {
+          "if": {"properties": {"event_type": {"const": "human.corrected"}}},
+          "else": {"not": {"required": ["correction_text"]}}
+        },
+        {
+          "if": {"properties": {"event_type": {"enum": ["tool.completed", "run.completed"]}}},
+          "else": {"not": {"anyOf": [{"required": ["outcome"]}, {"required": ["duration_ms"]}, {"required": ["input_tokens"]}, {"required": ["output_tokens"]}, {"required": ["error_code"]}]}}
+        }
+      ]
+    }
+  }
+}

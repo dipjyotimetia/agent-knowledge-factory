@@ -1,0 +1,55 @@
+{
+  "schema_version": 1,
+  "events": [
+    {
+      "schema_version": 1,
+      "client_event_id": "qe1-start",
+      "run_id": "run-qe-1",
+      "event_type": "run.started",
+      "occurred_at": "2026-11-01T10:00:00Z",
+      "sequence": 0,
+      "trace_id": "0af7651916cd43dd8448eb211c80319c",
+      "span_id": "b7ad6b7169203331",
+      "task_kind": "payment-reconciliation",
+      "attributes": {
+        "agent_version": "qe-agent-1.4.0",
+        "model": "fixture-model-1",
+        "tool_config_version": "tools-7",
+        "active_revision": "3f2a9c1d5b7e4a60918c2d4e6f8a0b1c3d5e7f90"
+      }
+    },
+    {
+      "schema_version": 1,
+      "client_event_id": "qe1-retrieved",
+      "run_id": "run-qe-1",
+      "event_type": "knowledge.retrieved",
+      "occurred_at": "2026-11-01T10:00:01Z",
+      "sequence": 1,
+      "trace_id": "0af7651916cd43dd8448eb211c80319c",
+      "span_id": "c1d2e3f405162738",
+      "parent_span_id": "b7ad6b7169203331",
+      "task_kind": "payment-reconciliation",
+      "knowledge_refs": [
+        {
+          "uri": "kb://banking/events/movement-lifecycle",
+          "release_sha": "3f2a9c1d5b7e4a60918c2d4e6f8a0b1c3d5e7f90"
+        }
+      ]
+    },
+    {
+      "schema_version": 1,
+      "client_event_id": "qe1-tool",
+      "run_id": "run-qe-1",
+      "event_type": "tool.completed",
+      "occurred_at": "2026-11-01T10:00:03Z",
+      "sequence": 3,
+      "trace_id": "0af7651916cd43dd8448eb211c80319c",
+      "span_id": "d1e2f3a4b5c6d7e8",
+      "parent_span_id": "b7ad6b7169203331",
+      "task_kind": "payment-reconciliation",
+      "tool_name": "query-movements",
+      "outcome": "success",
+      "duration_ms": 120
+    }
+  ]
+}

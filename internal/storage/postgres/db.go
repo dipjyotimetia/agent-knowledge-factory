@@ -175,6 +175,9 @@ func (db *DB) GrantAppRole(ctx context.Context, role string) error {
 		"GRANT SELECT, INSERT, UPDATE ON investigation_attempts, operation_ledger TO akf_app",
 		"GRANT SELECT, INSERT ON attempt_evidence, attempt_feedback TO akf_app",
 		"GRANT DELETE ON attempt_feedback TO akf_app",
+		// KF-26 experience events are append-only for the app role: no UPDATE.
+		"GRANT SELECT, INSERT, DELETE ON experience_events, experience_knowledge_links, ingestion_receipts TO akf_app",
+		"GRANT SELECT, INSERT, UPDATE, DELETE ON experience_run_summaries TO akf_app",
 		"GRANT SELECT, INSERT, DELETE ON trace_records TO akf_app",
 		// PostgreSQL requires UPDATE privilege on at least one column for
 		// FOR KEY SHARE. The status check permits only its existing value.
