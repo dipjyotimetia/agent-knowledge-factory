@@ -1,0 +1,28 @@
+{
+  "schema_version": 1,
+  "id": "transfer-status-query",
+  "domain": "payments",
+  "owner": "payments-platform",
+  "provider": "temporal",
+  "source_ref": { "connection_id": "banking-contracts", "resource_id": "transfer-workflow" },
+  "access": {
+    "tool": "temporal.query",
+    "mode": "read-only",
+    "auth_ref": "transfer-query-policy",
+    "required_permissions": ["workflow-query"],
+    "operation": "get_transfer_status",
+    "parameter_schema": {
+      "type": "object",
+      "properties": { "workflow_id": { "type": "string" } },
+      "required": ["workflow_id"],
+      "additionalProperties": false
+    }
+  },
+  "freshness": { "strategy": "query-at-runtime" },
+  "validation": { "contract_ref": "transfer-workflow-query", "revision": "fixture-revision", "checks": ["result-shape"] },
+  "scope": "workspace",
+  "classification": "workspace-shareable",
+  "sources": ["transfer-doc"],
+  "last_reviewed": "2026-11-24",
+  "review_due": "2027-02-24"
+}

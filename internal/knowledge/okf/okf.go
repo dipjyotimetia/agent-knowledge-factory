@@ -266,6 +266,22 @@ func (b *Bundle) readLog(rel string, raw []byte) {
 	}
 }
 
+// ParseConcept reads one document that is not part of a bundle on disk, for
+// example a proposed file in a pinned tree. It applies the same rules as Load.
+// ok is false when the text is not a typed concept. Links resolve against an
+// empty root and carry no meaning here.
+func ParseConcept(rel string, raw []byte, now time.Time) (Concept, []Diagnostic, bool) {
+	if now.IsZero() {
+		now = time.Now().UTC()
+	}
+	b := &Bundle{URIPrefix: "kb://bundle"}
+	b.readConcept(rel, rel, raw, now)
+	if len(b.Concepts) == 0 {
+		return Concept{}, b.Diagnostics, false
+	}
+	return b.Concepts[0], b.Diagnostics, true
+}
+
 func (b *Bundle) readConcept(rel, path string, raw []byte, now time.Time) {
 	text := string(raw)
 	fm, body, has := splitFrontmatter(text)
