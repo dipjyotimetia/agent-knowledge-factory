@@ -327,3 +327,14 @@ func Test28CurationSettingsAreValidatedAndDoNotChangeTheDigest(t *testing.T) {
 		t.Fatalf("wall = %s", d)
 	}
 }
+
+func TestFeedbackConfigIsBounded(t *testing.T) {
+	if err := (Feedback{ModelClassifier: true, ModelMaxCalls: FeedbackMaxModelCalls}).Validate(); err != nil {
+		t.Fatal(err)
+	}
+	for _, n := range []int{-1, FeedbackMaxModelCalls + 1} {
+		if err := (Feedback{ModelMaxCalls: n}).Validate(); err == nil {
+			t.Fatalf("model_max_calls %d was accepted", n)
+		}
+	}
+}

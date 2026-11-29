@@ -50,13 +50,23 @@ type Gap struct {
 	Report           GapReport `json:"report"`
 }
 
-// Feedback is an observation about one published revision.
+// Feedback is an observation about one published revision. It is never
+// evidence. The actor and role of the submitter come from the authenticated
+// principal and are not fields here. The last five fields are client hints:
+// untrusted, and able only to narrow what the factory would decide.
 type Feedback struct {
 	WorkspaceID  string `json:"workspace_id"`
 	KnowledgeURI string `json:"knowledge_uri"`
 	Revision     string `json:"revision"`
 	Observation  string `json:"observation"`
 	AgentRunID   string `json:"agent_run_id,omitempty"`
+	// SourceEventID is a client idempotency key. Without one, a replay is a
+	// new observation.
+	SourceEventID string `json:"source_event_id,omitempty"`
+	Kind          string `json:"kind,omitempty"`
+	Scope         string `json:"scope,omitempty"`
+	ScopeID       string `json:"scope_id,omitempty"`
+	ValidUntil    string `json:"valid_until,omitempty"`
 }
 
 var ErrInvalidTraceRef = errors.New("invalid trace_ref")

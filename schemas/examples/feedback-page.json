@@ -1,0 +1,35 @@
+{
+  "feedback": [
+    {
+      "id": "6f1d3a52-0b84-4f6e-9a35-5d3f4c0a9b11",
+      "knowledge_uri": "kb://banking/events/movement-lifecycle",
+      "observed_release": "3f2a9c1d5b7e4a60918c2d4e6f8a0b1c3d5e7f90",
+      "run_id": "run-2026-11-29-17",
+      "actor_id": "qe-1",
+      "actor_role": "agent",
+      "channel": "mcp",
+      "source_event_id": "fb-2026-11-29-17-1",
+      "received_at": "2026-11-29T10:00:00Z",
+      "expires_at": "2026-12-29T10:00:00Z",
+      "screen": "clean",
+      "observation": "The documented deduplication key is outdated: it should be eventId.",
+      "classification": {
+        "seq": 2,
+        "kind": "data-access-correction",
+        "scope": "workspace",
+        "scope_id": "banking-demo",
+        "valid_from": "2026-11-29T10:00:00Z",
+        "authority": "reviewer-attested",
+        "confidence_reason": "decision:confirmed",
+        "status": "linked",
+        "classifier": "reviewer",
+        "classifier_version": "deterministic-1",
+        "decided_by": "reviewer-1",
+        "reason_code": "confirmed",
+        "created_at": "2026-11-29T10:05:00Z"
+      },
+      "links": [{ "proposal_id": "0d9c7a04-2b6f-4c1e-8f5d-9a1b3c5d7e91", "disposition": "cited" }]
+    }
+  ],
+  "next_cursor": "1796032800000000_6f1d3a52-0b84-4f6e-9a35-5d3f4c0a9b11"
+}

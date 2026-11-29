@@ -1,0 +1,123 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://akf.invalid/schemas/feedback.schema.json",
+  "title": "Human feedback (KF-29)",
+  "description": "Request and response shapes of POST /v1/feedback, GET /v1/feedback and the reviewer classification. Feedback is an observation. It is never evidence, a credential or a source of authority. Actor, role, workspace, channel and authority are assigned by the server and are not request fields.",
+  "oneOf": [
+    { "$ref": "#/$defs/submission" },
+    { "$ref": "#/$defs/acknowledgement" },
+    { "$ref": "#/$defs/page" },
+    { "$ref": "#/$defs/classificationRequest" }
+  ],
+  "$defs": {
+    "submission": {
+      "type": "object",
+      "required": ["knowledge_uri", "revision", "observation"],
+      "additionalProperties": false,
+      "properties": {
+        "knowledge_uri": { "type": "string", "pattern": "^kb://[A-Za-z0-9._~/@:+%-]{1,490}$" },
+        "revision": { "type": "string", "maxLength": 64, "description": "A published release. A staged candidate is rejected." },
+        "observation": { "type": "string", "minLength": 1, "maxLength": 4096, "description": "Bounded in bytes by the server. Secrets are rejected. Personal identifiers are redacted." },
+        "agent_run_id": { "type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$" },
+        "source_event_id": { "type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:#-]{0,127}$", "description": "Idempotency key. Without one a replay is a new observation." },
+        "kind": { "enum": ["user-preference", "task-context", "temporary-exception", "review-comment"], "description": "Hint. It can only narrow." },
+        "scope": { "enum": ["task", "actor", "team"], "description": "Hint. It can only narrow." },
+        "scope_id": { "type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9_.@-]{0,127}$" },
+        "valid_until": { "type": "string", "format": "date-time", "description": "Hint. A durable statement with an expiry is a temporary exception." }
+      }
+    },
+    "acknowledgement": {
+      "type": "object",
+      "required": ["id", "status"],
+      "additionalProperties": false,
+      "properties": {
+        "id": { "type": "string", "format": "uuid" },
+        "status": { "enum": ["new", "classified", "linked", "dismissed", "expired"] },
+        "duplicate": { "type": "boolean" }
+      }
+    },
+    "classification": {
+      "type": "object",
+      "required": ["seq", "kind", "scope", "scope_id", "valid_from", "authority", "confidence_reason", "status", "classifier", "classifier_version", "created_at"],
+      "additionalProperties": false,
+      "properties": {
+        "seq": { "type": "integer", "minimum": 1 },
+        "kind": { "enum": ["domain-correction", "procedure-correction", "data-access-correction", "user-preference", "task-context", "temporary-exception", "review-comment", "unknown"] },
+        "scope": { "enum": ["task", "actor", "team", "workspace"] },
+        "scope_id": { "type": "string", "maxLength": 128 },
+        "valid_from": { "type": "string", "format": "date-time" },
+        "valid_until": { "type": "string", "format": "date-time" },
+        "authority": { "enum": ["unverified", "reviewer-attested", "source-backed"] },
+        "confidence_reason": { "type": "string", "pattern": "^[a-z0-9][a-z0-9:+_-]{0,79}$", "description": "A stable reason code. It is not a calibrated probability." },
+        "status": { "enum": ["new", "classified", "linked", "dismissed", "expired"] },
+        "classifier": { "enum": ["deterministic", "model", "reviewer", "operator", "system", "evidence-validator", "retention"] },
+        "classifier_version": { "type": "string" },
+        "decided_by": { "type": "string" },
+        "reason_code": { "type": "string" },
+        "note": { "type": "string", "maxLength": 200 },
+        "policy_owner": { "type": "string" },
+        "evidence_digest": { "type": "string", "pattern": "^[a-f0-9]{64}$" },
+        "created_at": { "type": "string", "format": "date-time" }
+      }
+    },
+    "record": {
+      "type": "object",
+      "required": ["id", "knowledge_uri", "observed_release", "actor_id", "actor_role", "channel", "source_event_id", "received_at", "screen", "classification"],
+      "additionalProperties": false,
+      "properties": {
+        "id": { "type": "string", "format": "uuid" },
+        "knowledge_uri": { "type": "string" },
+        "observed_release": { "type": "string" },
+        "run_id": { "type": "string" },
+        "actor_id": { "type": "string" },
+        "actor_role": { "enum": ["agent", "curator", "reviewer", "operator", "system", "unknown"] },
+        "channel": { "enum": ["mcp", "http", "experience", "pr-diff", "reviewer", "legacy"] },
+        "source_event_id": { "type": "string" },
+        "received_at": { "type": "string", "format": "date-time" },
+        "expires_at": { "type": "string", "format": "date-time" },
+        "screen": { "enum": ["clean", "injection-suspected"] },
+        "legacy": { "type": "boolean" },
+        "content_removed": { "type": "boolean" },
+        "observation": { "type": "string", "maxLength": 4096, "description": "Absent when the text failed the injection screen or expired." },
+        "classification": { "$ref": "#/$defs/classification" },
+        "links": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["proposal_id", "disposition"],
+            "additionalProperties": false,
+            "properties": {
+              "proposal_id": { "type": "string", "format": "uuid" },
+              "disposition": { "enum": ["considered", "cited", "merged", "rejected", "superseded", "duplicate"] },
+              "gap_id": { "type": "string", "format": "uuid" }
+            }
+          }
+        }
+      }
+    },
+    "page": {
+      "type": "object",
+      "required": ["feedback"],
+      "additionalProperties": false,
+      "properties": {
+        "feedback": { "type": "array", "maxItems": 100, "items": { "$ref": "#/$defs/record" } },
+        "next_cursor": { "type": "string", "maxLength": 200 }
+      }
+    },
+    "classificationRequest": {
+      "type": "object",
+      "required": ["kind", "scope", "reason_code"],
+      "additionalProperties": false,
+      "properties": {
+        "kind": { "enum": ["domain-correction", "procedure-correction", "data-access-correction", "user-preference", "task-context", "temporary-exception", "review-comment", "unknown"] },
+        "scope": { "enum": ["task", "actor", "team", "workspace"] },
+        "scope_id": { "type": "string", "maxLength": 128 },
+        "valid_until": { "type": "string", "format": "date-time" },
+        "attest": { "type": "boolean", "description": "Records reviewer-attested authority. It is a lead for the curator and is not publication or Git merge authority." },
+        "reason_code": { "type": "string", "pattern": "^[a-z0-9-]{3,48}$" },
+        "note": { "type": "string", "maxLength": 200 },
+        "policy_owner": { "type": "string" }
+      }
+    }
+  }
+}
