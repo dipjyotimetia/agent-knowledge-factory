@@ -34,6 +34,10 @@ Specs for this section are `specs/KF-11.md` through `specs/KF-21.md`.
 - `SEARCH_MODE=hybrid` reranks full-text hits. pgvector itself is `docs/sql/pgvector.sql` and is not installed in CI.
 - `GET /v1/review` is a read-only authenticated view. It does not merge.
 
+## KF-26 experience ingestion
+
+Implemented against `specs/KF-26.md` (acceptance 26-A to 26-F; test names carry the IDs) in `internal/experience`, `internal/api/experience.go`, `cmd/kfactory/experience.go`, `migrations/012_experience_events.sql` and `schemas/experience-envelope.schema.json`. Ingestion is off by default. It stores sanitised, append-only events, links, deterministic run summaries and content-free receipts, with no automatic proposal or publication. The V2 integration decisions for KF-27, 29, 30, 35, 36 and 37 are in the [runbook](runbooks/experience-ingestion.md#for-downstream-specs). Not done: an MCP experience tool, a raw OTLP receiver, verification of independent checks, a consumer outbox (consumers poll the cursor) and regeneration of the architecture diagram.
+
 ## Still deferred
 
 Streamable HTTP MCP, Kubernetes, a graph database, model training, and billing. Live Notion or Slack workspaces and a pgvector extension are opt-in and are not required for CI.
