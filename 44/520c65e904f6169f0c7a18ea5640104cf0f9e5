@@ -1,0 +1,79 @@
+cmd/factory-worker/main.go
+  s_cf154f16d6944c::t_7c7c420b4fbf4a 100-104,106
+cmd/kfactory/validate.go
+  s_0178c01955f5f6::t_873ad7f1380c60 6,15-23,37-43,55-56
+cmd/kfactory/validate_test.go
+  s_0178c01955f5f6::t_28dbac5fad7b59 1-96
+examples/banking/config.yaml
+  s_0178c01955f5f6::t_34d88fd6bb8583 101-108
+examples/banking/fixture-knowledge/events/movement-query.md
+  s_0178c01955f5f6::t_eb78e447da920c 14-47
+internal/config/config.go
+  s_0178c01955f5f6::t_8f603281f7ad33 13,373-409,549,567,608,613-615
+internal/config/config_test.go
+  s_0178c01955f5f6::t_d663d11404a351 393-432
+internal/demo/agentic_test.go
+  s_0178c01955f5f6::t_e0313ca71de49d 156-162,193
+internal/demo/dataaccess_test.go
+  s_0178c01955f5f6::t_7989bdb6345271 1-268
+internal/index/dataaccess_test.go
+  s_54729c6f92a474::t_ebe2873ffe3339 1-477
+internal/index/index.go
+  s_0178c01955f5f6::t_dc71bae5949a11 18,41-47,100-104,135-137,147,257-259,269,292-294,304,462,499-501,570,587-589,608,633-634,636-655,671,760-819
+internal/mcpserver/dataaccess_test.go
+  s_0178c01955f5f6::t_c0028d91c42738 1-159
+internal/mcpserver/server.go
+  s_0178c01955f5f6::t_b21ed15d4e987e 53,57,87
+internal/publication/dataaccess_test.go
+  s_0178c01955f5f6::t_f7eebdd6b6a144 1-207
+internal/publication/service.go
+  s_cf154f16d6944c::t_8613c0b9c820f9 19,141-147,502-537
+internal/publication/source_access_test.go
+  s_0178c01955f5f6::t_6e8d229034716a 29-34,40-42
+internal/publication/store.go
+  s_0178c01955f5f6::t_c75c7bc836e83e 14,48-49
+internal/runtime/wire.go
+  s_0178c01955f5f6::t_80ac59b1fde71f 78-83,85-92,96-98,100
+internal/sources/dataaccess.go
+  s_0178c01955f5f6::t_04145515ba6916 1-58
+internal/sources/links.go
+  s_0178c01955f5f6::t_30bdd90bc8ce05 45-47,55-56,62,76,83-92,207-219
+internal/workflows/agentic.go
+  s_0178c01955f5f6::t_f8bfc274609af4 161-162
+internal/workflows/gate.go
+  s_cf154f16d6944c::t_8947e70ba754b6 13,17,25-28,57-59,91-128
+internal/workflows/steps.go
+  s_0178c01955f5f6::t_86bf996702186d 25,64-66,197
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "44520c65e904f6169f0c7a18ea5640104cf0f9e5",
+  "prompts": {},
+  "sessions": {
+    "s_0178c01955f5f6": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "agent-a0af6c414b0a6da53",
+        "model": "unknown"
+      },
+      "human_author": "Dipjyoti Metia <dipjyotimetia@gmail.com>"
+    },
+    "s_54729c6f92a474": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "8c144ad6-c1a2-4528-829a-60c970a4e6c3",
+        "model": "unknown"
+      },
+      "human_author": "Dipjyoti Metia <dipjyotimetia@gmail.com>"
+    },
+    "s_cf154f16d6944c": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "agent-a096e0dd5ae5f93f8",
+        "model": "unknown"
+      },
+      "human_author": "Dipjyoti Metia <dipjyotimetia@gmail.com>"
+    }
+  }
+}
