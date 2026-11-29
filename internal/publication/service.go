@@ -113,6 +113,13 @@ func (s *Service) evaluate(ctx context.Context, op operation, proposal string, b
 		return reject("policy-unavailable")
 	}
 	receipt.TreeDigest = publish.TreeDigest(files)
+	reason, err := s.quarantineGate(ctx, op, sha, files)
+	if err != nil {
+		return receipt, err
+	}
+	if reason != "" {
+		return reject(reason)
+	}
 	root, err := materialize(files)
 	if errors.Is(err, publish.ErrUnsafeTree) {
 		return reject("unsafe-tree")
@@ -217,7 +224,7 @@ func (s *Service) evaluate(ctx context.Context, op operation, proposal string, b
 	if ((base.ReleaseID == "" || sha == base.SHA) && receipt.After.CriticalRegressions > 0) || regressed(receipt.Before, receipt.After) {
 		return reject("critical-retrieval")
 	}
-	if op.id != "" && op.trigger != "pr-head" && sha != "" {
+	if (op.id != "" || op.full) && op.trigger != "pr-head" && sha != "" {
 		if err := s.checkMergeEvidence(ctx, base, sha, files, evidence); err != nil {
 			if errors.Is(err, ErrRejected) {
 				return reject("claim-evidence")
@@ -229,7 +236,7 @@ func (s *Service) evaluate(ctx context.Context, op operation, proposal string, b
 	if err := s.saveReceipt(ctx, op, proposal, receipt); err != nil {
 		return receipt, err
 	}
-	keep = op.id != "" && op.trigger != "pr-head"
+	keep = op.retain || (op.id != "" && op.trigger != "pr-head")
 	return receipt, nil
 }
 
@@ -352,6 +359,15 @@ func (s *Service) Process(ctx context.Context) (bool, error) {
 		state, reason = "rejected", "publication-check-failed"
 	case errors.Is(err, ErrStale), errors.Is(err, publish.ErrStaleBase):
 		reason = "baseline-or-head-advanced"
+	}
+	if op.trigger == "resume" && state == "rejected" {
+		// A resumed workspace whose first validation fails goes back to held in
+		// the same transaction that rejects the operation.
+		finishErr := s.finishAndHold(ctx, op, reason)
+		if finishErr != nil && !errors.Is(finishErr, ErrStale) {
+			return true, errors.Join(err, finishErr)
+		}
+		return true, err
 	}
 	if finishErr := s.finish(ctx, op, state, reason); finishErr != nil && !errors.Is(finishErr, ErrStale) {
 		return true, errors.Join(err, finishErr)
