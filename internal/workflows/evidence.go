@@ -12,20 +12,51 @@ import (
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/ingestion/slack"
 )
 
-// RulesFromConfig resolves curation.rules. A missing list uses the banking
-// dedupe rule so a worker is not started with an empty rule set.
+// RulesFromConfig resolves the configured deterministic extractors: the named
+// rules in curation.rules plus the inline curation.extractors. Nothing is
+// enabled by default, so a workspace that configures neither relies on the
+// model path or proposes nothing. The banking rule is available by name only.
 func RulesFromConfig(cfg config.Config) ([]curator.Rule, error) {
-	names := cfg.Curation.Rules
-	if names == nil {
-		names = []string{"movement-dedupe-key"}
+	rules, err := curator.RulesByName(cfg.Curation.Rules)
+	if err != nil {
+		return nil, err
 	}
-	return curator.RulesByName(names)
+	for _, e := range cfg.Curation.Extractors {
+		rule := curator.Rule{ID: e.ID, EvidencePathSuffix: e.EvidencePathSuffix, EvidencePattern: e.EvidencePattern,
+			KnowledgePattern: e.KnowledgePattern, SchemaPathSuffix: e.SchemaPathSuffix, SkillSlug: e.SkillSlug, SkillDescription: e.SkillDescription}
+		if err := rule.Validate(); err != nil {
+			return nil, err
+		}
+		rules = append(rules, rule)
+	}
+	return rules, nil
+}
+
+// BudgetFromConfig maps curation limits onto the curator budget. Values are
+// clamped to the hard maxima by the curator.
+func BudgetFromConfig(cfg config.Config) (curator.Budget, error) {
+	calls, fetches, tokens := cfg.Curation.Limits()
+	wall, err := cfg.Curation.WallTime()
+	if err != nil {
+		return curator.Budget{}, err
+	}
+	return curator.Budget{MaxModelCalls: calls, MaxSourceFetches: fetches, MaxTokens: tokens, MaxToolSteps: cfg.Curation.MaxToolSteps,
+		MaxWall: wall, MaxEvidenceBytes: cfg.Curation.MaxEvidenceBytes, MaxOutputTokens: cfg.Curation.MaxOutputTokens}.Normalize(), nil
 }
 
 // EvidenceFromConfig fetches each configured source path at its pinned SHA.
 func EvidenceFromConfig(ctx context.Context, cfg config.Config, lookup func(string) string) ([]curator.Evidence, error) {
 	if lookup == nil {
 		lookup = func(string) string { return "" }
+	}
+	// Check the fetch budget before any request leaves the process.
+	_, fetches, _ := cfg.Curation.Limits()
+	planned := 0
+	for _, src := range cfg.Sources {
+		planned += max(len(src.Paths), 1)
+	}
+	if planned > fetches {
+		return nil, fmt.Errorf("source fetch budget exceeded: %d planned > %d", planned, fetches)
 	}
 	var out []curator.Evidence
 	for _, src := range cfg.Sources {
@@ -92,10 +123,6 @@ func EvidenceFromConfig(ctx context.Context, cfg config.Config, lookup func(stri
 				Content:        string(snap.Content),
 			})
 		}
-	}
-	_, fetches, _ := cfg.Curation.Limits()
-	if len(out) > fetches {
-		return nil, fmt.Errorf("source fetch budget exceeded: %d > %d", len(out), fetches)
 	}
 	return out, nil
 }

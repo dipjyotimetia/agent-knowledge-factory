@@ -1,0 +1,418 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/dipjyotimetia/agent-knowledge-factory/schemas/curator-decision.schema.json",
+  "title": "Curator decision",
+  "description": "The structured, evidence-backed result of one bounded curator investigation (KF-28). It holds a concise summary, never a prompt or hidden reasoning. Only update and create-skill carry operations and claims. Every claim cites exact evidence spans by snapshot, digest, byte range and quote hash.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "decision",
+    "method",
+    "summary",
+    "risk_level",
+    "base_sha",
+    "base_tree_digest",
+    "evaluation_intent",
+    "budget"
+  ],
+  "properties": {
+    "schema_version": {
+      "const": 2
+    },
+    "decision": {
+      "enum": [
+        "update",
+        "create-skill",
+        "no-change",
+        "insufficient-evidence",
+        "escalate"
+      ]
+    },
+    "method": {
+      "enum": [
+        "extractor",
+        "model",
+        "legacy-model",
+        "none"
+      ]
+    },
+    "abstain_reason": {
+      "type": "string",
+      "pattern": "^[a-z-]{0,48}$"
+    },
+    "reason_detail": {
+      "type": "string",
+      "maxLength": 120
+    },
+    "summary": {
+      "type": "string",
+      "maxLength": 1200
+    },
+    "rationale": {
+      "type": "string",
+      "maxLength": 400
+    },
+    "uncertainty": {
+      "type": "string",
+      "maxLength": 300
+    },
+    "risk_level": {
+      "enum": [
+        "low",
+        "medium",
+        "high"
+      ]
+    },
+    "base_sha": {
+      "type": "string"
+    },
+    "base_tree_digest": {
+      "type": "string"
+    },
+    "edits": {
+      "type": "array",
+      "maxItems": 8,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "path",
+          "old",
+          "new"
+        ],
+        "properties": {
+          "path": {
+            "type": "string"
+          },
+          "old": {
+            "type": "string"
+          },
+          "new": {
+            "type": "string"
+          },
+          "claim_ids": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        }
+      }
+    },
+    "claims": {
+      "type": "array",
+      "maxItems": 8,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "claim",
+          "evidence_ids"
+        ],
+        "properties": {
+          "claim": {
+            "type": "string"
+          },
+          "evidence_ids": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "id": {
+            "type": "string"
+          },
+          "subject": {
+            "type": "string"
+          },
+          "predicate": {
+            "type": "string"
+          },
+          "value": {
+            "type": "string"
+          },
+          "scope": {
+            "type": "string"
+          },
+          "evidence_spans": {
+            "type": "array",
+            "maxItems": 4,
+            "items": {
+              "$ref": "#/$defs/span"
+            }
+          },
+          "ack": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        }
+      }
+    },
+    "operations": {
+      "type": "array",
+      "maxItems": 8,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "op",
+          "path",
+          "bytes",
+          "claim_ids"
+        ],
+        "properties": {
+          "op": {
+            "enum": [
+              "create",
+              "replace"
+            ]
+          },
+          "path": {
+            "type": "string"
+          },
+          "old_digest": {
+            "type": "string"
+          },
+          "new_digest": {
+            "type": "string"
+          },
+          "hunks": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "bytes": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "claim_ids": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        }
+      }
+    },
+    "affected_knowledge_uris": {
+      "type": "array",
+      "maxItems": 20,
+      "items": {
+        "type": "string"
+      }
+    },
+    "evaluation_intent": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "queries": {
+          "type": [
+            "array",
+            "null"
+          ],
+          "maxItems": 5,
+          "items": {
+            "type": "string"
+          }
+        },
+        "case_ids": {
+          "type": [
+            "array",
+            "null"
+          ],
+          "maxItems": 10,
+          "items": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    "experience_ids": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "feedback_ids": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "conflicts": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "source_revisions": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "location",
+          "revision",
+          "digest"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "location": {
+            "type": "string"
+          },
+          "revision": {
+            "type": "string"
+          },
+          "digest": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    "target_knowledge_paths": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "model": {
+      "type": "string"
+    },
+    "prompt_version": {
+      "type": "string",
+      "maxLength": 40
+    },
+    "budget": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "model_calls",
+        "source_fetches",
+        "tool_steps",
+        "tokens",
+        "evidence_bytes"
+      ],
+      "properties": {
+        "model_calls": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "source_fetches": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "tool_steps": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "tokens": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "evidence_bytes": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "token_overage": {
+          "type": "boolean"
+        },
+        "exhausted": {
+          "type": "string"
+        }
+      }
+    }
+  },
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "decision": {
+            "enum": [
+              "update",
+              "create-skill"
+            ]
+          }
+        }
+      },
+      "then": {
+        "required": [
+          "edits",
+          "claims",
+          "operations"
+        ],
+        "properties": {
+          "claims": {
+            "minItems": 1
+          },
+          "edits": {
+            "minItems": 1
+          }
+        }
+      },
+      "else": {
+        "properties": {
+          "edits": {
+            "maxItems": 0
+          },
+          "claims": {
+            "maxItems": 0
+          },
+          "operations": {
+            "maxItems": 0
+          }
+        }
+      }
+    }
+  ],
+  "$defs": {
+    "span": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "snapshot_id",
+        "evidence_id",
+        "digest",
+        "start_byte",
+        "end_byte",
+        "start_line",
+        "end_line",
+        "quote_sha256"
+      ],
+      "properties": {
+        "snapshot_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "evidence_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "digest": {
+          "type": "string",
+          "pattern": "^sha256:[0-9a-f]{64}$"
+        },
+        "start_byte": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "end_byte": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "start_line": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "end_line": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "quote_sha256": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        }
+      }
+    }
+  }
+}

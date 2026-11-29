@@ -189,6 +189,12 @@ func (db *DB) GrantAppRole(ctx context.Context, role string) error {
 		"GRANT SELECT, INSERT, UPDATE, DELETE ON learning_candidates, detector_checkpoints TO akf_app",
 		"GRANT SELECT, INSERT, UPDATE, DELETE ON candidate_signals TO akf_app",
 		"GRANT SELECT, INSERT, UPDATE ON candidate_gap_links TO akf_app",
+		// KF-28 curator ledger. Actions and decisions are append-only for the
+		// app role. Budgets move forward by UPDATE under a guard trigger.
+		// Replay payloads expire by DELETE under retention.
+		"GRANT SELECT, INSERT, UPDATE ON curator_budgets TO akf_app",
+		"GRANT SELECT, INSERT ON curator_actions, curator_decisions TO akf_app",
+		"GRANT SELECT, INSERT, DELETE ON curator_payloads TO akf_app",
 		"GRANT SELECT, INSERT, DELETE ON trace_records TO akf_app",
 		// PostgreSQL requires UPDATE privilege on at least one column for
 		// FOR KEY SHARE. The status check permits only its existing value.

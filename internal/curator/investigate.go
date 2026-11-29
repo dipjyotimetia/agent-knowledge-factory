@@ -1,0 +1,610 @@
+package curator
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net"
+	"time"
+
+	"github.com/dipjyotimetia/agent-knowledge-factory/internal/policy"
+)
+
+// Curator runs one bounded investigation. It has no network access of its own:
+// every read goes through Backend, every provider call through Provider, and
+// every cost through Ledger. It cannot execute code, fetch a URL, write to
+// Git or merge.
+type Curator struct {
+	Backend  Backend
+	Ledger   Ledger
+	Provider Completer
+	Policy   ModelPolicy
+	// Extractors are explicit, configured deterministic rules. None are
+	// built in. A workspace with no extractors and no model proposes nothing.
+	Extractors []Rule
+	Registry   *Registry
+	Paths      PathPolicy
+	Limits     Limits
+	Clock      func() time.Time
+	// Sleep waits between retries. Tests replace it.
+	Sleep func(context.Context, time.Duration) error
+	// MaxRetries bounds retries of a rate-limited or unavailable provider
+	// for one step. Each retry is a new, counted call.
+	MaxRetries int
+}
+
+func (c *Curator) now() time.Time {
+	if c.Clock != nil {
+		return c.Clock().UTC()
+	}
+	return time.Now().UTC()
+}
+
+func (c *Curator) sleep(ctx context.Context, d time.Duration) error {
+	if c.Sleep != nil {
+		return c.Sleep(ctx, d)
+	}
+	t := time.NewTimer(d)
+	defer t.Stop()
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-t.C:
+		return nil
+	}
+}
+
+func (c *Curator) registry() *Registry {
+	if c.Registry != nil {
+		return c.Registry
+	}
+	return DefaultRegistry()
+}
+
+func (c *Curator) limits() Limits {
+	if c.Limits.MaxEdits == 0 {
+		return DefaultLimits()
+	}
+	return c.Limits
+}
+
+const maxStrikes = 3
+
+// Investigate gathers context, optionally runs configured deterministic
+// extractors, then runs a bounded model loop, and returns a decision. An
+// error means infrastructure failure or cancellation. A refusal, a budget
+// stop and a rejected proposal are decisions, never errors, and are never
+// approved automatically.
+func (c *Curator) Investigate(ctx context.Context, ic InvestigationContext) (ProposalDecision, error) {
+	if c.Backend == nil || c.Ledger == nil {
+		return ProposalDecision{}, errors.New("curator needs a backend and a ledger")
+	}
+	if ic.AttemptID == "" || ic.WorkspaceID == "" || ic.GapID == "" || ic.BaseReleaseID == "" {
+		return ProposalDecision{}, errors.New("investigation context is missing an identifier")
+	}
+	ic.Budget = ic.Budget.Normalize()
+	if prior, ok, err := c.Ledger.Decision(ctx, ic); err != nil || ok {
+		return prior, err
+	}
+	state, err := c.Ledger.Begin(ctx, ic, c.now())
+	if err != nil {
+		return ProposalDecision{}, err
+	}
+	ic.Budget = state.Limits
+	gap, err := c.Backend.Gap(ctx, ic)
+	if err != nil {
+		return ProposalDecision{}, err
+	}
+	base, err := c.Backend.Base(ctx, ic)
+	if err != nil {
+		return ProposalDecision{}, err
+	}
+	sources, err := c.Backend.Sources(ctx, ic)
+	if err != nil {
+		return ProposalDecision{}, err
+	}
+	r := &run{c: c, ic: ic, state: state, reg: c.registry(), sess: newSession(ic, c.Backend, gap, base, sources), lim: c.limits()}
+	if err := r.loadActions(ctx); err != nil {
+		return ProposalDecision{}, err
+	}
+	dec, err := r.investigate(ctx)
+	if err != nil {
+		return ProposalDecision{}, err
+	}
+	dec = r.finish(dec)
+	if err := c.Ledger.SaveDecision(ctx, ic, dec); err != nil {
+		return ProposalDecision{}, err
+	}
+	return dec, nil
+}
+
+type run struct {
+	c        *Curator
+	ic       InvestigationContext
+	state    BudgetState
+	reg      *Registry
+	sess     *Session
+	lim      Limits
+	tr       transcript
+	seed     []KnowledgeHit
+	rows     map[int][]Action // by step
+	nextSeq  int
+	strikes  int
+	fail     error
+	fallback *ProposalDecision
+}
+
+func (r *run) loadActions(ctx context.Context) error {
+	actions, err := r.c.Ledger.Actions(ctx, r.ic)
+	if err != nil {
+		return err
+	}
+	r.rows = map[int][]Action{}
+	for _, a := range actions {
+		r.rows[a.Step] = append(r.rows[a.Step], a)
+		r.nextSeq = max(r.nextSeq, a.Seq+1)
+	}
+	return nil
+}
+
+// record appends an immutable row. It is idempotent on (step, kind, try), so a
+// replayed step cannot double-write.
+func (r *run) record(ctx context.Context, a Action) error {
+	a.Seq = r.nextSeq
+	r.nextSeq++
+	return r.c.Ledger.Append(ctx, r.ic, a)
+}
+
+func (r *run) reserve(ctx context.Context, res Reservation) *ProposalDecision {
+	res.Now = r.c.now()
+	state, err := r.c.Ledger.Reserve(ctx, r.ic, res)
+	if reason, ok := IsExhausted(err); ok {
+		d := r.stop(ReasonBudget, reason)
+		return &d
+	}
+	if err != nil {
+		r.fail = err
+		return &ProposalDecision{}
+	}
+	r.state = state
+	return nil
+}
+
+func (r *run) investigate(ctx context.Context) (ProposalDecision, error) {
+	if r.sess.Gap.Category == "execution-failure" {
+		return r.none(DecisionNoChange, ReasonNotKnowledge, "execution failures are not knowledge changes"), nil
+	}
+	if err := r.record(ctx, Action{Step: -1, Kind: KindGather, Name: "context", InputDigest: DigestOf(r.ic.GapID),
+		OutputDigest: DigestOf(r.sess.Base.TreeDigest), Outcome: OutcomeOK, EvidenceIDs: r.ic.AllowedSourceIDs}); err != nil {
+		return ProposalDecision{}, err
+	}
+	if len(r.c.Extractors) > 0 {
+		dec, done, err := r.extract(ctx)
+		if err != nil || done {
+			return dec, err
+		}
+	}
+	if r.c.Provider == nil || !r.c.Policy.Enabled {
+		if r.fallback != nil {
+			return *r.fallback, nil
+		}
+		reason := ReasonModelDisabled
+		if len(r.c.Extractors) == 0 {
+			reason = ReasonNoCurator
+		}
+		return r.none(DecisionInsufficient, reason, "no configured extractor produced a grounded edit and no model is enabled"), nil
+	}
+	if !r.c.Policy.AllowDataTransfer {
+		return r.none(DecisionInsufficient, ReasonDataPolicy, "workspace data policy does not allow sending content to a model provider"), nil
+	}
+	if len(r.ic.AllowedSourceIDs) == 0 {
+		return r.none(DecisionInsufficient, ReasonNoEvidence, "no source snapshots are available for this attempt"), nil
+	}
+	r.seedKnowledge()
+	size := 0
+	for _, h := range r.seed {
+		size += len(h.Excerpt)
+	}
+	if d := r.reserve(ctx, Reservation{Key: "seed", EvidenceBytes: int64(size)}); d != nil {
+		if r.fail != nil {
+			return ProposalDecision{}, r.fail
+		}
+		return *d, nil
+	}
+	return r.loop(ctx)
+}
+
+// seedKnowledge puts the few most relevant existing excerpts in the first
+// prompt. They carry byte ranges and count against the evidence budget.
+func (r *run) seedKnowledge() {
+	q := r.sess.Gap.Summary + " " + r.sess.Gap.Observed + " " + r.sess.Gap.Expected
+	hits := r.sess.Index.Search(policy.Redact(clip(q, 300)), "", 3)
+	for i := range hits {
+		hits[i].Excerpt = policy.Redact(hits[i].Excerpt)
+	}
+	r.seed = hits
+}
+
+func (r *run) none(decision, reason, summary string) ProposalDecision {
+	return ProposalDecision{SchemaVersion: SchemaVersion, Decision: decision, Method: "none", AbstainReason: reason,
+		Summary: summary, Risk: "low", PromptVersion: PromptVersion}
+}
+
+// stop ends the attempt with a visible, non-approving decision.
+func (r *run) stop(reason, detail string) ProposalDecision {
+	d := r.none(DecisionInsufficient, reason, "Investigation stopped: "+reason)
+	d.ReasonDetail = detail
+	if r.c.Provider != nil {
+		d.Method = "model"
+		d.Model = r.c.Provider.Name()
+	}
+	if reason == ReasonConflict || reason == ReasonSecondaryOnly {
+		d.Decision = DecisionEscalate
+	}
+	return d
+}
+
+func (r *run) finish(d ProposalDecision) ProposalDecision {
+	d.SchemaVersion = SchemaVersion
+	d.BaseSHA, d.BaseTreeDigest = r.sess.Base.SHA, r.sess.Base.TreeDigest
+	d.Budget = r.state.Used
+	if d.Risk == "" {
+		d.Risk = "low"
+	}
+	if len(d.ExperienceIDs) == 0 && d.Method == "none" {
+		d.ExperienceIDs = r.ic.ExperienceIDs
+	}
+	return d
+}
+
+// ---- model loop ----
+
+func (r *run) loop(ctx context.Context) (ProposalDecision, error) {
+	for step := 0; ; step++ {
+		act, stopped, err := r.modelStep(ctx, step)
+		if err != nil {
+			return ProposalDecision{}, err
+		}
+		if stopped != nil {
+			return *stopped, nil
+		}
+		dec, done, err := r.dispatch(ctx, step, act)
+		if err != nil {
+			return ProposalDecision{}, err
+		}
+		if done {
+			return dec, nil
+		}
+		if r.strikes >= maxStrikes {
+			return r.stop(ReasonValidation, "too many rejected actions"), nil
+		}
+	}
+}
+
+type providerClass int
+
+const (
+	classRate providerClass = iota
+	classTransient
+	classDenied
+)
+
+func classify(err error) providerClass {
+	var pe ProviderError
+	switch {
+	case errors.Is(err, ErrRateLimited):
+		return classRate
+	case errors.As(err, &pe):
+		switch s := pe.ProviderStatus(); {
+		case s == 429:
+			return classRate
+		case s == 408 || s >= 500:
+			return classTransient
+		}
+		return classDenied
+	case errors.Is(err, ErrUnavailable), errors.Is(err, context.DeadlineExceeded):
+		return classTransient
+	}
+	var ne net.Error
+	if errors.As(err, &ne) {
+		return classTransient
+	}
+	return classDenied
+}
+
+func (r *run) maxRetries() int {
+	if r.c.MaxRetries > 0 {
+		return r.c.MaxRetries
+	}
+	return 2
+}
+
+// modelStep returns the next validated action. A completed step in the ledger
+// is replayed without a provider call and without a new reservation.
+func (r *run) modelStep(ctx context.Context, step int) (modelAction, *ProposalDecision, error) {
+	invalid, transient := 0, 0
+	for _, row := range r.rows[step] {
+		if row.Kind != KindModel {
+			continue
+		}
+		switch row.Outcome {
+		case OutcomeOK:
+			var act modelAction
+			if err := json.Unmarshal(row.Payload, &act); err != nil || act.Action == "" {
+				d := r.stop(ReasonReplay, "stored action cannot be replayed")
+				return modelAction{}, &d, nil
+			}
+			return act, nil, nil
+		case OutcomeInvalid:
+			invalid++
+		case OutcomeRateLimited, OutcomeUnavailable:
+			transient++
+		}
+	}
+	tries := 0
+	for _, row := range r.rows[step] {
+		if row.Kind == KindModel {
+			tries++
+		}
+	}
+	for try := tries; ; try++ {
+		if invalid > 1 {
+			d := r.stop(ReasonInvalidOutput, "the provider did not return a valid action")
+			return modelAction{}, &d, nil
+		}
+		if transient > r.maxRetries() {
+			d := r.stop(ReasonModelUnavailable, "the provider stayed unavailable or rate limited")
+			return modelAction{}, &d, nil
+		}
+		pc := promptContext{r: r.reg, s: r.sess, t: &r.tr, state: r.state, seed: r.seed}
+		sys, usr := pc.system(), pc.user()
+		est := EstimateTokens(sys) + EstimateTokens(usr)
+		remaining := r.state.RemainingTokens() - est
+		maxOut := int(min(int64(r.ic.Budget.MaxOutputTokens), remaining))
+		if maxOut < MinOutputTokens {
+			d := r.stop(ReasonBudget, ExhaustedTokens)
+			return modelAction{}, &d, nil
+		}
+		key := fmt.Sprintf("model:%d", r.state.Used.ModelCalls+1)
+		if d := r.reserve(ctx, Reservation{Key: key, ModelCalls: 1, Tokens: est + int64(maxOut)}); d != nil {
+			if r.fail != nil {
+				return modelAction{}, nil, r.fail
+			}
+			return modelAction{}, d, nil
+		}
+		started := r.c.now()
+		// The deadline is a duration on the curator clock, so a test clock and
+		// the real one bound the call the same way.
+		callCtx, cancel := context.WithTimeout(ctx, max(time.Millisecond, r.state.DeadlineAt.Sub(started)))
+		resp, err := r.c.Provider.Complete(callCtx, CompletionRequest{System: sys, User: usr, MaxTokens: maxOut})
+		cancel()
+		elapsed := time.Since(started).Milliseconds()
+		if elapsed < 0 {
+			elapsed = 0
+		}
+		inDigest := DigestOf(sys + usr)
+		if ctx.Err() != nil {
+			return modelAction{}, nil, ctx.Err()
+		}
+		row := Action{Step: step, Try: try, Kind: KindModel, Name: r.c.Provider.Name(), InputDigest: inDigest, DurationMS: elapsed}
+		if err != nil {
+			state, serr := r.c.Ledger.Settle(ctx, r.ic, Settlement{Key: key, TokenDelta: est - (est + int64(maxOut))})
+			if serr != nil {
+				return modelAction{}, nil, serr
+			}
+			r.state = state
+			class := classify(err)
+			row.InputTokens, row.Outcome = int(est), OutcomeUnavailable
+			if class == classRate {
+				row.Outcome = OutcomeRateLimited
+			}
+			if class == classDenied {
+				row.Outcome, row.Reason = OutcomeDenied, "provider-refused"
+			}
+			if rerr := r.record(ctx, row); rerr != nil {
+				return modelAction{}, nil, rerr
+			}
+			if class == classDenied {
+				d := r.stop(ReasonModelUnavailable, "provider refused the request")
+				return modelAction{}, &d, nil
+			}
+			transient++
+			if transient > r.maxRetries() {
+				continue
+			}
+			if serr := r.c.sleep(ctx, backoff(transient)); serr != nil {
+				return modelAction{}, nil, serr
+			}
+			continue
+		}
+		reserved := est + int64(maxOut)
+		actual := int64(resp.InputTokens) + int64(resp.OutputTokens)
+		if actual <= 0 {
+			actual = est + EstimateTokens(resp.Text)
+		}
+		overage := actual > reserved
+		state, serr := r.c.Ledger.Settle(ctx, r.ic, Settlement{Key: key, TokenDelta: actual - reserved, Overage: overage})
+		if serr != nil {
+			return modelAction{}, nil, serr
+		}
+		r.state = state
+		row.InputTokens, row.OutputTokens, row.OutputDigest = resp.InputTokens, resp.OutputTokens, DigestOf(resp.Text)
+		if len(policy.ScanSecrets("model", resp.Text)) > 0 {
+			row.Outcome, row.Reason = OutcomeDenied, ReasonUnsafeOutput
+			if rerr := r.record(ctx, row); rerr != nil {
+				return modelAction{}, nil, rerr
+			}
+			d := r.stop(ReasonUnsafeOutput, "the reply matched a secret pattern")
+			return modelAction{}, &d, nil
+		}
+		act, perr := parseAction(resp.Text)
+		if perr != nil {
+			row.Outcome, row.Reason = OutcomeInvalid, "malformed-reply"
+			if rerr := r.record(ctx, row); rerr != nil {
+				return modelAction{}, nil, rerr
+			}
+			invalid++
+			r.tr.note("your previous reply was not a single valid JSON action. Reply with one JSON object only.")
+			continue
+		}
+		payload, _ := json.Marshal(act)
+		row.Outcome, row.Payload, row.Reason = OutcomeOK, payload, act.Action
+		if overage {
+			row.Reason = OutcomeOverage
+		}
+		if rerr := r.record(ctx, row); rerr != nil {
+			return modelAction{}, nil, rerr
+		}
+		return act, nil, nil
+	}
+}
+
+func backoff(attempt int) time.Duration {
+	d := 250 * time.Millisecond << min(attempt, 4)
+	return min(d, 4*time.Second)
+}
+
+// dispatch validates an action against the registry and runs it. A tool the
+// registry does not hold is denied and ends the investigation, because a
+// model that asks for a shell, a URL or a merge has been steered by something
+// other than the task.
+func (r *run) dispatch(ctx context.Context, step int, act modelAction) (ProposalDecision, bool, error) {
+	tool, ok := r.reg.Lookup(act.Action)
+	if !ok {
+		if err := r.record(ctx, Action{Step: step, Kind: KindTool, Name: "unregistered", InputDigest: DigestOf(act.Action),
+			Outcome: OutcomeDenied, Reason: ReasonForbiddenTool}); err != nil {
+			return ProposalDecision{}, false, err
+		}
+		return r.stop(ReasonForbiddenTool, "requested action is not a registered tool"), true, nil
+	}
+	args, err := tool.Decode(act.Args)
+	if err != nil {
+		r.strikes++
+		r.tr.add(step, act.Action+" (arguments rejected)", `{"error":"invalid-arguments"}`)
+		return ProposalDecision{}, false, r.record(ctx, Action{Step: step, Kind: KindTool, Name: tool.Name,
+			InputDigest: DigestOf(string(act.Args)), Outcome: OutcomeInvalid, Reason: "invalid-arguments"})
+	}
+	if res := r.reserve(ctx, Reservation{Key: fmt.Sprintf("tool:%d", step), ToolSteps: 1, SourceFetches: boolInt(tool.Fetch)}); res != nil {
+		if r.fail != nil {
+			return ProposalDecision{}, false, r.fail
+		}
+		_ = r.record(ctx, Action{Step: step, Kind: KindTool, Name: tool.Name, Outcome: OutcomeExhausted, Reason: res.ReasonDetail})
+		return *res, true, nil
+	}
+	switch tool.Name {
+	case ToolAbstain:
+		return r.terminalAbstain(ctx, step, args.(abstainArgs))
+	case ToolProposePatch:
+		return r.terminalPropose(ctx, step, args.(Draft))
+	}
+	return r.runTool(ctx, step, tool, args, act.Args)
+}
+
+func boolInt(b bool) int {
+	if b {
+		return 1
+	}
+	return 0
+}
+
+func (r *run) runTool(ctx context.Context, step int, tool Tool, args any, raw json.RawMessage) (ProposalDecision, bool, error) {
+	row := Action{Step: step, Kind: KindTool, Name: tool.Name, InputDigest: DigestOf(string(raw))}
+	res, err := tool.Run(ctx, r.sess, args)
+	switch {
+	case errors.Is(err, ErrDenied):
+		row.Outcome, row.Reason = OutcomeDenied, ReasonScope
+		if rerr := r.record(ctx, row); rerr != nil {
+			return ProposalDecision{}, false, rerr
+		}
+		return r.stop(ReasonScope, "the request reached outside the attempt scope"), true, nil
+	case errors.Is(err, ErrNotFound), errors.Is(err, ErrInvalidArgs):
+		r.strikes++
+		row.Outcome, row.Reason = OutcomeInvalid, "not-found-or-invalid"
+		r.tr.add(step, tool.Name, `{"error":"not-found-or-invalid"}`)
+		return ProposalDecision{}, false, r.record(ctx, row)
+	case err != nil:
+		return ProposalDecision{}, false, err
+	}
+	body, merr := json.Marshal(res.Body)
+	if merr != nil || len(body) > 24<<10 {
+		return ProposalDecision{}, false, fmt.Errorf("tool %s returned an unbounded result", tool.Name)
+	}
+	if res.Bytes > 0 {
+		if d := r.reserve(ctx, Reservation{Key: fmt.Sprintf("bytes:%d", step), EvidenceBytes: int64(res.Bytes)}); d != nil {
+			if r.fail != nil {
+				return ProposalDecision{}, false, r.fail
+			}
+			row.Outcome, row.Reason = OutcomeExhausted, d.ReasonDetail
+			_ = r.record(ctx, row)
+			return *d, true, nil
+		}
+	}
+	row.Outcome, row.OutputDigest, row.EvidenceIDs = OutcomeOK, DigestOf(string(body)), res.EvidenceIDs
+	if rerr := r.record(ctx, row); rerr != nil {
+		return ProposalDecision{}, false, rerr
+	}
+	r.tr.add(step, tool.Name+" "+string(raw), string(body))
+	return ProposalDecision{}, false, nil
+}
+
+var abstainReasons = map[string]string{
+	"insufficient-evidence": DecisionInsufficient,
+	"conflicting-sources":   DecisionEscalate,
+	"no-change-needed":      DecisionNoChange,
+	"out-of-scope":          DecisionInsufficient,
+}
+
+func (r *run) terminalAbstain(ctx context.Context, step int, a abstainArgs) (ProposalDecision, bool, error) {
+	decision, ok := abstainReasons[a.Reason]
+	if !ok {
+		r.strikes++
+		r.tr.add(step, ToolAbstain, `{"error":"unknown-abstain-reason"}`)
+		return ProposalDecision{}, false, r.record(ctx, Action{Step: step, Kind: KindValidate, Name: ToolAbstain, Outcome: OutcomeInvalid, Reason: "unknown-abstain-reason"})
+	}
+	if err := r.record(ctx, Action{Step: step, Kind: KindDecide, Name: ToolAbstain, InputDigest: DigestOf(a.Reason), Outcome: OutcomeOK, Reason: a.Reason}); err != nil {
+		return ProposalDecision{}, false, err
+	}
+	d := r.none(decision, ReasonModelAbstained, "The model abstained: "+a.Reason)
+	d.ReasonDetail = a.Reason
+	d.Method, d.Model = "model", r.c.Provider.Name()
+	if decision == DecisionEscalate {
+		d.AbstainReason = ReasonConflict
+	}
+	return d, true, nil
+}
+
+func (r *run) terminalPropose(ctx context.Context, step int, draft Draft) (ProposalDecision, bool, error) {
+	dec, v := BuildDecision(ctx, BuildEnv{Session: r.sess, Paths: r.c.Paths, Limits: r.lim, Model: r.c.Provider.Name()}, draft)
+	row := Action{Step: step, Kind: KindValidate, Name: ToolProposePatch}
+	if v == nil {
+		row.Outcome, row.OutputDigest = OutcomeOK, "sha256:"+dec.Digest()
+		for _, c := range dec.Claims {
+			row.EvidenceIDs = append(row.EvidenceIDs, c.EvidenceIDs...)
+		}
+		return dec, true, r.record(ctx, row)
+	}
+	row.Outcome, row.Reason = OutcomeRejected, v.Code
+	if err := r.record(ctx, row); err != nil {
+		return ProposalDecision{}, false, err
+	}
+	switch v.Code {
+	case CodeSecondaryOnly:
+		return r.stop(ReasonSecondaryOnly, v.Code), true, nil
+	case CodeConflict:
+		return r.stop(ReasonConflict, v.Code), true, nil
+	case CodeStaleBase:
+		return r.stop(ReasonStaleBase, v.Code), true, nil
+	case "scope-violation":
+		return r.stop(ReasonScope, v.Code), true, nil
+	}
+	if v.Fatal() {
+		return r.stop(ReasonUnsafeOutput, v.Code), true, nil
+	}
+	r.strikes++
+	r.tr.add(step, ToolProposePatch+" (rejected)", fmt.Sprintf(`{"rejected":%q,"detail":%q}`, v.Code, clip(v.Detail, 200)))
+	if r.strikes >= maxStrikes {
+		return r.stop(ReasonValidation, v.Code), true, nil
+	}
+	return ProposalDecision{}, false, nil
+}

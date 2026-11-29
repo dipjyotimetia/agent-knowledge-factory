@@ -1,0 +1,65 @@
+{
+  "schema_version": 2,
+  "decision": "update",
+  "method": "model",
+  "summary": "update: 1 file change(s) from 1 claim(s) over 1 source(s). 0 sentence(s) need reviewer confirmation and are not machine-verified.",
+  "rationale": "The policy names sscc_code.",
+  "uncertainty": "none",
+  "risk_level": "medium",
+  "base_sha": "0123456789abcdef0123456789abcdef01234567",
+  "base_tree_digest": "tree-digest-1",
+  "edits": [
+    {
+      "path": "runbooks/pallet-labelling.md",
+      "old": "Warehouse staff must print the pallet label using the `label_code` field.",
+      "new": "Warehouse staff must print the pallet label using the `sscc_code` field.",
+      "claim_ids": ["c1"]
+    }
+  ],
+  "claims": [
+    {
+      "claim": "pallet label is printed using sscc_code",
+      "evidence_ids": ["labelling-policy"],
+      "id": "c1",
+      "subject": "pallet label",
+      "predicate": "is printed using",
+      "value": "sscc_code",
+      "scope": "workspace",
+      "evidence_spans": [
+        {
+          "snapshot_id": "labelling-policy",
+          "evidence_id": "labelling-policy",
+          "digest": "sha256:22c5937113c6de13ec985e4c1571d7cecb086f8ad057b175f09d6f1b1cf08a88",
+          "start_byte": 20,
+          "end_byte": 92,
+          "start_line": 3,
+          "end_line": 3,
+          "quote_sha256": "0bf3cc4d3c35b0f3da99d7bad5674b955ca64cd213fec35d283cc3cb2f5bbfcc"
+        }
+      ]
+    }
+  ],
+  "operations": [
+    {
+      "op": "replace",
+      "path": "runbooks/pallet-labelling.md",
+      "old_digest": "sha256:31b38af07f2188ad1e5136b772d20ebcb4517933dadafc4fc63643d36738d6ce",
+      "hunks": 1,
+      "bytes": 76,
+      "claim_ids": ["c1"]
+    }
+  ],
+  "affected_knowledge_uris": ["kb://ops/runbooks/pallet-labelling"],
+  "evaluation_intent": {"queries": ["pallet label field"]},
+  "source_revisions": [
+    {
+      "location": "github://acme/ops/policies/labelling-policy.md",
+      "revision": "1111111111111111111111111111111111111111",
+      "digest": "sha256:22c5937113c6de13ec985e4c1571d7cecb086f8ad057b175f09d6f1b1cf08a88"
+    }
+  ],
+  "target_knowledge_paths": ["runbooks/pallet-labelling.md"],
+  "model": "fake-model",
+  "prompt_version": "akf-curator/1",
+  "budget": {"model_calls": 1, "source_fetches": 0, "tool_steps": 1, "tokens": 480, "evidence_bytes": 295}
+}

@@ -21,17 +21,31 @@ type Evidence struct {
 	Content        string
 }
 
-// Edit replaces one exact occurrence of Old with New in Path.
+// Edit replaces one exact occurrence of Old with New in Path. An empty Old on
+// a path that is not in the tree creates the file. ClaimIDs names the claims
+// that justify this edit. It is set on grounded (spans-v1) proposals only.
 type Edit struct {
-	Path string `json:"path"`
-	Old  string `json:"old"`
-	New  string `json:"new"`
+	Path     string   `json:"path"`
+	Old      string   `json:"old"`
+	New      string   `json:"new"`
+	ClaimIDs []string `json:"claim_ids,omitempty"`
 }
 
-// Claim ties one sentence to evidence ids.
+// Claim ties one statement to evidence. The first two fields are the legacy
+// shape. A spans-v1 claim also carries a structured subject, predicate, value
+// and scope, and exact evidence spans. Ack lists sentences the author could
+// not tie to a quote. A reviewer must confirm each one. They are never
+// described as verified.
 type Claim struct {
-	Claim       string   `json:"claim"`
-	EvidenceIDs []string `json:"evidence_ids"`
+	Claim       string         `json:"claim"`
+	EvidenceIDs []string       `json:"evidence_ids"`
+	ID          string         `json:"id,omitempty"`
+	Subject     string         `json:"subject,omitempty"`
+	Predicate   string         `json:"predicate,omitempty"`
+	Value       string         `json:"value,omitempty"`
+	Scope       string         `json:"scope,omitempty"`
+	Spans       []EvidenceSpan `json:"evidence_spans,omitempty"`
+	Ack         []string       `json:"ack,omitempty"`
 }
 
 // Proposal is a reviewable change. Decision update is the only decision with edits.
@@ -63,20 +77,23 @@ type Modeler interface {
 
 // Request is everything the curator may see. Golden answers must not be copied in.
 type Request struct {
-	GapID         string
-	Category      string
-	Summary       string
-	Observed      string
-	Expected      string
-	Suggested     *Edit
-	Feedback      []string
-	Files         map[string]string
-	Evidence      []Evidence
-	Rules         []Rule
-	Advisor       Modeler
-	MaxModelCalls int
-	ModelCalls    int
-	MaxTokens     int
+	GapID     string
+	Category  string
+	Summary   string
+	Observed  string
+	Expected  string
+	Suggested *Edit
+	Feedback  []string
+	Files     map[string]string
+	Evidence  []Evidence
+	Rules     []Rule
+	// StrictSuggested stops a suggested edit from being authorised by a token
+	// that merely occurs in evidence. The edit text must appear verbatim.
+	StrictSuggested bool
+	Advisor         Modeler
+	MaxModelCalls   int
+	ModelCalls      int
+	MaxTokens       int
 }
 
 // Classify maps a gap category onto the curator decision family.
@@ -106,7 +123,36 @@ type Rule struct {
 	EvidencePattern    string
 	KnowledgePattern   string
 	SchemaPathSuffix   string
+	// SkillSlug, when set, lets a missing-procedure gap create
+	// skills/<slug>/SKILL.md from the evidence line EvidencePattern matches.
+	SkillSlug        string
+	SkillDescription string
 }
+
+// Validate rejects a rule whose patterns do not compile or capture nothing.
+func (r Rule) Validate() error {
+	if r.ID == "" {
+		return fmt.Errorf("extractor needs an id")
+	}
+	for name, pattern := range map[string]string{"evidence_pattern": r.EvidencePattern, "knowledge_pattern": r.KnowledgePattern} {
+		if pattern == "" {
+			return fmt.Errorf("extractor %s needs %s", r.ID, name)
+		}
+		re, err := regexp.Compile(pattern)
+		if err != nil {
+			return fmt.Errorf("extractor %s %s: %w", r.ID, name, err)
+		}
+		if re.NumSubexp() < 1 {
+			return fmt.Errorf("extractor %s %s needs one capture group", r.ID, name)
+		}
+	}
+	if r.SkillSlug != "" && !skillSlugRE.MatchString(r.SkillSlug) {
+		return fmt.Errorf("extractor %s skill_slug is not a safe name", r.ID)
+	}
+	return nil
+}
+
+var skillSlugRE = regexp.MustCompile(`^[a-z0-9]+(?:-[a-z0-9]+){0,7}$`)
 
 // RulesByName resolves configured rule ids. An empty list is not an error.
 func RulesByName(names []string) ([]Rule, error) {
@@ -133,6 +179,8 @@ func BankingDedupeRule() Rule {
 		EvidencePattern:    "deduplicate by `([A-Za-z0-9_]+)`",
 		KnowledgePattern:   "deduplicate by `([A-Za-z0-9_]+)`",
 		SchemaPathSuffix:   "movement-lifecycle-event.avsc",
+		SkillSlug:          "movement-event-dedupe",
+		SkillDescription:   "Deduplicate movement lifecycle events using the authoritative contract field.",
 	}
 }
 
@@ -239,6 +287,14 @@ func Validate(req Request, prop Proposal) error {
 	if len(prop.Claims) == 0 {
 		return fmt.Errorf("update has no claim-to-evidence map")
 	}
+	if Structured(prop.Claims) {
+		// spans-v1: every claim carries verified spans. Token occurrence is
+		// not enough, so the legacy token checks below do not apply.
+		if v := GroundEdits(GroundEnv{Files: req.Files, Evidence: req.Evidence, StrictDigest: true, Limits: DefaultLimits()}, prop.Edits, prop.Claims); v != nil {
+			return v
+		}
+		return nil
+	}
 	byID := map[string]Evidence{}
 	for _, ev := range req.Evidence {
 		byID[ev.ID] = ev
@@ -281,6 +337,19 @@ func Validate(req Request, prop Proposal) error {
 		}
 	}
 	return nil
+}
+
+// Structured reports whether every claim carries evidence spans (spans-v1).
+func Structured(claims []Claim) bool {
+	if len(claims) == 0 {
+		return false
+	}
+	for _, c := range claims {
+		if len(c.Spans) == 0 {
+			return false
+		}
+	}
+	return true
 }
 
 func oneLine(value string) string {
@@ -336,7 +405,7 @@ func applySuggested(req Request, authoritative []Evidence, prop *Proposal) {
 		if ev.Classification != "contract" && ev.Classification != "policy" {
 			continue
 		}
-		if strings.Contains(ev.Content, edit.New) || tokenGrounded(ev.Content, edit.New) {
+		if strings.Contains(ev.Content, edit.New) || (!req.StrictSuggested && tokenGrounded(ev.Content, edit.New)) {
 			ids = append(ids, ev.ID)
 		}
 	}
@@ -523,44 +592,52 @@ func containsEvidenceSentence(newText string, cited map[string]Evidence) bool {
 }
 
 func createSkill(prop *Proposal, req Request) error {
-	var sentence, key string
-	var ids []string
-	for _, ev := range req.Evidence {
-		if ev.Classification != "contract" && ev.Classification != "policy" {
+	for _, rule := range req.Rules {
+		if rule.SkillSlug == "" {
 			continue
 		}
-		for _, line := range strings.Split(ev.Content, "\n") {
-			if !strings.Contains(line, "deduplicate by `") {
+		re, err := regexp.Compile(rule.EvidencePattern)
+		if err != nil {
+			return err
+		}
+		var sentence, key string
+		var ids []string
+		for _, ev := range req.Evidence {
+			if ev.Classification != "contract" && ev.Classification != "policy" {
 				continue
 			}
-			sentence = strings.TrimSpace(line)
-			match := tokenRE.FindStringSubmatch(line)
-			if match != nil {
-				key = match[1]
+			for _, line := range strings.Split(ev.Content, "\n") {
+				if match := re.FindStringSubmatch(line); match != nil {
+					sentence, key = strings.TrimSpace(line), match[1]
+					ids = append(ids, ev.ID)
+					break
+				}
 			}
-			ids = append(ids, ev.ID)
-			break
+			if sentence != "" {
+				break
+			}
 		}
-		if sentence != "" {
-			break
+		if sentence == "" || key == "" {
+			continue
 		}
-	}
-	if sentence == "" || key == "" {
+		path := "skills/" + rule.SkillSlug + "/SKILL.md"
+		if _, exists := req.Files[path]; exists {
+			return nil
+		}
+		description := rule.SkillDescription
+		if description == "" {
+			description = "Procedure recorded from an authoritative source."
+		}
+		body := "---\nname: " + rule.SkillSlug + "\ndescription: " + description + "\n---\n\n" + sentence + "\n"
+		prop.Edits = []Edit{{Path: path, Old: "", New: body}}
+		prop.TargetPaths = []string{path}
+		prop.Decision = "create-skill"
+		prop.Claims = []Claim{{
+			Claim:       "New skill records the contract sentence for `" + key + "`.",
+			EvidenceIDs: ids,
+		}}
 		return nil
 	}
-	slug := "movement-event-dedupe"
-	path := "skills/" + slug + "/SKILL.md"
-	if _, exists := req.Files[path]; exists {
-		return nil
-	}
-	body := "---\nname: " + slug + "\ndescription: Deduplicate movement lifecycle events using the authoritative contract field.\n---\n\n" + sentence + "\n"
-	prop.Edits = []Edit{{Path: path, Old: "", New: body}}
-	prop.TargetPaths = []string{path}
-	prop.Decision = "create-skill"
-	prop.Claims = []Claim{{
-		Claim:       "New skill records the contract sentence for `" + key + "`.",
-		EvidenceIDs: ids,
-	}}
 	return nil
 }
 

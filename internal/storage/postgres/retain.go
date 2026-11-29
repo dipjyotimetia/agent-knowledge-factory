@@ -31,6 +31,9 @@ func (db *DB) EnforceRetention(ctx context.Context, workspaceID string) error {
 		if _, err := tx.Exec(ctx, `DELETE FROM trace_records WHERE workspace_id=$1 AND expires_at<=clock_timestamp()`, workspaceID); err != nil {
 			return err
 		}
+		if _, err := tx.Exec(ctx, `DELETE FROM curator_payloads WHERE workspace_id=$1 AND expires_at<=clock_timestamp()`, workspaceID); err != nil {
+			return err
+		}
 		if err := enforceExperienceRetention(ctx, tx, workspaceID); err != nil {
 			return err
 		}

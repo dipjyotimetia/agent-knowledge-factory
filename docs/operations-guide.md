@@ -245,9 +245,9 @@ Process environment overrides the YAML file passed with `-config`, `--config`, o
 | `GITHUB_APP_TOKEN` | Used only when `GITHUB_APP_ID` is empty | empty | a local stand-in token |
 | `GITHUB_WEBHOOK_SECRET` | HMAC key for `X-Hub-Signature-256` | empty, and then every webhook is rejected | a random secret |
 | `GITHUB_READONLY_TOKEN` | Read token for a source with `credential_ref: env:GITHUB_READONLY_TOKEN` | empty | a fine-grained read token |
-| `AKF_MODEL_BASE_URL` | OpenAI-compatible base URL, used only when the API key is set | `https://api.openai.com/v1` | `https://api.openai.com/v1` |
-| `AKF_MODEL_API_KEY` | When set, the worker's advisor is `model.Gate` after the deterministic curator abstains | empty, deterministic curator only | a provider key |
-| `AKF_MODEL_NAME` | Model name passed to that provider | empty | the model id your provider expects |
+| `AKF_MODEL_BASE_URL` | OpenAI-compatible base URL. Must be HTTPS. Overrides `curation.model.base_url` | `https://api.openai.com/v1` | `https://api.openai.com/v1` |
+| `AKF_MODEL_API_KEY` | Provider key. It enables nothing by itself: `curation.model.enabled` must also be true, and the worker refuses to start with `enabled` and no key | empty | a provider key |
+| `AKF_MODEL_NAME` | Model name. Overrides `curation.model.name` | empty | the model id your provider expects |
 | `TEMPORAL_ADDRESS` | Frontend host:port | empty, and curation is not started | `localhost:7233` |
 | `TEMPORAL_NAMESPACE` | Temporal namespace | `default` | `default` |
 | `TEMPORAL_TASK_QUEUE` | Prefix for the V2 workspace queue | `knowledge-curator` | `knowledge-curator` |
@@ -263,7 +263,7 @@ Process environment overrides the YAML file passed with `-config`, `--config`, o
 
 `RUN_GITHUB_SANDBOX` is a GitHub Actions repository variable, not a process environment variable. See section 10.
 
-Leave `AKF_MODEL_API_KEY` empty to keep the deterministic curator. The banking demo does that. The binary requires an explicit model name for reliable provider routing.
+Leave `curation.model` unset to keep the deterministic curator. The banking demo does that. With a key set and no `curation.model.enabled`, the worker logs that the key is unused. See [Bounded agentic curator](runbooks/agentic-curator.md) for budgets, the data policy and the provider interface.
 
 ### YAML fields
 
@@ -295,10 +295,19 @@ File: path in `AKF_CONFIG`. Sample: `examples/banking/config.yaml`.
 | `sources[].allow_hosts`, `allow_paths` | Fetch allowlist | |
 | `sources[].paths` | Files fetched at the pin | |
 | `sources[].classification` | Prefix to classification | |
-| `curation.rules` | Rule names. A missing list uses `movement-dedupe-key` | that one rule |
-| `curation.max_model_calls` | Advisor budget | 4 when unset or not positive |
-| `curation.max_source_fetches` | Evidence fetch budget | 20 |
-| `curation.max_tokens` | Token budget passed to the advisor | 8000 |
+| `curation.rules` | Named deterministic extractors. Only `movement-dedupe-key` exists. No rule is enabled by default (changed in KF-28) | none |
+| `curation.extractors[]` | Inline extractor: `id`, `evidence_pattern`, `knowledge_pattern` (each needs one capture group), optional `evidence_path_suffix`, `schema_path_suffix`, `skill_slug`, `skill_description` | none |
+| `curation.max_model_calls` | Model calls per attempt, retries included. Hard maximum 16 | 4 when unset or not positive |
+| `curation.max_source_fetches` | Source fetches per attempt, also checked before any request leaves the process. Hard maximum 100 | 20 |
+| `curation.max_tokens` | Total input and output tokens per attempt. Hard maximum 100000 | 8000 |
+| `curation.max_tool_steps` | Tool steps per attempt. Hard maximum 40 | 10 |
+| `curation.max_wall_time` | Wall time per attempt, `1s` to `10m` | `2m` |
+| `curation.max_evidence_bytes` | Evidence and context bytes shown to the model. Hard maximum 256 KiB | 64 KiB |
+| `curation.max_output_tokens` | Largest single completion. Hard maximum 8000 | 1500 |
+| `curation.allowed_paths` | Optional prefixes a proposal may edit. Empty allows any visible markdown path | empty |
+| `curation.model.enabled` | Allow a model provider | `false` |
+| `curation.model.allow_data_transfer` | Workspace data policy. Both flags must be true before content is sent | `false` |
+| `curation.model.base_url`, `curation.model.name` | Provider endpoint and model id | OpenAI URL, empty |
 | `curation.cases` | Required publication retrieval suite. `kfactory eval` uses it by default. | empty |
 | `curation.max_investigations` | Workspace slots for running and reviewing attempts. | 4 |
 | `curation.review_reminder` | Go duration until a review reminder is recorded. | `168h` |
@@ -610,6 +619,10 @@ The same form is used for `factory-worker` and `kfactory`. The job has `id-token
 | Publication operation is rejected | Inspect the receipt and audit event for the gate outcome. |
 | `kfactory audit verify` fails | A row was deleted or rewritten. Retention does not do this. Investigate `audit_events` before continuing. |
 | `kfactory export` refuses the payload | A gap field matched the secret redactor. Fix the stored summary before exporting. |
+| A gap is `insufficient-evidence` with `budget-exhausted:<cap>` | The attempt hit a model call, fetch, step, token, wall-time or evidence limit. Raise the limit in `curation` (up to the hard maximum) or narrow the sources. Inspect `curator_actions` and `curator_budgets` for the attempt. |
+| A gap is `insufficient-evidence` with `no-curator-configured` | No extractor and no model are configured. Add `curation.rules`, `curation.extractors` or `curation.model`. |
+| A gap is `insufficient-evidence` with `data-policy`, `model-unavailable`, `invalid-model-output`, `forbidden-tool`, `scope-violation`, `unsafe-output` or `validation-failed` | See the stop codes in the [agentic curator runbook](runbooks/agentic-curator.md). Nothing was proposed. |
+| A gap is `insufficient-evidence` with `secondary-only` or `conflicting-sources` | Only secondary evidence supports the change, or authoritative sources disagree. Add an authoritative source or resolve the conflict. |
 | Experience route answers 503 `experience_disabled` | Set `experience.enabled: true` and restart. Check the application database. |
 | Experience route answers 403 `actor_required` | Give the token an `actor_id`. A credential without one cannot submit. |
 | Experience batch answers 409 | A client event ID was reused with different content. Use a new ID for changed content. |
@@ -621,7 +634,7 @@ The same form is used for `factory-worker` and `kfactory`. The job has `id-token
 
 ## 13. Known limitations and deferred work
 
-Shipped here: stdio MCP, the control API, Postgres full text, GitHub plus read-only Notion and Slack sources, a deterministic curator plus an optional OpenAI-compatible advisor, pull requests without merge, evaluation gates, hash-chained audit, retention, export, Temporal Cloud API-key or mTLS dialing, and KF-11 through KF-21 (`specs/`).
+Shipped here: stdio MCP, the control API, Postgres full text, GitHub plus read-only Notion and Slack sources, configured deterministic extractors plus an optional bounded model investigation (OpenAI-compatible), pull requests without merge, evaluation gates, hash-chained audit, retention, export, Temporal Cloud API-key or mTLS dialing, and KF-11 through KF-21 (`specs/`).
 
 `deployments/otel-collector.yaml` is optional. `make dev-up-otel` only starts the collector. Trace intake reads a JSON file named by `trace_ref`. Search stays full text unless `SEARCH_MODE=hybrid`. `docs/sql/pgvector.sql` is not applied by the migrations.
 
