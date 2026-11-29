@@ -17,6 +17,7 @@ import (
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/curator"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/gaps"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/index"
+	"github.com/dipjyotimetia/agent-knowledge-factory/internal/learning/discovery"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/model"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/publication"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/runtime"
@@ -118,6 +119,18 @@ func main() {
 			Model:   os.Getenv("AKF_MODEL_NAME"),
 		}, MaxTokens: tokens}
 	}
+	if cfg.Learning.DiscoveryEnabled {
+		paused := os.Getenv("AKF_PAUSE_INTAKE") == "1"
+		discoverer := discovery.New(db, cfg.Workspace.ID, cfg.Learning)
+		discoverer.Gaps, discoverer.Starter, discoverer.Effects, discoverer.Paused = gaps.NewService(db), starter, releases, paused
+		w.RegisterWorkflow(workflows.DiscoverLearningWorkflow)
+		w.RegisterActivity(&workflows.DiscoveryActivities{Service: discoverer})
+		if !paused {
+			if err := createSchedule(ctx, temporalClient, workflows.DiscoverySchedule(cfg.Workspace.ID, queue, discoverer.Settings.Interval)); err != nil {
+				log.Error("discovery schedule", "err", err)
+			}
+		}
+	}
 	w.RegisterActivity(&workflows.InvestigationActivities{Store: attempts, Steps: steps, Starter: starter, Reminder: reminder, ParkAfter: park, PauseIntake: os.Getenv("AKF_PAUSE_INTAKE") == "1"})
 	workerCtx, stop := signal.NotifyContext(ctx, syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
@@ -159,11 +172,17 @@ func ensureCurationSchedule(ctx context.Context, c client.Client, queue, workspa
 }
 
 func ensureSchedule(ctx context.Context, c client.Client, queue, id string, fn any, every time.Duration, arg any) error {
-	_, err := c.ScheduleClient().Create(ctx, client.ScheduleOptions{
+	return createSchedule(ctx, c, client.ScheduleOptions{
 		ID: id, Overlap: enums.SCHEDULE_OVERLAP_POLICY_SKIP,
 		Spec:   client.ScheduleSpec{Intervals: []client.ScheduleIntervalSpec{{Every: every}}},
 		Action: &client.ScheduleWorkflowAction{ID: id, Workflow: fn, TaskQueue: queue, Args: []any{arg}},
 	})
+}
+
+// createSchedule creates a schedule once. An existing schedule is left as it is,
+// so changing an interval means deleting the schedule and restarting the worker.
+func createSchedule(ctx context.Context, c client.Client, opts client.ScheduleOptions) error {
+	_, err := c.ScheduleClient().Create(ctx, opts)
 	var existing *serviceerror.AlreadyExists
 	if errors.As(err, &existing) || errors.Is(err, temporal.ErrScheduleAlreadyRunning) {
 		return nil

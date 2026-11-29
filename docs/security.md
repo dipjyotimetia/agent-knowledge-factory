@@ -71,6 +71,19 @@ KF-26 stores sanitised signals from task runs. The full operator and privacy gui
 - **Retention.** Content, links and summaries expire with workspace retention (or `experience.retention_days`). Receipts hold a reason code and a digest of accepted content only, and outlive content. A digest is not anonymous. Expired content is never restored from a receipt. Retention audits counts only.
 - **Failure behaviour.** A missing store, a disabled flag, a missing actor and a cancelled request all store nothing. The cancelled and store-failure responses are retryable and a retry is counted once. Metrics have no ID or payload labels.
 
+## Gap discovery
+
+KF-27 derives learning candidates from experience events. The operator guide is [Gap discovery](runbooks/gap-discovery.md). The security properties are:
+
+- **Not authority.** A candidate is an untrusted hypothesis. It has no write path to evidence, proposals, publication or sources. The detector holds no forge, source or model client. Every gap it creates enters the normal investigation queue, where claims still have to resolve to pinned evidence and a human merges.
+- **Identity.** Gaps are filed under the synthetic actor `detector`, built by worker code. The name is reserved: no bearer token, stdio binding, trace owner or operator can take it, and a client's own gap with the same `client_event_id` does not collide with the detector's. The candidate routes need a `curator` or `reviewer` token and no route triggers a scan, so an agent cannot invoke the detector as a privileged actor.
+- **Non-knowledge failures abstain.** Timeouts, network, authentication, rate limits, outages and unknown failures are classified from a trusted code policy and never make a candidate eligible. A retrieval miss or failed check in a run that also had an infrastructure error is recorded as ambiguous and not counted. A failure after retrieval alone is treated as correlation. Gap text says hypothesis and claims no root cause.
+- **No content.** Detectors read typed fields only. Correction text is stripped before detection and never reaches a candidate, signal, gap, audit record, metric or API response. Task kind and knowledge URI are re-validated before they enter gap text. Signals hold event, run and actor identifiers and enumerated reasons.
+- **Abuse limits.** Eligibility counts distinct runs, optionally distinct actors. Scans touch at most 100 candidates, at most 20 new gaps are created per rolling 24 hours, excess stays visible as backlog, and operators can dismiss with a reason. The observed release is a client claim and can split signatures. The scan and daily quotas bound that fan-out.
+- **Isolation.** All four tables carry `workspace_id` with forced row-level security and `USING` and `WITH CHECK` policies. Cross-workspace reads answer 404. The checkpoint is per workspace and the scan and quota take per-workspace advisory locks.
+- **Operator control.** A database trigger lets only the operator role dismiss a candidate and forbids reopening one. Dismissal, expiry, eligibility, linking and failed links write audit records with counts and codes only. A linked candidate is the receipt for its gap and is neither expired nor deleted.
+- **Failure behaviour.** A missing store, a disabled flag or a cancelled context fails the scan without advancing the checkpoint. A moved checkpoint abandons the page. A crash between claim, gap creation and investigation start is recovered by the idempotent outbox.
+
 ## MCP
 
 v1 serves MCP over stdio. The process is bound to the workspace in its config. HTTP MCP is not exposed, so the remote MCP authorization profile is not required yet. The control API uses bearer tokens on `/v1/*`.

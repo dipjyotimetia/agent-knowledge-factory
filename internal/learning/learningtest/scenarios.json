@@ -1,0 +1,900 @@
+{
+ "scenarios": [
+  {
+   "name": "three-stale-refs",
+   "note": "27-A: three independent runs cite the same entity and hit a stale guidance error",
+   "runs": [
+    {
+     "id": "r1",
+     "actor": "qe-1",
+     "task": "payment-reconciliation",
+     "offset_minutes": 10,
+     "outcome": "failure",
+     "used": [
+      "kb://banking/events/movement-lifecycle"
+     ],
+     "tool_errors": [
+      "knowledge_stale"
+     ]
+    },
+    {
+     "id": "r2",
+     "actor": "qe-2",
+     "task": "payment-reconciliation",
+     "offset_minutes": 20,
+     "outcome": "failure",
+     "used": [
+      "kb://banking/events/movement-lifecycle"
+     ],
+     "tool_errors": [
+      "knowledge_stale"
+     ]
+    },
+    {
+     "id": "r3",
+     "actor": "qe-3",
+     "task": "payment-reconciliation",
+     "offset_minutes": 30,
+     "outcome": "failure",
+     "used": [
+      "kb://banking/events/movement-lifecycle"
+     ],
+     "tool_errors": [
+      "knowledge_stale"
+     ]
+    }
+   ],
+   "want": [
+    {
+     "kind": "recurring-knowledge-failure",
+     "reason": "stale_ref",
+     "entity": "kb://banking/events/movement-lifecycle",
+     "release": "3f2a9c1d5b7e4a60918c2d4e6f8a0b1c3d5e7f90",
+     "task": "payment-reconciliation",
+     "status": "eligible",
+     "distinct": 3,
+     "reasons": [
+      "stale_ref",
+      "threshold_met"
+     ]
+    }
+   ],
+   "gaps": 1
+  },
+  {
+   "name": "retries-are-one-run",
+   "note": "27-A: one run with many retried failures plus one more run is two runs, not six",
+   "runs": [
+    {
+     "id": "r1",
+     "actor": "qe-1",
+     "task": "payment-reconciliation",
+     "offset_minutes": 10,
+     "outcome": "failure",
+     "used": [
+      "kb://banking/events/movement-lifecycle"
+     ],
+     "tool_errors": [
+      "knowledge_stale"
+     ],
+     "retries": 4
+    },
+    {
+     "id": "r2",
+     "actor": "qe-2",
+     "task": "payment-reconciliation",
+     "offset_minutes": 20,
+     "outcome": "failure",
+     "used": [
+      "kb://banking/events/movement-lifecycle"
+     ],
+     "tool_errors": [
+      "knowledge_stale"
+     ]
+    }
+   ],
+   "want": [
+    {
+     "kind": "recurring-knowledge-failure",
+     "reason": "stale_ref",
+     "entity": "kb://banking/events/movement-lifecycle",
+     "release": "3f2a9c1d5b7e4a60918c2d4e6f8a0b1c3d5e7f90",
+     "task": "payment-reconciliation",
+     "status": "observed",
+     "distinct": 2,
+     "reasons": [
+      "below_threshold"
+     ]
+    }
+   ],
+   "gaps": 0
+  },
+  {
+   "name": "retried-run-plus-two",
+   "note": "27-A: three runs where one run retried five times is exactly three distinct runs",
+   "runs": [
+    {
+     "id": "r1",
+     "actor": "qe-1",
+     "task": "payment-reconciliation",
+     "offset_minutes": 10,
+     "outcome": "failure",
+     "used": [
+      "kb://banking/events/movement-lifecycle"
+     ],
+     "tool_errors": [
+      "knowledge_stale"
+     ],
+     "retries": 5
+    },
+    {
+     "id": "r2",
+     "actor": "qe-2",
+     "task": "payment-reconciliation",
+     "offset_minutes": 20,
+     "outcome": "failure",
+     "used": [
+      "kb://banking/events/movement-lifecycle"
+     ],
+     "tool_errors": [
+      "knowledge_stale"
+     ]
+    },
+    {
+     "id": "r3",
+     "actor": "qe-3",
+     "task": "payment-reconciliation",
+     "offset_minutes": 30,
+     "outcome": "failure",
+     "used": [
+      "kb://banking/events/movement-lifecycle"
+     ],
+     "tool_errors": [
+      "knowledge_stale"
+     ]
+    }
+   ],
+   "want": [
+    {
+     "kind": "recurring-knowledge-failure",
+     "reason": "stale_ref",
+     "entity": "kb://banking/events/movement-lifecycle",
+     "release": "3f2a9c1d5b7e4a60918c2d4e6f8a0b1c3d5e7f90",
+     "task": "payment-reconciliation",
+     "status": "eligible",
+     "distinct": 3
+    }
+   ],
+   "gaps": 1
+  },
+  {
+   "name": "infrastructure-only",
+   "note": "27-B: timeouts, auth and rate limits alone are never eligible and create no candidate",
+   "runs": [
+    {
+     "id": "r1",
+     "actor": "qe-1",
+     "task": "payment-reconciliation",
+     "offset_minutes": 10,
+     "outcome": "failure",
+     "used": [
+      "kb://banking/events/movement-lifecycle"
+     ],
+     "tool_errors": [
+      "tool_timeout"
+     ]
+    },
+    {
+     "id": "r2",
+     "actor": "qe-2",
+     "task": "payment-reconciliation",
+     "offset_minutes": 20,
+     "outcome": "failure",
+     "used": [
+      "kb://banking/events/movement-lifecycle"
+     ],
+     "tool_errors": [
+      "auth_failed"
+     ]
+    },
+    {
+     "id": "r3",
+     "actor": "qe-3",
+     "task": "payment-reconciliation",
+     "offset_minutes": 30,
+     "outcome": "failure",
+     "used": [
+      "kb://banking/events/movement-lifecycle"
+     ],
+     "tool_errors": [
+      "rate_limit_exceeded"
+     ]
+    },
+    {
+     "id": "r4",
+     "actor": "qe-4",
+     "task": "payment-reconciliation",
+     "offset_minutes": 40,
+     "outcome": "failure",
+     "used": [
+      "kb://banking/events/movement-lifecycle"
+     ],
+     "tool_errors": [
+      "http_503"
+     ]
+    }
+   ],
+   "want": [],
+   "gaps": 0
+  },
+  {
+   "name": "unknown-failures",
+   "note": "27-B: failure after retrieval alone, with no error code or an unknown one, is not knowledge causation",
+   "runs": [
+    {
+     "id": "r1",
+     "actor": "qe-1",
+     "task": "payment-reconciliation",
+     "offset_minutes": 10,
+     "outcome": "failure",
+     "retrieved": [
+      "kb://banking/events/movement-lifecycle"
+     ],
+     "used": [
+      "kb://banking/events/movement-lifecycle"
+     ]
+    },
+    {
+     "id": "r2",
+     "actor": "qe-2",
+     "task": "payment-reconciliation",
+     "offset_minutes": 20,
+     "outcome": "failure",
+     "retrieved": [
+      "kb://banking/events/movement-lifecycle"
+     ],
+     "used": [
+      "kb://banking/events/movement-lifecycle"
+     ],
+     "tool_errors": [
+      "E_INTERNAL_1234"
+     ]
+    },
+    {
+     "id": "r3",
+     "actor": "qe-3",
+     "task": "payment-reconciliation",
+     "offset_minutes": 30,
+     "outcome": "failure",
+     "retrieved": [
+      "kb://banking/events/movement-lifecycle"
+     ]
+    },
+    {
+     "id": "r4",
+     "actor": "qe-4",
+     "task": "payment-reconciliation",
+     "offset_minutes": 40,
+     "outcome": "unknown",
+     "used": [
+      "kb://banking/events/movement-lifecycle"
+     ]
+    },
+    {
+     "id": "r5",
+     "actor": "qe-5",
+     "task": "payment-reconciliation",
+     "offset_minutes": 50,
+     "outcome": "cancelled",
+     "used": [
+      "kb://banking/events/movement-lifecycle"
+     ]
+    }
+   ],
+   "want": [],
+   "gaps": 0
+  },
+  {
+   "name": "mixed-uncertain",
+   "note": "27-B: two infrastructure failures and one retrieval miss are not three knowledge runs",
+   "runs": [
+    {
+     "id": "r1",
+     "actor": "qe-1",
+     "task": "payment-reconciliation",
+     "offset_minutes": 10,
+     "outcome": "failure",
+     "tool_errors": [
+      "tool_timeout"
+     ]
+    },
+    {
+     "id": "r2",
+     "actor": "qe-2",
+     "task": "payment-reconciliation",
+     "offset_minutes": 20,
+     "outcome": "failure",
+     "tool_errors": [
+      "network_error"
+     ]
+    },
+    {
+     "id": "r3",
+     "actor": "qe-3",
+     "task": "payment-reconciliation",
+     "offset_minutes": 30,
+     "outcome": "failure",
+     "tool_errors": [
+      "no_results"
+     ]
+    }
+   ],
+   "want": [
+    {
+     "kind": "retrieval-miss",
+     "reason": "retrieval_empty",
+     "entity": "none",
+     "release": "3f2a9c1d5b7e4a60918c2d4e6f8a0b1c3d5e7f90",
+     "task": "payment-reconciliation",
+     "status": "observed",
+     "distinct": 1,
+     "reasons": [
+      "below_threshold"
+     ]
+    }
+   ],
+   "gaps": 0
+  },
+  {
+   "name": "mixed-with-knowledge-signal",
+   "note": "27-B: infrastructure failures do not block three genuine retrieval misses and are not counted",
+   "runs": [
+    {
+     "id": "r1",
+     "actor": "qe-1",
+     "task": "payment-reconciliation",
+     "offset_minutes": 10,
+     "outcome": "failure",
+     "tool_errors": [
+      "no_results"
+     ]
+    },
+    {
+     "id": "r2",
+     "actor": "qe-2",
+     "task": "payment-reconciliation",
+     "offset_minutes": 20,
+     "outcome": "failure",
+     "tool_errors": [
+      "no_results"
+     ]
+    },
+    {
+     "id": "r3",
+     "actor": "qe-3",
+     "task": "payment-reconciliation",
+     "offset_minutes": 30,
+     "outcome": "failure",
+     "tool_errors": [
+      "no_results"
+     ]
+    },
+    {
+     "id": "r4",
+     "actor": "qe-4",
+     "task": "payment-reconciliation",
+     "offset_minutes": 40,
+     "outcome": "failure",
+     "tool_errors": [
+      "tool_timeout"
+     ]
+    },
+    {
+     "id": "r5",
+     "actor": "qe-5",
+     "task": "payment-reconciliation",
+     "offset_minutes": 50,
+     "outcome": "failure",
+     "tool_errors": [
+      "auth_failed"
+     ]
+    }
+   ],
+   "want": [
+    {
+     "kind": "retrieval-miss",
+     "reason": "retrieval_empty",
+     "entity": "none",
+     "release": "3f2a9c1d5b7e4a60918c2d4e6f8a0b1c3d5e7f90",
+     "task": "payment-reconciliation",
+     "status": "eligible",
+     "distinct": 3
+    }
+   ],
+   "gaps": 1
+  },
+  {
+   "name": "confounded-retrieval-miss",
+   "note": "27-B: an empty retrieval in a run that also timed out is ambiguous and not counted",
+   "runs": [
+    {
+     "id": "r1",
+     "actor": "qe-1",
+     "task": "payment-reconciliation",
+     "offset_minutes": 10,
+     "outcome": "failure",
+     "tool_errors": [
+      "no_results",
+      "tool_timeout"
+     ]
+    },
+    {
+     "id": "r2",
+     "actor": "qe-2",
+     "task": "payment-reconciliation",
+     "offset_minutes": 20,
+     "outcome": "failure",
+     "tool_errors": [
+      "no_results",
+      "tool_timeout"
+     ]
+    },
+    {
+     "id": "r3",
+     "actor": "qe-3",
+     "task": "payment-reconciliation",
+     "offset_minutes": 30,
+     "outcome": "failure",
+     "tool_errors": [
+      "no_results",
+      "tool_timeout"
+     ]
+    }
+   ],
+   "want": [
+    {
+     "kind": "retrieval-miss",
+     "reason": "retrieval_empty",
+     "entity": "none",
+     "release": "3f2a9c1d5b7e4a60918c2d4e6f8a0b1c3d5e7f90",
+     "task": "payment-reconciliation",
+     "status": "observed",
+     "distinct": 0,
+     "reasons": [
+      "mixed_failures",
+      "tool_infra",
+      "below_threshold"
+     ]
+    }
+   ],
+   "gaps": 0
+  },
+  {
+   "name": "two-entities",
+   "note": "27-D: the same error token on two entities does not merge",
+   "runs": [
+    {
+     "id": "r1",
+     "actor": "qe-1",
+     "task": "payment-reconciliation",
+     "offset_minutes": 10,
+     "outcome": "failure",
+     "used": [
+      "kb://banking/events/movement-lifecycle"
+     ],
+     "tool_errors": [
+      "knowledge_stale"
+     ]
+    },
+    {
+     "id": "r2",
+     "actor": "qe-2",
+     "task": "payment-reconciliation",
+     "offset_minutes": 20,
+     "outcome": "failure",
+     "used": [
+      "kb://banking/events/movement-lifecycle"
+     ],
+     "tool_errors": [
+      "knowledge_stale"
+     ]
+    },
+    {
+     "id": "r3",
+     "actor": "qe-3",
+     "task": "payment-reconciliation",
+     "offset_minutes": 30,
+     "outcome": "failure",
+     "used": [
+      "kb://banking/payments/refund-policy"
+     ],
+     "tool_errors": [
+      "knowledge_stale"
+     ]
+    },
+    {
+     "id": "r4",
+     "actor": "qe-4",
+     "task": "payment-reconciliation",
+     "offset_minutes": 40,
+     "outcome": "failure",
+     "used": [
+      "kb://banking/payments/refund-policy"
+     ],
+     "tool_errors": [
+      "knowledge_stale"
+     ]
+    }
+   ],
+   "want": [
+    {
+     "kind": "recurring-knowledge-failure",
+     "reason": "stale_ref",
+     "entity": "kb://banking/events/movement-lifecycle",
+     "release": "3f2a9c1d5b7e4a60918c2d4e6f8a0b1c3d5e7f90",
+     "task": "payment-reconciliation",
+     "status": "observed",
+     "distinct": 2
+    },
+    {
+     "kind": "recurring-knowledge-failure",
+     "reason": "stale_ref",
+     "entity": "kb://banking/payments/refund-policy",
+     "release": "3f2a9c1d5b7e4a60918c2d4e6f8a0b1c3d5e7f90",
+     "task": "payment-reconciliation",
+     "status": "observed",
+     "distinct": 2
+    }
+   ],
+   "gaps": 0
+  },
+  {
+   "name": "two-task-scopes",
+   "note": "27-D: the same entity and error in two task scopes does not merge",
+   "runs": [
+    {
+     "id": "r1",
+     "actor": "qe-1",
+     "task": "payment-reconciliation",
+     "offset_minutes": 10,
+     "outcome": "failure",
+     "used": [
+      "kb://banking/events/movement-lifecycle"
+     ],
+     "tool_errors": [
+      "knowledge_stale"
+     ]
+    },
+    {
+     "id": "r2",
+     "actor": "qe-2",
+     "task": "payment-reconciliation",
+     "offset_minutes": 20,
+     "outcome": "failure",
+     "used": [
+      "kb://banking/events/movement-lifecycle"
+     ],
+     "tool_errors": [
+      "knowledge_stale"
+     ]
+    },
+    {
+     "id": "r3",
+     "actor": "qe-3",
+     "task": "refund-handling",
+     "offset_minutes": 30,
+     "outcome": "failure",
+     "used": [
+      "kb://banking/events/movement-lifecycle"
+     ],
+     "tool_errors": [
+      "knowledge_stale"
+     ]
+    },
+    {
+     "id": "r4",
+     "actor": "qe-4",
+     "task": "refund-handling",
+     "offset_minutes": 40,
+     "outcome": "failure",
+     "used": [
+      "kb://banking/events/movement-lifecycle"
+     ],
+     "tool_errors": [
+      "knowledge_stale"
+     ]
+    }
+   ],
+   "want": [
+    {
+     "kind": "recurring-knowledge-failure",
+     "reason": "stale_ref",
+     "entity": "kb://banking/events/movement-lifecycle",
+     "release": "3f2a9c1d5b7e4a60918c2d4e6f8a0b1c3d5e7f90",
+     "task": "payment-reconciliation",
+     "status": "observed",
+     "distinct": 2
+    },
+    {
+     "kind": "recurring-knowledge-failure",
+     "reason": "stale_ref",
+     "entity": "kb://banking/events/movement-lifecycle",
+     "release": "3f2a9c1d5b7e4a60918c2d4e6f8a0b1c3d5e7f90",
+     "task": "refund-handling",
+     "status": "observed",
+     "distinct": 2
+    }
+   ],
+   "gaps": 0
+  },
+  {
+   "name": "two-releases",
+   "note": "27-D: the same entity at two releases does not merge but shares a family",
+   "runs": [
+    {
+     "id": "r1",
+     "actor": "qe-1",
+     "task": "payment-reconciliation",
+     "offset_minutes": 10,
+     "outcome": "failure",
+     "used": [
+      "kb://banking/events/movement-lifecycle"
+     ],
+     "tool_errors": [
+      "knowledge_stale"
+     ],
+     "release": "3f2a9c1d5b7e4a60918c2d4e6f8a0b1c3d5e7f90"
+    },
+    {
+     "id": "r2",
+     "actor": "qe-2",
+     "task": "payment-reconciliation",
+     "offset_minutes": 20,
+     "outcome": "failure",
+     "used": [
+      "kb://banking/events/movement-lifecycle"
+     ],
+     "tool_errors": [
+      "knowledge_stale"
+     ],
+     "release": "3f2a9c1d5b7e4a60918c2d4e6f8a0b1c3d5e7f90"
+    },
+    {
+     "id": "r3",
+     "actor": "qe-3",
+     "task": "payment-reconciliation",
+     "offset_minutes": 30,
+     "outcome": "failure",
+     "used": [
+      "kb://banking/events/movement-lifecycle"
+     ],
+     "tool_errors": [
+      "knowledge_stale"
+     ],
+     "release": "9d8c7b6a5f4e3d2c1b0a99887766554433221100"
+    },
+    {
+     "id": "r4",
+     "actor": "qe-4",
+     "task": "payment-reconciliation",
+     "offset_minutes": 40,
+     "outcome": "failure",
+     "used": [
+      "kb://banking/events/movement-lifecycle"
+     ],
+     "tool_errors": [
+      "knowledge_stale"
+     ],
+     "release": "9d8c7b6a5f4e3d2c1b0a99887766554433221100"
+    }
+   ],
+   "want": [
+    {
+     "kind": "recurring-knowledge-failure",
+     "reason": "stale_ref",
+     "entity": "kb://banking/events/movement-lifecycle",
+     "release": "3f2a9c1d5b7e4a60918c2d4e6f8a0b1c3d5e7f90",
+     "task": "payment-reconciliation",
+     "status": "observed",
+     "distinct": 2
+    },
+    {
+     "kind": "recurring-knowledge-failure",
+     "reason": "stale_ref",
+     "entity": "kb://banking/events/movement-lifecycle",
+     "release": "9d8c7b6a5f4e3d2c1b0a99887766554433221100",
+     "task": "payment-reconciliation",
+     "status": "observed",
+     "distinct": 2
+    }
+   ],
+   "gaps": 0
+  },
+  {
+   "name": "two-corrections",
+   "note": "two distinct runs with a human correction of the same scoped type are eligible, whatever the outcome",
+   "runs": [
+    {
+     "id": "r1",
+     "actor": "qe-1",
+     "task": "payment-reconciliation",
+     "offset_minutes": 10,
+     "outcome": "success",
+     "used": [
+      "kb://banking/events/movement-lifecycle"
+     ],
+     "corrections": 1,
+     "correction_text": "CANARY-correction-9f3a contact jane.doe@example.com"
+    },
+    {
+     "id": "r2",
+     "actor": "qe-2",
+     "task": "payment-reconciliation",
+     "offset_minutes": 20,
+     "outcome": "failure",
+     "used": [
+      "kb://banking/events/movement-lifecycle"
+     ],
+     "corrections": 2,
+     "correction_text": "CANARY-correction-9f3a"
+    }
+   ],
+   "want": [
+    {
+     "kind": "human-correction",
+     "reason": "human_correction",
+     "entity": "kb://banking/events/movement-lifecycle",
+     "release": "3f2a9c1d5b7e4a60918c2d4e6f8a0b1c3d5e7f90",
+     "task": "payment-reconciliation",
+     "status": "eligible",
+     "distinct": 2,
+     "reasons": [
+      "human_correction",
+      "threshold_met"
+     ]
+    }
+   ],
+   "gaps": 1
+  },
+  {
+   "name": "one-correction",
+   "note": "a single correction is below threshold",
+   "runs": [
+    {
+     "id": "r1",
+     "actor": "qe-1",
+     "task": "payment-reconciliation",
+     "offset_minutes": 10,
+     "outcome": "success",
+     "used": [
+      "kb://banking/events/movement-lifecycle"
+     ],
+     "corrections": 3
+    }
+   ],
+   "want": [
+    {
+     "kind": "human-correction",
+     "reason": "human_correction",
+     "entity": "kb://banking/events/movement-lifecycle",
+     "release": "3f2a9c1d5b7e4a60918c2d4e6f8a0b1c3d5e7f90",
+     "task": "payment-reconciliation",
+     "status": "observed",
+     "distinct": 1
+    }
+   ],
+   "gaps": 0
+  },
+  {
+   "name": "independent-check-failures",
+   "note": "three runs fail an independent task check while citing the same knowledge",
+   "runs": [
+    {
+     "id": "r1",
+     "actor": "qe-1",
+     "task": "payment-reconciliation",
+     "offset_minutes": 10,
+     "outcome": "failure",
+     "used": [
+      "kb://banking/events/movement-lifecycle"
+     ],
+     "check": "failure"
+    },
+    {
+     "id": "r2",
+     "actor": "qe-2",
+     "task": "payment-reconciliation",
+     "offset_minutes": 20,
+     "outcome": "failure",
+     "used": [
+      "kb://banking/events/movement-lifecycle"
+     ],
+     "check": "failure"
+    },
+    {
+     "id": "r3",
+     "actor": "qe-3",
+     "task": "payment-reconciliation",
+     "offset_minutes": 30,
+     "outcome": "failure",
+     "used": [
+      "kb://banking/events/movement-lifecycle"
+     ],
+     "check": "failure"
+    }
+   ],
+   "want": [
+    {
+     "kind": "recurring-knowledge-failure",
+     "reason": "check_failed",
+     "entity": "kb://banking/events/movement-lifecycle",
+     "release": "3f2a9c1d5b7e4a60918c2d4e6f8a0b1c3d5e7f90",
+     "task": "payment-reconciliation",
+     "status": "eligible",
+     "distinct": 3
+    }
+   ],
+   "gaps": 1
+  },
+  {
+   "name": "in-progress-runs",
+   "note": "runs with no completion are never failed runs",
+   "runs": [
+    {
+     "id": "r1",
+     "actor": "qe-1",
+     "task": "payment-reconciliation",
+     "offset_minutes": 10,
+     "outcome": "",
+     "used": [
+      "kb://banking/events/movement-lifecycle"
+     ],
+     "tool_errors": [
+      "knowledge_stale"
+     ]
+    },
+    {
+     "id": "r2",
+     "actor": "qe-2",
+     "task": "payment-reconciliation",
+     "offset_minutes": 20,
+     "outcome": "",
+     "used": [
+      "kb://banking/events/movement-lifecycle"
+     ],
+     "tool_errors": [
+      "knowledge_stale"
+     ]
+    },
+    {
+     "id": "r3",
+     "actor": "qe-3",
+     "task": "payment-reconciliation",
+     "offset_minutes": 30,
+     "outcome": "",
+     "used": [
+      "kb://banking/events/movement-lifecycle"
+     ],
+     "tool_errors": [
+      "knowledge_stale"
+     ]
+    },
+    {
+     "id": "r4",
+     "actor": "qe-4",
+     "task": "payment-reconciliation",
+     "offset_minutes": 40,
+     "outcome": "",
+     "used": [
+      "kb://banking/events/movement-lifecycle"
+     ],
+     "tool_errors": [
+      "knowledge_stale"
+     ]
+    }
+   ],
+   "want": [],
+   "gaps": 0
+  }
+ ]
+}

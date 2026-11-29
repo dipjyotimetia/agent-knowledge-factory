@@ -33,6 +33,14 @@ stdio:
 experience:
   enabled: false
   allow_correction_text: false
+# Proactive gap discovery is off by default and needs experience ingestion.
+# See docs/runbooks/gap-discovery.md.
+learning:
+  discovery_enabled: false
+  interval: 15m
+  window: 168h
+  threshold: 3
+  correction_threshold: 2
 # Publication control (hold, rollback, resume, quarantine). The operator is a
 # local administrator, never a bearer token. Connect with AKF_OPERATOR_DATABASE_URL.
 operator:

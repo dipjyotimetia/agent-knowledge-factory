@@ -21,6 +21,7 @@ func TestExamplesMatchSchemas(t *testing.T) {
 	}{
 		{"schemas/gap-report.schema.json", "schemas/examples/gap-report.json"},
 		{"schemas/proposal.schema.json", "schemas/examples/proposal.json"},
+		{"schemas/learning-candidate.schema.json", "schemas/examples/learning-candidates.json"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.example, func(t *testing.T) {

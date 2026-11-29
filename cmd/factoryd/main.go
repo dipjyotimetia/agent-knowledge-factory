@@ -18,6 +18,7 @@ import (
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/experience"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/gaps"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/index"
+	"github.com/dipjyotimetia/agent-knowledge-factory/internal/learning/discovery"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/mcpserver"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/runtime"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/storage/postgres"
@@ -108,6 +109,8 @@ func main() {
 		apiServer.Gaps = apiServer.GapIntake
 		apiServer.DB = appDB
 		apiServer.Experience = experience.NewService(appDB, cfg.Experience)
+		// Read-only: factoryd lists candidates. The worker owns scanning and gap creation.
+		apiServer.Learning = discovery.New(appDB, cfg.Workspace.ID, cfg.Learning)
 	}
 	var startFn func(context.Context, string) error
 	if appDB != nil && os.Getenv("AKF_PAUSE_INTAKE") != "1" {

@@ -146,6 +146,94 @@ func (e Experience) Validate() error {
 	return nil
 }
 
+// Learning configures KF-27 proactive gap discovery. Discovery is off unless
+// DiscoveryEnabled is set and requires experience ingestion. Zero values select
+// the documented defaults. Quotas can be lowered, never raised past the ceiling.
+type Learning struct {
+	DiscoveryEnabled bool `yaml:"discovery_enabled"`
+	// Interval is how often the worker evaluates the experience stream.
+	Interval string `yaml:"interval"`
+	// Window is the rolling evidence window.
+	Window string `yaml:"window"`
+	// Grace is how long a candidate outlives its newest signal and window.
+	ExpiryGrace string `yaml:"expiry_grace"`
+	// Threshold is the number of distinct failed runs with the same signature.
+	Threshold int `yaml:"threshold"`
+	// CorrectionThreshold is the number of distinct runs with a human
+	// correction of the same scoped type.
+	CorrectionThreshold int `yaml:"correction_threshold"`
+	// MinDistinctActors is how many different actors must contribute.
+	MinDistinctActors    int `yaml:"min_distinct_actors"`
+	MaxCandidatesPerScan int `yaml:"max_candidates_per_scan"`
+	MaxNewGapsPerDay     int `yaml:"max_new_gaps_per_day"`
+}
+
+// Learning defaults and hard ceilings.
+const (
+	LearningDefaultInterval      = 15 * time.Minute
+	LearningDefaultWindow        = 7 * 24 * time.Hour
+	LearningMaxWindow            = 30 * 24 * time.Hour
+	LearningDefaultGrace         = 24 * time.Hour
+	LearningDefaultThreshold     = 3
+	LearningDefaultCorrections   = 2
+	LearningMaxThreshold         = 100
+	LearningMaxCandidatesPerScan = 100
+	LearningMaxNewGapsPerDay     = 20
+)
+
+// Validate rejects values outside the documented bounds.
+func (l Learning) Validate() error {
+	for name, raw := range map[string]string{"interval": l.Interval, "window": l.Window, "expiry_grace": l.ExpiryGrace} {
+		if raw == "" {
+			continue
+		}
+		if _, err := time.ParseDuration(raw); err != nil {
+			return fmt.Errorf("learning %s must be a duration", name)
+		}
+	}
+	interval, window, grace := l.Intervals()
+	if interval < time.Minute || interval > 24*time.Hour {
+		return fmt.Errorf("learning interval must be between 1m and 24h")
+	}
+	if window < time.Hour || window > LearningMaxWindow {
+		return fmt.Errorf("learning window must be between 1h and 720h")
+	}
+	if grace < 0 || grace > LearningMaxWindow {
+		return fmt.Errorf("learning expiry_grace must be between 0 and 720h")
+	}
+	for name, v := range map[string]int{"threshold": l.Threshold, "correction_threshold": l.CorrectionThreshold} {
+		if v != 0 && (v < 2 || v > LearningMaxThreshold) {
+			return fmt.Errorf("learning %s must be between 2 and %d", name, LearningMaxThreshold)
+		}
+	}
+	if l.MinDistinctActors < 0 || l.MinDistinctActors > LearningMaxThreshold {
+		return fmt.Errorf("learning min_distinct_actors is out of range")
+	}
+	if l.MaxCandidatesPerScan < 0 || l.MaxCandidatesPerScan > LearningMaxCandidatesPerScan {
+		return fmt.Errorf("learning max_candidates_per_scan must be at most %d", LearningMaxCandidatesPerScan)
+	}
+	if l.MaxNewGapsPerDay < 0 || l.MaxNewGapsPerDay > LearningMaxNewGapsPerDay {
+		return fmt.Errorf("learning max_new_gaps_per_day must be at most %d", LearningMaxNewGapsPerDay)
+	}
+	return nil
+}
+
+// Intervals returns the evaluation interval, rolling window and expiry grace
+// with defaults applied. Call Validate first.
+func (l Learning) Intervals() (interval, window, grace time.Duration) {
+	parse := func(raw string, fallback time.Duration) time.Duration {
+		if raw == "" {
+			return fallback
+		}
+		d, err := time.ParseDuration(raw)
+		if err != nil {
+			return fallback
+		}
+		return d
+	}
+	return parse(l.Interval, LearningDefaultInterval), parse(l.Window, LearningDefaultWindow), parse(l.ExpiryGrace, LearningDefaultGrace)
+}
+
 // Operator is the trusted local publication operator. It is configuration,
 // never a request field or a bearer token, so a client credential cannot claim
 // it. DatabaseURL connects as the akf_operator role. Prefer the environment
@@ -169,6 +257,7 @@ type Config struct {
 	Stdio                Stdio
 	Traces               Traces
 	Experience           Experience
+	Learning             Learning
 	Operator             Operator
 }
 
@@ -184,6 +273,7 @@ type fileConfig struct {
 	Stdio                Stdio      `yaml:"stdio"`
 	Traces               Traces     `yaml:"traces"`
 	Experience           Experience `yaml:"experience"`
+	Learning             Learning   `yaml:"learning"`
 	Operator             Operator   `yaml:"operator"`
 }
 
@@ -222,16 +312,23 @@ func Load(path string, lookup Lookup) (Config, error) {
 		Stdio:                file.Stdio,
 		Traces:               file.Traces,
 		Experience:           file.Experience,
+		Learning:             file.Learning,
 	}
 	if err := cfg.Experience.Validate(); err != nil {
 		return Config{}, err
 	}
-	if (cfg.Stdio.ActorID != "" && !domain.ValidActorID(cfg.Stdio.ActorID)) ||
-		(cfg.Traces.OperatorActorID != "" && !domain.ValidActorID(cfg.Traces.OperatorActorID)) {
+	if err := cfg.Learning.Validate(); err != nil {
+		return Config{}, err
+	}
+	if cfg.Learning.DiscoveryEnabled && !cfg.Experience.Enabled {
+		return Config{}, fmt.Errorf("learning discovery requires experience.enabled")
+	}
+	if (cfg.Stdio.ActorID != "" && !domain.ValidClientActorID(cfg.Stdio.ActorID)) ||
+		(cfg.Traces.OperatorActorID != "" && !domain.ValidClientActorID(cfg.Traces.OperatorActorID)) {
 		return Config{}, fmt.Errorf("invalid configured actor id")
 	}
 	for run, owner := range cfg.Traces.RunOwners {
-		if len(run) == 0 || len(run) > 200 || !domain.ValidActorID(owner) {
+		if len(run) == 0 || len(run) > 200 || !domain.ValidClientActorID(owner) {
 			return Config{}, fmt.Errorf("invalid trace run owner binding")
 		}
 	}

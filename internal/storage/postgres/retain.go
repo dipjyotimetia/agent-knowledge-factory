@@ -34,6 +34,9 @@ func (db *DB) EnforceRetention(ctx context.Context, workspaceID string) error {
 		if err := enforceExperienceRetention(ctx, tx, workspaceID); err != nil {
 			return err
 		}
+		if err := enforceLearningRetention(ctx, tx, workspaceID, days); err != nil {
+			return err
+		}
 		if _, err := tx.Exec(ctx, `
 			DELETE FROM query_logs
 			WHERE workspace_id = $1 AND created_at < now() - make_interval(days => $2)
@@ -85,6 +88,25 @@ func enforceExperienceRetention(ctx context.Context, tx pgx.Tx, workspaceID stri
 	_, err := audit.Append(ctx, tx, workspaceID, audit.Event{
 		Actor: "retention", Action: "retain-experience", ObjectType: "experience_events",
 		Details: map[string]any{"events": removed[0], "run_summaries": removed[1], "receipts": removed[2]},
+	})
+	return err
+}
+
+// enforceLearningRetention deletes learning candidates that never produced a
+// gap link once they have been idle for the workspace retention period. A
+// candidate with a gap link is the receipt for that gap and is kept. Signals go
+// with their candidate. The audit record carries counts only.
+func enforceLearningRetention(ctx context.Context, tx pgx.Tx, workspaceID string, days int) error {
+	tag, err := tx.Exec(ctx, `DELETE FROM learning_candidates c WHERE c.workspace_id=$1
+		AND c.updated_at < now() - make_interval(days => $2)
+		AND NOT EXISTS (SELECT 1 FROM candidate_gap_links l WHERE (l.workspace_id,l.candidate_id)=(c.workspace_id,c.id))
+		AND NOT EXISTS (SELECT 1 FROM learning_candidates n WHERE (n.workspace_id,n.prior_candidate_id)=(c.workspace_id,c.id))`, workspaceID, days)
+	if err != nil || tag.RowsAffected() == 0 {
+		return err
+	}
+	_, err = audit.Append(ctx, tx, workspaceID, audit.Event{
+		Actor: "retention", Action: "retain-learning", ObjectType: "learning_candidates",
+		Details: map[string]any{"candidates": tag.RowsAffected()},
 	})
 	return err
 }

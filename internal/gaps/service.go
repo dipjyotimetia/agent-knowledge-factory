@@ -72,10 +72,40 @@ func (s *Service) ReportAs(ctx context.Context, report domain.GapReport, agentID
 		}
 		return domain.Gap{}, ErrSecret
 	}
-	return s.report(ctx, report, agentID, principal, false)
+	return s.report(ctx, report, agentID, principal, "", false)
 }
 
-func (s *Service) report(ctx context.Context, report domain.GapReport, agentID string, principal auth.Principal, retried bool) (domain.Gap, error) {
+// ReportRecurrence is ReportAs for a gap that recurs after an earlier gap was
+// verified. recurrenceOf is that earlier gap. It is linked, never reopened or
+// reset: the earlier gap keeps its state and history. The link is ignored when
+// the report is an idempotent replay. The agent ID is derived from the
+// principal's actor ID.
+func (s *Service) ReportRecurrence(ctx context.Context, report domain.GapReport, principal auth.Principal, recurrenceOf string) (domain.Gap, error) {
+	if recurrenceOf != "" {
+		if _, err := uuid.Parse(recurrenceOf); err != nil {
+			return domain.Gap{}, errors.New("invalid recurrence gap id")
+		}
+	}
+	if err := domain.ValidateReport(report); err != nil {
+		return domain.Gap{}, err
+	}
+	if principal.WorkspaceID != report.WorkspaceID {
+		return domain.Gap{}, traces.ErrNotFound
+	}
+	if !domain.ValidActorID(principal.ActorID) {
+		return domain.Gap{}, errors.New("recurrence reports need an actor identity")
+	}
+	agentID := "actor:" + principal.ActorID
+	if findings := scanReport(report); len(findings) > 0 {
+		if err := s.auditRejection(ctx, report.WorkspaceID, agentID, findings); err != nil {
+			return domain.Gap{}, err
+		}
+		return domain.Gap{}, ErrSecret
+	}
+	return s.report(ctx, report, agentID, principal, recurrenceOf, false)
+}
+
+func (s *Service) report(ctx context.Context, report domain.GapReport, agentID string, principal auth.Principal, recurrenceOf string, retried bool) (domain.Gap, error) {
 	var gap domain.Gap
 	err := s.DB.WithWorkspace(ctx, report.WorkspaceID, func(ctx context.Context, tx pgx.Tx) error {
 		if report.TraceRef != nil {
@@ -118,7 +148,7 @@ func (s *Service) report(ctx context.Context, report domain.GapReport, agentID s
 			gap.CanonicalID = canonical.ID
 			reason = "linked to existing investigation " + canonical.ID
 		}
-		if err := insertGap(ctx, tx, gap, agentID, principal); err != nil {
+		if err := insertGap(ctx, tx, gap, agentID, principal, recurrenceOf); err != nil {
 			return err
 		}
 		return insertEvent(ctx, tx, report.WorkspaceID, gap.ID, "", gap.State, agentID, reason)
@@ -126,7 +156,7 @@ func (s *Service) report(ctx context.Context, report domain.GapReport, agentID s
 	if err != nil {
 		var pgErr *pgconn.PgError
 		if errors.As(err, &pgErr) && pgErr.Code == "23505" && !retried {
-			return s.report(ctx, report, agentID, principal, true)
+			return s.report(ctx, report, agentID, principal, recurrenceOf, true)
 		}
 		return domain.Gap{}, err
 	}
@@ -396,7 +426,7 @@ func findOpen(ctx context.Context, tx pgx.Tx, sig string) (domain.Gap, error) {
 	return loadGap(ctx, tx, id)
 }
 
-func insertGap(ctx context.Context, tx pgx.Tx, gap domain.Gap, agentID string, principal auth.Principal) error {
+func insertGap(ctx context.Context, tx pgx.Tx, gap domain.Gap, agentID string, principal auth.Principal, recurrenceOf string) error {
 	report := gap.Report
 	if report.KnowledgeRefs == nil {
 		report.KnowledgeRefs = []string{}
@@ -408,15 +438,15 @@ func insertGap(ctx context.Context, tx pgx.Tx, gap domain.Gap, agentID string, p
 		INSERT INTO gap_reports (
 			id, workspace_id, agent_id, agent_run_id, task_kind, category, summary, observed, expected,
 			knowledge_refs, evidence_refs, trace_ref, client_event_id, reported_severity, state,
-			dedupe_signature, failure_signature, canonical_gap_id, source_revision, trace_actor, trace_curator
+			dedupe_signature, failure_signature, canonical_gap_id, source_revision, trace_actor, trace_curator, recurrence_of
 		) VALUES (
 			$1, $2, $3, $4, $5, $6, $7, $8, $9,
 			$10, $11, $12, $13, $14, $15,
-			$16, $16, NULLIF($17, '')::uuid, '', CASE WHEN $12::text IS NOT NULL THEN $18::text END, $12 IS NOT NULL AND $19
+			$16, $16, NULLIF($17, '')::uuid, '', CASE WHEN $12::text IS NOT NULL THEN $18::text END, $12 IS NOT NULL AND $19, NULLIF($20, '')::uuid
 		)
 	`, gap.ID, report.WorkspaceID, agentID, report.AgentRunID, report.TaskKind, report.Category, report.Summary, report.Observed, report.Expected,
 		report.KnowledgeRefs, report.EvidenceRefs, report.TraceRef, report.ClientEventID, report.Severity, gap.State,
-		gap.DedupeSignature, gap.CanonicalID, principal.ActorID, principal.Role == auth.RoleCurator)
+		gap.DedupeSignature, gap.CanonicalID, principal.ActorID, principal.Role == auth.RoleCurator, recurrenceOf)
 	return err
 }
 

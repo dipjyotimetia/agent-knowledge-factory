@@ -118,3 +118,5 @@ Prompt, completion, message and tool-argument attributes are never read. Every a
 ## For downstream specs
 
 `internal/experience` is the integration boundary for KF-27, 29, 30, 35, 36 and 37: `Store.ListEvents` (cursor over `(received_at, id)`, which is arrival order), `Store.ListLinks`, `Store.GetRun`, `Store.ListRuns`, `Store.Backlog` and `Reduce`. Consumers keep their own checkpoint, de-duplicate by event ID and treat `CorrectionText` as untrusted. Ingestion does not call them. They poll the cursor.
+
+KF-27 is the first consumer: [Gap discovery](gap-discovery.md) polls the cursor with its own checkpoint in `detector_checkpoints`, re-reads every touched run and de-duplicates by event ID.
