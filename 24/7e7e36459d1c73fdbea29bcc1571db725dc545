@@ -1,0 +1,67 @@
+internal/knowledge/dataaccess/bundle.go
+  s_0178c01955f5f6::t_ad93e1243586a8 1-176
+internal/knowledge/dataaccess/contract.go
+  s_0178c01955f5f6::t_35e31af6571fc1 1-137
+internal/knowledge/dataaccess/dataaccess_test.go
+  s_0178c01955f5f6::t_3352465b509fa8 1-651
+internal/knowledge/dataaccess/doc.go
+  s_0178c01955f5f6::t_7fe43238929ced 1-19
+internal/knowledge/dataaccess/ground.go
+  s_cf154f16d6944c::t_322d77a00013c7 1-170
+internal/knowledge/dataaccess/noexec_test.go
+  s_0178c01955f5f6::t_1a5090e7fad635 1-47
+internal/knowledge/dataaccess/params.go
+  s_0178c01955f5f6::t_8a885354b0f40c 1-329
+internal/knowledge/dataaccess/parse.go
+  s_0178c01955f5f6::t_028a3fdfe52ede 1-205
+internal/knowledge/dataaccess/policy.go
+  s_0178c01955f5f6::t_c293c680ec7eff 1-136
+internal/knowledge/dataaccess/providers.go
+  s_0178c01955f5f6::t_499f0b26cab3c1 1-58
+internal/knowledge/dataaccess/registry.go
+  s_0178c01955f5f6::t_286280dbb23976 1-42
+internal/knowledge/dataaccess/render.go
+  s_0178c01955f5f6::t_3d00fdb4146604 1-170
+internal/knowledge/dataaccess/safety.go
+  s_0178c01955f5f6::t_228dc62298e6ba 1-85
+internal/knowledge/dataaccess/validate.go
+  s_0178c01955f5f6::t_d09f533c606809 1-502
+internal/knowledge/dataaccess/view.go
+  s_0178c01955f5f6::t_b95546fa70cdb9 1-77
+internal/knowledge/okf/okf.go
+  s_0178c01955f5f6::t_898127baea845c 269-284
+schemas/data-access.schema.json
+  s_0178c01955f5f6::t_bc0fa392a384cf 1-158
+schemas/examples/data-access-grpc.json
+  s_0178c01955f5f6::t_fe75f7c91affad 1-28
+schemas/examples/data-access-kafka.json
+  s_0178c01955f5f6::t_2279e5b4cfc7e7 1-29
+schemas/examples/data-access-temporal.json
+  s_0178c01955f5f6::t_b7d7a83c58c0cc 1-28
+schemas/schema_test.go
+  s_0178c01955f5f6::t_d8986fa7adc3a1 14,31-33,246-342
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "247e7e36459d1c73fdbea29bcc1571db725dc545",
+  "prompts": {},
+  "sessions": {
+    "s_0178c01955f5f6": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "agent-a0af6c414b0a6da53",
+        "model": "unknown"
+      },
+      "human_author": "Dipjyoti Metia <dipjyotimetia@gmail.com>"
+    },
+    "s_cf154f16d6944c": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "agent-a096e0dd5ae5f93f8",
+        "model": "unknown"
+      },
+      "human_author": "Dipjyoti Metia <dipjyotimetia@gmail.com>"
+    }
+  }
+}
