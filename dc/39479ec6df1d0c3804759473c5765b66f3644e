@@ -1,0 +1,19 @@
+internal/learning/procedure/types.go
+  s_cf154f16d6944c::t_9dd4d16f8afa13 56-69
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "dc39479ec6df1d0c3804759473c5765b66f3644e",
+  "prompts": {},
+  "sessions": {
+    "s_cf154f16d6944c": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "agent-a096e0dd5ae5f93f8",
+        "model": "unknown"
+      },
+      "human_author": "Dipjyoti Metia <dipjyotimetia@gmail.com>"
+    }
+  }
+}
