@@ -1,0 +1,53 @@
+cmd/kfactory/learning.go
+  s_cf154f16d6944c::t_ab9bef6cb9d422 36,251-305
+examples/banking/evidence/event-verification-runbook.md
+  s_cf154f16d6944c::t_cbce7a2ec81cfa 1-7
+examples/banking/experience/procedure-runs.json
+  s_cf154f16d6944c::t_d21a7ac35c3379 1-13
+internal/config/config_test.go
+  s_cf154f16d6944c::t_cea936f274e2a8 341-397
+internal/demo/procedure_test.go
+  s_cf154f16d6944c::t_45defdef0a8f38 1-460
+internal/learning/procedure/db_test.go
+  s_0178c01955f5f6::t_46ef15b2cc220c 6-7,22,516-572
+internal/learning/procedure/receipts_test.go
+  s_cf154f16d6944c::t_5454ed70c8297b 1-178
+internal/learning/procedure/rig_test.go
+  s_cf154f16d6944c::t_dfca18fe6deeb5 6,224-225
+internal/learning/procedure/synth.go
+  s_cf154f16d6944c::t_257cd5954f49bb 178
+internal/learning/procedure/synth_test.go
+  s_0178c01955f5f6::t_04b6f78c49e41f 1-467
+internal/workflows/procedure_gate_test.go
+  s_cf154f16d6944c::t_c34b87e6175a0a 1-95
+schemas/examples/procedure-candidate.json
+  s_0178c01955f5f6::t_708453f0922dfd 1-37
+schemas/procedure-candidate.schema.json
+  s_0178c01955f5f6::t_639dfbb8102bce 1-78
+schemas/schema_test.go
+  s_0178c01955f5f6::t_5c556c02d53590 30
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "a22404fc99b33bb36d4a33ecad2c7c813ed29912",
+  "prompts": {},
+  "sessions": {
+    "s_0178c01955f5f6": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "agent-a0af6c414b0a6da53",
+        "model": "unknown"
+      },
+      "human_author": "Dipjyoti Metia <dipjyotimetia@gmail.com>"
+    },
+    "s_cf154f16d6944c": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "agent-a096e0dd5ae5f93f8",
+        "model": "unknown"
+      },
+      "human_author": "Dipjyoti Metia <dipjyotimetia@gmail.com>"
+    }
+  }
+}
