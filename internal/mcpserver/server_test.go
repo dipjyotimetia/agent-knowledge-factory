@@ -29,6 +29,12 @@ func TestToolsAndResources(t *testing.T) {
 		if strings.Contains(tool.Name, "git") || strings.Contains(tool.Name, "merge") || strings.Contains(tool.Name, "source") {
 			t.Fatalf("privileged tool exposed: %s", tool.Name)
 		}
+		// 25-G: publication control is never an agent tool.
+		for _, control := range []string{"publication", "rollback", "hold", "resume", "quarantine", "release"} {
+			if strings.Contains(tool.Name, control) {
+				t.Fatalf("publication control tool exposed: %s", tool.Name)
+			}
+		}
 	}
 	for _, name := range []string{"knowledge.search", "knowledge.get", "knowledge.report_gap", "knowledge.submit_feedback", "knowledge.get_gap_status"} {
 		if !names[name] {

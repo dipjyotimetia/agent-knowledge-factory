@@ -153,3 +153,55 @@ experience:
 		}
 	}
 }
+
+// 25-G: the operator identity comes from local configuration and is kept
+// apart from every client identity.
+func TestOperatorIdentityIsConfiguredAndSeparated(t *testing.T) {
+	write := func(operator string) string {
+		path := filepath.Join(t.TempDir(), "config.yaml")
+		body := "workspace:\n  workspace_id: banking-demo\n  knowledge_repo: k\n" + operator + `
+stdio:
+  actor_id: local-agent
+tokens:
+  - token: reviewer-secret
+    actor_id: reviewer-bob
+    workspace_id: banking-demo
+    role: reviewer
+`
+		if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		return path
+	}
+	none := func(string) string { return "" }
+	cfg, err := Load(write("operator:\n  actor_id: ops-alice\n"), none)
+	if err != nil || cfg.Operator.ActorID != "ops-alice" {
+		t.Fatalf("%+v %v", cfg.Operator, err)
+	}
+	env := func(key string) string {
+		switch key {
+		case "AKF_OPERATOR_ID":
+			return "ops-carol"
+		case "AKF_OPERATOR_DATABASE_URL":
+			return "postgres://operator@localhost/akf"
+		}
+		return ""
+	}
+	if cfg, err = Load(write(""), env); err != nil || cfg.Operator.ActorID != "ops-carol" || cfg.Operator.DatabaseURL == "" {
+		t.Fatalf("environment: %+v %v", cfg.Operator, err)
+	}
+	for name, operator := range map[string]string{
+		"token identity":    "operator:\n  actor_id: reviewer-bob\n",
+		"stdio identity":    "operator:\n  actor_id: local-agent\n",
+		"platform identity": "operator:\n  actor_id: publication\n",
+		"malformed":         "operator:\n  actor_id: has space\n",
+		"url without id":    "operator:\n  database_url: postgres://x\n",
+	} {
+		if _, err := Load(write(operator), none); err == nil {
+			t.Errorf("%s accepted", name)
+		}
+	}
+	if cfg, err = Load(write(""), none); err != nil || cfg.Operator.ActorID != "" {
+		t.Fatalf("an unconfigured operator must stay empty: %+v %v", cfg.Operator, err)
+	}
+}

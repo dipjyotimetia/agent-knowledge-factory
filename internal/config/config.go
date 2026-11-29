@@ -146,6 +146,15 @@ func (e Experience) Validate() error {
 	return nil
 }
 
+// Operator is the trusted local publication operator. It is configuration,
+// never a request field or a bearer token, so a client credential cannot claim
+// it. DatabaseURL connects as the akf_operator role. Prefer the environment
+// variable AKF_OPERATOR_DATABASE_URL so the password stays out of the file.
+type Operator struct {
+	ActorID     string `yaml:"actor_id"`
+	DatabaseURL string `yaml:"database_url"`
+}
+
 // Config is the resolved process configuration.
 type Config struct {
 	HTTPAddr             string
@@ -160,6 +169,7 @@ type Config struct {
 	Stdio                Stdio
 	Traces               Traces
 	Experience           Experience
+	Operator             Operator
 }
 
 type fileConfig struct {
@@ -174,6 +184,7 @@ type fileConfig struct {
 	Stdio                Stdio      `yaml:"stdio"`
 	Traces               Traces     `yaml:"traces"`
 	Experience           Experience `yaml:"experience"`
+	Operator             Operator   `yaml:"operator"`
 }
 
 // Lookup reads an environment variable. Tests replace it.
@@ -236,6 +247,13 @@ func Load(path string, lookup Lookup) (Config, error) {
 		tokens = append(tokens, devTokens...)
 	}
 	cfg.Tokens = tokens
+	cfg.Operator = Operator{
+		ActorID:     firstNonEmpty(lookup("AKF_OPERATOR_ID"), file.Operator.ActorID),
+		DatabaseURL: firstNonEmpty(lookup("AKF_OPERATOR_DATABASE_URL"), file.Operator.DatabaseURL),
+	}
+	if err := cfg.validateOperator(); err != nil {
+		return Config{}, err
+	}
 	return cfg, nil
 }
 
@@ -313,4 +331,29 @@ func envTruthy(value string) bool {
 	default:
 		return false
 	}
+}
+
+// validateOperator keeps publication control separate from every client
+// identity: the operator cannot also be an agent, curator, reviewer or the
+// local stdio actor, and cannot use a platform identity.
+func (c Config) validateOperator() error {
+	id := c.Operator.ActorID
+	if id == "" {
+		if c.Operator.DatabaseURL != "" {
+			return fmt.Errorf("operator database url requires operator.actor_id")
+		}
+		return nil
+	}
+	if !domain.ValidOperatorID(id) {
+		return fmt.Errorf("invalid operator actor id")
+	}
+	if id == c.Stdio.ActorID {
+		return fmt.Errorf("operator actor id must differ from the stdio actor id")
+	}
+	for _, token := range c.Tokens {
+		if token.ActorID == id {
+			return fmt.Errorf("operator actor id must differ from every token actor id")
+		}
+	}
+	return nil
 }

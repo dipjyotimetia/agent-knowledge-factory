@@ -1,0 +1,118 @@
+package publication
+
+import (
+	"context"
+	"encoding/json"
+
+	"github.com/jackc/pgx/v5"
+)
+
+// quarantineRecord is one open quarantine as the gate sees it.
+type quarantineRecord struct {
+	id, sha string
+	// digests maps path to the SHA-256 of the invalid content. It is nil when
+	// the changed content could not be identified.
+	digests map[string]string
+}
+
+func (s *Service) openQuarantines(ctx context.Context) ([]quarantineRecord, error) {
+	var out []quarantineRecord
+	err := s.DB.WithWorkspace(ctx, s.Workspace, func(ctx context.Context, tx pgx.Tx) error {
+		rows, err := tx.Query(ctx, `SELECT id::text,git_sha,invalid_digests FROM release_quarantines
+            WHERE workspace_id=$1 AND cleared_at IS NULL ORDER BY opened_at,id`, s.Workspace)
+		if err != nil {
+			return err
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var q quarantineRecord
+			var raw []byte
+			if err := rows.Scan(&q.id, &q.sha, &raw); err != nil {
+				return err
+			}
+			if raw != nil {
+				q.digests = map[string]string{}
+				if err := json.Unmarshal(raw, &q.digests); err != nil {
+					return err
+				}
+			}
+			out = append(out, q)
+		}
+		return rows.Err()
+	})
+	return out, err
+}
+
+// quarantineGate denies a tree that is, or still contains, quarantined content.
+// A descendant is not denied because of Git ancestry alone. It is denied while
+// it carries the invalid change, and evaluated normally once that change is
+// gone. When the invalid content could not be identified, every descendant
+// stays denied until an operator clears the quarantine.
+func (s *Service) quarantineGate(ctx context.Context, op operation, sha string, files map[string]string) (string, error) {
+	open, err := s.openQuarantines(ctx)
+	if err != nil {
+		return "", err
+	}
+	open = append(open, op.pending...)
+	for _, q := range open {
+		if q.sha == op.clearing {
+			continue
+		}
+		if sha != "" && sha == q.sha {
+			return "quarantined-release", nil
+		}
+		if q.digests != nil {
+			for path, digest := range q.digests {
+				if body, ok := files[path]; ok && Digest([]byte(body)) == digest {
+					return "quarantined-change", nil
+				}
+			}
+			continue
+		}
+		if sha == "" {
+			continue
+		}
+		descendant, err := s.Forge.IsAncestor(ctx, q.sha, sha)
+		if err != nil {
+			return "", err
+		}
+		if descendant {
+			return "quarantined-descendant", nil
+		}
+	}
+	return "", nil
+}
+
+// quarantineDigests identifies the content a commit introduced relative to a
+// reference tree. ok is false when either tree is unavailable, so callers
+// record the quarantine as unresolved instead of failing to record it.
+func (s *Service) quarantineDigests(ctx context.Context, sha, reference string) (map[string]string, bool) {
+	if reference == "" || reference == sha {
+		return nil, false
+	}
+	invalid, err := s.Forge.Tree(ctx, sha)
+	if err != nil {
+		return nil, false
+	}
+	base, err := s.Forge.Tree(ctx, reference)
+	if err != nil {
+		return nil, false
+	}
+	out := map[string]string{}
+	for path, body := range invalid {
+		if before, ok := base[path]; !ok || before != body {
+			out[path] = Digest([]byte(body))
+		}
+	}
+	return out, true
+}
+
+// containsDigests reports whether a tree still carries any quarantined content.
+func containsDigests(files map[string]string, digests map[string]string) bool {
+	for path, digest := range digests {
+		if body, ok := files[path]; ok && Digest([]byte(body)) == digest {
+			return true
+		}
+	}
+	return false
+}
