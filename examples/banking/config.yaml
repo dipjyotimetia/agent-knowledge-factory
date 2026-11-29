@@ -66,8 +66,16 @@ sources:
     classification:
       contracts/avro/: contract
 curation:
+  # No extractor is enabled by default. The banking demo names its rule here.
+  # Another domain lists its own under curation.extractors instead.
   rules:
     - movement-dedupe-key
+  # A model is off unless both flags are true. The key is AKF_MODEL_API_KEY.
+  # See docs/runbooks/agentic-curator.md for budgets and the data policy.
+  # model:
+  #   enabled: true
+  #   allow_data_transfer: true
+  #   name: your-model-id
   max_source_fetches: 20
   max_model_calls: 4
   max_tokens: 8000

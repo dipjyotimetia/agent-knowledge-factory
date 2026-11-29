@@ -1,0 +1,115 @@
+# Bounded agentic curator (KF-28)
+
+The curator turns a gap and pinned evidence into a reviewable, claim-level proposal, or abstains. It is a bounded investigation, not an agent with tools of its own. It cannot run code, fetch a URL, read a credential, write to Git or merge. A human merges, as before.
+
+## Flow
+
+1. **Gather.** The activity loads the gap (observed, expected, suggested edit), the pinned release tree, the attempt's evidence descriptors and the observation ids (feedback reserved for the attempt, experience events linked to the gap).
+2. **Extract (optional, deterministic).** Configured extractors (`curation.rules`, `curation.extractors`) run first. They need no model. An extractor result is validated by the existing legacy validator and is final when it proposes or escalates.
+3. **Investigate (optional, model).** If extractors abstain and the model is enabled, a loop of at most `max_model_calls` provider calls chooses typed actions. Each reply must be one JSON object `{"action": name, "args": {...}}`. Unknown fields, prose, code fences and trailing data are rejected.
+4. **Validate.** `propose_patch` is rebuilt by the server. Every quote is located in the stored snapshot, hashed and checked against the snapshot digest. Every added sentence must be tied to a verified authoritative quote, a proven token swap or an explicit reviewer acknowledgement. Failures are named codes. A repairable failure gives the model one of three strikes. An unsafe one ends the attempt.
+5. **Decide.** The result is `update`, `create-skill`, `no-change`, `insufficient-evidence` or `escalate`. Only the first two carry edits. The proposal then takes the unchanged path: candidate evaluation, OKF and skill validation, PR, human merge, publication, which re-verifies the spans.
+
+## Actions
+
+| Action | Effect | Charged |
+|---|---|---|
+| `search_knowledge(query,type,limit)` | Search the pinned release tree | tool step, evidence bytes |
+| `read_knowledge(uri,base_release,offset,length)` | Read a byte range of one document. `base_release` must be the pinned release | tool step, evidence bytes |
+| `list_allowed_sources(scope)` | Source descriptors: id, digest, trust, scope. No content | tool step |
+| `read_evidence(id,offset,length)` | Read a byte range of an allowed snapshot. Authoritative sources only, and only if no secret pattern matches | tool step, source fetch, evidence bytes |
+| `read_experience(id)` | Sanitised event summary. Correction text is never returned | tool step |
+| `read_feedback(id)` | One feedback observation, redacted and bounded | tool step |
+| `propose_patch(draft)` | Terminal. Rebuilt and validated server-side | tool step |
+| `abstain(reason,note)` | Terminal | tool step |
+
+A reply that names any other action ends the attempt with `forbidden-tool`. A request outside the attempt's scope (another source id, an experience or feedback id that is not linked, another release) ends it with `scope-violation`.
+
+## Budgets
+
+Defaults and hard maxima. Configuration can lower a limit and cannot raise it past the maximum.
+
+| Limit | Default | Hard maximum | Config |
+|---|---|---|---|
+| Model calls (retries included) | 4 | 16 | `max_model_calls` |
+| Source fetches | 20 | 100 | `max_source_fetches` |
+| Tokens, input and output together | 8000 | 100000 | `max_tokens` |
+| Tool steps | 10 | 40 | `max_tool_steps` |
+| Wall time | 2m | 10m | `max_wall_time` |
+| Evidence and context bytes | 64 KiB | 256 KiB | `max_evidence_bytes` |
+| One completion | 1500 tokens | 8000 | `max_output_tokens` |
+
+Every dimension is reserved in `curator_budgets` before the work starts. The database also holds the call, fetch, step and byte caps with CHECK constraints, fixes the limits and the deadline for the attempt, and makes counters monotonic. A restart cannot reset them. A reservation has a key, so a retried reservation after a crash is charged once. A new call, including a retry of a failed call, takes a new key.
+
+Token accounting is conservative. A call reserves an estimate of its input (one token per three bytes, plus one per non-ASCII character, plus framing) and its maximum output. After the reply the reservation is reconciled with the provider's count. A call that fails is charged its input estimate, because a provider may still bill it. A provider that reports more tokens than were reserved sets `token_overage`, which blocks every later reservation. Billing is the provider's, and these counts are an upper bound on our side, not an invoice.
+
+When a cap is reached the attempt stops with `budget-exhausted` and the cap named in `reason_detail`. The gap moves to `insufficient-evidence` with that reason in its history. Nothing is approved and no PR is opened. Evidence is returned in explicit byte ranges with `total_bytes` and `truncated`, so the model sees what it has not read.
+
+## Model configuration
+
+```yaml
+curation:
+  rules: []                     # named deterministic rules. none by default
+  extractors:                   # inline deterministic extractors. data, not code
+    - id: retry-limit
+      evidence_pattern: "retries are limited to `([0-9]+)` attempts"
+      knowledge_pattern: "retries are limited to `([0-9]+)` attempts"
+  allowed_paths: [runbooks/, skills/]   # optional edit prefixes
+  model:
+    enabled: true
+    allow_data_transfer: true    # the workspace data policy
+    base_url: https://api.openai.com/v1
+    name: your-model-id
+```
+
+The API key is `AKF_MODEL_API_KEY`. The key alone enables nothing. Both `enabled` and `allow_data_transfer` must be true before any content leaves the process. With the data policy off the attempt abstains with `data-policy` and sends nothing. The base URL must be HTTPS (loopback may use HTTP), redirects are not followed, and a prompt that matches a secret pattern is refused before it is sent.
+
+Only authoritative sources (`contract`, `policy`) and the workspace's own pinned knowledge are sent. Secondary evidence, anything that matches a secret pattern, raw traces and evaluation golden answers are not sent. All outside text is wrapped in a block whose delimiter carries the SHA-256 of its content, so it cannot close its own block. Prompt version: `akf-curator/1` (`curator.PromptVersion`). Any change to the system prompt or the action schema changes it, and it is stored on the decision.
+
+### Supported provider interface
+
+```go
+type Completer interface {
+    Name() string
+    Complete(ctx context.Context, req CompletionRequest) (CompletionResponse, error)
+}
+```
+
+`model.OpenAI` implements it for an OpenAI-compatible `/chat/completions` endpoint. An error that implements `ProviderStatus() int` is classified: 429 is rate limited, 408 and 5xx and network timeouts are unavailable, and both are retried up to two times with backoff, each retry a counted call. Any other status or unknown error abstains with `model-unavailable`. A provider cannot choose a tool, host or credential. Tests use deterministic fakes and make no network call. A live provider run is opt-in and off by default.
+
+### Cost
+
+Cost is bounded by `max_tokens` per attempt, `max_model_calls` per attempt and `curation.max_investigations` concurrent attempts. With the defaults an attempt spends at most about 8000 tokens. Each attempt records its counts in `curator_budgets`, so cost per decision can be read from SQL:
+
+```sql
+SELECT d.decision, d.method, d.abstain_reason, b.model_calls, b.tokens_committed
+FROM curator_decisions d JOIN curator_budgets b USING (workspace_id, attempt_id);
+```
+
+## What is stored
+
+| Table | Holds | Never holds |
+|---|---|---|
+| `curator_budgets` | limits, deadline, counters, reservation keys | prompts, content |
+| `curator_actions` | immutable rows: step, kind, tool name, input and output digests, evidence ids, duration, token counts, outcome, reason | prompt text, hidden reasoning, evidence text |
+| `curator_payloads` | the validated typed action of a completed model step, so a restart replays it. Expires with retention | the prompt |
+| `curator_decisions` | decision, method, reason, risk, base SHA, structured claims with spans (no quote text), operations summary, budget use, full decision for replay | prompts, traces |
+
+Workflow history carries identifiers only. A decision appends a content-free `curator-decision` audit event.
+
+## Operating
+
+- **Restart.** The attempt lease fences every ledger write. A restarted activity loads the ledger, replays completed steps without calling the provider and continues. An interrupted call stays counted.
+- **Cancellation** is an error, not an abstention. The attempt resumes later.
+- **Failure is visible.** The gap's event history shows `insufficient-evidence` with `budget-exhausted:model-calls`, `model-unavailable`, `invalid-model-output`, `forbidden-tool`, `scope-violation`, `unsafe-output`, `validation-failed`, `secondary-only`, `conflicting-sources` or `no-curator-configured`.
+- **Upgrade.** Migration 014 is additive. The old model advisor is no longer started by `AKF_MODEL_API_KEY` alone. An installation that relied on it must add the `curation.model` block. An installation that relied on the implicit `movement-dedupe-key` rule must list it in `curation.rules`. The banking sample already does. Unset KF-28 fields are omitted from the policy digest, so queued attempts keep their policy version.
+
+## Adding a proposal kind (KF-29 to 33)
+
+A later spec adds a typed tool or a new proposal builder to this module and reuses everything else.
+
+1. Register a tool: `reg := curator.DefaultRegistry(); reg.Register(curator.Tool{Name, Summary, ArgsHelp, Fetch, Decode, Run})`. `Decode` must use `curator.DecodeStrict`. `Run` reads through `*curator.Session` only. It returns bounded data and the evidence bytes it carries. Set `Fetch` if it reads a source. The dispatcher charges the step, fetch and bytes and records a ledger row.
+2. Implement any new read on `curator.Backend` with the workspace and attempt scope enforced inside it. The interface has no write, credential or URL method and a new one needs the same review.
+3. Build edits and claims in the spans-v1 shape and call `curator.GroundEdits` (or `BuildDecision` for a model draft). Do not write a second validator. A path policy is `curator.PathPolicy`. Limits are `curator.DefaultLimits`.
+4. Persist through `curator.Ledger`. `Investigation context` ids are the only workflow payload.
+5. Test with `curator.NewMemoryLedger` and a scripted `Completer`, and add a PostgreSQL case under the app role.
