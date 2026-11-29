@@ -70,6 +70,14 @@ const (
 	ReasonOutcomeUnknown  Reason = "outcome_unknown"
 )
 
+// Source-drift reasons (KF-31). They come from a source change, not from an
+// agent run, so they are never counted as a knowledge failure signal.
+const (
+	ReasonSourceChanged    Reason = "source_changed"
+	ReasonSourceDeleted    Reason = "source_deleted"
+	ReasonSourcePermission Reason = "source_permission"
+)
+
 // Status reasons.
 const (
 	ReasonBelowThreshold Reason = "below_threshold"
@@ -220,11 +228,13 @@ type KindSpec struct {
 // create gaps. Procedure opportunities, tool misuse and drift are passed on.
 func DefaultKinds() map[Kind]KindSpec {
 	return map[Kind]KindSpec{
-		KindRetrievalMiss:        {Kind: KindRetrievalMiss, CreatesGap: true, Threshold: 3},
-		KindRecurringFailure:     {Kind: KindRecurringFailure, CreatesGap: true, Threshold: 3},
-		KindHumanCorrection:      {Kind: KindHumanCorrection, CreatesGap: true, Threshold: 2},
-		KindRepeatedToolMisuse:   {Kind: KindRepeatedToolMisuse, Handoff: "KF-36", Threshold: 3},
-		KindDrift:                {Kind: KindDrift, Handoff: "KF-31", Threshold: 3},
+		KindRetrievalMiss:      {Kind: KindRetrievalMiss, CreatesGap: true, Threshold: 3},
+		KindRecurringFailure:   {Kind: KindRecurringFailure, CreatesGap: true, Threshold: 3},
+		KindHumanCorrection:    {Kind: KindHumanCorrection, CreatesGap: true, Threshold: 2},
+		KindRepeatedToolMisuse: {Kind: KindRepeatedToolMisuse, Handoff: "KF-36", Threshold: 3},
+		// A source change is deterministic evidence, so one change makes a drift
+		// candidate eligible. It becomes a gap only when drift_creates_gap is on.
+		KindDrift:                {Kind: KindDrift, Handoff: "KF-31", Threshold: 1, ActorsOptional: true},
 		KindProcedureOpportunity: {Kind: KindProcedureOpportunity, Handoff: "KF-30", Threshold: 3, ActorsOptional: true},
 	}
 }

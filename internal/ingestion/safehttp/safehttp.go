@@ -1,0 +1,496 @@
+// Package safehttp is the only outbound HTTP path of the source connectors
+// (KF-31). It enforces, in one place:
+//
+//   - https to an allowlisted host and port, with an optional path scope, no
+//     credentials in the URL, and no redirect to another origin;
+//   - connection only to vetted addresses: every address a name resolves to
+//     must be public, and the connection goes to the vetted address itself, so
+//     a rebinding DNS answer cannot redirect the request (loopback is accepted
+//     only for an explicit dev or test fixture; link-local and metadata
+//     addresses never are);
+//   - a budget reservation before every request, including retries, pages and
+//     redirects;
+//   - a hard cap on the response body, no decompression, a timeout and no
+//     proxy from the environment;
+//   - bounded backoff that respects Retry-After; and
+//   - errors that never contain the token or the query string.
+package safehttp
+
+import (
+	"context"
+	"crypto/tls"
+	"errors"
+	"fmt"
+	"io"
+	"net"
+	"net/http"
+	"net/netip"
+	"net/url"
+	"strconv"
+	"strings"
+	"time"
+)
+
+// Errors. Their text is safe to log.
+var (
+	// ErrNotAllowed means policy refused the URL, redirect or address.
+	ErrNotAllowed = errors.New("request not allowed by source transport policy")
+	// ErrTooLarge means the response exceeded the byte cap.
+	ErrTooLarge = errors.New("source response exceeds the byte limit")
+)
+
+// RateLimitError is returned when the provider kept asking to slow down after
+// the bounded number of retries.
+type RateLimitError struct{ RetryAfter time.Duration }
+
+func (e *RateLimitError) Error() string { return "source provider rate limit" }
+
+// TransportError wraps a network failure without the URL, so it carries no
+// query string or token.
+type TransportError struct{ Reason string }
+
+func (e *TransportError) Error() string { return "source request failed: " + e.Reason }
+
+// Budget reserves one unit before every request attempt.
+type Budget interface {
+	Reserve(ctx context.Context) error
+}
+
+// Resolver looks up addresses. Tests replace it.
+type Resolver interface {
+	LookupIPAddr(ctx context.Context, host string) ([]net.IPAddr, error)
+}
+
+// Policy is the full scope of one client.
+type Policy struct {
+	// Hosts are the allowed "host" or "host:port" values. A host without a
+	// port allows the scheme's default port only.
+	Hosts []string
+	// PathPrefixes, when set, restrict the request path.
+	PathPrefixes []string
+	// AllowLoopback permits plain http and loopback addresses. It exists for
+	// local fixtures and tests and is never set by production configuration.
+	AllowLoopback bool
+	MaxBytes      int64
+	Timeout       time.Duration
+	MaxRetries    int
+	MaxBackoff    time.Duration
+	MaxRedirects  int
+	Budget        Budget
+	Sleep         func(context.Context, time.Duration) error
+	Resolver      Resolver
+}
+
+// Client performs policy-checked GETs.
+type Client struct {
+	p    Policy
+	http *http.Client
+}
+
+// Request is one GET. Bearer, when set, is sent only to the origin of URL.
+type Request struct {
+	URL    *url.URL
+	Bearer string
+	Header http.Header
+}
+
+// Response is a fully read, size-capped response.
+type Response struct {
+	Status int
+	Header http.Header
+	Body   []byte
+}
+
+// New builds a client from a policy.
+func New(p Policy) *Client {
+	if p.MaxBytes <= 0 {
+		p.MaxBytes = 1 << 20
+	}
+	if p.Timeout <= 0 {
+		p.Timeout = 15 * time.Second
+	}
+	if p.MaxBackoff <= 0 {
+		p.MaxBackoff = 5 * time.Second
+	}
+	if p.MaxRetries < 0 {
+		p.MaxRetries = 0
+	}
+	if p.MaxRedirects < 0 {
+		p.MaxRedirects = 0
+	}
+	if p.Sleep == nil {
+		p.Sleep = sleep
+	}
+	if p.Resolver == nil {
+		p.Resolver = net.DefaultResolver
+	}
+	c := &Client{p: p}
+	c.http = &http.Client{
+		Timeout:       p.Timeout,
+		Transport:     c.transport(),
+		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+	}
+	return c
+}
+
+func (c *Client) transport() *http.Transport {
+	return &http.Transport{
+		Proxy:                  nil,
+		DialContext:            c.dial,
+		TLSClientConfig:        &tls.Config{MinVersion: tls.VersionTLS12},
+		DisableCompression:     true,
+		ForceAttemptHTTP2:      true,
+		MaxIdleConns:           4,
+		IdleConnTimeout:        30 * time.Second,
+		TLSHandshakeTimeout:    10 * time.Second,
+		ResponseHeaderTimeout:  c.p.Timeout,
+		MaxResponseHeaderBytes: 64 << 10,
+	}
+}
+
+// HTTPClient returns a net/http client with the same address vetting and a
+// same-origin-only redirect rule, for a caller that drives its own requests.
+// Budget and size caps are the caller's job in that case.
+func (c *Client) HTTPClient() *http.Client {
+	return &http.Client{
+		Timeout:   c.p.Timeout,
+		Transport: c.transport(),
+		CheckRedirect: func(req *http.Request, via []*http.Request) error {
+			if len(via) > c.p.MaxRedirects {
+				return fmt.Errorf("%w: too many redirects", ErrNotAllowed)
+			}
+			if _, err := c.Vet(req.URL); err != nil {
+				return err
+			}
+			if !sameOrigin(via[0].URL, req.URL) {
+				return fmt.Errorf("%w: redirect to another origin", ErrNotAllowed)
+			}
+			return nil
+		},
+	}
+}
+
+// Vet checks a URL against the policy and returns a cleaned copy.
+func (c *Client) Vet(u *url.URL) (*url.URL, error) {
+	if u == nil || u.Host == "" || u.Opaque != "" {
+		return nil, fmt.Errorf("%w: malformed url", ErrNotAllowed)
+	}
+	if u.User != nil {
+		return nil, fmt.Errorf("%w: credentials in url", ErrNotAllowed)
+	}
+	host := strings.ToLower(u.Hostname())
+	if host == "" {
+		return nil, fmt.Errorf("%w: empty host", ErrNotAllowed)
+	}
+	switch u.Scheme {
+	case "https":
+	case "http":
+		if !c.p.AllowLoopback || !loopbackName(host) {
+			return nil, fmt.Errorf("%w: https is required", ErrNotAllowed)
+		}
+	default:
+		return nil, fmt.Errorf("%w: scheme", ErrNotAllowed)
+	}
+	if !c.hostAllowed(u) {
+		return nil, fmt.Errorf("%w: host is not allowlisted", ErrNotAllowed)
+	}
+	if strings.Contains(strings.ToLower(u.EscapedPath()), "%2e%2e") || hasDotDot(u.Path) {
+		return nil, fmt.Errorf("%w: path traversal", ErrNotAllowed)
+	}
+	if len(c.p.PathPrefixes) > 0 {
+		ok := false
+		for _, prefix := range c.p.PathPrefixes {
+			if prefix != "" && strings.HasPrefix(u.Path, prefix) {
+				ok = true
+				break
+			}
+		}
+		if !ok {
+			return nil, fmt.Errorf("%w: path is outside the source scope", ErrNotAllowed)
+		}
+	}
+	clean := *u
+	clean.Fragment = ""
+	return &clean, nil
+}
+
+func (c *Client) hostAllowed(u *url.URL) bool {
+	host := strings.ToLower(u.Hostname())
+	port := u.Port()
+	if port == "" {
+		port = "443"
+		if u.Scheme == "http" {
+			port = "80"
+		}
+	}
+	for _, allowed := range c.p.Hosts {
+		allowed = strings.ToLower(strings.TrimSpace(allowed))
+		if allowed == "" {
+			continue
+		}
+		if ah, ap, err := net.SplitHostPort(allowed); err == nil {
+			if ah == host && ap == port {
+				return true
+			}
+			continue
+		}
+		if allowed == host && port == map[string]string{"https": "443", "http": "80"}[u.Scheme] {
+			return true
+		}
+	}
+	return false
+}
+
+// Do performs a GET and returns the full capped body. Redirects are followed
+// only within the origin of the first URL, and every hop is vetted and
+// reserved against the budget.
+func (c *Client) Do(ctx context.Context, req Request) (*Response, error) {
+	u, err := c.Vet(req.URL)
+	if err != nil {
+		return nil, err
+	}
+	first := *u
+	hops, retries := 0, 0
+	for {
+		if c.p.Budget != nil {
+			if err := c.p.Budget.Reserve(ctx); err != nil {
+				return nil, err
+			}
+		}
+		httpReq, err := http.NewRequestWithContext(ctx, http.MethodGet, u.String(), nil)
+		if err != nil {
+			return nil, &TransportError{Reason: "invalid request"}
+		}
+		for k, vs := range req.Header {
+			if strings.EqualFold(k, "Authorization") || strings.EqualFold(k, "Cookie") {
+				continue
+			}
+			httpReq.Header[k] = append([]string(nil), vs...)
+		}
+		if req.Bearer != "" && sameOrigin(&first, u) {
+			httpReq.Header.Set("Authorization", "Bearer "+req.Bearer)
+		}
+		httpReq.Header.Set("Accept-Encoding", "identity")
+		resp, err := c.http.Do(httpReq)
+		if err != nil {
+			if ctx.Err() != nil {
+				return nil, ctx.Err()
+			}
+			if errors.Is(err, ErrNotAllowed) {
+				return nil, fmt.Errorf("%w: address", ErrNotAllowed)
+			}
+			if transient(err) && retries < c.p.MaxRetries {
+				retries++
+				if err := c.p.Sleep(ctx, backoff(retries, c.p.MaxBackoff)); err != nil {
+					return nil, err
+				}
+				continue
+			}
+			return nil, &TransportError{Reason: reason(err)}
+		}
+		body, readErr := c.readCapped(resp)
+		_ = resp.Body.Close()
+		if readErr != nil {
+			return nil, readErr
+		}
+		switch resp.StatusCode {
+		case http.StatusMovedPermanently, http.StatusFound, http.StatusSeeOther, http.StatusTemporaryRedirect, http.StatusPermanentRedirect:
+			if hops >= c.p.MaxRedirects {
+				return nil, fmt.Errorf("%w: redirects are not followed", ErrNotAllowed)
+			}
+			next, err := u.Parse(resp.Header.Get("Location"))
+			if err != nil {
+				return nil, fmt.Errorf("%w: bad redirect", ErrNotAllowed)
+			}
+			if next, err = c.Vet(next); err != nil {
+				return nil, err
+			}
+			if !sameOrigin(&first, next) {
+				return nil, fmt.Errorf("%w: redirect to another origin", ErrNotAllowed)
+			}
+			hops++
+			u = next
+			continue
+		case http.StatusTooManyRequests, http.StatusServiceUnavailable:
+			wait := retryAfter(resp.Header)
+			if retries >= c.p.MaxRetries {
+				if resp.StatusCode == http.StatusTooManyRequests {
+					return nil, &RateLimitError{RetryAfter: wait}
+				}
+				return &Response{Status: resp.StatusCode, Header: resp.Header.Clone(), Body: body}, nil
+			}
+			retries++
+			if wait > c.p.MaxBackoff {
+				wait = c.p.MaxBackoff
+			}
+			if err := c.p.Sleep(ctx, wait); err != nil {
+				return nil, err
+			}
+			continue
+		}
+		return &Response{Status: resp.StatusCode, Header: resp.Header.Clone(), Body: body}, nil
+	}
+}
+
+func (c *Client) readCapped(resp *http.Response) ([]byte, error) {
+	if resp.ContentLength > c.p.MaxBytes {
+		return nil, ErrTooLarge
+	}
+	body, err := io.ReadAll(io.LimitReader(resp.Body, c.p.MaxBytes+1))
+	if err != nil {
+		return nil, &TransportError{Reason: "read failed"}
+	}
+	if int64(len(body)) > c.p.MaxBytes {
+		return nil, ErrTooLarge
+	}
+	return body, nil
+}
+
+// dial connects only to vetted addresses and dials the vetted address itself.
+func (c *Client) dial(ctx context.Context, network, addr string) (net.Conn, error) {
+	host, port, err := net.SplitHostPort(addr)
+	if err != nil {
+		return nil, fmt.Errorf("%w: address", ErrNotAllowed)
+	}
+	var ips []netip.Addr
+	if ip, err := netip.ParseAddr(host); err == nil {
+		ips = []netip.Addr{ip.Unmap()}
+	} else {
+		found, err := c.p.Resolver.LookupIPAddr(ctx, host)
+		if err != nil || len(found) == 0 {
+			return nil, &TransportError{Reason: "name resolution failed"}
+		}
+		for _, f := range found {
+			ip, ok := netip.AddrFromSlice(f.IP)
+			if !ok {
+				return nil, fmt.Errorf("%w: address", ErrNotAllowed)
+			}
+			ips = append(ips, ip.Unmap())
+		}
+	}
+	for _, ip := range ips {
+		if blocked(ip, c.p.AllowLoopback) {
+			return nil, fmt.Errorf("%w: address", ErrNotAllowed)
+		}
+	}
+	dialer := &net.Dialer{Timeout: 10 * time.Second}
+	var last error
+	for _, ip := range ips {
+		conn, err := dialer.DialContext(ctx, network, net.JoinHostPort(ip.String(), port))
+		if err == nil {
+			return conn, nil
+		}
+		last = err
+	}
+	return nil, last
+}
+
+var blockedPrefixes = []netip.Prefix{
+	netip.MustParsePrefix("100.64.0.0/10"), // carrier-grade NAT
+	netip.MustParsePrefix("192.0.0.0/24"),
+	netip.MustParsePrefix("192.0.2.0/24"),
+	netip.MustParsePrefix("198.18.0.0/15"),
+	netip.MustParsePrefix("198.51.100.0/24"),
+	netip.MustParsePrefix("203.0.113.0/24"),
+	netip.MustParsePrefix("240.0.0.0/4"),
+	netip.MustParsePrefix("64:ff9b::/96"),
+	netip.MustParsePrefix("2001:db8::/32"),
+}
+
+// blocked reports whether an address is never a legitimate source endpoint.
+func blocked(ip netip.Addr, allowLoopback bool) bool {
+	if ip.IsLoopback() {
+		return !allowLoopback
+	}
+	if !ip.IsValid() || ip.IsPrivate() || ip.IsLinkLocalUnicast() || ip.IsLinkLocalMulticast() ||
+		ip.IsInterfaceLocalMulticast() || ip.IsMulticast() || ip.IsUnspecified() {
+		return true
+	}
+	for _, p := range blockedPrefixes {
+		if p.Contains(ip) {
+			return true
+		}
+	}
+	return false
+}
+
+// Blocked is the address policy, exported for tests and for callers that
+// vet a literal address.
+func Blocked(ip netip.Addr, allowLoopback bool) bool { return blocked(ip.Unmap(), allowLoopback) }
+
+func sameOrigin(a, b *url.URL) bool {
+	return a.Scheme == b.Scheme && strings.EqualFold(a.Host, b.Host)
+}
+
+func loopbackName(host string) bool {
+	if host == "localhost" {
+		return true
+	}
+	ip, err := netip.ParseAddr(host)
+	return err == nil && ip.IsLoopback()
+}
+
+func hasDotDot(p string) bool {
+	for _, seg := range strings.Split(p, "/") {
+		if seg == ".." {
+			return true
+		}
+	}
+	return false
+}
+
+func transient(err error) bool {
+	var ne net.Error
+	if errors.As(err, &ne) && ne.Timeout() {
+		return true
+	}
+	return errors.Is(err, io.ErrUnexpectedEOF) || strings.Contains(err.Error(), "connection reset") || strings.Contains(err.Error(), "EOF")
+}
+
+func reason(err error) string {
+	var ne net.Error
+	switch {
+	case errors.As(err, &ne) && ne.Timeout():
+		return "timeout"
+	case strings.Contains(err.Error(), "certificate") || strings.Contains(err.Error(), "tls"):
+		return "tls"
+	}
+	return "network"
+}
+
+func backoff(attempt int, max time.Duration) time.Duration {
+	d := time.Duration(1<<min(attempt, 6)) * 100 * time.Millisecond
+	if d > max {
+		return max
+	}
+	return d
+}
+
+// retryAfter parses seconds or an HTTP date. It never returns a negative value.
+func retryAfter(h http.Header) time.Duration {
+	v := strings.TrimSpace(h.Get("Retry-After"))
+	if v == "" {
+		return time.Second
+	}
+	if n, err := strconv.Atoi(v); err == nil {
+		return time.Duration(max(n, 0)) * time.Second
+	}
+	if t, err := http.ParseTime(v); err == nil {
+		return max(time.Until(t), 0)
+	}
+	return time.Second
+}
+
+func sleep(ctx context.Context, d time.Duration) error {
+	if d <= 0 {
+		return ctx.Err()
+	}
+	t := time.NewTimer(d)
+	defer t.Stop()
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-t.C:
+		return nil
+	}
+}

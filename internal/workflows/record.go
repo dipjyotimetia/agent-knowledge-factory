@@ -6,6 +6,7 @@ import (
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/curator"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/domain"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/policy"
+	"github.com/dipjyotimetia/agent-knowledge-factory/internal/sources"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 )
@@ -26,35 +27,22 @@ func (s *Steps) persistEvidence(ctx context.Context, gap domain.Gap, prop curato
 				return err
 			}
 		}
-		connID := uuid.NewSHA1(uuid.NameSpaceURL, []byte(s.Workspace+"/github")).String()
-		if _, err := tx.Exec(ctx, `
-			INSERT INTO source_connections (id, workspace_id, provider, scope, credential_ref)
-			VALUES ($1, $2, 'github', '{"read":"allowlisted"}', 'env:GITHUB_READONLY_TOKEN')
-			ON CONFLICT (id) DO NOTHING
-		`, connID, s.Workspace); err != nil {
-			return err
-		}
 		for _, ev := range s.Evidence {
 			if ev.Classification != "contract" && ev.Classification != "policy" {
 				continue
 			}
 			content := policy.Redact(ev.Content)
 			class := ev.Classification
-			if class == "" {
-				class = "secondary"
-			}
 			verification := "unverified"
 			if class == "contract" {
 				verification = "verified"
 			}
-			snapID := uuid.NewSHA1(uuid.NameSpaceURL, []byte(s.Workspace+"/"+ev.Location+"/"+ev.Revision)).String()
-			if _, err := tx.Exec(ctx, `
-				INSERT INTO source_snapshots (
-					id, workspace_id, connection_id, location, digest, revision, observed_at, classification, content
-				) VALUES ($1,$2,$3,$4,$5,$6, now(), $7, $8)
-				ON CONFLICT (workspace_id, location, revision) DO UPDATE
-				SET digest = EXCLUDED.digest, content = EXCLUDED.content, classification = EXCLUDED.classification, observed_at = now()
-			`, snapID, s.Workspace, connID, ev.Location, ev.Digest, ev.Revision, class, content); err != nil {
+			// The snapshot is stored under its registered source connection and
+			// is never updated. The same version with another digest is
+			// rejected, not overwritten.
+			snapID, err := sources.EvidenceSnapshotTx(ctx, tx, s.Workspace, sources.EvidenceInput{SourceID: ev.SourceID, Location: ev.Location,
+				Revision: ev.Revision, Digest: ev.Digest, Classification: class, Content: content})
+			if err != nil {
 				return err
 			}
 			linkID := uuid.NewSHA1(uuid.NameSpaceURL, []byte(gap.ID+"/"+snapID)).String()

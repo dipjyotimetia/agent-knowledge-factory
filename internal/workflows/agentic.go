@@ -52,6 +52,7 @@ type attemptBackend struct {
 	order     []string
 	snapshots map[string]string
 	procedure ProcedureSource
+	withdrawn map[string]bool
 }
 
 var (
@@ -94,7 +95,18 @@ func (b *attemptBackend) Base(_ context.Context, ic curator.InvestigationContext
 	if err := b.scoped(ic); err != nil {
 		return curator.BaseView{}, err
 	}
-	return curator.BaseView{SHA: b.base, TreeDigest: publish.TreeDigest(b.files), Files: b.files}, nil
+	// Items whose source is no longer shareable are not shown to the curator or
+	// a model. The digest stays that of the full tree so staleness checks hold.
+	visible := b.files
+	if len(b.withdrawn) > 0 {
+		visible = make(map[string]string, len(b.files))
+		for path, body := range b.files {
+			if !b.withdrawn[path] {
+				visible[path] = body
+			}
+		}
+	}
+	return curator.BaseView{SHA: b.base, TreeDigest: publish.TreeDigest(b.files), Files: visible}, nil
 }
 
 func (b *attemptBackend) Sources(_ context.Context, ic curator.InvestigationContext) ([]curator.SourceDescriptor, error) {
@@ -153,8 +165,15 @@ func (s *Steps) investigate(ctx context.Context, gap domain.Gap, base string, fi
 	if err != nil {
 		return curator.ProposalDecision{}, err
 	}
+	withdrawn, err := a.Store.WithdrawnPaths(ctx, in.BaseReleaseID)
+	if err != nil {
+		return curator.ProposalDecision{}, err
+	}
 	backend := &attemptBackend{store: a.Store, in: in, gap: gap, base: base, files: files, evidence: map[string]curator.Evidence{}, snapshots: snapshots,
-		procedure: a.ProcedureSource}
+		procedure: a.ProcedureSource, withdrawn: map[string]bool{}}
+	for _, path := range withdrawn {
+		backend.withdrawn[path] = true
+	}
 	ids := make([]string, 0, len(s.Evidence))
 	for _, ev := range s.Evidence {
 		backend.evidence[ev.ID] = ev

@@ -13,6 +13,7 @@ import (
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/investigation"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/publication"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/publish"
+	"github.com/dipjyotimetia/agent-knowledge-factory/internal/sources"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/storage/postgres"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/workflows"
 	"go.temporal.io/sdk/client"
@@ -84,7 +85,7 @@ func NewPublication(cfg config.Config, db *postgres.DB, knowledge *index.Service
 	return &publication.Service{
 		DB: db, Index: knowledge, Forge: forge, Workspace: cfg.Workspace.ID,
 		Identity:  publish.Identity{Repository: strings.ToLower(forge.Owner + "/" + forge.Repo), Installation: forge.Installation, Branch: branch},
-		CasesPath: cfg.Curation.CasesPath, PolicyDigest: publication.Digest(policy),
+		CasesPath: cfg.Curation.CasesPath, PolicyDigest: publication.Digest(policy), EnforceSources: true,
 		Sources: func(ctx context.Context) (publication.EvidenceSet, error) {
 			values, err := workflows.EvidenceFromConfig(ctx, cfg, lookup)
 			return publication.EvidenceSet(values), err
@@ -100,4 +101,15 @@ func NewInvestigationStore(cfg config.Config, db *postgres.DB) investigation.Sto
 	}{cfg.Sources, cfg.Curation})
 	return investigation.Store{DB: db, Workspace: cfg.Workspace.ID, PolicyVersion: publication.Digest(raw), MaxConcurrent: cfg.Curation.MaxInvestigations}
 
+}
+
+// NewSyncer builds the source syncer for a workspace. Credentials are read
+// through lookup only when a connector is built.
+func NewSyncer(cfg config.Config, db *postgres.DB, lookup func(string) string) *sources.Syncer {
+	return &sources.Syncer{
+		Store:         sources.Store{DB: db, Workspace: cfg.Workspace.ID},
+		Sources:       cfg.Sources,
+		Lookup:        lookup,
+		AllowLoopback: cfg.Dev,
+	}
 }

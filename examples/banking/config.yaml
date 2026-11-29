@@ -70,6 +70,15 @@ sources:
     repo: distributed-systems
     pin_sha: 8e6680d683ac728f0f089bd60e4a96576ab4ed45
     credential_ref: env:GITHUB_READONLY_TOKEN
+    # KF-31: pinned mode reads exactly this commit and never follows a branch.
+    # A source feeds agent-visible knowledge only when an operator marks it
+    # workspace-shareable. The default is false. To follow a branch instead,
+    # replace pin_sha with `tracked_ref: main` and `mode: tracked`.
+    mode: pinned
+    workspace_shareable: true
+    poll_interval: 15m
+    permission_ttl: 24h
+    max_requests: 200
     allow_hosts:
       - api.github.com
     allow_paths:
@@ -79,6 +88,30 @@ sources:
       - contracts/avro/movement-lifecycle-event.avsc
     classification:
       contracts/avro/: contract
+  # A tracked GitHub source follows a ref instead of a pin (KF-31). It is
+  # off here: a source feeds agent-visible knowledge only when an operator
+  # marks it workspace_shareable, and Notion and Slack also need an expiring
+  # attestation because they cannot state who may read an object.
+  # - id: contract-repo-main
+  #   provider: github
+  #   mode: tracked
+  #   tracked_ref: main
+  #   owner: dipjyotimetia
+  #   repo: distributed-systems
+  #   credential_ref: env:GITHUB_READONLY_TOKEN
+  #   allow_hosts: [api.github.com]
+  #   allow_paths: [contracts/avro/]
+  #   classification: {contracts/avro/: contract}
+  #   workspace_shareable: true
+  # - id: ops-wiki
+  #   provider: notion
+  #   mode: tracked
+  #   base_url: https://api.notion.com
+  #   credential_ref: env:NOTION_READONLY_TOKEN
+  #   allow_hosts: [api.notion.com]
+  #   paths: [<root page id>]
+  #   workspace_shareable: true
+  #   shareable_until: "2027-03-01T00:00:00Z"
 # Human feedback is always classified by deterministic rules. The optional model
 # classifier is off. It also needs curation.model.enabled and allow_data_transfer.
 # See docs/operations-guide.md#human-feedback-kf-29.

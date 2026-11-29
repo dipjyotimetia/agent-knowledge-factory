@@ -1,16 +1,14 @@
-// Package notion reads one pinned Notion page. It never writes.
+// Package notion reads allowlisted Notion pages. It never writes.
 package notion
 
 import (
 	"context"
-	"encoding/json"
-	"fmt"
-	"io"
 	"net/http"
 	"net/url"
 	"strings"
 
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/curator"
+	"github.com/dipjyotimetia/agent-knowledge-factory/internal/ingestion"
 )
 
 // Page is a pinned snapshot. Body is wrapped as untrusted evidence.
@@ -21,65 +19,50 @@ type Page struct {
 	Body     string
 }
 
-// Fetch reads pageID from an allowlisted Notion host.
-func Fetch(ctx context.Context, baseURL, token, pageID string, allowHosts []string, httpClient *http.Client) (Page, error) {
-	parsed, err := url.Parse(baseURL)
+// Options configure a pinned single-page read.
+type Options struct {
+	BaseURL       string
+	Token         string
+	Hosts         []string
+	MaxBytes      int
+	Budget        ingestion.Budget
+	AllowLoopback bool
+}
+
+// FetchWith reads one configured page through the hardened transport. Every
+// request reserves the budget first.
+func FetchWith(ctx context.Context, opts Options, pageID string) (Page, error) {
+	c, err := NewConnector(ConnectorConfig{BaseURL: opts.BaseURL, Token: opts.Token, Hosts: opts.Hosts, Roots: []string{pageID},
+		MaxBytes: opts.MaxBytes, Budget: opts.Budget, AllowLoopback: opts.AllowLoopback})
 	if err != nil {
 		return Page{}, err
 	}
-	if !allowed(parsed.Host, allowHosts) {
-		return Page{}, fmt.Errorf("host %s is not allowlisted", parsed.Host)
+	if !pageIDPattern.MatchString(pageID) {
+		return Page{}, ingestion.ErrNotAllowlisted
 	}
-	if httpClient == nil {
-		httpClient = http.DefaultClient
-	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, strings.TrimRight(baseURL, "/")+"/v1/pages/"+url.PathEscape(pageID), nil)
+	p, err := c.readPage(ctx, pageID)
 	if err != nil {
-		return Page{}, err
-	}
-	if token != "" {
-		req.Header.Set("Authorization", "Bearer "+token)
-	}
-	req.Header.Set("Notion-Version", "2022-06-28")
-	resp, err := httpClient.Do(req)
-	if err != nil {
-		return Page{}, err
-	}
-	defer resp.Body.Close()
-	raw, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
-	if err != nil {
-		return Page{}, err
-	}
-	if resp.StatusCode != http.StatusOK {
-		return Page{}, fmt.Errorf("notion status %d", resp.StatusCode)
-	}
-	var payload struct {
-		ID             string `json:"id"`
-		LastEditedTime string `json:"last_edited_time"`
-		Properties     struct {
-			Title struct {
-				Title []struct {
-					PlainText string `json:"plain_text"`
-				} `json:"title"`
-			} `json:"title"`
-		} `json:"properties"`
-		PlainText string `json:"plain_text"`
-	}
-	if err := json.Unmarshal(raw, &payload); err != nil {
 		return Page{}, err
 	}
 	title := pageID
-	if len(payload.Properties.Title.Title) > 0 {
-		title = payload.Properties.Title.Title[0].PlainText
+	if len(p.Properties.Title.Title) > 0 {
+		title = p.Properties.Title.Title[0].PlainText
 	}
-	return Page{ID: payload.ID, Title: title, Revision: payload.LastEditedTime, Body: curator.Untrusted(payload.PlainText)}, nil
+	return Page{ID: p.ID, Title: title, Revision: p.Edited, Body: curator.Untrusted(p.PlainText)}, nil
 }
 
-func allowed(host string, allow []string) bool {
-	for _, item := range allow {
-		if strings.EqualFold(item, host) {
-			return true
-		}
+// Fetch reads pageID from an allowlisted Notion host. The httpClient argument
+// is ignored: every request uses the vetted transport. Loopback is accepted
+// only when the base URL itself is loopback, which only a local fixture uses.
+func Fetch(ctx context.Context, baseURL, token, pageID string, allowHosts []string, _ *http.Client) (Page, error) {
+	return FetchWith(ctx, Options{BaseURL: baseURL, Token: token, Hosts: allowHosts, AllowLoopback: loopbackBase(baseURL)}, pageID)
+}
+
+func loopbackBase(raw string) bool {
+	u, err := url.Parse(raw)
+	if err != nil {
+		return false
 	}
-	return false
+	h := strings.ToLower(u.Hostname())
+	return h == "localhost" || h == "127.0.0.1" || h == "::1"
 }

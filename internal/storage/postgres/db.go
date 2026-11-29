@@ -196,6 +196,14 @@ func (db *DB) GrantAppRole(ctx context.Context, role string) error {
 		"GRANT SELECT, INSERT ON curator_actions, curator_decisions TO akf_app",
 		"GRANT SELECT, INSERT, DELETE ON curator_payloads TO akf_app",
 		"GRANT SELECT, INSERT, DELETE ON trace_records TO akf_app",
+		// KF-31 source connectors and the source access state. Changes, the
+		// manifest, revocation events and drift details are append-only for
+		// the app role. Links are updated only to record a revocation.
+		"GRANT SELECT, INSERT, UPDATE ON source_checkpoints, source_objects, source_sync_runs, source_access_state TO akf_app",
+		"GRANT SELECT, INSERT ON source_changes, release_source_manifests, revocation_events, learning_candidate_drift TO akf_app",
+		"GRANT SELECT, INSERT, UPDATE ON knowledge_source_links TO akf_app",
+		"GRANT DELETE ON source_changes, source_sync_runs, knowledge_source_links, source_objects TO akf_app",
+		"GRANT EXECUTE ON FUNCTION source_access_allowed(text, text, text) TO akf_app",
 		// PostgreSQL requires UPDATE privilege on at least one column for
 		// FOR KEY SHARE. The status check permits only its existing value.
 		"GRANT UPDATE (status) ON trace_records TO akf_app",

@@ -3,13 +3,15 @@ package workflows
 import (
 	"context"
 	"fmt"
-	"strings"
 
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/config"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/curator"
+	"github.com/dipjyotimetia/agent-knowledge-factory/internal/ingestion"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/ingestion/github"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/ingestion/notion"
+	"github.com/dipjyotimetia/agent-knowledge-factory/internal/ingestion/safehttp"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/ingestion/slack"
+	"github.com/dipjyotimetia/agent-knowledge-factory/internal/sources"
 )
 
 // RulesFromConfig resolves the configured deterministic extractors: the named
@@ -44,55 +46,66 @@ func BudgetFromConfig(cfg config.Config) (curator.Budget, error) {
 		MaxWall: wall, MaxEvidenceBytes: cfg.Curation.MaxEvidenceBytes, MaxOutputTokens: cfg.Curation.MaxOutputTokens}.Normalize(), nil
 }
 
-// EvidenceFromConfig fetches each configured source path at its pinned SHA.
+// EvidenceFromConfig fetches each configured source at its pinned revision.
+// Tracked sources are read by the sync workflow, not here, so a tracked source
+// contributes nothing to a pinned fetch. Every HTTP request, including the
+// repository visibility check, retries and redirects, reserves the fetch
+// budget first, and the planned requests are checked before the first one.
 func EvidenceFromConfig(ctx context.Context, cfg config.Config, lookup func(string) string) ([]curator.Evidence, error) {
 	if lookup == nil {
 		lookup = func(string) string { return "" }
 	}
-	// Check the fetch budget before any request leaves the process.
 	_, fetches, _ := cfg.Curation.Limits()
 	planned := 0
 	for _, src := range cfg.Sources {
-		planned += max(len(src.Paths), 1)
+		if src.SourceMode() == "tracked" {
+			continue
+		}
+		switch src.Provider {
+		case "notion", "slack":
+			planned++
+		default:
+			// One visibility request plus one request per path.
+			planned += 1 + len(src.Paths)
+		}
 	}
 	if planned > fetches {
-		return nil, fmt.Errorf("source fetch budget exceeded: %d planned > %d", planned, fetches)
+		return nil, fmt.Errorf("source fetch budget exceeded: %d planned requests > %d", planned, fetches)
 	}
+	budget := &ingestion.CountBudget{Limit: fetches}
 	var out []curator.Evidence
 	for _, src := range cfg.Sources {
+		if src.SourceMode() == "tracked" {
+			continue
+		}
+		token := sources.Credential(src.CredentialRef, lookup)
 		switch src.Provider {
 		case "notion":
 			if len(src.Paths) == 0 {
 				return nil, fmt.Errorf("notion source %s needs a page id in paths", src.ID)
 			}
-			token := ""
-			if strings.HasPrefix(src.CredentialRef, "env:") {
-				token = lookup(strings.TrimPrefix(src.CredentialRef, "env:"))
-			}
-			page, err := notion.Fetch(ctx, src.BaseURL, token, src.Paths[0], src.AllowHosts, nil)
+			page, err := notion.FetchWith(ctx, notion.Options{BaseURL: src.BaseURL, Token: token, Hosts: src.AllowHosts, MaxBytes: src.ByteLimit(),
+				Budget: budget, AllowLoopback: cfg.Dev}, src.Paths[0])
 			if err != nil {
 				return nil, fmt.Errorf("notion %s: %w", src.ID, err)
 			}
 			out = append(out, curator.Evidence{
-				ID: src.ID, Location: "notion://" + page.ID, Revision: page.Revision,
-				Digest: page.Revision, Classification: "secondary", Content: page.Body,
+				SourceID: src.ID, ID: src.ID, Location: "notion://" + page.ID, Revision: page.Revision,
+				Digest: ingestion.DigestOf([]byte(page.Body)), Classification: classOf(src), Content: page.Body,
 			})
 			continue
 		case "slack":
 			if src.Channel == "" || len(src.Paths) == 0 {
 				return nil, fmt.Errorf("slack source %s needs channel and a timestamp path", src.ID)
 			}
-			token := ""
-			if strings.HasPrefix(src.CredentialRef, "env:") {
-				token = lookup(strings.TrimPrefix(src.CredentialRef, "env:"))
-			}
-			msg, err := slack.Fetch(ctx, src.BaseURL, token, src.Channel, src.Paths[0], src.AllowHosts, nil)
+			msg, err := slack.FetchWith(ctx, slack.Options{BaseURL: src.BaseURL, Token: token, Hosts: src.AllowHosts, MaxBytes: src.ByteLimit(),
+				Budget: budget, AllowLoopback: cfg.Dev}, src.Channel, src.Paths[0])
 			if err != nil {
 				return nil, fmt.Errorf("slack %s: %w", src.ID, err)
 			}
 			out = append(out, curator.Evidence{
-				ID: src.ID, Location: "slack://" + msg.Channel + "/" + msg.TS, Revision: msg.Revision,
-				Digest: msg.Revision, Classification: "secondary", Content: msg.Text,
+				SourceID: src.ID, ID: src.ID, Location: "slack://" + msg.Channel + "/" + msg.TS, Revision: msg.Revision,
+				Digest: ingestion.DigestOf([]byte(msg.Text)), Classification: classOf(src), Content: msg.Text,
 			})
 			continue
 		case "", "github":
@@ -106,8 +119,12 @@ func EvidenceFromConfig(ctx context.Context, cfg config.Config, lookup func(stri
 			PathPrefixes:  src.AllowPaths,
 			ClassByPrefix: src.Classification,
 		}, src.PinSHA)
-		if strings.HasPrefix(src.CredentialRef, "env:") {
-			adapter.Token = lookup(strings.TrimPrefix(src.CredentialRef, "env:"))
+		adapter.Token, adapter.Reserve, adapter.MaxBytes = token, budget.Reserve, src.ByteLimit()
+		if src.BaseURL != "" {
+			adapter.BaseURL = src.BaseURL
+		}
+		if cfg.Dev {
+			adapter.HTTP = safehttp.New(safehttp.Policy{Hosts: src.AllowHosts, AllowLoopback: true, MaxRedirects: 2}).HTTPClient()
 		}
 		for _, path := range src.Paths {
 			snap, err := adapter.Fetch(ctx, path, src.PinSHA, "")
@@ -115,6 +132,7 @@ func EvidenceFromConfig(ctx context.Context, cfg config.Config, lookup func(stri
 				return nil, fmt.Errorf("fetch %s: %w", path, err)
 			}
 			out = append(out, curator.Evidence{
+				SourceID:       src.ID,
 				ID:             snap.Location + "@" + snap.Revision,
 				Location:       snap.Location,
 				Revision:       snap.Revision,
@@ -125,4 +143,11 @@ func EvidenceFromConfig(ctx context.Context, cfg config.Config, lookup func(stri
 		}
 	}
 	return out, nil
+}
+
+func classOf(src config.Source) string {
+	if v := src.Classification[""]; v == "contract" || v == "policy" {
+		return v
+	}
+	return "secondary"
 }

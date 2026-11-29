@@ -129,9 +129,11 @@ func main() {
 		agentic.ProcedureSource = store
 		steps.Procedures = store
 	}
+	var driftScanner *discovery.Service
 	if cfg.Learning.DiscoveryEnabled {
 		paused := os.Getenv("AKF_PAUSE_INTAKE") == "1"
 		discoverer := discovery.New(db, cfg.Workspace.ID, cfg.Learning)
+		driftScanner = discoverer
 		discoverer.Gaps, discoverer.Starter, discoverer.Effects, discoverer.Paused = gaps.NewService(db), starter, releases, paused
 		discoverer.Feedback = feedbackDiscovery(db, cfg, agentic)
 		procedure.Enable(discoverer, cfg.Learning)
@@ -142,6 +144,10 @@ func main() {
 				log.Error("discovery schedule", "err", err)
 			}
 		}
+	}
+	if err := registerSources(ctx, log, w, temporalClient, queue, cfg, db, driftScanner); err != nil {
+		log.Error("sources", "err", err)
+		os.Exit(1)
 	}
 	w.RegisterActivity(&workflows.InvestigationActivities{Store: attempts, Steps: steps, Starter: starter, Reminder: reminder, ParkAfter: park, PauseIntake: os.Getenv("AKF_PAUSE_INTAKE") == "1", Agentic: agentic})
 	workerCtx, stop := signal.NotifyContext(ctx, syscall.SIGINT, syscall.SIGTERM)
@@ -157,6 +163,34 @@ func main() {
 		log.Error("worker", "err", err)
 		os.Exit(1)
 	}
+}
+
+// registerSources reconciles the source registry with the configuration and
+// schedules the incremental sync. Nothing is scheduled when no source has an
+// id: such a source cannot be registered and is never authority.
+func registerSources(ctx context.Context, log *slog.Logger, w worker.Worker, c client.Client, queue string, cfg config.Config, db *postgres.DB, drift *discovery.Service) error {
+	syncer := runtime.NewSyncer(cfg, db, os.Getenv)
+	ids := syncer.SourceIDs()
+	if len(ids) == 0 {
+		return nil
+	}
+	reg, err := syncer.Reconcile(ctx, cfg.Sources)
+	if err != nil {
+		return err
+	}
+	log.Info("sources", "registered", reg.Registered, "updated", reg.Updated, "retired", reg.Retired, "revoked", reg.Revoked)
+	w.RegisterWorkflow(workflows.SyncSourcesWorkflow)
+	w.RegisterActivity(&workflows.SourceActivities{Syncer: syncer, Drift: drift})
+	every := config.SourceDefaultPoll
+	for _, src := range cfg.Sources {
+		if src.ID != "" && src.WorkspaceShareable && src.Poll() < every {
+			every = src.Poll()
+		}
+	}
+	if os.Getenv("AKF_PAUSE_INTAKE") == "1" {
+		return nil
+	}
+	return createSchedule(ctx, c, workflows.SourcesSchedule(cfg.Workspace.ID, queue, every))
 }
 
 // agenticFromConfig builds the bounded curator settings. A model provider is

@@ -1,0 +1,73 @@
+# Source connectors, drift and revocation
+
+KF-31 turns the pinned evidence fetch into incremental, bounded, immutable and permission-aware source discovery. This runbook is the operator contract. The security properties are in [security](../security.md#source-connectors-and-revocation-kf-31).
+
+## What a source is
+
+A source is configured under `sources[]` with a stable `id`. The id plus the provider connection identify it (`github:owner/repo`, `notion:host`, `slack:host/channel`). Evidence, snapshots, changes, checkpoints and reverse links are stored under that identity, so two sources that expose the same path never share a row. A source without an `id` is not registered and is never authority. Changing the provider connection behind an existing id is refused and revokes the source: use a new id.
+
+| Field | Meaning |
+|---|---|
+| `mode` | `pinned` (default) reads exactly the configured revision. `tracked` follows a ref or an allowlisted scope. |
+| `pin_sha` xor `tracked_ref` | GitHub only. Exactly one, matching `mode`. |
+| `credential_ref` | `env:NAME`. A literal secret fails config load and the database refuses it. |
+| `allow_hosts`, `base_url` | Allowed `host` or `host:port` values. https only. Credentials in `base_url` fail config load. |
+| `allow_paths`, `paths`, `channel` | GitHub path prefixes, Notion root page ids and Slack channel or message timestamps. |
+| `classification` | Prefix to `contract`, `policy` or `secondary`. The empty key is the provider default. Assigned by the operator, never inferred from text. |
+| `workspace_shareable` | Default `false`. Only a shareable source can reach the curator, the model and the published index. |
+| `shareable_until` | RFC 3339 attestation expiry. Required for Notion and Slack, which have no API that states who can read an object. |
+| `permission_ttl` | How long a successful permission check stays valid (`1m` to `168h`, default `24h`). Unknown and expired both deny. |
+| `poll_interval` | Scheduled sync interval (default `15m`, minimum `1m`). |
+| `max_requests`, `max_bytes`, `max_changes` | Per-run HTTP request budget (default 200, ceiling 2000), per-response and per-snapshot byte cap (1 MiB, ceiling 2 MiB), and changes recorded per run (500, ceiling 5000). |
+| `overlap_seconds` | Slack only: how far a scan re-reads before its high-water mark (default 300). |
+
+A tracked GitHub source resolves `tracked_ref` once per scan to a commit SHA, diffs the previous head against it (compare API, bounded) or lists the tree on the first scan, and fetches changed files by that SHA. A rename is a tombstone for the old path plus an add. A history that is not a fast-forward, or an incomplete diff, falls back to a bounded full rescan and is flagged `non-fast-forward`. A Notion source reads its allowlisted root pages and their direct children with pagination, using last-edited time as the version. A Slack source reads one channel with a cursor and an overlap window and treats an edit as a new version. A message that stops appearing is never inferred deleted. An explicit tombstone is.
+
+## Running it
+
+The worker reconciles the registry at start and schedules `SyncSourcesWorkflow` (`akf-sources-<workspace>`) at the shortest `poll_interval` of the shareable sources. The workflow reconciles, syncs each source in turn, then scans for drift. A source that fails never stops the next, and each source has its own checkpoint.
+
+```bash
+kfactory sources sync [--source <id>] [--force]   # run now, print counts and codes
+kfactory sources status                            # lag, errors, access state, revocations
+kfactory sources list                              # id, provider, mode, classification, shareable
+kfactory sources revoke --source <id> [--location <loc>] --reason <code> --yes   # operator
+```
+
+`status` and `list` print metadata only: no content, URL, cursor or credential. `lag_seconds` is the time since the last successful scan, and `-1` means never. `consecutive_failures` and `last_error_code` explain a stalled source. Codes: `unauthorized`, `rate-limited`, `provider-unavailable`, `not-allowlisted`, `budget-exhausted`, `permission-unknown`, `attestation-expired`, `provider-denied`, `page-limit`.
+
+First use after an upgrade: run `kfactory sources sync` (or start the worker) so the registry and the access state exist, then `kfactory publication resume`. Until a source has a successful permission check it denies, and publication rejects trees that cite it with `source-revoked` or `source-unregistered`.
+
+## The permission decision
+
+One database function, `source_access_allowed(workspace, source, location)`, answers for serving, publication, evaluation and rollback. A source is shareable when the operator configured it so and its attestation has not expired, and its last permission check says allow and has not expired, and the object is not revoked or (for Notion and Slack) deleted. GitHub proves access with a repository read. Notion and Slack prove reachability only, so shareability rests on the operator's expiring attestation.
+
+A failed check records the failure and keeps the previous check's own expiry. A transient failure is therefore never a deletion and never an immediate denial, and a source that cannot be checked stops being served when its last proof expires.
+
+## Revocation
+
+A source becomes denied when a permission check confirms the provider denies it, when its configuration stops being shareable or is removed, when its attestation lapses, or when an operator revokes it. An object is revoked when the provider reports a permission change on it, when a Notion page or Slack message the owner deleted is tombstoned, or by `--location`.
+
+In one transaction under the workspace row lock a revocation: records the access state, marks the object's reverse links revoked permanently, counts the affected items of the active release, advances the publication generation (which fences every staged promotion), purges retained snapshot bodies and marks the provenance links of gaps that rested on them `rejected`, and appends a `revocation_events` row and an audit record. Reads in the same statement as the next query exclude the affected items. Unrelated shareable items keep being served.
+
+If the active release has no reverse links (a legacy release) the revocation first tries to build them from the index the release was installed with, which works only when every cited resource resolves to a registered source. If it cannot identify the affected items it holds the workspace and disables retrieval (`503 retrieval_unavailable`). The runtime role may enter that hold and cannot lift it. Nothing is reconstructed from Git.
+
+Remediation is a reviewed removal PR for the item, or an authorised source that passes a new check, then `kfactory publication resume`. A rollback to a release that cites a revoked source is refused (`revalidation-source-revoked`, or `source-revoked` once the old release is linked), and a promotion validated before the revocation fails the generation check.
+
+## Drift
+
+When a recorded change supersedes a version that an approved item of the active release cites, the drift scan writes a `drift` candidate through the shared KF-27 machinery, with the old and new versions and digests in `learning_candidate_drift`. A deletion, a rename's old path and a permission change are high severity. It is eligible at once because a digest change is deterministic. By default it only waits for an operator, because changes never rewrite knowledge. Set `learning.drift_creates_gap: true` to send eligible drift candidates through the same candidate-to-gap outbox, where the normal evidence, validation and human review apply. First sight of an object, and a version whose content digest did not change, are not drift. Drift scanning needs `learning.discovery_enabled`.
+
+## Retention and deletion
+
+`kfactory retain` and the daily retention workflow empty snapshot bodies past `retention_days` and keep the row with its digests as a receipt. A revocation purge is final: a purged body is never restored, not even by refetching the same version. Deleting a provider object at the provider and syncing purges its bodies the same way for Notion and Slack. Receipts hold digests, not content. A digest is not anonymous.
+
+## Limits
+
+- Deletion detection is not complete. GitHub tracked scans see removals and renames. Notion sees archived pages and Slack sees tombstones. A provider-wide deletion that the API never exposes is not detected.
+- Notion has no history API, so a version that moved between discovery and fetch is skipped and rediscovered on the next scan.
+- A Notion page body is the page's `plain_text`. Block-level extraction is not implemented.
+- A re-grant of an object-level revocation needs new content, and an item of a release that cited a revoked object stays withdrawn in that release.
+- Rollback to a release that cites a revoked source is refused rather than served with items removed.
+- Drift candidates expire with the learning window if no one acts.
+- The runtime role writes the access state, so a compromised worker can allow a source. The operator role boundary protects only hold, quarantine and control events.

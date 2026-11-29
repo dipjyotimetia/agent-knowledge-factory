@@ -328,6 +328,58 @@ func Test28CurationSettingsAreValidatedAndDoNotChangeTheDigest(t *testing.T) {
 	}
 }
 
+// 31-C: source configuration is validated before any connector is built.
+func Test31CSourceConfigValidation(t *testing.T) {
+	good := Source{ID: "kb", Provider: "github", Owner: "o", Repo: "r", PinSHA: strings.Repeat("a", 40), CredentialRef: "env:GITHUB_READONLY_TOKEN"}
+	if err := good.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	if good.SourceMode() != "pinned" || good.WorkspaceShareable {
+		t.Fatal("a source must default to pinned and not shareable")
+	}
+	for name, mutate := range map[string]func(*Source){
+		"pin and tracked ref":           func(s *Source) { s.Mode, s.TrackedRef = "tracked", "main" },
+		"tracked without a ref":         func(s *Source) { s.PinSHA, s.Mode = "", "tracked" },
+		"ref in pinned mode":            func(s *Source) { s.PinSHA, s.TrackedRef = "", "main" },
+		"unknown mode":                  func(s *Source) { s.Mode = "streaming" },
+		"bad id":                        func(s *Source) { s.ID = "Has Space" },
+		"literal credential":            func(s *Source) { s.CredentialRef = "ghp_abcdefghijklmnopqrstuvwxyz0123456789" },
+		"credentials in base_url":       func(s *Source) { s.BaseURL = "https://user:pw@api.github.com" },
+		"ttl below the minimum":         func(s *Source) { s.PermissionTTL = "1s" },
+		"poll below the minimum":        func(s *Source) { s.PollInterval = "5s" },
+		"negative limit":                func(s *Source) { s.MaxRequests = -1 },
+		"bad attestation expiry":        func(s *Source) { s.ShareableUntil = "next week" },
+		"pin on a provider without one": func(s *Source) { s.Provider = "notion" },
+	} {
+		src := good
+		mutate(&src)
+		if err := src.Validate(); err == nil {
+			t.Errorf("%s validated", name)
+		}
+	}
+	notion := Source{ID: "wiki", Provider: "notion", WorkspaceShareable: true}
+	if err := notion.Validate(); err == nil {
+		t.Fatal("a shareable Notion source without an attestation expiry validated")
+	}
+	notion.ShareableUntil = "2099-01-01T00:00:00Z"
+	if err := notion.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	// Limits are clamped to hard ceilings.
+	big := Source{MaxRequests: 1 << 30, MaxBytes: 1 << 30, MaxChanges: 1 << 30}
+	if big.RequestLimit() != SourceHardMaxRequests || big.ByteLimit() != SourceHardMaxBytes || big.ChangeLimit() != SourceHardMaxChanges {
+		t.Fatalf("limits are not clamped: %d %d %d", big.RequestLimit(), big.ByteLimit(), big.ChangeLimit())
+	}
+	// A duplicate id fails the load.
+	path := filepath.Join(t.TempDir(), "c.yaml")
+	if err := os.WriteFile(path, []byte("sources:\n  - {id: a, provider: github}\n  - {id: a, provider: github}\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Load(path, func(string) string { return "" }); err == nil {
+		t.Fatal("duplicate source ids loaded")
+	}
+}
+
 func TestFeedbackConfigIsBounded(t *testing.T) {
 	if err := (Feedback{ModelClassifier: true, ModelMaxCalls: FeedbackMaxModelCalls}).Validate(); err != nil {
 		t.Fatal(err)
