@@ -183,6 +183,12 @@ func (db *DB) GrantAppRole(ctx context.Context, role string) error {
 		// KF-26 experience events are append-only for the app role: no UPDATE.
 		"GRANT SELECT, INSERT, DELETE ON experience_events, experience_knowledge_links, ingestion_receipts TO akf_app",
 		"GRANT SELECT, INSERT, UPDATE, DELETE ON experience_run_summaries TO akf_app",
+		// KF-27 learning candidates. Candidates and links are never deleted by
+		// the application except by retention, and a linked candidate cannot be
+		// deleted because the link references it.
+		"GRANT SELECT, INSERT, UPDATE, DELETE ON learning_candidates, detector_checkpoints TO akf_app",
+		"GRANT SELECT, INSERT, UPDATE, DELETE ON candidate_signals TO akf_app",
+		"GRANT SELECT, INSERT, UPDATE ON candidate_gap_links TO akf_app",
 		"GRANT SELECT, INSERT, DELETE ON trace_records TO akf_app",
 		// PostgreSQL requires UPDATE privilege on at least one column for
 		// FOR KEY SHARE. The status check permits only its existing value.

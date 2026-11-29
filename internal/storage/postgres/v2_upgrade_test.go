@@ -294,3 +294,116 @@ func Test25UpgradeHoldsExistingWorkspacesAndKeepsLegacyUnavailable(t *testing.T)
 		}
 	}
 }
+
+// 27: the learning tables are additive. Existing gaps are untouched, every new
+// table has forced row-level security, the runtime role can record candidates
+// but cannot dismiss or reopen one, and a candidate with a gap link cannot be
+// deleted.
+func Test27UpgradeAddsLearningTablesWithoutTouchingExistingData(t *testing.T) {
+	ctx := context.Background()
+	admin, name := databaseAtMigration(t, "013", 12)
+	const ws = "learn-upgrade"
+	if err := admin.CreateWorkspace(ctx, postgres.Workspace{ID: ws, DisplayName: ws}); err != nil {
+		t.Fatal(err)
+	}
+	gap := uuid.NewString()
+	if err := admin.WithWorkspace(ctx, ws, func(ctx context.Context, tx pgx.Tx) error {
+		_, err := tx.Exec(ctx, `INSERT INTO gap_reports(id,workspace_id,agent_id,task_kind,category,summary,observed,expected,
+			client_event_id,state,dedupe_signature,failure_signature) VALUES ($1,$2,'fixture','test','stale-instruction','s','o','e','p','new','d','f')`, gap, ws)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := admin.Migrate(ctx, migrations.Files); err != nil {
+		t.Fatal(err)
+	}
+	if err := admin.GrantAppRole(ctx, "akf_app"); err != nil {
+		t.Fatal(err)
+	}
+	// Applying again is a no-op.
+	if err := admin.Migrate(ctx, migrations.Files); err != nil {
+		t.Fatal(err)
+	}
+	app, err := postgres.Open(ctx, withDatabaseName(t, appDatabaseURL(), name))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(app.Close)
+	sig := strings.Repeat("a", 64)
+	candidate := uuid.NewString()
+	insert := func(ctx context.Context, tx pgx.Tx, id, kind string) error {
+		_, err := tx.Exec(ctx, `INSERT INTO learning_candidates(workspace_id,id,detector_version,kind,signature,family,task_kind,failure_class,entity,
+			observed_release,window_start,first_seen,last_seen,severity,status)
+			VALUES ($1,$2,1,$3,$4,$4,'task','stale_ref','kb://a/b','unknown',now(),now(),now(),'high','observed')`, ws, id, kind, sig)
+		return err
+	}
+	if err := app.WithWorkspace(ctx, ws, func(ctx context.Context, tx pgx.Tx) error {
+		for _, table := range []string{"detector_checkpoints", "learning_candidates", "candidate_signals", "candidate_gap_links"} {
+			var n int
+			if err := tx.QueryRow(ctx, "SELECT count(*) FROM "+table).Scan(&n); err != nil || n != 0 {
+				t.Errorf("%s: n=%d err=%v", table, n, err)
+			}
+		}
+		var existing int
+		if err := tx.QueryRow(ctx, `SELECT count(*) FROM gap_reports WHERE id=$1 AND state='new'`, gap).Scan(&existing); err != nil || existing != 1 {
+			t.Errorf("existing gap: n=%d err=%v", existing, err)
+		}
+		return insert(ctx, tx, candidate, "recurring-knowledge-failure")
+	}); err != nil {
+		t.Fatal(err)
+	}
+	var enforced int
+	if err := admin.WithWorkspace(ctx, ws, func(ctx context.Context, tx pgx.Tx) error {
+		return tx.QueryRow(ctx, `SELECT count(*) FROM pg_class WHERE relname IN
+			('detector_checkpoints','learning_candidates','candidate_signals','candidate_gap_links') AND relrowsecurity AND relforcerowsecurity`).Scan(&enforced)
+	}); err != nil || enforced != 4 {
+		t.Fatalf("forced row-level security on %d of 4 tables: %v", enforced, err)
+	}
+	refused := func(name string, fn func(context.Context, pgx.Tx) error) {
+		t.Helper()
+		if err := app.WithWorkspace(ctx, ws, fn); err == nil {
+			t.Errorf("%s was allowed", name)
+		}
+	}
+	refused("an unknown kind", func(ctx context.Context, tx pgx.Tx) error { return insert(ctx, tx, uuid.NewString(), "root-cause") })
+	refused("dismissal by the runtime role", func(ctx context.Context, tx pgx.Tx) error {
+		_, err := tx.Exec(ctx, `UPDATE learning_candidates SET status='dismissed', dismissed_at=now(), dismissed_by='someone', dismiss_reason_code='known-issue' WHERE id=$1`, candidate)
+		return err
+	})
+	refused("a link whose event id is not the candidate", func(ctx context.Context, tx pgx.Tx) error {
+		_, err := tx.Exec(ctx, `INSERT INTO candidate_gap_links(workspace_id,candidate_id,state,client_event_id) VALUES ($1,$2,'pending','candidate:other')`, ws, candidate)
+		return err
+	})
+	// A link ties the candidate down: it cannot be deleted or unlinked.
+	if err := app.WithWorkspace(ctx, ws, func(ctx context.Context, tx pgx.Tx) error {
+		if _, err := tx.Exec(ctx, `INSERT INTO candidate_gap_links(workspace_id,candidate_id,state,client_event_id) VALUES ($1,$2,'pending',$3)`, ws, candidate, "candidate:"+candidate); err != nil {
+			return err
+		}
+		_, err := tx.Exec(ctx, `UPDATE learning_candidates SET status='linked' WHERE id=$1`, candidate)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	refused("unlinking a candidate", func(ctx context.Context, tx pgx.Tx) error {
+		_, err := tx.Exec(ctx, `UPDATE learning_candidates SET status='observed' WHERE id=$1`, candidate)
+		return err
+	})
+	refused("deleting a linked candidate", func(ctx context.Context, tx pgx.Tx) error {
+		_, err := tx.Exec(ctx, `DELETE FROM learning_candidates WHERE id=$1`, candidate)
+		return err
+	})
+	// Another workspace's session sees no candidate and cannot write one.
+	const other = "learn-other"
+	if err := admin.CreateWorkspace(ctx, postgres.Workspace{ID: other, DisplayName: other}); err != nil {
+		t.Fatal(err)
+	}
+	if err := app.WithWorkspace(ctx, other, func(ctx context.Context, tx pgx.Tx) error {
+		var n int
+		if err := tx.QueryRow(ctx, `SELECT count(*) FROM learning_candidates`).Scan(&n); err != nil || n != 0 {
+			t.Errorf("rows visible across workspaces: n=%d err=%v", n, err)
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+}
