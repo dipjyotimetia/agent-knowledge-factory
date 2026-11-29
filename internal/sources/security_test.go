@@ -378,3 +378,38 @@ func Test31FDeletionPurgeAndAuditProof(t *testing.T) {
 		t.Fatal("a purged body was restored")
 	}
 }
+
+// 31-F: retention removes snapshot bodies with the workspace retention window
+// and keeps the digest receipts. Expiry never fetches the version again.
+func Test31FRetentionRemovesBodiesAndKeepsReceipts(t *testing.T) {
+	r := newRig(t)
+	f := newFakeGitHub(t)
+	a := sha(1)
+	f.commit(a, map[string]string{"docs/a.md": "retained for a while\n"})
+	f.point("main", a)
+	s := r.syncer([]config.Source{trackedGitHub(f, "kb")})
+	mustSync(t, s, "kb")
+	if err := r.admin.WithWorkspace(context.Background(), r.ws, func(ctx context.Context, tx pgx.Tx) error {
+		_, err := tx.Exec(ctx, `UPDATE source_snapshots SET observed_at = now() - interval '90 days' WHERE workspace_id=$1`, r.ws)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.app.EnforceRetention(context.Background(), r.ws); err != nil {
+		t.Fatal(err)
+	}
+	if got := r.snapshots(""); len(got) != 0 {
+		t.Fatalf("snapshot bodies outlived retention: %+v", got)
+	}
+	changes := r.changes("kb")
+	if len(changes) != 1 || changes[0].Digest == "" {
+		t.Fatalf("the digest receipt did not outlive the body: %+v", changes)
+	}
+	if got := r.objectState("kb", loc+"docs/a.md"); got != "active" {
+		t.Fatalf("object = %q", got)
+	}
+	before := f.fetchCount("docs/a.md", a)
+	if res, err := s.SyncSource(context.Background(), "kb", "test"); err != nil || res.Snapshots != 0 || f.fetchCount("docs/a.md", a) != before {
+		t.Fatalf("an expired body was fetched again: %+v %v", res, err)
+	}
+}

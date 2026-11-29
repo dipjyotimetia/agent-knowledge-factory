@@ -4,6 +4,7 @@ import (
 	"context"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/config"
 	"github.com/jackc/pgx/v5"
@@ -248,4 +249,38 @@ func Test31FProviderOutageIsRecordedNotDeletion(t *testing.T) {
 		t.Fatalf("failures not cleared after recovery: %d", n)
 	}
 	_ = pgx.ErrNoRows
+}
+
+// 31-B: a 429 from GitHub backs off for no longer than the bound, retries a
+// bounded number of times, and loses nothing.
+func Test31BGitHubRateLimitBackoffIsBounded(t *testing.T) {
+	r := newRig(t)
+	f := newFakeGitHub(t)
+	f.commit(sha(1), map[string]string{"docs/a.md": "alpha\n"})
+	f.point("main", sha(1))
+	s := r.syncer([]config.Source{trackedGitHub(f, "kb")})
+	f.setRateLimit(2, "120")
+	res := mustSync(t, s, "kb")
+	if res.Outcome != "complete" || res.Snapshots != 1 {
+		t.Fatalf("after two limited responses: %+v", res)
+	}
+	if len(r.sleeps) != 2 {
+		t.Fatalf("sleeps = %v", r.sleeps)
+	}
+	for _, d := range r.sleeps {
+		if d > 2*time.Second {
+			t.Fatalf("backoff %s exceeds the bound", d)
+		}
+	}
+	// A source that stays limited stops without a change and without moving on.
+	f.setRateLimit(1000, "1")
+	f.commit(sha(2), map[string]string{"docs/a.md": "alpha v2\n"})
+	f.point("main", sha(2))
+	res = mustSync(t, s, "kb")
+	if res.Code != "rate-limited" || res.Outcome == "complete" {
+		t.Fatalf("always limited: %+v", res)
+	}
+	if got := r.snapshots(loc + "docs/a.md"); len(got) != 1 {
+		t.Fatalf("snapshots while limited: %+v", got)
+	}
 }

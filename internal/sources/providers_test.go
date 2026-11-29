@@ -80,12 +80,6 @@ func (f *fakeNotion) setLaterPageLimit(n int) {
 	f.limitCursor = n
 }
 
-func (f *fakeNotion) setStatus(code int) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	f.status = code
-}
-
 func (f *fakeNotion) handle(w http.ResponseWriter, r *http.Request) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -215,12 +209,6 @@ func (f *fakeSlack) oldestSeen() []string {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	return append([]string(nil), f.oldest...)
-}
-
-func (f *fakeSlack) setLimit(n int, retryAfter string) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	f.limit, f.retryAfter = n, retryAfter
 }
 
 func (f *fakeSlack) handle(w http.ResponseWriter, r *http.Request) {

@@ -6,6 +6,7 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -261,12 +262,6 @@ func (r *rig) clock() time.Time {
 	return r.now
 }
 
-func (r *rig) advance(d time.Duration) {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	r.now = r.now.Add(d)
-}
-
 func (r *rig) sleep(_ context.Context, d time.Duration) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -405,7 +400,7 @@ func (r *rig) objectState(source, location string) string {
 	var state string
 	r.tx(func(ctx context.Context, tx pgx.Tx) error {
 		err := tx.QueryRow(ctx, `SELECT state FROM source_objects WHERE workspace_id=$1 AND source_id=$2 AND location=$3`, r.ws, source, location).Scan(&state)
-		if err != nil && err != pgx.ErrNoRows {
+		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
 			return err
 		}
 		return nil
