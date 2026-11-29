@@ -1,0 +1,89 @@
+cmd/factory-worker/main.go
+  s_5d1260936872fb::t_ce70418a222197 18,116,127,181-197
+cmd/factoryd/main.go
+  s_5d1260936872fb::t_142f258d078609 19,113
+cmd/kfactory/feedback.go
+  s_5d1260936872fb::t_6c44955a976b91 1-253
+cmd/kfactory/learning.go
+  s_5d1260936872fb::t_93c644b800e0a7 13,72-74
+cmd/kfactory/main.go
+  s_5d1260936872fb::t_92d52cbaca9fa1 29
+internal/api/feedback.go
+  s_5d1260936872fb::t_584223ea92a6d6 1-250
+internal/api/server.go
+  s_5d1260936872fb::t_d4913c42c96917 15,62-63,101-105
+internal/curator/draft.go
+  s_5d1260936872fb::t_fbee5ab47ceec7 197-198
+internal/curator/feedback_test.go
+  s_5d1260936872fb::t_62e5d70f44c5e1 1-101
+internal/curator/grounding.go
+  s_5d1260936872fb::t_d67847ba373a34 424-425
+internal/curator/types.go
+  s_083cba5d69327b::t_7a9cafba23bc29 258-263
+internal/gaps/memory.go
+  s_5d1260936872fb::t_3186d6fd9b06f4 12,67-75
+internal/gaps/service.go
+  s_5d1260936872fb::t_6371278f0d14f0 9,16,237-240,242-243,246-253,255-259
+internal/gaps/service_test.go
+  s_5d1260936872fb::t_a8f8ae0e4f19ef 9,11,168-231
+internal/investigation/curator_scope.go
+  s_083cba5d69327b::t_c97b9527b2bee4 131-134,141-142,144-147
+internal/investigation/evidence.go
+  s_083cba5d69327b::t_36cf99b1c08802 9,97-102,111-116,119-132,139-141,162-185
+internal/investigation/ledger.go
+  s_5d1260936872fb::t_5f918c90809133 10,253-257
+internal/investigation/store_test.go
+  s_5d1260936872fb::t_27a9080283e20f 53-57
+internal/learning/discovery/feedback.go
+  s_5d1260936872fb::t_461fb992136863 1-101
+internal/learning/discovery/feedback_test.go
+  s_5d1260936872fb::t_7cfadf78c3857e 1-192
+internal/learning/discovery/scan.go
+  s_5d1260936872fb::t_c258ec585355a2 56-71,122-128,139-145
+internal/learning/discovery/service.go
+  s_5d1260936872fb::t_e888837845e614 52-54,61-71,111-114,124,162-165,180
+internal/mcpserver/feedback_test.go
+  s_5d1260936872fb::t_da780ebb4153ac 1-123
+internal/workflows/human.go
+  s_5d1260936872fb::t_630137cdd4c8ba 5,7,10-44,46-53,56-58,60-62,64-67
+internal/workflows/human_test.go
+  s_5d1260936872fb::t_75009d1c709542 1-173
+internal/workflows/investigation_activities.go
+  s_5d1260936872fb::t_12fde5b7468d84 18,23,103-115,196,386-388,407-409,466-506
+internal/workflows/steps.go
+  s_5d1260936872fb::t_ecf54956f73988 21,66-82,151,153,157-163,177,187,198,202-240,377-381,385-387,419,456-512,567-576,581-600
+internal/api/feedback_test.go
+  s_5d1260936872fb::t_8aca8166028668 1-318
+internal/demo/banking_test.go
+  s_5d1260936872fb::t_a2af333037cd18 14-15,88,146-150,157,160-162,261-279
+internal/demo/feedback_test.go
+  s_5d1260936872fb::t_41d905dae8fc13 1-160
+internal/investigation/feedback_test.go
+  s_5d1260936872fb::t_96dd5abae36317 1-330
+internal/mcpserver/server.go
+  s_5d1260936872fb::t_a56d0a49d3fb8a 13,29,65,154-157,159-164,167-168,170-172,182-216
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "295ac130b510c8b1c9df583acc0fad806b507ecd",
+  "prompts": {},
+  "sessions": {
+    "s_083cba5d69327b": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "agent-a7222f148d1468fd2",
+        "model": "unknown"
+      },
+      "human_author": "Dipjyoti Metia <dipjyotimetia@gmail.com>"
+    },
+    "s_5d1260936872fb": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "agent-a74983056a2528450",
+        "model": "unknown"
+      },
+      "human_author": "Dipjyoti Metia <dipjyotimetia@gmail.com>"
+    }
+  }
+}
