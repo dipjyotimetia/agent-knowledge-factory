@@ -128,17 +128,23 @@ func deref(s *string) string {
 	return *s
 }
 
-// ReadFeedback returns one feedback observation reserved for the attempt.
+// ReadFeedback returns one feedback observation reserved for the attempt with
+// its classification. Text that failed the injection screen or lost its content
+// is never returned. The classification is metadata for the model's judgment:
+// it is not evidence, and authority here is never a reason to skip a quote.
 func (s Store) ReadFeedback(ctx context.Context, in Input, id string) (curator.FeedbackView, error) {
 	view := curator.FeedbackView{ID: id}
 	err := s.DB.WithWorkspace(ctx, s.Workspace, func(ctx context.Context, tx pgx.Tx) error {
 		if _, err := s.load(ctx, tx, in, false); err != nil {
 			return err
 		}
-		err := tx.QueryRow(ctx, `SELECT f.knowledge_uri,f.revision,f.observation FROM feedback f
+		err := tx.QueryRow(ctx, `SELECT f.knowledge_uri,f.revision,f.observation,c.kind,c.scope,c.authority,c.status
+            FROM feedback f
             JOIN attempt_feedback a ON (a.workspace_id,a.feedback_id)=(f.workspace_id,f.id)
-            WHERE a.workspace_id=$1 AND a.attempt_id=$2 AND f.id::text=$3`, s.Workspace, in.AttemptID, id).
-			Scan(&view.KnowledgeURI, &view.Revision, &view.Observation)
+            JOIN feedback_current c ON (c.workspace_id,c.feedback_id)=(f.workspace_id,f.id)
+            WHERE a.workspace_id=$1 AND a.attempt_id=$2 AND f.id::text=$3 AND f.screen='clean' AND f.content_removed_at IS NULL
+              AND c.status IN ('classified','linked')`, s.Workspace, in.AttemptID, id).
+			Scan(&view.KnowledgeURI, &view.Revision, &view.Observation, &view.Kind, &view.Scope, &view.Authority, &view.Status)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return curator.ErrDenied
 		}

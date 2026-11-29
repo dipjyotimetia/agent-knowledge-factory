@@ -16,6 +16,7 @@ import (
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/auth"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/config"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/experience"
+	"github.com/dipjyotimetia/agent-knowledge-factory/internal/feedback"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/gaps"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/index"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/learning/discovery"
@@ -109,6 +110,7 @@ func main() {
 		apiServer.Gaps = apiServer.GapIntake
 		apiServer.DB = appDB
 		apiServer.Experience = experience.NewService(appDB, cfg.Experience)
+		apiServer.Feedback = &feedback.Store{DB: appDB}
 		// Read-only: factoryd lists candidates. The worker owns scanning and gap creation.
 		apiServer.Learning = discovery.New(appDB, cfg.Workspace.ID, cfg.Learning)
 	}

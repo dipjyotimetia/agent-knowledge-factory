@@ -18,6 +18,7 @@ import (
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/curator"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/domain"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/evaluations"
+	"github.com/dipjyotimetia/agent-knowledge-factory/internal/feedback"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/gaps"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/index"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/investigation"
@@ -62,11 +63,23 @@ type Steps struct {
 	FetchEvidence    EvidenceLoader
 	// Agentic, when set on an investigation attempt, replaces the direct
 	// call to the deterministic curator with the bounded investigation.
-	Agentic         *Agentic
-	attemptIn       investigation.Input
-	attemptID       string
-	loadCorpus      func(context.Context) (string, map[string]string, error)
-	attemptFeedback func(context.Context) ([]string, error)
+	Agentic *Agentic
+	// Feedback is the KF-29 store. Nil keeps feedback out of curation entirely:
+	// nothing is offered, linked or captured.
+	Feedback *feedback.Store
+	// ReviewAttribution returns a verified forge identity for a human change in
+	// a merged pull request. Nil labels every human change unknown.
+	ReviewAttribution func(path, stage string) (actor string, ok bool)
+	attemptIn         investigation.Input
+	attemptID         string
+	loadCorpus        func(context.Context) (string, map[string]string, error)
+	attemptFeedback   func(context.Context) ([]string, error)
+	// attemptFeedbackIDs lists the feedback the attempt was offered.
+	attemptFeedbackIDs func(context.Context) ([]string, error)
+	// offeredFeedback and citedFeedback are what this Prepare call offered and
+	// what the decision used as leads. They are linked with the proposal.
+	offeredFeedback []string
+	citedFeedback   []string
 }
 
 // Prepared is a validated proposal that has not been published.
@@ -135,14 +148,19 @@ func (s *Steps) Prepare(ctx context.Context, gapID string) (Prepared, error) {
 	if err != nil {
 		return Prepared{}, err
 	}
-	var feedback []string
+	var observations []string
 	if s.attemptFeedback != nil {
-		feedback, err = s.attemptFeedback(ctx)
+		observations, err = s.attemptFeedback(ctx)
 		if err != nil {
 			return Prepared{}, err
 		}
-	} else if s.Gaps != nil {
-		feedback, err = s.Gaps.UnreadFeedback(ctx, s.Workspace)
+		if s.attemptFeedbackIDs != nil {
+			if s.offeredFeedback, err = s.attemptFeedbackIDs(ctx); err != nil {
+				return Prepared{}, err
+			}
+		}
+	} else if s.Feedback != nil && s.Feedback.DB != nil {
+		observations, err = s.relevantFeedback(ctx, gap)
 		if err != nil {
 			return Prepared{}, err
 		}
@@ -156,6 +174,7 @@ func (s *Steps) Prepare(ctx context.Context, gapID string) (Prepared, error) {
 		if err != nil {
 			return Prepared{}, err
 		}
+		s.citedFeedback = citedFeedback(decision, s.offeredFeedback)
 		return s.finishPrepare(ctx, gapID, base, files, decision.Proposal())
 	}
 	prop, err := curator.Propose(ctx, curator.Request{
@@ -165,7 +184,7 @@ func (s *Steps) Prepare(ctx context.Context, gapID string) (Prepared, error) {
 		Observed:      gap.Report.Observed,
 		Expected:      gap.Report.Expected,
 		Suggested:     suggested,
-		Feedback:      feedback,
+		Feedback:      observations,
 		Files:         files,
 		Evidence:      s.Evidence,
 		Rules:         s.Rules,
@@ -176,7 +195,47 @@ func (s *Steps) Prepare(ctx context.Context, gapID string) (Prepared, error) {
 	if err != nil {
 		return Prepared{}, err
 	}
+	s.citedFeedback = s.offeredFeedback
 	return s.finishPrepare(ctx, gapID, base, files, prop)
+}
+
+// citedFeedback is what a decision used as leads. The deterministic extractor
+// writes the text of up to five offered observations into its claim, so those
+// count as used. A model decision names its own, already validated against the
+// offered set.
+func citedFeedback(d curator.ProposalDecision, offered []string) []string {
+	if d.Method == "model" {
+		return d.FeedbackIDs
+	}
+	if len(offered) > 5 {
+		return offered[:5]
+	}
+	return offered
+}
+
+// relevantFeedback is the legacy (non-attempt) selection. It uses the same
+// scoped query as an attempt: the gap's own knowledge refs and run at the
+// published release, never every unread observation in the workspace.
+func (s *Steps) relevantFeedback(ctx context.Context, gap domain.Gap) ([]string, error) {
+	release, err := s.Feedback.PublishedRelease(ctx, s.Workspace)
+	if err != nil {
+		return nil, err
+	}
+	var runs []string
+	if gap.Report.AgentRunID != "" {
+		runs = []string{gap.Report.AgentRunID}
+	}
+	picked, err := s.Feedback.ListRelevantFeedback(ctx, s.Workspace, "", feedback.Workspace(s.Workspace), gap.Report.KnowledgeRefs, runs, release)
+	if err != nil {
+		return nil, err
+	}
+	var out []string
+	s.offeredFeedback = nil
+	for _, f := range picked {
+		out = append(out, f.Observation)
+		s.offeredFeedback = append(s.offeredFeedback, f.ID)
+	}
+	return out, nil
 }
 
 // finishPrepare moves the gap and stores the proposal for any curator result.
@@ -209,11 +268,6 @@ func (s *Steps) finishPrepare(ctx context.Context, gapID, base string, files map
 	}
 	if err := s.upsertProposal(ctx, prepared); err != nil {
 		return Prepared{}, err
-	}
-	if s.Gaps != nil && s.attemptID == "" {
-		if err := s.Gaps.ConsumeFeedback(ctx, s.Workspace); err != nil {
-			return Prepared{}, err
-		}
 	}
 	current, err := s.Gaps.Status(ctx, s.Workspace, gapID)
 	if err != nil {
@@ -320,9 +374,17 @@ func (s *Steps) Publish(ctx context.Context, opened Opened, signal ReviewSignal)
 		if err != nil {
 			return Published{}, err
 		}
+		// A rejected proposal consumes no feedback. It stays available, and it
+		// cannot produce another proposal without new authoritative evidence.
+		if err := s.disposeFeedback(ctx, opened.PropID, feedback.DispositionRejected); err != nil {
+			return Published{}, err
+		}
 		return Published{State: next.State}, nil
 	}
 	if s.Publication != nil {
+		if err := s.captureMerged(ctx, opened, signal); err != nil {
+			return Published{}, err
+		}
 		_, err := s.Publication.RequestRelease(ctx, publication.Request{Trigger: "pr-merge", GapID: opened.GapID, PRNumber: opened.Number})
 		return Published{State: current.State}, err
 	}
@@ -354,7 +416,7 @@ func (s *Steps) Publish(ctx context.Context, opened Opened, signal ReviewSignal)
 		}
 		targeted = evaluations.TargetedIDs(cases, gap.Report.Summary, gap.Report.Observed, gap.Report.Expected)
 	}
-	if err := s.noteHumanDelta(ctx, opened, merged, signal.MergeSHA); err != nil {
+	if err := s.captureMerged(ctx, opened, signal); err != nil {
 		return Published{}, err
 	}
 	before, after, err := s.commitCandidate(ctx, signal.MergeSHA, root, opened.PropID)
@@ -389,6 +451,63 @@ func (s *Steps) Publish(ctx context.Context, opened Opened, signal ReviewSignal)
 		next = verified
 	}
 	return Published{Published: true, Revision: signal.MergeSHA, State: next.State}, nil
+}
+
+// captureMerged records the semantic diff of human edits of a merged proposal
+// once the default branch head is the claimed merge commit, then marks the
+// proposal's cited feedback merged. It writes nothing for an unverified merge.
+func (s *Steps) captureMerged(ctx context.Context, opened Opened, signal ReviewSignal) error {
+	if s.Feedback == nil || s.Feedback.DB == nil || s.Publisher == nil || signal.MergeSHA == "" {
+		return nil
+	}
+	head, err := s.Publisher.DefaultHead(ctx)
+	if err != nil {
+		return err
+	}
+	if head != signal.MergeSHA {
+		return nil
+	}
+	var base map[string]string
+	if opened.BaseSHA != "" {
+		base, err = s.Publisher.Tree(ctx, opened.BaseSHA)
+	} else {
+		// A local fixture run has no pinned base commit. The edits are applied
+		// to the local corpus and only the edited paths are compared.
+		_, base, err = s.proposalCorpus(ctx)
+	}
+	if err != nil {
+		return err
+	}
+	edits, _, err := proposalEdits(Prepared{Proposal: opened.Proposal, Files: base})
+	if err != nil {
+		return err
+	}
+	headSHA := signal.HeadSHA
+	if headSHA == "" {
+		headSHA = opened.HeadSHA
+		// The signal does not always carry the head. The forge knows the pull
+		// request's final head, which is what the reviewer approved.
+		if forge, ok := s.Publisher.(interface {
+			PullRequest(context.Context, int) (publish.PullRequest, error)
+		}); ok && opened.Number > 0 {
+			if pr, err := forge.PullRequest(ctx, opened.Number); err == nil && pr.HeadSHA != "" {
+				headSHA = pr.HeadSHA
+			}
+		}
+	}
+	if _, err := captureReview(ctx, s.Feedback, s.Publisher, s.Workspace, opened.PropID, edits,
+		reviewedPR{Number: opened.Number, BaseSHA: opened.BaseSHA, HeadSHA: headSHA, MergeSHA: signal.MergeSHA}, s.ReviewAttribution); err != nil {
+		return err
+	}
+	return s.disposeFeedback(ctx, opened.PropID, feedback.DispositionMerged)
+}
+
+func (s *Steps) disposeFeedback(ctx context.Context, proposalID string, to feedback.Disposition) error {
+	if s.Feedback == nil || s.Feedback.DB == nil || proposalID == "" {
+		return nil
+	}
+	_, err := s.Feedback.Dispose(ctx, s.Workspace, proposalID, to)
+	return err
 }
 
 func (s *Steps) upsertProposal(ctx context.Context, prepared Prepared) error {
@@ -445,8 +564,38 @@ func (s *Steps) upsertProposal(ctx context.Context, prepared Prepared) error {
 				updated_at = now()
 		`, prepared.PropID, s.Workspace, prepared.GapID, revisions, paths, diff, edits, claims, conflicts,
 			prepared.Proposal.Risk, prepared.Decision, prepared.Proposal.Model, prepared.Proposal.InputTokens, prepared.Proposal.OutputTokens)
+		if err != nil || s.Feedback == nil {
+			return err
+		}
+		// The links commit with the proposal or not at all. A retry of this
+		// step adds none, and feedback this proposal did not use is untouched.
+		_, err = s.Feedback.LinkProposalTx(ctx, tx, s.Workspace, feedback.LinkInput{
+			ProposalID: prepared.PropID, AttemptID: s.attemptID, GapID: prepared.GapID,
+			Offered: s.offeredFeedback, Cited: s.citedFeedback, AffectedPaths: paths,
+			EvidenceDigests: authoritativeDigests(s.Evidence), SourceDigests: sourceDigests(prepared.Proposal),
+		})
 		return err
 	})
+}
+
+func authoritativeDigests(evidence []curator.Evidence) []string {
+	var out []string
+	for _, ev := range evidence {
+		if curator.Authoritative(ev) && ev.Digest != "" {
+			out = append(out, ev.Digest)
+		}
+	}
+	return out
+}
+
+func sourceDigests(prop curator.Proposal) []string {
+	var out []string
+	for _, src := range prop.SourceRevisions {
+		if src.Digest != "" {
+			out = append(out, src.Digest)
+		}
+	}
+	return out
 }
 
 func (s *Steps) loadPrepared(ctx context.Context, gap domain.Gap) (Prepared, error) {

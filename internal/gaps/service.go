@@ -6,12 +6,14 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"sort"
 	"strings"
 
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/audit"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/auth"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/domain"
+	"github.com/dipjyotimetia/agent-knowledge-factory/internal/feedback"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/policy"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/storage/postgres"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/traces"
@@ -232,65 +234,29 @@ func (s *Service) Transition(ctx context.Context, workspaceID, id, to, actor, re
 	return gap, err
 }
 
-// Feedback stores an observation.
+// Feedback stores an observation from a caller with no authenticated actor.
+// It is the compatibility path for existing clients: the observation is
+// unverified, owned by "unknown", and a replay is a new observation because the
+// client sent no idempotency key. Use FeedbackAs with a principal.
 func (s *Service) Feedback(ctx context.Context, fb domain.Feedback) (string, error) {
-	if err := domain.ValidateWorkspaceID(fb.WorkspaceID); err != nil {
-		return "", err
-	}
-	if fb.KnowledgeURI == "" || fb.Revision == "" || fb.Observation == "" {
-		return "", errors.New("feedback is missing a required field")
-	}
-	if findings := policy.ScanSecrets("observation", fb.Observation); len(findings) > 0 {
-		if err := s.auditRejection(ctx, fb.WorkspaceID, "feedback", findings); err != nil {
-			return "", err
-		}
-		return "", ErrSecret
-	}
-	id := uuid.NewString()
-	err := s.DB.WithWorkspace(ctx, fb.WorkspaceID, func(ctx context.Context, tx pgx.Tx) error {
-		_, err := tx.Exec(ctx, `
-			INSERT INTO feedback (id, workspace_id, knowledge_uri, revision, observation, agent_run_id)
-			VALUES ($1, $2, $3, $4, $5, NULLIF($6, ''))
-		`, id, fb.WorkspaceID, fb.KnowledgeURI, fb.Revision, fb.Observation, fb.AgentRunID)
-		return err
-	})
-	return id, err
+	ack, err := s.FeedbackAs(ctx, fb, auth.Principal{WorkspaceID: fb.WorkspaceID, Role: auth.RoleAgent})
+	return ack.ID, err
 }
 
-// UnreadFeedback returns observations the curator has not consumed.
-func (s *Service) UnreadFeedback(ctx context.Context, workspaceID string) ([]string, error) {
-	var out []string
-	err := s.DB.WithWorkspace(ctx, workspaceID, func(ctx context.Context, tx pgx.Tx) error {
-		rows, err := tx.Query(ctx, `
-			SELECT observation FROM feedback
-			WHERE workspace_id = $1 AND consumed_at IS NULL
-			ORDER BY created_at
-		`, workspaceID)
-		if err != nil {
-			return err
-		}
-		defer rows.Close()
-		for rows.Next() {
-			var text string
-			if err := rows.Scan(&text); err != nil {
-				return err
-			}
-			out = append(out, text)
-		}
-		return rows.Err()
+// FeedbackAs stores an observation for the authenticated principal and
+// classifies it. The workspace, the actor and the role come from the principal.
+// A forged field cannot change them. See package feedback for the contract.
+func (s *Service) FeedbackAs(ctx context.Context, fb domain.Feedback, principal auth.Principal) (feedback.Ack, error) {
+	ack, err := feedback.Store{DB: s.DB}.Submit(ctx, feedback.Submission{
+		WorkspaceID: fb.WorkspaceID, Principal: principal, Channel: feedback.ChannelMCP, KnowledgeURI: fb.KnowledgeURI,
+		Revision: fb.Revision, Observation: fb.Observation, RunID: fb.AgentRunID, SourceEventID: fb.SourceEventID,
+		Hints: feedback.Hints{Kind: fb.Kind, Scope: fb.Scope, ScopeID: fb.ScopeID, ValidUntil: fb.ValidUntil},
 	})
-	return out, err
-}
-
-// ConsumeFeedback marks unread observations as read by a proposal.
-func (s *Service) ConsumeFeedback(ctx context.Context, workspaceID string) error {
-	return s.DB.WithWorkspace(ctx, workspaceID, func(ctx context.Context, tx pgx.Tx) error {
-		_, err := tx.Exec(ctx, `
-			UPDATE feedback SET consumed_at = now()
-			WHERE workspace_id = $1 AND consumed_at IS NULL
-		`, workspaceID)
-		return err
-	})
+	if errors.Is(err, feedback.ErrSecret) {
+		// Existing callers test for gaps.ErrSecret.
+		return ack, fmt.Errorf("%w: %w", ErrSecret, feedback.ErrSecret)
+	}
+	return ack, err
 }
 
 // Events returns the append-only history of a gap.
