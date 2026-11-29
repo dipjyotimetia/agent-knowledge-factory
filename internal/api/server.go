@@ -11,6 +11,7 @@ import (
 
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/auth"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/buildinfo"
+	"github.com/dipjyotimetia/agent-knowledge-factory/internal/experience"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/gaps"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/index"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/publication"
@@ -52,6 +53,8 @@ type Server struct {
 	GapIntake       *gaps.Service
 	StartGap        func(context.Context, string) error
 	DB              Querier
+	// Experience is the KF-26 ingestion service. Nil or disabled answers 503.
+	Experience *experience.Service
 }
 
 // New constructs the HTTP API.
@@ -85,6 +88,10 @@ func (s *Server) Handler() http.Handler {
 	protected.HandleFunc("GET /v1/proposals", s.listProposals)
 	protected.HandleFunc("GET /v1/evaluations", s.listEvaluations)
 	protected.HandleFunc("GET /v1/review", s.review)
+	protected.HandleFunc("POST /v1/experience/events", s.postExperienceEvents)
+	protected.HandleFunc("GET /v1/experience/runs", s.listExperienceRuns)
+	protected.HandleFunc("GET /v1/experience/runs/{run_id}", s.showExperienceRun)
+	protected.HandleFunc("GET /v1/experience/stats", s.experienceStats)
 	if s.authn != nil {
 		mux.Handle("/v1/", s.authn.Middleware(protected))
 	} else {

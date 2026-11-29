@@ -29,6 +29,10 @@ dev_tokens:
     actor_id: banking-operator
 stdio:
   actor_id: banking-qe
+# Experience ingestion is off by default. See docs/runbooks/experience-ingestion.md.
+experience:
+  enabled: false
+  allow_correction_text: false
 traces:
   operator_actor_id: banking-operator
   run_owners:
