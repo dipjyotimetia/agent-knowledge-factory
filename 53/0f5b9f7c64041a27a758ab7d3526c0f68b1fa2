@@ -1,0 +1,39 @@
+internal/ingestion/github/adapter.go
+  s_083cba5d69327b::t_8c24a592b6a941 293
+internal/ingestion/github/connector.go
+  s_083cba5d69327b::t_992246d3873c6b 105-106,113
+internal/ingestion/notion/connector.go
+  s_083cba5d69327b::t_2fd9c8cc1f4164 120,126,261
+internal/ingestion/slack/connector.go
+  s_083cba5d69327b::t_efcc12dd781cbf 150,156
+internal/investigation/curator_scope.go
+  s_083cba5d69327b::t_e85aea4a36d36c 149-179
+internal/sources/links.go
+  s_083cba5d69327b::t_6524628ef137ac 7,96-111
+internal/sources/revoke.go
+  s_083cba5d69327b::t_fb356fcf9b01b2 106-109,114-124
+internal/sources/sync.go
+  s_083cba5d69327b::t_ec8341abd55a5b 475,730-734,752,765-770
+internal/storage/postgres/retain.go
+  s_083cba5d69327b::t_50b73165aca018 67,71-80
+internal/workflows/agentic.go
+  s_083cba5d69327b::t_31b127bf245b85 42,70-81,140-147
+migrations/016_source_connectors.sql
+  s_083cba5d69327b::t_89be8e95dbcc89 101-102,289-290,305-306
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "530f5b9f7c64041a27a758ab7d3526c0f68b1fa2",
+  "prompts": {},
+  "sessions": {
+    "s_083cba5d69327b": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "agent-a7222f148d1468fd2",
+        "model": "unknown"
+      },
+      "human_author": "Dipjyoti Metia <dipjyotimetia@gmail.com>"
+    }
+  }
+}
