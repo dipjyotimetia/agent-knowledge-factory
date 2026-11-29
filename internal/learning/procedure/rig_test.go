@@ -3,6 +3,7 @@ package procedure_test
 import (
 	"context"
 	"encoding/json"
+	"regexp"
 	"sync"
 	"testing"
 	"time"
@@ -220,3 +221,5 @@ func verified(id, actor string, minute int, tool ...string) learningtest.Run {
 func configTool(name string) config.ProcedureTool {
 	return config.ProcedureTool{Name: name, Purpose: "p", ParamSchema: "s"}
 }
+
+func regexpMust(pattern string) *regexp.Regexp { return regexp.MustCompile(pattern) }

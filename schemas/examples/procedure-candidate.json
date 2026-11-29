@@ -1,0 +1,37 @@
+{
+  "candidate_id": "6f1c1d0e-30aa-4c3e-9a55-4b0a0d0c3031",
+  "signature": "0b7fced473d549e1d90f6eff7d8502b5ba8460f259919c85ba3e1fcd63a079f4",
+  "task_kind": "event-verification",
+  "scope": "workspace",
+  "entities": ["kb://banking/events/movement-lifecycle"],
+  "steps": [
+    { "index": 0, "tool": "validate_event_schema", "purpose": "validate_schema", "param_schema": "movement_event_v1", "after": [], "result": "ok" },
+    { "index": 1, "tool": "check_dedupe_key", "purpose": "check_dedupe", "param_schema": "movement_event_v1", "after": [0], "result": "ok" }
+  ],
+  "distinct_success_runs": 3,
+  "distinct_actors": 3,
+  "failure_counterexamples": 0,
+  "competing_procedures": 0,
+  "source_evidence_ids": [
+    "01a22767-90e6-72fd-aedc-891c2d2927c3",
+    "01a22767-90ef-72c6-a3fa-3b92879903bd",
+    "01a22767-90f6-7d00-ace6-1f593bd041b0"
+  ],
+  "existing_skill_refs": [],
+  "status": "eligible",
+  "escalated": false,
+  "success_lower_bound_pct": 43,
+  "note": "Observed correlation across distinct runs with independent checks. It does not show that these steps caused the result.",
+  "synthesis": {
+    "id": "6f1c1d0e-30aa-4c3e-9a55-4b0a0d0c3032",
+    "status": "pending",
+    "target_paths": [],
+    "support_runs": 3,
+    "counterexamples": 0,
+    "effectiveness": "unmeasured",
+    "recurrence_count": 0,
+    "created_at": "2026-11-02T16:00:00Z",
+    "updated_at": "2026-11-02T16:00:00Z"
+  },
+  "counterexamples": []
+}

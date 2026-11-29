@@ -3,6 +3,8 @@ package procedure_test
 import (
 	"context"
 	"encoding/json"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -17,6 +19,7 @@ import (
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/testutil"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+	"github.com/santhosh-tekuri/jsonschema/v6"
 )
 
 func three(actors ...string) []learningtest.Run {
@@ -510,3 +513,60 @@ func Test30FRetentionRemovesLinksButKeepsTheCandidateView(t *testing.T) {
 }
 
 var _ = postgres.Workspace{}
+
+// The operator view matches its published schema, including a conflicted
+// candidate with a counterexample and a receipt.
+func Test30ProcedureDetailMatchesTheSchema(t *testing.T) {
+	r := newRig(t)
+	r.ingest(t, three("qe-1", "qe-2", "qe-3")...)
+	r.drain(t)
+	r.dispatch(t)
+	failed := verified("x", "qe-4", 40)
+	failed.Outcome, failed.Check = "failure", "failure"
+	r.ingest(t, failed)
+	r.drain(t)
+	if _, err := r.store.SyncReceipts(context.Background(), r.discClock.now()); err != nil {
+		t.Fatal(err)
+	}
+	d, err := r.store.Detail(context.Background(), r.list(t)[0].ID)
+	if err != nil || d.Receipt == nil || len(d.Counterexamples) != 1 || d.Status != learning.StatusLinked {
+		t.Fatalf("detail = %+v %v", d, err)
+	}
+	// The discovery surface carries the same body as its extension.
+	got, err := r.svc.Get(context.Background(), d.CandidateID)
+	if err != nil || got.Extension == nil {
+		t.Fatalf("extension = %+v %v", got.Extension, err)
+	}
+	raw, err := json.Marshal(got.Extension)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var value any
+	if err := json.Unmarshal(raw, &value); err != nil {
+		t.Fatal(err)
+	}
+	path, err := filepath.Abs("../../../schemas/procedure-candidate.schema.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	file, err := os.Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer file.Close()
+	var doc any
+	if err := json.NewDecoder(file).Decode(&doc); err != nil {
+		t.Fatal(err)
+	}
+	compiler := jsonschema.NewCompiler()
+	if err := compiler.AddResource(path, doc); err != nil {
+		t.Fatal(err)
+	}
+	schema, err := compiler.Compile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := schema.Validate(value); err != nil {
+		t.Fatalf("%v\n%s", err, raw)
+	}
+}

@@ -175,7 +175,7 @@ func (s Synth) create(in curator.ProcedureInput, slug, target string, sources []
 	review := s.now().Add(firstNonZero(s.ReviewAfter, DefaultReviewAfter)).Format("2006-01-02")
 	var b strings.Builder
 	fmt.Fprintf(&b, "---\nname: %s\n", slug)
-	fmt.Fprintf(&b, "description: \"Use when running the verified procedure for task kind %s. It lists the ordered steps that the cited sources state.\"\n", v.TaskKind)
+	fmt.Fprintf(&b, "description: \"Use when running the verified procedure for task kind %s, which lists the ordered steps that the cited sources state\"\n", v.TaskKind)
 	fmt.Fprintf(&b, "tags: [%s, %s]\n", skills.ProcedureTag, v.TaskKind)
 	fmt.Fprintf(&b, "owner: %s\nreview_by: %s\nsources:\n", owner, review)
 	listed := map[string]bool{}

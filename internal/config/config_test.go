@@ -338,3 +338,60 @@ func TestFeedbackConfigIsBounded(t *testing.T) {
 		}
 	}
 }
+
+// 30: procedure mining is off by default, needs discovery, and rejects every
+// out-of-range value and every privileged tool instead of clamping or allowing it.
+func TestProcedureMiningConfigDefaultsOffAndValidates(t *testing.T) {
+	write := func(body string) string {
+		path := filepath.Join(t.TempDir(), "config.yaml")
+		if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		return path
+	}
+	none := func(string) string { return "" }
+	cfg, err := Load(write("workspace:\n  workspace_id: banking-demo\n"), none)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if opts := cfg.Learning.Procedure(); opts.Enabled || opts.MinRuns != 3 || opts.Window != 14*24*time.Hour || opts.PerDay != 5 || len(opts.Tools) != 0 {
+		t.Fatalf("defaults = %+v", opts)
+	}
+	const head = "workspace:\n  workspace_id: banking-demo\nexperience:\n  enabled: true\nlearning:\n  discovery_enabled: true\n"
+	cfg, err = Load(write(head+`  procedure_mining_enabled: true
+  procedure_min_runs: 4
+  procedure_window: 72h
+  procedure_max_candidates_per_day: 2
+  procedure_tools:
+    - name: Validate-Event-Schema
+      aliases: [avro_validate]
+      purpose: validate-schema
+      params_schema: movement-event-v1
+`), none)
+	if err != nil {
+		t.Fatal(err)
+	}
+	opts := cfg.Learning.Procedure()
+	if !opts.Enabled || opts.MinRuns != 4 || opts.Window != 72*time.Hour || opts.PerDay != 2 || len(opts.Tools) != 1 {
+		t.Fatalf("configured = %+v", opts)
+	}
+	if NormalizeToolName("Validate-Event-Schema") != "validate_event_schema" || NormalizeToolName("  go test ") != "go_test" {
+		t.Fatal("tool names are not normalised")
+	}
+	if _, err = Load(write("workspace:\n  workspace_id: banking-demo\nlearning:\n  procedure_mining_enabled: true\n"), none); err == nil {
+		t.Fatal("procedure mining without discovery was accepted")
+	}
+	for _, body := range []string{
+		"procedure_min_runs: 1", "procedure_min_runs: 101", "procedure_window: 30m", "procedure_window: 800h", "procedure_window: soon",
+		"procedure_max_candidates_per_day: 21", "procedure_max_candidates_per_day: -1",
+		"procedure_tools:\n    - name: delete_rows",
+		"procedure_tools:\n    - name: run_tests\n      aliases: [export-all]",
+		"procedure_tools:\n    - name: run_tests\n    - name: other\n      aliases: [run-tests]",
+		"procedure_tools:\n    - name: \"!!\"",
+		"procedure_tools:\n    - name: run_tests\n      purpose: \"not an id!\"",
+	} {
+		if _, err := Load(write(head+"  "+body+"\n"), none); err == nil {
+			t.Errorf("%q was accepted", body)
+		}
+	}
+}
