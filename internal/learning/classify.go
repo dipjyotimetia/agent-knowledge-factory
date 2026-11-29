@@ -114,6 +114,14 @@ const MaxEntitiesPerRun = 3
 type Run struct {
 	Summary experience.Summary
 	Events  []experience.StoredEvent
+	// Corrections maps a human.corrected event ID to the class its feedback was
+	// given (KF-29). Nil means classification is not configured and every
+	// correction counts as before. An event with no entry has no stored text
+	// and cannot be inspected, so it also counts as before.
+	Corrections map[string]CorrectionClass
+	// Feedback holds the classified feedback of a feedback pseudo-run. It is
+	// empty for an experience run.
+	Feedback []FeedbackFact
 }
 
 // NewRun copies events, removes untrusted correction text and sorts into the

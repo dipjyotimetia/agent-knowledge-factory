@@ -53,6 +53,22 @@ type runWork struct {
 // repeats at most one page and a repeated page is a no-op. The checkpoint
 // only advances past events whose runs were fully evaluated.
 func (s *Service) Scan(ctx context.Context) (ScanResult, error) {
+	res, err := s.scanExperience(ctx)
+	if err != nil || s.Feedback == nil {
+		return res, err
+	}
+	if m, ok := s.Feedback.(interface{ Maintain(context.Context) error }); ok {
+		if err := m.Maintain(ctx); err != nil {
+			return res, fmt.Errorf("feedback upkeep: %w", err)
+		}
+	}
+	if err := s.scanFeedback(ctx, s.now(), &res); err != nil {
+		return res, err
+	}
+	return res, nil
+}
+
+func (s *Service) scanExperience(ctx context.Context) (ScanResult, error) {
 	var res ScanResult
 	if err := s.ready(); err != nil {
 		return res, err
@@ -103,6 +119,13 @@ func (s *Service) processPage(ctx context.Context, cp Checkpoint, events []exper
 		}
 	}
 	counters := counterSet{}
+	if s.Feedback != nil {
+		// Store and classify the page's correction text first, so the
+		// detectors below count only durable corrections.
+		if _, err := s.Feedback.CorrectionClasses(ctx, events); err != nil {
+			return cp, false, fmt.Errorf("ingest corrections: %w", err)
+		}
+	}
 	for _, id := range order {
 		w := work[id]
 		run, skip, err := s.loadRun(ctx, id)
@@ -112,6 +135,13 @@ func (s *Service) processPage(ctx context.Context, cp Checkpoint, events []exper
 		if skip != "" {
 			w.skipped = skip
 			continue
+		}
+		if s.Feedback != nil {
+			classes, err := s.Feedback.CorrectionClasses(ctx, run.Events)
+			if err != nil {
+				return cp, false, fmt.Errorf("classify corrections: %w", err)
+			}
+			run.Corrections = classes
 		}
 		w.reasons = learning.RunReasons(run)
 		for _, sig := range learning.DetectAll(s.Detectors, run) {

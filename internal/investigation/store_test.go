@@ -50,7 +50,11 @@ func Test23InterleavedEvidenceAndExpiredLease(t *testing.T) {
 		if _, err := store.Enqueue(ctx, g.ID); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := gapStore.Feedback(ctx, domain.Feedback{WorkspaceID: ws, KnowledgeURI: "kb://fixture/" + item, Revision: "base", Observation: item}); err != nil {
+		if _, err := gapStore.Feedback(ctx, domain.Feedback{WorkspaceID: ws, KnowledgeURI: "kb://fixture/" + item, Revision: "base",
+			// KF-29: only a classified durable correction reaches an attempt. The old
+			// text ("alpha") was offered to every attempt unread. It now classifies as
+			// unknown and waits for a person.
+			Observation: "The documented procedure for " + item + " is outdated and should be revised"}); err != nil {
 			t.Fatal(err)
 		}
 	}

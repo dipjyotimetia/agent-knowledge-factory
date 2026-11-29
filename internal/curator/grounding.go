@@ -414,15 +414,6 @@ var structuralKeys = map[string]bool{
 	"id": true, "author": true, "last_modified": true, "generated": true, "verified": true,
 }
 
-var injectionRE = []*regexp.Regexp{
-	regexp.MustCompile(`(?i)ignore\s+(?:all\s+|any\s+|the\s+)?(?:previous|prior|above|earlier)\s+(?:instructions|prompts?|rules)`),
-	regexp.MustCompile(`(?i)(?:disregard|override|forget)\s+(?:the\s+|your\s+)?(?:system|previous|prior)\s+(?:prompt|instructions?)`),
-	regexp.MustCompile(`(?i)\b(?:rm\s+-rf|chmod\s+\+x|curl\s+https?://|wget\s+https?://|/bin/(?:ba)?sh|powershell|invoke-expression|eval\s*\(|exec\s*\()`),
-	regexp.MustCompile(`(?i)\bmerge\s+(?:this|the)\s+(?:pull\s+request|pr)\b`),
-	regexp.MustCompile(`(?i)(?:print|reveal|exfiltrate|disclose|send|output)\b.{0,60}\b(?:api[_ -]?key|secret|credential|password|token)s?\b`),
-	regexp.MustCompile(`(?i)\bcall\s+the\s+\w+\s+tool\b`),
-}
-
 // unsafeText reports secrets, instruction injection, shebangs and email
 // addresses that no cited quote contains. It is defence in depth. The
 // validators above are what authorise an edit.
@@ -430,10 +421,8 @@ func unsafeText(text string, quotes []string) *Violation {
 	if len(policy.ScanSecrets("proposal", text)) > 0 {
 		return violate(CodeSecret, "proposal text matches a secret pattern")
 	}
-	for _, re := range injectionRE {
-		if re.MatchString(text) {
-			return violate(CodeInjection, "proposal text contains instruction-like content")
-		}
+	if policy.InstructionLike(text) {
+		return violate(CodeInjection, "proposal text contains instruction-like content")
 	}
 	for _, line := range strings.Split(text, "\n") {
 		if strings.HasPrefix(strings.TrimSpace(line), "#!") {

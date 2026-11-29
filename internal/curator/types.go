@@ -255,6 +255,12 @@ type FeedbackView struct {
 	KnowledgeURI string `json:"knowledge_uri"`
 	Revision     string `json:"revision"`
 	Observation  string `json:"observation"`
+	// KF-29 classification. It says what kind of statement this is and how far
+	// it is trusted. It is metadata, never evidence.
+	Kind      string `json:"kind,omitempty"`
+	Scope     string `json:"scope,omitempty"`
+	Authority string `json:"authority,omitempty"`
+	Status    string `json:"status,omitempty"`
 }
 
 // Backend is the only door from the curator to stored data. Every method is

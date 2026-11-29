@@ -19,7 +19,7 @@ The curator turns a gap and pinned evidence into a reviewable, claim-level propo
 | `list_allowed_sources(scope)` | Source descriptors: id, digest, trust, scope. No content | tool step |
 | `read_evidence(id,offset,length)` | Read a byte range of an allowed snapshot. Authoritative sources only, and only if no secret pattern matches | tool step, source fetch, evidence bytes |
 | `read_experience(id)` | Sanitised event summary. Correction text is never returned | tool step |
-| `read_feedback(id)` | One feedback observation, redacted and bounded | tool step |
+| `read_feedback(id)` | One feedback observation with its KF-29 classification (kind, scope, authority, status), redacted and bounded. Only durable workspace-scope corrections are linked to an attempt. It is labelled `observation-not-evidence`: a claim that quotes it is rejected | tool step |
 | `propose_patch(draft)` | Terminal. Rebuilt and validated server-side | tool step |
 | `abstain(reason,note)` | Terminal | tool step |
 

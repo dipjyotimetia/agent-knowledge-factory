@@ -214,7 +214,30 @@ func (db *DB) GrantAppRole(ctx context.Context, role string) error {
 			return fmt.Errorf("grant: %w", err)
 		}
 	}
+	if err := grantFeedback(ctx, db); err != nil {
+		return err
+	}
 	return grantOperator(ctx, db)
+}
+
+// grantFeedback is the KF-29 block. It is kept apart from the main statement
+// list so the grants of other specs merge independently. Feedback text may only
+// be removed by retention, so the runtime role loses table-wide UPDATE and keeps
+// two columns. Classifications are append-only: no UPDATE and no DELETE.
+func grantFeedback(ctx context.Context, db *DB) error {
+	for _, statement := range []string{
+		"REVOKE UPDATE ON feedback FROM akf_app",
+		"GRANT UPDATE (observation, content_removed_at) ON feedback TO akf_app",
+		"GRANT SELECT, INSERT ON feedback_classifications TO akf_app",
+		"GRANT SELECT ON feedback_current TO akf_app",
+		"GRANT SELECT, INSERT, UPDATE ON proposal_feedback_links TO akf_app",
+		"GRANT SELECT, INSERT ON review_corrections TO akf_app",
+	} {
+		if _, err := db.pool.Exec(ctx, statement); err != nil {
+			return fmt.Errorf("grant feedback: %w", err)
+		}
+	}
+	return nil
 }
 
 // grantOperator lets the optional akf_operator role use the same tables as the

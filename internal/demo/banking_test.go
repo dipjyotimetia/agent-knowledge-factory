@@ -11,6 +11,8 @@ import (
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/curator"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/domain"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/evaluations"
+	"github.com/dipjyotimetia/agent-knowledge-factory/internal/experience"
+	"github.com/dipjyotimetia/agent-knowledge-factory/internal/feedback"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/gaps"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/index"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/publish"
@@ -83,6 +85,7 @@ func TestBankingLearningCycle(t *testing.T) {
 		Workspace: "banking-demo", KnowledgeRoot: root, Gaps: store, DB: app, Index: idx,
 		Publisher: repo, Rules: []curator.Rule{curator.BankingDedupeRule()}, Evidence: recordedEvidence(t),
 		CasesPath: filepath.Join(repoRoot(t), "examples/banking/tests/cases.json"),
+		Feedback:  &feedback.Store{DB: app},
 	}
 	var suite testsuite.WorkflowTestSuite
 	env := suite.NewTestWorkflowEnvironment()
@@ -140,18 +143,23 @@ func TestBankingLearningCycle(t *testing.T) {
 	if err != nil || !strings.Contains(item.Body, "deduplicate by `eventId`") || item.Revision != result.Revision {
 		t.Fatalf("published concept = %s rev %s", item.Body, item.Revision)
 	}
+	// KF-29 intentionally replaces the old behaviour, which turned every added
+	// reviewer line into a follow-up gap. The human edit is captured as a semantic
+	// diff and stored as unclassified-for-learning review feedback with unknown
+	// attribution. It does not open a gap by itself: a follow-up needs a
+	// reviewer classification and the shared discovery thresholds.
 	listed, err := store.List(ctx, "banking-demo")
 	if err != nil {
 		t.Fatal(err)
 	}
-	foundDelta := false
 	for _, gap := range listed {
 		if strings.Contains(gap.Report.Expected, "REVIEWED_SENTENCE") {
-			foundDelta = true
+			t.Fatal("a human edit opened a follow-up gap without classification")
 		}
 	}
-	if !foundDelta {
-		t.Fatal("human review line was not stored as a follow-up gap")
+	captured := feedbackFor(ctx, t, app, "banking-demo", "REVIEWED_SENTENCE")
+	if captured.Channel != "pr-diff" || captured.ActorID != "unknown" || captured.Class.Kind != "review-comment" || captured.Class.Scope != "task" {
+		t.Fatalf("captured review feedback = %+v", captured)
 	}
 	if err := idx.Reindex(ctx, "banking-demo", "rolled-back", root); err != nil {
 		t.Fatal(err)
@@ -249,4 +257,23 @@ func reset(t *testing.T, id string) {
 			t.Fatal(err)
 		}
 	}
+}
+
+// feedbackFor returns the one feedback whose text contains needle.
+func feedbackFor(ctx context.Context, t *testing.T, db *postgres.DB, workspace, needle string) feedback.Record {
+	t.Helper()
+	records, err := feedback.Store{DB: db}.List(ctx, workspace, feedback.Filter{}, experience.Cursor{}, 100)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var found []feedback.Record
+	for _, r := range records {
+		if strings.Contains(r.Observation, needle) {
+			found = append(found, r)
+		}
+	}
+	if len(found) != 1 {
+		t.Fatalf("feedback containing %q: %d of %d", needle, len(found), len(records))
+	}
+	return found[0]
 }

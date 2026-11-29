@@ -49,10 +49,24 @@ type Service struct {
 	Clock func() time.Time
 	// Paused stops dispatch (not scanning) while intake is paused.
 	Paused bool
+	// Feedback is the KF-29 source of classified human feedback. Nil keeps the
+	// KF-27 behaviour: every human correction counts and no feedback is scanned.
+	Feedback FeedbackSource
 
 	// BeforeCommit is a test seam called inside the scan transaction after
 	// every write and before the checkpoint commits. An error rolls it back.
 	BeforeCommit func() error
+}
+
+// FeedbackSource is the KF-29 view of classified feedback. feedback.Discovery
+// implements it. Only enumerated classes and typed facts cross this boundary,
+// never feedback text.
+type FeedbackSource interface {
+	// CorrectionClasses stores feedback for the correction events of a page and
+	// reports each event's class. An event without stored text has no entry.
+	CorrectionClasses(ctx context.Context, events []experience.StoredEvent) (map[string]learning.CorrectionClass, error)
+	// NextFacts lists learnable feedback classified after the cursor.
+	NextFacts(ctx context.Context, after experience.Cursor, limit int) ([]learning.FeedbackFact, experience.Cursor, error)
 }
 
 // New builds a service over the application database connection with the
@@ -99,6 +113,10 @@ type Checkpoint struct {
 }
 
 func (s *Service) loadCheckpoint(ctx context.Context, tx pgx.Tx, forUpdate bool) (Checkpoint, error) {
+	return s.loadNamedCheckpoint(ctx, tx, DetectorName, forUpdate)
+}
+
+func (s *Service) loadNamedCheckpoint(ctx context.Context, tx pgx.Tx, name string, forUpdate bool) (Checkpoint, error) {
 	query := `SELECT cursor_received_at, coalesce(cursor_event_id::text,''), scans, events_scanned, counters, last_scan_at
 		FROM detector_checkpoints WHERE workspace_id=$1 AND detector=$2 AND detector_version=$3`
 	if forUpdate {
@@ -108,7 +126,7 @@ func (s *Service) loadCheckpoint(ctx context.Context, tx pgx.Tx, forUpdate bool)
 	var raw []byte
 	var at *time.Time
 	var id string
-	err := tx.QueryRow(ctx, query, s.WorkspaceID, DetectorName, learning.DetectorVersion).
+	err := tx.QueryRow(ctx, query, s.WorkspaceID, name, learning.DetectorVersion).
 		Scan(&at, &id, &cp.Scans, &cp.EventsScanned, &raw, &cp.LastScanAt)
 	switch {
 	case errors.Is(err, pgx.ErrNoRows):
@@ -146,6 +164,10 @@ func sameCursor(a, b experience.Cursor) bool {
 }
 
 func (s *Service) saveCheckpoint(ctx context.Context, tx pgx.Tx, cp Checkpoint, now time.Time) error {
+	return s.saveNamedCheckpoint(ctx, tx, DetectorName, cp, now)
+}
+
+func (s *Service) saveNamedCheckpoint(ctx context.Context, tx pgx.Tx, name string, cp Checkpoint, now time.Time) error {
 	counters, err := json.Marshal(cp.Counters)
 	if err != nil {
 		return err
@@ -160,6 +182,6 @@ func (s *Service) saveCheckpoint(ctx context.Context, tx pgx.Tx, cp Checkpoint, 
 		VALUES($1,$2,$3,$4,$5::uuid,$6,$7,$8,$9,$9)
 		ON CONFLICT (workspace_id,detector,detector_version) DO UPDATE SET cursor_received_at=$4,cursor_event_id=$5::uuid,
 		scans=$6,events_scanned=$7,counters=$8,last_scan_at=$9,updated_at=$9`,
-		s.WorkspaceID, DetectorName, learning.DetectorVersion, at, id, cp.Scans, cp.EventsScanned, counters, now)
+		s.WorkspaceID, name, learning.DetectorVersion, at, id, cp.Scans, cp.EventsScanned, counters, now)
 	return err
 }

@@ -15,6 +15,7 @@ import (
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/buildinfo"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/config"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/curator"
+	"github.com/dipjyotimetia/agent-knowledge-factory/internal/feedback"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/gaps"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/index"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/investigation"
@@ -112,6 +113,7 @@ func main() {
 		FetchEvidence: func(ctx context.Context) ([]curator.Evidence, error) {
 			return workflows.EvidenceFromConfig(ctx, cfg, os.Getenv)
 		},
+		Feedback: &feedback.Store{DB: db},
 	}
 	agentic, err := agenticFromConfig(cfg, attempts, log)
 	if err != nil {
@@ -124,6 +126,7 @@ func main() {
 		discoverer := discovery.New(db, cfg.Workspace.ID, cfg.Learning)
 		driftScanner = discoverer
 		discoverer.Gaps, discoverer.Starter, discoverer.Effects, discoverer.Paused = gaps.NewService(db), starter, releases, paused
+		discoverer.Feedback = feedbackDiscovery(db, cfg, agentic)
 		w.RegisterWorkflow(workflows.DiscoverLearningWorkflow)
 		w.RegisterActivity(&workflows.DiscoveryActivities{Service: discoverer})
 		if !paused {
@@ -207,6 +210,23 @@ func agenticFromConfig(cfg config.Config, attempts investigation.Store, log *slo
 		log.Warn("curation.model.allow_data_transfer is false, so the model will not receive content and attempts will abstain")
 	}
 	return agentic, nil
+}
+
+// feedbackDiscovery connects classified feedback to discovery. The model
+// classifier exists only when feedback.model_classifier is set and the curator
+// model is enabled with data transfer allowed. Otherwise the deterministic
+// rules decide alone and no text leaves the process.
+func feedbackDiscovery(db *postgres.DB, cfg config.Config, agentic *workflows.Agentic) feedback.Discovery {
+	d := feedback.Discovery{Store: feedback.Store{DB: db}, Workspace: cfg.Workspace.ID}
+	if cfg.Feedback.ModelClassifier && agentic != nil && agentic.Provider != nil {
+		provider := agentic.Provider
+		d.Model = feedback.CompleterClassifier{Complete: func(ctx context.Context, system, user string, maxTokens int) (string, error) {
+			resp, err := provider.Complete(ctx, curator.CompletionRequest{System: system, User: user, MaxTokens: maxTokens})
+			return resp.Text, err
+		}}
+		d.ModelPolicy = feedback.ModelPolicy{Enabled: agentic.Policy.Enabled, AllowDataTransfer: agentic.Policy.AllowDataTransfer, MaxCalls: cfg.Feedback.ModelMaxCalls}
+	}
+	return d
 }
 
 func firstNonEmpty(values ...string) string {

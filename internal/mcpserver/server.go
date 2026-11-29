@@ -10,6 +10,7 @@ import (
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/auth"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/buildinfo"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/domain"
+	"github.com/dipjyotimetia/agent-knowledge-factory/internal/feedback"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/gaps"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/index"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
@@ -25,7 +26,7 @@ type Reader interface {
 type Reporter interface {
 	ReportAs(ctx context.Context, report domain.GapReport, agentID string, principal auth.Principal) (domain.Gap, error)
 	Status(ctx context.Context, workspaceID, id string) (domain.Gap, error)
-	Feedback(ctx context.Context, fb domain.Feedback) (string, error)
+	FeedbackAs(ctx context.Context, fb domain.Feedback, principal auth.Principal) (feedback.Ack, error)
 }
 
 // Deps is the process boundary. WorkspaceID comes from configuration, not from
@@ -61,7 +62,7 @@ func New(deps Deps) *mcp.Server {
 	}, h.report)
 	mcp.AddTool(server, &mcp.Tool{
 		Name:        "knowledge.submit_feedback",
-		Description: "Attach an observation to a knowledge revision.",
+		Description: "Attach an observation about a published release to a knowledge URI. It is an observation, never evidence: it does not change knowledge, and you read back only an acknowledgement.",
 	}, h.feedback)
 	mcp.AddTool(server, &mcp.Tool{
 		Name:        "knowledge.get_gap_status",
@@ -150,15 +151,25 @@ func (h *handlers) report(ctx context.Context, _ *mcp.CallToolRequest, in domain
 }
 
 type feedbackIn struct {
-	KnowledgeURI string `json:"knowledge_uri"`
-	Revision     string `json:"revision"`
-	Observation  string `json:"observation"`
-	AgentRunID   string `json:"agent_run_id,omitempty"`
+	KnowledgeURI string `json:"knowledge_uri" jsonschema:"kb:// URI of the knowledge the observation is about"`
+	Revision     string `json:"revision" jsonschema:"a published release the agent observed"`
+	Observation  string `json:"observation" jsonschema:"what the person said, at most 4 KiB. Never include secrets or customer data"`
+	AgentRunID   string `json:"agent_run_id,omitempty" jsonschema:"the caller's own run"`
 	WorkspaceID  string `json:"workspace_id,omitempty"`
+	// The fields below are hints. The server decides, and a hint can only narrow.
+	SourceEventID string `json:"source_event_id,omitempty" jsonschema:"idempotency key. Without one a replay is a new observation"`
+	Kind          string `json:"kind,omitempty" jsonschema:"hint: user-preference, task-context, temporary-exception or review-comment"`
+	Scope         string `json:"scope,omitempty" jsonschema:"hint: task, actor or team. It can narrow and never widen"`
+	ScopeID       string `json:"scope_id,omitempty" jsonschema:"team id for a team hint"`
+	ValidUntil    string `json:"valid_until,omitempty" jsonschema:"hint: RFC 3339 expiry"`
 }
 
+// feedbackOut is the only thing the submitting agent reads back: its own
+// acknowledgement. Classification is for reviewers and the curator.
 type feedbackOut struct {
-	ID string `json:"id"`
+	ID        string `json:"id"`
+	Status    string `json:"status"`
+	Duplicate bool   `json:"duplicate,omitempty"`
 }
 
 func (h *handlers) feedback(ctx context.Context, _ *mcp.CallToolRequest, in feedbackIn) (*mcp.CallToolResult, feedbackOut, error) {
@@ -168,14 +179,41 @@ func (h *handlers) feedback(ctx context.Context, _ *mcp.CallToolRequest, in feed
 	if err := h.sameWorkspace(in.WorkspaceID); err != nil {
 		return nil, feedbackOut{}, err
 	}
-	id, err := h.deps.Gaps.Feedback(ctx, domain.Feedback{
-		WorkspaceID:  h.deps.WorkspaceID,
-		KnowledgeURI: in.KnowledgeURI,
-		Revision:     in.Revision,
-		Observation:  in.Observation,
-		AgentRunID:   in.AgentRunID,
-	})
-	return nil, feedbackOut{ID: id}, err
+	// Workspace, actor and role come from the process binding. Nothing the model
+	// sent can set them.
+	ack, err := h.deps.Gaps.FeedbackAs(ctx, domain.Feedback{
+		WorkspaceID:   h.deps.WorkspaceID,
+		KnowledgeURI:  in.KnowledgeURI,
+		Revision:      in.Revision,
+		Observation:   in.Observation,
+		AgentRunID:    in.AgentRunID,
+		SourceEventID: in.SourceEventID,
+		Kind:          in.Kind,
+		Scope:         in.Scope,
+		ScopeID:       in.ScopeID,
+		ValidUntil:    in.ValidUntil,
+	}, auth.Principal{WorkspaceID: h.deps.WorkspaceID, Role: auth.RoleAgent, ActorID: h.deps.ActorID})
+	if err != nil {
+		return nil, feedbackOut{}, feedbackError(err)
+	}
+	return nil, feedbackOut{ID: ack.ID, Status: string(ack.Status), Duplicate: ack.Duplicate}, nil
+}
+
+// feedbackError turns a domain error into a tool error with a stable code and
+// no input text.
+func feedbackError(err error) error {
+	var input *feedback.InputError
+	switch {
+	case errors.As(err, &input):
+		return fmt.Errorf("feedback rejected: %s", input.Code)
+	case errors.Is(err, feedback.ErrSecret):
+		return errors.New("feedback rejected: secret_detected")
+	case errors.Is(err, feedback.ErrConflict):
+		return errors.New("feedback rejected: idempotency_conflict")
+	case errors.Is(err, feedback.ErrForbidden), errors.Is(err, feedback.ErrNotFound):
+		return errors.New("feedback rejected: forbidden")
+	}
+	return errors.New("feedback is unavailable")
 }
 
 type statusIn struct {

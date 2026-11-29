@@ -338,6 +338,8 @@ File: path in `AKF_CONFIG`. Sample: `examples/banking/config.yaml`.
 | `learning.min_distinct_actors` | Distinct actors that must contribute. | 1 |
 | `learning.max_candidates_per_scan` | Lowers the 100 ceiling on candidates touched per scan. | 100 |
 | `learning.max_new_gaps_per_day` | Lowers the 20 ceiling on new gaps per rolling 24 hours. | 20 |
+| `feedback.model_classifier` | Let a model label queued feedback the rules left unknown. Needs `curation.model.enabled` and `curation.model.allow_data_transfer`. See [Human feedback](#human-feedback-kf-29). | `false` |
+| `feedback.model_max_calls` | Lowers the 16 provider-call ceiling per classification pass. | 16 |
 | `traces.operator_actor_id`, `traces.run_owners` | Also used by `kfactory experience import` for the audited operator and delegated run owners. | empty |
 | `tokens[].actor_id` | Stable non-secret actor. Required to submit or read experience. `detector` is reserved for the discovery detector and is refused. | empty |
 
@@ -431,7 +433,7 @@ Tools (`internal/mcpserver/server.go`):
 | `knowledge.search` | `query`, optional `type` (`concept` or `skill`), optional `limit`, optional `workspace_id` | Published search. `workspace_id` must match the process config when it is sent. |
 | `knowledge.get` | `uri`, optional `revision`, optional `workspace_id` | One approved item. Empty `revision` is the published SHA. |
 | `knowledge.report_gap` | a gap report object | Stores the gap. Does not change knowledge. Starts `TriageGapWorkflow` when Temporal is configured. |
-| `knowledge.submit_feedback` | `knowledge_uri`, `revision`, `observation`, optional `agent_run_id`, optional `workspace_id` | Attaches an observation to a revision. |
+| `knowledge.submit_feedback` | `knowledge_uri` (a `kb://` URI), `revision` (a published release), `observation` (at most 4 KiB), optional `agent_run_id`, optional `source_event_id` (idempotency key), optional hints `kind`, `scope`, `scope_id`, `valid_until`, optional `workspace_id` | Stores an observation, never evidence. The reply is only your own acknowledgement (`id`, `status`, `duplicate`). The actor and role are the process binding, and a field that names either is refused. See [Human feedback](#human-feedback-kf-29). |
 | `knowledge.get_gap_status` | `gap_id`, optional `workspace_id` | Returns the gap record and `state`. |
 
 Resource template: `kb://{authority}/{+path}`, name `knowledge`, MIME type `text/markdown`. The banking lifecycle URI is `kb://banking/events/movement-lifecycle`.
@@ -488,6 +490,11 @@ Config and workspace flags are `--config` and `--workspace` on every command tha
 | `kfactory sources status` | Per source: access state and expiry, lag, last error code, failures, scans, full rescans, tombstones, rejected changes and revocations. Metadata only. |
 | `kfactory sources list` | Registered sources: id, provider, mode, classification, shareable, allowed. |
 | `kfactory sources revoke --source <id> [--location <loc>] --reason <code> --yes` | Operator withdrawal of a source or one object, with purge. Uses `operator.actor_id` and the operator database role. Audited. See [Source connectors](runbooks/sources.md). |
+| `kfactory feedback list [--kind <k>] [--scope <s>] [--status <s>] [--authority <a>] [--channel <c>] [--disposition <d>] [--knowledge-uri <u>] [--run <id>] [--cursor <c>] [--limit 100]` | Feedback with its current classification, links and dispositions, 100 per page. Text that failed the injection screen is not shown. |
+| `kfactory feedback show <id>` | One feedback with its classification and proposal links. |
+| `kfactory feedback classify <id> --kind <k> --scope <s> --reason <code> [--scope-id <id>] [--valid-until <rfc3339>] [--policy-owner <id>] [--attest] --yes` | Operator classification. Needs `operator.actor_id`, records the role `operator` and is audited. `--attest` records reviewer-attested authority, which is a lead and not Git merge authority. |
+| `kfactory feedback dismiss <id> --reason <code> --yes` | Operator dismissal. The feedback is never offered again. |
+| `kfactory feedback ingest [--pages 10]` | Store correction text from experience events as feedback. Idempotent per event, and discovery does the same work when it is on. |
 | `kfactory retain --workspace <id>` | Delete old query logs, source snapshots and expired experience content. Keeps audit rows. |
 | `kfactory export --workspace <id>` | Write gap metadata JSON to stdout. Snapshot bodies are omitted. Refuses the payload if it looks like a secret. |
 | `kfactory audit verify --workspace <id>` | Check the hash chain. Prints `audit chain ok`. |
@@ -520,6 +527,11 @@ Bearer token: `Authorization: Bearer <token>`. The token's workspace is the only
 | `POST /v1/experience/events` | bearer, agent with actor ID | Batch of up to 100 events and 1 MiB. Per-event receipts. See [Experience ingestion](runbooks/experience-ingestion.md). Disabled answers 503. |
 | `GET /v1/experience/runs`, `GET /v1/experience/runs/{run_id}` | bearer, agent (own) or curator | Run summaries with a cursor. Another actor's run is 404. |
 | `GET /v1/experience/stats` | bearer, curator | Counters. No IDs or payloads. |
+| `POST /v1/feedback` | bearer, agent, curator or reviewer | One observation. Body: `knowledge_uri`, `revision`, `observation`, optional `agent_run_id`, `source_event_id`, `kind`, `scope`, `scope_id`, `valid_until`. Any other field is 400. `201` with `{id,status}`, `200` with `duplicate` on a replay, `400` with a stable code (`unknown_release`, `invalid_uri`, `run_not_owned`, `secret_detected`, `observation_too_long`), `409` for a reused key with other content. |
+| `GET /v1/feedback?kind=&scope=&status=&authority=&channel=&disposition=&knowledge_uri=&run_id=&cursor=&limit=` | bearer, curator or reviewer | Classified feedback with links and dispositions, 100 per page. Agents get 403. |
+| `GET /v1/feedback/{id}` | bearer | A curator or reviewer reads the record. An agent reads only its own acknowledgement. Another actor's, a legacy row's and another workspace's feedback is 404. |
+| `POST /v1/feedback/{id}/classification` | bearer, reviewer with `actor_id` | `kind`, `scope`, `reason_code` required. Optional `scope_id`, `valid_until`, `attest`, `note`, `policy_owner`. Records a classification or attestation. It is not Git merge authority. |
+| `POST /v1/feedback/{id}/dismissal` | bearer, reviewer with `actor_id` | `reason_code`, optional `note`. |
 | `GET /v1/learning-candidates?status=&kind=&cursor=&limit=` | bearer, curator or reviewer | Learning candidate metadata, 100 per page. Disabled answers 503. Agents get 403. |
 | `GET /v1/learning-candidates/{id}` | bearer, curator or reviewer | One candidate with evidencing event IDs. Another workspace's candidate is 404. |
 
@@ -545,6 +557,8 @@ kfactory export --workspace banking-demo > gaps.json
 ```
 
 `retain` also deletes expired experience events, their knowledge links and run summaries, then the content-free receipts after their longer window. It records the counts in the audit chain. See [Experience ingestion](runbooks/experience-ingestion.md#privacy-guide).
+
+`retain` also removes the text of feedback past its expiry and keeps the row as a content-free receipt. A receipt with no proposal link is deleted after a further retention period. See [Human feedback](#human-feedback-kf-29).
 
 `export` selects gap id, state, category, and summary. It does not write snapshot bodies.
 
@@ -573,6 +587,24 @@ database role cannot lift a hold or write a quarantine. See
 - If no safe release can be proven (for example the only release is
   quarantined), retrieval returns HTTP 503 with code `retrieval_unavailable`
   instead of serving compromised knowledge.
+
+### Human feedback (KF-29)
+
+Feedback is what people say about published knowledge: an agent's `knowledge.submit_feedback`, a correction in an experience event, or an edit a reviewer made to a pull request. It is an observation. It is not evidence, a credential or a source of authority, and it never changes knowledge. Only the curator's evidence validators and a human merge do that. The design is in [architecture](architecture.md#human-feedback) and the controls are in [security](security.md#human-feedback).
+
+**What is stored.** Each row of `feedback` is immutable: `id`, `workspace_id`, `actor_id`, `actor_role`, `channel` (`mcp`, `http`, `experience`, `pr-diff`, `legacy`), `agent_run_id`, `knowledge_uri`, `revision` (the observed release), `source_event_id`, `created_at` (the receive time), a bounded sanitised `observation`, `screen`, `expires_at` and `legacy`. Actor, role and channel are set by the server. `feedback_classifications` is append-only and `feedback_current` is its latest row per feedback. A classification has a `kind`, a `scope` and `scope_id`, `valid_from` and `valid_until`, an `authority`, a `confidence_reason` (a stable code, not a probability), a `status` (`new`, `classified`, `linked`, `dismissed`, `expired`) and the classifier and its version. `proposal_feedback_links` has one row per proposal and feedback with a disposition. `review_corrections` holds the semantic diff of human PR edits.
+
+**How it is classified.** The deterministic rules (`deterministic-1`) decide first. Text counts as a durable correction (`domain-correction`, `procedure-correction`, `data-access-correction`, workspace scope) only when it holds a correction cue such as "is outdated" or "should be". A task note ("for this task only"), a personal preference ("I prefer"), a temporary exception ("for now", "workaround") and a pull request edit (`review-comment`) are never learnable. Anything unclear is `unknown` with status `new`, which means queued for a person. Client hints (`kind`, `scope`, `scope_id`, `valid_until`) can only narrow. An expiry hint turns a statement into a temporary exception, and a temporary exception without an expiry cannot be used. Team scope is recorded and is not offered to the workspace until a reviewer widens it with the reason `workspace-shareable`. The optional model classifier (`feedback.model_classifier`) is off by default, sees only clean sanitised text the rules left unknown, answers a schema-checked enum and cannot name an authority.
+
+**What a curator receives.** For each attempt `ListRelevantFeedback` returns at most 20 durable workspace-scope observations in `(created_at, id)` order, at the attempt's base release, that name one of the gap's knowledge refs, are linked from its learning candidate or came from a run their own actor owns. Expired, dismissed, queued, screened and text-removed items, and anything an earlier proposal already used on the same evidence, are skipped. `read_feedback` shows the model the observation and its classification, labelled `observation-not-evidence`. The proposal is linked in the same transaction, and the dispositions are `considered`, `cited`, `merged`, `rejected`, `superseded` and `duplicate`. Closing a pull request without a merge sets `rejected` and releases the feedback. The same feedback can support a later attempt only with authoritative (`contract` or `policy`) evidence the rejected proposal did not hold. `source-backed` authority is written only when a proposal that cites the feedback has claims grounded in authoritative sources.
+
+**Review loop.** A merged pull request is compared three ways: the proposal as opened, the approved head and the merged tree. Each addition, deletion and replacement is recorded once per pull request and digest, with its path, stage (`review-edit` or `merge-edit`), digest and a bounded sanitised excerpt. It becomes `review-comment` feedback with unknown attribution unless a verified forge identity is supplied (`Steps.ReviewAttribution`, not wired by default). It opens no gap. To act on one, a reviewer classifies it (`kfactory feedback classify` or `POST /v1/feedback/{id}/classification`). Classified durable feedback then reaches the shared discovery mechanism: the `feedback-correction` detector turns it into a `human-correction` candidate on its own checkpoint, and the usual thresholds, quota and dispatch create the gap. Discovery also stops counting an experience correction that classified as local.
+
+**Migration and the end of KF-17 consumption.** Migration `015_feedback_classification.sql` is additive. Existing rows are kept with `legacy = true`, `channel = legacy`, role `unknown`, a classification of `unknown`, `unverified`, status `new`, and `consumed_at` kept as legacy metadata, not as proof that a proposal used them. The owner is derived only from a run summary or from a single actor who filed a gap for the run, otherwise it is `unknown`. `UnreadFeedback` and `ConsumeFeedback` are removed, and the legacy `Steps.Prepare` path uses the same scoped selection and links. Intentional behaviour changes: a migrated or unclassified observation is no longer offered to a curator until a person classifies it, a new submission needs a `kb://` URI and a published release, and a human edit of a pull request no longer opens a follow-up gap by itself. To bring legacy feedback back, classify it with `kfactory feedback classify`. There is no in-place downgrade. An older binary cannot insert feedback because the new columns are required, and the runtime role no longer has `UPDATE` on `consumed_at`. Roll back from a database backup together with the binary.
+
+**Retention.** `feedback.expires_at` is the creation time plus the workspace retention (or the source event's expiry). `kfactory retain` and the worker's retention workflow remove the text, set `content_removed_at` and keep the row as a receipt (identifiers, digest, classification history). A receipt with no proposal link is deleted a further retention period later, with its classification rows. Removed text is never restored or offered. Nothing in feedback is exported.
+
+**Limits.** Classification is a heuristic and gives no probability. A cue list cannot judge meaning, so a reviewer should read the `new` queue. Feedback that describes a different release than the attempt's base is not offered. Attribution of human edits is unknown unless a forge identity resolver is configured. The `feedback-correction` detector uses the shared `human-correction` threshold (2 distinct runs by default). A single attested correction does not open a gap by itself.
 
 ## 10. CI and release
 

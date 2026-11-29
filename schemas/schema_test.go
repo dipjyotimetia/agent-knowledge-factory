@@ -25,6 +25,8 @@ func TestExamplesMatchSchemas(t *testing.T) {
 		{"schemas/learning-candidate.schema.json", "schemas/examples/learning-candidates.json"},
 		{"schemas/proposal.schema.json", "schemas/examples/proposal-v2.json"},
 		{"schemas/curator-decision.schema.json", "schemas/examples/curator-decision.json"},
+		{"schemas/feedback.schema.json", "schemas/examples/feedback.json"},
+		{"schemas/feedback.schema.json", "schemas/examples/feedback-page.json"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.example, func(t *testing.T) {
@@ -210,5 +212,30 @@ func Test28DecisionSchemaAgreesWithTheGoType(t *testing.T) {
 		if err := schema.Validate(roundTrip(d)); err == nil {
 			t.Errorf("%s validated", name)
 		}
+	}
+}
+
+// 29: the feedback schema refuses the fields a client must never set.
+func Test29FeedbackSchemaRejectsServerAssignedFields(t *testing.T) {
+	root := repoRoot(t)
+	schema := compileSchema(t, root, "schemas/feedback.schema.json")
+	valid := mustDecode(t, filepath.Join(root, "schemas/examples/feedback.json")).(map[string]any)
+	for _, field := range []string{"actor_id", "actor_role", "workspace_id", "authority", "channel", "status", "classification"} {
+		forged := map[string]any{}
+		for k, v := range valid {
+			forged[k] = v
+		}
+		forged[field] = "x"
+		if err := schema.Validate(forged); err == nil {
+			t.Errorf("a submission naming %q was valid", field)
+		}
+	}
+	tooLong := map[string]any{}
+	for k, v := range valid {
+		tooLong[k] = v
+	}
+	tooLong["observation"] = strings.Repeat("a", 4097)
+	if err := schema.Validate(tooLong); err == nil {
+		t.Error("an oversize observation was valid")
 	}
 }

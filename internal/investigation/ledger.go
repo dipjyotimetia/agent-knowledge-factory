@@ -7,6 +7,7 @@ import (
 
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/audit"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/curator"
+	"github.com/dipjyotimetia/agent-knowledge-factory/internal/feedback"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/policy"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/storage/postgres"
 	"github.com/google/uuid"
@@ -247,6 +248,11 @@ func (s Store) RequeueStaleBase(ctx context.Context, lease Lease) error {
 			return err
 		}
 		if err := s.releaseFeedback(ctx, tx, lease.AttemptID); err != nil {
+			return err
+		}
+		// The replaced proposal keeps its history. Its feedback is released, not
+		// consumed, and the new attempt may select it again.
+		if _, err := (feedback.Store{DB: s.DB}).DisposeTx(ctx, tx, s.Workspace, lease.AttemptID, feedback.DispositionSuperseded); err != nil {
 			return err
 		}
 		_, err := tx.Exec(ctx, `INSERT INTO investigation_attempts(workspace_id,id,gap_id,base_release_id,policy_version,state)

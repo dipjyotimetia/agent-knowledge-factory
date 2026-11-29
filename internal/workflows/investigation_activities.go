@@ -15,10 +15,12 @@ import (
 
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/curator"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/domain"
+	"github.com/dipjyotimetia/agent-knowledge-factory/internal/feedback"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/investigation"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/publication"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/publish"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/traces"
+	"github.com/jackc/pgx/v5"
 	"go.temporal.io/sdk/activity"
 	"go.temporal.io/sdk/temporal"
 )
@@ -98,6 +100,19 @@ func (a *InvestigationActivities) OpenInvestigation(ctx context.Context, in inve
 }
 
 func (a *InvestigationActivities) ensurePull(ctx context.Context, steps Steps, prepared Prepared, in investigation.Input) error {
+	if steps.Feedback != nil && steps.Feedback.DB != nil && steps.DB != nil {
+		// A cited observation that expired or was dismissed since the proposal
+		// was prepared must not reach a pull request.
+		err := steps.DB.WithWorkspace(ctx, in.WorkspaceID, func(ctx context.Context, tx pgx.Tx) error {
+			return steps.Feedback.GateTx(ctx, tx, in.WorkspaceID, prepared.PropID)
+		})
+		if errors.Is(err, feedback.ErrStaleFeedback) {
+			return publication.ErrRejected
+		}
+		if err != nil {
+			return err
+		}
+	}
 	edits, diff, err := proposalEdits(prepared)
 	if err != nil {
 		return err
@@ -178,6 +193,7 @@ func (a *InvestigationActivities) attemptSteps(in investigation.Input) Steps {
 		}
 		return append(feedback, traces.HumanAsks(doc)...), nil
 	}
+	steps.attemptFeedbackIDs = func(ctx context.Context) ([]string, error) { return a.Store.FeedbackIDs(ctx, in) }
 	return steps
 }
 
@@ -367,6 +383,9 @@ func (a *InvestigationActivities) CheckInvestigationReview(ctx context.Context, 
 		return out, safeActivityError(err)
 	}
 	if status.MergeSHA != "" {
+		if err = a.captureMerged(ctx, in, review.ProposalID, status); err != nil {
+			return out, safeActivityError(err)
+		}
 		_, err = a.Steps.Publication.RequestRelease(ctx, publication.Request{Trigger: "pr-merge", PRNumber: status.Number})
 		if err != nil {
 			return out, safeActivityError(err)
@@ -384,6 +403,9 @@ func (a *InvestigationActivities) CheckInvestigationReview(ctx context.Context, 
 			if _, err = a.Steps.Gaps.Transition(ctx, in.WorkspaceID, in.GapID, domain.StateRejected, "reviewer", "review declined"); err != nil {
 				return out, safeActivityError(err)
 			}
+		}
+		if err = a.disposeFeedback(ctx, in, review.ProposalID, feedback.DispositionRejected); err != nil {
+			return out, safeActivityError(err)
 		}
 		err = a.Store.Transition(ctx, in, out.State, "completed", "review-declined")
 		out.State = "completed"
@@ -440,4 +462,45 @@ func (a *InvestigationActivities) RetainWorkspace(ctx context.Context, workspace
 		return safeActivityError(fmt.Errorf("retention: %w", err))
 	}
 	return nil
+}
+
+// captureMerged records the human edits of a merged proposal (KF-29) and marks
+// its cited feedback merged. It runs before the release is requested and is
+// idempotent, so a retried activity adds nothing. A failure retries the whole
+// check and so never publishes without the record.
+func (a *InvestigationActivities) captureMerged(ctx context.Context, in investigation.Input, proposalID string, status publish.PullRequest) error {
+	store := a.Steps.Feedback
+	if store == nil || store.DB == nil || proposalID == "" {
+		return nil
+	}
+	steps := a.attemptSteps(in)
+	gap, err := steps.Gaps.Status(ctx, in.WorkspaceID, in.GapID)
+	if err != nil {
+		return err
+	}
+	prepared, err := steps.loadPrepared(ctx, gap)
+	if err != nil {
+		return err
+	}
+	edits, _, err := proposalEdits(prepared)
+	if err != nil {
+		return err
+	}
+	base := status.BaseSHA
+	if base == "" {
+		base = prepared.BaseSHA
+	}
+	if _, err := captureReview(ctx, store, steps.Publication.Forge, in.WorkspaceID, proposalID, edits,
+		reviewedPR{Number: status.Number, BaseSHA: base, HeadSHA: status.HeadSHA, MergeSHA: status.MergeSHA}, a.Steps.ReviewAttribution); err != nil {
+		return err
+	}
+	return a.disposeFeedback(ctx, in, proposalID, feedback.DispositionMerged)
+}
+
+func (a *InvestigationActivities) disposeFeedback(ctx context.Context, in investigation.Input, proposalID string, to feedback.Disposition) error {
+	if a.Steps.Feedback == nil || a.Steps.Feedback.DB == nil || proposalID == "" {
+		return nil
+	}
+	_, err := a.Steps.Feedback.Dispose(ctx, in.WorkspaceID, proposalID, to)
+	return err
 }

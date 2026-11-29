@@ -40,6 +40,9 @@ func (db *DB) EnforceRetention(ctx context.Context, workspaceID string) error {
 		if err := enforceLearningRetention(ctx, tx, workspaceID, days); err != nil {
 			return err
 		}
+		if err := enforceFeedbackRetention(ctx, tx, workspaceID, days); err != nil {
+			return err
+		}
 		if _, err := tx.Exec(ctx, `
 			DELETE FROM query_logs
 			WHERE workspace_id = $1 AND created_at < now() - make_interval(days => $2)
@@ -100,6 +103,34 @@ func enforceExperienceRetention(ctx context.Context, tx pgx.Tx, workspaceID stri
 	_, err := audit.Append(ctx, tx, workspaceID, audit.Event{
 		Actor: "retention", Action: "retain-experience", ObjectType: "experience_events",
 		Details: map[string]any{"events": removed[0], "run_summaries": removed[1], "receipts": removed[2]},
+	})
+	return err
+}
+
+// enforceFeedbackRetention removes the text of feedback past its expiry and keeps
+// the row as a content-free receipt (ids, digest, timestamps, classification
+// history). A receipt with no proposal link is deleted after a further
+// retention period, which also deletes its classification rows. Nothing here
+// resurrects or fabricates text. The audit record carries counts only.
+func enforceFeedbackRetention(ctx context.Context, tx pgx.Tx, workspaceID string, days int) error {
+	scrubbed, err := tx.Exec(ctx, `UPDATE feedback SET observation='', content_removed_at=clock_timestamp()
+		WHERE workspace_id=$1 AND content_removed_at IS NULL AND expires_at IS NOT NULL AND expires_at<=clock_timestamp()`, workspaceID)
+	if err != nil {
+		return err
+	}
+	deleted, err := tx.Exec(ctx, `DELETE FROM feedback f WHERE f.workspace_id=$1 AND f.content_removed_at IS NOT NULL
+		AND f.content_removed_at < clock_timestamp() - make_interval(days => $2)
+		AND NOT EXISTS (SELECT 1 FROM proposal_feedback_links l WHERE (l.workspace_id,l.feedback_id)=(f.workspace_id,f.id))
+		AND NOT EXISTS (SELECT 1 FROM attempt_feedback a WHERE (a.workspace_id,a.feedback_id)=(f.workspace_id,f.id))`, workspaceID, days)
+	if err != nil {
+		return err
+	}
+	if scrubbed.RowsAffected()+deleted.RowsAffected() == 0 {
+		return nil
+	}
+	_, err = audit.Append(ctx, tx, workspaceID, audit.Event{
+		Actor: "retention", Action: "retain-feedback", ObjectType: "feedback",
+		Details: map[string]any{"text_removed": scrubbed.RowsAffected(), "receipts_deleted": deleted.RowsAffected()},
 	})
 	return err
 }
