@@ -3,6 +3,7 @@ package procedure_test
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -252,11 +253,11 @@ func Test30BConflictingPatternEscalatesAndNeedsAnOperatorToClear(t *testing.T) {
 	if n := r.count(t, `SELECT count(*) FROM audit_events WHERE workspace_id=$1 AND action='procedure-conflict-escalated'`, r.ws); n != 1 {
 		t.Fatalf("escalation audit repeated: %d", n)
 	}
-	if _, err := r.store.ResolveCounterexamples(context.Background(), v[0].ID, "someone", "not-applicable"); err != procedure.ErrOperatorRequired {
+	if _, err := r.store.ResolveCounterexamples(context.Background(), v[0].ID, "someone", "not-applicable"); !errors.Is(err, procedure.ErrOperatorRequired) {
 		t.Fatalf("the runtime role resolved a counterexample: %v", err)
 	}
 	op := procedure.Store{DB: testutil.OpenOperator(t), Workspace: r.ws}
-	if _, err := op.ResolveCounterexamples(context.Background(), v[0].ID, "ops", "not a code"); err != procedure.ErrInvalidInput {
+	if _, err := op.ResolveCounterexamples(context.Background(), v[0].ID, "ops", "not a code"); !errors.Is(err, procedure.ErrInvalidInput) {
 		t.Fatalf("bad reason: %v", err)
 	}
 	n, err := op.ResolveCounterexamples(context.Background(), v[0].ID, "ops", "environment-fault")
@@ -395,16 +396,16 @@ func Test30FWorkspaceIsolation(t *testing.T) {
 		t.Fatalf("workspace B claimed: %+v", res)
 	}
 	av := a.list(t)
-	if _, err := b.store.Get(context.Background(), av[0].ID); err != procedure.ErrNotFound {
+	if _, err := b.store.Get(context.Background(), av[0].ID); !errors.Is(err, procedure.ErrNotFound) {
 		t.Fatalf("workspace B read A's candidate: %v", err)
 	}
-	if _, err := b.store.Detail(context.Background(), av[0].ID); err != procedure.ErrNotFound {
+	if _, err := b.store.Detail(context.Background(), av[0].ID); !errors.Is(err, procedure.ErrNotFound) {
 		t.Fatalf("workspace B read A's detail: %v", err)
 	}
 	if _, found, _ := b.store.ViewForGap(context.Background(), a.starter.calls()[0]); found {
 		t.Fatal("workspace B resolved A's gap to a procedure")
 	}
-	if _, err := b.svc.Get(context.Background(), av[0].ID); err != discovery.ErrNotFound {
+	if _, err := b.svc.Get(context.Background(), av[0].ID); !errors.Is(err, discovery.ErrNotFound) {
 		t.Fatalf("workspace B read A's candidate through discovery: %v", err)
 	}
 	// Row-level security, not application code, hides the rows.

@@ -117,7 +117,7 @@ func (h Hook) Persist(ctx context.Context, tx pgx.Tx, workspace string, v any, n
 
 type linkSummary struct {
 	support, actors, counter int
-	task, scope, release     string
+	task, scope              string
 	entities                 []string
 	steps                    []byte
 	first, last              time.Time

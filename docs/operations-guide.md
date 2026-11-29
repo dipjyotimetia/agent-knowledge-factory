@@ -330,6 +330,11 @@ File: path in `AKF_CONFIG`. Sample: `examples/banking/config.yaml`.
 | `learning.min_distinct_actors` | Distinct actors that must contribute. | 1 |
 | `learning.max_candidates_per_scan` | Lowers the 100 ceiling on candidates touched per scan. | 100 |
 | `learning.max_new_gaps_per_day` | Lowers the 20 ceiling on new gaps per rolling 24 hours. | 20 |
+| `learning.procedure_mining_enabled` | Turns on successful procedure mining (KF-30). Requires `learning.discovery_enabled`. See [Procedure mining](runbooks/procedure-mining.md). | `false` |
+| `learning.procedure_min_runs` | Distinct verified runs of one pattern, 2 to 100. | 3 |
+| `learning.procedure_window` | Rolling window for procedure evidence, `1h` to `720h`. | `336h` (14 days) |
+| `learning.procedure_max_candidates_per_day` | Lowers the 20 ceiling on procedure gaps per rolling 24 hours. Shares the overall `max_new_gaps_per_day` quota. | 5 |
+| `learning.procedure_tools` | The allowlist: `name`, optional `aliases`, `purpose` and `params_schema` identifiers. A tool not listed excludes the run. A privileged name or alias (delete, export, bypass, sudo, raw and the like) is refused at load. Up to 32 tools. | none |
 | `feedback.model_classifier` | Let a model label queued feedback the rules left unknown. Needs `curation.model.enabled` and `curation.model.allow_data_transfer`. See [Human feedback](#human-feedback-kf-29). | `false` |
 | `feedback.model_max_calls` | Lowers the 16 provider-call ceiling per classification pass. | 16 |
 | `traces.operator_actor_id`, `traces.run_owners` | Also used by `kfactory experience import` for the audited operator and delegated run owners. | empty |
@@ -478,6 +483,7 @@ Config and workspace flags are `--config` and `--workspace` on every command tha
 | `kfactory learning status` | Detector lag, unread events, candidate and link counts, quota and classification counters. |
 | `kfactory learning scan` | Run one bounded scan now. Records candidates, creates no gap. Needs `learning.discovery_enabled`. |
 | `kfactory learning dismiss <id> --reason <code> [--note <text>] --yes` | Operator dismissal of an observed or eligible candidate. Uses `operator.actor_id` and the operator database role. Audited. |
+| `kfactory learning resolve <id> --reason <code> --yes` | Operator resolution of the counterexamples that block a `procedure-opportunity` candidate, then a re-evaluation. They stay on record as resolved. Audited by the database trigger and the candidate state. |
 | `kfactory feedback list [--kind <k>] [--scope <s>] [--status <s>] [--authority <a>] [--channel <c>] [--disposition <d>] [--knowledge-uri <u>] [--run <id>] [--cursor <c>] [--limit 100]` | Feedback with its current classification, links and dispositions, 100 per page. Text that failed the injection screen is not shown. |
 | `kfactory feedback show <id>` | One feedback with its classification and proposal links. |
 | `kfactory feedback classify <id> --kind <k> --scope <s> --reason <code> [--scope-id <id>] [--valid-until <rfc3339>] [--policy-owner <id>] [--attest] --yes` | Operator classification. Needs `operator.actor_id`, records the role `operator` and is audited. `--attest` records reviewer-attested authority, which is a lead and not Git merge authority. |
@@ -521,7 +527,7 @@ Bearer token: `Authorization: Bearer <token>`. The token's workspace is the only
 | `POST /v1/feedback/{id}/classification` | bearer, reviewer with `actor_id` | `kind`, `scope`, `reason_code` required. Optional `scope_id`, `valid_until`, `attest`, `note`, `policy_owner`. Records a classification or attestation. It is not Git merge authority. |
 | `POST /v1/feedback/{id}/dismissal` | bearer, reviewer with `actor_id` | `reason_code`, optional `note`. |
 | `GET /v1/learning-candidates?status=&kind=&cursor=&limit=` | bearer, curator or reviewer | Learning candidate metadata, 100 per page. Disabled answers 503. Agents get 403. |
-| `GET /v1/learning-candidates/{id}` | bearer, curator or reviewer | One candidate with evidencing event IDs. Another workspace's candidate is 404. |
+| `GET /v1/learning-candidates/{id}` | bearer, curator or reviewer | One candidate with evidencing event IDs. A `procedure-opportunity` candidate adds `extension` with its steps, support, counterexamples, overlap and synthesis receipt. Another workspace's candidate is 404. |
 
 ### Reconciliation and missed webhooks
 
@@ -575,6 +581,18 @@ database role cannot lift a hold or write a quarantine. See
 - If no safe release can be proven (for example the only release is
   quarantined), retrieval returns HTTP 503 with code `retrieval_unavailable`
   instead of serving compromised knowledge.
+
+### Procedure mining (KF-30)
+
+Off by default. It learns from success: when several distinct runs of one task pass an independent objective check with the same ordered pattern of allowed tools, the worker records a `procedure-opportunity` candidate, creates a `missing-procedure` gap and lets the bounded curator propose one skill, or a minimal update of an overlapping skill, in a pull request that only a human merges. The runbook is [Procedure mining](runbooks/procedure-mining.md).
+
+**Enable.** Set `experience.enabled`, `learning.discovery_enabled`, `learning.procedure_mining_enabled` and list the tools patterns may contain under `learning.procedure_tools`. With no listed tool nothing is learned. Agents report each step as a `tool.completed` event with an explicit outcome and finish the run with `run.completed` carrying `attributes.check_ref` and `attributes.check_outcome`. The check reference is stored and not verified.
+
+**Eligibility.** At least `procedure_min_runs` (3) distinct runs inside `procedure_window` (14 days), each with its own check reference, the same task kind, cited knowledge and ordered tool pattern at one release, and no unresolved counterexample. Distinct actors are shown and not required. A self-reported success, an unknown or cancelled outcome, a tool that is not listed, a privileged tool and an unrecovered tool failure are excluded and counted in `learning status` as `procedure_excluded_<reason>`. The daily quota is `procedure_max_candidates_per_day` (5). More eligible candidates than the quota stay as backlog.
+
+**Review it.** `kfactory learning list --kind procedure-opportunity` and `kfactory learning show <id>` show the steps, support runs, distinct actors, counterexamples, competing patterns, the lower bound, existing overlapping skills and the synthesis receipt (`pending`, `abstained`, `proposed`, `rejected`, `merged`). A conflict (enough support and a counterexample) is flagged `escalated` and creates no gap. After reviewing the counterexamples an operator may run `kfactory learning resolve`. The pull request lists support, scope, counterexamples, the source spans of every step and the sentences the reviewer must confirm. It has no run, actor or check identifier.
+
+**Fixtures.** `examples/banking/experience/procedure-runs.json` holds synthetic runs for test-data preparation and event verification, and `examples/banking/evidence/event-verification-runbook.md` is the recorded reviewer-owned source. `internal/demo/procedure_test.go` runs them through the loop with the in-memory forge.
 
 ### Human feedback (KF-29)
 
@@ -677,6 +695,7 @@ Still deferred, from `docs/plan-status.md`:
 - A graph database, and a required pgvector install.
 - Model training.
 - Billing.
+- Task-level proof that a mined skill improves later runs. Procedure mining records `effectiveness: unmeasured` until replay evaluation (KF-35).
 
 ## 14. Context versus knowledge
 
