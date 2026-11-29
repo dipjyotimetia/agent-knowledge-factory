@@ -91,6 +91,9 @@ func SettingsFrom(cfg config.Learning, kinds map[learning.Kind]learning.KindSpec
 
 // Threshold returns the distinct-run threshold of a kind.
 func (s Settings) Threshold(kind learning.Kind) int {
+	if kind == learning.KindDrift {
+		return 1
+	}
 	if n, ok := s.Thresholds[kind]; ok && n >= 2 {
 		return n
 	}

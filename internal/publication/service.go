@@ -19,6 +19,7 @@ import (
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/knowledge/okf"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/policy"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/publish"
+	"github.com/dipjyotimetia/agent-knowledge-factory/internal/sources"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 )
@@ -135,6 +136,23 @@ func (s *Service) evaluate(ctx context.Context, op operation, proposal string, b
 	evidence, err := s.Sources(ctx)
 	if err != nil {
 		return receipt, err
+	}
+	if s.EnforceSources {
+		var resources []string
+		for _, doc := range bundle.Concepts {
+			for _, source := range doc.Sources {
+				if !source.Ignored && source.Resource != "" {
+					resources = append(resources, source.Resource)
+				}
+			}
+		}
+		reason, err := sources.Store{DB: s.DB, Workspace: s.Workspace}.Gate(ctx, resources)
+		if err != nil {
+			return receipt, err
+		}
+		if reason != "" {
+			return reject(reason)
+		}
 	}
 	allowed := map[string]bool{}
 	authoritative := map[string]bool{}

@@ -59,6 +59,11 @@ type Service struct {
 // default detectors and kinds.
 func New(db *postgres.DB, workspace string, cfg config.Learning) *Service {
 	kinds := learning.DefaultKinds()
+	if cfg.DriftCreatesGap {
+		spec := kinds[learning.KindDrift]
+		spec.CreatesGap, spec.Handoff = true, ""
+		kinds[learning.KindDrift] = spec
+	}
 	return &Service{
 		DB: db, WorkspaceID: workspace, Experience: experience.Store{DB: db},
 		Settings: SettingsFrom(cfg, kinds), Detectors: learning.DefaultDetectors(), Kinds: kinds,

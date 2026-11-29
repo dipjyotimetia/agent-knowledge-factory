@@ -13,6 +13,9 @@ import (
 
 // Evidence is one pinned source. Content is untrusted data.
 type Evidence struct {
+	// SourceID is the configured source this version came from (KF-31). It is
+	// empty for evidence that has no registered source.
+	SourceID       string
 	ID             string
 	Location       string
 	Revision       string

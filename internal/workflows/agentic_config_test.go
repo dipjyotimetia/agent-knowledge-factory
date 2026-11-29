@@ -29,7 +29,7 @@ func Test28DFetchBudgetIsCheckedBeforeAnyRequest(t *testing.T) {
 	for _, id := range []string{"a", "b", "c"} {
 		sources = append(sources, config.Source{ID: id, Provider: "notion", BaseURL: srv.URL, Paths: []string{"page-" + id}, AllowHosts: []string{host}})
 	}
-	cfg := config.Config{Sources: sources, Curation: config.Curation{MaxSourceFetches: 2}}
+	cfg := config.Config{Dev: true, Sources: sources, Curation: config.Curation{MaxSourceFetches: 2}}
 	if _, err := workflows.EvidenceFromConfig(context.Background(), cfg, nil); err == nil || !strings.Contains(err.Error(), "fetch budget") {
 		t.Fatalf("over-budget plan: %v", err)
 	}

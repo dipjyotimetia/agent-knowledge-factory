@@ -139,6 +139,11 @@ func (c *Control) switchTx(ctx context.Context, tx pgx.Tx, st workspaceState, pl
 	if !staged {
 		return 0, ErrStale
 	}
+	if c.svc.EnforceSources {
+		if err := c.svc.linkRelease(ctx, tx, plan.releaseID, candidateKey(plan.candidateID)); err != nil {
+			return 0, &TargetError{Code: "source-revoked", Cause: err}
+		}
+	}
 	if err := installIndex(ctx, tx, c.svc.Workspace, plan.candidateID, st.sha, plan.sha); err != nil {
 		return 0, err
 	}

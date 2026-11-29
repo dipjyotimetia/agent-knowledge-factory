@@ -301,7 +301,7 @@ func safeActivityError(err error) error {
 	switch {
 	case errors.Is(err, investigation.ErrMismatch), errors.Is(err, publication.ErrIdentity):
 		return temporal.NewNonRetryableApplicationError("investigation identity rejected", "identity", nil)
-	case errors.Is(err, investigation.ErrTerminal), errors.Is(err, investigation.ErrBudget),
+	case errors.Is(err, investigation.ErrTerminal), errors.Is(err, investigation.ErrBudget), errors.Is(err, investigation.ErrSourceDenied),
 		errors.Is(err, publication.ErrRejected), errors.Is(err, publish.ErrStaleBase), errors.Is(err, publish.ErrUnsafeTree), errors.Is(err, publish.ErrPRMismatch):
 		return temporal.NewNonRetryableApplicationError("investigation validation rejected", "validation", nil)
 	default:

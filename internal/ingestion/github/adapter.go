@@ -17,6 +17,9 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/dipjyotimetia/agent-knowledge-factory/internal/ingestion"
+	"github.com/dipjyotimetia/agent-knowledge-factory/internal/ingestion/safehttp"
 )
 
 const (
@@ -26,13 +29,13 @@ const (
 )
 
 // ErrNotAllowlisted means the host, path, or ref is outside the configured scope.
-var ErrNotAllowlisted = errors.New("source is not allowlisted")
+var ErrNotAllowlisted = ingestion.ErrNotAllowlisted
 
 // ErrRateLimited means GitHub asked the client to stop or the recorded budget is spent.
-var ErrRateLimited = errors.New("github rate limit")
+var ErrRateLimited = ingestion.ErrRateLimited
 
 // ErrNotFound means the pinned path does not exist.
-var ErrNotFound = errors.New("source not found")
+var ErrNotFound = ingestion.ErrNotFound
 
 // Allowlist is the only set of hosts, paths, and commit SHAs the adapter will fetch.
 type Allowlist struct {
@@ -70,10 +73,19 @@ type Adapter struct {
 	Allow      Allowlist
 	PinSHA     string
 	MaxRetries int
+	// Reserve, when set, is called before every HTTP request attempt,
+	// including retries and the repository visibility check. An error from it
+	// prevents the request (KF-31).
+	Reserve func(context.Context) error
+	// MaxBytes caps one response body. Zero means the default.
+	MaxBytes int
+	// Sleep waits between rate-limit retries. Nil means a real, capped wait.
+	Sleep func(context.Context, time.Duration)
 
 	mu        sync.Mutex
 	exhausted bool
 	repoACL   *ACL
+	extraRevs []string
 }
 
 // New returns an adapter that talks only to allowlisted https hosts
@@ -85,11 +97,31 @@ func New(allow Allowlist, pinSHA string) *Adapter {
 		PinSHA:     pinSHA,
 		MaxRetries: 2,
 	}
-	a.HTTP = &http.Client{
-		Timeout:       15 * time.Second,
-		CheckRedirect: a.checkRedirect,
-	}
+	a.HTTP = safehttp.New(safehttp.Policy{Hosts: allow.Hosts, MaxRedirects: maxRedirects, Timeout: 15 * time.Second}).HTTPClient()
 	return a
+}
+
+// AllowRevision permits Fetch at one more immutable commit SHA. Tracked mode
+// uses it for a version its own scan produced.
+func (a *Adapter) AllowRevision(rev string) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if isHexSHA(rev) && !contains(a.extraRevs, rev) {
+		a.extraRevs = append(a.extraRevs, rev)
+	}
+}
+
+func (a *Adapter) revAllowed(rev string) bool {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return (a.PinSHA != "" && rev == a.PinSHA) || contains(a.Allow.Refs, rev) || contains(a.extraRevs, rev)
+}
+
+func (a *Adapter) limit() int {
+	if a.MaxBytes > 0 {
+		return a.MaxBytes
+	}
+	return maxBytes
 }
 
 // Fetch loads path at a commit SHA. etag may be empty. A 304 sets NotModified
@@ -127,9 +159,9 @@ func (a *Adapter) Fetch(ctx context.Context, path, rev, etag string) (Snapshot, 
 		return Snapshot{}, ErrNotFound
 	}
 	if status != http.StatusOK {
-		return Snapshot{}, fmt.Errorf("github contents: status %d", status)
+		return Snapshot{}, statusError("github contents", status)
 	}
-	content, err := decodeContents(body)
+	content, err := decodeContents(body, a.limit())
 	if err != nil {
 		return Snapshot{}, err
 	}
@@ -149,7 +181,7 @@ func (a *Adapter) authorize(path, rev string) error {
 	if !isHexSHA(rev) {
 		return fmt.Errorf("%w: ref must be a 40-character commit SHA", ErrNotAllowlisted)
 	}
-	if rev != a.PinSHA && !contains(a.Allow.Refs, rev) {
+	if !a.revAllowed(rev) {
 		return fmt.Errorf("%w: ref %s", ErrNotAllowlisted, rev)
 	}
 	cleaned := path
@@ -208,7 +240,7 @@ func (a *Adapter) visibility(ctx context.Context) (ACL, error) {
 		return ACL{}, err
 	}
 	if status != http.StatusOK {
-		return ACL{}, fmt.Errorf("github repo: status %d", status)
+		return ACL{}, statusError("github repo", status)
 	}
 	var payload struct {
 		Private    bool   `json:"private"`
@@ -238,6 +270,11 @@ func (a *Adapter) get(ctx context.Context, endpoint *url.URL, etag string) ([]by
 		attempts = 1
 	}
 	for try := 0; try < attempts; try++ {
+		if a.Reserve != nil {
+			if err := a.Reserve(ctx); err != nil {
+				return nil, nil, 0, err
+			}
+		}
 		req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint.String(), nil)
 		if err != nil {
 			return nil, nil, 0, err
@@ -252,13 +289,16 @@ func (a *Adapter) get(ctx context.Context, endpoint *url.URL, etag string) ([]by
 		}
 		resp, err := a.client().Do(req)
 		if err != nil {
+			if errors.Is(err, safehttp.ErrNotAllowed) {
+				return nil, nil, 0, fmt.Errorf("%w: %v", ErrNotAllowlisted, safehttp.ErrNotAllowed)
+			}
 			lastErr = err
 			if !retryable(err) || try == attempts-1 {
 				return nil, nil, 0, sanitize(err, a.Token)
 			}
 			continue
 		}
-		body, readErr := readLimited(resp)
+		body, readErr := readLimited(resp, a.limit())
 		_ = resp.Body.Close()
 		if readErr != nil {
 			return nil, nil, resp.StatusCode, readErr
@@ -268,7 +308,7 @@ func (a *Adapter) get(ctx context.Context, endpoint *url.URL, etag string) ([]by
 			if try == attempts-1 {
 				return nil, nil, resp.StatusCode, ErrRateLimited
 			}
-			wait(ctx, resp.Header)
+			a.wait(ctx, resp.Header)
 			continue
 		}
 		return body, resp.Header.Clone(), resp.StatusCode, nil
@@ -277,16 +317,6 @@ func (a *Adapter) get(ctx context.Context, endpoint *url.URL, etag string) ([]by
 		lastErr = ErrRateLimited
 	}
 	return nil, nil, 0, sanitize(lastErr, a.Token)
-}
-
-func (a *Adapter) checkRedirect(req *http.Request, via []*http.Request) error {
-	if len(via) > maxRedirects {
-		return errors.New("too many redirects")
-	}
-	if !schemeAllowed(req.URL) || !a.hostAllowed(req.URL) {
-		return fmt.Errorf("%w: redirect host %s", ErrNotAllowlisted, req.URL.Host)
-	}
-	return nil
 }
 
 func (a *Adapter) hostAllowed(u *url.URL) bool {
@@ -348,13 +378,17 @@ func remainingZero(h http.Header) bool {
 	return v == "0"
 }
 
-func wait(ctx context.Context, h http.Header) {
+func (a *Adapter) wait(ctx context.Context, h http.Header) {
 	seconds, _ := strconv.Atoi(h.Get("Retry-After"))
 	if seconds < 0 {
 		seconds = 0
 	}
 	if seconds > 2 {
 		seconds = 2
+	}
+	if a.Sleep != nil {
+		a.Sleep(ctx, time.Duration(seconds)*time.Second)
+		return
 	}
 	timer := time.NewTimer(time.Duration(seconds) * time.Second)
 	defer timer.Stop()
@@ -378,18 +412,36 @@ func sanitize(err error, token string) error {
 	return err
 }
 
-func readLimited(resp *http.Response) ([]byte, error) {
-	body, err := io.ReadAll(io.LimitReader(resp.Body, maxBytes+1))
+func readLimited(resp *http.Response, limit int) ([]byte, error) {
+	if resp.ContentLength > int64(limit) {
+		return nil, fmt.Errorf("%w: github response exceeds %d bytes", ingestion.ErrContentRejected, limit)
+	}
+	body, err := io.ReadAll(io.LimitReader(resp.Body, int64(limit)+1))
 	if err != nil {
 		return nil, err
 	}
-	if len(body) > maxBytes {
-		return nil, fmt.Errorf("github response exceeds %d bytes", maxBytes)
+	if len(body) > limit {
+		return nil, fmt.Errorf("%w: github response exceeds %d bytes", ingestion.ErrContentRejected, limit)
 	}
 	return body, nil
 }
 
-func decodeContents(body []byte) ([]byte, error) {
+// statusError maps an unexpected status to a stable sentinel. A refused
+// credential and a transient failure are different outcomes and neither is
+// evidence that the object was deleted.
+func statusError(what string, status int) error {
+	switch {
+	case status == http.StatusUnauthorized:
+		return fmt.Errorf("%s: %w", what, ingestion.ErrUnauthorized)
+	case status == http.StatusForbidden:
+		return fmt.Errorf("%s: status %d: %w", what, status, ingestion.ErrNotFound)
+	case status >= 500:
+		return fmt.Errorf("%s: status %d: %w", what, status, ingestion.ErrUnavailable)
+	}
+	return fmt.Errorf("%s: status %d", what, status)
+}
+
+func decodeContents(body []byte, limit int) ([]byte, error) {
 	var payload struct {
 		Type     string `json:"type"`
 		Encoding string `json:"encoding"`
@@ -402,8 +454,8 @@ func decodeContents(body []byte) ([]byte, error) {
 	if payload.Type != "" && payload.Type != "file" {
 		return nil, fmt.Errorf("github contents: type %s", payload.Type)
 	}
-	if payload.Size > maxBytes {
-		return nil, fmt.Errorf("github contents: size %d", payload.Size)
+	if payload.Size > limit {
+		return nil, fmt.Errorf("%w: github contents size %d", ingestion.ErrContentRejected, payload.Size)
 	}
 	if payload.Encoding != "" && payload.Encoding != "base64" {
 		return nil, fmt.Errorf("github contents: encoding %s", payload.Encoding)
@@ -412,8 +464,8 @@ func decodeContents(body []byte) ([]byte, error) {
 	if err != nil {
 		return nil, fmt.Errorf("github contents: %w", err)
 	}
-	if len(decoded) > maxBytes {
-		return nil, fmt.Errorf("github contents: decoded size %d", len(decoded))
+	if len(decoded) > limit {
+		return nil, fmt.Errorf("%w: github contents decoded size %d", ingestion.ErrContentRejected, len(decoded))
 	}
 	return decoded, nil
 }

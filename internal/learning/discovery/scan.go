@@ -449,7 +449,11 @@ func (s *Service) reevaluate(ctx context.Context, tx pgx.Tx, open *openCandidate
 	if len(all) == 0 {
 		return false, nil
 	}
-	ev := learning.Evaluate(g.Severity, inWindow, s.Settings.Threshold(g.Kind), s.Settings.MinActors)
+	minActors := s.Settings.MinActors
+	if g.Kind == learning.KindDrift {
+		minActors = 1
+	}
+	ev := learning.Evaluate(g.Severity, inWindow, s.Settings.Threshold(g.Kind), minActors)
 	first, last := all[0].OccurredAt, all[len(all)-1].OccurredAt
 	actors := map[string]struct{}{}
 	for _, sig := range all {

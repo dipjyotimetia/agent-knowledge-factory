@@ -1,0 +1,412 @@
+package github
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net/http"
+	"net/url"
+	"sort"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/dipjyotimetia/agent-knowledge-factory/internal/ingestion"
+	"github.com/dipjyotimetia/agent-knowledge-factory/internal/ingestion/safehttp"
+)
+
+// ConnectorConfig configures a GitHub SourceConnector. Exactly one of PinSHA
+// and TrackedRef is set.
+type ConnectorConfig struct {
+	SourceID      string
+	Owner, Repo   string
+	PinSHA        string
+	TrackedRef    string
+	Hosts         []string
+	BaseURL       string
+	Token         string
+	PathPrefixes  []string
+	ClassByPrefix map[string]string
+	MaxBytes      int
+	// MaxEntries bounds one tree listing or compare. A larger repository is
+	// scanned partially and never used to infer deletion.
+	MaxEntries int
+	Budget     ingestion.Budget
+	// AllowLoopback is for local fixtures only.
+	AllowLoopback bool
+	Sleep         func(context.Context, time.Duration)
+	Now           func() time.Time
+	// HTTP overrides the transport in tests.
+	HTTP *http.Client
+}
+
+// Connector implements ingestion.SourceConnector over the GitHub REST API. It
+// is read-only. Pinned mode only ever names the pin. Tracked mode resolves the
+// configured ref to a commit SHA once per scan and fetches by immutable SHA.
+type Connector struct {
+	cfg ConnectorConfig
+	a   *Adapter
+}
+
+const comparePage = 100
+
+// NewConnector builds a connector. It performs no network call.
+func NewConnector(cfg ConnectorConfig) *Connector {
+	a := New(Allowlist{
+		Hosts: cfg.Hosts, Owner: cfg.Owner, Repo: cfg.Repo, PathPrefixes: cfg.PathPrefixes, ClassByPrefix: cfg.ClassByPrefix,
+	}, cfg.PinSHA)
+	if cfg.BaseURL != "" {
+		a.BaseURL = cfg.BaseURL
+	}
+	a.Token, a.MaxBytes, a.Sleep = cfg.Token, cfg.MaxBytes, cfg.Sleep
+	if cfg.Budget != nil {
+		a.Reserve = cfg.Budget.Reserve
+	}
+	a.HTTP = cfg.HTTP
+	if a.HTTP == nil {
+		a.HTTP = safehttp.New(safehttp.Policy{Hosts: cfg.Hosts, AllowLoopback: cfg.AllowLoopback, MaxRedirects: maxRedirects}).HTTPClient()
+	}
+	if cfg.MaxEntries <= 0 {
+		cfg.MaxEntries = 2000
+	}
+	return &Connector{cfg: cfg, a: a}
+}
+
+func (c *Connector) now() time.Time {
+	if c.cfg.Now != nil {
+		return c.cfg.Now().UTC()
+	}
+	return time.Now().UTC()
+}
+
+func (c *Connector) tracked() bool { return c.cfg.TrackedRef != "" }
+
+func (c *Connector) apiURL(path string, q url.Values) (*url.URL, error) {
+	base, err := url.Parse(c.a.base())
+	if err != nil {
+		return nil, err
+	}
+	if !schemeAllowed(base) || !c.a.hostAllowed(base) {
+		return nil, fmt.Errorf("%w: base host", ErrNotAllowlisted)
+	}
+	u := &url.URL{Scheme: base.Scheme, Host: base.Host, Path: "/repos/" + url.PathEscape(c.cfg.Owner) + "/" + url.PathEscape(c.cfg.Repo) + path}
+	if q != nil {
+		u.RawQuery = q.Encode()
+	}
+	return u, nil
+}
+
+func (c *Connector) getJSON(ctx context.Context, u *url.URL, into any) (int, error) {
+	body, _, status, err := c.a.get(ctx, u, "")
+	if err != nil {
+		return status, err
+	}
+	switch {
+	case status == http.StatusOK:
+		if into != nil {
+			if err := json.Unmarshal(body, into); err != nil {
+				return status, fmt.Errorf("github response: %w", ingestion.ErrUnavailable)
+			}
+		}
+		return status, nil
+	case status == http.StatusNotFound:
+		return status, ErrNotFound
+	}
+	return status, statusError("github api", status)
+}
+
+// resolve turns the tracked ref into a commit SHA. It is called once per scan.
+func (c *Connector) resolve(ctx context.Context) (string, error) {
+	u, err := c.apiURL("/commits/"+escapePath(c.cfg.TrackedRef), nil)
+	if err != nil {
+		return "", err
+	}
+	var out struct {
+		SHA string `json:"sha"`
+	}
+	if _, err := c.getJSON(ctx, u, &out); err != nil {
+		return "", err
+	}
+	if !isHexSHA(out.SHA) {
+		return "", fmt.Errorf("github ref did not resolve to a commit: %w", ingestion.ErrUnavailable)
+	}
+	return out.SHA, nil
+}
+
+func (c *Connector) allowedPath(path string) bool {
+	if path == "" || strings.Contains(path, "\\") || strings.Contains(path, "..") || strings.HasPrefix(path, "/") {
+		return false
+	}
+	return hasPrefix(c.cfg.PathPrefixes, path)
+}
+
+func (c *Connector) change(path, version string, kind ingestion.ChangeKind, detail, contentID string) ingestion.Change {
+	return ingestion.Change{SourceID: c.cfg.SourceID, Location: c.a.location(path), Version: version, Kind: kind, ObservedAt: c.now(), Detail: detail, ContentID: contentID}
+}
+
+// Discover implements ingestion.SourceConnector. Cursor forms:
+//
+//	""            first scan: resolve the ref, then list the tree at that commit
+//	"at:A"        last completed scan at commit A: diff A against the new head
+//	"tree:B:N"    listing the tree at commit B from entry N
+//	"cmp:A:B:P"   comparing A with B, page P
+func (c *Connector) Discover(ctx context.Context, scope ingestion.Scope, cursor ingestion.Cursor, limit int) (ingestion.ChangePage, error) {
+	if limit <= 0 || limit > c.cfg.MaxEntries {
+		limit = c.cfg.MaxEntries
+	}
+	if !c.tracked() {
+		return c.discoverPinned(scope, cursor), nil
+	}
+	parts := strings.Split(string(cursor), ":")
+	switch {
+	case cursor == "":
+		head, err := c.resolve(ctx)
+		if err != nil {
+			return ingestion.ChangePage{}, err
+		}
+		return c.listTree(ctx, head, 0, limit)
+	case parts[0] == "at" && len(parts) == 2 && isHexSHA(parts[1]):
+		head, err := c.resolve(ctx)
+		if err != nil {
+			return ingestion.ChangePage{}, err
+		}
+		if head == parts[1] {
+			return ingestion.ChangePage{Next: ingestion.Cursor("at:" + head), Head: head}, nil
+		}
+		return c.compare(ctx, parts[1], head, 1, limit)
+	case parts[0] == "tree" && len(parts) == 3 && isHexSHA(parts[1]):
+		off, err := strconv.Atoi(parts[2])
+		if err != nil || off < 0 {
+			return ingestion.ChangePage{}, fmt.Errorf("%w: cursor", ErrNotAllowlisted)
+		}
+		return c.listTree(ctx, parts[1], off, limit)
+	case parts[0] == "cmp" && len(parts) == 4 && isHexSHA(parts[1]) && isHexSHA(parts[2]):
+		page, err := strconv.Atoi(parts[3])
+		if err != nil || page < 1 {
+			return ingestion.ChangePage{}, fmt.Errorf("%w: cursor", ErrNotAllowlisted)
+		}
+		return c.compare(ctx, parts[1], parts[2], page, limit)
+	}
+	return ingestion.ChangePage{}, fmt.Errorf("%w: cursor", ErrNotAllowlisted)
+}
+
+func (c *Connector) discoverPinned(scope ingestion.Scope, cursor ingestion.Cursor) ingestion.ChangePage {
+	done := ingestion.Cursor("pinned:" + c.cfg.PinSHA)
+	if cursor == done {
+		return ingestion.ChangePage{Next: done, Head: c.cfg.PinSHA}
+	}
+	var changes []ingestion.Change
+	for _, root := range scope.Roots {
+		if c.allowedPath(root) {
+			changes = append(changes, c.change(root, c.cfg.PinSHA, ingestion.ChangeUpsert, "", c.cfg.PinSHA))
+		}
+	}
+	return ingestion.ChangePage{Changes: changes, Next: done, Head: c.cfg.PinSHA}
+}
+
+type treeEntry struct {
+	Path string `json:"path"`
+	Type string `json:"type"`
+	SHA  string `json:"sha"`
+	Size int64  `json:"size"`
+}
+
+func (c *Connector) listTree(ctx context.Context, head string, offset, limit int) (ingestion.ChangePage, error) {
+	u, err := c.apiURL("/git/trees/"+url.PathEscape(head), url.Values{"recursive": {"1"}})
+	if err != nil {
+		return ingestion.ChangePage{}, err
+	}
+	var tree struct {
+		Truncated bool        `json:"truncated"`
+		Tree      []treeEntry `json:"tree"`
+	}
+	if _, err := c.getJSON(ctx, u, &tree); err != nil {
+		return ingestion.ChangePage{}, err
+	}
+	var files []treeEntry
+	for _, e := range tree.Tree {
+		if e.Type == "blob" && c.allowedPath(e.Path) {
+			files = append(files, e)
+		}
+	}
+	sort.Slice(files, func(i, j int) bool { return files[i].Path < files[j].Path })
+	if len(files) > c.cfg.MaxEntries {
+		files, tree.Truncated = files[:c.cfg.MaxEntries], true
+	}
+	if offset > len(files) {
+		offset = len(files)
+	}
+	end := min(offset+limit, len(files))
+	page := ingestion.ChangePage{Head: head, Full: true, ListsAll: !tree.Truncated}
+	if tree.Truncated {
+		page.Flag = "tree-truncated"
+	}
+	for _, e := range files[offset:end] {
+		page.Changes = append(page.Changes, c.change(e.Path, head, ingestion.ChangeUpsert, "", e.SHA))
+	}
+	if end < len(files) {
+		page.More, page.Next = true, ingestion.Cursor(fmt.Sprintf("tree:%s:%d", head, end))
+		return page, nil
+	}
+	page.Next = ingestion.Cursor("at:" + head)
+	return page, nil
+}
+
+func (c *Connector) compare(ctx context.Context, from, to string, pageNo, limit int) (ingestion.ChangePage, error) {
+	rescan := ingestion.ChangePage{Head: to, Flag: "non-fast-forward", More: true, Next: ingestion.Cursor("tree:" + to + ":0")}
+	u, err := c.apiURL("/compare/"+url.PathEscape(from)+"..."+url.PathEscape(to), url.Values{"per_page": {strconv.Itoa(comparePage)}, "page": {strconv.Itoa(pageNo)}})
+	if err != nil {
+		return ingestion.ChangePage{}, err
+	}
+	var cmp struct {
+		Status string `json:"status"`
+		Files  []struct {
+			Filename string `json:"filename"`
+			Previous string `json:"previous_filename"`
+			Status   string `json:"status"`
+			SHA      string `json:"sha"`
+		} `json:"files"`
+	}
+	status, err := c.getJSON(ctx, u, &cmp)
+	if errors.Is(err, ErrNotFound) || status == http.StatusUnprocessableEntity {
+		// The old commit is gone (force push or garbage collection).
+		return rescan, nil
+	}
+	if err != nil {
+		return ingestion.ChangePage{}, err
+	}
+	if cmp.Status == "diverged" || cmp.Status == "behind" {
+		return rescan, nil
+	}
+	if pageNo*comparePage >= 3000 {
+		// GitHub caps the file list. Beyond it the diff is incomplete.
+		rescan.Flag = "diff-truncated"
+		return rescan, nil
+	}
+	page := ingestion.ChangePage{Head: to}
+	for _, f := range cmp.Files {
+		switch f.Status {
+		case "removed":
+			if c.allowedPath(f.Filename) {
+				page.Changes = append(page.Changes, c.change(f.Filename, to, ingestion.ChangeDelete, "removed", ""))
+			}
+		case "renamed":
+			if f.Previous != "" && c.allowedPath(f.Previous) {
+				page.Changes = append(page.Changes, c.change(f.Previous, to, ingestion.ChangeDelete, "renamed-from", ""))
+			}
+			if c.allowedPath(f.Filename) {
+				page.Changes = append(page.Changes, c.change(f.Filename, to, ingestion.ChangeUpsert, "renamed-to", f.SHA))
+			}
+		case "added", "modified", "changed", "copied":
+			if c.allowedPath(f.Filename) {
+				page.Changes = append(page.Changes, c.change(f.Filename, to, ingestion.ChangeUpsert, "", f.SHA))
+			}
+		}
+	}
+	if len(cmp.Files) >= comparePage {
+		page.More, page.Next = true, ingestion.Cursor(fmt.Sprintf("cmp:%s:%s:%d", from, to, pageNo+1))
+		return page, nil
+	}
+	page.Next = ingestion.Cursor("at:" + to)
+	return page, nil
+}
+
+func (c *Connector) pathOf(location string) (string, error) {
+	prefix := "github://" + c.cfg.Owner + "/" + c.cfg.Repo + "/"
+	path, ok := strings.CutPrefix(location, prefix)
+	if !ok || !c.allowedPath(path) {
+		return "", ErrNotAllowlisted
+	}
+	return path, nil
+}
+
+// Fetch implements ingestion.SourceConnector. The version must be a commit SHA:
+// the pin, or a commit a scan of this source produced.
+func (c *Connector) Fetch(ctx context.Context, ref ingestion.ImmutableSourceRef) (ingestion.Snapshot, error) {
+	path, err := c.pathOf(ref.Location)
+	if err != nil {
+		return ingestion.Snapshot{}, err
+	}
+	if c.tracked() {
+		c.a.AllowRevision(ref.Version)
+	}
+	snap, err := c.a.Fetch(ctx, path, ref.Version, "")
+	if err != nil {
+		return ingestion.Snapshot{}, err
+	}
+	clean, original, digest, err := ingestion.Sanitize(snap.Content, c.limit())
+	if err != nil {
+		return ingestion.Snapshot{}, err
+	}
+	return ingestion.Snapshot{
+		SourceID: c.cfg.SourceID, Location: snap.Location, Version: ref.Version, Content: clean, Digest: digest, OriginalDigest: original,
+		Metadata:       map[string]string{"visibility": snap.ACL.Visibility, "etag": snap.ETag},
+		Classification: snap.Classification,
+		Permission:     ingestion.PermissionState{Status: ingestion.PermissionGranted, Proof: ingestion.ProofProvider, CheckedAt: c.now(), Code: "ok"},
+		FetchedAt:      c.now(),
+	}, nil
+}
+
+func (c *Connector) limit() int {
+	if c.cfg.MaxBytes > 0 {
+		return c.cfg.MaxBytes
+	}
+	return maxBytes
+}
+
+// Metadata implements ingestion.SourceConnector.
+func (c *Connector) Metadata(ctx context.Context, ref ingestion.SourceRef) (ingestion.Metadata, error) {
+	path, err := c.pathOf(ref.Location)
+	if err != nil {
+		return ingestion.Metadata{}, err
+	}
+	rev := c.cfg.PinSHA
+	if c.tracked() {
+		if rev, err = c.resolve(ctx); err != nil {
+			return ingestion.Metadata{}, err
+		}
+		c.a.AllowRevision(rev)
+	}
+	endpoint, err := c.a.contentsURL(path, rev)
+	if err != nil {
+		return ingestion.Metadata{}, err
+	}
+	var meta struct {
+		Type string `json:"type"`
+		Size int64  `json:"size"`
+	}
+	if _, err := c.getJSON(ctx, endpoint, &meta); err != nil {
+		return ingestion.Metadata{}, err
+	}
+	return ingestion.Metadata{Location: ref.Location, Version: rev, Kind: meta.Type, Size: meta.Size}, nil
+}
+
+// Permissions implements ingestion.SourceConnector. GitHub access is a
+// property of the repository, so every object answers the same way. A refused
+// or hidden repository is a confirmed denial. A network or server failure is
+// unknown, never a denial and never a deletion.
+func (c *Connector) Permissions(ctx context.Context, ref ingestion.SourceRef) (ingestion.PermissionState, error) {
+	if _, err := c.pathOf(ref.Location); err != nil && ref.Location != "" {
+		return ingestion.PermissionState{}, err
+	}
+	u, err := c.apiURL("", nil)
+	if err != nil {
+		return ingestion.PermissionState{}, err
+	}
+	status, err := c.getJSON(ctx, u, nil)
+	state := ingestion.PermissionState{CheckedAt: c.now()}
+	switch {
+	case err == nil:
+		state.Status, state.Proof, state.Code = ingestion.PermissionGranted, ingestion.ProofProvider, "ok"
+	case errors.Is(err, ErrNotFound) || status == http.StatusForbidden || status == http.StatusNotFound:
+		state.Status, state.Proof, state.Code = ingestion.PermissionDenied, ingestion.ProofProvider, "not-found"
+	case errors.Is(err, ingestion.ErrUnauthorized), errors.Is(err, ingestion.ErrNotAllowlisted), errors.Is(err, ingestion.ErrRateLimited), errors.Is(err, ingestion.ErrBudgetExhausted), errors.Is(err, context.Canceled), errors.Is(err, context.DeadlineExceeded):
+		return state, err
+	default:
+		state.Status, state.Proof, state.Code = ingestion.PermissionUnknown, ingestion.ProofNone, "unreachable"
+	}
+	return state, nil
+}
+
+var _ ingestion.SourceConnector = (*Connector)(nil)

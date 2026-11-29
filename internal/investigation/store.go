@@ -20,6 +20,9 @@ var (
 	ErrStale    = errors.New("investigation lease expired")
 	ErrTerminal = errors.New("investigation is terminal")
 	ErrBudget   = errors.New("investigation operation exhausted its budget")
+	// ErrSourceDenied means evidence rests on a source that is no longer
+	// shareable. The attempt cannot continue from it (KF-31).
+	ErrSourceDenied = errors.New("investigation evidence source is no longer shareable")
 )
 
 type Input struct {

@@ -88,10 +88,27 @@ const readScopeSQL = `
 				  AND c.expires_at>clock_timestamp()
 			)
 			WHEN 'fixture' THEN CASE WHEN $6 THEN $3 END
-		END AS sha
+		END AS sha,
+		CASE $2::text
+			WHEN 'published' THEN w.active_release_id
+			WHEN 'baseline' THEN (SELECT r.id FROM knowledge_releases r WHERE r.workspace_id=w.id AND r.id::text=$4 AND r.git_sha=$3)
+		END AS release_id
 		FROM workspaces w WHERE w.id=$1
 	)
 `
+
+// sourceWithdrawnSQL excludes an item whose release links it to a source that
+// is no longer shareable (KF-31). It is evaluated in the same statement as
+// the read, with the same decision function publication and rollback use, so
+// a revocation that committed before the read is always honored. An item with
+// no links (unsourced, or from a legacy release) is unaffected here: a legacy
+// release is held and disabled as a whole when a source is revoked.
+const sourceWithdrawnSQL = `
+			  AND NOT EXISTS (
+			    SELECT 1 FROM knowledge_source_links l
+			    WHERE l.workspace_id = ki.workspace_id AND l.release_id = scope.release_id AND l.knowledge_uri = ki.uri
+			      AND NOT (l.link_state = 'active' AND source_access_allowed(l.workspace_id, l.source_id, l.location))
+			  )`
 
 func candidateRevision(id string) (string, error) {
 	parsed, err := uuid.Parse(id)

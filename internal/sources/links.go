@@ -1,0 +1,176 @@
+package sources
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+
+	"github.com/jackc/pgx/v5"
+)
+
+// LinkResult reports what BuildLinksTx found. Complete means every resource
+// every item cites resolved to a registered source, so the release has a
+// manifest and a revocation can name exactly the items it affects.
+type LinkResult struct {
+	Items      int
+	Links      int
+	Unresolved int
+	Complete   bool
+}
+
+// ManifestComplete and ManifestBackfilled are the manifest states.
+const (
+	ManifestComplete   = "complete"
+	ManifestBackfilled = "backfilled"
+)
+
+// BuildLinksTx writes the reverse links of one release: for each item stored
+// under itemSHA, one row per cited source object, keyed by release and URI.
+// It writes the manifest only when every cited resource resolved, and is
+// idempotent. itemSHA is the stored key of the items: a candidate key during
+// publication, or the published SHA when backfilling an installed release.
+func BuildLinksTx(ctx context.Context, tx pgx.Tx, workspace, releaseID, itemSHA, manifestState string) (LinkResult, error) {
+	var res LinkResult
+	conns, err := loadConnections(ctx, tx, workspace, false)
+	if err != nil {
+		return res, err
+	}
+	known := func(source, location string) bool {
+		var ok bool
+		err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM source_objects WHERE workspace_id=$1 AND source_id=$2 AND location=$3)`,
+			workspace, source, location).Scan(&ok)
+		return err == nil && ok
+	}
+	rows, err := tx.Query(ctx, `SELECT uri, coalesce(metadata->'sources','[]'::jsonb) FROM knowledge_items WHERE workspace_id=$1 AND git_sha=$2 ORDER BY uri`,
+		workspace, itemSHA)
+	if err != nil {
+		return res, err
+	}
+	type item struct {
+		uri       string
+		resources []string
+	}
+	var items []item
+	for rows.Next() {
+		var it item
+		var raw []byte
+		if err := rows.Scan(&it.uri, &raw); err != nil {
+			rows.Close()
+			return res, err
+		}
+		_ = json.Unmarshal(raw, &it.resources)
+		items = append(items, it)
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return res, err
+	}
+	res.Items = len(items)
+	for _, it := range items {
+		seen := map[Ref]bool{}
+		for _, resource := range it.resources {
+			ref, ok := Resolve(resource, conns, known)
+			if !ok {
+				res.Unresolved++
+				continue
+			}
+			key := Ref{SourceID: ref.SourceID, Location: ref.Location}
+			if seen[key] {
+				continue
+			}
+			seen[key] = true
+			var snapshot *string
+			var version, digest string
+			var sid string
+			err := tx.QueryRow(ctx, `SELECT id::text, revision, digest FROM source_snapshots WHERE workspace_id=$1 AND source_id=$2 AND location=$3
+				AND ($4='' OR revision=$4) ORDER BY observed_at DESC LIMIT 1`, workspace, ref.SourceID, ref.Location, ref.Version).Scan(&sid, &version, &digest)
+			switch {
+			case err == nil:
+				snapshot = &sid
+			case errors.Is(err, pgx.ErrNoRows):
+				version = ref.Version
+			default:
+				return res, err
+			}
+			tag, err := tx.Exec(ctx, `INSERT INTO knowledge_source_links(workspace_id,release_id,knowledge_uri,source_id,location,version,digest,snapshot_id)
+				VALUES($1,$2,$3,$4,$5,$6,$7,$8::uuid) ON CONFLICT DO NOTHING`, workspace, releaseID, it.uri, ref.SourceID, ref.Location, version, digest, snapshot)
+			if err != nil {
+				return res, err
+			}
+			res.Links += int(tag.RowsAffected())
+		}
+	}
+	res.Complete = res.Unresolved == 0
+	if res.Complete {
+		if _, err := tx.Exec(ctx, `INSERT INTO release_source_manifests(workspace_id,release_id,state,items,links)
+			VALUES($1,$2,$3,$4,(SELECT count(*) FROM knowledge_source_links WHERE workspace_id=$1 AND release_id=$2)) ON CONFLICT DO NOTHING`,
+			workspace, releaseID, manifestState, res.Items); err != nil {
+			return res, err
+		}
+	}
+	return res, nil
+}
+
+// HasManifestTx reports whether a release's links are complete.
+func HasManifestTx(ctx context.Context, tx pgx.Tx, workspace, releaseID string) (bool, error) {
+	var ok bool
+	err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM release_source_manifests WHERE workspace_id=$1 AND release_id=$2)`, workspace, releaseID).Scan(&ok)
+	return ok, err
+}
+
+// Link is one reverse link, as listed for operators and downstream specs.
+type Link struct {
+	ReleaseID    string
+	KnowledgeURI string
+	SourceID     string
+	Location     string
+	Version      string
+	Digest       string
+	State        string
+}
+
+// LinksFor lists the links of one item in one release.
+func (s Store) LinksFor(ctx context.Context, releaseID, knowledgeURI string) ([]Link, error) {
+	var out []Link
+	err := s.DB.WithWorkspace(ctx, s.Workspace, func(ctx context.Context, tx pgx.Tx) error {
+		rows, err := tx.Query(ctx, `SELECT release_id::text, knowledge_uri, source_id, location, version, digest, link_state
+			FROM knowledge_source_links WHERE workspace_id=$1 AND release_id=$2 AND ($3='' OR knowledge_uri=$3) ORDER BY knowledge_uri, source_id, location`,
+			s.Workspace, releaseID, knowledgeURI)
+		if err != nil {
+			return err
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var l Link
+			if err := rows.Scan(&l.ReleaseID, &l.KnowledgeURI, &l.SourceID, &l.Location, &l.Version, &l.Digest, &l.State); err != nil {
+				return err
+			}
+			out = append(out, l)
+		}
+		return rows.Err()
+	})
+	return out, err
+}
+
+// ItemsFromSource lists the knowledge URIs of one release that cite a source
+// (and optionally one location). The result is what a revocation affects.
+func (s Store) ItemsFromSource(ctx context.Context, releaseID, sourceID, location string) ([]string, error) {
+	var out []string
+	err := s.DB.WithWorkspace(ctx, s.Workspace, func(ctx context.Context, tx pgx.Tx) error {
+		rows, err := tx.Query(ctx, `SELECT DISTINCT knowledge_uri FROM knowledge_source_links WHERE workspace_id=$1 AND release_id=$2 AND source_id=$3
+			AND ($4='' OR location=$4) ORDER BY knowledge_uri`, s.Workspace, releaseID, sourceID, location)
+		if err != nil {
+			return err
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var uri string
+			if err := rows.Scan(&uri); err != nil {
+				return err
+			}
+			out = append(out, uri)
+		}
+		return rows.Err()
+	})
+	return out, err
+}

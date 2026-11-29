@@ -1,0 +1,349 @@
+package notion
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net/http"
+	"net/url"
+	"regexp"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/dipjyotimetia/agent-knowledge-factory/internal/ingestion"
+	"github.com/dipjyotimetia/agent-knowledge-factory/internal/ingestion/safehttp"
+)
+
+var pageIDPattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9-]{0,63}$`)
+
+// ConnectorConfig configures a Notion SourceConnector. Roots are the only
+// pages it will read, plus their direct child pages in tracked mode. There is
+// no workspace search.
+type ConnectorConfig struct {
+	SourceID       string
+	BaseURL        string
+	Token          string
+	Hosts          []string
+	Roots          []string
+	Tracked        bool
+	Classification string
+	MaxBytes       int
+	Budget         ingestion.Budget
+	AllowLoopback  bool
+	Sleep          func(context.Context, time.Duration) error
+	Now            func() time.Time
+}
+
+// Connector implements ingestion.SourceConnector. It is read-only.
+type Connector struct {
+	cfg    ConnectorConfig
+	client *safehttp.Client
+	base   *url.URL
+}
+
+// NewConnector builds a connector. It performs no network call.
+func NewConnector(cfg ConnectorConfig) (*Connector, error) {
+	base, err := url.Parse(cfg.BaseURL)
+	if err != nil || base.Host == "" {
+		return nil, fmt.Errorf("%w: base url", ingestion.ErrNotAllowlisted)
+	}
+	if cfg.MaxBytes <= 0 {
+		cfg.MaxBytes = 1 << 20
+	}
+	if cfg.Classification == "" {
+		cfg.Classification = "secondary"
+	}
+	client := safehttp.New(safehttp.Policy{Hosts: cfg.Hosts, AllowLoopback: cfg.AllowLoopback, MaxBytes: int64(cfg.MaxBytes) * 2,
+		MaxRetries: 2, Budget: cfg.Budget, Sleep: cfg.Sleep})
+	if _, err := client.Vet(base); err != nil {
+		return nil, fmt.Errorf("%w: base host", ingestion.ErrNotAllowlisted)
+	}
+	return &Connector{cfg: cfg, client: client, base: base}, nil
+}
+
+func (c *Connector) now() time.Time {
+	if c.cfg.Now != nil {
+		return c.cfg.Now().UTC()
+	}
+	return time.Now().UTC()
+}
+
+type page struct {
+	ID       string `json:"id"`
+	Edited   string `json:"last_edited_time"`
+	Archived bool   `json:"archived"`
+	InTrash  bool   `json:"in_trash"`
+	Parent   struct {
+		PageID string `json:"page_id"`
+	} `json:"parent"`
+	Properties struct {
+		Title struct {
+			Title []struct {
+				PlainText string `json:"plain_text"`
+			} `json:"title"`
+		} `json:"title"`
+	} `json:"properties"`
+	PlainText string `json:"plain_text"`
+}
+
+func (c *Connector) get(ctx context.Context, path string, q url.Values) (*safehttp.Response, error) {
+	u := *c.base
+	u.Path = strings.TrimRight(c.base.Path, "/") + path
+	if q != nil {
+		u.RawQuery = q.Encode()
+	}
+	resp, err := c.client.Do(ctx, safehttp.Request{URL: &u, Bearer: c.cfg.Token, Header: http.Header{"Notion-Version": {"2022-06-28"}, "Accept": {"application/json"}}})
+	if err != nil {
+		return nil, mapErr(err)
+	}
+	switch {
+	case resp.Status == http.StatusOK:
+		return resp, nil
+	case resp.Status == http.StatusUnauthorized:
+		return nil, ingestion.ErrUnauthorized
+	case resp.Status == http.StatusNotFound || resp.Status == http.StatusForbidden:
+		return nil, ingestion.ErrNotFound
+	case resp.Status >= 500 || resp.Status == http.StatusTooManyRequests:
+		return nil, ingestion.ErrUnavailable
+	}
+	return nil, fmt.Errorf("notion status %d", resp.Status)
+}
+
+func mapErr(err error) error {
+	var rl *safehttp.RateLimitError
+	switch {
+	case errors.As(err, &rl):
+		return ingestion.ErrRateLimited
+	case errors.Is(err, safehttp.ErrNotAllowed):
+		return fmt.Errorf("%w: %v", ingestion.ErrNotAllowlisted, err)
+	case errors.Is(err, safehttp.ErrTooLarge):
+		return fmt.Errorf("%w: response size", ingestion.ErrContentRejected)
+	case errors.Is(err, ingestion.ErrBudgetExhausted), errors.Is(err, context.Canceled), errors.Is(err, context.DeadlineExceeded):
+		return err
+	}
+	return fmt.Errorf("%w: %v", ingestion.ErrUnavailable, err)
+}
+
+func (c *Connector) isRoot(id string) bool {
+	for _, r := range c.cfg.Roots {
+		if r == id {
+			return true
+		}
+	}
+	return false
+}
+
+func (c *Connector) location(id string) string { return "notion://" + id }
+
+func (c *Connector) change(id, version string, kind ingestion.ChangeKind, detail string) ingestion.Change {
+	return ingestion.Change{SourceID: c.cfg.SourceID, Location: c.location(id), Version: version, Kind: kind, ObservedAt: c.now(), Detail: detail, ContentID: version}
+}
+
+func (c *Connector) pageChange(p page, id string) ingestion.Change {
+	if p.Archived || p.InTrash {
+		return c.change(id, p.Edited, ingestion.ChangeDelete, "archived")
+	}
+	return c.change(id, p.Edited, ingestion.ChangeUpsert, "")
+}
+
+// Discover implements ingestion.SourceConnector. Cursor forms: "" starts a
+// scan, "r:<root index>:<child cursor>" continues the children of a root, and
+// "done" is a completed pinned scan.
+func (c *Connector) Discover(ctx context.Context, _ ingestion.Scope, cursor ingestion.Cursor, limit int) (ingestion.ChangePage, error) {
+	if limit <= 0 || limit > 100 {
+		limit = 100
+	}
+	if !c.cfg.Tracked {
+		return c.discoverPinned(ctx, cursor)
+	}
+	idx, child := 0, ""
+	if cursor != "" {
+		rest, ok := strings.CutPrefix(string(cursor), "r")
+		num, tail, found := strings.Cut(rest, ":")
+		n, err := strconv.Atoi(num)
+		if !ok || !found || err != nil || n < 0 || n >= len(c.cfg.Roots) {
+			return ingestion.ChangePage{}, fmt.Errorf("%w: cursor", ingestion.ErrNotAllowlisted)
+		}
+		idx, child = n, tail
+	}
+	root := c.cfg.Roots[idx]
+	out := ingestion.ChangePage{Full: true}
+	if child == "" {
+		resp, err := c.get(ctx, "/v1/pages/"+url.PathEscape(root), nil)
+		if err != nil {
+			return ingestion.ChangePage{}, err
+		}
+		var p page
+		if err := json.Unmarshal(resp.Body, &p); err != nil {
+			return ingestion.ChangePage{}, fmt.Errorf("%w: page", ingestion.ErrUnavailable)
+		}
+		out.Changes = append(out.Changes, c.pageChange(p, root))
+	}
+	q := url.Values{"page_size": {strconv.Itoa(limit)}}
+	if child != "" {
+		q.Set("start_cursor", child)
+	}
+	resp, err := c.get(ctx, "/v1/blocks/"+url.PathEscape(root)+"/children", q)
+	if err != nil {
+		return ingestion.ChangePage{}, err
+	}
+	var kids struct {
+		Results []struct {
+			ID       string `json:"id"`
+			Type     string `json:"type"`
+			Edited   string `json:"last_edited_time"`
+			Archived bool   `json:"archived"`
+			InTrash  bool   `json:"in_trash"`
+		} `json:"results"`
+		HasMore bool   `json:"has_more"`
+		Next    string `json:"next_cursor"`
+	}
+	if err := json.Unmarshal(resp.Body, &kids); err != nil {
+		return ingestion.ChangePage{}, fmt.Errorf("%w: children", ingestion.ErrUnavailable)
+	}
+	for _, k := range kids.Results {
+		if k.Type != "child_page" || !pageIDPattern.MatchString(k.ID) {
+			continue
+		}
+		kind, detail := ingestion.ChangeUpsert, ""
+		if k.Archived || k.InTrash {
+			kind, detail = ingestion.ChangeDelete, "archived"
+		}
+		out.Changes = append(out.Changes, c.change(k.ID, k.Edited, kind, detail))
+	}
+	switch {
+	case kids.HasMore && kids.Next != "":
+		out.More, out.Next = true, ingestion.Cursor("r"+strconv.Itoa(idx)+":"+kids.Next)
+	case idx+1 < len(c.cfg.Roots):
+		out.More, out.Next = true, ingestion.Cursor("r"+strconv.Itoa(idx+1)+":")
+	}
+	return out, nil
+}
+
+func (c *Connector) discoverPinned(ctx context.Context, cursor ingestion.Cursor) (ingestion.ChangePage, error) {
+	if cursor == "done" {
+		return ingestion.ChangePage{Next: "done"}, nil
+	}
+	out := ingestion.ChangePage{Next: "done"}
+	for _, id := range c.cfg.Roots {
+		resp, err := c.get(ctx, "/v1/pages/"+url.PathEscape(id), nil)
+		if err != nil {
+			return ingestion.ChangePage{}, err
+		}
+		var p page
+		if err := json.Unmarshal(resp.Body, &p); err != nil {
+			return ingestion.ChangePage{}, fmt.Errorf("%w: page", ingestion.ErrUnavailable)
+		}
+		out.Changes = append(out.Changes, c.pageChange(p, id))
+	}
+	return out, nil
+}
+
+func (c *Connector) idOf(location string) (string, error) {
+	id, ok := strings.CutPrefix(location, "notion://")
+	if !ok || !pageIDPattern.MatchString(id) {
+		return "", ingestion.ErrNotAllowlisted
+	}
+	return id, nil
+}
+
+func (c *Connector) readPage(ctx context.Context, id string) (page, error) {
+	resp, err := c.get(ctx, "/v1/pages/"+url.PathEscape(id), nil)
+	if err != nil {
+		return page{}, err
+	}
+	var p page
+	if err := json.Unmarshal(resp.Body, &p); err != nil {
+		return page{}, fmt.Errorf("%w: page", ingestion.ErrUnavailable)
+	}
+	if !c.isRoot(id) && !(c.cfg.Tracked && c.isRoot(p.Parent.PageID)) {
+		return page{}, ingestion.ErrNotAllowlisted
+	}
+	return p, nil
+}
+
+// Fetch implements ingestion.SourceConnector. Notion serves only the current
+// version, so a requested version that is no longer current is ErrVersionMoved.
+func (c *Connector) Fetch(ctx context.Context, ref ingestion.ImmutableSourceRef) (ingestion.Snapshot, error) {
+	id, err := c.idOf(ref.Location)
+	if err != nil {
+		return ingestion.Snapshot{}, err
+	}
+	p, err := c.readPage(ctx, id)
+	if err != nil {
+		return ingestion.Snapshot{}, err
+	}
+	if p.Archived || p.InTrash {
+		return ingestion.Snapshot{}, ingestion.ErrNotFound
+	}
+	if p.Edited != ref.Version {
+		return ingestion.Snapshot{}, ingestion.ErrVersionMoved
+	}
+	clean, original, digest, err := ingestion.Sanitize([]byte(p.PlainText), c.cfg.MaxBytes)
+	if err != nil {
+		return ingestion.Snapshot{}, err
+	}
+	title := id
+	if len(p.Properties.Title.Title) > 0 {
+		title = p.Properties.Title.Title[0].PlainText
+	}
+	return ingestion.Snapshot{
+		SourceID: c.cfg.SourceID, Location: ref.Location, Version: p.Edited, Content: clean, Digest: digest, OriginalDigest: original,
+		Metadata: map[string]string{"title": safeTitle(title)}, Classification: c.cfg.Classification,
+		Permission: ingestion.PermissionState{Status: ingestion.PermissionGranted, Proof: ingestion.ProofNone, CheckedAt: c.now(), Code: "ok"},
+		FetchedAt:  c.now(),
+	}, nil
+}
+
+// Metadata implements ingestion.SourceConnector.
+func (c *Connector) Metadata(ctx context.Context, ref ingestion.SourceRef) (ingestion.Metadata, error) {
+	id, err := c.idOf(ref.Location)
+	if err != nil {
+		return ingestion.Metadata{}, err
+	}
+	p, err := c.readPage(ctx, id)
+	if err != nil {
+		return ingestion.Metadata{}, err
+	}
+	return ingestion.Metadata{Location: ref.Location, Version: p.Edited, Kind: "page", Size: int64(len(p.PlainText)), Archived: p.Archived || p.InTrash}, nil
+}
+
+// Permissions implements ingestion.SourceConnector. Notion has no API that
+// states who can read a page, so a successful read proves reachability only.
+// Shareability still needs the operator's expiring attestation.
+func (c *Connector) Permissions(ctx context.Context, ref ingestion.SourceRef) (ingestion.PermissionState, error) {
+	state := ingestion.PermissionState{CheckedAt: c.now()}
+	id, err := c.idOf(ref.Location)
+	if err != nil {
+		return state, err
+	}
+	_, err = c.get(ctx, "/v1/pages/"+url.PathEscape(id), nil)
+	switch {
+	case err == nil:
+		state.Status, state.Proof, state.Code = ingestion.PermissionGranted, ingestion.ProofNone, "reachable"
+	case errors.Is(err, ingestion.ErrNotFound):
+		state.Status, state.Proof, state.Code = ingestion.PermissionDenied, ingestion.ProofProvider, "not-found"
+	case errors.Is(err, ingestion.ErrRateLimited), errors.Is(err, ingestion.ErrUnauthorized), errors.Is(err, ingestion.ErrBudgetExhausted),
+		errors.Is(err, context.Canceled), errors.Is(err, context.DeadlineExceeded):
+		return state, err
+	default:
+		state.Status, state.Proof, state.Code = ingestion.PermissionUnknown, ingestion.ProofNone, "unreachable"
+	}
+	return state, nil
+}
+
+func safeTitle(s string) string {
+	if len(s) > 200 {
+		s = s[:200]
+	}
+	return strings.Map(func(r rune) rune {
+		if r < 0x20 || r == 0x7f {
+			return -1
+		}
+		return r
+	}, s)
+}
+
+var _ ingestion.SourceConnector = (*Connector)(nil)

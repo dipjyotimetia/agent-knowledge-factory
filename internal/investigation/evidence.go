@@ -7,7 +7,7 @@ import (
 
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/curator"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/policy"
-	"github.com/google/uuid"
+	"github.com/dipjyotimetia/agent-knowledge-factory/internal/sources"
 	"github.com/jackc/pgx/v5"
 )
 
@@ -29,7 +29,8 @@ func (s Store) Evidence(ctx context.Context, in Input, load func(context.Context
 	}
 	var out []curator.Evidence
 	err := s.DB.WithWorkspace(ctx, s.Workspace, func(ctx context.Context, tx pgx.Tx) error {
-		rows, err := tx.Query(ctx, `SELECT a.evidence_id,p.location,p.revision,a.digest,p.classification,p.content,p.digest
+		rows, err := tx.Query(ctx, `SELECT a.evidence_id,p.location,p.revision,a.digest,p.classification,p.content,p.digest,
+            p.source_id IS NULL OR source_access_allowed(p.workspace_id,p.source_id,p.location)
             FROM attempt_evidence a JOIN source_snapshots p ON (p.workspace_id,p.id)=(a.workspace_id,a.snapshot_id)
             WHERE (a.workspace_id,a.attempt_id)=($1,$2) ORDER BY a.evidence_id`, s.Workspace, in.AttemptID)
 		if err != nil {
@@ -39,8 +40,14 @@ func (s Store) Evidence(ctx context.Context, in Input, load func(context.Context
 		for rows.Next() {
 			var ev curator.Evidence
 			var digest string
-			if err := rows.Scan(&ev.ID, &ev.Location, &ev.Revision, &ev.Digest, &ev.Classification, &ev.Content, &digest); err != nil {
+			var allowed bool
+			if err := rows.Scan(&ev.ID, &ev.Location, &ev.Revision, &ev.Digest, &ev.Classification, &ev.Content, &digest, &allowed); err != nil {
 				return err
+			}
+			if !allowed {
+				// The source stopped being shareable after this evidence was
+				// stored. No later step may read it.
+				return ErrSourceDenied
 			}
 			if digest != ev.Digest || ev.Content == "" {
 				return ErrMismatch
@@ -67,17 +74,9 @@ func (s Store) writeEvidence(ctx context.Context, in Input, evidence []curator.E
 				strings.ContainsRune(ev.Content, 0) || policy.Redact(ev.Content) != ev.Content {
 				return ErrMismatch
 			}
-			if _, err := tx.Exec(ctx, `INSERT INTO source_snapshots(id,workspace_id,location,digest,revision,observed_at,classification,content)
-                VALUES($1,$2,$3,$4,$5,now(),$6,$7) ON CONFLICT(workspace_id,location,revision) DO UPDATE
-                SET content=excluded.content,observed_at=excluded.observed_at
-                WHERE source_snapshots.content='' AND source_snapshots.digest=excluded.digest AND source_snapshots.classification=excluded.classification`,
-				uuid.NewString(), s.Workspace, ev.Location, ev.Digest, ev.Revision, ev.Classification, ev.Content); err != nil {
-				return err
-			}
-			var id string
-			err := tx.QueryRow(ctx, `SELECT id::text FROM source_snapshots WHERE workspace_id=$1 AND location=$2 AND revision=$3
-                AND digest=$4 AND classification=$5 AND content=$6`, s.Workspace, ev.Location, ev.Revision, ev.Digest, ev.Classification, ev.Content).Scan(&id)
-			if errors.Is(err, pgx.ErrNoRows) {
+			id, err := sources.EvidenceSnapshotTx(ctx, tx, s.Workspace, sources.EvidenceInput{SourceID: ev.SourceID, Location: ev.Location, Revision: ev.Revision,
+				Digest: ev.Digest, Classification: ev.Classification, Content: ev.Content})
+			if errors.Is(err, sources.ErrVersionConflict) || errors.Is(err, sources.ErrUnknownSource) {
 				return ErrMismatch
 			}
 			if err != nil {
