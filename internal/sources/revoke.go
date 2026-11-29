@@ -103,8 +103,23 @@ func RevokeTx(ctx context.Context, tx pgx.Tx, workspace string, req RevokeReques
 			return res, err
 		}
 	} else {
+		// Links that exist now are revoked for good. The object is remembered
+		// as revoked, and BuildLinksTx revokes links created later for any
+		// release installed before this event, so a legacy release that is
+		// linked after the fact cannot bring the old content back.
 		if _, err := tx.Exec(ctx, `UPDATE knowledge_source_links SET link_state='revoked', revoked_at=clock_timestamp(), revocation_id=$4
 			WHERE workspace_id=$1 AND source_id=$2 AND location=$3 AND link_state='active'`, workspace, req.SourceID, req.Location, eventID); err != nil {
+			return res, err
+		}
+		// A deletion stays a deletion, which the decision function treats as
+		// withdrawn for sources that withdraw on delete. Anything else is a
+		// revoked object.
+		state := "revoked"
+		if req.Kind == KindDeleted {
+			state = "deleted"
+		}
+		if _, err := tx.Exec(ctx, `INSERT INTO source_objects(workspace_id,source_id,location,state,updated_at) VALUES($1,$2,$3,$4,clock_timestamp())
+			ON CONFLICT (workspace_id,source_id,location) DO UPDATE SET state=$4,updated_at=clock_timestamp()`, workspace, req.SourceID, req.Location, state); err != nil {
 			return res, err
 		}
 	}

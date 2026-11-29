@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 )
@@ -92,8 +93,22 @@ func BuildLinksTx(ctx context.Context, tx pgx.Tx, workspace, releaseID, itemSHA,
 			default:
 				return res, err
 			}
-			tag, err := tx.Exec(ctx, `INSERT INTO knowledge_source_links(workspace_id,release_id,knowledge_uri,source_id,location,version,digest,snapshot_id)
-				VALUES($1,$2,$3,$4,$5,$6,$7,$8::uuid) ON CONFLICT DO NOTHING`, workspace, releaseID, it.uri, ref.SourceID, ref.Location, version, digest, snapshot)
+			// An object revoked after this release was installed stays revoked
+			// for it, whenever its links are written.
+			var revID *string
+			var revAt *time.Time
+			err = tx.QueryRow(ctx, `SELECT e.id::text, e.created_at FROM revocation_events e
+				WHERE e.workspace_id=$1 AND e.source_id=$2 AND e.location=$3 AND e.created_at > (SELECT installed_at FROM knowledge_releases WHERE workspace_id=$1 AND id=$4::uuid)
+				ORDER BY e.created_at DESC LIMIT 1`, workspace, ref.SourceID, ref.Location, releaseID).Scan(&revID, &revAt)
+			if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+				return res, err
+			}
+			state := "active"
+			if revID != nil {
+				state = "revoked"
+			}
+			tag, err := tx.Exec(ctx, `INSERT INTO knowledge_source_links(workspace_id,release_id,knowledge_uri,source_id,location,version,digest,snapshot_id,link_state,revoked_at,revocation_id)
+				VALUES($1,$2,$3,$4,$5,$6,$7,$8::uuid,$9,$10,$11::uuid) ON CONFLICT DO NOTHING`, workspace, releaseID, it.uri, ref.SourceID, ref.Location, version, digest, snapshot, state, revAt, revID)
 			if err != nil {
 				return res, err
 			}

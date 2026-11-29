@@ -290,7 +290,7 @@ func (a *Adapter) get(ctx context.Context, endpoint *url.URL, etag string) ([]by
 		resp, err := a.client().Do(req)
 		if err != nil {
 			if errors.Is(err, safehttp.ErrNotAllowed) {
-				return nil, nil, 0, fmt.Errorf("%w: %v", ErrNotAllowlisted, safehttp.ErrNotAllowed)
+				return nil, nil, 0, fmt.Errorf("%w: %w", ErrNotAllowlisted, safehttp.ErrNotAllowed)
 			}
 			lastErr = err
 			if !retryable(err) || try == attempts-1 {

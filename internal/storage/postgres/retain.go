@@ -64,11 +64,20 @@ func (db *DB) EnforceRetention(ctx context.Context, workspaceID string) error {
         `, workspaceID, days); err != nil {
 			return err
 		}
-		_, err := tx.Exec(ctx, `
+		if _, err := tx.Exec(ctx, `
 			DELETE FROM source_snapshots p
             WHERE workspace_id = $1 AND observed_at < now() - make_interval(days => $2)
               AND NOT EXISTS (SELECT 1 FROM attempt_evidence e WHERE (e.workspace_id,e.snapshot_id)=(p.workspace_id,p.id))
-		`, workspaceID, days)
+		`, workspaceID, days); err != nil {
+			return err
+		}
+		// KF-31. Sync run ledgers expire with the workspace retention. Change
+		// records hold digests and codes, never content, and are kept four
+		// times as long as the bodies so a digest receipt outlives its body.
+		if _, err := tx.Exec(ctx, `DELETE FROM source_sync_runs WHERE workspace_id=$1 AND started_at < now() - make_interval(days => $2)`, workspaceID, days); err != nil {
+			return err
+		}
+		_, err := tx.Exec(ctx, `DELETE FROM source_changes WHERE workspace_id=$1 AND recorded_at < now() - make_interval(days => $2)`, workspaceID, days*4)
 		return err
 	})
 }

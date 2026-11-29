@@ -102,15 +102,15 @@ func (c *Connector) getJSON(ctx context.Context, u *url.URL, into any) (int, err
 	if err != nil {
 		return status, err
 	}
-	switch {
-	case status == http.StatusOK:
+	switch status {
+	case http.StatusOK:
 		if into != nil {
 			if err := json.Unmarshal(body, into); err != nil {
 				return status, fmt.Errorf("github response: %w", ingestion.ErrUnavailable)
 			}
 		}
 		return status, nil
-	case status == http.StatusNotFound:
+	case http.StatusNotFound:
 		return status, ErrNotFound
 	}
 	return status, statusError("github api", status)

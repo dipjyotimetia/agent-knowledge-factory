@@ -147,13 +147,13 @@ func mapErr(err error) error {
 	case errors.As(err, &rl):
 		return ingestion.ErrRateLimited
 	case errors.Is(err, safehttp.ErrNotAllowed):
-		return fmt.Errorf("%w: %v", ingestion.ErrNotAllowlisted, err)
+		return fmt.Errorf("%w: %w", ingestion.ErrNotAllowlisted, err)
 	case errors.Is(err, safehttp.ErrTooLarge):
 		return fmt.Errorf("%w: response size", ingestion.ErrContentRejected)
 	case errors.Is(err, ingestion.ErrBudgetExhausted), errors.Is(err, context.Canceled), errors.Is(err, context.DeadlineExceeded):
 		return err
 	}
-	return fmt.Errorf("%w: %v", ingestion.ErrUnavailable, err)
+	return fmt.Errorf("%w: %w", ingestion.ErrUnavailable, err)
 }
 
 func (c *Connector) location(ts string) string { return "slack://" + c.cfg.Channel + "/" + ts }

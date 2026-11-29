@@ -117,13 +117,13 @@ func mapErr(err error) error {
 	case errors.As(err, &rl):
 		return ingestion.ErrRateLimited
 	case errors.Is(err, safehttp.ErrNotAllowed):
-		return fmt.Errorf("%w: %v", ingestion.ErrNotAllowlisted, err)
+		return fmt.Errorf("%w: %w", ingestion.ErrNotAllowlisted, err)
 	case errors.Is(err, safehttp.ErrTooLarge):
 		return fmt.Errorf("%w: response size", ingestion.ErrContentRejected)
 	case errors.Is(err, ingestion.ErrBudgetExhausted), errors.Is(err, context.Canceled), errors.Is(err, context.DeadlineExceeded):
 		return err
 	}
-	return fmt.Errorf("%w: %v", ingestion.ErrUnavailable, err)
+	return fmt.Errorf("%w: %w", ingestion.ErrUnavailable, err)
 }
 
 func (c *Connector) isRoot(id string) bool {
@@ -258,7 +258,7 @@ func (c *Connector) readPage(ctx context.Context, id string) (page, error) {
 	if err := json.Unmarshal(resp.Body, &p); err != nil {
 		return page{}, fmt.Errorf("%w: page", ingestion.ErrUnavailable)
 	}
-	if !c.isRoot(id) && !(c.cfg.Tracked && c.isRoot(p.Parent.PageID)) {
+	if !c.isRoot(id) && (!c.cfg.Tracked || !c.isRoot(p.Parent.PageID)) {
 		return page{}, ingestion.ErrNotAllowlisted
 	}
 	return p, nil

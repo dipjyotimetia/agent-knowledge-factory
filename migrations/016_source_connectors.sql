@@ -98,8 +98,8 @@ CREATE TABLE source_objects (
     workspace_id text NOT NULL REFERENCES workspaces (id),
     source_id text NOT NULL,
     location text NOT NULL CHECK (length(location) BETWEEN 1 AND 1000),
-    state text NOT NULL CHECK (state IN ('active', 'deleted')),
-    version text NOT NULL,
+    state text NOT NULL CHECK (state IN ('active', 'deleted', 'revoked')),
+    version text NOT NULL DEFAULT '',
     content_id text NOT NULL DEFAULT '',
     digest text NOT NULL DEFAULT '',
     snapshot_id uuid,
@@ -286,7 +286,8 @@ END $$;
 --   * the operator configured it as workspace-shareable and the attestation, if
 --     any, has not expired,
 --   * the last permission check says allow and has not expired, and
---   * the object is not a known deletion of a source that withdraws on delete.
+--   * the object is not revoked, and is not a known deletion of a source that
+--     withdraws on delete.
 -- Unknown, absent and expired all mean no. Row-level security applies to the
 -- caller, so another workspace's state is invisible. loc may be empty for a
 -- source-level question.
@@ -301,5 +302,6 @@ LANGUAGE sql VOLATILE AS $$
         WHERE a.workspace_id = ws AND a.source_id = sid AND a.state = 'allow' AND a.expires_at > clock_timestamp())
     AND NOT EXISTS (
         SELECT 1 FROM source_objects o JOIN source_connections c ON (c.workspace_id, c.source_id) = (o.workspace_id, o.source_id)
-        WHERE o.workspace_id = ws AND o.source_id = sid AND o.location = loc AND o.state = 'deleted' AND c.withdraw_on_delete)
+        WHERE o.workspace_id = ws AND o.source_id = sid AND o.location = loc
+          AND (o.state = 'revoked' OR (o.state = 'deleted' AND c.withdraw_on_delete)))
 $$;

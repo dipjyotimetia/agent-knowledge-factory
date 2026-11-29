@@ -472,7 +472,7 @@ func (s *Syncer) prepare(ctx context.Context, src config.Source, conn Connection
 		}
 		p := prepared{change: ch, contentID: firstNonEmpty(ch.ContentID, ch.Version)}
 		if ch.Kind == ingestion.ChangeUpsert {
-			if o, ok := objs[ch.Location]; ok && o.state == "active" && o.contentID != "" && o.contentID == p.contentID {
+			if o, ok := objs[ch.Location]; ok && (o.state == "active" || o.state == "revoked") && o.contentID != "" && o.contentID == p.contentID {
 				p.skip = "unchanged"
 				out = append(out, p)
 				continue
@@ -727,6 +727,11 @@ func (s *Syncer) applyOne(ctx context.Context, tx pgx.Tx, src config.Source, con
 		} else {
 			out.snapshots++
 		}
+		if objExists && obj.state == "revoked" && obj.digest == snap.Digest {
+			// An operator or the provider withdrew this object. The same content
+			// does not bring it back. New content is a new version and does.
+			return seen()
+		}
 		unchanged := objExists && obj.state == "active" && obj.digest == snap.Digest
 		if !unchanged {
 			inserted, err := insertChange("upsert", "recorded", "", snap.Digest, stored)
@@ -744,7 +749,7 @@ func (s *Syncer) applyOne(ctx context.Context, tx pgx.Tx, src config.Source, con
 			s.Workspace, src.ID, ch.Location, ch.Version, it.contentID, snap.Digest, stored, batch, fullPage)
 		return err
 	case ingestion.ChangeDelete, ingestion.ChangePermissionChange:
-		if !objExists || (obj.state == "deleted" && ch.Kind == ingestion.ChangeDelete) {
+		if !objExists || obj.state != "active" {
 			out.skipped++
 			return nil
 		}
@@ -757,8 +762,12 @@ func (s *Syncer) applyOne(ctx context.Context, tx pgx.Tx, src config.Source, con
 			out.changes++
 			out.tombstones++
 		}
-		if _, err := tx.Exec(ctx, `UPDATE source_objects SET state='deleted',version=$4,updated_at=clock_timestamp() WHERE workspace_id=$1 AND source_id=$2 AND location=$3`,
-			s.Workspace, src.ID, ch.Location, ch.Version); err != nil {
+		next := "deleted"
+		if ch.Kind == ingestion.ChangePermissionChange {
+			next = "revoked"
+		}
+		if _, err := tx.Exec(ctx, `UPDATE source_objects SET state=$5,version=$4,updated_at=clock_timestamp() WHERE workspace_id=$1 AND source_id=$2 AND location=$3`,
+			s.Workspace, src.ID, ch.Location, ch.Version, next); err != nil {
 			return err
 		}
 		if inserted && (ch.Kind == ingestion.ChangePermissionChange || conn.WithdrawOnDelete) {
