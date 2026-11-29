@@ -412,6 +412,9 @@ var structuralKeys = map[string]bool{
 	"type": true, "title": true, "name": true, "description": true, "status": true, "tags": true,
 	"okf_version": true, "license": true, "stale_after": true, "resource": true, "sources": true,
 	"id": true, "author": true, "last_modified": true, "generated": true, "verified": true,
+	// owner and review_by are the accountable person and the review date of a
+	// mined skill (KF-30). Like the keys above they hold bounded metadata.
+	"owner": true, "review_by": true,
 }
 
 // unsafeText reports secrets, instruction injection, shebangs and email
@@ -672,3 +675,8 @@ func AckSentences(claims []Claim) []string {
 	sort.Strings(out)
 	return out
 }
+
+// Sentences splits text the way the grounding check does. A caller that builds
+// text from quotes uses it so each sentence it writes is one the check will see
+// as a whole.
+func Sentences(text string) []string { return splitSentences(text) }

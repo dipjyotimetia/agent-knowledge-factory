@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"sort"
 	"strings"
 	"time"
 
@@ -85,29 +86,49 @@ func (s *Service) Claim(ctx context.Context) (int, error) {
 		if remaining <= 0 {
 			return nil
 		}
-		kinds := s.gapKinds()
-		rows, err := tx.Query(ctx, `SELECT c.id::text, c.family, c.kind, c.score FROM learning_candidates c
-			WHERE c.workspace_id=$1 AND c.detector_version=$2 AND c.status='eligible' AND c.kind = ANY($3::text[])
-			AND NOT EXISTS (SELECT 1 FROM candidate_gap_links l WHERE (l.workspace_id,l.candidate_id)=(c.workspace_id,c.id))
-			ORDER BY c.score DESC, c.signature ASC, c.id ASC LIMIT $4 FOR UPDATE OF c`,
-			s.WorkspaceID, learning.DetectorVersion, kinds, remaining)
-		if err != nil {
-			return err
-		}
 		type pick struct{ id, family, kind string }
 		var picks []pick
-		for rows.Next() {
-			var p pick
-			var score int
-			if err := rows.Scan(&p.id, &p.family, &p.kind, &score); err != nil {
-				rows.Close()
+		// One query per kind so a kind with its own daily quota (KF-30) cannot
+		// use more than that quota or crowd out the others. Kinds run in a
+		// fixed order and each takes its best scores first.
+		left := remaining
+		for _, kind := range s.gapKinds() {
+			if left <= 0 {
+				break
+			}
+			var kindUsed int
+			if err := tx.QueryRow(ctx, `SELECT count(*) FROM candidate_gap_links l JOIN learning_candidates c
+				ON (c.workspace_id,c.id)=(l.workspace_id,l.candidate_id) WHERE l.workspace_id=$1 AND c.kind=$2 AND l.created_at > $3`,
+				s.WorkspaceID, kind, now.Add(-24*time.Hour)).Scan(&kindUsed); err != nil {
 				return err
 			}
-			picks = append(picks, p)
-		}
-		rows.Close()
-		if err := rows.Err(); err != nil {
-			return err
+			take := min(left, s.Settings.PerDayFor(learning.Kind(kind))-kindUsed)
+			if take <= 0 {
+				continue
+			}
+			rows, err := tx.Query(ctx, `SELECT c.id::text, c.family, c.kind FROM learning_candidates c
+				WHERE c.workspace_id=$1 AND c.detector_version=$2 AND c.status='eligible' AND c.kind = $3
+				AND NOT EXISTS (SELECT 1 FROM candidate_gap_links l WHERE (l.workspace_id,l.candidate_id)=(c.workspace_id,c.id))
+				ORDER BY c.score DESC, c.signature ASC, c.id ASC LIMIT $4 FOR UPDATE OF c`,
+				s.WorkspaceID, learning.DetectorVersion, kind, take)
+			if err != nil {
+				return err
+			}
+			got := 0
+			for rows.Next() {
+				var p pick
+				if err := rows.Scan(&p.id, &p.family, &p.kind); err != nil {
+					rows.Close()
+					return err
+				}
+				picks = append(picks, p)
+				got++
+			}
+			rows.Close()
+			if err := rows.Err(); err != nil {
+				return err
+			}
+			left -= got
 		}
 		for _, p := range picks {
 			prior, err := s.priorVerifiedGap(ctx, tx, p.id, p.family)
@@ -145,6 +166,7 @@ func (s *Service) gapKinds() []string {
 			out = append(out, string(kind))
 		}
 	}
+	sort.Strings(out)
 	return out
 }
 
@@ -232,6 +254,16 @@ func (s *Service) createGap(ctx context.Context, l *link, res *DispatchResult) e
 		return err
 	}
 	report := BuildReport(s.WorkspaceID, cand, s.Settings)
+	if build := s.Reports[cand.Kind]; build != nil {
+		built, err := build(ctx, s.WorkspaceID, cand, s.Settings)
+		if err != nil {
+			if ctx.Err() != nil {
+				return ctx.Err()
+			}
+			return s.recordFailure(ctx, *l, "report-failed", false, res)
+		}
+		report = built
+	}
 	if err := domain.ValidateReport(report); err != nil {
 		return s.recordFailure(ctx, *l, "rejected-invalid", true, res)
 	}

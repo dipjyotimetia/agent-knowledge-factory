@@ -79,6 +79,17 @@ const (
 	ReasonNotInWindow    Reason = "window_elapsed"
 )
 
+// Procedure reasons (KF-30). ReasonProcedureProven is the signal class of a run
+// whose action pattern is backed by an independent objective check. The rest
+// are status reasons recorded on a procedure candidate.
+const (
+	ReasonProcedureProven   Reason = "procedure_proven"
+	ReasonProofDuplicate    Reason = "proof_duplicate"
+	ReasonCounterexample    Reason = "procedure_counterexample"
+	ReasonProcedureConflict Reason = "procedure_conflict"
+	ReasonNoProof           Reason = "proof_below_threshold"
+)
+
 // Knowledge reports whether r is a signal that points at knowledge.
 func (r Reason) Knowledge() bool {
 	switch r {
@@ -200,6 +211,9 @@ type KindSpec struct {
 	Handoff string
 	// Threshold is the default number of distinct counted runs.
 	Threshold int
+	// ActorsOptional means the distinct-actor requirement does not apply to
+	// this kind. Actor count is still recorded as a signal.
+	ActorsOptional bool
 }
 
 // DefaultKinds returns the policy of each kind. Only knowledge hypotheses
@@ -211,6 +225,6 @@ func DefaultKinds() map[Kind]KindSpec {
 		KindHumanCorrection:      {Kind: KindHumanCorrection, CreatesGap: true, Threshold: 2},
 		KindRepeatedToolMisuse:   {Kind: KindRepeatedToolMisuse, Handoff: "KF-36", Threshold: 3},
 		KindDrift:                {Kind: KindDrift, Handoff: "KF-31", Threshold: 3},
-		KindProcedureOpportunity: {Kind: KindProcedureOpportunity, Handoff: "KF-30", Threshold: 3},
+		KindProcedureOpportunity: {Kind: KindProcedureOpportunity, Handoff: "KF-30", Threshold: 3, ActorsOptional: true},
 	}
 }

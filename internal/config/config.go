@@ -251,6 +251,13 @@ type Learning struct {
 	MinDistinctActors    int `yaml:"min_distinct_actors"`
 	MaxCandidatesPerScan int `yaml:"max_candidates_per_scan"`
 	MaxNewGapsPerDay     int `yaml:"max_new_gaps_per_day"`
+
+	// Procedure mining (KF-30) is off by default. See procedure.go.
+	ProcedureMiningEnabled bool            `yaml:"procedure_mining_enabled"`
+	ProcedureMinRuns       int             `yaml:"procedure_min_runs"`
+	ProcedureWindow        string          `yaml:"procedure_window"`
+	ProcedureMaxPerDay     int             `yaml:"procedure_max_candidates_per_day"`
+	ProcedureTools         []ProcedureTool `yaml:"procedure_tools"`
 }
 
 // Learning defaults and hard ceilings.
@@ -300,7 +307,7 @@ func (l Learning) Validate() error {
 	if l.MaxNewGapsPerDay < 0 || l.MaxNewGapsPerDay > LearningMaxNewGapsPerDay {
 		return fmt.Errorf("learning max_new_gaps_per_day must be at most %d", LearningMaxNewGapsPerDay)
 	}
-	return nil
+	return l.validateProcedure()
 }
 
 // Intervals returns the evaluation interval, rolling window and expiry grace
@@ -416,6 +423,9 @@ func Load(path string, lookup Lookup) (Config, error) {
 	}
 	if cfg.Learning.DiscoveryEnabled && !cfg.Experience.Enabled {
 		return Config{}, fmt.Errorf("learning discovery requires experience.enabled")
+	}
+	if cfg.Learning.ProcedureMiningEnabled && !cfg.Learning.DiscoveryEnabled {
+		return Config{}, fmt.Errorf("learning procedure mining requires learning.discovery_enabled")
 	}
 	if (cfg.Stdio.ActorID != "" && !domain.ValidClientActorID(cfg.Stdio.ActorID)) ||
 		(cfg.Traces.OperatorActorID != "" && !domain.ValidClientActorID(cfg.Traces.OperatorActorID)) {

@@ -64,6 +64,9 @@ type Steps struct {
 	// Agentic, when set on an investigation attempt, replaces the direct
 	// call to the deterministic curator with the bounded investigation.
 	Agentic *Agentic
+	// Procedures identifies gaps made from mined procedures (KF-30), so their
+	// skills get the extra validation. Nil applies it to tagged skills only.
+	Procedures ProcedureSource
 	// Feedback is the KF-29 store. Nil keeps feedback out of curation entirely:
 	// nothing is offered, linked or captured.
 	Feedback *feedback.Store
@@ -327,7 +330,7 @@ func (s *Steps) Open(ctx context.Context, prepared Prepared) (Opened, error) {
 	result, err := s.Publisher.CreatePullRequest(ctx, publish.Request{
 		ExpectedBase: prepared.BaseSHA, TreeDigest: treeDigest,
 		Title:  "Knowledge: " + prepared.Proposal.Claims[0].Claim,
-		Body:   prBody(prepared.Proposal, diff),
+		Body:   prBodyWith(prepared.Proposal, diff, s.reviewNote(ctx)),
 		Branch: branch,
 		Files:  files,
 	})
@@ -682,9 +685,35 @@ func proposalID(workspace, gapID string) string {
 	return uuid.NewSHA1(uuid.MustParse("6ba7b811-9dad-11d1-80b4-00c04fd430c8"), []byte(workspace+"/"+gapID)).String()
 }
 
-func prBody(prop curator.Proposal, diff string) string {
+// procedureReviewText is the fixed guidance a reviewer sees on a mined skill.
+const procedureReviewText = "Reviewer: this skill was mined from repeated verified runs. Confirm each numbered step against the cited source span. " +
+	"Confirm the access, expected-output, abort and safety sentences yourself: they are not machine-verified. " +
+	"The run counts show observed correlation. They do not show that the steps cause the result, and nothing here has been executed or replayed."
+
+// reviewNote returns the review notes of a mined skill: scope, support and
+// counterexamples, from the stored decision. It carries no run, actor or trace
+// data. It is empty for any other proposal.
+func (s *Steps) reviewNote(ctx context.Context) string {
+	if s.DB == nil || s.attemptID == "" {
+		return ""
+	}
+	var summary string
+	err := s.DB.WithWorkspace(ctx, s.Workspace, func(ctx context.Context, tx pgx.Tx) error {
+		return tx.QueryRow(ctx, `SELECT summary FROM curator_decisions WHERE workspace_id=$1 AND attempt_id=$2 AND method='procedure'`,
+			s.Workspace, s.attemptID).Scan(&summary)
+	})
+	if err != nil || summary == "" {
+		return ""
+	}
+	return "Procedure review. " + summary + "\n\n" + procedureReviewText + "\n\n"
+}
+
+func prBody(prop curator.Proposal, diff string) string { return prBodyWith(prop, diff, "") }
+
+func prBodyWith(prop curator.Proposal, diff, note string) string {
 	var b strings.Builder
 	b.WriteString("Curator proposal. A human must merge this. The curator cannot.\n\n")
+	b.WriteString(note)
 	for _, claim := range prop.Claims {
 		fmt.Fprintf(&b, "- %s (evidence: %s)\n", claim.Claim, strings.Join(claim.EvidenceIDs, ", "))
 		for _, span := range claim.Spans {

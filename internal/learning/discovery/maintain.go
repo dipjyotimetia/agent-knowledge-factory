@@ -3,6 +3,7 @@ package discovery
 import (
 	"context"
 	"errors"
+	"sort"
 	"time"
 	"unicode"
 
@@ -40,10 +41,21 @@ func (s *Service) Expire(ctx context.Context) (ExpireResult, error) {
 	now := s.now()
 	cutoff := now.Add(-s.Settings.Window - s.Settings.Grace)
 	err := s.DB.WithWorkspace(ctx, s.WorkspaceID, func(ctx context.Context, tx pgx.Tx) error {
+		// A kind with its own window (KF-30) expires on its own cutoff.
+		var overrideKinds []string
+		var overrideCutoffs []time.Time
+		for kind := range s.Settings.KindWindows {
+			overrideKinds = append(overrideKinds, string(kind))
+		}
+		sort.Strings(overrideKinds)
+		for _, kind := range overrideKinds {
+			overrideCutoffs = append(overrideCutoffs, now.Add(-s.Settings.WindowFor(learning.Kind(kind))-s.Settings.Grace))
+		}
 		rows, err := tx.Query(ctx, `SELECT id::text, status, kind, distinct_run_count FROM learning_candidates c
-			WHERE workspace_id=$1 AND status IN ('observed','eligible') AND last_seen < $2
+			WHERE workspace_id=$1 AND status IN ('observed','eligible')
+			AND last_seen < coalesce((SELECT o.cutoff FROM unnest($4::text[], $5::timestamptz[]) AS o(kind, cutoff) WHERE o.kind = c.kind), $2)
 			AND NOT EXISTS (SELECT 1 FROM candidate_gap_links l WHERE (l.workspace_id,l.candidate_id)=(c.workspace_id,c.id))
-			ORDER BY last_seen, id LIMIT $3 FOR UPDATE`, s.WorkspaceID, cutoff, ExpireBatch+1)
+			ORDER BY last_seen, id LIMIT $3 FOR UPDATE`, s.WorkspaceID, cutoff, ExpireBatch+1, overrideKinds, overrideCutoffs)
 		if err != nil {
 			return err
 		}
@@ -80,6 +92,11 @@ func (s *Service) Expire(ctx context.Context) (ExpireResult, error) {
 				return err
 			}
 			res.Expired++
+		}
+		for _, kind := range s.hookOrder() {
+			if err := s.Hooks[kind].Maintain(ctx, tx, s.WorkspaceID, now); err != nil {
+				return err
+			}
 		}
 		return nil
 	})

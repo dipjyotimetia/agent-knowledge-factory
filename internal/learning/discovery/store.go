@@ -31,6 +31,9 @@ type View struct {
 type Detail struct {
 	View
 	Signals []SignalView `json:"signals"`
+	// Extension is kind-specific metadata from a Hook (KF-30 procedure
+	// support, counterexamples and synthesis receipt). It holds no run text.
+	Extension any `json:"extension,omitempty"`
 }
 
 // SignalView is one evidencing event. It names the run and event so a curator
@@ -160,7 +163,14 @@ func (s *Service) Get(ctx context.Context, id string) (Detail, error) {
 			d.Signals = append(d.Signals, sv)
 			d.SignalIDs = append(d.SignalIDs, sv.EventID)
 		}
-		return rows.Err()
+		if err := rows.Err(); err != nil {
+			return err
+		}
+		rows.Close()
+		if hook := s.Hooks[d.Kind]; hook != nil {
+			d.Extension, err = hook.Detail(ctx, tx, s.WorkspaceID, id)
+		}
+		return err
 	})
 	if errors.Is(err, pgx.ErrNoRows) {
 		return Detail{}, ErrNotFound

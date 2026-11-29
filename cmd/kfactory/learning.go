@@ -12,6 +12,7 @@ import (
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/experience"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/feedback"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/learning/discovery"
+	"github.com/dipjyotimetia/agent-knowledge-factory/internal/learning/procedure"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/storage/postgres"
 	"github.com/spf13/cobra"
 )
@@ -70,6 +71,7 @@ func (f *learningFlags) service(cmd *cobra.Command, operator bool) (*discovery.S
 		return nil, cfg, nil, err
 	}
 	svc := discovery.New(db, id, cfg.Learning)
+	procedure.Enable(svc, cfg.Learning)
 	svc.Feedback = feedback.Discovery{Store: feedback.Store{DB: db}, Workspace: id}
 	return svc, cfg, db.Close, nil
 }
