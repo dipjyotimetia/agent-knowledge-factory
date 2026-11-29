@@ -1,0 +1,95 @@
+internal/config/config.go
+  s_5d1260936872fb::t_19da74d323d9f7 213-233,346,363,403-406
+internal/domain/gap.go
+  s_5d1260936872fb::t_e300292973e12b 53-56,63-69
+internal/experience/sanitise.go
+  s_5d1260936872fb::t_9319ece34fc96d 37-42,46
+internal/feedback/capture.go
+  s_5d1260936872fb::t_f5d53cf6bdc1fd 1-209
+internal/feedback/capture_test.go
+  s_5d1260936872fb::t_493aca7550fe7f 1-257
+internal/feedback/classify.go
+  s_5d1260936872fb::t_6450c4ae34d389 1-182
+internal/feedback/classify_test.go
+  s_5d1260936872fb::t_2175a1f68a6683 1-127
+internal/feedback/diff.go
+  s_5d1260936872fb::t_cccdf3c0dd713f 1-212
+internal/feedback/diff_test.go
+  s_5d1260936872fb::t_05183dadf5c03e 1-81
+internal/feedback/doc.go
+  s_5d1260936872fb::t_bef34218a634cd 1-25
+internal/feedback/links.go
+  s_5d1260936872fb::t_aa7ad0d84be082 1-276
+internal/feedback/model.go
+  s_5d1260936872fb::t_1ae339959920bc 1-215
+internal/feedback/read.go
+  s_5d1260936872fb::t_8e7a3658335bcb 1-206
+internal/feedback/relevant.go
+  s_5d1260936872fb::t_5fb74e0470ed40 1-148
+internal/feedback/review.go
+  s_5d1260936872fb::t_b499134d0f9567 1-300
+internal/feedback/safety_test.go
+  s_5d1260936872fb::t_568014dca3be9d 1-287
+internal/feedback/screen.go
+  s_5d1260936872fb::t_44021b295a361f 1,4,7-8,11-50,52-55,57
+internal/feedback/store.go
+  s_083cba5d69327b::t_4540c77a148be2 1-320
+internal/feedback/store_test.go
+  s_5d1260936872fb::t_9c046bded63d23 1-549
+internal/feedback/types.go
+  s_5d1260936872fb::t_a306caff9483e5 1-276
+internal/learning/classify.go
+  s_5d1260936872fb::t_2d5158221025d8 117-124
+internal/learning/detect.go
+  s_5d1260936872fb::t_68f1eae12a842a 19,115-126
+internal/learning/feedback.go
+  s_5d1260936872fb::t_7cea23ca029451 1-66
+internal/policy/secrets.go
+  s_5d1260936872fb::t_865609dddf56e5 45-65
+internal/storage/postgres/db.go
+  s_083cba5d69327b::t_7caaffa19213e6 209-211,215-234
+internal/storage/postgres/feedback_upgrade_test.go
+  s_5d1260936872fb::t_b536e114edb24e 1-134
+internal/storage/postgres/retain.go
+  s_5d1260936872fb::t_759170ebbccf18 43-45,101-128
+migrations/015_feedback_classification.sql
+  s_083cba5d69327b::t_6c6ba324b3e266 1-255
+internal/config/config_test.go
+  s_5d1260936872fb::t_2a4a7d64a3a950 330-340
+internal/feedback/ingest.go
+  s_5d1260936872fb::t_fa8d08caf72bc3 1-347
+internal/feedback/rig_test.go
+  s_5d1260936872fb::t_e947d6bfafcaf8 1-168
+schemas/examples/feedback-page.json
+  s_5d1260936872fb::t_b5935f47c9c6cc 1-35
+schemas/examples/feedback.json
+  s_5d1260936872fb::t_d72f15948ed981 1-7
+schemas/feedback.schema.json
+  s_5d1260936872fb::t_e49662b914c07b 1-123
+schemas/schema_test.go
+  s_5d1260936872fb::t_a3ea2eb872ccc2 28-29,217-241
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "3e870bc037369e1d297dcacecef4b0011ed2059b",
+  "prompts": {},
+  "sessions": {
+    "s_083cba5d69327b": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "agent-a7222f148d1468fd2",
+        "model": "unknown"
+      },
+      "human_author": "Dipjyoti Metia <dipjyotimetia@gmail.com>"
+    },
+    "s_5d1260936872fb": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "agent-a74983056a2528450",
+        "model": "unknown"
+      },
+      "human_author": "Dipjyoti Metia <dipjyotimetia@gmail.com>"
+    }
+  }
+}
