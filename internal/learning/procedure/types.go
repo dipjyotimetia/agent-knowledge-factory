@@ -53,21 +53,20 @@ type Exclusion string
 
 // Exclusion reasons.
 const (
-	ExcludedIncomplete    Exclusion = "incomplete"
-	ExcludedConflict      Exclusion = "conflict"
-	ExcludedCancelled     Exclusion = "cancelled"
-	ExcludedOutcome       Exclusion = "outcome_unknown"
-	ExcludedSelfReported  Exclusion = "self_reported"
-	ExcludedNoProof       Exclusion = "no_proof"
-	ExcludedInconsistent  Exclusion = "proof_inconsistent"
-	ExcludedNoTask        Exclusion = "no_task"
-	ExcludedUnknownTool   Exclusion = "unknown_tool"
-	ExcludedPrivileged    Exclusion = "privileged_tool"
-	ExcludedToolOutcome   Exclusion = "tool_outcome_unknown"
-	ExcludedToolFailure   Exclusion = "unrecovered_tool_failure"
-	ExcludedTooManySteps  Exclusion = "too_many_steps"
-	ExcludedOtherPattern  Exclusion = "failed_other_pattern"
-	ExcludedLocalFeedback Exclusion = "local_feedback"
+	ExcludedIncomplete   Exclusion = "incomplete"
+	ExcludedConflict     Exclusion = "conflict"
+	ExcludedCancelled    Exclusion = "cancelled"
+	ExcludedOutcome      Exclusion = "outcome_unknown"
+	ExcludedSelfReported Exclusion = "self_reported"
+	ExcludedNoProof      Exclusion = "no_proof"
+	ExcludedInconsistent Exclusion = "proof_inconsistent"
+	ExcludedNoTask       Exclusion = "no_task"
+	ExcludedUnknownTool  Exclusion = "unknown_tool"
+	ExcludedPrivileged   Exclusion = "privileged_tool"
+	ExcludedToolOutcome  Exclusion = "tool_outcome_unknown"
+	ExcludedToolFailure  Exclusion = "unrecovered_tool_failure"
+	ExcludedTooManySteps Exclusion = "too_many_steps"
+	ExcludedOtherPattern Exclusion = "failed_other_pattern"
 )
 
 // Observation is ProcedureObservation: what one run contributes. It carries
