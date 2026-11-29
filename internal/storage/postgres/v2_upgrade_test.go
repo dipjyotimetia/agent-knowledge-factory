@@ -162,6 +162,61 @@ func Test24UpgradeClearsOpaqueLegacyReferences(t *testing.T) {
 	}
 }
 
+// Test26UpgradeBackfillsRunOutcomeAsUnknown: runs that existed before KF-26
+// read as unknown with no outcome source, never as success, and the new tables
+// are workspace-isolated under the application role.
+func Test26UpgradeBackfillsRunOutcomeAsUnknown(t *testing.T) {
+	ctx := context.Background()
+	admin, name := databaseAtMigration(t, "011", 10)
+	const ws = "exp-upgrade"
+	if err := admin.CreateWorkspace(ctx, postgres.Workspace{ID: ws, DisplayName: ws}); err != nil {
+		t.Fatal(err)
+	}
+	if err := admin.WithWorkspace(ctx, ws, func(ctx context.Context, tx pgx.Tx) error {
+		_, err := tx.Exec(ctx, `INSERT INTO agent_runs(workspace_id,id,task_kind,finished_at) VALUES ($1,'legacy-run','test',now())`, ws)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := admin.Migrate(ctx, migrations.Files); err != nil {
+		t.Fatal(err)
+	}
+	if err := admin.GrantAppRole(ctx, "akf_app"); err != nil {
+		t.Fatal(err)
+	}
+	app, err := postgres.Open(ctx, withDatabaseName(t, appDatabaseURL(), name))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(app.Close)
+	if err := app.WithWorkspace(ctx, ws, func(ctx context.Context, tx pgx.Tx) error {
+		var outcome, source string
+		if err := tx.QueryRow(ctx, `SELECT outcome, outcome_source FROM agent_runs WHERE id='legacy-run'`).Scan(&outcome, &source); err != nil {
+			return err
+		}
+		if outcome != "unknown" || source != "none" {
+			t.Errorf("legacy run outcome=%q source=%q", outcome, source)
+		}
+		for _, table := range []string{"experience_events", "experience_knowledge_links", "experience_run_summaries", "ingestion_receipts"} {
+			var n int
+			if err := tx.QueryRow(ctx, "SELECT count(*) FROM "+table).Scan(&n); err != nil || n != 0 {
+				t.Errorf("%s: n=%d err=%v", table, n, err)
+			}
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	var enforced int
+	if err := admin.WithWorkspace(ctx, ws, func(ctx context.Context, tx pgx.Tx) error {
+		return tx.QueryRow(ctx, `SELECT count(*) FROM pg_class WHERE relname IN
+			('experience_events','experience_knowledge_links','experience_run_summaries','ingestion_receipts')
+			AND relrowsecurity AND relforcerowsecurity`).Scan(&enforced)
+	}); err != nil || enforced != 4 {
+		t.Fatalf("forced row-level security on %d of 4 tables: %v", enforced, err)
+	}
+}
+
 func withDatabaseName(t *testing.T, dsn, name string) string {
 	t.Helper()
 	uri, err := url.Parse(dsn)

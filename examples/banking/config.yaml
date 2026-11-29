@@ -29,6 +29,10 @@ dev_tokens:
     actor_id: banking-operator
 stdio:
   actor_id: banking-qe
+# Experience ingestion is off by default. See docs/runbooks/experience-ingestion.md.
+experience:
+  enabled: false
+  allow_correction_text: false
 # Publication control (hold, rollback, resume, quarantine). The operator is a
 # local administrator, never a bearer token. Connect with AKF_OPERATOR_DATABASE_URL.
 operator:

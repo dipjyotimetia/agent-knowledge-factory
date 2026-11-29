@@ -25,6 +25,8 @@ The sample Compose password `akf` is a local default. Do not reuse it, and do no
 - Webhook delivery IDs and queue operations commit together. Publication checks forge identity, immutable tree contents, source access, retrieval and the lease and generation fences.
 - Investigation activity writes carry a workspace and lease fence. Attempt histories carry IDs and safe results.
 - Trace payloads are sanitized before storage and expire under workspace retention. Gap links bind the workspace, run and authenticated actor. The worker rechecks the link through the persisted attempt.
+- Experience events are append-only, sanitised and typed. Ingestion is off by default, needs an agent credential with a stable actor ID, and never opens a gap or proposal. Rejected input is never stored.
+- Production pointer changes remain held pending KF-25.
 - Every pointer change honors the persisted publication control state. Promotion, rollback, resume and quarantine failover all read the workspace row under its lock, and a hold, rollback or quarantine that committed first wins. A worker restart, a Git push, reconciliation or `kfactory index` cannot reverse a rollback.
 
 ## Publication control, rollback and quarantine (KF-25)
@@ -55,6 +57,19 @@ Rules.
 - If the forge or the database is unavailable, the active pointer is kept. A rollback that cannot complete leaves its hold in effect.
 
 Upgrade. Migration 011 holds every existing workspace, records a `migration` control event and marks a pointer that has no verified release as legacy and unavailable. It does not infer approval from legacy rows.
+
+## Experience ingestion
+
+KF-26 stores sanitised signals from task runs. The full operator and privacy guide is [Experience ingestion](runbooks/experience-ingestion.md). The security properties are:
+
+- **Authority.** Workspace and actor come from the bearer credential, never from the request. Only `agent` credentials submit. A credential without a configured `actor_id` is refused with `403 actor_required`, and a client field cannot supply or change an actor. Operator imports run from the trusted local config under `traces.operator_actor_id`, delegate each run to a configured owner, and are audited. Stdio MCP gains no experience tool.
+- **Ownership.** The first actor to submit a run owns it. Another actor cannot attach events to that run, to a run that has another actor's trace record, or to a trace ID another actor used. Denials use opaque reason codes. Run and trace IDs are correlation keys, not credentials. Reads of another actor's run answer 404.
+- **Not evidence.** An experience event, a knowledge reference and a run outcome are observations. A reference records what the client says it saw, with `provenance=observed`. An outcome from a check is a stored claim, not a verified fact. Ingestion has no write path into proposals, evidence snapshots, gaps, evaluations or publication. Correction text is untrusted data that no route returns.
+- **Redaction before persistence.** Every client string is scanned with the secret rules before the pattern and type checks. Unknown fields, attributes and schema versions are rejected, so there is no free-form map. Correction text is off by default, bounded to 2 KiB, rejected when it holds a credential, and has contact and card identifiers replaced. Rejected input leaves only a reason code and, for a secret, a redacted audit record that names the rule.
+- **Bounds.** Batches are limited to 100 events and 1 MiB before decoding. JSON is checked for duplicate keys and depth before interpretation. Quotas apply per actor, and a run is capped. Future timestamps beyond the clock skew and historical events beyond retention are rejected. The adapters read local files through the same no-symlink reader as trace import and never fetch a URL.
+- **Isolation.** All four tables carry `workspace_id` with forced row-level security and policy `USING` and `WITH CHECK` clauses. The application role has no `UPDATE` on events, so a stored event cannot be changed. Idempotency is unique per workspace, actor and client event ID. A reused key with different content is a conflict. Batches in a workspace serialise on an advisory lock so consumer cursors do not skip rows.
+- **Retention.** Content, links and summaries expire with workspace retention (or `experience.retention_days`). Receipts hold a reason code and a digest of accepted content only, and outlive content. A digest is not anonymous. Expired content is never restored from a receipt. Retention audits counts only.
+- **Failure behaviour.** A missing store, a disabled flag, a missing actor and a cancelled request all store nothing. The cancelled and store-failure responses are retryable and a retry is counted once. Metrics have no ID or payload labels.
 
 ## MCP
 

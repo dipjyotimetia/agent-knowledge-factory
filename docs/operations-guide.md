@@ -303,6 +303,17 @@ File: path in `AKF_CONFIG`. Sample: `examples/banking/config.yaml`.
 | `curation.max_investigations` | Workspace slots for running and reviewing attempts. | 4 |
 | `curation.review_reminder` | Go duration until a review reminder is recorded. | `168h` |
 | `curation.review_expiry` | Go duration until a review is parked. | `720h` |
+| `experience.enabled` | Turns experience ingestion on. Off answers `503 experience_disabled`. | `false` |
+| `experience.max_batch_bytes` | Lowers the 1 MiB batch ceiling. | 1048576 |
+| `experience.max_events_per_batch` | Lowers the 100 event ceiling. | 100 |
+| `experience.rate_events_per_minute` | Events per actor per minute. Duplicates are free. | 100 |
+| `experience.max_events_per_run` | Cap on stored events for one run. | 5000 |
+| `experience.clock_skew` | Allowed future `occurred_at`. | `5m` |
+| `experience.allow_correction_text` | Store sanitised correction text. | `false` |
+| `experience.retention_days` | Content retention. Zero uses `workspace.retention_days`. | 0 |
+| `experience.receipt_retention_days` | Receipt retention. Zero means twice the content retention. | 0 |
+| `traces.operator_actor_id`, `traces.run_owners` | Also used by `kfactory experience import` for the audited operator and delegated run owners. | empty |
+| `tokens[].actor_id` | Stable non-secret actor. Required to submit or read experience. | empty |
 
 Banking sample budgets and cases: `examples/banking/config.yaml` sets `cases: examples/banking/tests/cases.json`.
 
@@ -440,7 +451,9 @@ Config and workspace flags are `--config` and `--workspace` on every command tha
 | `kfactory curate --gap <id>` | Enqueue an investigation or return its current attempt ID. |
 | `kfactory eval --cases <file>` | Score cases against the published index. Defaults to `curation.cases`. |
 | `kfactory serve --config <file>` | HTTP API. Enqueues signed webhook events using the workspace database. |
-| `kfactory retain --workspace <id>` | Delete old query logs and source snapshots. Keeps audit rows. |
+| `kfactory experience import --format native\|otel-json\|trace-json --file <path> [--run-id <id>]` | Operator import of experience events under the configured operator and run owners. Prints counts and reason codes. |
+| `kfactory experience stats` | Event, run, outcome-coverage and receipt counters for the workspace. |
+| `kfactory retain --workspace <id>` | Delete old query logs, source snapshots and expired experience content. Keeps audit rows. |
 | `kfactory export --workspace <id>` | Write gap metadata JSON to stdout. Snapshot bodies are omitted. Refuses the payload if it looks like a secret. |
 | `kfactory audit verify --workspace <id>` | Check the hash chain. Prints `audit chain ok`. |
 | `kfactory publication status` | Mode, generation, hold reason and actor, active and head SHA, open quarantines, pending operation IDs and proof counts. No content. |
@@ -469,6 +482,9 @@ Bearer token: `Authorization: Bearer <token>`. The token's workspace is the only
 | `POST /v1/gaps/{id}/approval` | bearer | A reviewer or curator may signal rejection or enqueue a merge hint. The merge hint returns HTTP 202 and an operation ID. The worker checks the exact PR through the forge. |
 | `GET /v1/proposals` | bearer | Latest 50 proposals: id, decision, approval status, pull request URL. |
 | `GET /v1/evaluations` | bearer | Latest 50 evaluation runs: id, phase, passed, failed, critical regressions. |
+| `POST /v1/experience/events` | bearer, agent with actor ID | Batch of up to 100 events and 1 MiB. Per-event receipts. See [Experience ingestion](runbooks/experience-ingestion.md). Disabled answers 503. |
+| `GET /v1/experience/runs`, `GET /v1/experience/runs/{run_id}` | bearer, agent (own) or curator | Run summaries with a cursor. Another actor's run is 404. |
+| `GET /v1/experience/stats` | bearer, curator | Counters. No IDs or payloads. |
 
 ### Reconciliation and missed webhooks
 
@@ -490,6 +506,8 @@ Each audit row stores `prev_hash`, `event_hash`, and `chain_seq` (`migrations/00
 kfactory retain --workspace banking-demo
 kfactory export --workspace banking-demo > gaps.json
 ```
+
+`retain` also deletes expired experience events, their knowledge links and run summaries, then the content-free receipts after their longer window. It records the counts in the audit chain. See [Experience ingestion](runbooks/experience-ingestion.md#privacy-guide).
 
 `export` selects gap id, state, category, and summary. It does not write snapshot bodies.
 
@@ -554,6 +572,7 @@ The same form is used for `factory-worker` and `kfactory`. The job has `id-token
 - `GITHUB_READONLY_TOKEN` cannot write, and the source allowlist stays on `allow_hosts` and `allow_paths`.
 - Skill scripts are not executed. The sample `scripts/noop.sh` stays an inventory entry.
 - Search does not return draft, deprecated, or superseded documents, and it does not return a SHA other than `published_sha` unless `knowledge.get` is asked for a revision.
+- `experience.enabled` is false until agent tokens have stable `actor_id` values. `allow_correction_text` stays false unless the privacy guide has been reviewed for the workspace.
 - A secret-shaped search query is redacted. `kfactory export` refuses a secret-shaped payload.
 - `kfactory audit verify` succeeds after deploys and after rollback.
 - Release tags are the cosign-signed blobs from the `v*` workflow. Verify the `.bundle` before you run a downloaded binary.
@@ -575,6 +594,9 @@ The same form is used for `factory-worker` and `kfactory`. The job has `id-token
 | Publication operation is rejected | Inspect the receipt and audit event for the gate outcome. |
 | `kfactory audit verify` fails | A row was deleted or rewritten. Retention does not do this. Investigate `audit_events` before continuing. |
 | `kfactory export` refuses the payload | A gap field matched the secret redactor. Fix the stored summary before exporting. |
+| Experience route answers 503 `experience_disabled` | Set `experience.enabled: true` and restart. Check the application database. |
+| Experience route answers 403 `actor_required` | Give the token an `actor_id`. A credential without one cannot submit. |
+| Experience batch answers 409 | A client event ID was reused with different content. Use a new ID for changed content. |
 | `readyz` fails | `AKF_DATABASE_URL` is down or pointed at the wrong database. |
 | RLS looks unused | The connecting role is a superuser or has `BYPASSRLS`. Use `akf_app`. |
 | Port 8080 already in use | Compose `factoryd` binds 8080. `factoryd -mcp` also binds `AKF_HTTP_ADDR`. Use `factoryd-mcp` on 8081 or change `AKF_HTTP_ADDR`. |

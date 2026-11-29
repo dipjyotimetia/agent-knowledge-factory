@@ -15,6 +15,7 @@ import (
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/api"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/auth"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/config"
+	"github.com/dipjyotimetia/agent-knowledge-factory/internal/experience"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/gaps"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/index"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/mcpserver"
@@ -106,6 +107,7 @@ func main() {
 		apiServer.GapIntake = gaps.NewService(appDB)
 		apiServer.Gaps = apiServer.GapIntake
 		apiServer.DB = appDB
+		apiServer.Experience = experience.NewService(appDB, cfg.Experience)
 	}
 	var startFn func(context.Context, string) error
 	if appDB != nil && os.Getenv("AKF_PAUSE_INTAKE") != "1" {

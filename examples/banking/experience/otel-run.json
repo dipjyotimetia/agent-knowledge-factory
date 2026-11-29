@@ -1,0 +1,252 @@
+{
+  "resourceSpans": [
+    {
+      "resource": {
+        "attributes": [
+          {
+            "key": "service.name",
+            "value": {
+              "stringValue": "banking-qe-agent"
+            }
+          },
+          {
+            "key": "akf.run.id",
+            "value": {
+              "stringValue": "run-qe-1"
+            }
+          }
+        ]
+      },
+      "scopeSpans": [
+        {
+          "scope": {
+            "name": "fixture"
+          },
+          "spans": [
+            {
+              "traceId": "0af7651916cd43dd8448eb211c80319c",
+              "spanId": "d1e2f3a4b5c6d7e8",
+              "parentSpanId": "b7ad6b7169203331",
+              "name": "execute_tool query-movements",
+              "startTimeUnixNano": "1793527202880000000",
+              "endTimeUnixNano": "1793527203000000000",
+              "attributes": [
+                {
+                  "key": "gen_ai.operation.name",
+                  "value": {
+                    "stringValue": "execute_tool"
+                  }
+                },
+                {
+                  "key": "gen_ai.tool.name",
+                  "value": {
+                    "stringValue": "query-movements"
+                  }
+                },
+                {
+                  "key": "akf.task.kind",
+                  "value": {
+                    "stringValue": "payment-reconciliation"
+                  }
+                },
+                {
+                  "key": "gen_ai.tool.call.arguments",
+                  "value": {
+                    "stringValue": "{\"synthetic\":\"never read\"}"
+                  }
+                }
+              ],
+              "status": {
+                "code": 1
+              }
+            },
+            {
+              "traceId": "0af7651916cd43dd8448eb211c80319c",
+              "spanId": "e1f2a3b4c5d6e7f8",
+              "parentSpanId": "b7ad6b7169203331",
+              "name": "retrieval used",
+              "startTimeUnixNano": "1793527202000000000",
+              "endTimeUnixNano": "1793527202000000000",
+              "attributes": [
+                {
+                  "key": "gen_ai.operation.name",
+                  "value": {
+                    "stringValue": "retrieval"
+                  }
+                },
+                {
+                  "key": "akf.task.kind",
+                  "value": {
+                    "stringValue": "payment-reconciliation"
+                  }
+                },
+                {
+                  "key": "akf.knowledge.release_sha",
+                  "value": {
+                    "stringValue": "3f2a9c1d5b7e4a60918c2d4e6f8a0b1c3d5e7f90"
+                  }
+                },
+                {
+                  "key": "akf.knowledge.uris",
+                  "value": {
+                    "arrayValue": {
+                      "values": [
+                        {
+                          "stringValue": "kb://banking/events/movement-lifecycle"
+                        }
+                      ]
+                    }
+                  }
+                },
+                {
+                  "key": "akf.knowledge.used",
+                  "value": {
+                    "boolValue": true
+                  }
+                }
+              ],
+              "status": {
+                "code": 0
+              }
+            },
+            {
+              "traceId": "0af7651916cd43dd8448eb211c80319c",
+              "spanId": "c1d2e3f405162738",
+              "parentSpanId": "b7ad6b7169203331",
+              "name": "retrieval",
+              "startTimeUnixNano": "1793527201000000000",
+              "endTimeUnixNano": "1793527201000000000",
+              "attributes": [
+                {
+                  "key": "gen_ai.operation.name",
+                  "value": {
+                    "stringValue": "retrieval"
+                  }
+                },
+                {
+                  "key": "akf.task.kind",
+                  "value": {
+                    "stringValue": "payment-reconciliation"
+                  }
+                },
+                {
+                  "key": "akf.knowledge.release_sha",
+                  "value": {
+                    "stringValue": "3f2a9c1d5b7e4a60918c2d4e6f8a0b1c3d5e7f90"
+                  }
+                },
+                {
+                  "key": "akf.knowledge.uris",
+                  "value": {
+                    "arrayValue": {
+                      "values": [
+                        {
+                          "stringValue": "kb://banking/events/movement-lifecycle"
+                        }
+                      ]
+                    }
+                  }
+                }
+              ],
+              "status": {
+                "code": 0
+              }
+            },
+            {
+              "traceId": "0af7651916cd43dd8448eb211c80319c",
+              "spanId": "f1f2f3f4f5f6f7f8",
+              "parentSpanId": "b7ad6b7169203331",
+              "name": "chat fixture-model-1",
+              "startTimeUnixNano": "1793527201000000000",
+              "endTimeUnixNano": "1793527203000000000",
+              "attributes": [
+                {
+                  "key": "gen_ai.operation.name",
+                  "value": {
+                    "stringValue": "chat"
+                  }
+                },
+                {
+                  "key": "gen_ai.request.model",
+                  "value": {
+                    "stringValue": "fixture-model-1"
+                  }
+                },
+                {
+                  "key": "gen_ai.prompt.0.content",
+                  "value": {
+                    "stringValue": "synthetic prompt text that must never be read"
+                  }
+                }
+              ],
+              "status": {
+                "code": 0
+              }
+            },
+            {
+              "traceId": "0af7651916cd43dd8448eb211c80319c",
+              "spanId": "b7ad6b7169203331",
+              "parentSpanId": "",
+              "name": "invoke_agent qe-agent",
+              "startTimeUnixNano": "1793527200000000000",
+              "endTimeUnixNano": "1793527204000000000",
+              "attributes": [
+                {
+                  "key": "gen_ai.operation.name",
+                  "value": {
+                    "stringValue": "invoke_agent"
+                  }
+                },
+                {
+                  "key": "gen_ai.agent.version",
+                  "value": {
+                    "stringValue": "qe-agent-1.4.0"
+                  }
+                },
+                {
+                  "key": "gen_ai.request.model",
+                  "value": {
+                    "stringValue": "fixture-model-1"
+                  }
+                },
+                {
+                  "key": "akf.tool_config.version",
+                  "value": {
+                    "stringValue": "tools-7"
+                  }
+                },
+                {
+                  "key": "akf.knowledge.active_revision",
+                  "value": {
+                    "stringValue": "3f2a9c1d5b7e4a60918c2d4e6f8a0b1c3d5e7f90"
+                  }
+                },
+                {
+                  "key": "akf.task.kind",
+                  "value": {
+                    "stringValue": "payment-reconciliation"
+                  }
+                },
+                {
+                  "key": "gen_ai.usage.input_tokens",
+                  "value": {
+                    "intValue": "1800"
+                  }
+                },
+                {
+                  "key": "gen_ai.usage.output_tokens",
+                  "value": {
+                    "intValue": "420"
+                  }
+                }
+              ],
+              "status": {
+                "code": 0
+              }
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}
