@@ -288,13 +288,21 @@ File: path in `AKF_CONFIG`. Sample: `examples/banking/config.yaml`.
 | `workspace.knowledge_root` | Local knowledge directory | `AKF_KNOWLEDGE_ROOT` overrides it |
 | `workspace.default_branch` | Protected branch | `main` |
 | `workspace.retention_days` | Passed to `kfactory init` and stored on the workspace | database column default is 30 |
-| `sources[].id` | Source id | |
-| `sources[].provider` | `github`, or empty. Anything else fails evidence load | |
-| `sources[].owner`, `repo`, `pin_sha` | Pinned read | |
-| `sources[].credential_ref` | `env:NAME` reads that variable | |
-| `sources[].allow_hosts`, `allow_paths` | Fetch allowlist | |
-| `sources[].paths` | Files fetched at the pin | |
-| `sources[].classification` | Prefix to classification | |
+| `sources[].id` | Stable source id (`^[a-z0-9][a-z0-9_.-]{0,62}$`). A source without one is not registered and is never authority | |
+| `sources[].provider` | `github` (or empty), `notion` or `slack` | `github` |
+| `sources[].mode` | `pinned` or `tracked` | `pinned` |
+| `sources[].owner`, `repo` | GitHub repository | |
+| `sources[].pin_sha`, `tracked_ref` | GitHub: exactly one, matching `mode` | |
+| `sources[].credential_ref` | `env:NAME` reads that variable. Any other form fails config load | |
+| `sources[].allow_hosts`, `base_url` | Allowed `host[:port]` values and the endpoint. https only, no credentials in the URL. Loopback needs `AKF_DEV` | |
+| `sources[].allow_paths`, `paths`, `channel` | GitHub path prefixes and fetched files, Notion root page ids, Slack channel and pinned message timestamps | |
+| `sources[].classification` | Prefix to `contract`, `policy` or `secondary`. The empty key is the provider default | `secondary` |
+| `sources[].workspace_shareable` | Operator decision that the source may feed agent-visible knowledge | `false` |
+| `sources[].shareable_until` | RFC 3339 attestation expiry. Required for Notion and Slack when shareable | empty |
+| `sources[].permission_ttl`, `poll_interval` | Validity of a permission check (`1m` to `168h`) and the scheduled sync interval (at least `1m`) | `24h`, `15m` |
+| `sources[].max_requests`, `max_bytes`, `max_changes` | Per-run request budget (ceiling 2000), per-body cap (ceiling 2 MiB) and changes per run (ceiling 5000) | 200, 1 MiB, 500 |
+| `sources[].overlap_seconds` | Slack re-read window before the high-water mark | 300 |
+| `learning.drift_creates_gap` | Send eligible source-drift candidates through the candidate-to-gap outbox. Needs `learning.discovery_enabled` | `false` |
 | `curation.rules` | Named deterministic extractors. Only `movement-dedupe-key` exists. No rule is enabled by default (changed in KF-28) | none |
 | `curation.extractors[]` | Inline extractor: `id`, `evidence_pattern`, `knowledge_pattern` (each needs one capture group), optional `evidence_path_suffix`, `schema_path_suffix`, `skill_slug`, `skill_description` | none |
 | `curation.max_model_calls` | Model calls per attempt, retries included. Hard maximum 16 | 4 when unset or not positive |
@@ -476,6 +484,10 @@ Config and workspace flags are `--config` and `--workspace` on every command tha
 | `kfactory learning status` | Detector lag, unread events, candidate and link counts, quota and classification counters. |
 | `kfactory learning scan` | Run one bounded scan now. Records candidates, creates no gap. Needs `learning.discovery_enabled`. |
 | `kfactory learning dismiss <id> --reason <code> [--note <text>] --yes` | Operator dismissal of an observed or eligible candidate. Uses `operator.actor_id` and the operator database role. Audited. |
+| `kfactory sources sync [--source <id>] [--force]` | Reconcile the source registry and sync one or every configured source now. Prints counts and codes. Credentials come from the environment. |
+| `kfactory sources status` | Per source: access state and expiry, lag, last error code, failures, scans, full rescans, tombstones, rejected changes and revocations. Metadata only. |
+| `kfactory sources list` | Registered sources: id, provider, mode, classification, shareable, allowed. |
+| `kfactory sources revoke --source <id> [--location <loc>] --reason <code> --yes` | Operator withdrawal of a source or one object, with purge. Uses `operator.actor_id` and the operator database role. Audited. See [Source connectors](runbooks/sources.md). |
 | `kfactory retain --workspace <id>` | Delete old query logs, source snapshots and expired experience content. Keeps audit rows. |
 | `kfactory export --workspace <id>` | Write gap metadata JSON to stdout. Snapshot bodies are omitted. Refuses the payload if it looks like a secret. |
 | `kfactory audit verify --workspace <id>` | Check the hash chain. Prints `audit chain ok`. |
@@ -634,7 +646,7 @@ The same form is used for `factory-worker` and `kfactory`. The job has `id-token
 
 ## 13. Known limitations and deferred work
 
-Shipped here: stdio MCP, the control API, Postgres full text, GitHub plus read-only Notion and Slack sources, configured deterministic extractors plus an optional bounded model investigation (OpenAI-compatible), pull requests without merge, evaluation gates, hash-chained audit, retention, export, Temporal Cloud API-key or mTLS dialing, and KF-11 through KF-21 (`specs/`).
+Shipped here: stdio MCP, the control API, Postgres full text, GitHub, Notion and Slack read-only sources with incremental sync, drift candidates and revocation (KF-31), configured deterministic extractors plus an optional bounded model investigation (OpenAI-compatible), pull requests without merge, evaluation gates, hash-chained audit, retention, export, Temporal Cloud API-key or mTLS dialing, and KF-11 through KF-21 (`specs/`).
 
 `deployments/otel-collector.yaml` is optional. `make dev-up-otel` only starts the collector. Trace intake reads a JSON file named by `trace_ref`. Search stays full text unless `SEARCH_MODE=hybrid`. `docs/sql/pgvector.sql` is not applied by the migrations.
 
