@@ -14,6 +14,7 @@ import (
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/experience"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/gaps"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/index"
+	"github.com/dipjyotimetia/agent-knowledge-factory/internal/learning/discovery"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/publication"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/storage/postgres"
 )
@@ -55,6 +56,8 @@ type Server struct {
 	DB              Querier
 	// Experience is the KF-26 ingestion service. Nil or disabled answers 503.
 	Experience *experience.Service
+	// Learning is the KF-27 candidate reader. Nil or disabled answers 503.
+	Learning *discovery.Service
 }
 
 // New constructs the HTTP API.
@@ -92,6 +95,8 @@ func (s *Server) Handler() http.Handler {
 	protected.HandleFunc("GET /v1/experience/runs", s.listExperienceRuns)
 	protected.HandleFunc("GET /v1/experience/runs/{run_id}", s.showExperienceRun)
 	protected.HandleFunc("GET /v1/experience/stats", s.experienceStats)
+	protected.HandleFunc("GET /v1/learning-candidates", s.listLearningCandidates)
+	protected.HandleFunc("GET /v1/learning-candidates/{id}", s.showLearningCandidate)
 	if s.authn != nil {
 		mux.Handle("/v1/", s.authn.Middleware(protected))
 	} else {
