@@ -210,6 +210,27 @@ func (e Experience) Validate() error {
 	return nil
 }
 
+// Feedback configures KF-29 feedback classification. The deterministic rules
+// always run. The optional model classifier is off unless ModelClassifier is
+// set, and it also needs curation.model to be enabled with allow_data_transfer,
+// because it sends sanitised feedback text to the configured provider.
+type Feedback struct {
+	ModelClassifier bool `yaml:"model_classifier"`
+	// ModelMaxCalls lowers the per-pass provider call ceiling (at most 16).
+	ModelMaxCalls int `yaml:"model_max_calls"`
+}
+
+// FeedbackMaxModelCalls is the hard ceiling on provider calls in one pass.
+const FeedbackMaxModelCalls = 16
+
+// Validate rejects an out-of-range call limit.
+func (f Feedback) Validate() error {
+	if f.ModelMaxCalls < 0 || f.ModelMaxCalls > FeedbackMaxModelCalls {
+		return fmt.Errorf("feedback model_max_calls must be between 0 and %d", FeedbackMaxModelCalls)
+	}
+	return nil
+}
+
 // Learning configures KF-27 proactive gap discovery. Discovery is off unless
 // DiscoveryEnabled is set and requires experience ingestion. Zero values select
 // the documented defaults. Quotas can be lowered, never raised past the ceiling.
@@ -322,6 +343,7 @@ type Config struct {
 	Traces               Traces
 	Experience           Experience
 	Learning             Learning
+	Feedback             Feedback
 	Operator             Operator
 }
 
@@ -338,6 +360,7 @@ type fileConfig struct {
 	Traces               Traces     `yaml:"traces"`
 	Experience           Experience `yaml:"experience"`
 	Learning             Learning   `yaml:"learning"`
+	Feedback             Feedback   `yaml:"feedback"`
 	Operator             Operator   `yaml:"operator"`
 }
 
@@ -377,6 +400,10 @@ func Load(path string, lookup Lookup) (Config, error) {
 		Traces:               file.Traces,
 		Experience:           file.Experience,
 		Learning:             file.Learning,
+		Feedback:             file.Feedback,
+	}
+	if err := cfg.Feedback.Validate(); err != nil {
+		return Config{}, err
 	}
 	if err := cfg.Experience.Validate(); err != nil {
 		return Config{}, err

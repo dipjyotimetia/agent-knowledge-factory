@@ -34,10 +34,16 @@ func secretFindings(text string) []string {
 // replaces customer identifiers (email, phone, card and IBAN shapes) with fixed
 // markers. It never executes or interprets the text.
 func sanitiseText(text string) (string, []string, *RejectError) {
+	return SanitiseText(text, MaxCorrectionBytes)
+}
+
+// SanitiseText is sanitiseText with a caller-chosen size bound. KF-29 feedback
+// uses it so human text passes the same redaction as correction text.
+func SanitiseText(text string, maxBytes int) (string, []string, *RejectError) {
 	if !utf8.ValidString(text) {
 		return "", nil, reject(ReasonInvalidField)
 	}
-	if len(text) > MaxCorrectionBytes {
+	if len(text) > maxBytes {
 		return "", nil, reject(ReasonTextTooLong)
 	}
 	for _, r := range text {

@@ -194,10 +194,8 @@ func scanDraftText(d Draft) *Violation {
 	if len(policy.ScanSecrets("draft", b.String())) > 0 {
 		return violate(CodeSecret, "draft text matches a secret pattern")
 	}
-	for _, re := range injectionRE {
-		if re.MatchString(d.Rationale + "\n" + d.Uncertainty) {
-			return violate(CodeInjection, "rationale contains instruction-like content")
-		}
+	if policy.InstructionLike(d.Rationale + "\n" + d.Uncertainty) {
+		return violate(CodeInjection, "rationale contains instruction-like content")
 	}
 	return nil
 }

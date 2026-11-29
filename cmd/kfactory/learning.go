@@ -10,6 +10,7 @@ import (
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/config"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/domain"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/experience"
+	"github.com/dipjyotimetia/agent-knowledge-factory/internal/feedback"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/learning/discovery"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/storage/postgres"
 	"github.com/spf13/cobra"
@@ -68,7 +69,9 @@ func (f *learningFlags) service(cmd *cobra.Command, operator bool) (*discovery.S
 	if err != nil {
 		return nil, cfg, nil, err
 	}
-	return discovery.New(db, id, cfg.Learning), cfg, db.Close, nil
+	svc := discovery.New(db, id, cfg.Learning)
+	svc.Feedback = feedback.Discovery{Store: feedback.Store{DB: db}, Workspace: id}
+	return svc, cfg, db.Close, nil
 }
 
 func printJSON(out io.Writer, v any) error {

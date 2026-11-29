@@ -1,0 +1,7 @@
+{
+  "knowledge_uri": "kb://banking/events/movement-lifecycle",
+  "revision": "3f2a9c1d5b7e4a60918c2d4e6f8a0b1c3d5e7f90",
+  "observation": "The documented deduplication key is outdated: it should be eventId.",
+  "agent_run_id": "run-2026-11-29-17",
+  "source_event_id": "fb-2026-11-29-17-1"
+}

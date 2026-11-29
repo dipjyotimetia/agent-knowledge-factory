@@ -9,6 +9,7 @@ import (
 
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/auth"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/domain"
+	"github.com/dipjyotimetia/agent-knowledge-factory/internal/feedback"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/traces"
 	"github.com/google/uuid"
 )
@@ -61,6 +62,15 @@ func (m *Memory) Status(_ context.Context, workspaceID, id string) (domain.Gap, 
 		return domain.Gap{}, ErrNotFound
 	}
 	return gap, nil
+}
+
+// FeedbackAs stores an observation for an authenticated principal.
+func (m *Memory) FeedbackAs(ctx context.Context, fb domain.Feedback, principal auth.Principal) (feedback.Ack, error) {
+	if principal.WorkspaceID != fb.WorkspaceID {
+		return feedback.Ack{}, ErrNotFound
+	}
+	id, err := m.Feedback(ctx, fb)
+	return feedback.Ack{ID: id, Status: feedback.StatusNew}, err
 }
 
 // Feedback stores an observation and returns its id.

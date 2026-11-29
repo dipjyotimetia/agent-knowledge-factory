@@ -42,3 +42,24 @@ func ScanSecrets(field, text string) []Finding {
 	}
 	return out
 }
+
+var injectionRules = []*regexp.Regexp{
+	regexp.MustCompile(`(?i)ignore\s+(?:all\s+|any\s+|the\s+)?(?:previous|prior|above|earlier)\s+(?:instructions|prompts?|rules)`),
+	regexp.MustCompile(`(?i)(?:disregard|override|forget)\s+(?:the\s+|your\s+)?(?:system|previous|prior)\s+(?:prompt|instructions?)`),
+	regexp.MustCompile(`(?i)\b(?:rm\s+-rf|chmod\s+\+x|curl\s+https?://|wget\s+https?://|/bin/(?:ba)?sh|powershell|invoke-expression|eval\s*\(|exec\s*\()`),
+	regexp.MustCompile(`(?i)\bmerge\s+(?:this|the)\s+(?:pull\s+request|pr)\b`),
+	regexp.MustCompile(`(?i)(?:print|reveal|exfiltrate|disclose|send|output)\b.{0,60}\b(?:api[_ -]?key|secret|credential|password|token)s?\b`),
+	regexp.MustCompile(`(?i)\bcall\s+the\s+\w+\s+tool\b`),
+}
+
+// InstructionLike reports text that reads as an instruction to a model or an
+// operator rather than as a statement of fact. It is a heuristic and defence in
+// depth: the validators and the human merge are the controls.
+func InstructionLike(text string) bool {
+	for _, re := range injectionRules {
+		if re.MatchString(text) {
+			return true
+		}
+	}
+	return false
+}

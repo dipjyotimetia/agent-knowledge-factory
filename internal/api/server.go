@@ -12,6 +12,7 @@ import (
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/auth"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/buildinfo"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/experience"
+	"github.com/dipjyotimetia/agent-knowledge-factory/internal/feedback"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/gaps"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/index"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/learning/discovery"
@@ -58,6 +59,8 @@ type Server struct {
 	Experience *experience.Service
 	// Learning is the KF-27 candidate reader. Nil or disabled answers 503.
 	Learning *discovery.Service
+	// Feedback is the KF-29 store. Nil answers 503 feedback_unavailable.
+	Feedback *feedback.Store
 }
 
 // New constructs the HTTP API.
@@ -95,6 +98,11 @@ func (s *Server) Handler() http.Handler {
 	protected.HandleFunc("GET /v1/experience/runs", s.listExperienceRuns)
 	protected.HandleFunc("GET /v1/experience/runs/{run_id}", s.showExperienceRun)
 	protected.HandleFunc("GET /v1/experience/stats", s.experienceStats)
+	protected.HandleFunc("POST /v1/feedback", s.postFeedback)
+	protected.HandleFunc("GET /v1/feedback", s.listFeedback)
+	protected.HandleFunc("GET /v1/feedback/{id}", s.showFeedback)
+	protected.HandleFunc("POST /v1/feedback/{id}/classification", s.classifyFeedback)
+	protected.HandleFunc("POST /v1/feedback/{id}/dismissal", s.dismissFeedback)
 	protected.HandleFunc("GET /v1/learning-candidates", s.listLearningCandidates)
 	protected.HandleFunc("GET /v1/learning-candidates/{id}", s.showLearningCandidate)
 	if s.authn != nil {

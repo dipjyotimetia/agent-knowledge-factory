@@ -6,7 +6,9 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/dipjyotimetia/agent-knowledge-factory/internal/auth"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/domain"
+	"github.com/dipjyotimetia/agent-knowledge-factory/internal/feedback"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/gaps"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/storage/postgres"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/testutil"
@@ -161,5 +163,69 @@ func resetGaps(t *testing.T, ids ...string) {
 				t.Fatal(err)
 			}
 		}
+	}
+}
+
+// 29-C/29-F: the intake service stores feedback for the authenticated
+// principal and keeps the legacy entry point working with its documented
+// limits: unverified, owned by "unknown" and not de-duplicated without a key.
+func Test29GapsServiceFeedbackUsesThePrincipalAndKeepsTheLegacyEntryPoint(t *testing.T) {
+	admin, app := testutil.OpenMigrated(t)
+	ctx := context.Background()
+	resetGaps(t, "feedback-intake", "feedback-intake-b")
+	for _, id := range []string{"feedback-intake", "feedback-intake-b"} {
+		if err := admin.CreateWorkspace(ctx, postgres.Workspace{ID: id, DisplayName: id, KnowledgeRepo: "k", PublishedSHA: "abc12345"}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	svc := gaps.NewService(app)
+	fb := domain.Feedback{WorkspaceID: "feedback-intake", KnowledgeURI: "kb://banking/events/movement-lifecycle", Revision: "abc12345",
+		Observation: "The documented key is outdated: it should be eventId.", SourceEventID: "k-1"}
+	alice := auth.Principal{WorkspaceID: "feedback-intake", Role: auth.RoleAgent, ActorID: "alice"}
+	first, err := svc.FeedbackAs(ctx, fb, alice)
+	if err != nil || first.Status != feedback.StatusClassified {
+		t.Fatalf("submit: %+v %v", first, err)
+	}
+	if again, err := svc.FeedbackAs(ctx, fb, alice); err != nil || !again.Duplicate || again.ID != first.ID {
+		t.Fatalf("replay: %+v %v", again, err)
+	}
+	if _, err := svc.FeedbackAs(ctx, fb, auth.Principal{WorkspaceID: "feedback-intake-b", Role: auth.RoleAgent, ActorID: "alice"}); !errors.Is(err, feedback.ErrNotFound) {
+		t.Fatalf("a credential of another workspace stored feedback: %v", err)
+	}
+	// Legacy entry point: no principal, no key.
+	legacy := fb
+	legacy.SourceEventID = ""
+	id1, err := svc.Feedback(ctx, legacy)
+	if err != nil {
+		t.Fatal(err)
+	}
+	id2, err := svc.Feedback(ctx, legacy)
+	if err != nil || id1 == id2 {
+		t.Fatalf("legacy submissions must not be de-duplicated: %s %s %v", id1, id2, err)
+	}
+	rec, err := feedback.Store{DB: app}.Get(ctx, "feedback-intake", id1)
+	if err != nil || rec.ActorID != "unknown" || rec.Class.Authority != feedback.AuthorityUnverified || rec.Channel != feedback.ChannelMCP {
+		t.Fatalf("legacy record: %+v %v", rec, err)
+	}
+	// A secret keeps both error identities and stores nothing.
+	secret := fb
+	secret.SourceEventID, secret.Observation = "k-2", "token is AKIAABCDEFGHIJKLMNOP"
+	if _, err := svc.FeedbackAs(ctx, secret, alice); !errors.Is(err, gaps.ErrSecret) || !errors.Is(err, feedback.ErrSecret) {
+		t.Fatalf("secret: %v", err)
+	}
+	if found, err := svc.AuditContains(ctx, "feedback-intake", "AKIAABCDEFGHIJKLMNOP"); err != nil || found {
+		t.Fatalf("the secret reached the audit chain: %v %v", found, err)
+	}
+	// The global queries are gone. There is no way to read or consume the
+	// workspace's observations as a group.
+	if _, ok := any(svc).(interface {
+		UnreadFeedback(context.Context, string) ([]string, error)
+	}); ok {
+		t.Fatal("UnreadFeedback is back")
+	}
+	if _, ok := any(svc).(interface {
+		ConsumeFeedback(context.Context, string) error
+	}); ok {
+		t.Fatal("ConsumeFeedback is back")
 	}
 }

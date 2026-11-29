@@ -65,6 +65,11 @@ sources:
       - contracts/avro/movement-lifecycle-event.avsc
     classification:
       contracts/avro/: contract
+# Human feedback is always classified by deterministic rules. The optional model
+# classifier is off. It also needs curation.model.enabled and allow_data_transfer.
+# See docs/operations-guide.md#human-feedback-kf-29.
+feedback:
+  model_classifier: false
 curation:
   # No extractor is enabled by default. The banking demo names its rule here.
   # Another domain lists its own under curation.extractors instead.

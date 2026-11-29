@@ -16,7 +16,7 @@ type Detector interface {
 
 // DefaultDetectors returns the KF-27 detectors.
 func DefaultDetectors() []Detector {
-	return []Detector{RetrievalMissDetector{}, KnowledgeFailureDetector{}, CorrectionDetector{}}
+	return []Detector{RetrievalMissDetector{}, KnowledgeFailureDetector{}, CorrectionDetector{}, FeedbackDetector{}}
 }
 
 // severityOf is the trusted severity policy. An agent cannot influence it.
@@ -112,6 +112,18 @@ func (CorrectionDetector) Name() string { return "human-correction" }
 // Detect implements Detector.
 func (CorrectionDetector) Detect(run Run) []Signal {
 	a := Analyse(run)
+	if run.Corrections != nil {
+		// A correction whose feedback was classified as local (a preference, a
+		// task note, an exception, a review comment, unknown or queued) is not
+		// a hypothesis about shared knowledge and is not counted.
+		kept := a.Corrections[:0:0]
+		for _, ev := range a.Corrections {
+			if run.Corrections[ev.ID] != ClassLocal {
+				kept = append(kept, ev)
+			}
+		}
+		a.Corrections = kept
+	}
 	if len(a.Corrections) == 0 {
 		return nil
 	}
