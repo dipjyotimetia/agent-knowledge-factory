@@ -1,0 +1,49 @@
+docs/architecture.md
+  s_5d1260936872fb::t_6dae6bb0feb3d3 40-45
+docs/operations-guide.md
+  s_5d1260936872fb::t_87e3203c1f0cf7 333-334,428,481-485,518-522,549-550,579-596
+docs/plan-status.md
+  s_5d1260936872fb::t_c2839533655d4f 28,46-50
+docs/runbooks/agentic-curator.md
+  s_5d1260936872fb::t_e5e86cbea2c1ac 22
+docs/runbooks/experience-ingestion.md
+  s_54729c6f92a474::t_b2361ed9fd2515 123-124
+docs/runbooks/gap-discovery.md
+  s_5d1260936872fb::t_120e43eb2d2599 37,108
+docs/security.md
+  s_083cba5d69327b::t_f1849afbd06be3 102-118
+examples/banking/config.yaml
+  s_5d1260936872fb::t_1a3243afdbbd87 68-72
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "d0e940177109555fa194669b7c9c285bac4edb73",
+  "prompts": {},
+  "sessions": {
+    "s_083cba5d69327b": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "agent-a7222f148d1468fd2",
+        "model": "unknown"
+      },
+      "human_author": "Dipjyoti Metia <dipjyotimetia@gmail.com>"
+    },
+    "s_54729c6f92a474": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "8c144ad6-c1a2-4528-829a-60c970a4e6c3",
+        "model": "unknown"
+      },
+      "human_author": "Dipjyoti Metia <dipjyotimetia@gmail.com>"
+    },
+    "s_5d1260936872fb": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "agent-a74983056a2528450",
+        "model": "unknown"
+      },
+      "human_author": "Dipjyoti Metia <dipjyotimetia@gmail.com>"
+    }
+  }
+}
