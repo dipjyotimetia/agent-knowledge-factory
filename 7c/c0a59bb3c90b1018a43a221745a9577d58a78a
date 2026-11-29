@@ -1,0 +1,53 @@
+docs/architecture.md
+  s_cf154f16d6944c::t_53a358634a52bb 46-51
+docs/operations-guide.md
+  s_cf154f16d6944c::t_245afc8e81bcf9 333-337,486,530,585-596,698
+docs/plan-status.md
+  s_0178c01955f5f6::t_92e5eb5ce8437b 52-55
+docs/runbooks/agentic-curator.md
+  s_cf154f16d6944c::t_f2a582a6fe4e21 116-119
+docs/runbooks/gap-discovery.md
+  s_cf154f16d6944c::t_66c0f9a5f79db6 109
+docs/runbooks/procedure-mining.md
+  s_0178c01955f5f6::t_5807a330de9889 1-90
+docs/security.md
+  s_cf154f16d6944c::t_a71e8a9257e519 119-135
+examples/banking/README.md
+  s_0178c01955f5f6::t_fd44dd46b5aaac 26-29
+examples/banking/config.yaml
+  s_0178c01955f5f6::t_5b4464a2c262cd 44-57
+internal/api/procedure_learning_test.go
+  s_cf154f16d6944c::t_b22eedf5715daf 1-105
+internal/demo/procedure_live_test.go
+  s_cf154f16d6944c::t_f75a2a1cb31dca 1-76
+internal/learning/doc.go
+  s_cf154f16d6944c::t_eabf0d27d02ace 13-15
+internal/learning/procedure/db_test.go
+  s_cf154f16d6944c::t_d10825564c97c6 6,256,260,399,402,408
+internal/learning/procedure/hook.go
+  s_cf154f16d6944c::t_84504b058abe51 120
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "7cc0a59bb3c90b1018a43a221745a9577d58a78a",
+  "prompts": {},
+  "sessions": {
+    "s_0178c01955f5f6": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "agent-a0af6c414b0a6da53",
+        "model": "unknown"
+      },
+      "human_author": "Dipjyoti Metia <dipjyotimetia@gmail.com>"
+    },
+    "s_cf154f16d6944c": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "agent-a096e0dd5ae5f93f8",
+        "model": "unknown"
+      },
+      "human_author": "Dipjyoti Metia <dipjyotimetia@gmail.com>"
+    }
+  }
+}
