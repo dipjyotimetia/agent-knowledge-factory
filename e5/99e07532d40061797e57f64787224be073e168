@@ -1,0 +1,27 @@
+docs/architecture.md
+  s_0178c01955f5f6::t_82c2de1c05b399 43-46
+docs/operations-guide.md
+  s_0178c01955f5f6::t_89765fcae620e4 343-344,474,611-621,682,695
+docs/plan-status.md
+  s_0178c01955f5f6::t_fbd39107fd6096 30,56-59
+docs/runbooks/data-access.md
+  s_0178c01955f5f6::t_3e997d46ae94c0 1-141
+docs/security.md
+  s_0178c01955f5f6::t_087d0a7a5de5b5 80-93
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "e599e07532d40061797e57f64787224be073e168",
+  "prompts": {},
+  "sessions": {
+    "s_0178c01955f5f6": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "agent-a0af6c414b0a6da53",
+        "model": "unknown"
+      },
+      "human_author": "Dipjyoti Metia <dipjyotimetia@gmail.com>"
+    }
+  }
+}
