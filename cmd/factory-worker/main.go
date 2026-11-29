@@ -17,6 +17,7 @@ import (
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/curator"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/gaps"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/index"
+	"github.com/dipjyotimetia/agent-knowledge-factory/internal/investigation"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/learning/discovery"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/model"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/publication"
@@ -112,12 +113,10 @@ func main() {
 			return workflows.EvidenceFromConfig(ctx, cfg, os.Getenv)
 		},
 	}
-	if os.Getenv("AKF_MODEL_API_KEY") != "" {
-		steps.Advisor = model.Gate{Provider: &model.OpenAI{
-			BaseURL: envOr("AKF_MODEL_BASE_URL", "https://api.openai.com/v1"),
-			APIKey:  os.Getenv("AKF_MODEL_API_KEY"),
-			Model:   os.Getenv("AKF_MODEL_NAME"),
-		}, MaxTokens: tokens}
+	agentic, err := agenticFromConfig(cfg, attempts, log)
+	if err != nil {
+		log.Error("curator", "err", err)
+		os.Exit(1)
 	}
 	if cfg.Learning.DiscoveryEnabled {
 		paused := os.Getenv("AKF_PAUSE_INTAKE") == "1"
@@ -131,7 +130,7 @@ func main() {
 			}
 		}
 	}
-	w.RegisterActivity(&workflows.InvestigationActivities{Store: attempts, Steps: steps, Starter: starter, Reminder: reminder, ParkAfter: park, PauseIntake: os.Getenv("AKF_PAUSE_INTAKE") == "1"})
+	w.RegisterActivity(&workflows.InvestigationActivities{Store: attempts, Steps: steps, Starter: starter, Reminder: reminder, ParkAfter: park, PauseIntake: os.Getenv("AKF_PAUSE_INTAKE") == "1", Agentic: agentic})
 	workerCtx, stop := signal.NotifyContext(ctx, syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
 	go pollPublications(workerCtx, log, releases)
@@ -145,6 +144,44 @@ func main() {
 		log.Error("worker", "err", err)
 		os.Exit(1)
 	}
+}
+
+// agenticFromConfig builds the bounded curator settings. A model provider is
+// created only when curation.model.enabled is set. An API key in the
+// environment does not enable anything by itself.
+func agenticFromConfig(cfg config.Config, attempts investigation.Store, log *slog.Logger) (*workflows.Agentic, error) {
+	budget, err := workflows.BudgetFromConfig(cfg)
+	if err != nil {
+		return nil, err
+	}
+	agentic := &workflows.Agentic{Store: attempts, Budget: budget, Paths: curator.PathPolicy{AllowedPrefixes: cfg.Curation.AllowedPaths}}
+	mc := cfg.Curation.Model
+	key := os.Getenv("AKF_MODEL_API_KEY")
+	if mc == nil || !mc.Enabled {
+		if key != "" {
+			log.Warn("AKF_MODEL_API_KEY is set but curation.model.enabled is not, so no model is used")
+		}
+		return agentic, nil
+	}
+	if key == "" {
+		return nil, errors.New("curation.model.enabled needs AKF_MODEL_API_KEY")
+	}
+	agentic.Provider = &model.OpenAI{BaseURL: firstNonEmpty(os.Getenv("AKF_MODEL_BASE_URL"), mc.BaseURL, "https://api.openai.com/v1"), APIKey: key,
+		Model: firstNonEmpty(os.Getenv("AKF_MODEL_NAME"), mc.Name)}
+	agentic.Policy = curator.ModelPolicy{Enabled: true, AllowDataTransfer: mc.AllowDataTransfer}
+	if !mc.AllowDataTransfer {
+		log.Warn("curation.model.allow_data_transfer is false, so the model will not receive content and attempts will abstain")
+	}
+	return agentic, nil
+}
+
+func firstNonEmpty(values ...string) string {
+	for _, v := range values {
+		if v != "" {
+			return v
+		}
+	}
+	return ""
 }
 
 func hybridIndex(db *postgres.DB) *index.Service {

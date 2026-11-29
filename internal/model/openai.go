@@ -13,28 +13,56 @@ import (
 	"strings"
 	"time"
 
+	"net/url"
+
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/curator"
+	"github.com/dipjyotimetia/agent-knowledge-factory/internal/policy"
 )
 
-// Provider completes a bounded JSON prompt.
-type Provider interface {
-	Name() string
-	Complete(ctx context.Context, req Request) (Response, error)
+var _ curator.Completer = (*OpenAI)(nil)
+
+// checkEndpoint requires TLS, except for a loopback test server.
+func checkEndpoint(base string) error {
+	u, err := url.Parse(base)
+	if err != nil || u.Host == "" {
+		return fmt.Errorf("%w: model base url is invalid", ErrRefused)
+	}
+	switch u.Scheme {
+	case "https":
+		return nil
+	case "http":
+		switch u.Hostname() {
+		case "127.0.0.1", "::1", "localhost":
+			return nil
+		}
+	}
+	return fmt.Errorf("%w: model base url must use https", ErrRefused)
 }
 
-// Request is model input. It must not contain golden answers.
-type Request struct {
-	System    string
-	User      string
-	MaxTokens int
-}
+// Provider completes a bounded prompt. It is the curator's provider
+// interface. A Provider cannot choose a tool, a host or a credential.
+type Provider = curator.Completer
 
-// Response is model output plus token counts.
-type Response struct {
-	Text         string
-	InputTokens  int
-	OutputTokens int
-}
+// Request is model input. It must not contain golden answers, secrets or raw
+// traces. The curator redacts and bounds it before this point.
+type Request = curator.CompletionRequest
+
+// Response is model output plus the provider's token counts.
+type Response = curator.CompletionResponse
+
+// StatusError is a non-200 provider reply. The curator retries 429 and 5xx a
+// bounded number of times and abstains on any other status.
+type StatusError struct{ Status int }
+
+func (e *StatusError) Error() string { return fmt.Sprintf("model status %d", e.Status) }
+
+// ProviderStatus exposes the HTTP status to the curator.
+func (e *StatusError) ProviderStatus() int { return e.Status }
+
+var _ curator.ProviderError = (*StatusError)(nil)
+
+// ErrRefused means the adapter would not send the request.
+var ErrRefused = errors.New("model request refused before sending")
 
 // OpenAI talks to a Chat Completions compatible endpoint.
 type OpenAI struct {
@@ -57,8 +85,15 @@ func (o *OpenAI) Complete(ctx context.Context, req Request) (Response, error) {
 	if o.APIKey == "" {
 		return Response{}, errors.New("model api key is not configured")
 	}
-	if req.MaxTokens <= 0 || req.MaxTokens > 4000 {
+	if req.MaxTokens <= 0 {
 		req.MaxTokens = 800
+	}
+	req.MaxTokens = min(req.MaxTokens, curator.HardMaxOutputTokens)
+	if err := checkEndpoint(o.BaseURL); err != nil {
+		return Response{}, err
+	}
+	if len(policy.ScanSecrets("prompt", req.System+"\n"+req.User)) > 0 {
+		return Response{}, fmt.Errorf("%w: prompt matches a secret pattern", ErrRefused)
 	}
 	payload := map[string]any{
 		"model": o.Name(),
@@ -83,7 +118,10 @@ func (o *OpenAI) Complete(ctx context.Context, req Request) (Response, error) {
 	if client == nil {
 		client = &http.Client{Timeout: 30 * time.Second}
 	}
-	resp, err := client.Do(httpReq)
+	// The credential must never follow a redirect to another host.
+	noRedirect := *client
+	noRedirect.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+	resp, err := noRedirect.Do(httpReq)
 	if err != nil {
 		return Response{}, err
 	}
@@ -93,7 +131,7 @@ func (o *OpenAI) Complete(ctx context.Context, req Request) (Response, error) {
 		return Response{}, err
 	}
 	if resp.StatusCode != http.StatusOK {
-		return Response{}, fmt.Errorf("model status %d", resp.StatusCode)
+		return Response{}, &StatusError{Status: resp.StatusCode}
 	}
 	var decoded struct {
 		Choices []struct {
@@ -174,6 +212,17 @@ func Propose(ctx context.Context, provider Provider, req curator.Request, maxTok
 	}
 	if err := curator.Validate(req, prop); err != nil {
 		return curator.Proposal{}, err
+	}
+	// Legacy output is accepted only through the span-grounded validators.
+	decision, err := curator.AdaptLegacy(req, prop)
+	if err != nil {
+		return curator.Proposal{}, err
+	}
+	if decision.Actionable() {
+		adapted := decision.Proposal()
+		adapted.InputTokens, adapted.OutputTokens = prop.InputTokens, prop.OutputTokens
+		adapted.Model, adapted.Risk = prop.Model, "medium"
+		return adapted, nil
 	}
 	return prop, nil
 }

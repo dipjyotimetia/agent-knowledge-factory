@@ -30,6 +30,9 @@ type InvestigationActivities struct {
 	Reminder    time.Duration
 	ParkAfter   time.Duration
 	PauseIntake bool
+	// Agentic enables the bounded curator for attempts (KF-28). Without it an
+	// attempt uses the deterministic rules and the legacy advisor only.
+	Agentic *Agentic
 }
 
 func (a *InvestigationActivities) PrepareInvestigation(ctx context.Context, in investigation.Input) (bool, error) {
@@ -50,7 +53,7 @@ func (a *InvestigationActivities) PrepareInvestigation(ctx context.Context, in i
 		}
 		steps := a.attemptSteps(in)
 		steps.Evidence = evidence
-		if steps.Advisor != nil {
+		if steps.Advisor != nil && steps.Agentic == nil {
 			steps.Advisor = reservedModel{store: a.Store, in: in, next: steps.Advisor, limit: steps.MaxModelCalls}
 		}
 		prepared, err := steps.Prepare(ctx, in.GapID)
@@ -150,6 +153,12 @@ func (a *InvestigationActivities) ensurePull(ctx context.Context, steps Steps, p
 func (a *InvestigationActivities) attemptSteps(in investigation.Input) Steps {
 	steps := a.Steps
 	steps.attemptID = in.AttemptID
+	steps.attemptIn = in
+	if a.Agentic != nil {
+		agentic := *a.Agentic
+		agentic.Store = a.Store
+		steps.Agentic = &agentic
+	}
 	steps.loadCorpus = func(ctx context.Context) (string, map[string]string, error) {
 		sha, err := a.Store.BaseSHA(ctx, in)
 		if err != nil {

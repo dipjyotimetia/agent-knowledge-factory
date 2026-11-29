@@ -20,6 +20,7 @@ import (
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/evaluations"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/gaps"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/index"
+	"github.com/dipjyotimetia/agent-knowledge-factory/internal/investigation"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/publication"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/publish"
 	"github.com/google/uuid"
@@ -59,9 +60,13 @@ type Steps struct {
 	MaxTokens        int
 	CasesPath        string
 	FetchEvidence    EvidenceLoader
-	attemptID        string
-	loadCorpus       func(context.Context) (string, map[string]string, error)
-	attemptFeedback  func(context.Context) ([]string, error)
+	// Agentic, when set on an investigation attempt, replaces the direct
+	// call to the deterministic curator with the bounded investigation.
+	Agentic         *Agentic
+	attemptIn       investigation.Input
+	attemptID       string
+	loadCorpus      func(context.Context) (string, map[string]string, error)
+	attemptFeedback func(context.Context) ([]string, error)
 }
 
 // Prepared is a validated proposal that has not been published.
@@ -146,6 +151,13 @@ func (s *Steps) Prepare(ctx context.Context, gapID string) (Prepared, error) {
 	if gap.Report.Suggested != nil {
 		suggested = &curator.Edit{Path: gap.Report.Suggested.Path, Old: gap.Report.Suggested.Old, New: gap.Report.Suggested.New}
 	}
+	if s.Agentic != nil && s.attemptID != "" {
+		decision, err := s.investigate(ctx, gap, base, files)
+		if err != nil {
+			return Prepared{}, err
+		}
+		return s.finishPrepare(ctx, gapID, base, files, decision.Proposal())
+	}
 	prop, err := curator.Propose(ctx, curator.Request{
 		GapID:         gapID,
 		Category:      gap.Report.Category,
@@ -161,6 +173,15 @@ func (s *Steps) Prepare(ctx context.Context, gapID string) (Prepared, error) {
 		MaxModelCalls: s.MaxModelCalls,
 		MaxTokens:     s.MaxTokens,
 	})
+	if err != nil {
+		return Prepared{}, err
+	}
+	return s.finishPrepare(ctx, gapID, base, files, prop)
+}
+
+// finishPrepare moves the gap and stores the proposal for any curator result.
+func (s *Steps) finishPrepare(ctx context.Context, gapID, base string, files map[string]string, prop curator.Proposal) (Prepared, error) {
+	gap, err := s.Gaps.Status(ctx, s.Workspace, gapID)
 	if err != nil {
 		return Prepared{}, err
 	}
@@ -517,6 +538,16 @@ func prBody(prop curator.Proposal, diff string) string {
 	b.WriteString("Curator proposal. A human must merge this. The curator cannot.\n\n")
 	for _, claim := range prop.Claims {
 		fmt.Fprintf(&b, "- %s (evidence: %s)\n", claim.Claim, strings.Join(claim.EvidenceIDs, ", "))
+		for _, span := range claim.Spans {
+			fmt.Fprintf(&b, "  - span %s bytes %d-%d lines %d-%d quote sha256 %s\n", span.EvidenceID, span.StartByte, span.EndByte,
+				span.StartLine, span.EndLine, span.QuoteSHA256[:min(12, len(span.QuoteSHA256))])
+		}
+	}
+	if acks := curator.AckSentences(prop.Claims); len(acks) > 0 {
+		b.WriteString("\nThe reviewer must confirm these sentences. They are not machine-verified:\n")
+		for _, sentence := range acks {
+			fmt.Fprintf(&b, "- [ ] %s\n", sentence)
+		}
 	}
 	b.WriteString("\n```\n")
 	b.WriteString(diff)

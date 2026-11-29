@@ -53,7 +53,32 @@ type Source struct {
 	Classification map[string]string `yaml:"classification"`
 }
 
+// Extractor is an explicit deterministic contract extractor. It is data, so a
+// second domain needs configuration, not code. No extractor is built in or
+// enabled by default.
+type Extractor struct {
+	ID                 string `yaml:"id" json:"id"`
+	EvidencePathSuffix string `yaml:"evidence_path_suffix" json:"evidence_path_suffix"`
+	EvidencePattern    string `yaml:"evidence_pattern" json:"evidence_pattern"`
+	KnowledgePattern   string `yaml:"knowledge_pattern" json:"knowledge_pattern"`
+	SchemaPathSuffix   string `yaml:"schema_path_suffix" json:"schema_path_suffix"`
+	SkillSlug          string `yaml:"skill_slug" json:"skill_slug"`
+	SkillDescription   string `yaml:"skill_description" json:"skill_description"`
+}
+
+// ModelConfig is the explicit opt-in for a model provider. Nothing leaves the
+// process unless Enabled and AllowDataTransfer are both true. The API key is
+// read from AKF_MODEL_API_KEY and is never stored in this file.
+type ModelConfig struct {
+	Enabled           bool   `yaml:"enabled" json:"enabled"`
+	AllowDataTransfer bool   `yaml:"allow_data_transfer" json:"allow_data_transfer"`
+	BaseURL           string `yaml:"base_url" json:"base_url"`
+	Name              string `yaml:"name" json:"name"`
+}
+
 // Curation names the deterministic rules and the budgets the worker enforces.
+// The KF-28 fields are omitted from the policy digest while unset, so an
+// upgrade does not orphan queued attempts.
 type Curation struct {
 	Rules             []string `yaml:"rules"`
 	MaxModelCalls     int      `yaml:"max_model_calls"`
@@ -63,6 +88,14 @@ type Curation struct {
 	MaxInvestigations int      `yaml:"max_investigations"`
 	ReviewReminder    string   `yaml:"review_reminder"`
 	ReviewExpiry      string   `yaml:"review_expiry"`
+
+	MaxToolSteps     int          `yaml:"max_tool_steps" json:",omitempty"`
+	MaxWallTime      string       `yaml:"max_wall_time" json:",omitempty"`
+	MaxEvidenceBytes int          `yaml:"max_evidence_bytes" json:",omitempty"`
+	MaxOutputTokens  int          `yaml:"max_output_tokens" json:",omitempty"`
+	AllowedPaths     []string     `yaml:"allowed_paths" json:",omitempty"`
+	Extractors       []Extractor  `yaml:"extractors" json:",omitempty"`
+	Model            *ModelConfig `yaml:"model" json:",omitempty"`
 }
 
 // Limits returns the budgets, using the banking defaults when a value is unset.
@@ -78,6 +111,37 @@ func (c Curation) Limits() (calls, fetches, tokens int) {
 		tokens = 8000
 	}
 	return calls, fetches, tokens
+}
+
+// WallTime parses max_wall_time. Zero means the default.
+func (c Curation) WallTime() (time.Duration, error) {
+	if c.MaxWallTime == "" {
+		return 0, nil
+	}
+	d, err := time.ParseDuration(c.MaxWallTime)
+	if err != nil || d < time.Second || d > 10*time.Minute {
+		return 0, fmt.Errorf("curation max_wall_time must be a duration between 1s and 10m")
+	}
+	return d, nil
+}
+
+// Validate checks the KF-28 settings. It does not compile extractor patterns.
+// The curator does that when the worker starts.
+func (c Curation) Validate() error {
+	if _, err := c.WallTime(); err != nil {
+		return err
+	}
+	for _, v := range []int{c.MaxModelCalls, c.MaxSourceFetches, c.MaxTokens, c.MaxToolSteps, c.MaxEvidenceBytes, c.MaxOutputTokens} {
+		if v < 0 {
+			return fmt.Errorf("curation limits must not be negative")
+		}
+	}
+	for _, prefix := range c.AllowedPaths {
+		if prefix == "" || strings.HasPrefix(prefix, "/") || strings.Contains(prefix, "..") || strings.HasPrefix(prefix, ".") {
+			return fmt.Errorf("curation allowed_paths entries must be clean relative prefixes")
+		}
+	}
+	return nil
 }
 
 // ReviewWindows returns the review reminder and parking deadlines.
@@ -318,6 +382,9 @@ func Load(path string, lookup Lookup) (Config, error) {
 		return Config{}, err
 	}
 	if err := cfg.Learning.Validate(); err != nil {
+		return Config{}, err
+	}
+	if err := cfg.Curation.Validate(); err != nil {
 		return Config{}, err
 	}
 	if cfg.Learning.DiscoveryEnabled && !cfg.Experience.Enabled {

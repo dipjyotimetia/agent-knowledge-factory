@@ -407,3 +407,107 @@ func Test27UpgradeAddsLearningTablesWithoutTouchingExistingData(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+// 28: the curator ledger tables are additive. Existing gaps and attempts are
+// untouched, every new table has forced row-level security, the runtime role
+// can spend a budget but cannot lift a limit, and actions cannot be rewritten.
+func Test28UpgradeAddsCuratorLedgerWithoutTouchingExistingData(t *testing.T) {
+	ctx := context.Background()
+	admin, name := databaseAtMigration(t, "014", 13)
+	const ws = "curator-upgrade"
+	if err := admin.CreateWorkspace(ctx, postgres.Workspace{ID: ws, DisplayName: ws}); err != nil {
+		t.Fatal(err)
+	}
+	gap, attempt := uuid.NewString(), uuid.NewString()
+	if err := admin.WithWorkspace(ctx, ws, func(ctx context.Context, tx pgx.Tx) error {
+		if _, err := tx.Exec(ctx, `INSERT INTO gap_reports(id,workspace_id,agent_id,task_kind,category,summary,observed,expected,
+			client_event_id,state,dedupe_signature,failure_signature) VALUES ($1,$2,'fixture','test','stale-instruction','s','o','e','p','new','d','f')`, gap, ws); err != nil {
+			return err
+		}
+		_, err := tx.Exec(ctx, `INSERT INTO investigation_attempts(workspace_id,id,gap_id,policy_version,state) VALUES ($1,$2,$3,'legacy','queued')`, ws, attempt, gap)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := admin.Migrate(ctx, migrations.Files); err != nil {
+		t.Fatal(err)
+	}
+	if err := admin.GrantAppRole(ctx, "akf_app"); err != nil {
+		t.Fatal(err)
+	}
+	if err := admin.Migrate(ctx, migrations.Files); err != nil {
+		t.Fatalf("applying again must be a no-op: %v", err)
+	}
+	app, err := postgres.Open(ctx, withDatabaseName(t, appDatabaseURL(), name))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(app.Close)
+	var enforced int
+	if err := admin.WithWorkspace(ctx, ws, func(ctx context.Context, tx pgx.Tx) error {
+		return tx.QueryRow(ctx, `SELECT count(*) FROM pg_class WHERE relname IN
+			('curator_budgets','curator_actions','curator_payloads','curator_decisions') AND relrowsecurity AND relforcerowsecurity`).Scan(&enforced)
+	}); err != nil || enforced != 4 {
+		t.Fatalf("forced row-level security on %d of 4 tables: %v", enforced, err)
+	}
+	insertBudget := `INSERT INTO curator_budgets(workspace_id,attempt_id,max_model_calls,max_source_fetches,max_tokens,max_tool_steps,max_wall_ms,
+		max_evidence_bytes,max_output_tokens,started_at,deadline_at) VALUES ($1,$2,4,20,8000,10,120000,65536,1500,now(),now()+interval '2 minutes')`
+	if err := app.WithWorkspace(ctx, ws, func(ctx context.Context, tx pgx.Tx) error {
+		for _, table := range []string{"curator_budgets", "curator_actions", "curator_payloads", "curator_decisions"} {
+			var n int
+			if err := tx.QueryRow(ctx, "SELECT count(*) FROM "+table).Scan(&n); err != nil || n != 0 {
+				t.Errorf("%s: n=%d err=%v", table, n, err)
+			}
+		}
+		var state string
+		if err := tx.QueryRow(ctx, `SELECT state FROM investigation_attempts WHERE id=$1`, attempt).Scan(&state); err != nil || state != "queued" {
+			t.Errorf("existing attempt: %q %v", state, err)
+		}
+		_, err := tx.Exec(ctx, insertBudget, ws, attempt)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	refused := func(what, sql string, args ...any) {
+		t.Helper()
+		if err := app.WithWorkspace(ctx, ws, func(ctx context.Context, tx pgx.Tx) error {
+			_, err := tx.Exec(ctx, sql, args...)
+			return err
+		}); err == nil {
+			t.Errorf("%s was allowed", what)
+		}
+	}
+	refused("a limit above the hard maximum", `INSERT INTO curator_budgets(workspace_id,attempt_id,max_model_calls,max_source_fetches,max_tokens,max_tool_steps,max_wall_ms,
+		max_evidence_bytes,max_output_tokens,started_at,deadline_at) VALUES ($1,$2,99,20,8000,10,120000,65536,1500,now(),now()+interval '2 minutes')`, ws, uuid.NewString())
+	refused("lifting a call limit", `UPDATE curator_budgets SET max_model_calls=16 WHERE attempt_id=$1`, attempt)
+	refused("spending past the call cap", `UPDATE curator_budgets SET model_calls=5 WHERE attempt_id=$1`, attempt)
+	refused("an unknown action kind", `INSERT INTO curator_actions(workspace_id,attempt_id,seq,step,kind,name,outcome) VALUES ($1,$2,0,0,'shell','x','ok')`, ws, attempt)
+	refused("a raw prompt in a digest column", `INSERT INTO curator_actions(workspace_id,attempt_id,seq,step,kind,name,outcome,input_digest) VALUES ($1,$2,0,0,'model','x','ok','raw prompt')`, ws, attempt)
+	if err := app.WithWorkspace(ctx, ws, func(ctx context.Context, tx pgx.Tx) error {
+		_, err := tx.Exec(ctx, `INSERT INTO curator_actions(workspace_id,attempt_id,seq,step,kind,name,outcome) VALUES ($1,$2,0,0,'model','m','ok')`, ws, attempt)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	refused("rewriting an action", `UPDATE curator_actions SET outcome='denied' WHERE attempt_id=$1`, attempt)
+	refused("deleting an action", `DELETE FROM curator_actions WHERE attempt_id=$1`, attempt)
+	const other = "curator-other"
+	if err := admin.CreateWorkspace(ctx, postgres.Workspace{ID: other, DisplayName: other}); err != nil {
+		t.Fatal(err)
+	}
+	if err := app.WithWorkspace(ctx, other, func(ctx context.Context, tx pgx.Tx) error {
+		var n int
+		if err := tx.QueryRow(ctx, `SELECT count(*) FROM curator_budgets`).Scan(&n); err != nil || n != 0 {
+			t.Errorf("rows visible across workspaces: n=%d err=%v", n, err)
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := app.WithWorkspace(ctx, other, func(ctx context.Context, tx pgx.Tx) error {
+		_, err := tx.Exec(ctx, insertBudget, ws, attempt)
+		return err
+	}); err == nil {
+		t.Error("a workspace wrote a budget row for another workspace")
+	}
+}

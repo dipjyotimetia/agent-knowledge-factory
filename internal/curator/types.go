@@ -1,0 +1,318 @@
+package curator
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"regexp"
+	"strings"
+)
+
+// Decisions. The set is the pre-KF-28 enum. Only update and create-skill carry
+// operations.
+const (
+	DecisionUpdate       = "update"
+	DecisionCreateSkill  = "create-skill"
+	DecisionNoChange     = "no-change"
+	DecisionInsufficient = "insufficient-evidence"
+	DecisionEscalate     = "escalate"
+)
+
+// SchemaVersion of ProposalDecision and of the spans-v1 claim shape.
+const SchemaVersion = 2
+
+// PromptVersion names the prompt and output contract. It changes whenever the
+// prompt text or the strict action schema changes.
+const PromptVersion = "akf-curator/1"
+
+// Abstain reason codes. They are stable, low cardinality and safe to log.
+const (
+	ReasonBudget           = "budget-exhausted"
+	ReasonModelDisabled    = "model-disabled"
+	ReasonDataPolicy       = "data-policy"
+	ReasonModelUnavailable = "model-unavailable"
+	ReasonInvalidOutput    = "invalid-model-output"
+	ReasonForbiddenTool    = "forbidden-tool"
+	ReasonScope            = "scope-violation"
+	ReasonValidation       = "validation-failed"
+	ReasonUnsafeOutput     = "unsafe-output"
+	ReasonSecondaryOnly    = "secondary-only"
+	ReasonConflict         = "conflicting-sources"
+	ReasonNoEvidence       = "no-evidence"
+	ReasonModelAbstained   = "model-abstained"
+	ReasonStaleBase        = "stale-base"
+	ReasonReplay           = "replay-mismatch"
+	ReasonNotKnowledge     = "not-a-knowledge-change"
+	ReasonNoCurator        = "no-curator-configured"
+	ReasonNoChange         = "already-correct"
+)
+
+// InvestigationContext carries identifiers only. Everything else is read
+// through typed, scoped tools, so the workflow history never holds a corpus.
+type InvestigationContext struct {
+	AttemptID        string   `json:"attempt_id"`
+	WorkspaceID      string   `json:"workspace_id"`
+	BaseReleaseID    string   `json:"base_release_id"`
+	GapID            string   `json:"gap_id"`
+	PolicyVersion    string   `json:"policy_version"`
+	AllowedSourceIDs []string `json:"allowed_source_ids"`
+	ExperienceIDs    []string `json:"experience_ids,omitempty"`
+	FeedbackIDs      []string `json:"feedback_ids,omitempty"`
+	Budget           Budget   `json:"budget"`
+}
+
+// EvidenceSpan is an exact byte range of one pinned source snapshot. The quote
+// is not stored: it can be re-read from the snapshot and is checked by hash.
+type EvidenceSpan struct {
+	SnapshotID  string `json:"snapshot_id"`
+	EvidenceID  string `json:"evidence_id"`
+	Digest      string `json:"digest"`
+	StartByte   int    `json:"start_byte"`
+	EndByte     int    `json:"end_byte"`
+	StartLine   int    `json:"start_line"`
+	EndLine     int    `json:"end_line"`
+	QuoteSHA256 string `json:"quote_sha256"`
+}
+
+// Operation is one file change. Replace carries bounded hunks, never a free
+// patch. Old content is identified by digest.
+type Operation struct {
+	Kind      string   `json:"op"`
+	Path      string   `json:"path"`
+	OldDigest string   `json:"old_digest,omitempty"`
+	NewDigest string   `json:"new_digest,omitempty"`
+	Hunks     int      `json:"hunks,omitempty"`
+	Bytes     int      `json:"bytes"`
+	ClaimIDs  []string `json:"claim_ids"`
+}
+
+// EvaluationIntent says what the proposal expects to improve. It is a hint for
+// the KF-22 gate, not a result. A missing test mapping permits publication
+// under existing policy but never verification.
+type EvaluationIntent struct {
+	Queries []string `json:"queries,omitempty"`
+	CaseIDs []string `json:"case_ids,omitempty"`
+}
+
+// ProposalDecision is the structured result of one investigation. It holds a
+// concise evidence-backed summary and no hidden reasoning or prompt text.
+type ProposalDecision struct {
+	SchemaVersion  int    `json:"schema_version"`
+	Decision       string `json:"decision"`
+	Method         string `json:"method"` // extractor, model, legacy-model or none
+	AbstainReason  string `json:"abstain_reason,omitempty"`
+	ReasonDetail   string `json:"reason_detail,omitempty"`
+	Summary        string `json:"summary"`
+	Rationale      string `json:"rationale,omitempty"`
+	Uncertainty    string `json:"uncertainty,omitempty"`
+	Risk           string `json:"risk_level"`
+	BaseSHA        string `json:"base_sha"`
+	BaseTreeDigest string `json:"base_tree_digest"`
+	// Edits and Claims are the grounded change. Edits keep the pre-KF-28 shape
+	// so the review, gate and publication code is shared.
+	Edits            []Edit           `json:"edits,omitempty"`
+	Claims           []Claim          `json:"claims,omitempty"`
+	Operations       []Operation      `json:"operations,omitempty"`
+	AffectedURIs     []string         `json:"affected_knowledge_uris,omitempty"`
+	EvaluationIntent EvaluationIntent `json:"evaluation_intent"`
+	ExperienceIDs    []string         `json:"experience_ids,omitempty"`
+	FeedbackIDs      []string         `json:"feedback_ids,omitempty"`
+	Conflicts        []string         `json:"conflicts,omitempty"`
+	Sources          []Source         `json:"source_revisions,omitempty"`
+	TargetPaths      []string         `json:"target_knowledge_paths,omitempty"`
+	Model            string           `json:"model,omitempty"`
+	PromptVersion    string           `json:"prompt_version,omitempty"`
+	Budget           BudgetUse        `json:"budget"`
+}
+
+// Actionable reports whether the decision carries edits.
+func (d ProposalDecision) Actionable() bool {
+	return d.Decision == DecisionUpdate || d.Decision == DecisionCreateSkill
+}
+
+// Proposal converts the decision into the shared proposal shape that review,
+// the gate and publication already consume.
+func (d ProposalDecision) Proposal() Proposal {
+	p := Proposal{
+		Decision:        d.Decision,
+		Risk:            d.Risk,
+		Model:           d.Model,
+		Conflicts:       append([]string(nil), d.Conflicts...),
+		TargetPaths:     append([]string(nil), d.TargetPaths...),
+		SourceRevisions: append([]Source(nil), d.Sources...),
+	}
+	if p.Model == "" {
+		p.Model = d.Method
+	}
+	if !d.Actionable() {
+		if d.AbstainReason != "" {
+			reason := d.AbstainReason
+			if d.ReasonDetail != "" {
+				reason += ":" + d.ReasonDetail
+			}
+			p.Conflicts = append(p.Conflicts, reason)
+		}
+		return p
+	}
+	p.Edits = append([]Edit(nil), d.Edits...)
+	p.Claims = append([]Claim(nil), d.Claims...)
+	if d.Method == "extractor" {
+		// Extractor edits keep the legacy claim shape and validator.
+		for i := range p.Edits {
+			p.Edits[i].ClaimIDs = nil
+		}
+		for i, c := range p.Claims {
+			p.Claims[i] = Claim{Claim: c.Claim, EvidenceIDs: c.EvidenceIDs}
+		}
+	}
+	p.InputTokens = int(min(d.Budget.Tokens, 1<<30))
+	return p
+}
+
+// Digest is the SHA-256 of the canonical JSON of the decision.
+func (d ProposalDecision) Digest() string {
+	raw, _ := json.Marshal(d)
+	return Sha256Hex(raw)
+}
+
+// Sha256Hex returns the lowercase hex SHA-256 of raw.
+func Sha256Hex(raw []byte) string {
+	sum := sha256.Sum256(raw)
+	return hex.EncodeToString(sum[:])
+}
+
+// DigestOf returns the canonical "sha256:<hex>" form.
+func DigestOf(text string) string { return "sha256:" + Sha256Hex([]byte(text)) }
+
+// Trust maps a server-assigned classification to authority. Source text never
+// chooses its own trust.
+func Trust(classification string) string {
+	switch classification {
+	case "contract", "policy":
+		return "authoritative"
+	default:
+		return "secondary"
+	}
+}
+
+// Authoritative reports whether evidence may justify a normative claim.
+func Authoritative(ev Evidence) bool { return Trust(ev.Classification) == "authoritative" }
+
+// SourceDescriptor describes one allowed source without its content.
+type SourceDescriptor struct {
+	ID             string `json:"id"`
+	SnapshotID     string `json:"snapshot_id,omitempty"`
+	Location       string `json:"location"`
+	Revision       string `json:"revision"`
+	Digest         string `json:"digest"`
+	Classification string `json:"classification"`
+	Trust          string `json:"trust"`
+	Scope          string `json:"scope"`
+	Bytes          int    `json:"bytes"`
+	// ContentAvailable is false for evidence that may not be sent to a
+	// provider (secondary, or matching a secret pattern).
+	ContentAvailable bool `json:"content_available"`
+}
+
+// GapView is what the curator may read about the gap.
+type GapView struct {
+	ID            string
+	Category      string
+	Summary       string
+	Observed      string
+	Expected      string
+	Suggested     *Edit
+	KnowledgeRefs []string
+}
+
+// BaseView is the pinned release the proposal is made against.
+type BaseView struct {
+	SHA        string
+	TreeDigest string
+	Files      map[string]string
+}
+
+// ExperienceView is a sanitised experience event summary. It is an observation,
+// never evidence. Correction text is not exposed.
+type ExperienceView struct {
+	ID            string   `json:"id"`
+	EventType     string   `json:"event_type"`
+	Outcome       string   `json:"outcome,omitempty"`
+	TaskKind      string   `json:"task_kind,omitempty"`
+	ToolName      string   `json:"tool_name,omitempty"`
+	ErrorCode     string   `json:"error_code,omitempty"`
+	KnowledgeURIs []string `json:"knowledge_uris,omitempty"`
+	HasCorrection bool     `json:"has_correction,omitempty"`
+}
+
+// FeedbackView is one feedback observation. It is untrusted text.
+type FeedbackView struct {
+	ID           string `json:"id"`
+	KnowledgeURI string `json:"knowledge_uri"`
+	Revision     string `json:"revision"`
+	Observation  string `json:"observation"`
+}
+
+// Backend is the only door from the curator to stored data. Every method is
+// scoped by the context identifiers and must refuse anything outside them.
+// It has no write method, no credential accessor and no URL fetch.
+type Backend interface {
+	Gap(ctx context.Context, ic InvestigationContext) (GapView, error)
+	Base(ctx context.Context, ic InvestigationContext) (BaseView, error)
+	Sources(ctx context.Context, ic InvestigationContext) ([]SourceDescriptor, error)
+	Evidence(ctx context.Context, ic InvestigationContext, id string) (Evidence, error)
+	Experience(ctx context.Context, ic InvestigationContext, id string) (ExperienceView, error)
+	Feedback(ctx context.Context, ic InvestigationContext, id string) (FeedbackView, error)
+}
+
+// CompletionRequest is model input. It never carries golden answers, secrets
+// or raw traces.
+type CompletionRequest struct {
+	System    string
+	User      string
+	MaxTokens int
+}
+
+// CompletionResponse is model output with the provider's token counts.
+type CompletionResponse struct {
+	Text         string
+	InputTokens  int
+	OutputTokens int
+}
+
+// Completer is the provider interface. A provider cannot choose a tool, a
+// host or a credential. It returns text that the curator parses strictly.
+type Completer interface {
+	Name() string
+	Complete(ctx context.Context, req CompletionRequest) (CompletionResponse, error)
+}
+
+// ModelPolicy is the workspace data policy. Both flags must be set before any
+// content leaves the process.
+type ModelPolicy struct {
+	Enabled           bool
+	AllowDataTransfer bool
+}
+
+// ProviderError lets an adapter expose an HTTP status without this package
+// importing it.
+type ProviderError interface {
+	error
+	ProviderStatus() int
+}
+
+// Sentinel errors.
+var (
+	ErrDenied         = errors.New("curator tool request denied")
+	ErrInvalidArgs    = errors.New("curator tool arguments are invalid")
+	ErrNotFound       = errors.New("curator object not found in scope")
+	ErrRateLimited    = errors.New("model provider rate limited")
+	ErrUnavailable    = errors.New("model provider unavailable")
+	ErrReplayMismatch = errors.New("curator replay does not match the ledger")
+)
+
+func normSpace(s string) string { return strings.Join(strings.Fields(s), " ") }
+
+var caseIDRE = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_.:-]{0,63}$`)

@@ -1,8 +1,10 @@
 package config
 
 import (
+	"encoding/json"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 )
@@ -291,5 +293,37 @@ func TestDetectorIdentityCannotBeClaimedByClients(t *testing.T) {
 	}
 	if _, err := Load(write("workspace:\n  workspace_id: banking-demo\nstdio:\n  actor_id: qe-agent\n"), none); err != nil {
 		t.Errorf("ordinary actor rejected: %v", err)
+	}
+}
+
+func Test28CurationSettingsAreValidatedAndDoNotChangeTheDigest(t *testing.T) {
+	// An upgrade must not change the policy version of an unconfigured workspace.
+	raw, err := json.Marshal(Curation{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, key := range []string{"MaxToolSteps", "MaxWallTime", "MaxEvidenceBytes", "MaxOutputTokens", "AllowedPaths", "Extractors", `"Model"`} {
+		if strings.Contains(string(raw), key) {
+			t.Errorf("unset %s changes the curation digest: %s", key, raw)
+		}
+	}
+	for name, c := range map[string]Curation{
+		"negative limit":  {MaxToolSteps: -1},
+		"bad wall":        {MaxWallTime: "soon"},
+		"tiny wall":       {MaxWallTime: "10ms"},
+		"absolute prefix": {AllowedPaths: []string{"/etc"}},
+		"traversal":       {AllowedPaths: []string{"a/../b"}},
+		"hidden":          {AllowedPaths: []string{".git/"}},
+	} {
+		if err := c.Validate(); err == nil {
+			t.Errorf("%s was accepted", name)
+		}
+	}
+	ok := Curation{MaxWallTime: "90s", AllowedPaths: []string{"runbooks/", "skills/"}, Model: &ModelConfig{Enabled: true}}
+	if err := ok.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	if d, _ := ok.WallTime(); d != 90*time.Second {
+		t.Fatalf("wall = %s", d)
 	}
 }

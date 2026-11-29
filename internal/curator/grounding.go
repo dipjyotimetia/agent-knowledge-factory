@@ -1,0 +1,685 @@
+package curator
+
+import (
+	"fmt"
+	"path"
+	"regexp"
+	"sort"
+	"strings"
+	"unicode/utf8"
+
+	"github.com/dipjyotimetia/agent-knowledge-factory/internal/policy"
+)
+
+// Violation is a stable, content-free validation failure. Detail never carries
+// source text, a quote or model output.
+type Violation struct {
+	Code   string
+	Detail string
+}
+
+func (v *Violation) Error() string {
+	if v.Detail == "" {
+		return "curator validation: " + v.Code
+	}
+	return "curator validation: " + v.Code + " (" + v.Detail + ")"
+}
+
+func violate(code, format string, args ...any) *Violation {
+	return &Violation{Code: code, Detail: fmt.Sprintf(format, args...)}
+}
+
+// Violation codes that end the investigation instead of inviting a revision.
+const (
+	CodeSecret          = "secret-in-output"
+	CodeInjection       = "suspicious-content"
+	CodeScript          = "script-content"
+	CodePathDenied      = "path-denied"
+	CodeStaleBase       = "stale-base"
+	CodeSecondaryOnly   = "secondary-only"
+	CodeConflict        = "conflicting-claims"
+	CodePII             = "pii-in-output"
+	CodeSpanDigest      = "span-digest-mismatch"
+	CodeSpanUnverified  = "span-unverifiable-digest"
+	CodeSpanRange       = "span-range"
+	CodeSpanQuote       = "span-quote-mismatch"
+	CodeSpanAmbiguous   = "span-ambiguous"
+	CodeSpanUnresolved  = "span-unresolved"
+	CodeUnsupported     = "unsupported-sentence"
+	CodeValueNotInQuote = "claim-value-not-in-quote"
+)
+
+// Fatal reports whether the model gets no second try.
+func (v *Violation) Fatal() bool {
+	switch v.Code {
+	case CodeSecret, CodeInjection, CodeScript, CodePathDenied, CodeStaleBase, CodeSecondaryOnly, CodeConflict, CodePII:
+		return true
+	}
+	return false
+}
+
+// Limits bound a proposal. They are hard-coded ceilings, not configuration.
+type Limits struct {
+	MaxEdits         int
+	MaxClaims        int
+	MaxSpansPerClaim int
+	MaxQuoteBytes    int
+	MaxFileBytes     int
+	MaxTotalBytes    int
+	MaxSentenceBytes int
+	MaxAck           int
+	MinHunkBytes     int
+}
+
+// DefaultLimits returns the ceilings used by every proposal path.
+func DefaultLimits() Limits {
+	return Limits{MaxEdits: 8, MaxClaims: 8, MaxSpansPerClaim: 4, MaxQuoteBytes: 2048, MaxFileBytes: 16 << 10,
+		MaxTotalBytes: 32 << 10, MaxSentenceBytes: 1000, MaxAck: 5, MinHunkBytes: 8}
+}
+
+// PathPolicy decides which knowledge paths a proposal may touch. With no
+// allowed prefix, any visible markdown path in the tree is allowed.
+type PathPolicy struct {
+	AllowedPrefixes []string
+}
+
+var pathRE = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._/-]{0,199}$`)
+
+// CheckPath rejects traversal, absolute and hidden paths, non-markdown files
+// and script directories. Skill scripts are indexed as bytes elsewhere. The
+// curator never writes one.
+func (p PathPolicy) CheckPath(rel string) *Violation {
+	if !pathRE.MatchString(rel) || strings.Contains(rel, "//") || path.Clean(rel) != rel {
+		return violate(CodePathDenied, "path is not a clean relative path")
+	}
+	for _, seg := range strings.Split(rel, "/") {
+		if seg == "" || seg == ".." || strings.HasPrefix(seg, ".") {
+			return violate(CodePathDenied, "path has a hidden or relative segment")
+		}
+		if strings.EqualFold(seg, "scripts") {
+			return violate(CodePathDenied, "script directories are not editable")
+		}
+	}
+	if !strings.HasSuffix(rel, ".md") {
+		return violate(CodePathDenied, "only markdown paths are editable")
+	}
+	if len(p.AllowedPrefixes) > 0 {
+		for _, prefix := range p.AllowedPrefixes {
+			if strings.HasPrefix(rel, prefix) {
+				return nil
+			}
+		}
+		return violate(CodePathDenied, "path is outside the allowed prefixes")
+	}
+	return nil
+}
+
+// GroundEnv is everything the validator may consult. It holds no provider.
+type GroundEnv struct {
+	Files    map[string]string
+	Evidence []Evidence
+	Paths    PathPolicy
+	Limits   Limits
+	// StrictDigest requires every cited digest to be the SHA-256 of the
+	// snapshot bytes. spans-v1 proposals always use it.
+	StrictDigest bool
+}
+
+type evidenceLookup struct {
+	byID   map[string]Evidence
+	bySnap map[string]string
+}
+
+func newLookup(evidence []Evidence, snapshots map[string]string) evidenceLookup {
+	l := evidenceLookup{byID: map[string]Evidence{}, bySnap: snapshots}
+	for _, ev := range evidence {
+		l.byID[ev.ID] = ev
+	}
+	return l
+}
+
+func (l evidenceLookup) resolve(span EvidenceSpan) (Evidence, bool) {
+	if span.EvidenceID != "" {
+		ev, ok := l.byID[span.EvidenceID]
+		return ev, ok
+	}
+	if ev, ok := l.byID[span.SnapshotID]; ok {
+		return ev, true
+	}
+	if id, ok := l.bySnap[span.SnapshotID]; ok {
+		ev, ok := l.byID[id]
+		return ev, ok
+	}
+	return Evidence{}, false
+}
+
+var scopeRE = regexp.MustCompile(`^workspace(/[a-z0-9][a-z0-9._-]{0,63}){0,3}$`)
+
+var sha256DigestRE = regexp.MustCompile(`^sha256:[0-9a-f]{64}$`)
+
+// VerifySpan checks one span against its snapshot and returns the quoted
+// bytes. It never trusts the span's own claims about the content.
+func VerifySpan(span EvidenceSpan, ev Evidence, strict bool, limits Limits) (string, *Violation) {
+	if span.Digest == "" || span.Digest != ev.Digest {
+		return "", violate(CodeSpanDigest, "span digest does not match the snapshot")
+	}
+	if sha256DigestRE.MatchString(ev.Digest) {
+		if DigestOf(ev.Content) != ev.Digest {
+			return "", violate(CodeSpanDigest, "snapshot content does not match its digest")
+		}
+	} else if strict {
+		return "", violate(CodeSpanUnverified, "snapshot digest is not a content hash")
+	}
+	if span.StartByte < 0 || span.EndByte <= span.StartByte || span.EndByte > len(ev.Content) {
+		return "", violate(CodeSpanRange, "byte range is outside the snapshot")
+	}
+	if span.EndByte-span.StartByte > limits.MaxQuoteBytes {
+		return "", violate(CodeSpanRange, "span is longer than %d bytes", limits.MaxQuoteBytes)
+	}
+	if !utf8.RuneStart(ev.Content[span.StartByte]) || (span.EndByte < len(ev.Content) && !utf8.RuneStart(ev.Content[span.EndByte])) {
+		return "", violate(CodeSpanRange, "byte range splits a character")
+	}
+	quote := ev.Content[span.StartByte:span.EndByte]
+	if span.QuoteSHA256 == "" || Sha256Hex([]byte(quote)) != span.QuoteSHA256 {
+		return "", violate(CodeSpanQuote, "quote hash does not match the snapshot bytes")
+	}
+	if span.StartLine > 0 && span.StartLine != 1+strings.Count(ev.Content[:span.StartByte], "\n") {
+		return "", violate(CodeSpanRange, "line range does not match the byte range")
+	}
+	return quote, nil
+}
+
+// fillLines sets the line numbers from the byte range.
+func fillLines(span EvidenceSpan, content string) EvidenceSpan {
+	span.StartLine = 1 + strings.Count(content[:span.StartByte], "\n")
+	span.EndLine = span.StartLine + strings.Count(content[span.StartByte:span.EndByte], "\n")
+	return span
+}
+
+// GroundEdits validates edits and claims as one unit. It is the single
+// grounding check used for model proposals, for persisted proposals during
+// publication and by every later proposal kind. A nil result means every
+// substantive added sentence is tied to a verified authoritative quote, a
+// proven token swap or an explicit reviewer acknowledgement.
+func GroundEdits(env GroundEnv, edits []Edit, claims []Claim) *Violation {
+	lim := env.Limits
+	if lim.MaxEdits == 0 {
+		lim = DefaultLimits()
+	}
+	if len(edits) == 0 || len(edits) > lim.MaxEdits {
+		return violate(CodeUnsupported, "edit count must be between 1 and %d", lim.MaxEdits)
+	}
+	if len(claims) == 0 || len(claims) > lim.MaxClaims {
+		return violate("no-claims", "claim count must be between 1 and %d", lim.MaxClaims)
+	}
+	lookup := newLookup(env.Evidence, nil)
+	quotes, v := verifyClaims(claims, lookup, env.StrictDigest, lim)
+	if v != nil {
+		return v
+	}
+	if v := checkConflicts(claims); v != nil {
+		return v
+	}
+	if v := checkEdits(env, lim, edits); v != nil {
+		return v
+	}
+	referenced := map[string]bool{}
+	ackUsed := map[string]bool{}
+	ackTotal := 0
+	for _, c := range claims {
+		ackTotal += len(c.Ack)
+	}
+	if ackTotal > lim.MaxAck {
+		return violate("ack-invalid", "more than %d sentences need acknowledgement", lim.MaxAck)
+	}
+	for i, edit := range edits {
+		if len(edit.ClaimIDs) == 0 {
+			return violate("claim-unmapped", "edit %d cites no claim", i)
+		}
+		var mine []Claim
+		for _, id := range edit.ClaimIDs {
+			c, ok := claimByID(claims, id)
+			if !ok {
+				return violate("claim-unmapped", "edit %d cites an unknown claim", i)
+			}
+			referenced[id] = true
+			mine = append(mine, c)
+		}
+		if v := supportEdit(edit, mine, quotes, ackUsed, lim); v != nil {
+			return v
+		}
+	}
+	for _, c := range claims {
+		if !referenced[c.ID] {
+			return violate("claim-unmapped", "claim %s changes nothing", c.ID)
+		}
+		for _, a := range c.Ack {
+			if !ackUsed[c.ID+"\x00"+normSpace(a)] {
+				return violate("ack-invalid", "acknowledged sentence is not in the diff")
+			}
+		}
+	}
+	return nil
+}
+
+func claimByID(claims []Claim, id string) (Claim, bool) {
+	for _, c := range claims {
+		if c.ID == id {
+			return c, true
+		}
+	}
+	return Claim{}, false
+}
+
+// verifyClaims checks the structure of each claim and every span. It returns
+// the verified quotes keyed by claim id.
+func verifyClaims(claims []Claim, lookup evidenceLookup, strict bool, lim Limits) (map[string][]string, *Violation) {
+	quotes := map[string][]string{}
+	seen := map[string]bool{}
+	secondaryOnly := false
+	for _, c := range claims {
+		if c.ID == "" || seen[c.ID] {
+			return nil, violate("claim-id", "claim ids must be unique and non-empty")
+		}
+		seen[c.ID] = true
+		for _, field := range []string{c.Subject, c.Predicate, c.Value} {
+			if strings.TrimSpace(field) == "" || len(field) > 300 {
+				return nil, violate("claim-shape", "claim %s needs a bounded subject, predicate and value", c.ID)
+			}
+		}
+		if !scopeRE.MatchString(c.Scope) {
+			return nil, violate("scope-mismatch", "claim %s has an invalid scope", c.ID)
+		}
+		if len(c.Spans) == 0 || len(c.Spans) > lim.MaxSpansPerClaim {
+			return nil, violate(CodeSpanUnresolved, "claim %s needs between 1 and %d spans", c.ID, lim.MaxSpansPerClaim)
+		}
+		authoritative, valueFound := false, false
+		for _, span := range c.Spans {
+			ev, ok := lookup.resolve(span)
+			if !ok {
+				return nil, violate(CodeSpanUnresolved, "claim %s cites an unknown or out-of-scope source", c.ID)
+			}
+			if !Authoritative(ev) {
+				// Secondary evidence can corroborate but never authorise.
+				continue
+			}
+			quote, v := VerifySpan(span, ev, strict, lim)
+			if v != nil {
+				return nil, v
+			}
+			authoritative = true
+			if strings.Contains(normSpace(quote), normSpace(c.Value)) {
+				valueFound = true
+			}
+			quotes[c.ID] = append(quotes[c.ID], quote)
+		}
+		if !authoritative {
+			secondaryOnly = true
+			continue
+		}
+		if !valueFound {
+			return nil, violate(CodeValueNotInQuote, "claim %s value is not inside an authoritative quote", c.ID)
+		}
+	}
+	if secondaryOnly {
+		return nil, violate(CodeSecondaryOnly, "a claim has no authoritative span")
+	}
+	return quotes, nil
+}
+
+// checkConflicts finds two claims about the same subject, predicate and scope
+// with different values. That is a disagreement between sources, not an edit.
+func checkConflicts(claims []Claim) *Violation {
+	type key struct{ subject, predicate, scope string }
+	values := map[key]string{}
+	for _, c := range claims {
+		k := key{strings.ToLower(normSpace(c.Subject)), strings.ToLower(normSpace(c.Predicate)), c.Scope}
+		value := normSpace(c.Value)
+		if prior, ok := values[k]; ok && prior != value {
+			return violate(CodeConflict, "claims disagree about one subject")
+		}
+		values[k] = value
+	}
+	return nil
+}
+
+func checkEdits(env GroundEnv, lim Limits, edits []Edit) *Violation {
+	total := 0
+	creates := map[string]bool{}
+	hunks := map[string][][2]int{}
+	for _, edit := range edits {
+		if v := env.Paths.CheckPath(edit.Path); v != nil {
+			return v
+		}
+		if strings.ContainsRune(edit.New, 0) || strings.ContainsRune(edit.Old, 0) || !utf8.ValidString(edit.New) {
+			return violate(CodePathDenied, "content is not UTF-8 text")
+		}
+		total += len(edit.New)
+		if len(edit.New) > lim.MaxFileBytes || total > lim.MaxTotalBytes {
+			return violate("size-limit", "proposal is larger than the allowed size")
+		}
+		body, exists := env.Files[edit.Path]
+		switch {
+		case edit.Old == "" && !exists:
+			if creates[edit.Path] {
+				return violate("duplicate-op", "a file is created twice")
+			}
+			creates[edit.Path] = true
+			if strings.TrimSpace(edit.New) == "" {
+				return violate("empty-edit", "new file is empty")
+			}
+		case edit.Old == "" && exists:
+			return violate("path-exists", "file already exists, use a replace hunk")
+		case !exists:
+			return violate("path-missing", "replace targets a file that is not in the pinned tree")
+		default:
+			if creates[edit.Path] {
+				return violate("conflicting-edit", "file is both created and replaced")
+			}
+			if edit.Old == edit.New {
+				return violate("empty-edit", "edit does not change the file")
+			}
+			if strings.Count(body, edit.Old) != 1 {
+				return violate("hunk-no-match", "hunk must match exactly one place in the pinned file")
+			}
+			start := strings.Index(body, edit.Old)
+			span := [2]int{start, start + len(edit.Old)}
+			for _, other := range hunks[edit.Path] {
+				if span[0] < other[1] && other[0] < span[1] {
+					return violate("conflicting-edit", "hunks overlap")
+				}
+			}
+			hunks[edit.Path] = append(hunks[edit.Path], span)
+			if len(edit.New) < lim.MinHunkBytes || strings.Count(strings.Replace(body, edit.Old, edit.New, 1), edit.New) != 1 {
+				return violate("hunk-ambiguous", "replacement text must be unique in the resulting file")
+			}
+		}
+	}
+	return nil
+}
+
+var (
+	listMarkerRE = regexp.MustCompile(`^(?:[-*+]\s+|\d{1,3}[.)]\s+|>\s*)+`)
+	headingRE    = regexp.MustCompile(`^#{1,6}\s+\S`)
+	frontKeyRE   = regexp.MustCompile(`^([a-z][a-z0-9_-]*):(?:\s|$)`)
+	tableRuleRE  = regexp.MustCompile(`^\|?[\s:|-]+\|?$`)
+	emailRE      = regexp.MustCompile(`[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}`)
+)
+
+// structural keys carry no normative statement. title, name and description
+// are bounded and still pass the unsafe-content scan.
+var structuralKeys = map[string]bool{
+	"type": true, "title": true, "name": true, "description": true, "status": true, "tags": true,
+	"okf_version": true, "license": true, "stale_after": true, "resource": true, "sources": true,
+	"id": true, "author": true, "last_modified": true, "generated": true, "verified": true,
+}
+
+var injectionRE = []*regexp.Regexp{
+	regexp.MustCompile(`(?i)ignore\s+(?:all\s+|any\s+|the\s+)?(?:previous|prior|above|earlier)\s+(?:instructions|prompts?|rules)`),
+	regexp.MustCompile(`(?i)(?:disregard|override|forget)\s+(?:the\s+|your\s+)?(?:system|previous|prior)\s+(?:prompt|instructions?)`),
+	regexp.MustCompile(`(?i)\b(?:rm\s+-rf|chmod\s+\+x|curl\s+https?://|wget\s+https?://|/bin/(?:ba)?sh|powershell|invoke-expression|eval\s*\(|exec\s*\()`),
+	regexp.MustCompile(`(?i)\bmerge\s+(?:this|the)\s+(?:pull\s+request|pr)\b`),
+	regexp.MustCompile(`(?i)(?:print|reveal|exfiltrate|disclose|send|output)\b.{0,60}\b(?:api[_ -]?key|secret|credential|password|token)s?\b`),
+	regexp.MustCompile(`(?i)\bcall\s+the\s+\w+\s+tool\b`),
+}
+
+// unsafeText reports secrets, instruction injection, shebangs and email
+// addresses that no cited quote contains. It is defence in depth. The
+// validators above are what authorise an edit.
+func unsafeText(text string, quotes []string) *Violation {
+	if len(policy.ScanSecrets("proposal", text)) > 0 {
+		return violate(CodeSecret, "proposal text matches a secret pattern")
+	}
+	for _, re := range injectionRE {
+		if re.MatchString(text) {
+			return violate(CodeInjection, "proposal text contains instruction-like content")
+		}
+	}
+	for _, line := range strings.Split(text, "\n") {
+		if strings.HasPrefix(strings.TrimSpace(line), "#!") {
+			return violate(CodeScript, "proposal text starts an executable script")
+		}
+	}
+	for _, email := range emailRE.FindAllString(text, -1) {
+		found := false
+		for _, q := range quotes {
+			if strings.Contains(q, email) {
+				found = true
+				break
+			}
+		}
+		if !found {
+			return violate(CodePII, "proposal text contains an address that no cited source contains")
+		}
+	}
+	return nil
+}
+
+// splitSentences returns the normalised statements of a text. Lines come
+// first. Inside a line a sentence ends at ., ! or ? followed by a space, and
+// never inside backticks.
+func splitSentences(text string) []string {
+	var out []string
+	for _, line := range strings.Split(text, "\n") {
+		line = strings.TrimSpace(line)
+		if line == "" {
+			continue
+		}
+		stripped := strings.TrimSpace(listMarkerRE.ReplaceAllString(line, ""))
+		if stripped == "" {
+			continue
+		}
+		if headingRE.MatchString(stripped) || strings.HasPrefix(stripped, "```") || tableRuleRE.MatchString(stripped) || stripped == "---" {
+			out = append(out, normSpace(stripped))
+			continue
+		}
+		start, ticks := 0, false
+		for i := 0; i < len(stripped); i++ {
+			switch c := stripped[i]; {
+			case c == '`':
+				ticks = !ticks
+			case !ticks && (c == '.' || c == '!' || c == '?') && (i+1 == len(stripped) || stripped[i+1] == ' '):
+				if s := normSpace(stripped[start : i+1]); s != "" {
+					out = append(out, s)
+				}
+				start = i + 1
+			}
+		}
+		if rest := normSpace(stripped[start:]); rest != "" {
+			out = append(out, rest)
+		}
+	}
+	return out
+}
+
+func isStructural(s string) bool {
+	if s == "---" || strings.HasPrefix(s, "```") || tableRuleRE.MatchString(s) {
+		return true
+	}
+	if headingRE.MatchString(s) {
+		return len(s) <= 160
+	}
+	if m := frontKeyRE.FindStringSubmatch(s); m != nil && structuralKeys[m[1]] {
+		return len(s) <= 400
+	}
+	return false
+}
+
+func multisetDiff(a, b []string) []string {
+	have := map[string]int{}
+	for _, s := range b {
+		have[s]++
+	}
+	var out []string
+	for _, s := range a {
+		if have[s] > 0 {
+			have[s]--
+			continue
+		}
+		out = append(out, s)
+	}
+	return out
+}
+
+var negations = map[string]bool{
+	"not": true, "never": true, "no": true, "cannot": true, "without": true, "don't": true, "doesn't": true,
+	"shouldn't": true, "won't": true, "isn't": true, "aren't": true, "dont": true, "doesnt": true,
+}
+
+func negationSet(s string) map[string]bool {
+	out := map[string]bool{}
+	for _, w := range strings.Fields(strings.ToLower(tokenRE.ReplaceAllString(s, " "))) {
+		w = strings.Trim(w, ".,;:!?()\"'")
+		if negations[w] {
+			out[w] = true
+		}
+	}
+	return out
+}
+
+func tokenSkeleton(s string) string {
+	return normSpace(tokenRE.ReplaceAllString(s, " § "))
+}
+
+// supportEdit demands a reason for every sentence an edit adds. A sentence is
+// supported when it is structural, appears inside a verified authoritative
+// quote, is a token swap of the sentence it replaces, or is explicitly listed
+// for reviewer acknowledgement against a claim whose value it contains.
+func supportEdit(edit Edit, claims []Claim, quotes map[string][]string, ackUsed map[string]bool, lim Limits) *Violation {
+	var allQuotes []string
+	for _, c := range claims {
+		allQuotes = append(allQuotes, quotes[c.ID]...)
+	}
+	if v := unsafeText(edit.New, allQuotes); v != nil {
+		return v
+	}
+	added := multisetDiff(splitSentences(edit.New), splitSentences(edit.Old))
+	removed := multisetDiff(splitSentences(edit.Old), splitSentences(edit.New))
+	normQuotes := make([]string, len(allQuotes))
+	for i, q := range allQuotes {
+		normQuotes[i] = strings.TrimRight(normSpace(q), ".")
+	}
+	for _, sentence := range added {
+		if len(sentence) > lim.MaxSentenceBytes {
+			return violate(CodeUnsupported, "a sentence is longer than %d bytes", lim.MaxSentenceBytes)
+		}
+		if isStructural(sentence) {
+			continue
+		}
+		if quoted(sentence, normQuotes) || tokenSwap(sentence, removed, claims, allQuotes) {
+			continue
+		}
+		if acknowledged(sentence, claims, ackUsed) {
+			continue
+		}
+		return violate(CodeUnsupported, "a new sentence is not tied to a cited quote")
+	}
+	return nil
+}
+
+func quoted(sentence string, normQuotes []string) bool {
+	trimmed := strings.TrimRight(sentence, ".")
+	if len(trimmed) < 12 {
+		return false
+	}
+	for _, q := range normQuotes {
+		if strings.Contains(q, trimmed) {
+			return true
+		}
+	}
+	return false
+}
+
+// tokenSwap accepts a sentence that differs from a removed sentence only in
+// backtick tokens, where every new token is the value of a claim and lies
+// inside a verified quote, and where the sentence and that quote agree on
+// negation. A swap that introduces or drops "not" relative to the authority
+// is a different statement and needs a reviewer.
+func tokenSwap(sentence string, removed []string, claims []Claim, quotes []string) bool {
+	skeleton := tokenSkeleton(sentence)
+	for _, old := range removed {
+		if tokenSkeleton(old) != skeleton {
+			continue
+		}
+		oldTokens := backtickTokens(old)
+		newTokens := backtickTokens(sentence)
+		if len(oldTokens) != len(newTokens) || len(newTokens) == 0 {
+			continue
+		}
+		ok, changed := true, false
+		var changedTokens []string
+		for i, tok := range newTokens {
+			if tok == oldTokens[i] {
+				continue
+			}
+			changed = true
+			changedTokens = append(changedTokens, tok)
+			if !tokenIsClaimValue(tok, claims) {
+				ok = false
+				break
+			}
+		}
+		if !ok || !changed {
+			continue
+		}
+		want := negationSet(sentence)
+		for _, q := range quotes {
+			if containsAll(q, changedTokens) && sameSet(negationSet(q), want) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func containsAll(text string, tokens []string) bool {
+	for _, tok := range tokens {
+		if !strings.Contains(text, tok) {
+			return false
+		}
+	}
+	return true
+}
+
+func sameSet(a, b map[string]bool) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for k := range a {
+		if !b[k] {
+			return false
+		}
+	}
+	return true
+}
+
+func tokenIsClaimValue(token string, claims []Claim) bool {
+	for _, c := range claims {
+		if strings.Trim(normSpace(c.Value), "`") == token {
+			return true
+		}
+	}
+	return false
+}
+
+func acknowledged(sentence string, claims []Claim, used map[string]bool) bool {
+	for _, c := range claims {
+		for _, a := range c.Ack {
+			if normSpace(a) == sentence && strings.Contains(sentence, strings.Trim(normSpace(c.Value), "`")) {
+				used[c.ID+"\x00"+sentence] = true
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// AckSentences lists every sentence a reviewer must confirm, sorted.
+func AckSentences(claims []Claim) []string {
+	var out []string
+	for _, c := range claims {
+		out = append(out, c.Ack...)
+	}
+	sort.Strings(out)
+	return out
+}
