@@ -133,7 +133,8 @@ type modelAction struct {
 	Args   json.RawMessage `json:"args"`
 }
 
-const maxReplyBytes = 48 << 10
+// maxReplyBytes stays under the 48 KiB replay payload cap in the ledger.
+const maxReplyBytes = 40 << 10
 
 // parseAction decodes a provider reply. The reply must be exactly one JSON
 // object with an action and an args object. Prose, code fences, extra
