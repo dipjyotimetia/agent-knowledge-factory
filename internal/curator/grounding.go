@@ -8,6 +8,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	"github.com/dipjyotimetia/agent-knowledge-factory/internal/knowledge/dataaccess"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/policy"
 )
 
@@ -123,6 +124,11 @@ type GroundEnv struct {
 	// StrictDigest requires every cited digest to be the SHA-256 of the
 	// snapshot bytes. spans-v1 proposals always use it.
 	StrictDigest bool
+	// DataAccess configures the structured data-access contract check (KF-32).
+	// Nil means the default policy and no registry: structure, content and
+	// evidence grounding are still enforced. The publication gate supplies the
+	// source registry.
+	DataAccess *DataAccessGate
 }
 
 type evidenceLookup struct {
@@ -232,6 +238,7 @@ func GroundEdits(env GroundEnv, edits []Edit, claims []Claim) *Violation {
 	if ackTotal > lim.MaxAck {
 		return violate("ack-invalid", "more than %d sentences need acknowledgement", lim.MaxAck)
 	}
+	byEdit := make([][]string, len(edits))
 	for i, edit := range edits {
 		if len(edit.ClaimIDs) == 0 {
 			return violate("claim-unmapped", "edit %d cites no claim", i)
@@ -248,6 +255,12 @@ func GroundEdits(env GroundEnv, edits []Edit, claims []Claim) *Violation {
 		if v := supportEdit(edit, mine, quotes, ackUsed, lim); v != nil {
 			return v
 		}
+		for _, c := range mine {
+			byEdit[i] = append(byEdit[i], quotes[c.ID]...)
+		}
+	}
+	if v := checkDataAccess(env, edits, byEdit); v != nil {
+		return v
 	}
 	for _, c := range claims {
 		if !referenced[c.ID] {
@@ -542,8 +555,14 @@ func supportEdit(edit Edit, claims []Claim, quotes map[string][]string, ackUsed 
 	if v := unsafeText(edit.New, allQuotes); v != nil {
 		return v
 	}
-	added := multisetDiff(splitSentences(edit.New), splitSentences(edit.Old))
-	removed := multisetDiff(splitSentences(edit.Old), splitSentences(edit.New))
+	// The data_access block of a whole data-access page is not prose. It is
+	// parsed, validated and grounded field by field by checkDataAccess, so it
+	// is not read as sentences here. Nothing outside the frontmatter block is
+	// exempted, and a body line shaped like the block is still reviewed.
+	newText := dataaccess.StripBlock(edit.New, dataaccess.FrontmatterKey)
+	oldText := dataaccess.StripBlock(edit.Old, dataaccess.FrontmatterKey)
+	added := multisetDiff(splitSentences(newText), splitSentences(oldText))
+	removed := multisetDiff(splitSentences(oldText), splitSentences(newText))
 	normQuotes := make([]string, len(allQuotes))
 	for i, q := range allQuotes {
 		normQuotes[i] = strings.TrimRight(normSpace(q), ".")

@@ -70,6 +70,8 @@ type BuildEnv struct {
 	Paths   PathPolicy
 	Limits  Limits
 	Model   string
+	// DataAccess configures contract validation (KF-32). Nil is the default.
+	DataAccess *DataAccessGate
 }
 
 var draftDecisions = map[string]bool{DecisionUpdate: true, DecisionCreateSkill: true, DecisionNoChange: true,
@@ -142,7 +144,7 @@ func BuildDecision(ctx context.Context, env BuildEnv, d Draft) (ProposalDecision
 			return ProposalDecision{}, v
 		}
 	}
-	if v := GroundEdits(GroundEnv{Files: s.Base.Files, Evidence: sessionEvidence(s), Paths: env.Paths, Limits: lim, StrictDigest: true}, edits, claims); v != nil {
+	if v := GroundEdits(GroundEnv{Files: s.Base.Files, Evidence: sessionEvidence(s), Paths: env.Paths, Limits: lim, StrictDigest: true, DataAccess: env.DataAccess}, edits, claims); v != nil {
 		return ProposalDecision{}, v
 	}
 	out.Edits, out.Claims, out.Operations = edits, claims, ops

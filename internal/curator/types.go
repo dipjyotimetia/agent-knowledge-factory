@@ -158,8 +158,9 @@ func (d ProposalDecision) Proposal() Proposal {
 	}
 	p.Edits = append([]Edit(nil), d.Edits...)
 	p.Claims = append([]Claim(nil), d.Claims...)
-	if d.Method == "extractor" {
-		// Extractor edits keep the legacy claim shape and validator.
+	if d.Method == "extractor" && !declaresContracts(d.Claims) {
+		// Extractor edits keep the legacy claim shape and validator. A
+		// data-access proposal is already spans-v1 and keeps its spans.
 		for i := range p.Edits {
 			p.Edits[i].ClaimIDs = nil
 		}
@@ -171,6 +172,22 @@ func (d ProposalDecision) Proposal() Proposal {
 		p.InputTokens = int(min(d.Budget.Tokens, 1<<30))
 	}
 	return p
+}
+
+// PredicateDeclaredBy marks a claim that a pinned descriptor declares a
+// data-access contract (KF-32). Such a proposal is spans-v1 from the start.
+const PredicateDeclaredBy = "is-declared-by"
+
+func declaresContracts(claims []Claim) bool {
+	if !Structured(claims) {
+		return false
+	}
+	for _, c := range claims {
+		if c.Predicate != PredicateDeclaredBy {
+			return false
+		}
+	}
+	return true
 }
 
 // Digest is the SHA-256 of the canonical JSON of the decision.
