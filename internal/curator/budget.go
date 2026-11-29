@@ -3,7 +3,6 @@ package curator
 import (
 	"context"
 	"errors"
-	"fmt"
 	"time"
 	"unicode/utf8"
 )
@@ -67,7 +66,12 @@ func (b Budget) Normalize() Budget {
 	if b.MaxWall <= 0 {
 		b.MaxWall = DefaultWall
 	}
-	b.MaxWall = min(b.MaxWall, HardMaxWall)
+	b.MaxWall = min(max(b.MaxWall, time.Second), HardMaxWall)
+	// Floors keep a configured value inside what the database accepts and
+	// leave room for at least one useful call.
+	b.MaxTokens = max(b.MaxTokens, 2*MinOutputTokens)
+	b.MaxEvidenceBytes = max(b.MaxEvidenceBytes, 1024)
+	b.MaxOutputTokens = max(b.MaxOutputTokens, MinOutputTokens)
 	return b
 }
 
@@ -213,11 +217,4 @@ type Ledger interface {
 	// returns the same answer.
 	Decision(ctx context.Context, ic InvestigationContext) (ProposalDecision, bool, error)
 	SaveDecision(ctx context.Context, ic InvestigationContext, d ProposalDecision) error
-}
-
-func (b Budget) validate() error {
-	if b.MaxModelCalls < 1 || b.MaxToolSteps < 1 || b.MaxTokens < MinOutputTokens {
-		return fmt.Errorf("invalid curator budget")
-	}
-	return nil
 }

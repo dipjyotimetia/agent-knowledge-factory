@@ -1,6 +1,7 @@
 package demo_test
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -11,6 +12,7 @@ import (
 	"testing"
 
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/audit"
+	"github.com/dipjyotimetia/agent-knowledge-factory/internal/auth"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/curator"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/domain"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/evaluations"
@@ -21,12 +23,16 @@ import (
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/publish"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/storage/postgres"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/testutil"
+	"github.com/dipjyotimetia/agent-knowledge-factory/internal/traces"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/workflows"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+	"go.temporal.io/sdk/temporal"
 )
 
 const (
+	tracePII          = "kf28-fixture@example.test"
+	traceSecret       = "synthetic-trace-authorization-28"
 	gapObservedCanary = "OBSERVED-CANARY-kf28-4471"
 	readmeID          = "github://dipjyotimetia/distributed-systems/contracts/avro/README.md@8e6680d683ac728f0f089bd60e4a96576ab4ed45"
 )
@@ -223,10 +229,25 @@ func newAgenticFixture(t *testing.T, model curator.Completer, budget curator.Bud
 	}
 	f.baseSHA = strings.Repeat("f", 40)
 	f.gapStore = gaps.NewService(app)
-	f.gap, err = f.gapStore.Report(ctx, domain.GapReport{WorkspaceID: f.ws, AgentRunID: "run-1", TaskKind: "integration-testing",
+	tracePath, err := filepath.EvalSymlinks(filepath.Join(root, "examples/banking/tests/trace.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	traceInput, err := traces.ReadLocal(tracePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	traceInput = bytes.Replace(traceInput, []byte("Please check"), []byte("Contact "+tracePII+". Please check"), 1)
+	traceInput = bytes.Replace(traceInput, []byte("The guide currently"), []byte("Authorization: Bearer "+traceSecret+". The guide currently"), 1)
+	who := auth.Principal{WorkspaceID: f.ws, ActorID: "fixture", Role: auth.RoleAgent}
+	traceRef, err := (traces.Store{DB: app}).Import(ctx, auth.Principal{WorkspaceID: f.ws, ActorID: "operator", Role: auth.RoleCurator}, "run-1", who.ActorID, traceInput)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.gap, err = f.gapStore.ReportAs(ctx, domain.GapReport{WorkspaceID: f.ws, AgentRunID: "run-1", TaskKind: "integration-testing",
 		Category: domain.CategoryStaleInstruction, Summary: "Dedupe guide uses the wrong key",
 		Observed: gapObservedCanary + " The guide identifies an incorrect key", Expected: "The event contract uses eventId",
-		KnowledgeRefs: []string{"kb://banking/events/movement-lifecycle"}, ClientEventID: "primary"}, "fixture")
+		KnowledgeRefs: []string{"kb://banking/events/movement-lifecycle"}, ClientEventID: "primary", TraceRef: &traceRef}, "fixture", who)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -333,8 +354,10 @@ func Test28AAgenticAttemptOpensAGatedPullRequestAndPublishes(t *testing.T) {
 	if model.callCount() != 3 {
 		t.Fatalf("provider calls = %d", model.callCount())
 	}
-	if strings.Contains(model.allPrompts(), "golden") {
-		t.Fatal("golden material in a prompt")
+	for _, leak := range []string{"golden", tracePII, traceSecret, "Please check whether", "The guide currently points"} {
+		if strings.Contains(model.allPrompts(), leak) {
+			t.Fatalf("a prompt carries %q: raw trace or golden material reached the provider", leak)
+		}
 	}
 	// Ledger proof: budget, ordered actions, decision, audit.
 	if f.count(`SELECT model_calls*100+source_fetches*10+tool_steps FROM curator_budgets WHERE workspace_id=$1`, f.ws) != 3*100+1*10+3 {
@@ -491,5 +514,80 @@ func Test28EAgenticModelOffAbstains(t *testing.T) {
 	}
 	if n := f.count(`SELECT count(*) FROM curator_actions WHERE workspace_id=$1 AND kind='model'`, f.ws); n != 0 {
 		t.Fatalf("model actions = %d", n)
+	}
+}
+
+// 28-F: the deterministic banking flow still works through the new attempt
+// path with no model, from configuration alone.
+func Test28FDeterministicBankingFlowThroughTheAttemptPath(t *testing.T) {
+	f := newAgenticFixture(t, nil, curator.Budget{}, nil)
+	f.activities.Steps.Rules = []curator.Rule{curator.BankingDedupeRule()}
+	ctx := context.Background()
+	actionable, err := f.activities.PrepareInvestigation(ctx, f.in)
+	if err != nil || !actionable {
+		t.Fatalf("prepare = %v %v", actionable, err)
+	}
+	if err = f.activities.OpenInvestigation(ctx, f.in); err != nil {
+		t.Fatal(err)
+	}
+	if n := f.count(`SELECT count(*) FROM curator_decisions WHERE workspace_id=$1 AND method='extractor' AND decision='update'`, f.ws); n != 1 {
+		t.Fatalf("decision rows = %d", n)
+	}
+	if n := f.count(`SELECT count(*) FROM curator_actions WHERE workspace_id=$1 AND kind='model'`, f.ws); n != 0 {
+		t.Fatalf("the deterministic path called a model: %d", n)
+	}
+	var body string
+	if err = f.app.WithWorkspace(ctx, f.ws, func(ctx context.Context, tx pgx.Tx) error {
+		return tx.QueryRow(ctx, `SELECT claim_evidence_map::text FROM proposals WHERE id=$1`, f.in.AttemptID).Scan(&body)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	var claims []curator.Claim
+	if err = json.Unmarshal([]byte(body), &claims); err != nil || len(claims) == 0 || curator.Structured(claims) {
+		t.Fatalf("extractor claims must keep the legacy shape: %s %v", body, err)
+	}
+	if _, err = f.forge.HumanMerge(1); err != nil {
+		t.Fatal(err)
+	}
+	if review, err := f.activities.CheckInvestigationReview(ctx, f.in, false); err != nil || review.State != "completed" {
+		t.Fatalf("review %+v %v", review, err)
+	}
+	if _, err = f.release.Process(ctx); err != nil {
+		t.Fatal(err)
+	}
+	current, err := f.gapStore.Status(ctx, f.ws, f.gap.ID)
+	if err != nil || (current.State != domain.StatePublished && current.State != domain.StateVerified) {
+		t.Fatalf("gap %+v %v", current, err)
+	}
+}
+
+// 28-F: the unchanged gates still apply to a model proposal that satisfied the
+// curator's own validators. A proposal whose bundle is not conformant is
+// stopped before any pull request exists.
+func Test28FPublicationGatesStillStopAModelProposal(t *testing.T) {
+	model := &scriptedModel{}
+	f := newAgenticFixture(t, model, curator.Budget{}, nil)
+	readme := f.evidence[0]
+	broken := "---\ntitle: Broken\n\n# Dedupe\n\nexternal consumers must deduplicate by `eventId`\n"
+	draft := f.proposeDraft()
+	draft["operations"] = []any{map[string]any{"op": "create", "path": "events/broken.md", "new_content": broken, "claim_ids": []string{"c1"}}}
+	draft["claims"].([]any)[0].(map[string]any)["evidence_spans"] = []any{map[string]any{"snapshot_id": readme.ID, "digest": readme.Digest,
+		"quote": "external consumers must deduplicate by `eventId`"}}
+	model.replies = []string{agenticReply("propose_patch", draft)}
+	ctx := context.Background()
+	actionable, err := f.activities.PrepareInvestigation(ctx, f.in)
+	if err != nil || !actionable {
+		t.Fatalf("the curator's own validators should accept the draft: %v %v", actionable, err)
+	}
+	err = f.activities.OpenInvestigation(ctx, f.in)
+	if err == nil {
+		t.Fatal("a non-conformant proposal reached the forge")
+	}
+	var app *temporal.ApplicationError
+	if !errors.As(err, &app) || !app.NonRetryable() || app.Type() != "validation" {
+		t.Fatalf("the gate must reject, not fail transiently: %v", err)
+	}
+	if _, err = f.forge.PullRequest(ctx, 1); err == nil {
+		t.Fatal("a pull request was opened")
 	}
 }

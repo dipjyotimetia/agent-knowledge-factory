@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/dipjyotimetia/agent-knowledge-factory/internal/curator"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/experience"
 	"github.com/santhosh-tekuri/jsonschema/v6"
 )
@@ -22,6 +23,8 @@ func TestExamplesMatchSchemas(t *testing.T) {
 		{"schemas/gap-report.schema.json", "schemas/examples/gap-report.json"},
 		{"schemas/proposal.schema.json", "schemas/examples/proposal.json"},
 		{"schemas/learning-candidate.schema.json", "schemas/examples/learning-candidates.json"},
+		{"schemas/proposal.schema.json", "schemas/examples/proposal-v2.json"},
+		{"schemas/curator-decision.schema.json", "schemas/examples/curator-decision.json"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.example, func(t *testing.T) {
@@ -166,5 +169,46 @@ func Test26ExperienceSchemaAgreesWithDecoder(t *testing.T) {
 				t.Errorf("decoder valid = %t, want %t (%v)", got, tc.valid, rej)
 			}
 		})
+	}
+}
+
+// Test28DecisionSchemaAgreesWithTheGoType: a decision built by the curator and
+// every abstention shape satisfy the published schema, and shapes the validators
+// forbid do not.
+func Test28DecisionSchemaAgreesWithTheGoType(t *testing.T) {
+	schema := compileSchema(t, repoRoot(t), "schemas/curator-decision.schema.json")
+	roundTrip := func(d curator.ProposalDecision) any {
+		raw, err := json.Marshal(d)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var v any
+		if err := json.Unmarshal(raw, &v); err != nil {
+			t.Fatal(err)
+		}
+		return v
+	}
+	span := curator.EvidenceSpan{SnapshotID: "s", EvidenceID: "e", Digest: curator.DigestOf("x"), StartByte: 0, EndByte: 1, StartLine: 1, EndLine: 1, QuoteSHA256: curator.Sha256Hex([]byte("x"))}
+	update := curator.ProposalDecision{SchemaVersion: curator.SchemaVersion, Decision: curator.DecisionUpdate, Method: "model", Summary: "s", Risk: "medium",
+		BaseSHA: "sha", BaseTreeDigest: "tree", Edits: []curator.Edit{{Path: "a.md", Old: "o", New: "n", ClaimIDs: []string{"c1"}}},
+		Claims:     []curator.Claim{{Claim: "c", EvidenceIDs: []string{"e"}, ID: "c1", Subject: "s", Predicate: "p", Value: "v", Scope: "workspace", Spans: []curator.EvidenceSpan{span}}},
+		Operations: []curator.Operation{{Kind: "replace", Path: "a.md", Hunks: 1, Bytes: 1, ClaimIDs: []string{"c1"}}}}
+	abstain := curator.ProposalDecision{SchemaVersion: curator.SchemaVersion, Decision: curator.DecisionInsufficient, Method: "none", AbstainReason: curator.ReasonBudget,
+		Summary: "stopped", Risk: "low", Budget: curator.BudgetUse{ModelCalls: 4, Exhausted: "model-calls"}}
+	for name, d := range map[string]curator.ProposalDecision{"update": update, "abstention": abstain} {
+		if err := schema.Validate(roundTrip(d)); err != nil {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+	bad := abstain
+	bad.Decision = "auto-merge"
+	worse := abstain
+	worse.Edits = update.Edits
+	noClaims := update
+	noClaims.Claims = nil
+	for name, d := range map[string]curator.ProposalDecision{"unknown decision": bad, "abstention with edits": worse, "update without claims": noClaims} {
+		if err := schema.Validate(roundTrip(d)); err == nil {
+			t.Errorf("%s validated", name)
+		}
 	}
 }

@@ -101,7 +101,7 @@ func DecodeStrict[T any](raw []byte) (T, error) {
 	dec := json.NewDecoder(bytes.NewReader(raw))
 	dec.DisallowUnknownFields()
 	if err := dec.Decode(&out); err != nil {
-		return out, fmt.Errorf("%w: %v", ErrInvalidArgs, err)
+		return out, fmt.Errorf("%w: %w", ErrInvalidArgs, err)
 	}
 	if _, err := dec.Token(); !errors.Is(err, io.EOF) {
 		return out, fmt.Errorf("%w: trailing data", ErrInvalidArgs)

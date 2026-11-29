@@ -147,7 +147,7 @@ func parseAction(text string) (modelAction, error) {
 	dec.DisallowUnknownFields()
 	var a modelAction
 	if err := dec.Decode(&a); err != nil {
-		return modelAction{}, fmt.Errorf("%w: %v", ErrInvalidArgs, err)
+		return modelAction{}, fmt.Errorf("%w: %w", ErrInvalidArgs, err)
 	}
 	if _, err := dec.Token(); err != io.EOF {
 		return modelAction{}, fmt.Errorf("%w: trailing data", ErrInvalidArgs)

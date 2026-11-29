@@ -167,7 +167,9 @@ func (d ProposalDecision) Proposal() Proposal {
 			p.Claims[i] = Claim{Claim: c.Claim, EvidenceIDs: c.EvidenceIDs}
 		}
 	}
-	p.InputTokens = int(min(d.Budget.Tokens, 1<<30))
+	if d.Method != "extractor" {
+		p.InputTokens = int(min(d.Budget.Tokens, 1<<30))
+	}
 	return p
 }
 

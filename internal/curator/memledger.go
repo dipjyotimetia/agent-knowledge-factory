@@ -56,21 +56,28 @@ func (m *MemoryLedger) Reserve(_ context.Context, ic InvestigationContext, r Res
 		return a.st, nil
 	}
 	u, l := a.st.Used, a.st.Limits
+	reason := ""
 	switch {
 	case u.Overage:
-		return a.st, &ExhaustedError{ExhaustedOverage}
+		reason = ExhaustedOverage
 	case !r.Now.Before(a.st.DeadlineAt):
-		return a.st, &ExhaustedError{ExhaustedWall}
+		reason = ExhaustedWall
 	case u.ModelCalls+r.ModelCalls > l.MaxModelCalls:
-		return a.st, &ExhaustedError{ExhaustedModelCalls}
+		reason = ExhaustedModelCalls
 	case u.SourceFetches+r.SourceFetches > l.MaxSourceFetches:
-		return a.st, &ExhaustedError{ExhaustedSourceFetches}
+		reason = ExhaustedSourceFetches
 	case u.ToolSteps+r.ToolSteps > l.MaxToolSteps:
-		return a.st, &ExhaustedError{ExhaustedToolSteps}
+		reason = ExhaustedToolSteps
 	case u.Tokens+r.Tokens > int64(l.MaxTokens):
-		return a.st, &ExhaustedError{ExhaustedTokens}
+		reason = ExhaustedTokens
 	case u.EvidenceBytes+r.EvidenceBytes > int64(l.MaxEvidenceBytes):
-		return a.st, &ExhaustedError{ExhaustedEvidenceBytes}
+		reason = ExhaustedEvidenceBytes
+	}
+	if reason != "" {
+		if a.st.Used.Exhausted == "" {
+			a.st.Used.Exhausted = reason
+		}
+		return a.st, &ExhaustedError{Reason: reason}
 	}
 	a.keys[r.Key] = true
 	a.st.Used.ModelCalls += r.ModelCalls

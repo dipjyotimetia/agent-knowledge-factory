@@ -1,0 +1,49 @@
+{
+  "proposal_id": "prop-2026-11-23-001",
+  "gap_ids": [
+    "gap-2026-11-23-001"
+  ],
+  "source_revisions": [
+    {
+      "location": "github://dipjyotimetia/distributed-systems/contracts/avro/README.md",
+      "revision": "8e6680d683ac728f0f089bd60e4a96576ab4ed45",
+      "digest": "sha256:pending-index"
+    }
+  ],
+  "target_knowledge_paths": [
+    "skills/movement-event-dedupe/SKILL.md"
+  ],
+  "diff": "",
+  "claim_evidence_map": [
+    {
+      "claim": "External consumers of movement-lifecycle-v1 deduplicate by eventId.",
+      "evidence_ids": [
+        "github://dipjyotimetia/distributed-systems/contracts/avro/README.md@8e6680d683ac728f0f089bd60e4a96576ab4ed45"
+      ],
+      "id": "c1",
+      "subject": "movement-lifecycle-v1 consumers",
+      "predicate": "deduplicate by",
+      "value": "eventId",
+      "scope": "workspace",
+      "evidence_spans": [
+        {
+          "snapshot_id": "snap-1",
+          "evidence_id": "github://dipjyotimetia/distributed-systems/contracts/avro/README.md@8e6680d683ac728f0f089bd60e4a96576ab4ed45",
+          "digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "start_byte": 10,
+          "end_byte": 60,
+          "start_line": 2,
+          "end_line": 2,
+          "quote_sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+        }
+      ]
+    }
+  ],
+  "conflicts": [],
+  "risk_level": "low",
+  "validation_results": [],
+  "evaluation_results": {},
+  "git_pr_url": "",
+  "approval_status": "draft",
+  "schema_version": 2
+}

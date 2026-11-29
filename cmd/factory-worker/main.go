@@ -263,13 +263,6 @@ func enqueueReconciliation(ctx context.Context, log *slog.Logger, service *publi
 	}
 }
 
-func envOr(key, fallback string) string {
-	if v := os.Getenv(key); v != "" {
-		return v
-	}
-	return fallback
-}
-
 func pollPublications(ctx context.Context, log *slog.Logger, service *publication.Service) {
 	ticker := time.NewTicker(3 * time.Second)
 	defer ticker.Stop()

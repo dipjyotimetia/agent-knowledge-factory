@@ -2,8 +2,10 @@ package curator_test
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"net"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -688,5 +690,142 @@ func Test28GExperienceTextIsNotExposed(t *testing.T) {
 	}
 	if !strings.Contains(r.provider.prompts(), "scan_failed") {
 		t.Fatal("experience summary was not shown")
+	}
+}
+
+// 28-D: evidence is returned in explicit ranges. A long source is never cut
+// silently, and the model is told what it has and has not seen.
+func Test28DEvidenceReadsAreExplicitRanges(t *testing.T) {
+	r := newRig(t)
+	long := "# Policy\n\n" + strings.Repeat("Reprints require a supervisor sign-off. ", 40) + "\nWarehouse staff must print the pallet label using the `sscc_code` field.\n"
+	ev := policyEvidence("labelling-policy", "policy", long)
+	r.backend.evidence["labelling-policy"] = ev
+	r.ic.Budget.MaxModelCalls = 6
+	r.ic.Budget.MaxTokens = 40000
+	r.provider.steps = []step{
+		reply(act("read_evidence", map[string]any{"id": "labelling-policy", "offset": 0, "length": 200})),
+		reply(act("read_evidence", map[string]any{"id": "labelling-policy", "offset": 1500, "length": 1000})),
+		reply(act("abstain", map[string]any{"reason": "insufficient-evidence"})),
+	}
+	if _, err := r.run(); err != nil {
+		t.Fatal(err)
+	}
+	prompts := r.provider.prompts()
+	for _, want := range []string{`"truncated":true`, `"start_byte":0`, `"end_byte":200`, `"total_bytes":` + itoa(len(long)), `"start_byte":1500`} {
+		if !strings.Contains(prompts, want) {
+			t.Errorf("tool result does not state %s", want)
+		}
+	}
+	// A read past the end is a bounded, empty, explicit range.
+	r2 := newRig(t)
+	r2.provider.steps = []step{reply(act("read_evidence", map[string]any{"id": "labelling-policy", "offset": 99999})), reply(act("abstain", map[string]any{"reason": "insufficient-evidence"}))}
+	if _, err := r2.run(); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(r2.provider.prompts(), `"truncated":false`) {
+		t.Fatal("an end-of-source read was not explicit")
+	}
+}
+
+func itoa(n int) string { return strconv.Itoa(n) }
+
+// 28-D: knowledge is read from the pinned release only.
+func Test28DKnowledgeToolsReadThePinnedTree(t *testing.T) {
+	r := newRig(t)
+	r.ic.Budget.MaxModelCalls = 6
+	r.ic.Budget.MaxTokens = 40000
+	r.provider.steps = []step{
+		reply(act("search_knowledge", map[string]any{"query": "dock vest", "type": "concept", "limit": 2})),
+		reply(act("read_knowledge", map[string]any{"uri": "kb://ops/runbooks/dock-safety", "base_release": "rel-1", "length": 64})),
+		reply(act("read_knowledge", map[string]any{"uri": "kb://ops/runbooks/missing"})),
+		reply(act("list_allowed_sources", map[string]any{"scope": "workspace"})),
+		reply(act("abstain", map[string]any{"reason": "no-change-needed"})),
+	}
+	dec, err := r.run()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if dec.Decision != curator.DecisionNoChange {
+		t.Fatalf("decision %+v", dec)
+	}
+	p := r.provider.prompts()
+	for _, want := range []string{"kb://ops/runbooks/dock-safety", `"base_sha":"base-sha-1"`, `"truncated":true`, "not-found-or-invalid", `"trust":"authoritative"`} {
+		if !strings.Contains(p, want) {
+			t.Errorf("prompt lacks %s", want)
+		}
+	}
+	if strings.Contains(p, "Warehouse staff must print") && !strings.Contains(p, "LIKELY EXISTING KNOWLEDGE") {
+		t.Error("knowledge text without a seed block")
+	}
+}
+
+// New proposal kinds (KF-29 to 33) register typed tools. They go through the
+// same dispatcher, budget and ledger, and cannot reuse a name or sidestep them.
+func Test28RegistryAcceptsTypedToolsOnly(t *testing.T) {
+	reg := curator.DefaultRegistry()
+	if err := reg.Register(curator.Tool{Name: curator.ToolSearchKnowledge, Decode: func(raw json.RawMessage) (any, error) { return nil, nil }}); err == nil {
+		t.Fatal("a duplicate tool name was accepted")
+	}
+	for _, bad := range []curator.Tool{
+		{Name: "Shell", Decode: noArgs, Run: noRun},
+		{Name: "sh", Decode: noArgs, Run: noRun},
+		{Name: "run command", Decode: noArgs, Run: noRun},
+		{Name: "no_decoder", Run: noRun},
+		{Name: "no_runner", Decode: noArgs},
+	} {
+		if err := reg.Register(bad); err == nil {
+			t.Errorf("tool %q was accepted", bad.Name)
+		}
+	}
+	var ran int
+	if err := reg.Register(curator.Tool{Name: "read_policy_index", ArgsHelp: "{}", Summary: "a later spec's typed read", Decode: noArgs,
+		Run: func(context.Context, *curator.Session, any) (curator.ToolResult, error) {
+			ran++
+			return curator.ToolResult{Body: map[string]any{"ok": true}, Bytes: 10}, nil
+		}}); err != nil {
+		t.Fatal(err)
+	}
+	r := newRig(t)
+	r.cur.Registry = reg
+	r.provider.steps = []step{reply(act("read_policy_index", map[string]any{})), reply(act("abstain", map[string]any{"reason": "no-change-needed"}))}
+	dec, err := r.run()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ran != 1 || dec.Budget.ToolSteps != 2 || dec.Budget.EvidenceBytes < 10 || !strings.Contains(r.provider.prompts(), "read_policy_index") {
+		t.Fatalf("ran=%d use=%+v", ran, dec.Budget)
+	}
+	// The default registry does not list it.
+	if _, ok := curator.DefaultRegistry().Lookup("read_policy_index"); ok {
+		t.Fatal("registration leaked into the default registry")
+	}
+	names := strings.Join(curator.DefaultRegistry().Names(), ",")
+	for _, forbidden := range []string{"shell", "exec", "fetch", "http", "merge", "write", "env", "credential"} {
+		if strings.Contains(names, forbidden) {
+			t.Errorf("the default registry names %q: %s", forbidden, names)
+		}
+	}
+}
+
+func noArgs(raw json.RawMessage) (any, error) { return curator.DecodeStrict[struct{}](raw) }
+
+func noRun(context.Context, *curator.Session, any) (curator.ToolResult, error) {
+	return curator.ToolResult{}, nil
+}
+
+func Test28DBudgetNormalizeClampsBothWays(t *testing.T) {
+	hi := curator.Budget{MaxModelCalls: 1000, MaxSourceFetches: 1000, MaxTokens: 1 << 30, MaxToolSteps: 1000, MaxWall: 24 * time.Hour, MaxEvidenceBytes: 1 << 30, MaxOutputTokens: 1 << 30}.Normalize()
+	if hi.MaxModelCalls != curator.HardMaxModelCalls || hi.MaxSourceFetches != curator.HardMaxSourceFetches || hi.MaxTokens != curator.HardMaxTokens ||
+		hi.MaxToolSteps != curator.HardMaxToolSteps || hi.MaxWall != curator.HardMaxWall || hi.MaxEvidenceBytes != curator.HardMaxEvidenceBytes ||
+		hi.MaxOutputTokens != curator.HardMaxOutputTokens {
+		t.Fatalf("a hard maximum was lifted: %+v", hi)
+	}
+	lo := curator.Budget{MaxModelCalls: 1, MaxTokens: 1, MaxEvidenceBytes: 1, MaxWall: time.Nanosecond, MaxOutputTokens: 1}.Normalize()
+	if lo.MaxTokens < 2*curator.MinOutputTokens || lo.MaxEvidenceBytes < 1024 || lo.MaxWall < time.Second || lo.MaxOutputTokens < curator.MinOutputTokens {
+		t.Fatalf("a value below the floor reached the ledger: %+v", lo)
+	}
+	def := curator.DefaultBudget()
+	if def.MaxModelCalls != 4 || def.MaxSourceFetches != 20 || def.MaxTokens != 8000 || def.MaxToolSteps != 10 || def.MaxWall != 2*time.Minute || def.MaxEvidenceBytes != 64<<10 {
+		t.Fatalf("defaults drifted from the spec: %+v", def)
 	}
 }
