@@ -29,6 +29,9 @@ type Curator struct {
 	Clock      func() time.Time
 	// Sleep waits between retries. Tests replace it.
 	Sleep func(context.Context, time.Duration) error
+	// Procedures is the optional deterministic synthesis of skills for gaps made
+	// from mined procedures (KF-30). Nil leaves those gaps to the model.
+	Procedures ProcedureSynth
 	// MaxRetries bounds retries of a rate-limited or unavailable provider
 	// for one step. Each retry is a new, counted call.
 	MaxRetries int
@@ -181,6 +184,12 @@ func (r *run) investigate(ctx context.Context) (ProposalDecision, error) {
 	}
 	if len(r.c.Extractors) > 0 {
 		dec, done, err := r.extract(ctx)
+		if err != nil || done {
+			return dec, err
+		}
+	}
+	if r.c.Procedures != nil && r.sess.Gap.Category == "missing-procedure" {
+		dec, done, err := r.procedure(ctx)
 		if err != nil || done {
 			return dec, err
 		}

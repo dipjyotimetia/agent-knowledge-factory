@@ -45,6 +45,23 @@ type runWork struct {
 	signals []learning.Signal
 	reasons []learning.Reason
 	skipped string
+	obs     []hookObs
+}
+
+type hookObs struct {
+	hook Hook
+	v    any
+}
+
+// hookOrder returns the hook kinds in a fixed order, so the work done in one
+// transaction never depends on map iteration.
+func (s *Service) hookOrder() []learning.Kind {
+	kinds := make([]learning.Kind, 0, len(s.Hooks))
+	for k := range s.Hooks {
+		kinds = append(kinds, k)
+	}
+	sort.Slice(kinds, func(i, j int) bool { return kinds[i] < kinds[j] })
+	return kinds
 }
 
 // Scan reads the next bounded part of the experience stream and updates
@@ -52,9 +69,19 @@ type runWork struct {
 // records and the checkpoint commit together or not at all, so a restart
 // repeats at most one page and a repeated page is a no-op. The checkpoint
 // only advances past events whose runs were fully evaluated.
-func (s *Service) Scan(ctx context.Context) (ScanResult, error) {
-	res, err := s.scanExperience(ctx)
-	if err != nil || s.Feedback == nil {
+func (s *Service) Scan(ctx context.Context) (res ScanResult, err error) {
+	res, err = s.scanExperience(ctx)
+	if err != nil {
+		return res, err
+	}
+	if s.AfterScan != nil {
+		defer func() {
+			if after := s.AfterScan(ctx); after != nil && err == nil {
+				err = fmt.Errorf("after scan: %w", after)
+			}
+		}()
+	}
+	if s.Feedback == nil {
 		return res, err
 	}
 	if m, ok := s.Feedback.(interface{ Maintain(context.Context) error }); ok {
@@ -109,7 +136,6 @@ func (s *Service) scanExperience(ctx context.Context) (ScanResult, error) {
 }
 
 func (s *Service) processPage(ctx context.Context, cp Checkpoint, events []experience.StoredEvent, now time.Time, res *ScanResult) (Checkpoint, bool, error) {
-	window := now.Add(-s.Settings.Window)
 	var order []string
 	work := map[string]*runWork{}
 	for i, ev := range events {
@@ -145,11 +171,16 @@ func (s *Service) processPage(ctx context.Context, cp Checkpoint, events []exper
 		}
 		w.reasons = learning.RunReasons(run)
 		for _, sig := range learning.DetectAll(s.Detectors, run) {
-			if sig.OccurredAt.Before(window) {
+			if sig.OccurredAt.Before(now.Add(-s.Settings.WindowFor(sig.Kind))) {
 				counters.add("signals_out_of_window", 1)
 				continue
 			}
 			w.signals = append(w.signals, sig)
+		}
+		for _, kind := range s.hookOrder() {
+			if v := s.Hooks[kind].Observe(run); v != nil {
+				w.obs = append(w.obs, hookObs{hook: s.Hooks[kind], v: v})
+			}
 		}
 	}
 
@@ -170,6 +201,7 @@ func (s *Service) processPage(ctx context.Context, cp Checkpoint, events []exper
 		}
 		current.Counters = mergeCounters(current.Counters, counters)
 		touched := map[string]struct{}{}
+		changed := map[string]struct{}{}
 		processed := len(events)
 		for _, id := range order {
 			w := work[id]
@@ -194,6 +226,18 @@ func (s *Service) processPage(ctx context.Context, cp Checkpoint, events []exper
 			for _, reason := range w.reasons {
 				current.Counters["classified_"+string(reason)]++
 			}
+			for _, o := range w.obs {
+				out, err := o.hook.Persist(ctx, tx, s.WorkspaceID, o.v, now)
+				if err != nil {
+					return err
+				}
+				for name, n := range out.Counters {
+					current.Counters[name] += n
+				}
+				for _, sig := range out.Signatures {
+					changed[sig] = struct{}{}
+				}
+			}
 			for _, g := range groups {
 				touched[g.Signature] = struct{}{}
 				out, err := s.applyGroup(ctx, tx, g, now)
@@ -212,6 +256,9 @@ func (s *Service) processPage(ctx context.Context, cp Checkpoint, events []exper
 				current.Counters["signals_attached"] += int64(out.attached)
 				current.Counters["signals_ambiguous"] += int64(out.ambiguous)
 			}
+		}
+		if err := s.reevaluateChanged(ctx, tx, changed, now, current.Counters); err != nil {
+			return err
 		}
 		res.CandidatesTouched += len(touched)
 		res.EventsRead += processed
@@ -459,7 +506,8 @@ func (s *Service) reevaluate(ctx context.Context, tx pgx.Tx, open *openCandidate
 	}
 	defer rows.Close()
 	var all, inWindow []learning.Signal
-	windowStart := now.Add(-s.Settings.Window)
+	window := s.Settings.WindowFor(g.Kind)
+	windowStart := now.Add(-window)
 	for rows.Next() {
 		var sig learning.Signal
 		var reason string
@@ -479,20 +527,29 @@ func (s *Service) reevaluate(ctx context.Context, tx pgx.Tx, open *openCandidate
 	if len(all) == 0 {
 		return false, nil
 	}
-	minActors := s.Settings.MinActors
-	if g.Kind == learning.KindDrift {
-		minActors = 1
+	ev := learning.Evaluate(g.Severity, inWindow, s.Settings.Threshold(g.Kind), s.Settings.MinActorsFor(g.Kind))
+	if hook := s.Hooks[g.Kind]; hook != nil {
+		ev, err = hook.Gate(ctx, tx, GateInput{Workspace: s.WorkspaceID, CandidateID: open.id, Group: g, Eval: ev,
+			WasEligible: open.status != learning.StatusObserved, Now: now, Window: window, Threshold: s.Settings.Threshold(g.Kind)})
+		if err != nil {
+			return false, err
+		}
 	}
-	ev := learning.Evaluate(g.Severity, inWindow, s.Settings.Threshold(g.Kind), minActors)
 	first, last := all[0].OccurredAt, all[len(all)-1].OccurredAt
 	actors := map[string]struct{}{}
 	for _, sig := range all {
 		actors[sig.ActorID] = struct{}{}
 	}
 	status := open.status
-	becameEligible := false
+	becameEligible, withdrawn := false, false
 	if status == learning.StatusObserved && ev.Eligible {
 		status, becameEligible = learning.StatusEligible, true
+	}
+	if s.Hooks[g.Kind] != nil && status == learning.StatusEligible && !ev.Eligible {
+		// A hook can take eligibility back before the candidate is linked, for
+		// example when a counterexample arrives. A linked candidate keeps its
+		// gap, and the hook records the new evidence beside it.
+		status, withdrawn = learning.StatusObserved, true
 	}
 	if status != learning.StatusObserved {
 		// Reasons keep the decision that made the candidate eligible, even when
@@ -506,6 +563,14 @@ func (s *Service) reevaluate(ctx context.Context, tx pgx.Tx, open *openCandidate
 		s.WorkspaceID, open.id, first, last, ev.DistinctRuns, ev.DistinctActors, ev.CorrectionRuns, len(all), ev.Score, ev.Reasons,
 		string(status), becameEligible, now); err != nil {
 		return false, err
+	}
+	if withdrawn {
+		if _, err := audit.Append(ctx, tx, s.WorkspaceID, audit.Event{
+			Actor: GapActor, Action: "learning-candidate-withdrawn", ObjectType: "learning_candidate", ObjectID: open.id,
+			Details: map[string]any{"kind": string(g.Kind), "reasons": ev.Reasons},
+		}); err != nil {
+			return false, err
+		}
 	}
 	if becameEligible {
 		_, err = audit.Append(ctx, tx, s.WorkspaceID, audit.Event{
@@ -542,4 +607,78 @@ next:
 		out = append(out, r)
 	}
 	return out
+}
+
+// reevaluateChanged re-evaluates the open candidate of every signature a hook
+// changed, in signature order, after the whole page has been stored. A
+// candidate a signal already touched is evaluated again, so evidence that came
+// later in the page (a counterexample) is never missed.
+func (s *Service) reevaluateChanged(ctx context.Context, tx pgx.Tx, changed map[string]struct{}, now time.Time, counters map[string]int64) error {
+	sigs := make([]string, 0, len(changed))
+	for sig := range changed {
+		sigs = append(sigs, sig)
+	}
+	sort.Strings(sigs)
+	for _, sig := range sigs {
+		open, err := s.openCandidate(ctx, tx, sig)
+		if err != nil {
+			return err
+		}
+		if open == nil {
+			continue
+		}
+		var g learning.Group
+		var kind, reason, severity string
+		err = tx.QueryRow(ctx, `SELECT kind, family, task_kind, failure_class, entity, observed_release, severity FROM learning_candidates
+			WHERE workspace_id=$1 AND id=$2`, s.WorkspaceID, open.id).Scan(&kind, &g.Family, &g.TaskKind, &reason, &g.Entity, &g.Release, &severity)
+		if err != nil {
+			return err
+		}
+		g.Signature, g.Kind, g.Reason, g.Severity = sig, learning.Kind(kind), learning.Reason(reason), learning.Severity(severity)
+		eligible, err := s.reevaluate(ctx, tx, open, g, now)
+		if err != nil {
+			return err
+		}
+		if eligible {
+			counters["candidates_eligible"]++
+		}
+	}
+	return nil
+}
+
+// Reevaluate re-runs the status rule of one open candidate against its stored
+// evidence, for example after an operator resolved a counterexample that was
+// blocking it. It changes nothing for a dismissed, expired or linked candidate
+// beyond what the shared rule would, and serialises with scans.
+func (s *Service) Reevaluate(ctx context.Context, id string) error {
+	if err := s.ready(); err != nil {
+		return err
+	}
+	if _, err := uuid.Parse(id); err != nil {
+		return ErrNotFound
+	}
+	now := s.now()
+	return s.DB.WithWorkspace(ctx, s.WorkspaceID, func(ctx context.Context, tx pgx.Tx) error {
+		if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtext($1))`, "learning-scan:"+s.WorkspaceID); err != nil {
+			return err
+		}
+		var g learning.Group
+		var kind, reason, severity, status string
+		err := tx.QueryRow(ctx, `SELECT signature, kind, family, task_kind, failure_class, entity, observed_release, severity, status FROM learning_candidates
+			WHERE workspace_id=$1 AND id=$2 FOR UPDATE`, s.WorkspaceID, id).Scan(&g.Signature, &kind, &g.Family, &g.TaskKind, &reason, &g.Entity, &g.Release, &severity, &status)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return ErrNotFound
+		}
+		if err != nil {
+			return err
+		}
+		switch learning.Status(status) {
+		case learning.StatusObserved, learning.StatusEligible, learning.StatusLinked:
+		default:
+			return nil
+		}
+		g.Kind, g.Reason, g.Severity = learning.Kind(kind), learning.Reason(reason), learning.Severity(severity)
+		_, err = s.reevaluate(ctx, tx, &openCandidate{id: id, status: learning.Status(status)}, g, now)
+		return err
+	})
 }

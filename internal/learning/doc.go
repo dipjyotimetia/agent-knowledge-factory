@@ -10,5 +10,7 @@
 //
 // A new detector kind (KF-30, 31, 33, 36) implements Detector, declares a
 // KindSpec and is passed to discovery.Config.Detectors. The scanner,
-// checkpoint, quota, outbox, dismissal and expiry are shared.
+// checkpoint, quota, outbox, dismissal and expiry are shared. A kind that needs
+// its own durable records or eligibility rule also implements discovery.Hook.
+// KF-30 (internal/learning/procedure) is the worked example of both.
 package learning

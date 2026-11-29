@@ -1,0 +1,13 @@
+{
+  "note": "Synthetic runs for KF-30 test-data preparation and event verification. They hold tool names, outcomes and an independent check reference only. There is no tool argument, result or transcript. Expand each run into native events with learningtest.Run.Envelopes; the same runs drive internal/demo/procedure_test.go.",
+  "task_kind": "event-verification",
+  "tools": [
+    {"name": "validate_event_schema", "aliases": ["avro-validate"], "purpose": "validate-schema", "params_schema": "movement-event-v1"},
+    {"name": "check_dedupe_key", "purpose": "check-dedupe", "params_schema": "movement-event-v1"}
+  ],
+  "runs": [
+    {"id": "verify-1", "actor": "banking-qe", "offset_minutes": 10, "used": ["kb://banking/events/movement-lifecycle"], "steps": ["validate_event_schema", "check_dedupe_key"], "outcome": "success", "check": "success", "check_ref": "ci-verify-1"},
+    {"id": "verify-2", "actor": "banking-qe-2", "offset_minutes": 20, "used": ["kb://banking/events/movement-lifecycle"], "steps": ["avro-validate", "check_dedupe_key"], "outcome": "success", "check": "success", "check_ref": "ci-verify-2"},
+    {"id": "verify-3", "actor": "banking-qe-3", "offset_minutes": 30, "used": ["kb://banking/events/movement-lifecycle"], "steps": ["validate_event_schema", "check_dedupe_key"], "outcome": "success", "check": "success", "check_ref": "ci-verify-3"}
+  ]
+}

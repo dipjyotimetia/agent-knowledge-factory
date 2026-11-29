@@ -49,10 +49,13 @@ type Skill struct {
 	Metadata      map[string]string
 	AllowedTools  string
 	Body          string
-	Scripts       []Script
-	References    []string
-	Assets        []string
-	Diagnostics   []Diagnostic
+	// Front is the raw frontmatter mapping. Validators for generated skills
+	// read their extra keys from it. The loader never acts on them.
+	Front       map[string]any
+	Scripts     []Script
+	References  []string
+	Assets      []string
+	Diagnostics []Diagnostic
 }
 
 // Valid reports whether the skill has no error diagnostics.
@@ -119,6 +122,7 @@ func Load(dir string) (*Skill, error) {
 	if meta == nil {
 		return skill, nil
 	}
+	skill.Front = meta
 	skill.Name = stringField(meta, "name")
 	skill.Description = stringField(meta, "description")
 	skill.License = stringField(meta, "license")

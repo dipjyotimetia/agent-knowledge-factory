@@ -41,6 +41,20 @@ learning:
   window: 168h
   threshold: 3
   correction_threshold: 2
+  # Successful procedure mining (KF-30) is off by default and needs discovery.
+  # See docs/runbooks/procedure-mining.md and examples/banking/experience/procedure-runs.json.
+  procedure_mining_enabled: false
+  procedure_min_runs: 3
+  procedure_window: 336h
+  procedure_max_candidates_per_day: 5
+  procedure_tools:
+    - name: validate_event_schema
+      aliases: [avro-validate]
+      purpose: validate-schema
+      params_schema: movement-event-v1
+    - name: check_dedupe_key
+      purpose: check-dedupe
+      params_schema: movement-event-v1
 # Publication control (hold, rollback, resume, quarantine). The operator is a
 # local administrator, never a bearer token. Connect with AKF_OPERATOR_DATABASE_URL.
 operator:

@@ -5,7 +5,9 @@
 package learningtest
 
 import (
+	"crypto/sha256"
 	_ "embed"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"sort"
@@ -36,11 +38,36 @@ type Run struct {
 	Outcome  string `json:"outcome"`
 	RunError string `json:"run_error"`
 	// Check is an independent task check result.
-	Check          string `json:"check"`
+	Check string `json:"check"`
+	// CheckRef overrides the independent check reference ("check-" + ID).
+	CheckRef string `json:"check_ref"`
+	// Steps are ordered tool calls of a procedure (KF-30). Each is one
+	// tool.completed event.
+	Steps          []Step `json:"steps"`
 	Corrections    int    `json:"corrections"`
 	CorrectionText string `json:"correction_text"`
 	// OffsetMinutes places the run after the scenario base time.
 	OffsetMinutes int `json:"offset_minutes"`
+}
+
+// Step is one tool call of a run. Span and Parent are short names that expand
+// to span IDs, so a fixture can declare an explicit dependency.
+type Step struct {
+	Tool string `json:"tool"`
+	// Outcome defaults to success.
+	Outcome string `json:"outcome"`
+	Error   string `json:"error"`
+	Span    string `json:"span"`
+	Parent  string `json:"parent"`
+}
+
+// SpanID expands a short fixture name to a valid 16-digit span ID.
+func SpanID(name string) string {
+	if name == "" {
+		return ""
+	}
+	sum := sha256.Sum256([]byte("span:" + name))
+	return hex.EncodeToString(sum[:8])
 }
 
 // Want is one expected candidate. Entity and Release may be empty to match any.
@@ -147,6 +174,15 @@ func (r Run) Envelopes(prefix string) []experience.Envelope {
 			})
 		}
 	}
+	for _, st := range r.Steps {
+		add(experience.TypeToolCompleted, "step", func(e *experience.Envelope) {
+			e.ToolName, e.Outcome, e.ErrorCode = st.Tool, experience.OutcomeSuccess, st.Error
+			if st.Outcome != "" {
+				e.Outcome = experience.Outcome(st.Outcome)
+			}
+			e.SpanID, e.ParentSpanID = SpanID(st.Span), SpanID(st.Parent)
+		})
+	}
 	for n := 0; n < r.Corrections; n++ {
 		add(experience.TypeHumanCorrected, "corr", func(e *experience.Envelope) { e.CorrectionText = r.CorrectionText })
 	}
@@ -154,7 +190,11 @@ func (r Run) Envelopes(prefix string) []experience.Envelope {
 		add(experience.TypeRunCompleted, "done", func(e *experience.Envelope) {
 			e.Outcome, e.ErrorCode = experience.Outcome(r.Outcome), r.RunError
 			if r.Check != "" {
-				e.Attributes = &experience.Attributes{CheckRef: "check-" + r.ID, CheckOutcome: experience.Outcome(r.Check)}
+				ref := r.CheckRef
+				if ref == "" {
+					ref = "check-" + r.ID
+				}
+				e.Attributes = &experience.Attributes{CheckRef: ref, CheckOutcome: experience.Outcome(r.Check)}
 			}
 		})
 	}

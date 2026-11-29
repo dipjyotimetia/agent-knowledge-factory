@@ -53,10 +53,67 @@ type Service struct {
 	// KF-27 behaviour: every human correction counts and no feedback is scanned.
 	Feedback FeedbackSource
 
+	// Hooks attach kind-specific observation, persistence and eligibility
+	// gating to the shared scanner (KF-30). A kind with no hook behaves as in
+	// KF-27.
+	Hooks map[learning.Kind]Hook
+	// Reports builds the gap report of a kind whose candidates need more than
+	// the generic hypothesis text. Nil uses BuildReport.
+	Reports map[learning.Kind]ReportBuilder
+
+	// AfterScan runs once after a scan has read experience and feedback. A kind
+	// that derives records from stored state (KF-30 synthesis receipts) uses it.
+	// An error is returned by Scan after the checkpoint has already committed.
+	AfterScan func(context.Context) error
+
 	// BeforeCommit is a test seam called inside the scan transaction after
 	// every write and before the checkpoint commits. An error rolls it back.
 	BeforeCommit func() error
 }
+
+// Hook is the plug-in point of one candidate kind that needs its own durable
+// observations and eligibility rules. Observe is pure. Persist and Gate run
+// inside the scan transaction, so observations, candidates and the checkpoint
+// commit together and a repeated page changes nothing. A Hook never opens a gap
+// and never calls a source.
+type Hook interface {
+	// Observe derives the hook's record of one run. Nil means nothing to store.
+	Observe(run learning.Run) any
+	// Persist stores an observation. It returns low-cardinality counters and the
+	// signatures of candidates its observation may have changed. Those are
+	// re-evaluated in the same transaction, so evidence that carries no signal
+	// of its own (a counterexample) still takes eligibility back.
+	Persist(ctx context.Context, tx pgx.Tx, workspace string, obs any, now time.Time) (HookResult, error)
+	// Gate may tighten the shared evaluation of a candidate of its kind. It
+	// records the hook's own view of the candidate and returns the result.
+	Gate(ctx context.Context, tx pgx.Tx, in GateInput) (learning.Evaluation, error)
+	// Detail returns kind-specific metadata for one candidate, or nil.
+	Detail(ctx context.Context, tx pgx.Tx, workspace, candidateID string) (any, error)
+	// Maintain removes expired hook rows. It is called by Expire.
+	Maintain(ctx context.Context, tx pgx.Tx, workspace string, now time.Time) error
+}
+
+// HookResult is what a hook reports after storing an observation.
+type HookResult struct {
+	Counters   map[string]int64
+	Signatures []string
+}
+
+// GateInput is what a hook sees when a candidate is re-evaluated.
+type GateInput struct {
+	Workspace   string
+	CandidateID string
+	Group       learning.Group
+	Eval        learning.Evaluation
+	// WasEligible is true when the candidate already became eligible.
+	WasEligible bool
+	Now         time.Time
+	Window      time.Duration
+	Threshold   int
+}
+
+// ReportBuilder builds the gap report of a candidate.
+type ReportBuilder func(ctx context.Context, workspace string, c learning.Candidate, st Settings) (domain.GapReport, error)
 
 // FeedbackSource is the KF-29 view of classified feedback. feedback.Discovery
 // implements it. Only enumerated classes and typed facts cross this boundary,

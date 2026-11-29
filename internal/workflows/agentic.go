@@ -21,10 +21,22 @@ type Agentic struct {
 	Budget   curator.Budget
 	Paths    curator.PathPolicy
 	Registry *curator.Registry
+	// Procedures is the deterministic synthesis of skills from mined procedures
+	// (KF-30) and ProcedureSource supplies the view of the candidate behind a
+	// gap. Both nil leaves procedure gaps to the model alone.
+	Procedures      curator.ProcedureSynth
+	ProcedureSource ProcedureSource
 	// Ledger overrides the PostgreSQL ledger. Tests use it to inject a crash.
 	Ledger func(investigation.Store) curator.Ledger
 	Clock  func() time.Time
 	Sleep  func(context.Context, time.Duration) error
+}
+
+// ProcedureSource returns the curator view of a gap's procedure candidate.
+// *procedure.Store is the production implementation.
+type ProcedureSource interface {
+	ViewForGap(ctx context.Context, gapID string) (curator.ProcedureView, bool, error)
+	IsProcedureGap(ctx context.Context, gapID string) (bool, error)
 }
 
 // attemptBackend is the curator's only view of stored data. It is built from
@@ -39,10 +51,26 @@ type attemptBackend struct {
 	evidence  map[string]curator.Evidence
 	order     []string
 	snapshots map[string]string
+	procedure ProcedureSource
 	withdrawn map[string]bool
 }
 
-var _ curator.Backend = (*attemptBackend)(nil)
+var (
+	_ curator.Backend         = (*attemptBackend)(nil)
+	_ curator.ProcedureReader = (*attemptBackend)(nil)
+)
+
+// Procedure returns the view of the procedure candidate behind this attempt's
+// gap, and nothing for another gap.
+func (b *attemptBackend) Procedure(ctx context.Context, ic curator.InvestigationContext) (curator.ProcedureView, bool, error) {
+	if err := b.scoped(ic); err != nil {
+		return curator.ProcedureView{}, false, err
+	}
+	if b.procedure == nil {
+		return curator.ProcedureView{}, false, nil
+	}
+	return b.procedure.ViewForGap(ctx, b.in.GapID)
+}
 
 func (b *attemptBackend) scoped(ic curator.InvestigationContext) error {
 	if ic.WorkspaceID != b.in.WorkspaceID || ic.AttemptID != b.in.AttemptID || ic.GapID != b.in.GapID || ic.BaseReleaseID != b.in.BaseReleaseID {
@@ -141,7 +169,8 @@ func (s *Steps) investigate(ctx context.Context, gap domain.Gap, base string, fi
 	if err != nil {
 		return curator.ProposalDecision{}, err
 	}
-	backend := &attemptBackend{store: a.Store, in: in, gap: gap, base: base, files: files, evidence: map[string]curator.Evidence{}, snapshots: snapshots, withdrawn: map[string]bool{}}
+	backend := &attemptBackend{store: a.Store, in: in, gap: gap, base: base, files: files, evidence: map[string]curator.Evidence{}, snapshots: snapshots,
+		procedure: a.ProcedureSource, withdrawn: map[string]bool{}}
 	for _, path := range withdrawn {
 		backend.withdrawn[path] = true
 	}
@@ -157,8 +186,15 @@ func (s *Steps) investigate(ctx context.Context, gap domain.Gap, base string, fi
 	if a.Ledger != nil {
 		ledger = a.Ledger(a.Store)
 	}
+	registry := a.Registry
+	if registry == nil && a.Procedures != nil && a.ProcedureSource != nil {
+		registry = curator.ProcedureRegistry()
+	}
 	c := &curator.Curator{Backend: backend, Ledger: ledger, Provider: a.Provider, Policy: a.Policy, Extractors: s.Rules,
-		Registry: a.Registry, Paths: a.Paths, Clock: a.Clock, Sleep: a.Sleep}
+		Registry: registry, Paths: a.Paths, Clock: a.Clock, Sleep: a.Sleep}
+	if a.ProcedureSource != nil {
+		c.Procedures = a.Procedures
+	}
 	decision, err := c.Investigate(ctx, ic)
 	if err != nil {
 		return curator.ProposalDecision{}, fmt.Errorf("curator: %w", err)
