@@ -14,7 +14,7 @@ Updated against Implementation Plan v1.0 after the post-MVP gap work. `main` at 
 - Curation budgets load from config and the source-fetch cap is enforced. `kfactory retain` deletes old query logs and snapshots. `kfactory export` omits snapshot bodies and refuses a secret-shaped payload.
 - Audit rows are hash-chained.
 - Missing procedures can create one skill from a contract sentence. `model.Gate` runs only after the deterministic curator abstains.
-- CLI: `kfactory curate`, `eval`, `serve`, `retain`, `export`, `audit verify`, and `rollback`.
+- CLI: `kfactory curate`, `eval`, `serve`, `retain`, `export`, `audit verify`, and `publication` (status, hold, rollback, resume, quarantine, clear-quarantine).
 - `make dev-up` starts `factory-worker` and passes `TEMPORAL_ADDRESS` to `factoryd`. The image includes `/factory-worker`. `factoryd -mcp` serves HTTP and stdio MCP together. Compose service `factoryd-mcp` is the attached MCP process.
 - CI adds gitleaks, gosec, an SPDX SBOM, a Temporal plus Postgres loop, and an opt-in GitHub App job. Release blobs are signed with keyless cosign.
 
@@ -33,6 +33,10 @@ Specs for this section are `specs/KF-11.md` through `specs/KF-21.md`.
 - Notion and Slack are read-only allowlisted adapters. `publish.Directory` is a second writer. GitHub still opens pull requests.
 - `SEARCH_MODE=hybrid` reranks full-text hits. pgvector itself is `docs/sql/pgvector.sql` and is not installed in CI.
 - `GET /v1/review` is a read-only authenticated view. It does not merge.
+
+## V2 wave A: safety
+
+- KF-25 persistent rollback and publication quarantine: implemented. A rollback holds the workspace, revalidates a previously installed release and serves it. The hold, the generation and persistent quarantines survive restart and gate every promotion. No control action writes to Git. Acceptance tests 25-A to 25-G pass. Migration 011 holds every existing workspace. See `docs/runbooks/rollback.md`. Limits: the changed-content check covers added and modified files, not deletions. The operator DSN is trusted. Proof for a re-promoted release stays inactive until it is proven again.
 
 ## Still deferred
 

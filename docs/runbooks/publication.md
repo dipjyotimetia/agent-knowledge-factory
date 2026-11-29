@@ -1,9 +1,11 @@
 # Publication and bootstrap
 
-KF-22 installs the durable queue and candidate evaluator. Keep production
-publication held pending KF-25. The [KF-24 upgrade](trace-upgrade.md) requires
-an active KF-22 release for public retrieval. Migration 008 defaults
-every workspace to a hold. Rollback through the CLI is disabled.
+KF-22 installs the durable queue and candidate evaluator. KF-25 adds the
+persistent hold, rollback and quarantine controls. Migration 011 holds every
+existing workspace, and new workspaces start held. The
+[KF-24 upgrade](trace-upgrade.md) requires an active KF-22 release for public
+retrieval. For an emergency or a recovery, use the
+[rollback and recovery runbook](rollback.md).
 
 Configure the workspace with its full GitHub owner and repository, its actual
 default branch, a GitHub App installation, a pinned allowlist and a retrieval
@@ -15,9 +17,30 @@ previous pointer before migrating. Retain the old index as legacy data.
 Run `kfactory index --bootstrap` with the workspace's app configuration. The
 command returns a pending operation ID. The worker resolves the default branch,
 validates a complete immutable tree and records a private evaluation receipt.
-A held operation cannot change the active pointer. The eventual activation
-and rollback procedure belongs to KF-25. A missing or invalid required suite
-keeps the pointer unchanged.
+A held operation cannot change the active pointer. A missing or invalid required
+suite keeps the pointer unchanged.
+
+## Bootstrap verification and first activation
+
+1. Configure `operator.actor_id` and `AKF_OPERATOR_DATABASE_URL` (the
+   `akf_operator` role) on an operator workstation. See the
+   [operations guide](../operations-guide.md).
+2. Run `kfactory index --bootstrap`, then `kfactory publication status`. Expect
+   `mode held`. A migrated pointer with no verified release shows
+   `legacy_unverified true` and `retrieval unavailable`. Search returns HTTP 503
+   `retrieval_unavailable`, never legacy rows or a staged revision.
+3. Inspect the held operation and its receipt (`publication_operations`,
+   `publication_receipts`). Fix configuration and request again if it was rejected.
+4. Run `kfactory publication resume --reason remediation-reviewed
+   --expected-generation <n> --yes`. Resume validates the current default-branch
+   head against an empty baseline when no release exists: structure, secrets,
+   current source authority, and critical retrieval. It queues one promotion.
+   The worker installs the first release and retrieval becomes available.
+5. A workspace that already has a verified release resumes the same way. The
+   previous release stays active until the queued operation promotes.
+
+The old `legacy-unverified` provenance on verified gaps is preserved. It is never
+presented as current proof. Proof is recorded per release after reconciliation.
 
 Inspect `publication_operations` and `publication_receipts` through a scoped
 operator connection. Re-enqueue after fixing a rejected configuration. Worker

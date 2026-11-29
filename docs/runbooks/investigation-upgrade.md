@@ -2,7 +2,7 @@
 
 KF-23 uses new workflow types and a workspace-scoped queue. The original
 workflow definitions remain available for replay. Upgrade one workspace at
-a time and keep production publication held through KF-24 and KF-25.
+a time and keep publication held until the [rollback and recovery runbook](rollback.md) resume procedure.
 
 1. Pause intake on the old API and CLI. Pause the legacy Temporal schedule
    `akf-curation-<workspace>`. Wait for work in flight to finish or record its
@@ -22,7 +22,8 @@ a time and keep production publication held through KF-24 and KF-25.
    Confirm the operation reaches a held receipt. See the
    [publication runbook](publication.md) for handling gate failures and locating
    the receipt. Migrations preserve old verification as `legacy-unverified`.
-5. Once the rollout contract allows activation, use the KF-25 procedure. Resume
+5. Once the bootstrap receipt is accepted, resume with `kfactory publication resume`
+   as described in the [publication runbook](publication.md). Then resume
    V2 intake and the V2 schedule after acceptance. Keep the old schedule paused.
    The V2 worker accepts only the new workflow types. Existing mappings retain
    their exact proposal and PR, so imported reviews can resume through V2.

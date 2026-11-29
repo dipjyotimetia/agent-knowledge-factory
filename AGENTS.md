@@ -19,6 +19,10 @@ changing behavior.
 - Do not modify `github.com/dipjyotimetia/distributed-systems`. Banking material
   in this repo is a fixture under `examples/banking` plus recorded HTTP
   responses.
+- Publication control (hold, rollback, resume, quarantine, clearing) is an
+  operator-only capability on the local CLI. Do not expose it through the HTTP
+  API, MCP, workflows or the worker, and do not add a path that moves the
+  published pointer without reading the persisted hold and generation.
 - Keep model calls and HTTP I/O in Temporal activities, not workflow code.
 - Git is the source of truth for approved knowledge. PostgreSQL is operational
   state and a rebuildable search index. Do not treat an open pull request as
