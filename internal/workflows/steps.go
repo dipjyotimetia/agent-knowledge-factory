@@ -22,6 +22,7 @@ import (
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/gaps"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/index"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/investigation"
+	"github.com/dipjyotimetia/agent-knowledge-factory/internal/knowledge/dataaccess"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/publication"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/publish"
 	"github.com/google/uuid"
@@ -60,7 +61,9 @@ type Steps struct {
 	MaxSourceFetches int
 	MaxTokens        int
 	CasesPath        string
-	FetchEvidence    EvidenceLoader
+	// DataAccess is the contract policy (KF-32). The zero value is the default.
+	DataAccess    dataaccess.Policy
+	FetchEvidence EvidenceLoader
 	// Agentic, when set on an investigation attempt, replaces the direct
 	// call to the deterministic curator with the bounded investigation.
 	Agentic *Agentic
@@ -191,6 +194,7 @@ func (s *Steps) Prepare(ctx context.Context, gapID string) (Prepared, error) {
 		Advisor:       s.Advisor,
 		MaxModelCalls: s.MaxModelCalls,
 		MaxTokens:     s.MaxTokens,
+		DataAccess:    &curator.DataAccessGate{Policy: s.DataAccess},
 	})
 	if err != nil {
 		return Prepared{}, err

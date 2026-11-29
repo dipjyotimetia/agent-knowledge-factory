@@ -98,6 +98,14 @@ sources:
   #   paths: [<root page id>]
   #   workspace_shareable: true
   #   shareable_until: "2027-03-01T00:00:00Z"
+# Structured data-access contracts (KF-32). Both fields are optional. Contracts
+# describe access and grant none. Only the "other" provider takes operator
+# tools, and a permission must end in -read or -query.
+# See docs/runbooks/data-access.md.
+# data_access:
+#   review_grace: 2160h
+#   tools:
+#     - {name: bank.lookup, permissions: [lookup-read]}
 # Human feedback is always classified by deterministic rules. The optional model
 # classifier is off. It also needs curation.model.enabled and allow_data_transfer.
 # See docs/operations-guide.md#human-feedback-kf-29.

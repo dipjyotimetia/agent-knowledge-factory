@@ -16,6 +16,7 @@ import (
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/curator"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/evaluations"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/index"
+	"github.com/dipjyotimetia/agent-knowledge-factory/internal/knowledge/dataaccess"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/knowledge/okf"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/policy"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/publish"
@@ -136,6 +137,13 @@ func (s *Service) evaluate(ctx context.Context, op operation, proposal string, b
 	evidence, err := s.Sources(ctx)
 	if err != nil {
 		return receipt, err
+	}
+	reason, err = s.checkContracts(ctx, bundle)
+	if err != nil {
+		return receipt, err
+	}
+	if reason != "" {
+		return reject(reason)
 	}
 	if s.EnforceSources {
 		var resources []string
@@ -490,4 +498,40 @@ func (s *Service) currentInputs(ctx context.Context, base Baseline, dataset stri
 		return err
 	})
 	return same, err
+}
+
+// checkContracts validates every structured data-access contract of the
+// candidate tree against the workspace's registered sources and the one
+// permission decision (KF-32). It returns a stable rejection reason, or "" when
+// the tree has no contract or all are valid. It is pure metadata: nothing is
+// queried or called. A contract is refused when its source_ref is unregistered
+// or not shareable now, when a cited source is not, and when its review has
+// expired. A tree with contracts and no registry to check them is refused.
+func (s *Service) checkContracts(ctx context.Context, bundle *okf.Bundle) (string, error) {
+	structural := dataaccess.CheckBundle(bundle, nil, s.DataAccess)
+	if structural.Failed() {
+		return "data-access-invalid", nil
+	}
+	// Structure and content are always checked. The registry decision applies
+	// where the shared source decision applies: production wiring sets
+	// EnforceSources, and a fixture without a registry leaves both off.
+	if !structural.Needs() || !s.EnforceSources {
+		return "", nil
+	}
+	if s.DB == nil {
+		return "data-access-registry", nil
+	}
+	var reg dataaccess.Registry
+	err := s.DB.WithWorkspace(ctx, s.Workspace, func(ctx context.Context, tx pgx.Tx) error {
+		var err error
+		reg, err = sources.DataAccessRegistryTx(ctx, tx, s.Workspace, dataaccess.ResourcesOf(bundle))
+		return err
+	})
+	if err != nil {
+		return "", err
+	}
+	if dataaccess.CheckBundle(bundle, reg, s.DataAccess).Failed() {
+		return "data-access-invalid", nil
+	}
+	return "", nil
 }

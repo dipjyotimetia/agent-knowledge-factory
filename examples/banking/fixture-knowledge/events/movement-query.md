@@ -11,6 +11,40 @@ sources:
     resource: https://github.com/dipjyotimetia/distributed-systems/blob/8e6680d683ac728f0f089bd60e4a96576ab4ed45/contracts/avro/movement-lifecycle-event.avsc
     title: movement-lifecycle-event.avsc
     author: "team:banking"
+# KF-32: structured data-access contract. It describes how to read current
+# movement events. It holds no rows, was not executed and grants no access:
+# an agent runtime must hold its own topic-read permission. The review dates
+# are far apart so the fixture does not expire during local demos.
+data_access:
+  schema_version: 1
+  id: movement-lifecycle-events
+  domain: banking
+  owner: banking-platform
+  provider: kafka
+  source_ref: {connection_id: distributed-systems, resource_id: movement-lifecycle-v1}
+  access:
+    tool: kafka.consume
+    mode: read-only
+    auth_ref: banking-events-read-policy
+    required_permissions: [topic-read]
+    parameter_schema:
+      type: object
+      properties:
+        event_id: {type: string, maxLength: 64, description: Filters on the eventId field of the Avro contract.}
+      required: [event_id]
+      additionalProperties: false
+  freshness: {strategy: query-at-runtime}
+  validation:
+    contract_ref: movement-lifecycle-event.avsc
+    revision: 8e6680d683ac728f0f089bd60e4a96576ab4ed45
+    checks: [schema-match, required-fields]
+  scope: workspace
+  classification: workspace-shareable
+  sources: [movement-avsc]
+  last_reviewed: 2026-11-24
+  review_due: 2036-11-24
+  limitations:
+    - The field list lives in the Avro contract and is not repeated here.
 ---
 
 # Query

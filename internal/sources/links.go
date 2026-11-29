@@ -42,7 +42,9 @@ func BuildLinksTx(ctx context.Context, tx pgx.Tx, workspace, releaseID, itemSHA,
 			workspace, source, location).Scan(&ok)
 		return err == nil && ok
 	}
-	rows, err := tx.Query(ctx, `SELECT uri, coalesce(metadata->'sources','[]'::jsonb) FROM knowledge_items WHERE workspace_id=$1 AND git_sha=$2 ORDER BY uri`,
+	rows, err := tx.Query(ctx, `SELECT uri, coalesce(metadata->'sources','[]'::jsonb),
+		coalesce(metadata->'data_access'->'source_ref'->>'connection_id',''), coalesce(metadata->'data_access'->'source_ref'->>'resource_id','')
+		FROM knowledge_items WHERE workspace_id=$1 AND git_sha=$2 ORDER BY uri`,
 		workspace, itemSHA)
 	if err != nil {
 		return res, err
@@ -50,12 +52,14 @@ func BuildLinksTx(ctx context.Context, tx pgx.Tx, workspace, releaseID, itemSHA,
 	type item struct {
 		uri       string
 		resources []string
+		// A data-access contract also names a registered connection (KF-32).
+		connection, resource string
 	}
 	var items []item
 	for rows.Next() {
 		var it item
 		var raw []byte
-		if err := rows.Scan(&it.uri, &raw); err != nil {
+		if err := rows.Scan(&it.uri, &raw, &it.connection, &it.resource); err != nil {
 			rows.Close()
 			return res, err
 		}
@@ -69,12 +73,23 @@ func BuildLinksTx(ctx context.Context, tx pgx.Tx, workspace, releaseID, itemSHA,
 	res.Items = len(items)
 	for _, it := range items {
 		seen := map[Ref]bool{}
+		refs := make([]Ref, 0, len(it.resources)+1)
 		for _, resource := range it.resources {
 			ref, ok := Resolve(resource, conns, known)
 			if !ok {
 				res.Unresolved++
 				continue
 			}
+			refs = append(refs, ref)
+		}
+		if it.connection != "" {
+			if ref, ok := contractRef(conns, it.connection, it.resource); ok {
+				refs = append(refs, ref)
+			} else {
+				res.Unresolved++
+			}
+		}
+		for _, ref := range refs {
 			key := Ref{SourceID: ref.SourceID, Location: ref.Location}
 			if seen[key] {
 				continue
@@ -188,4 +203,17 @@ func (s Store) ItemsFromSource(ctx context.Context, releaseID, sourceID, locatio
 		return rows.Err()
 	})
 	return out, err
+}
+
+// contractRef maps a data-access contract's source_ref to a link on the
+// registered connection. The connection may be named by its source id or its
+// stable connection id.
+func contractRef(conns []Connection, connection, resource string) (Ref, bool) {
+	for _, c := range conns {
+		if c.Retired || (c.SourceID != connection && c.ID != connection) {
+			continue
+		}
+		return Ref{SourceID: c.SourceID, Location: ContractLocation(resource)}, true
+	}
+	return Ref{}, false
 }

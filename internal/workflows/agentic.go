@@ -158,7 +158,8 @@ func (s *Steps) investigate(ctx context.Context, gap domain.Gap, base string, fi
 		ledger = a.Ledger(a.Store)
 	}
 	c := &curator.Curator{Backend: backend, Ledger: ledger, Provider: a.Provider, Policy: a.Policy, Extractors: s.Rules,
-		Registry: a.Registry, Paths: a.Paths, Clock: a.Clock, Sleep: a.Sleep}
+		Registry: a.Registry, Paths: a.Paths, Clock: a.Clock, Sleep: a.Sleep,
+		DataAccess: &curator.DataAccessGate{Policy: s.DataAccess}}
 	decision, err := c.Investigate(ctx, ic)
 	if err != nil {
 		return curator.ProposalDecision{}, fmt.Errorf("curator: %w", err)

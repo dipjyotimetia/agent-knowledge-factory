@@ -75,15 +75,29 @@ func NewPublication(cfg config.Config, db *postgres.DB, knowledge *index.Service
 	if branch == "" {
 		branch = "main"
 	}
+	// The data-access policy joins the policy digest only when it is set, so a
+	// workspace that does not use it keeps its existing digest and receipts.
+	var dataPolicy *config.DataAccess
+	if cfg.DataAccess.ReviewGrace != "" || len(cfg.DataAccess.Tools) > 0 {
+		dataPolicy = &cfg.DataAccess
+	}
 	policy, err := json.Marshal(struct {
-		Sources []config.Source
-		Rules   []string
-	}{cfg.Sources, cfg.Curation.Rules})
+		Sources    []config.Source
+		Rules      []string
+		DataAccess *config.DataAccess `json:",omitempty"`
+	}{cfg.Sources, cfg.Curation.Rules, dataPolicy})
 	if err != nil {
 		return nil, err
 	}
+	contracts, err := cfg.DataAccess.Policy()
+	if err != nil {
+		return nil, err
+	}
+	// The index validates contracts when it stages a candidate, with the same
+	// policy the release gate uses.
+	knowledge.DataAccess = contracts
 	return &publication.Service{
-		DB: db, Index: knowledge, Forge: forge, Workspace: cfg.Workspace.ID,
+		DB: db, Index: knowledge, Forge: forge, Workspace: cfg.Workspace.ID, DataAccess: contracts,
 		Identity:  publish.Identity{Repository: strings.ToLower(forge.Owner + "/" + forge.Repo), Installation: forge.Installation, Branch: branch},
 		CasesPath: cfg.Curation.CasesPath, PolicyDigest: publication.Digest(policy), EnforceSources: true,
 		Sources: func(ctx context.Context) (publication.EvidenceSet, error) {

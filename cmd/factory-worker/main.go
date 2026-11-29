@@ -97,7 +97,13 @@ func main() {
 	}
 
 	calls, fetches, tokens := cfg.Curation.Limits()
+	contractPolicy, err := cfg.DataAccess.Policy()
+	if err != nil {
+		log.Error("data access policy", "err", err)
+		os.Exit(1)
+	}
 	steps := workflows.Steps{
+		DataAccess:       contractPolicy,
 		Workspace:        cfg.Workspace.ID,
 		KnowledgeRoot:    cfg.Workspace.KnowledgeRoot,
 		Gaps:             gaps.NewService(db),

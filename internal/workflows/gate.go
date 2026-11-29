@@ -10,15 +10,21 @@ import (
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/domain"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/evaluations"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/index"
+	"github.com/dipjyotimetia/agent-knowledge-factory/internal/knowledge/dataaccess"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/knowledge/okf"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/knowledge/skills"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/publication"
+	"github.com/dipjyotimetia/agent-knowledge-factory/internal/sources"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 )
 
 // ErrCriticalRegression means a previously passing critical case fails on the proposal.
 var ErrCriticalRegression = errors.New("critical evaluation regression")
+
+// ErrInvalidContract means a structured data-access contract in the proposed
+// tree failed validation (KF-32).
+var ErrInvalidContract = errors.New("data-access contract is not valid")
 
 func (s *Steps) vetProposal(ctx context.Context, prepared Prepared, files map[string]string) error {
 	if s.KnowledgeRoot == "" {
@@ -46,6 +52,9 @@ func (s *Steps) vetProposal(ctx context.Context, prepared Prepared, files map[st
 		}
 	}
 	if err := s.recordValidation(ctx, prepared.PropID, "okf-skills", "pass", map[string]any{"skills": len(loaded)}); err != nil {
+		return err
+	}
+	if err := s.checkContracts(ctx, prepared.PropID, bundle); err != nil {
 		return err
 	}
 	if s.CasesPath == "" || s.Index == nil {
@@ -77,6 +86,44 @@ func (s *Steps) vetProposal(ctx context.Context, prepared Prepared, files map[st
 		return ErrCriticalRegression
 	}
 	return s.recordValidation(ctx, prepared.PropID, "critical-regression", "pass", map[string]any{"passed": after.Passed})
+}
+
+// checkContracts validates the structured data-access contracts of a proposed
+// tree against the workspace's source registry (KF-32). The result is recorded
+// as a validation run with finding codes and field paths only. A proposal that
+// holds a contract and cannot reach the registry is refused.
+func (s *Steps) checkContracts(ctx context.Context, proposalID string, bundle *okf.Bundle) error {
+	structural := dataaccess.CheckBundle(bundle, nil, s.DataAccess)
+	if !structural.Needs() {
+		return nil
+	}
+	report := structural
+	// The registry decision applies where the shared source decision applies:
+	// production wiring enforces sources. A fixture without a registry is
+	// checked for structure and content only.
+	if s.DB != nil && s.Publication != nil && s.Publication.EnforceSources {
+		var reg dataaccess.Registry
+		err := s.DB.WithWorkspace(ctx, s.Workspace, func(ctx context.Context, tx pgx.Tx) error {
+			var err error
+			reg, err = sources.DataAccessRegistryTx(ctx, tx, s.Workspace, dataaccess.ResourcesOf(bundle))
+			return err
+		})
+		if err != nil {
+			return err
+		}
+		report = dataaccess.CheckBundle(bundle, reg, s.DataAccess)
+	}
+	if report.Failed() {
+		var findings []string
+		for _, d := range report.Diagnostics {
+			if d.Severity == okf.SeverityError {
+				findings = append(findings, d.Path+" "+d.Message)
+			}
+		}
+		_ = s.recordValidation(ctx, proposalID, "data-access", "fail", map[string]any{"findings": findings})
+		return ErrInvalidContract
+	}
+	return s.recordValidation(ctx, proposalID, "data-access", "pass", map[string]any{"contracts": len(report.Contracts)})
 }
 
 func regressed(before, after evaluations.Report) bool {
