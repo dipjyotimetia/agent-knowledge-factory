@@ -340,6 +340,8 @@ File: path in `AKF_CONFIG`. Sample: `examples/banking/config.yaml`.
 | `learning.max_new_gaps_per_day` | Lowers the 20 ceiling on new gaps per rolling 24 hours. | 20 |
 | `feedback.model_classifier` | Let a model label queued feedback the rules left unknown. Needs `curation.model.enabled` and `curation.model.allow_data_transfer`. See [Human feedback](#human-feedback-kf-29). | `false` |
 | `feedback.model_max_calls` | Lowers the 16 provider-call ceiling per classification pass. | 16 |
+| `data_access.review_grace` | How long after a contract's `review_due` it is still served with a warning. `24h` to `8760h`. See [Data-access contracts](#data-access-contracts-kf-32). | `2160h` |
+| `data_access.tools[]` | Operator-registered read-only logical tools for the `other` provider: `name` (`provider.verb`) and `permissions` (each ends in `-read` or `-query`). Changing it changes the policy digest. | none |
 | `traces.operator_actor_id`, `traces.run_owners` | Also used by `kfactory experience import` for the audited operator and delegated run owners. | empty |
 | `tokens[].actor_id` | Stable non-secret actor. Required to submit or read experience. `detector` is reserved for the discovery detector and is refused. | empty |
 
@@ -469,7 +471,7 @@ Config and workspace flags are `--config` and `--workspace` on every command tha
 |---|---|
 | `kfactory version` | Print the version. |
 | `kfactory init --workspace <id>` | Migrate with the installer DSN and insert the workspace. |
-| `kfactory validate <path>` | Validate an OKF bundle and skills under it. |
+| `kfactory validate <path>` | Validate an OKF bundle, the skills under it and any data-access contracts. |
 | `kfactory search <query> --type concept\|skill --limit 10` | Search the published index. |
 | `kfactory index --bootstrap` | Queue validation of the authoritative default-branch tree. |
 | `kfactory gaps list` | List gaps. |
@@ -606,6 +608,17 @@ Feedback is what people say about published knowledge: an agent's `knowledge.sub
 
 **Limits.** Classification is a heuristic and gives no probability. A cue list cannot judge meaning, so a reviewer should read the `new` queue. Feedback that describes a different release than the attempt's base is not offered. Attribution of human edits is unknown unless a forge identity resolver is configured. The `feedback-correction` detector uses the shared `human-correction` threshold (2 distinct runs by default). A single attested correction does not open a gap by itself.
 
+### Data-access contracts (KF-32)
+
+A DataAccess page can carry a structured `data_access` contract: the logical tool, read-only operation, permission policy name and parameter schema an agent needs to read current data. The format, providers, codes and the curator's rules are in [Structured data-access contracts](runbooks/data-access.md). The schema is `schemas/data-access.schema.json`.
+
+- **Validate before a pull request:** `kfactory validate <tree>` prints each finding as `<file>: error: [code] data_access.<path>: message` and exits 1 on an error. It never prints the offending value. It does not consult the source registry, so it prints `registry-unchecked`. The registry decision runs when the proposal is vetted and when the release is evaluated.
+- **Search and read:** `GET /v1/search?q=...&type=data-access`, or MCP `knowledge.search` with `type: data-access`. `knowledge.get` and `GET /v1/knowledge` return the Markdown `body`, the `revision`, `sources` and a typed `data_access` field. A legacy page has the warning `legacy-unstructured` and no `data_access` field. Retrieval never calls the source. Using the contract needs the agent runtime's own permission.
+- **Publication outcomes:** a tree with an invalid contract is rejected with the reason `data-access-invalid`. A contract whose `source_ref` is not a registered, shareable source of the workspace, or whose connection is not the one a cited source belongs to, is rejected the same way. Check `kfactory sources list` and `kfactory sources status`, fix the contract or the source, and push again.
+- **Review expiry:** a contract is served with `contract-review-overdue` after `review_due` and withdrawn after `data_access.review_grace` more. Re-review means a pull request that moves `last_reviewed` and `review_due`.
+- **Upgrade:** there is no migration. Existing DataAccess pages keep working as advisory pages. Re-run `kfactory index` or let publication reconcile so the index holds the typed metadata. Migrate a page by pull request.
+- **Troubleshooting:** a contract that is not found by search and is in the tree is outside its review window, not `workspace-shareable`, or its source was denied or revoked (`kfactory sources status`). `kfactory validate` shows `review-expired` for the first.
+
 ## 10. CI and release
 
 Workflows: `.github/workflows/ci.yml`, `.github/workflows/security.yml`, `.github/workflows/release.yml`. Permissions on CI and security are `contents: read`.
@@ -666,6 +679,7 @@ The same form is used for `factory-worker` and `kfactory`. The job has `id-token
 | A gap is `insufficient-evidence` with `budget-exhausted:<cap>` | The attempt hit a model call, fetch, step, token, wall-time or evidence limit. Raise the limit in `curation` (up to the hard maximum) or narrow the sources. Inspect `curator_actions` and `curator_budgets` for the attempt. |
 | A gap is `insufficient-evidence` with `no-curator-configured` | No extractor and no model are configured. Add `curation.rules`, `curation.extractors` or `curation.model`. |
 | A gap is `insufficient-evidence` with `data-policy`, `model-unavailable`, `invalid-model-output`, `forbidden-tool`, `scope-violation`, `unsafe-output` or `validation-failed` | See the stop codes in the [agentic curator runbook](runbooks/agentic-curator.md). Nothing was proposed. |
+| A `bad-data-access` gap is `insufficient-evidence` and the detail names `no-descriptor`, `descriptor-incomplete` or similar | The curator found no usable `data_access` descriptor in authoritative evidence, or the descriptor lacks a tool, policy reference, parameter schema or operation. It does not guess. Publish a complete descriptor in a registered, shareable source. See [Structured data-access contracts](runbooks/data-access.md#the-curator). |
 | A gap is `insufficient-evidence` with `secondary-only` or `conflicting-sources` | Only secondary evidence supports the change, or authoritative sources disagree. Add an authoritative source or resolve the conflict. |
 | Experience route answers 503 `experience_disabled` | Set `experience.enabled: true` and restart. Check the application database. |
 | Experience route answers 403 `actor_required` | Give the token an `actor_id`. A credential without one cannot submit. |
@@ -678,7 +692,7 @@ The same form is used for `factory-worker` and `kfactory`. The job has `id-token
 
 ## 13. Known limitations and deferred work
 
-Shipped here: stdio MCP, the control API, Postgres full text, GitHub, Notion and Slack read-only sources with incremental sync, drift candidates and revocation (KF-31), configured deterministic extractors plus an optional bounded model investigation (OpenAI-compatible), pull requests without merge, evaluation gates, hash-chained audit, retention, export, Temporal Cloud API-key or mTLS dialing, and KF-11 through KF-21 (`specs/`).
+Shipped here: stdio MCP, the control API, Postgres full text, GitHub, Notion and Slack read-only sources with incremental sync, drift candidates and revocation (KF-31), structured data-access contracts (KF-32), configured deterministic extractors plus an optional bounded model investigation (OpenAI-compatible), pull requests without merge, evaluation gates, hash-chained audit, retention, export, Temporal Cloud API-key or mTLS dialing, and KF-11 through KF-21 (`specs/`).
 
 `deployments/otel-collector.yaml` is optional. `make dev-up-otel` only starts the collector. Trace intake reads a JSON file named by `trace_ref`. Search stays full text unless `SEARCH_MODE=hybrid`. `docs/sql/pgvector.sql` is not applied by the migrations.
 
