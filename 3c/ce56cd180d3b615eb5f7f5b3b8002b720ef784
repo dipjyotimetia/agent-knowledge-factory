@@ -1,0 +1,39 @@
+internal/curator/curator.go
+  s_0178c01955f5f6::t_0a3209750b4ac6 12,101-104,230,232,245-250,308,333-343
+internal/curator/curator_test.go
+  s_0178c01955f5f6::t_730aacc3a56ee9 217-220,229,232-234
+internal/curator/dataaccess.go
+  s_0178c01955f5f6::t_8d25ca00dc11cc 1-580
+internal/curator/dataaccess_test.go
+  s_0178c01955f5f6::t_76808c6036fdec 1-423
+internal/curator/draft.go
+  s_0178c01955f5f6::t_567f5f2086fcd1 73-74,147
+internal/curator/extract.go
+  s_0178c01955f5f6::t_919b30a599df5f 42-43,68-72,78-84,103-128
+internal/curator/grounding.go
+  s_0178c01955f5f6::t_3d207115c82caf 11,127-131,241,258-263,558-565
+internal/curator/investigate.go
+  s_0178c01955f5f6::t_375491f79ac87a 32-34,581
+internal/curator/legacy.go
+  s_0178c01955f5f6::t_f49cf94e1bc45f 69
+internal/curator/types.go
+  s_0178c01955f5f6::t_21ab94a8c01155 161-163,177-192
+internal/investigation/evidence.go
+  s_0178c01955f5f6::t_5a3e50bf89a249 33,45
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "3cce56cd180d3b615eb5f7f5b3b8002b720ef784",
+  "prompts": {},
+  "sessions": {
+    "s_0178c01955f5f6": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "agent-a0af6c414b0a6da53",
+        "model": "unknown"
+      },
+      "human_author": "Dipjyoti Metia <dipjyotimetia@gmail.com>"
+    }
+  }
+}
