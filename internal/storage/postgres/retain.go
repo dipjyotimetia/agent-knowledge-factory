@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 
+	"github.com/dipjyotimetia/agent-knowledge-factory/internal/audit"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/policy"
 	"github.com/jackc/pgx/v5"
 )
@@ -28,6 +29,9 @@ func (db *DB) EnforceRetention(ctx context.Context, workspaceID string) error {
 			return err
 		}
 		if _, err := tx.Exec(ctx, `DELETE FROM trace_records WHERE workspace_id=$1 AND expires_at<=clock_timestamp()`, workspaceID); err != nil {
+			return err
+		}
+		if err := enforceExperienceRetention(ctx, tx, workspaceID); err != nil {
 			return err
 		}
 		if _, err := tx.Exec(ctx, `
@@ -61,6 +65,28 @@ func (db *DB) EnforceRetention(ctx context.Context, workspaceID string) error {
 		`, workspaceID, days)
 		return err
 	})
+}
+
+// enforceExperienceRetention deletes expired sanitised experience content, its
+// knowledge links (by cascade) and run summaries. Content-free receipts are kept
+// until their own, longer expiry. The audit record carries counts only.
+func enforceExperienceRetention(ctx context.Context, tx pgx.Tx, workspaceID string) error {
+	var removed [3]int64
+	for i, table := range []string{"experience_events", "experience_run_summaries", "ingestion_receipts"} {
+		tag, err := tx.Exec(ctx, `DELETE FROM `+table+` WHERE workspace_id=$1 AND expires_at<=clock_timestamp()`, workspaceID)
+		if err != nil {
+			return err
+		}
+		removed[i] = tag.RowsAffected()
+	}
+	if removed[0]+removed[1]+removed[2] == 0 {
+		return nil
+	}
+	_, err := audit.Append(ctx, tx, workspaceID, audit.Event{
+		Actor: "retention", Action: "retain-experience", ObjectType: "experience_events",
+		Details: map[string]any{"events": removed[0], "run_summaries": removed[1], "receipts": removed[2]},
+	})
+	return err
 }
 
 // Export returns gap and proposal metadata. Snapshot bodies are omitted.

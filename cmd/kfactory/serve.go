@@ -13,6 +13,7 @@ import (
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/api"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/auth"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/config"
+	"github.com/dipjyotimetia/agent-knowledge-factory/internal/experience"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/gaps"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/index"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/runtime"
@@ -55,6 +56,7 @@ func newServe() *cobra.Command {
 				srv.StartGap = starter.StartInvestigation
 			}
 			srv.DB = db
+			srv.Experience = experience.NewService(db, cfg.Experience)
 			srv.WebhookSecret = os.Getenv("GITHUB_WEBHOOK_SECRET")
 			srv.DefaultBranch = cfg.Workspace.DefaultBranch
 			srv.ReviewWorkspace = cfg.Workspace.ID
