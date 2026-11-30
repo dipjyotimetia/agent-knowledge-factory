@@ -1,0 +1,69 @@
+cmd/kfactory/knowledge_test.go
+  s_d79f00c75f047c::t_ed967d0bcb07d0 1-64
+cmd/kfactory/validate.go
+  s_d79f00c75f047c::t_38902ef231ec5e 5,8,46-60
+docs/architecture.md
+  s_d79f00c75f047c::t_3287bf1bf4778c 47-50
+docs/operations-guide.md
+  s_d79f00c75f047c::t_37cb596d47318f 350-355,520-524,651-659,733
+docs/plan-status.md
+  s_d79f00c75f047c::t_e0af72e69ae4e9 64-67
+docs/runbooks/agentic-curator.md
+  s_d79f00c75f047c::t_d9a5f8f2001fef 120-121
+docs/runbooks/data-access.md
+  s_d79f00c75f047c::t_699c9182d5a7a6 142-143
+docs/runbooks/gap-discovery.md
+  s_d79f00c75f047c::t_20d4f5f9679e8b 110-111
+docs/runbooks/knowledge-lifecycle.md
+  s_d79f00c75f047c::t_bcbb9edb05c6be 1-91
+docs/runbooks/rollback.md
+  s_d79f00c75f047c::t_fb5025d19ca81b 178-179
+docs/runbooks/sources.md
+  s_d79f00c75f047c::t_557139dfb79dc2 74-75
+docs/security.md
+  s_d79f00c75f047c::t_eacf7410a6f986 94-109
+examples/banking/config.yaml
+  s_d79f00c75f047c::t_5578f77c60038e 123-151
+internal/config/lifecycle_test.go
+  s_d79f00c75f047c::t_474fb36434c333 1-73
+internal/governance/governance_test.go
+  s_d79f00c75f047c::t_c37396f5989bd4 1-711
+internal/governance/rig_test.go
+  s_d79f00c75f047c::t_63e0e9f2ef4fc0 1-220
+internal/governance/scan.go
+  s_d79f00c75f047c::t_09416a897f8ab5 94-96,173-178
+internal/governance/store.go
+  s_d79f00c75f047c::t_aa0c9fe83bc787 69-70,72
+internal/index/lifecycle.go
+  s_d79f00c75f047c::t_7855b3547b6740 78,84,86
+internal/knowledge/lifecycle/meta.go
+  s_d79f00c75f047c::t_ff1b47d6014f8d 132
+internal/knowledge/lifecycle/validate.go
+  s_d79f00c75f047c::t_d50ce4bc98b84d 217-236
+internal/mcpserver/lifecycle_test.go
+  s_d79f00c75f047c::t_bf9551b9fd6dbe 1-85
+internal/publication/lifecycle_test.go
+  s_d79f00c75f047c::t_a7adcfe8ced078 1-197
+internal/publication/service.go
+  s_d79f00c75f047c::t_10f90230c18915 568,574,576-579
+internal/storage/postgres/lifecycle_upgrade_test.go
+  s_d79f00c75f047c::t_cc03aded9862af 1-130
+internal/storage/postgres/retain.go
+  s_d79f00c75f047c::t_7861bd0f8d1eea 83-91
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "5d252637ed07fc20d42e1b7d8c6648cbc29df28f",
+  "prompts": {},
+  "sessions": {
+    "s_d79f00c75f047c": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "agent-ae45da76f2f0e6701",
+        "model": "unknown"
+      },
+      "human_author": "Dipjyoti Metia <dipjyotimetia@gmail.com>"
+    }
+  }
+}
