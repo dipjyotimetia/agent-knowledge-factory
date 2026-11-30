@@ -1,0 +1,73 @@
+cmd/factoryd/main.go
+  s_2d4f5375e6f01a::t_0036f982ef9aee 18,130-131
+cmd/kfactory/curate.go
+  s_2d4f5375e6f01a::t_ed573f5e02ee54 172
+internal/api/executions.go
+  s_2d4f5375e6f01a::t_133c7eb67c39f7 1-76
+internal/api/server.go
+  s_2d4f5375e6f01a::t_d389a57f956fd9 14,76-79,120-121
+internal/config/config.go
+  s_2d4f5375e6f01a::t_4e2922c397170f 631,636-652,694,705-707
+internal/config/execution.go
+  s_2d4f5375e6f01a::t_a8eea4da842809 1-75
+internal/publication/execution.go
+  s_2d4f5375e6f01a::t_c9559de6145ea4 385-404
+internal/runtime/wire.go
+  s_2d4f5375e6f01a::t_18832631cf84bd 12,16,82,105-108,110,112,152-247
+cmd/kfactory/replay.go
+  s_2d4f5375e6f01a::t_5f004fa9bf1ca2 1-290
+cmd/kfactory/replay_test.go
+  s_2d4f5375e6f01a::t_2a9cd9293b2544 1-287
+docs/architecture.md
+  s_2d4f5375e6f01a::t_b285899cc179cb 52-55
+docs/operations-guide.md
+  s_2d4f5375e6f01a::t_f1898d66dc18c8 361-366,506-508,571-572,689-698
+docs/plan-status.md
+  s_2d4f5375e6f01a::t_00868889a062b1 72-75
+docs/runbooks/execution-replay.md
+  s_2d4f5375e6f01a::t_e4a8dda4cbb650 1-132
+docs/runbooks/retrieval.md
+  s_2d4f5375e6f01a::t_32649320d043ea 113-116
+docs/runbooks/rollback.md
+  s_2d4f5375e6f01a::t_5daa27e0ea2b14 92-97
+docs/security.md
+  s_2d4f5375e6f01a::t_31881235e5155c 124-138
+examples/banking/config.yaml
+  s_2d4f5375e6f01a::t_97de2092110198 123-136
+internal/api/executions_test.go
+  s_2d4f5375e6f01a::t_b8332ffc456160 1-178
+internal/config/execution_test.go
+  s_2d4f5375e6f01a::t_f7b462338bd2b9 1-43
+internal/demo/banking_test.go
+  s_2d4f5375e6f01a::t_fb35ae33c5c798 27-38,84-86,138-143
+internal/evaluations/replay/case.go
+  s_2d4f5375e6f01a::t_de8e9e8931dae7 83-86,120,161,259
+internal/evaluations/replay/harness.go
+  s_2d4f5375e6f01a::t_b67b04d87d1fee 39,53,330-341,347-348
+internal/evaluations/replay/integration_test.go
+  s_2d4f5375e6f01a::t_ac2447df8d6582 14,217-316
+internal/evaluations/replay/model_test.go
+  s_2d4f5375e6f01a::t_fc0ff3b3967f5f 156-193
+internal/evaluations/replay/store_test.go
+  s_2d4f5375e6f01a::t_b9ce88eeb4d2f0 49,101,158,170,182,208,255,290,322
+internal/publication/execution_test.go
+  s_2d4f5375e6f01a::t_0796286502e17e 1-726
+internal/runtime/execution_test.go
+  s_2d4f5375e6f01a::t_7a1ef7a8f83eac 1-49
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "ec1696ac1a83163bda56e4c55f243f22ecd5fb15",
+  "prompts": {},
+  "sessions": {
+    "s_2d4f5375e6f01a": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "agent-a5db2075b0608bacd",
+        "model": "unknown"
+      },
+      "human_author": "Dipjyoti Metia <dipjyotimetia@gmail.com>"
+    }
+  }
+}
