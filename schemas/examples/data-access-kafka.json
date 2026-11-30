@@ -1,0 +1,29 @@
+{
+  "schema_version": 1,
+  "id": "movement-lifecycle-events",
+  "domain": "payments",
+  "owner": "payments-platform",
+  "provider": "kafka",
+  "source_ref": { "connection_id": "banking-contracts", "resource_id": "movement.lifecycle.v2" },
+  "access": {
+    "tool": "kafka.consume",
+    "mode": "read-only",
+    "auth_ref": "payments-read-policy",
+    "required_permissions": ["topic-read"],
+    "parameter_schema": {
+      "type": "object",
+      "properties": { "event_id": { "type": "string" } },
+      "required": ["event_id"],
+      "additionalProperties": false
+    }
+  },
+  "freshness": { "strategy": "query-at-runtime" },
+  "validation": { "contract_ref": "movement-lifecycle-avro", "revision": "fixture-revision", "checks": ["schema-match"] },
+  "scope": "workspace",
+  "classification": "workspace-shareable",
+  "sources": ["contract-src"],
+  "last_reviewed": "2026-11-24",
+  "review_due": "2027-02-24",
+  "limitations": ["The field list lives in the Avro contract and is not repeated here."],
+  "examples": [{ "name": "one-event", "parameters": { "event_id": "<event-id>" } }]
+}

@@ -11,6 +11,7 @@ import (
 
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/curator"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/experience"
+	"github.com/dipjyotimetia/agent-knowledge-factory/internal/knowledge/dataaccess"
 	"github.com/santhosh-tekuri/jsonschema/v6"
 )
 
@@ -27,6 +28,9 @@ func TestExamplesMatchSchemas(t *testing.T) {
 		{"schemas/curator-decision.schema.json", "schemas/examples/curator-decision.json"},
 		{"schemas/feedback.schema.json", "schemas/examples/feedback.json"},
 		{"schemas/feedback.schema.json", "schemas/examples/feedback-page.json"},
+		{"schemas/data-access.schema.json", "schemas/examples/data-access-kafka.json"},
+		{"schemas/data-access.schema.json", "schemas/examples/data-access-grpc.json"},
+		{"schemas/data-access.schema.json", "schemas/examples/data-access-temporal.json"},
 		{"schemas/procedure-candidate.schema.json", "schemas/examples/procedure-candidate.json"},
 	}
 	for _, tc := range cases {
@@ -238,5 +242,102 @@ func Test29FeedbackSchemaRejectsServerAssignedFields(t *testing.T) {
 	tooLong["observation"] = strings.Repeat("a", 4097)
 	if err := schema.Validate(tooLong); err == nil {
 		t.Error("an oversize observation was valid")
+	}
+}
+
+// Test32SchemaAgreesWithTheValidator: for structural mutations of the shipped
+// examples the published JSON schema and the Go validator give the same
+// verdict, so the contract does not drift from the implementation. The
+// validator also checks what a schema cannot (registry, bundle uniqueness,
+// dates, content scanning), which is tested in its own package.
+func Test32SchemaAgreesWithTheValidator(t *testing.T) {
+	root := repoRoot(t)
+	schema := compileSchema(t, root, "schemas/data-access.schema.json")
+	load := func(name string) map[string]any {
+		return mustDecode(t, filepath.Join(root, "schemas/examples/"+name)).(map[string]any)
+	}
+	set := func(path string, value any) func(map[string]any) {
+		return func(doc map[string]any) {
+			parts := strings.Split(path, ".")
+			node := doc
+			for _, p := range parts[:len(parts)-1] {
+				node = node[p].(map[string]any)
+			}
+			if value == nil {
+				delete(node, parts[len(parts)-1])
+				return
+			}
+			node[parts[len(parts)-1]] = value
+		}
+	}
+	pol := dataaccess.Policy{Now: time.Date(2026, 11, 30, 12, 0, 0, 0, time.UTC)}
+	cases := []struct {
+		name    string
+		example string
+		mutate  func(map[string]any)
+		valid   bool
+	}{
+		{"kafka as shipped", "data-access-kafka.json", func(map[string]any) {}, true},
+		{"grpc as shipped", "data-access-grpc.json", func(map[string]any) {}, true},
+		{"temporal as shipped", "data-access-temporal.json", func(map[string]any) {}, true},
+		{"unknown field", "data-access-kafka.json", set("cache_ttl", 60), false},
+		{"unknown access field", "data-access-kafka.json", set("access.retries", 3), false},
+		{"unknown provider", "data-access-kafka.json", set("provider", "mongodb"), false},
+		{"write mode", "data-access-kafka.json", set("access.mode", "read-write"), false},
+		{"missing mode", "data-access-kafka.json", set("access.mode", nil), false},
+		{"missing owner", "data-access-kafka.json", set("owner", nil), false},
+		{"missing auth ref", "data-access-kafka.json", set("access.auth_ref", nil), false},
+		{"credential reference", "data-access-kafka.json", set("access.auth_ref", "env:KAFKA_PASSWORD"), false},
+		{"url as connection", "data-access-kafka.json", set("source_ref.connection_id", "https://broker.internal"), false},
+		{"wildcard resource", "data-access-kafka.json", set("source_ref.resource_id", "movement.*"), false},
+		{"caching strategy", "data-access-kafka.json", set("freshness.strategy", "cache"), false},
+		{"restricted", "data-access-kafka.json", set("classification", "restricted"), false},
+		{"team scope", "data-access-kafka.json", set("scope", "team"), false},
+		{"other tool", "data-access-kafka.json", set("access.tool", "kafka.produce"), false},
+		{"another providers tool", "data-access-kafka.json", set("access.tool", "grpc.call"), false},
+		{"write permission", "data-access-kafka.json", set("access.required_permissions", []any{"topic-write"}), false},
+		{"no permissions", "data-access-kafka.json", set("access.required_permissions", []any{}), false},
+		{"unknown check", "data-access-kafka.json", set("validation.checks", []any{"deep-scan"}), false},
+		{"kafka without schema check", "data-access-kafka.json", set("validation.checks", []any{"result-shape"}), false},
+		{"grpc without operation", "data-access-grpc.json", set("access.operation", nil), false},
+		{"grpc delete operation", "data-access-grpc.json", set("access.operation", "acme.ledger.v1.Ledger/DeleteEntry"), true},
+		{"grpc malformed operation", "data-access-grpc.json", set("access.operation", "GetEntry"), false},
+		{"temporal without operation", "data-access-temporal.json", set("access.operation", nil), false},
+		{"open parameter object", "data-access-kafka.json", set("access.parameter_schema.additionalProperties", true), false},
+		{"parameter ref", "data-access-kafka.json", set("access.parameter_schema.properties.event_id", map[string]any{"$ref": "#/x"}), false},
+		{"parameter default", "data-access-kafka.json", set("access.parameter_schema.properties.event_id", map[string]any{"type": "string", "default": "abc"}), false},
+		{"parameter pattern", "data-access-kafka.json", set("access.parameter_schema.properties.event_id", map[string]any{"type": "string", "pattern": ".*"}), false},
+		{"parameter named sql", "data-access-kafka.json", set("access.parameter_schema.properties", map[string]any{"sql": map[string]any{"type": "string"}}), false},
+		{"unbounded array parameter", "data-access-kafka.json", set("access.parameter_schema.properties.event_id", map[string]any{"type": "array", "items": map[string]any{"type": "string"}}), false},
+		{"real example value", "data-access-kafka.json", set("examples", []any{map[string]any{"name": "x", "parameters": map[string]any{"event_id": "7f3a9c1e"}}}), false},
+		{"bad date", "data-access-kafka.json", set("review_due", "soon"), false},
+		{"future schema version", "data-access-kafka.json", set("schema_version", 2), false},
+		{"duplicate source id", "data-access-kafka.json", set("sources", []any{"a", "a"}), false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			doc := load(tc.example)
+			tc.mutate(doc)
+			got := schema.Validate(doc) == nil
+			// The one case where the schema is intentionally narrower than the
+			// validator is a destructive verb inside a well-formed gRPC method:
+			// a schema cannot read the word, the validator can.
+			wantSchema := tc.valid
+			if got != wantSchema {
+				t.Errorf("schema valid = %t, want %t", got, wantSchema)
+			}
+			contract, findings := dataaccess.Parse(doc)
+			if len(findings) == 0 {
+				findings = dataaccess.Validator{}.Validate(contract, nil, pol)
+			}
+			valid := len(dataaccess.Errors(findings)) == 0
+			wantValidator := tc.valid
+			if tc.name == "grpc delete operation" {
+				wantValidator = false
+			}
+			if valid != wantValidator {
+				t.Errorf("validator valid = %t, want %t (%v)", valid, wantValidator, findings)
+			}
+		})
 	}
 }

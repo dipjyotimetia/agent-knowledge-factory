@@ -26,12 +26,20 @@ const (
 // source and beta cites the other one. The first release, R0, was installed
 // before enforcement existed, so it is a legacy release without links. R1 is a
 // grounded edit installed with enforcement on, so it has its links.
-func sourceFixture(t *testing.T) *controlFixture {
+func sourceFixture(t *testing.T) *controlFixture { return sourceFixtureWith(t, nil) }
+
+// sourceFixtureWith adds files to the bootstrap tree. KF-32 uses it to start
+// with a data-access page, which can only enter a release through a bootstrap
+// or a mapped proposal.
+func sourceFixtureWith(t *testing.T, extra map[string]string) *controlFixture {
 	t.Helper()
 	ctx := context.Background()
 	svc, files := heldPublicationService(t)
 	forge := svc.Forge.(*publish.Memory)
 	files["beta.md"] = strings.ReplaceAll(files["beta.md"], policyLoc, otherLoc)
+	for name, body := range extra {
+		files[name] = body
+	}
 	forge.HumanCommit(files)
 	svc.Sources = func(context.Context) (EvidenceSet, error) {
 		return EvidenceSet{

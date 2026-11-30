@@ -9,6 +9,7 @@ import (
 	"regexp"
 	"sort"
 	"strings"
+	"time"
 )
 
 // Evidence is one pinned source. Content is untrusted data.
@@ -97,6 +98,10 @@ type Request struct {
 	MaxModelCalls   int
 	ModelCalls      int
 	MaxTokens       int
+	// Now is the clock for review dates. Zero means time.Now.
+	Now time.Time
+	// DataAccess configures contract validation (KF-32). Nil is the default.
+	DataAccess *DataAccessGate
 }
 
 // Classify maps a gap category onto the curator decision family.
@@ -222,8 +227,9 @@ func Propose(ctx context.Context, req Request) (Proposal, error) {
 			return prop, nil
 		}
 	}
+	abstained := ""
 	if req.Category == "bad-data-access" && len(prop.Edits) == 0 && prop.Decision != "escalate" {
-		writeDataAccess(&prop, req, authoritative)
+		abstained = synthesizeDataAccess(&prop, req, authoritative)
 	}
 	if len(prop.Edits) == 0 && prop.Decision != "escalate" && req.Suggested != nil {
 		applySuggested(req, authoritative, &prop)
@@ -236,6 +242,12 @@ func Propose(ctx context.Context, req Request) (Proposal, error) {
 	if len(prop.Edits) == 0 {
 		if prop.Decision != "escalate" {
 			prop.Decision = "no-change"
+			if abstained != "" && abstained != "already-correct" {
+				// A data-access abstain is a lack of evidence, not a verdict that
+				// the knowledge is right. Say so, with a stable reason.
+				prop.Decision = "insufficient-evidence"
+				prop.Conflicts = append(prop.Conflicts, "data-access: "+abstained)
+			}
 		}
 		if req.Advisor != nil && (prop.Decision == "no-change" || prop.Decision == "insufficient-evidence") {
 			if req.MaxModelCalls > 0 && req.ModelCalls >= req.MaxModelCalls {
@@ -293,7 +305,7 @@ func Validate(req Request, prop Proposal) error {
 	if Structured(prop.Claims) {
 		// spans-v1: every claim carries verified spans. Token occurrence is
 		// not enough, so the legacy token checks below do not apply.
-		if v := GroundEdits(GroundEnv{Files: req.Files, Evidence: req.Evidence, StrictDigest: true, Limits: DefaultLimits()}, prop.Edits, prop.Claims); v != nil {
+		if v := GroundEdits(GroundEnv{Files: req.Files, Evidence: req.Evidence, StrictDigest: true, Limits: DefaultLimits(), DataAccess: req.DataAccess}, prop.Edits, prop.Claims); v != nil {
 			return v
 		}
 		return nil
@@ -317,6 +329,17 @@ func Validate(req Request, prop Proposal) error {
 			}
 			cited[id] = ev
 		}
+	}
+	var citedQuotes []string
+	for _, ev := range cited {
+		citedQuotes = append(citedQuotes, ev.Content)
+	}
+	perEdit := make([][]string, len(prop.Edits))
+	for i := range perEdit {
+		perEdit[i] = citedQuotes
+	}
+	if v := checkDataAccess(GroundEnv{Files: req.Files, DataAccess: req.DataAccess}, prop.Edits, perEdit); v != nil {
+		return v
 	}
 	for _, edit := range prop.Edits {
 		body, ok := req.Files[edit.Path]
@@ -361,41 +384,6 @@ func oneLine(value string) string {
 		return value[:240]
 	}
 	return value
-}
-
-func writeDataAccess(prop *Proposal, req Request, authoritative []Evidence) {
-	for _, body := range req.Files {
-		if strings.Contains(body, "type: DataAccess") {
-			return
-		}
-	}
-	var sentence string
-	var ids []string
-	for _, ev := range authoritative {
-		for _, line := range strings.Split(ev.Content, "\n") {
-			clean := strings.TrimSpace(line)
-			if len(strings.Join(strings.Fields(clean), " ")) < 24 {
-				continue
-			}
-			sentence = clean
-			ids = append(ids, ev.ID)
-			break
-		}
-		if sentence != "" {
-			break
-		}
-	}
-	if sentence == "" {
-		return
-	}
-	body := "---\ntype: DataAccess\ntitle: Where to query this source\nstatus: stable\n---\n\n# Query\n\nDo not copy rows into this document. Query the pinned source.\n\n" + sentence + "\n"
-	prop.Edits = append(prop.Edits, Edit{Path: "events/data-access.md", Old: "", New: body})
-	prop.TargetPaths = append(prop.TargetPaths, "events/data-access.md")
-	prop.Claims = append(prop.Claims, Claim{
-		Claim:       "Data-access guidance names the source and forbids copying rows. " + oneLine(req.Observed),
-		EvidenceIDs: ids,
-	})
-	prop.Decision = "update"
 }
 
 func applySuggested(req Request, authoritative []Evidence, prop *Proposal) {

@@ -1,0 +1,28 @@
+{
+  "schema_version": 1,
+  "id": "ledger-entry-lookup",
+  "domain": "ledger",
+  "owner": "ledger-team",
+  "provider": "grpc",
+  "source_ref": { "connection_id": "banking-contracts", "resource_id": "ledger-service" },
+  "access": {
+    "tool": "grpc.call",
+    "mode": "read-only",
+    "auth_ref": "ledger-read-policy",
+    "required_permissions": ["grpc-read"],
+    "operation": "acme.ledger.v1.Ledger/GetEntry",
+    "parameter_schema": {
+      "type": "object",
+      "properties": { "entry_id": { "type": "string", "maxLength": 64 }, "include_reversals": { "type": "boolean" } },
+      "required": ["entry_id"],
+      "additionalProperties": false
+    }
+  },
+  "freshness": { "strategy": "query-at-runtime", "max_age_seconds": 60 },
+  "validation": { "contract_ref": "ledger-proto", "revision": "fixture-revision", "checks": ["schema-match", "required-fields"] },
+  "scope": "workspace",
+  "classification": "workspace-shareable",
+  "sources": ["ledger-proto"],
+  "last_reviewed": "2026-11-24",
+  "review_due": "2027-02-24"
+}

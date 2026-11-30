@@ -15,6 +15,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/dipjyotimetia/agent-knowledge-factory/internal/knowledge/dataaccess"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/knowledge/okf"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/knowledge/skills"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/policy"
@@ -37,10 +38,13 @@ var ErrUnavailable = errors.New("retrieval is unavailable")
 
 // Service indexes one workspace at a time.
 type Service struct {
-	DB      *postgres.DB
-	Now     func() time.Time
-	Hybrid  bool
-	fixture bool
+	DB     *postgres.DB
+	Now    func() time.Time
+	Hybrid bool
+	// DataAccess is the workspace's data-access policy (KF-32). The zero value
+	// is the default policy.
+	DataAccess dataaccess.Policy
+	fixture    bool
 }
 
 // New returns a search service.
@@ -93,6 +97,11 @@ type Hit struct {
 	Sources      []string `json:"sources"`
 	Description  string   `json:"description"`
 	LastReviewed string   `json:"last_reviewed,omitempty"`
+	// DataAccess is the typed, validated contract of a structured data-access
+	// page (KF-32). It is absent for every other item and for a legacy
+	// advisory data-access page. It describes access: it holds no rows and
+	// grants no permission.
+	DataAccess *dataaccess.View `json:"data_access,omitempty"`
 }
 
 // Item is a full published document.
@@ -123,6 +132,9 @@ func (s *Service) Reindex(ctx context.Context, workspaceID, sha, root string) er
 	if !bundle.Conformant() {
 		return fmt.Errorf("knowledge bundle is not conformant")
 	}
+	if err := s.checkContracts(bundle); err != nil {
+		return err
+	}
 	loaded, err := skills.LoadTree(abs)
 	if err != nil {
 		return err
@@ -132,7 +144,7 @@ func (s *Service) Reindex(ctx context.Context, workspaceID, sha, root string) er
 			return fmt.Errorf("skill %s is not valid", skill.Name)
 		}
 	}
-	docs := documents(bundle, loaded, s.now())
+	docs := documents(bundle, loaded, s.now(), s.policy())
 	return s.DB.WithWorkspace(ctx, workspaceID, func(ctx context.Context, tx pgx.Tx) error {
 		return replaceSHA(ctx, tx, workspaceID, sha, docs)
 	})
@@ -242,6 +254,9 @@ func (s *Service) loadDocs(root string) ([]Document, error) {
 	if !bundle.Conformant() {
 		return nil, fmt.Errorf("%w: OKF is not conformant", ErrInvalidBundle)
 	}
+	if err := s.checkContracts(bundle); err != nil {
+		return nil, fmt.Errorf("%w: %w", ErrInvalidBundle, err)
+	}
 	loaded, err := skills.LoadTree(abs)
 	if err != nil {
 		return nil, err
@@ -251,7 +266,7 @@ func (s *Service) loadDocs(root string) ([]Document, error) {
 			return nil, fmt.Errorf("%w: skill %s", ErrInvalidBundle, skill.Name)
 		}
 	}
-	return documents(bundle, loaded, s.now()), nil
+	return documents(bundle, loaded, s.now(), s.policy()), nil
 }
 
 // SyncDelivery reindexes sha once per webhook delivery id. A repeated delivery
@@ -274,6 +289,9 @@ func (s *Service) SyncDelivery(ctx context.Context, workspaceID, deliveryID, sha
 	if !bundle.Conformant() {
 		return false, fmt.Errorf("knowledge bundle is not conformant")
 	}
+	if err := s.checkContracts(bundle); err != nil {
+		return false, err
+	}
 	loaded, err := skills.LoadTree(abs)
 	if err != nil {
 		return false, err
@@ -283,7 +301,7 @@ func (s *Service) SyncDelivery(ctx context.Context, workspaceID, deliveryID, sha
 			return false, fmt.Errorf("skill %s is not valid", skill.Name)
 		}
 	}
-	docs := documents(bundle, loaded, s.now())
+	docs := documents(bundle, loaded, s.now(), s.policy())
 	applied := false
 	err = s.DB.WithWorkspace(ctx, workspaceID, func(ctx context.Context, tx pgx.Tx) error {
 		tag, err := tx.Exec(ctx, `
@@ -441,7 +459,7 @@ func (s *Service) queryHits(ctx context.Context, scope readScope, rawQuery, item
 			WHERE si.workspace_id = $1
 			  AND si.approved = true
 			  AND si.status = 'stable'
-			  AND ($2 <> 'published' OR coalesce(si.superseded_by, '') = '')`+sourceWithdrawnSQL+`
+			  AND ($2 <> 'published' OR coalesce(si.superseded_by, '') = '')`+sourceWithdrawnSQL+dataAccessServedSQL+`
 			  AND ($7 = '' OR ki.item_type = $7)
 			  AND (
 			    si.document @@ websearch_to_tsquery('english', $8)
@@ -477,6 +495,9 @@ func (s *Service) queryHits(ctx context.Context, scope readScope, rawQuery, item
 			hit.Sources = sourceRefs(meta)
 			if hit.Stale {
 				hit.Warnings = appendUnique(hit.Warnings, "stale")
+			}
+			if !attachContract(&hit, meta, s.now()) {
+				continue
 			}
 			hits = append(hits, hit)
 		}
@@ -546,7 +567,7 @@ func (s *Service) get(ctx context.Context, scope readScope, uri string) (Item, e
 			WHERE ki.workspace_id = $1 AND ki.uri = $7
 			  AND ki.approved = true
 			  AND ki.status = 'stable'
-			  AND ($2 <> 'published' OR coalesce(ki.superseded_by, '') = '')`+sourceWithdrawnSQL+`
+			  AND ($2 <> 'published' OR coalesce(ki.superseded_by, '') = '')`+sourceWithdrawnSQL+dataAccessServedSQL+`
 		`, append(scope.args(), uri)...)
 
 		var warnings, meta []byte
@@ -563,6 +584,9 @@ func (s *Service) get(ctx context.Context, scope readScope, uri string) (Item, e
 		}
 		item.Sources = sourceRefs(meta)
 		item.Snippet = clip(item.Body, 280)
+		if !attachContract(&item.Hit, meta, s.now()) {
+			return pgx.ErrNoRows
+		}
 		return nil
 	})
 	if errors.Is(err, pgx.ErrNoRows) {
@@ -581,7 +605,7 @@ func (s *Service) now() time.Time {
 	return s.Now()
 }
 
-func documents(bundle *okf.Bundle, loaded []*skills.Skill, now time.Time) []Document {
+func documents(bundle *okf.Bundle, loaded []*skills.Skill, now time.Time, pol dataaccess.Policy) []Document {
 	prefix := bundle.URIPrefix
 	if prefix == "" {
 		prefix = "kb://bundle"
@@ -606,8 +630,29 @@ func documents(bundle *okf.Bundle, loaded []*skills.Skill, now time.Time) []Docu
 		}
 		meta["sources"] = sources
 		itemType := "concept"
-		if concept.Type == "DataAccess" || concept.Type == "data-access" {
+		headings := strings.Join(concept.Headings, "\n")
+		if dataaccess.IsDataAccess(concept) {
 			itemType = "data-access"
+			if contract, has, findings := dataaccess.CheckConcept(concept, nil, pol); !has {
+				// A legacy page stays searchable as advice. It is never
+				// presented as a validated contract.
+				warnings = appendUnique(warnings, "legacy-unstructured")
+			} else if len(dataaccess.Errors(findings)) > 0 {
+				// loadDocs refuses such a bundle. This keeps a contract that
+				// was not validated out of the approved set regardless.
+				approved = false
+				warnings = appendUnique(warnings, "invalid-contract")
+			} else {
+				view := dataaccess.NewView(contract, concept.Status, pol.Now)
+				meta["data_access"] = view.Metadata()
+				if expires, ok := contract.ReviewExpiry(pol); ok {
+					meta["data_access_expires_at"] = expires.UTC().Format(time.RFC3339)
+				}
+				headings += "\n" + contract.SearchTerms()
+				if view.ReviewOverdue {
+					warnings = appendUnique(warnings, "contract-review-overdue")
+				}
+			}
 		}
 		docs = append(docs, Document{
 			URI:          prefix + "/" + concept.ID,
@@ -623,7 +668,7 @@ func documents(bundle *okf.Bundle, loaded []*skills.Skill, now time.Time) []Docu
 			Superseded:   concept.SupersededBy,
 			Stale:        concept.Stale || concept.StaleMalformed,
 			Warnings:     warnings,
-			Headings:     strings.Join(concept.Headings, "\n"),
+			Headings:     headings,
 			Metadata:     meta,
 			LastReviewed: reviewedAt(concept, now),
 		})
@@ -711,4 +756,64 @@ func clip(s string, n int) string {
 	}
 	runes := []rune(s)
 	return string(runes[:n])
+}
+
+func (s *Service) policy() dataaccess.Policy {
+	pol := s.DataAccess
+	if pol.Now.IsZero() {
+		pol.Now = s.now()
+	}
+	return pol
+}
+
+// checkContracts refuses a bundle whose structured data-access contracts are
+// invalid. The registry-dependent checks (source_ref, citations) belong to the
+// publication gate, which holds the registry snapshot. Reindexing a tree that
+// publication already validated repeats only the structural part.
+func (s *Service) checkContracts(bundle *okf.Bundle) error {
+	report := dataaccess.CheckBundle(bundle, nil, s.policy())
+	if !report.Failed() {
+		return nil
+	}
+	for _, d := range report.Diagnostics {
+		if d.Severity == okf.SeverityError {
+			return fmt.Errorf("data-access contract is invalid: %s: %s", d.Path, d.Message)
+		}
+	}
+	return errors.New("data-access contract is invalid")
+}
+
+// dataAccessServedSQL is the read-time check on a structured contract. It runs
+// in the same statement as the read, independently of publication: a contract
+// is served only while it is workspace-scoped, workspace-shareable and inside
+// its review window. A structured contract with no expiry is not served.
+// Items that are not structured contracts are unaffected.
+const dataAccessServedSQL = `
+			  AND (ki.item_type <> 'data-access' OR ki.metadata->'data_access' IS NULL OR (
+			        ki.metadata->'data_access'->>'classification' = 'workspace-shareable'
+			    AND ki.metadata->'data_access'->>'scope' = 'workspace'
+			    AND coalesce((ki.metadata->>'data_access_expires_at')::timestamptz > clock_timestamp(), false)))`
+
+// attachContract adds the typed contract of a structured data-access item. It
+// reports false when stored contract metadata does not decode: the item is
+// then not served rather than served without its contract.
+func attachContract(hit *Hit, meta []byte, now time.Time) bool {
+	var decoded map[string]any
+	if err := json.Unmarshal(meta, &decoded); err != nil {
+		return false
+	}
+	raw, present := decoded["data_access"]
+	if !present {
+		return true
+	}
+	view := dataaccess.ViewFromMetadata(raw)
+	if view == nil {
+		return false
+	}
+	view.ReviewOverdue = view.Contract.ReviewOverdue(now)
+	if view.ReviewOverdue {
+		hit.Warnings = appendUnique(hit.Warnings, "contract-review-overdue")
+	}
+	hit.DataAccess = view
+	return true
 }

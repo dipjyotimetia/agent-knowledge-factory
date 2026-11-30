@@ -66,7 +66,7 @@ func AdaptLegacy(req Request, prop Proposal) (ProposalDecision, error) {
 	for i := range edits {
 		edits[i].ClaimIDs = ids
 	}
-	if v := GroundEdits(GroundEnv{Files: req.Files, Evidence: req.Evidence, StrictDigest: true, Limits: DefaultLimits()}, edits, claims); v != nil {
+	if v := GroundEdits(GroundEnv{Files: req.Files, Evidence: req.Evidence, StrictDigest: true, Limits: DefaultLimits(), DataAccess: req.DataAccess}, edits, claims); v != nil {
 		return ProposalDecision{}, v
 	}
 	d.Edits, d.Claims = edits, claims

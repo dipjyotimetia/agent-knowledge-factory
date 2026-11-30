@@ -154,6 +154,13 @@ func (f *agenticFixture) proposeDraft() map[string]any {
 
 func newAgenticFixture(t *testing.T, model curator.Completer, budget curator.Budget, wrap func(curator.Ledger) curator.Ledger) *agenticFixture {
 	t.Helper()
+	return newAgenticFixtureWith(t, model, budget, wrap, nil)
+}
+
+// newAgenticFixtureWith adds pinned evidence before the investigation is
+// enqueued, so the attempt's identity covers it.
+func newAgenticFixtureWith(t *testing.T, model curator.Completer, budget curator.Budget, wrap func(curator.Ledger) curator.Ledger, extra []curator.Evidence) *agenticFixture {
+	t.Helper()
 	ctx := context.Background()
 	admin, app := testutil.OpenMigrated(t)
 	f := &agenticFixture{t: t, ws: "agentic-" + uuid.NewString(), admin: admin, app: app}
@@ -183,6 +190,7 @@ func newAgenticFixture(t *testing.T, model curator.Completer, budget curator.Bud
 		evidence = append(evidence, curator.Evidence{ID: resource, Location: resource, Revision: strings.Repeat("a", 40),
 			Digest: curator.DigestOf(body), Classification: "policy", Content: body})
 	}
+	evidence = append(evidence, extra...)
 	for i := range evidence {
 		evidence[i].Digest = curator.DigestOf(evidence[i].Content)
 	}

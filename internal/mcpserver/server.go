@@ -50,11 +50,11 @@ func New(deps Deps) *mcp.Server {
 	h := &handlers{deps: deps}
 	mcp.AddTool(server, &mcp.Tool{
 		Name:        "knowledge.search",
-		Description: "Search approved knowledge in this workspace. Results include revision and provenance.",
+		Description: "Search approved knowledge in this workspace. Results include revision and provenance. Set type to data-access to find structured data-access contracts: they describe how to query a source and carry a typed data_access field. A contract describes access only. Nothing here queries the source, and the caller must hold its own permission.",
 	}, h.search)
 	mcp.AddTool(server, &mcp.Tool{
 		Name:        "knowledge.get",
-		Description: "Read one approved knowledge item by URI.",
+		Description: "Read one approved knowledge item by URI. A data-access item returns its Markdown plus a typed data_access field (provider, tool, auth_ref, required_permissions, parameter_schema, freshness, validation, review dates and the source it is grounded in). The field describes how to read current data. It holds no rows, was not executed and does not grant access.",
 	}, h.get)
 	mcp.AddTool(server, &mcp.Tool{
 		Name:        "knowledge.report_gap",
@@ -84,7 +84,7 @@ type handlers struct {
 type searchIn struct {
 	Query       string `json:"query" jsonschema:"text to search"`
 	Revision    string `json:"revision,omitempty" jsonschema:"must match the active revision when set"`
-	Type        string `json:"type,omitempty" jsonschema:"concept or skill"`
+	Type        string `json:"type,omitempty" jsonschema:"concept, skill or data-access"`
 	Limit       int    `json:"limit,omitempty" jsonschema:"maximum results"`
 	WorkspaceID string `json:"workspace_id,omitempty" jsonschema:"must match the configured workspace when set"`
 }

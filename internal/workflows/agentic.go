@@ -191,7 +191,8 @@ func (s *Steps) investigate(ctx context.Context, gap domain.Gap, base string, fi
 		registry = curator.ProcedureRegistry()
 	}
 	c := &curator.Curator{Backend: backend, Ledger: ledger, Provider: a.Provider, Policy: a.Policy, Extractors: s.Rules,
-		Registry: registry, Paths: a.Paths, Clock: a.Clock, Sleep: a.Sleep}
+		Registry: registry, Paths: a.Paths, Clock: a.Clock, Sleep: a.Sleep,
+		DataAccess: &curator.DataAccessGate{Policy: s.DataAccess}}
 	if a.ProcedureSource != nil {
 		c.Procedures = a.Procedures
 	}

@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/domain"
+	"github.com/dipjyotimetia/agent-knowledge-factory/internal/knowledge/dataaccess"
 	"gopkg.in/yaml.v3"
 )
 
@@ -369,6 +370,43 @@ func (e Experience) Validate() error {
 	return nil
 }
 
+// DataAccess configures KF-32 data-access contract policy. Every field is
+// optional. A built-in provider's tools and permissions cannot be changed
+// here: only the "other" provider takes operator-defined, read-only tools.
+type DataAccess struct {
+	// ReviewGrace is how long after a contract's review_due it is still served
+	// with a warning (24h to 8760h, default 2160h).
+	ReviewGrace string `yaml:"review_grace" json:",omitempty"`
+	// Tools registers logical tools for the "other" provider.
+	Tools []DataAccessTool `yaml:"tools" json:",omitempty"`
+}
+
+// DataAccessTool is one operator-defined read-only logical tool. Permissions
+// must end in -read or -query.
+type DataAccessTool struct {
+	Name        string   `yaml:"name"`
+	Permissions []string `yaml:"permissions"`
+}
+
+// Policy converts the configuration into the contract validation policy.
+func (d DataAccess) Policy() (dataaccess.Policy, error) {
+	pol := dataaccess.Policy{}
+	if d.ReviewGrace != "" {
+		grace, err := time.ParseDuration(d.ReviewGrace)
+		if err != nil || grace < 24*time.Hour || grace > 8760*time.Hour {
+			return dataaccess.Policy{}, fmt.Errorf("data_access.review_grace must be between 24h and 8760h")
+		}
+		pol.ReviewGrace = grace
+	}
+	for _, tool := range d.Tools {
+		pol.OperatorTools = append(pol.OperatorTools, dataaccess.Tool{Name: tool.Name, Provider: "other", Permissions: tool.Permissions})
+	}
+	if err := pol.Check(); err != nil {
+		return dataaccess.Policy{}, fmt.Errorf("data_access.tools: %w", err)
+	}
+	return pol, nil
+}
+
 // Feedback configures KF-29 feedback classification. The deterministic rules
 // always run. The optional model classifier is off unless ModelClassifier is
 // set, and it also needs curation.model to be enabled with allow_data_transfer,
@@ -515,6 +553,7 @@ type Config struct {
 	Experience           Experience
 	Learning             Learning
 	Feedback             Feedback
+	DataAccess           DataAccess
 	Operator             Operator
 }
 
@@ -532,6 +571,7 @@ type fileConfig struct {
 	Experience           Experience `yaml:"experience"`
 	Learning             Learning   `yaml:"learning"`
 	Feedback             Feedback   `yaml:"feedback"`
+	DataAccess           DataAccess `yaml:"data_access"`
 	Operator             Operator   `yaml:"operator"`
 }
 
@@ -572,8 +612,12 @@ func Load(path string, lookup Lookup) (Config, error) {
 		Experience:           file.Experience,
 		Learning:             file.Learning,
 		Feedback:             file.Feedback,
+		DataAccess:           file.DataAccess,
 	}
 	if err := cfg.Feedback.Validate(); err != nil {
+		return Config{}, err
+	}
+	if _, err := cfg.DataAccess.Policy(); err != nil {
 		return Config{}, err
 	}
 	if err := cfg.Experience.Validate(); err != nil {

@@ -39,7 +39,8 @@ func (r *run) extract(ctx context.Context) (ProposalDecision, bool, error) {
 	}
 	g := r.sess.Gap
 	req := Request{GapID: g.ID, Category: g.Category, Summary: g.Summary, Observed: g.Observed, Expected: g.Expected,
-		Suggested: g.Suggested, Feedback: feedback, Files: r.sess.Base.Files, Evidence: evs, Rules: r.c.Extractors, StrictSuggested: true}
+		Suggested: g.Suggested, Feedback: feedback, Files: r.sess.Base.Files, Evidence: evs, Rules: r.c.Extractors, StrictSuggested: true,
+		Now: r.c.now(), DataAccess: r.c.DataAccess}
 	prop, err := Propose(ctx, req)
 	row := Action{Step: -1, Kind: KindExtract, Name: "rules", InputDigest: DigestOf(g.ID), EvidenceIDs: ids}
 	if err != nil {
@@ -64,9 +65,21 @@ func (r *run) extract(ctx context.Context) (ProposalDecision, bool, error) {
 		if prop.Decision == DecisionNoChange {
 			dec.AbstainReason = ReasonNoChange
 		}
+		// A data-access abstain names why: a missing tool, policy reference or
+		// schema is a reason for a person to supply the descriptor.
+		if code, ok := strings.CutPrefix(lastConflict(prop), "data-access: "); ok {
+			dec.ReasonDetail = clip(code, 60)
+		}
 	}
 	r.fallback = &dec
 	return dec, false, nil
+}
+
+func lastConflict(p Proposal) string {
+	if len(p.Conflicts) == 0 {
+		return ""
+	}
+	return p.Conflicts[len(p.Conflicts)-1]
 }
 
 // fromProposal lifts a legacy extractor proposal into the structured shape.
@@ -87,6 +100,32 @@ func (r *run) fromProposal(prop Proposal, evs []Evidence) ProposalDecision {
 	if !d.Actionable() {
 		d.Summary = "Deterministic extractors proposed no edit: " + prop.Decision
 		d.Edits = nil
+		return d
+	}
+	if declaresContracts(prop.Claims) {
+		// A data-access proposal already carries verified spans and claim ids.
+		// Keep them: they are what the publication gate re-checks.
+		d.Claims = append([]Claim(nil), prop.Claims...)
+		d.Edits = append([]Edit(nil), prop.Edits...)
+		for i, e := range d.Edits {
+			op := Operation{Kind: "replace", Path: e.Path, NewDigest: DigestOf(e.New), Bytes: len(e.New), ClaimIDs: e.ClaimIDs, Hunks: 1}
+			if e.Old == "" {
+				op.Kind, op.Hunks = "create", 0
+			}
+			if body, ok := r.sess.Base.Files[e.Path]; ok {
+				op.OldDigest = DigestOf(body)
+			}
+			for j, c := range d.Claims {
+				for k, span := range c.Spans {
+					if snap := r.sess.byID[span.EvidenceID].SnapshotID; snap != "" {
+						d.Claims[j].Spans[k].SnapshotID = snap
+					}
+				}
+			}
+			d.Operations = append(d.Operations, op)
+			d.AffectedURIs = appendUnique(d.AffectedURIs, URIForPath(r.sess.Base.Files, d.Edits[i].Path))
+		}
+		d.Summary = fmt.Sprintf("Deterministic data-access synthesis proposed %d file change(s) from %d descriptor(s).", len(d.Edits), len(d.Claims))
 		return d
 	}
 	ids := make([]string, 0, len(prop.Claims))

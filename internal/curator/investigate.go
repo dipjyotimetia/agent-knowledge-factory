@@ -29,6 +29,9 @@ type Curator struct {
 	Clock      func() time.Time
 	// Sleep waits between retries. Tests replace it.
 	Sleep func(context.Context, time.Duration) error
+	// DataAccess configures data-access contract validation (KF-32). Nil is
+	// the default policy.
+	DataAccess *DataAccessGate
 	// Procedures is the optional deterministic synthesis of skills for gaps made
 	// from mined procedures (KF-30). Nil leaves those gaps to the model.
 	Procedures ProcedureSynth
@@ -584,7 +587,7 @@ func (r *run) terminalAbstain(ctx context.Context, step int, a abstainArgs) (Pro
 }
 
 func (r *run) terminalPropose(ctx context.Context, step int, draft Draft) (ProposalDecision, bool, error) {
-	dec, v := BuildDecision(ctx, BuildEnv{Session: r.sess, Paths: r.c.Paths, Limits: r.lim, Model: r.c.Provider.Name()}, draft)
+	dec, v := BuildDecision(ctx, BuildEnv{Session: r.sess, Paths: r.c.Paths, Limits: r.lim, Model: r.c.Provider.Name(), DataAccess: r.c.DataAccess}, draft)
 	row := Action{Step: step, Kind: KindValidate, Name: ToolProposePatch}
 	if v == nil {
 		row.Outcome, row.OutputDigest = OutcomeOK, "sha256:"+dec.Digest()

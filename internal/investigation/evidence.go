@@ -30,7 +30,7 @@ func (s Store) Evidence(ctx context.Context, in Input, load func(context.Context
 	}
 	var out []curator.Evidence
 	err := s.DB.WithWorkspace(ctx, s.Workspace, func(ctx context.Context, tx pgx.Tx) error {
-		rows, err := tx.Query(ctx, `SELECT a.evidence_id,p.location,p.revision,a.digest,p.classification,p.content,p.digest,
+		rows, err := tx.Query(ctx, `SELECT a.evidence_id,p.location,p.revision,a.digest,p.classification,p.content,p.digest,coalesce(p.source_id,''),
             p.source_id IS NULL OR source_access_allowed(p.workspace_id,p.source_id,p.location)
             FROM attempt_evidence a JOIN source_snapshots p ON (p.workspace_id,p.id)=(a.workspace_id,a.snapshot_id)
             WHERE (a.workspace_id,a.attempt_id)=($1,$2) ORDER BY a.evidence_id`, s.Workspace, in.AttemptID)
@@ -42,7 +42,7 @@ func (s Store) Evidence(ctx context.Context, in Input, load func(context.Context
 			var ev curator.Evidence
 			var digest string
 			var allowed bool
-			if err := rows.Scan(&ev.ID, &ev.Location, &ev.Revision, &ev.Digest, &ev.Classification, &ev.Content, &digest, &allowed); err != nil {
+			if err := rows.Scan(&ev.ID, &ev.Location, &ev.Revision, &ev.Digest, &ev.Classification, &ev.Content, &digest, &ev.SourceID, &allowed); err != nil {
 				return err
 			}
 			if !allowed {

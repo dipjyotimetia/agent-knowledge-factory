@@ -11,6 +11,7 @@ import (
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/audit"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/evaluations"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/index"
+	"github.com/dipjyotimetia/agent-knowledge-factory/internal/knowledge/dataaccess"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/publish"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/sources"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/storage/postgres"
@@ -44,6 +45,8 @@ type Service struct {
 	// reverse links are written with the release. Production wiring sets it.
 	// A nil-registry fixture leaves it off.
 	EnforceSources bool
+	// DataAccess is the contract policy (KF-32). The zero value is the default.
+	DataAccess dataaccess.Policy
 
 	hooks testHooks
 }

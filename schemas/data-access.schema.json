@@ -1,0 +1,158 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://akf.invalid/schemas/data-access.schema.json",
+  "title": "Data-access contract (KF-32)",
+  "description": "The data_access extension key in the frontmatter of an OKF concept of type DataAccess, as JSON. A contract describes how an agent obtains current data from a system of record. It stores no rows, carries no credential or URL, is never executed by retrieval and grants no access: the agent runtime must hold its own permission. This schema is the structural half of the contract. The Go validator (internal/knowledge/dataaccess) is authoritative and also checks what a schema cannot: that connection_id is a registered shareable source of the workspace, that every cited source id is an entry of the page, that ids are unique in the bundle, review dates against the clock, bounded depth and node count of parameter_schema, forbidden content (credentials, URLs, SQL, templates, customer data) in every string, and that each normative value is grounded in a verified authoritative quote when a proposal introduces it. The OKF fields type, title, description, status and sources stay at the top of the frontmatter. The contract's sources list names ids of that sources list.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version", "id", "domain", "owner", "provider", "source_ref", "access", "freshness", "validation",
+    "scope", "classification", "sources", "last_reviewed", "review_due"
+  ],
+  "properties": {
+    "schema_version": { "const": 1 },
+    "id": { "type": "string", "pattern": "^[a-z0-9][a-z0-9-]{1,62}[a-z0-9]$", "description": "Stable slug. Unique in the knowledge bundle." },
+    "domain": { "type": "string", "pattern": "^[a-z][a-z0-9-]{0,39}$" },
+    "owner": { "type": "string", "pattern": "^[a-z0-9][a-z0-9._-]{0,63}$", "description": "A team identifier, never a person's address." },
+    "provider": { "enum": ["http", "grpc", "postgres", "bigquery", "kafka", "pubsub", "temporal", "observability", "other"] },
+    "source_ref": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["connection_id", "resource_id"],
+      "properties": {
+        "connection_id": { "type": "string", "pattern": "^[a-z0-9][a-z0-9_.-]{0,62}$", "description": "A registered source id or its stable connection id. Never a URL or a credential." },
+        "resource_id": { "type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$", "description": "A logical resource of the source: a topic, a service, a dataset. Never a host or a path." }
+      }
+    },
+    "access": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["tool", "mode", "auth_ref", "required_permissions", "parameter_schema"],
+      "properties": {
+        "tool": { "type": "string", "pattern": "^[a-z][a-z0-9_-]{0,31}\\.[a-z][a-z0-9_-]{0,31}$", "description": "A registered logical tool name. Advisory: it does not say the runtime has the tool." },
+        "mode": { "const": "read-only" },
+        "auth_ref": { "type": "string", "pattern": "^[a-z][a-z0-9-]{1,62}[a-z0-9]$", "description": "A logical policy reference. Never a credential, a token or an environment reference." },
+        "required_permissions": { "type": "array", "minItems": 1, "maxItems": 8, "uniqueItems": true, "items": { "type": "string", "pattern": "^[a-z][a-z0-9]*(?:-[a-z0-9]+){1,3}$" } },
+        "operation": { "type": "string", "maxLength": 203, "description": "A logical operation, method or view. Required for every provider except kafka and pubsub." },
+        "parameter_schema": { "$ref": "#/$defs/parameterRoot" }
+      }
+    },
+    "freshness": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["strategy"],
+      "properties": {
+        "strategy": { "const": "query-at-runtime", "description": "Nothing is cached. The caller asks the source when it needs the data." },
+        "max_age_seconds": { "type": "integer", "minimum": 1, "maximum": 31622400 }
+      }
+    },
+    "validation": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["contract_ref", "revision", "checks"],
+      "properties": {
+        "contract_ref": { "type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$" },
+        "revision": { "type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$" },
+        "contract_digest": { "type": "string", "pattern": "^sha256:[0-9a-f]{64}$" },
+        "checks": {
+          "type": "array", "minItems": 1, "maxItems": 5, "uniqueItems": true,
+          "items": { "enum": ["schema-match", "required-fields", "result-shape", "enum-values", "non-empty-result"] }
+        }
+      }
+    },
+    "scope": { "const": "workspace" },
+    "classification": { "const": "workspace-shareable", "description": "restricted is recognised by the validator and refused: restricted content must not enter a workspace-wide index." },
+    "sources": { "type": "array", "minItems": 1, "maxItems": 8, "uniqueItems": true, "items": { "type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$" } },
+    "last_reviewed": { "type": "string", "pattern": "^\\d{4}-\\d{2}-\\d{2}$" },
+    "review_due": { "type": "string", "pattern": "^\\d{4}-\\d{2}-\\d{2}$" },
+    "limitations": { "type": "array", "maxItems": 8, "items": { "type": "string", "minLength": 1, "maxLength": 300 } },
+    "examples": {
+      "type": "array", "maxItems": 4,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["name", "parameters"],
+        "properties": {
+          "name": { "type": "string", "pattern": "^[a-z][a-z0-9-]{0,39}$" },
+          "parameters": { "type": "object", "additionalProperties": { "type": "string", "pattern": "^<[a-z][a-z0-9_-]{0,47}>$", "description": "A placeholder. Never a real value." } }
+        }
+      }
+    }
+  },
+  "allOf": [
+    { "if": { "properties": { "provider": { "const": "http" } } }, "then": { "properties": { "access": { "properties": {
+        "tool": { "const": "http.get" }, "required_permissions": { "items": { "const": "http-read" } },
+        "operation": { "pattern": "^(?:GET|HEAD) /[A-Za-z0-9._~/{}:-]{0,200}$" } }, "required": ["operation"] } } } },
+    { "if": { "properties": { "provider": { "const": "grpc" } } }, "then": { "properties": { "access": { "properties": {
+        "tool": { "const": "grpc.call" }, "required_permissions": { "items": { "const": "grpc-read" } },
+        "operation": { "pattern": "^[A-Za-z][A-Za-z0-9_]*(?:\\.[A-Za-z][A-Za-z0-9_]*)*/[A-Za-z][A-Za-z0-9_]*$" } }, "required": ["operation"] } } } },
+    { "if": { "properties": { "provider": { "const": "postgres" } } }, "then": { "properties": { "access": { "properties": {
+        "tool": { "const": "postgres.read" }, "required_permissions": { "items": { "enum": ["table-read", "view-read"] } },
+        "operation": { "pattern": "^[a-z][a-z0-9_]{0,62}(?:\\.[a-z][a-z0-9_]{0,62}){0,2}$" } }, "required": ["operation"] } } } },
+    { "if": { "properties": { "provider": { "const": "bigquery" } } }, "then": { "properties": { "access": { "properties": {
+        "tool": { "const": "bigquery.read" }, "required_permissions": { "items": { "enum": ["table-read", "view-read"] } },
+        "operation": { "pattern": "^[a-z][a-z0-9_]{0,62}(?:\\.[a-z][a-z0-9_]{0,62}){0,2}$" } }, "required": ["operation"] } } } },
+    { "if": { "properties": { "provider": { "const": "kafka" } } }, "then": { "properties": {
+        "access": { "properties": { "tool": { "const": "kafka.consume" }, "required_permissions": { "items": { "const": "topic-read" } } } },
+        "validation": { "properties": { "checks": { "contains": { "const": "schema-match" } } } } } } },
+    { "if": { "properties": { "provider": { "const": "pubsub" } } }, "then": { "properties": {
+        "access": { "properties": { "tool": { "const": "pubsub.pull" }, "required_permissions": { "items": { "const": "subscription-read" } } } },
+        "validation": { "properties": { "checks": { "contains": { "const": "schema-match" } } } } } } },
+    { "if": { "properties": { "provider": { "const": "temporal" } } }, "then": { "properties": { "access": { "properties": {
+        "tool": { "const": "temporal.query" }, "required_permissions": { "items": { "const": "workflow-query" } },
+        "operation": { "pattern": "^[A-Za-z][A-Za-z0-9_.-]{0,127}$" } }, "required": ["operation"] } } } },
+    { "if": { "properties": { "provider": { "const": "observability" } } }, "then": { "properties": { "access": { "properties": {
+        "tool": { "const": "observability.query" }, "required_permissions": { "items": { "const": "signal-read" } },
+        "operation": { "pattern": "^[A-Za-z][A-Za-z0-9_.-]{0,127}$" } }, "required": ["operation"] } } } },
+    { "if": { "properties": { "provider": { "const": "other" } } }, "then": { "properties": { "access": { "properties": {
+        "operation": { "pattern": "^[A-Za-z][A-Za-z0-9_.-]{0,127}$" } }, "required": ["operation"] } } } }
+  ],
+  "$defs": {
+    "parameterRoot": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["type", "properties", "additionalProperties"],
+      "properties": {
+        "type": { "const": "object" },
+        "description": { "type": "string", "maxLength": 200 },
+        "properties": { "type": "object", "minProperties": 1, "maxProperties": 24, "propertyNames": { "pattern": "^[A-Za-z][A-Za-z0-9_]{0,63}$", "not": { "pattern": "^(?i:sql|query|statement|expression|expr|command|cmd|script|shell|code|where|raw|raw_?query|url|uri|endpoint|host|hostname|dsn|password|token|secret|api_?key|authorization|credentials?|template|regex|jq|rows?|records?|payload|data)$" } }, "additionalProperties": { "$ref": "#/$defs/parameter" } },
+        "required": { "type": "array", "uniqueItems": true, "items": { "type": "string" } },
+        "additionalProperties": { "const": false, "description": "A caller can pass the named parameters and nothing else." }
+      }
+    },
+    "parameter": {
+      "description": "One parameter. $ref, default, const, pattern, combinators and every keyword not listed here are outside the subset. Depth (4) and node count (200) are enforced by the Go validator.",
+      "oneOf": [
+        { "type": "object", "additionalProperties": false, "required": ["type"], "properties": {
+            "type": { "const": "string" }, "description": { "type": "string", "maxLength": 200 },
+            "enum": { "type": "array", "minItems": 1, "maxItems": 32, "items": { "type": "string", "pattern": "^[A-Za-z][A-Za-z0-9_.-]{0,63}$" } },
+            "minLength": { "type": "integer", "minimum": 0, "maximum": 1024 }, "maxLength": { "type": "integer", "minimum": 0, "maximum": 1024 },
+            "format": { "enum": ["date", "date-time", "uuid"] } } },
+        { "type": "object", "additionalProperties": false, "required": ["type"], "properties": {
+            "type": { "enum": ["integer", "number"] }, "description": { "type": "string", "maxLength": 200 },
+            "enum": { "type": "array", "minItems": 1, "maxItems": 32, "items": { "type": "number", "minimum": -1000000, "maximum": 1000000 } },
+            "minimum": { "type": "number", "minimum": -1000000000000, "maximum": 1000000000000 },
+            "maximum": { "type": "number", "minimum": -1000000000000, "maximum": 1000000000000 } } },
+        { "type": "object", "additionalProperties": false, "required": ["type"], "properties": { "type": { "const": "boolean" }, "description": { "type": "string", "maxLength": 200 } } },
+        { "type": "object", "additionalProperties": false, "required": ["type", "items", "maxItems"], "properties": {
+            "type": { "const": "array" }, "description": { "type": "string", "maxLength": 200 },
+            "items": { "$ref": "#/$defs/scalarParameter" },
+            "minItems": { "type": "integer", "minimum": 0, "maximum": 100 }, "maxItems": { "type": "integer", "minimum": 1, "maximum": 100 } } },
+        { "$ref": "#/$defs/parameterRoot" }
+      ]
+    },
+    "scalarParameter": {
+      "oneOf": [
+        { "type": "object", "additionalProperties": false, "required": ["type"], "properties": {
+            "type": { "const": "string" }, "description": { "type": "string", "maxLength": 200 },
+            "enum": { "type": "array", "minItems": 1, "maxItems": 32, "items": { "type": "string", "pattern": "^[A-Za-z][A-Za-z0-9_.-]{0,63}$" } },
+            "minLength": { "type": "integer", "minimum": 0, "maximum": 1024 }, "maxLength": { "type": "integer", "minimum": 0, "maximum": 1024 },
+            "format": { "enum": ["date", "date-time", "uuid"] } } },
+        { "type": "object", "additionalProperties": false, "required": ["type"], "properties": {
+            "type": { "enum": ["integer", "number"] }, "description": { "type": "string", "maxLength": 200 },
+            "minimum": { "type": "number" }, "maximum": { "type": "number" } } },
+        { "type": "object", "additionalProperties": false, "required": ["type"], "properties": { "type": { "const": "boolean" }, "description": { "type": "string", "maxLength": 200 } } }
+      ]
+    }
+  }
+}
