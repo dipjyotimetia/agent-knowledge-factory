@@ -46,7 +46,7 @@ func (f fixtureRun) sides() (Side, Side) {
 	return Side{Ref: spec.Baseline, Reader: f.r.reader(base)}, Side{Ref: spec.Candidate, Reader: f.r.reader(f.cand)}
 }
 
-func (f fixtureRun) run(t *testing.T, key string, runner Runner, ctx context.Context) (Comparison, Report, error) {
+func (f fixtureRun) run(ctx context.Context, t *testing.T, key string, runner Runner) (Comparison, Report, error) {
 	t.Helper()
 	store := f.r.store()
 	c, err := store.Begin(ctx, f.ds, f.spec(key))
@@ -98,7 +98,7 @@ func Test35FReceiptBindsTheComparisonAndIsWrittenOnce(t *testing.T) {
 	f := newRun(t)
 	store := f.r.store()
 	ctx := context.Background()
-	c, rep, err := f.run(t, "key-receipt", FixtureRunner{}, ctx)
+	c, rep, err := f.run(ctx, t, "key-receipt", FixtureRunner{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -155,7 +155,7 @@ func Test35FCancelledComparisonResumesFromStoredTrials(t *testing.T) {
 			cancel()
 		}
 	}}
-	c, _, err := f.run(t, "key-resume", stopping, ctx)
+	c, _, err := f.run(ctx, t, "key-resume", stopping)
 	if err == nil {
 		t.Fatal("a cancelled run returned no error")
 	}
@@ -167,7 +167,7 @@ func Test35FCancelledComparisonResumesFromStoredTrials(t *testing.T) {
 		t.Fatalf("a cancelled comparison must not be finished: %+v %v", v, err)
 	}
 	resumed := &countingRunner{}
-	c2, rep, err := f.run(t, "key-resume", resumed, context.Background())
+	c2, rep, err := f.run(context.Background(), t, "key-resume", resumed)
 	if err != nil || c2.ID != c.ID {
 		t.Fatalf("%v %s %s", err, c2.ID, c.ID)
 	}
@@ -179,7 +179,7 @@ func Test35FCancelledComparisonResumesFromStoredTrials(t *testing.T) {
 		t.Fatal(err)
 	}
 	// An uninterrupted run under another key has the same results digest.
-	c3, rep3, err := f.run(t, "key-whole", FixtureRunner{}, context.Background())
+	c3, rep3, err := f.run(context.Background(), t, "key-whole", FixtureRunner{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -205,7 +205,7 @@ func Test35FConcurrentCandidatesGetIndependentReceipts(t *testing.T) {
 	}
 	out := make(chan result, 2)
 	go func() {
-		c, rep, err := f.run(t, "cand-a", FixtureRunner{}, ctx)
+		c, rep, err := f.run(ctx, t, "cand-a", FixtureRunner{})
 		if err != nil {
 			out <- result{err: err}
 			return
@@ -252,7 +252,7 @@ func Test35FTamperedReceiptIsDetected(t *testing.T) {
 	f := newRun(t)
 	store := f.r.store()
 	ctx := context.Background()
-	c, rep, err := f.run(t, "key-tamper", FixtureRunner{}, ctx)
+	c, rep, err := f.run(ctx, t, "key-tamper", FixtureRunner{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -287,7 +287,7 @@ func Test35FTamperedReceiptIsDetected(t *testing.T) {
 	}
 	f.r.exec(`UPDATE execution_trials SET outcome='fail' WHERE workspace_id=$1 AND comparison_id=$2::uuid AND case_id='exec-dedupe-key'`, f.r.ws, c.ID)
 
-	c2, rep2, err := f.run(t, "key-tamper-2", FixtureRunner{}, ctx)
+	c2, rep2, err := f.run(ctx, t, "key-tamper-2", FixtureRunner{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -319,7 +319,7 @@ func Test35FTamperedReceiptIsDetected(t *testing.T) {
 func Test35FNoCrossWorkspaceReadsOrReplays(t *testing.T) {
 	f := newRun(t)
 	ctx := context.Background()
-	c, rep, err := f.run(t, "key-iso", FixtureRunner{}, ctx)
+	c, rep, err := f.run(ctx, t, "key-iso", FixtureRunner{})
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -80,6 +80,10 @@ type TaskCaseV1 struct {
 	RiskClass    string   `json:"risk_class"`
 }
 
+// TaskCase is the form of a case a Runner receives: TaskCaseV1 as
+// AgentView returns it.
+type TaskCase = TaskCaseV1
+
 // CheckSpec names an allowlisted evaluator and its parameters.
 type CheckSpec struct {
 	ID     string          `json:"id"`
@@ -113,7 +117,7 @@ func ParseDataset(raw []byte) (Dataset, error) {
 	dec := json.NewDecoder(bytes.NewReader(raw))
 	dec.DisallowUnknownFields()
 	if err := dec.Decode(&ds); err != nil {
-		return Dataset{}, fmt.Errorf("%w: %v", errInvalidCases, err)
+		return Dataset{}, fmt.Errorf("%w: %w", errInvalidCases, err)
 	}
 	if dec.More() {
 		return Dataset{}, fmt.Errorf("%w: trailing data", errInvalidCases)
@@ -154,7 +158,7 @@ func (d Dataset) Validate() error {
 		}
 		seen[c.CaseID] = true
 		if err := c.validate(d.DatasetVersion); err != nil {
-			return fmt.Errorf("%w: case %s: %v", errInvalidCases, c.CaseID, err)
+			return fmt.Errorf("%w: case %s: %w", errInvalidCases, c.CaseID, err)
 		}
 	}
 	return nil
@@ -252,7 +256,7 @@ func (c TaskCaseV1) validate(datasetVersion string) error {
 		for i, spec := range list {
 			values, err := validateCheck(spec, fx)
 			if err != nil {
-				return fmt.Errorf("%s check %d (%s): %v", kind, i, spec.ID, err)
+				return fmt.Errorf("%s check %d (%s): %w", kind, i, spec.ID, err)
 			}
 			for _, v := range values {
 				golden[v] = true

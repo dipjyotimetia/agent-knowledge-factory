@@ -382,3 +382,23 @@ func (s *Service) proofFor(ctx context.Context, tx pgx.Tx, release, gap string, 
 	}
 	return "retrieval", "", nil
 }
+
+// ReleaseRef checks that a release id names a release of this workspace.
+func (s *Service) ReleaseRef(ctx context.Context, id string) (string, error) {
+	rel, err := s.release(ctx, id)
+	return rel.sha, err
+}
+
+// LinkGap records the explicit link between a gap and a case of a dataset.
+func (s *Service) LinkGap(ctx context.Context, gapID string, ds replay.Dataset, caseID, actor string) (bool, error) {
+	return s.replayStore().LinkGap(ctx, gapID, ds, caseID, actor)
+}
+
+// ReplayView is the metadata of one recorded comparison.
+func (s *Service) ReplayView(ctx context.Context, id string) (replay.View, error) {
+	return s.replayStore().Get(ctx, id)
+}
+
+// ReplayStore is the persistence of replay for this workspace. It exposes
+// metadata and receipts. It holds no reader and cannot read knowledge.
+func (s *Service) ReplayStore() replay.Store { return s.replayStore() }

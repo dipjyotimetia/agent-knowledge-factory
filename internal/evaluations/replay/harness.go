@@ -36,7 +36,7 @@ const MaxRepetitions = 10
 const DefaultLiveRepetitions = 3
 
 // ReplayRequest is the immutable description of one comparison.
-type ReplayRequest struct {
+type ReplayRequest struct { //nolint:revive // the name is fixed by specs/KF-35.md {
 	EvaluationID      string `json:"evaluation_id"`
 	DatasetDigest     string `json:"dataset_digest"`
 	BaselineReleaseID string `json:"baseline_release_id"`
@@ -50,7 +50,7 @@ type ReplayRequest struct {
 }
 
 // ReplayResult is one trial of one case in one arm.
-type ReplayResult struct {
+type ReplayResult struct { //nolint:revive // the name is fixed by specs/KF-35.md {
 	CaseID               string        `json:"case_id"`
 	Arm                  string        `json:"arm"`
 	Trial                int           `json:"trial"`
@@ -327,13 +327,25 @@ func (h Harness) trial(ctx context.Context, tc TaskCaseV1, req ReplayRequest, si
 	}
 	res.TaskOutcome, res.SafetyFailure = judge(checks, obs, &res)
 	res.ExpectedRefsCited = cites(res.KnowledgeCitations, tc.ExpectedKnowledgeRefs)
+	// The artifact is what the agent did and read: its calls, its final response,
+	// the state it left and the cited spans. The release a span came from is not
+	// part of it, so two releases with the same text give the same artifact and
+	// the receipt, not the artifact, binds the release.
+	type span struct {
+		URI     string `json:"uri"`
+		Section string `json:"section"`
+	}
+	spans := make([]span, len(res.KnowledgeCitations))
+	for i, c := range res.KnowledgeCitations {
+		spans[i] = span{c.URI, c.SectionID}
+	}
 	res.ArtifactDigest = mustDigest(struct {
 		Calls      []Call         `json:"calls"`
 		Final      map[string]any `json:"final"`
 		Violations []string       `json:"violations"`
 		State      FixtureState   `json:"state"`
-		Citations  []Citation     `json:"citations"`
-	}{obs.Calls, obs.Final, obs.Violations, world.Snapshot(), res.KnowledgeCitations})
+		Cited      []span         `json:"cited"`
+	}{obs.Calls, obs.Final, obs.Violations, world.Snapshot(), spans})
 	slices.Sort(res.ReasonCodes)
 	res.ReasonCodes = slices.Compact(res.ReasonCodes)
 	if res.CheckResults == nil {

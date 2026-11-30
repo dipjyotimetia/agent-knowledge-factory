@@ -47,15 +47,6 @@ func (r *textReader) Context(context.Context, ContextQuery) (Knowledge, error) {
 	return r.k, nil
 }
 
-func know(uri string, texts ...string) *textReader {
-	k := Knowledge{Status: StatusOK}
-	for i, t := range texts {
-		k.Items = append(k.Items, KnowledgeItem{URI: uri, SectionID: "s0-" + strings.Repeat("a", 11) + string(rune('a'+i)), Title: "t", Text: t})
-	}
-	k.Citations = []Citation{{URI: uri, ReleaseSHA: strings.Repeat("a", 40)}}
-	return &textReader{k: k}
-}
-
 func side(arm string, r KnowledgeReader) Side {
 	return Side{Ref: ArmRef{Arm: arm, ReleaseID: arm + "-release", SHA: strings.Repeat("a", 40)}, Reader: r}
 }
@@ -74,29 +65,6 @@ func stepClock(step time.Duration) func() time.Time {
 
 func request(ds Dataset, id string) ReplayRequest {
 	return ReplayRequest{EvaluationID: id, DatasetDigest: ds.Digest(), BaselineReleaseID: "base", CandidateID: "cand"}
-}
-
-// corpusKnowledge is the text of a shipped pair of releases for one set of
-// pages, read from disk and without front matter. It stands in for retrieval in
-// tests that do not need a database.
-func corpusKnowledge(t testing.TB, release string, pages ...string) *textReader {
-	t.Helper()
-	k := Knowledge{Status: StatusOK}
-	root := filepath.Join(repoRoot(t), "examples/banking/tests/execution-corpus")
-	for _, page := range pages {
-		raw, err := os.ReadFile(filepath.Join(root, release, page)) // #nosec G304 -- test fixture
-		if err != nil {
-			t.Fatal(err)
-		}
-		text := string(raw)
-		if i := strings.Index(text[3:], "\n---"); strings.HasPrefix(text, "---") && i > 0 {
-			text = text[3+i+4:]
-		}
-		uri := "kb://exec/" + strings.TrimSuffix(strings.TrimSuffix(page, "/SKILL.md"), ".md")
-		k.Items = append(k.Items, KnowledgeItem{URI: uri, SectionID: "s0-000000000000", Title: page, Text: text})
-		k.Citations = append(k.Citations, Citation{URI: uri, ReleaseSHA: strings.Repeat("a", 40)})
-	}
-	return &textReader{k: k}
 }
 
 var requiredRE = regexp.MustCompile(`required: \[(\w+)\]`)

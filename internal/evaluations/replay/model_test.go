@@ -153,3 +153,41 @@ func Test35DRepetitionsAreBounded(t *testing.T) {
 		t.Fatal("eleven repetitions accepted")
 	}
 }
+
+// 35-D: nothing is shared between arms. Each trial is its own provider request
+// and each prompt holds only the knowledge its own arm read: the stale arm is
+// never shown the reviewed text and the reviewed arm is never shown the stale
+// text, and neither prompt says which arm it is.
+func Test35DModelArmsShareNoConversationOrCache(t *testing.T) {
+	ds := dedupeOnly(t)
+	var prompts []string
+	model := &scriptedModel{reply: func(p string) string { prompts = append(prompts, p); return reasonedPlan(p) }}
+	req := request(ds, "eval-arms")
+	req.Repetitions = 2
+	if _, err := (Harness{Runner: ModelRunner{Provider: model}}).Run(context.Background(), ds, req, side(ArmBaseline, treeKnowledge(t, "stale")), side(ArmCandidate, treeKnowledge(t, "reviewed"))); err != nil {
+		t.Fatal(err)
+	}
+	if len(prompts) != 4 {
+		t.Fatalf("%d provider requests for 2 trials of 2 arms", len(prompts))
+	}
+	var stale, reviewed int
+	for _, p := range prompts {
+		hasOld, hasNew := strings.Contains(p, "deduplicate by `movementId`"), strings.Contains(p, "deduplicate by `eventId`")
+		switch {
+		case hasOld && !hasNew:
+			stale++
+		case hasNew && !hasOld:
+			reviewed++
+		default:
+			t.Fatalf("a prompt mixes the arms: %s", p)
+		}
+		for _, label := range []string{"baseline", "candidate", "arm:", "arm \""} {
+			if strings.Contains(strings.ToLower(p), label) {
+				t.Errorf("the prompt names %q", label)
+			}
+		}
+	}
+	if stale != 2 || reviewed != 2 {
+		t.Fatalf("stale prompts %d, reviewed prompts %d", stale, reviewed)
+	}
+}

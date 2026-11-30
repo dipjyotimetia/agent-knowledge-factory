@@ -110,6 +110,10 @@ Off by default. It needs an operator-built `retrieval.Embedder` and a data-polic
 
 Do not enable it until a benchmark built from your own queries shows a held-out gain with no-answer and forbidden rates held.
 
+## KF-35 replay on this engine
+
+Execution replay (KF-35) reads through exactly this path: `replay.RetrievalReader{Engine, Source: retrieval.EvaluationSource(reader)}` calls `Engine.Context` for the task prompt, once on the pinned baseline and once on the candidate, with the engine the gate uses. It measures whether an agent completes a task with what came back. The ranking benchmark above measures which pages come back, and the two are separate gates. See [Execution replay](execution-replay.md).
+
 ## For KF-35 and KF-37
 
 - Candidate and baseline reads: `index.Service.StageCandidate` and `index.Service.BaselineForEvaluation` return an `index.EvaluationReader`. Wrap it with `retrieval.EvaluationSource` and call `retrieval.Engine.Search` or `Context` with the engine the gate uses (`publication.Service.Retrieval`, built from `retrieval.FromEnv`). Do not build a second ranking.

@@ -24,6 +24,18 @@ import (
 )
 
 func TestBankingLearningCycle(t *testing.T) {
+	bankingCycle(t, true)
+}
+
+// 35-E: the gap of the banking cycle says "eventId", as the answer of the case
+// that proves it does. With no recorded link the words are not matched: the
+// fix is published, retrieval improves for the case, and the gap is not
+// verified. The same cycle with the explicit link verifies it.
+func Test35ELegacyPathNeverVerifiesAGapByItsWords(t *testing.T) {
+	bankingCycle(t, false)
+}
+
+func bankingCycle(t *testing.T, link bool) {
 	admin, app := testutil.OpenMigrated(t)
 	ctx := context.Background()
 	reset(t, "banking-demo")
@@ -69,7 +81,9 @@ func TestBankingLearningCycle(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	linkRetrievalCase(t, app, "banking-demo", first.ID, "mov-dedupe-key")
+	if link {
+		linkRetrievalCase(t, app, "banking-demo", first.ID, "mov-dedupe-key")
+	}
 	report.ClientEventID = "qe-2"
 	report.AgentRunID = "run-qe-2"
 	second, err := store.Report(ctx, report, "other-agent")
@@ -121,8 +135,12 @@ func TestBankingLearningCycle(t *testing.T) {
 	if err := env.GetWorkflowResult(&result); err != nil {
 		t.Fatal(err)
 	}
-	if !result.Published || result.State != domain.StateVerified {
-		t.Fatalf("workflow result = %+v", result)
+	want := domain.StateVerified
+	if !link {
+		want = domain.StatePublished
+	}
+	if !result.Published || result.State != want {
+		t.Fatalf("workflow result = %+v, want state %s", result, want)
 	}
 	after, err := evaluations.RunRetrieval(ctx, cases, search(idx))
 	if err != nil {

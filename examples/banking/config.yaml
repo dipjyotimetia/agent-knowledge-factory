@@ -120,6 +120,20 @@ sources:
 #   review_grace: 2160h
 #   tools:
 #     - {name: bank.lookup, permissions: [lookup-read]}
+# Agent execution replay (KF-35). It is off by default. When enabled it joins
+# the release gate: a candidate is replayed against the pinned baseline with
+# the same runner and ranking, and a regression, a forbidden action or a trial
+# that could not be judged rejects it. A gap with an explicit execution link is
+# verified only by execution proof. There is no default runner. The fixture
+# runner is deterministic and uses no model. A model runner is live and opt-in:
+# it needs curation.model, repetitions of 2 to 10 and an explicit pass_threshold.
+# See docs/evaluation.md and docs/runbooks/execution-replay.md.
+# execution_replay:
+#   enabled: true
+#   dataset: examples/banking/tests/execution-cases.json
+#   runner: fixture
+#   repetitions: 1
+#   require_proof: false
 # Knowledge lifecycle, authority and conflict resolution (KF-33). Every field
 # is optional. Authority is configured here and in the source registry: it is
 # never read from a document and never assigned by a model. A claim has rank only

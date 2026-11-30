@@ -15,6 +15,7 @@ import (
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/api"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/auth"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/config"
+	"github.com/dipjyotimetia/agent-knowledge-factory/internal/evaluations/replay"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/experience"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/feedback"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/gaps"
@@ -126,6 +127,8 @@ func main() {
 		// Read-only: factoryd lists candidates. The worker owns scanning and gap creation.
 		apiServer.Learning = discovery.New(appDB, cfg.Workspace.ID, cfg.Learning)
 		procedure.Enable(apiServer.Learning, cfg.Learning)
+		// Metadata only: receipts and summaries of execution replay.
+		apiServer.Replay = &replay.Store{DB: appDB, Workspace: cfg.Workspace.ID}
 	}
 	var startFn func(context.Context, string) error
 	if appDB != nil && os.Getenv("AKF_PAUSE_INTAKE") != "1" {
