@@ -1,0 +1,59 @@
+internal/api/server.go
+  s_54729c6f92a474::t_f8835372094b9b 59,98-104,135-136,140-142,166-170
+cmd/factoryd/main.go
+  s_54729c6f92a474::t_e0b4f7bae8669a 6,148-172,190-193,201,203,205,212,215-217,222-224,232-239
+cmd/factoryd/mcp_http.go
+  s_54729c6f92a474::t_128346fc6af7dd 1-109
+cmd/factoryd/mcp_http_test.go
+  s_54729c6f92a474::t_ccca6a1d6dcbfd 1-209
+examples/sdk/main.go
+  s_54729c6f92a474::t_1483394c9680a1 1-152
+examples/sdk/main_test.go
+  s_54729c6f92a474::t_0e260844bc3848 1-30
+internal/api/failclosed_test.go
+  s_54729c6f92a474::t_bd568c13fd75a4 1-74
+internal/api/gap_intake.go
+  s_54729c6f92a474::t_7a7dfd945e0147 54
+internal/auth/auth.go
+  s_54729c6f92a474::t_fff3f0e9c60d80 8,15,84,89,97-107
+internal/config/mcp_test.go
+  s_54729c6f92a474::t_6033c4addd1595 1-183
+internal/mcpserver/remote_test.go
+  s_54729c6f92a474::t_77bdb0aeeed676 967-1011
+sdk/go/akf/client.go
+  s_54729c6f92a474::t_007f75770a7e87 1-340
+sdk/go/akf/client_test.go
+  s_54729c6f92a474::t_dfdcd5c4f85435 1-716
+sdk/go/akf/doc.go
+  s_54729c6f92a474::t_3780d49122fd86 1-49
+sdk/go/akf/errors.go
+  s_54729c6f92a474::t_fe656f7a1b1484 1-180
+sdk/go/akf/mcp.go
+  s_54729c6f92a474::t_528a6baaa085f0 1-152
+sdk/go/akf/rig_test.go
+  s_54729c6f92a474::t_22b7987154e0ac 1-208
+sdk/go/akf/run.go
+  s_54729c6f92a474::t_e90e28193bfe78 1-311
+sdk/go/akf/run_test.go
+  s_54729c6f92a474::t_a0938846ab97c0 1-375
+sdk/go/akf/transport.go
+  s_54729c6f92a474::t_930d74deeab39a 1-229
+sdk/go/akf/types.go
+  s_54729c6f92a474::t_d33bf37162b96d 1-342
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "a9aaec89f7f491854b71cab19269f2eadd10548d",
+  "prompts": {},
+  "sessions": {
+    "s_54729c6f92a474": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "8c144ad6-c1a2-4528-829a-60c970a4e6c3",
+        "model": "unknown"
+      },
+      "human_author": "Dipjyoti Metia <dipjyotimetia@gmail.com>"
+    }
+  }
+}
