@@ -1,0 +1,198 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://akf.invalid/schemas/learning-metrics.schema.json",
+  "title": "GET /v1/metrics/learning response (KF-36)",
+  "description": "The learning effectiveness report: observational production measures, controlled replay results and operational records, computed from stored events and receipts for the half-open UTC window [from, to). A value is null when its denominator is zero or the measure is unavailable, never zero. A metric is not proof of causality.",
+  "type": "object",
+  "required": ["schema_version", "registry_version", "workspace", "range", "as_of", "filters", "versions", "data_completeness", "metrics", "definitions", "query_budget", "notes"],
+  "additionalProperties": false,
+  "properties": {
+    "schema_version": { "const": 1 },
+    "registry_version": { "type": "integer", "minimum": 1 },
+    "workspace": { "type": "string", "maxLength": 64 },
+    "range": {
+      "type": "object",
+      "required": ["from", "to", "interval", "days"],
+      "additionalProperties": false,
+      "properties": {
+        "from": { "type": "string", "format": "date-time", "pattern": "Z$" },
+        "to": { "type": "string", "format": "date-time", "pattern": "Z$" },
+        "interval": { "const": "[from,to)" },
+        "days": { "type": "number", "exclusiveMinimum": 0, "maximum": 90 }
+      }
+    },
+    "as_of": { "type": "string", "format": "date-time", "pattern": "Z$" },
+    "filters": {
+      "type": "object",
+      "required": ["task_kind", "release", "breakdown"],
+      "additionalProperties": false,
+      "properties": {
+        "task_kind": { "type": ["string", "null"], "minLength": 1, "maxLength": 128 },
+        "release": { "type": ["string", "null"], "pattern": "^(unknown|[0-9a-f]{7,64})$" },
+        "breakdown": { "enum": ["task_kind", "release", null] }
+      }
+    },
+    "versions": {
+      "type": "object",
+      "required": ["run_reducer_version", "detector_version", "config_digest", "active_revision", "active_release_id", "publication_generation", "replay_dataset_digests", "tariff_version", "tariff_currency"],
+      "additionalProperties": false,
+      "properties": {
+        "run_reducer_version": { "type": "integer", "minimum": 1 },
+        "detector_version": { "type": "integer", "minimum": 1 },
+        "config_digest": { "type": "string", "pattern": "^[a-f0-9]{64}$" },
+        "active_revision": { "type": ["string", "null"] },
+        "active_release_id": { "type": ["string", "null"] },
+        "publication_generation": { "type": "integer", "minimum": 0 },
+        "replay_dataset_digests": { "type": "array", "items": { "type": "string", "pattern": "^[a-f0-9]{64}$" } },
+        "tariff_version": { "type": ["string", "null"] },
+        "tariff_currency": { "type": ["string", "null"], "pattern": "^[A-Z]{3}$" }
+      }
+    },
+    "data_completeness": {
+      "type": "object",
+      "required": ["runs", "retrieval", "retention", "replay"],
+      "additionalProperties": false,
+      "properties": {
+        "runs": {
+          "type": "object",
+          "required": ["completed_runs", "known_outcome_runs", "independent_outcome_runs", "runs_with_revision", "runs_with_task_kind", "excluded_completion_conflict_runs", "late_arrivals_excluded", "known_outcome_coverage", "independent_outcome_coverage", "revision_coverage"],
+          "additionalProperties": false,
+          "properties": {
+            "completed_runs": { "$ref": "#/$defs/count" },
+            "known_outcome_runs": { "$ref": "#/$defs/count" },
+            "independent_outcome_runs": { "$ref": "#/$defs/count" },
+            "runs_with_revision": { "$ref": "#/$defs/count" },
+            "runs_with_task_kind": { "$ref": "#/$defs/count" },
+            "excluded_completion_conflict_runs": { "$ref": "#/$defs/count" },
+            "late_arrivals_excluded": { "$ref": "#/$defs/count" },
+            "known_outcome_coverage": { "$ref": "#/$defs/nullableRatio" },
+            "independent_outcome_coverage": { "$ref": "#/$defs/nullableRatio" },
+            "revision_coverage": { "$ref": "#/$defs/nullableRatio" }
+          }
+        },
+        "retrieval": {
+          "type": "object",
+          "required": ["observed_events", "window_retained"],
+          "additionalProperties": false,
+          "properties": { "observed_events": { "$ref": "#/$defs/count" }, "window_retained": { "type": "boolean" } }
+        },
+        "retention": {
+          "type": "object",
+          "required": ["days", "floor", "window_starts_before_floor"],
+          "additionalProperties": false,
+          "properties": { "days": { "$ref": "#/$defs/count" }, "floor": { "type": "string", "format": "date-time" }, "window_starts_before_floor": { "type": "boolean" } }
+        },
+        "replay": {
+          "type": "object",
+          "required": ["finished_comparisons", "pairs_observed", "pairs_missing", "cohorts_truncated"],
+          "additionalProperties": false,
+          "properties": {
+            "finished_comparisons": { "$ref": "#/$defs/count" },
+            "pairs_observed": { "$ref": "#/$defs/count" },
+            "pairs_missing": { "type": ["integer", "null"], "minimum": 0 },
+            "cohorts_truncated": { "type": "boolean" }
+          }
+        }
+      }
+    },
+    "metrics": { "type": "array", "items": { "$ref": "#/$defs/metric" } },
+    "definitions": { "type": "array", "minItems": 1, "items": { "$ref": "#/$defs/definition" } },
+    "query_budget": {
+      "type": "object",
+      "required": ["max_queries", "queries", "statement_timeout_ms"],
+      "additionalProperties": false,
+      "properties": { "max_queries": { "type": "integer", "minimum": 1 }, "queries": { "type": "integer", "minimum": 0 }, "statement_timeout_ms": { "type": "integer", "minimum": 1 } }
+    },
+    "notes": { "type": "array", "items": { "type": "string" } }
+  },
+  "$defs": {
+    "count": { "type": "integer", "minimum": 0 },
+    "nullableRatio": { "type": ["number", "null"], "minimum": 0, "maximum": 1 },
+    "metricId": {
+      "enum": ["task_success_rate", "replay_task_success", "replay_paired_delta", "recurring_knowledge_failure_rate", "human_correction_rate", "retrieval_no_hit_rate",
+        "proposal_acceptance_rate", "gap_resolution_latency", "verified_gap_rate", "knowledge_recurrence_rate", "critical_regressions", "unsafe_exposure", "curator_cost_per_accepted"]
+    },
+    "metric": {
+      "type": "object",
+      "required": ["id", "name", "evidence", "unit", "value", "numerator", "denominator", "sample_size", "status"],
+      "additionalProperties": false,
+      "properties": {
+        "id": { "$ref": "#/$defs/metricId" },
+        "name": { "type": "string" },
+        "evidence": { "enum": ["observational", "controlled-replay-deterministic", "controlled-replay-live", "operational-record"] },
+        "unit": { "enum": ["ratio", "percentage_points", "seconds", "count", "micros"] },
+        "value": { "type": ["number", "null"] },
+        "numerator": { "type": ["integer", "null"] },
+        "denominator": { "type": ["integer", "null"] },
+        "sample_size": { "$ref": "#/$defs/count" },
+        "status": { "enum": ["ok", "insufficient-data", "unavailable"] },
+        "reason": { "enum": ["zero_denominator", "below_minimum_sample", "filter_not_applicable", "no_tariff_configured", "usage_incomplete", "no_receipts_in_window", "no_comparable_cohort", "source_unavailable"] },
+        "cohort": { "type": "object", "additionalProperties": { "type": "string" } },
+        "details": { "type": "array", "items": { "$ref": "#/$defs/detail" } },
+        "breakdown": { "$ref": "#/$defs/breakdown" },
+        "caveats": { "type": "array", "items": { "type": "string" } }
+      },
+      "allOf": [
+        { "if": { "properties": { "status": { "const": "unavailable" } } }, "then": { "properties": { "value": { "type": "null" } }, "required": ["reason"] } },
+        { "if": { "properties": { "status": { "const": "insufficient-data" } } }, "then": { "required": ["reason"] } },
+        { "if": { "properties": { "denominator": { "const": 0 } }, "required": ["denominator"] }, "then": { "properties": { "value": { "type": "null" } } } }
+      ]
+    },
+    "detail": {
+      "type": "object",
+      "required": ["name", "unit", "value"],
+      "additionalProperties": false,
+      "properties": {
+        "name": { "type": "string", "pattern": "^[a-z][a-z0-9_]*$" },
+        "unit": { "type": "string" },
+        "value": { "type": ["number", "null"] },
+        "numerator": { "type": "integer" },
+        "denominator": { "type": "integer" },
+        "note": { "type": "string" }
+      }
+    },
+    "breakdown": {
+      "type": "object",
+      "required": ["by", "min_group_size", "groups", "suppressed_groups"],
+      "additionalProperties": false,
+      "properties": {
+        "by": { "enum": ["task_kind", "release"] },
+        "min_group_size": { "type": "integer", "minimum": 0 },
+        "suppressed_groups": { "$ref": "#/$defs/count" },
+        "groups": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["key", "value", "numerator", "denominator", "status"],
+            "additionalProperties": false,
+            "properties": {
+              "key": { "type": "string" },
+              "value": { "type": ["number", "null"] },
+              "numerator": { "$ref": "#/$defs/count" },
+              "denominator": { "$ref": "#/$defs/count" },
+              "status": { "enum": ["ok", "insufficient-data", "unavailable"] }
+            }
+          }
+        }
+      }
+    },
+    "definition": {
+      "type": "object",
+      "required": ["id", "name", "unit", "evidence", "formula", "cohort", "sources", "filters", "owner", "version", "caveats"],
+      "additionalProperties": false,
+      "properties": {
+        "id": { "$ref": "#/$defs/metricId" },
+        "name": { "type": "string" },
+        "unit": { "type": "string" },
+        "evidence": { "type": "string" },
+        "formula": { "type": "string" },
+        "cohort": { "type": "string" },
+        "sources": { "type": "array", "items": { "type": "string" } },
+        "filters": { "type": "array", "items": { "enum": ["task_kind", "release"] } },
+        "owner": { "type": "string", "pattern": "^KF-[0-9]+$" },
+        "version": { "type": "integer", "minimum": 1 },
+        "caveats": { "type": "array", "items": { "type": "string" } }
+      }
+    }
+  }
+}
