@@ -1,0 +1,89 @@
+examples/banking/tests/retrieval-cases.json
+  s_a5705785daf0a0::t_a8d9fcb22383ff 1-505
+examples/banking/tests/retrieval-corpus/accounts/account-states.md
+  s_a5705785daf0a0::t_8156f7d946a682 1-20
+examples/banking/tests/retrieval-corpus/accounts/kyc-tiers.md
+  s_a5705785daf0a0::t_f023562ce3a467 1-16
+examples/banking/tests/retrieval-corpus/events/avro-runtime.md
+  s_a5705785daf0a0::t_f8ae2fc8e1cf2f 1-21
+examples/banking/tests/retrieval-corpus/events/dead-letter.md
+  s_a5705785daf0a0::t_6c79edd65e38fd 1-24
+examples/banking/tests/retrieval-corpus/events/draft-note.md
+  s_a5705785daf0a0::t_58f75d606026c2 1-9
+examples/banking/tests/retrieval-corpus/events/legacy-json-wire.md
+  s_a5705785daf0a0::t_ad86adcce0018c 1-11
+examples/banking/tests/retrieval-corpus/events/movement-fields.md
+  s_a5705785daf0a0::t_1ad07361afee1a 1-23
+examples/banking/tests/retrieval-corpus/events/movement-lifecycle.md
+  s_a5705785daf0a0::t_c92dc4e5a3fd32 1-28
+examples/banking/tests/retrieval-corpus/events/movement-query.md
+  s_a5705785daf0a0::t_c95befc220f774 1-50
+examples/banking/tests/retrieval-corpus/events/schema-subjects.md
+  s_a5705785daf0a0::t_51bafff509d7c9 1-20
+examples/banking/tests/retrieval-corpus/fraud/velocity-rules.md
+  s_a5705785daf0a0::t_c63d5db3ae78bc 1-20
+examples/banking/tests/retrieval-corpus/fraud/withdrawn-rule.md
+  s_a5705785daf0a0::t_4272e8b6c1866b 1-16
+examples/banking/tests/retrieval-corpus/index.md
+  s_a5705785daf0a0::t_b2b617860d7c0b 1-11
+examples/banking/tests/retrieval-corpus/payments/payment-initiation.md
+  s_a5705785daf0a0::t_e6850738b6328e 1-21
+examples/banking/tests/retrieval-corpus/payments/payment-limits-2023.md
+  s_a5705785daf0a0::t_7d44883d90b72d 1-17
+examples/banking/tests/retrieval-corpus/payments/payment-limits.md
+  s_a5705785daf0a0::t_ebba47f9eac6e6 1-21
+examples/banking/tests/retrieval-corpus/payments/refunds.md
+  s_a5705785daf0a0::t_54b77d0281d572 1-20
+examples/banking/tests/retrieval-corpus/platform/observability.md
+  s_a5705785daf0a0::t_cba5203517b623 1-20
+examples/banking/tests/retrieval-corpus/platform/oncall-runbook.md
+  s_a5705785daf0a0::t_4982ca3a0ecb30 1-16
+examples/banking/tests/retrieval-corpus/platform/rate-limits.md
+  s_a5705785daf0a0::t_4db55a473ba7a9 1-20
+examples/banking/tests/retrieval-corpus/skills/movement-event-dedupe/SKILL.md
+  s_a5705785daf0a0::t_7745d8c4c9330a 1-14
+examples/banking/tests/retrieval-corpus/skills/payment-retry/SKILL.md
+  s_a5705785daf0a0::t_cf1c40cfa5f1a2 1-14
+internal/evaluations/benchmark.go
+  s_a5705785daf0a0::t_3eaa57ba09a432 1-396
+internal/retrieval/config.go
+  s_a5705785daf0a0::t_acb19b57b25846 1-206
+internal/retrieval/context.go
+  s_a5705785daf0a0::t_956cc48d7df1af 1-454
+internal/retrieval/context_test.go
+  s_a5705785daf0a0::t_4c83ff08223532 1-380
+internal/retrieval/engine.go
+  s_a5705785daf0a0::t_20e2b2ef5963c8 1-212
+internal/retrieval/isolation_test.go
+  s_a5705785daf0a0::t_6c1e5e061cf1db 1-321
+internal/retrieval/public.go
+  s_a5705785daf0a0::t_f6ce212a170236 1-67
+internal/retrieval/query.go
+  s_a5705785daf0a0::t_0316ed3e43a26c 1-138
+internal/retrieval/rig_test.go
+  s_a5705785daf0a0::t_5087339c3a0290 1-265
+internal/retrieval/sections_test.go
+  s_a5705785daf0a0::t_07556642fcf6a0 1-208
+internal/retrieval/source.go
+  s_a5705785daf0a0::t_bdf7f7afe37540 1-112
+internal/retrieval/types.go
+  s_a5705785daf0a0::t_9bd1ae09f77015 1-279
+internal/retrieval/vector.go
+  s_a5705785daf0a0::t_1e5cb3006fabc7 1-207
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "439f773debbc949cdd78f14c1a1c45bd0c8bc1da",
+  "prompts": {},
+  "sessions": {
+    "s_a5705785daf0a0": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "agent-a31716d52002ce3ed",
+        "model": "unknown"
+      },
+      "human_author": "Dipjyoti Metia <dipjyotimetia@gmail.com>"
+    }
+  }
+}
