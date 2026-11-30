@@ -127,12 +127,6 @@ func TestProvesATargetedImprovement(t *testing.T) {
 	if evaluations.ProvesImprovement(before, after, []string{"mov-dedupe-key"}) {
 		t.Fatal("a still-failing targeted case was accepted")
 	}
-	ids := evaluations.TargetedIDs([]evaluations.Case{{
-		ID: "mov-dedupe-key", ExpectsChange: true, Answer: "eventId",
-	}}, "dedupe", "contract uses eventId", "guide is wrong")
-	if len(ids) != 1 || ids[0] != "mov-dedupe-key" {
-		t.Fatalf("ids = %v", ids)
-	}
 }
 
 func reset(t *testing.T, id string) {
@@ -146,7 +140,7 @@ func reset(t *testing.T, id string) {
 	for _, table := range []string{
 		"query_logs", "knowledge_search_index", "knowledge_items", "webhook_deliveries", "audit_events",
 		"feedback", "evidence_links", "gap_events", "validation_runs", "evaluation_runs",
-		"evaluation_cases", "proposals", "gap_reports", "agent_runs", "source_snapshots",
+		"evaluation_cases", "proposals", "gap_retrieval_cases", "gap_evaluation_links", "gap_reports", "agent_runs", "source_snapshots",
 		"source_connections", "workspaces",
 	} {
 		query := "DELETE FROM " + table + " WHERE workspace_id = $1"

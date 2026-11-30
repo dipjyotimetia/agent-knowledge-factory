@@ -50,6 +50,7 @@ func TestLiveTemporalLoop(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	linkRetrievalCase(t, app, "temporal-demo", gap.ID, "mov-dedupe-key")
 	repo := publish.NewMemory("fixture-sha", map[string]string{"placeholder": "x"})
 	steps := &workflows.Steps{
 		Workspace: "temporal-demo", KnowledgeRoot: root, Gaps: store, DB: app, Index: idx,

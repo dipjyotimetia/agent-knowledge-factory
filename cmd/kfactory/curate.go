@@ -169,6 +169,7 @@ func newEval() *cobra.Command {
 	cmd.Flags().StringVar(&configPath, "config", "", "config file")
 	cmd.Flags().StringVar(&workspace, "workspace", "", "workspace id")
 	cmd.Flags().StringVar(&cases, "cases", "", "case file")
+	cmd.AddCommand(newEvalReplay(), newEvalLink(), newEvalShow())
 	return cmd
 }
 

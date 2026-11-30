@@ -1,0 +1,16 @@
+---
+type: Reference
+title: Daily payment limits
+description: Per-customer daily payment limits by tier.
+tags: [banking, payments]
+status: stable
+x-akf-domain: payments
+x-akf-owner: payments-team
+x-akf-review-due: "2027-06-01"
+generated: { by: "human:seed", at: "2026-10-01T00:00:00Z" }
+verified: { by: "human:seed", at: "2026-10-02T00:00:00Z" }
+---
+
+# Limits
+
+The daily payment limit is 5,000 AUD for the retail tier and 100,000 AUD for the business tier.

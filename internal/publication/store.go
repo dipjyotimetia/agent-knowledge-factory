@@ -63,6 +63,9 @@ type Service struct {
 	// the unconfigured policy: completeness is advisory and structure is still
 	// checked.
 	Lifecycle lifecycle.Policy
+	// Execution is the agent execution replay gate (KF-35). The zero value is
+	// off, and a service with it off is unchanged.
+	Execution ExecutionGate
 
 	hooks testHooks
 }
@@ -295,6 +298,13 @@ func (s *Service) promote(ctx context.Context, claim operation, candidateID stri
 	}
 	if dataset != receipt.DatasetDigest || s.evaluator() != receipt.EvaluatorDigest {
 		return "", ErrStale
+	}
+	// The replay gate fences promotion: the comparison must still match its
+	// trials and still be bound to this baseline, generation and policy.
+	if s.Execution.Enabled {
+		if err := s.verifyExecutionReceipt(ctx, candidateID, receipt, expectedGeneration); err != nil {
+			return "", err
+		}
 	}
 	head, err := s.head(ctx)
 	if err != nil {

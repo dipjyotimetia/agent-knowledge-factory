@@ -11,6 +11,7 @@ import (
 
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/auth"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/buildinfo"
+	"github.com/dipjyotimetia/agent-knowledge-factory/internal/evaluations/replay"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/experience"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/feedback"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/gaps"
@@ -73,6 +74,10 @@ type Server struct {
 	Learning *discovery.Service
 	// Feedback is the KF-29 store. Nil answers 503 feedback_unavailable.
 	Feedback *feedback.Store
+	// Replay is the KF-35 read side of execution replay: receipts and summaries
+	// of recorded comparisons. It holds no reader and cannot read knowledge.
+	// Nil answers 503 execution_replay_unavailable.
+	Replay *replay.Store
 }
 
 // New constructs the HTTP API.
@@ -120,6 +125,8 @@ func (s *Server) Handler() http.Handler {
 	protected.HandleFunc("POST /v1/gaps/{id}/approval", s.decideGap)
 	protected.HandleFunc("GET /v1/proposals", s.listProposals)
 	protected.HandleFunc("GET /v1/evaluations", s.listEvaluations)
+	protected.HandleFunc("GET /v1/evaluations/executions", s.listExecutions)
+	protected.HandleFunc("GET /v1/evaluations/executions/{id}", s.showExecution)
 	protected.HandleFunc("GET /v1/review", s.review)
 	protected.HandleFunc("POST /v1/experience/events", s.postExperienceEvents)
 	protected.HandleFunc("GET /v1/experience/runs", s.listExperienceRuns)

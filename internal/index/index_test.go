@@ -242,7 +242,7 @@ func reset(t *testing.T, ids ...string) {
 	tables := []string{
 		"query_logs", "knowledge_search_index", "knowledge_items", "webhook_deliveries", "audit_events",
 		"feedback", "evaluation_runs", "validation_runs", "evidence_links", "gap_events",
-		"evaluation_cases", "proposals", "gap_reports", "agent_runs", "source_snapshots",
+		"evaluation_cases", "proposals", "gap_retrieval_cases", "gap_evaluation_links", "gap_reports", "agent_runs", "source_snapshots",
 		"source_connections",
 	}
 	for _, id := range ids {

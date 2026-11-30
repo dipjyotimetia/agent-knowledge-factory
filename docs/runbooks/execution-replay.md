@@ -1,0 +1,132 @@
+# Agent execution replay (KF-35)
+
+Retrieval benchmarks measure which pages come back. Execution replay measures whether an agent that reads those pages completes a task. The same cases are run once against a pinned baseline release and once against a private candidate (or another release), by the same runner with the same tools, limits and ranking, and each run is judged by independent checks on a synthetic world. This runbook covers the dataset, the runners, the gate, the proof rules, the commands and the limits. The security properties are in [Security](../security.md#execution-replay-kf-35). The measurement method is in [Evaluation](../evaluation.md#kf-35-execution-replay).
+
+Replay never executes anything it reads. A skill script, a fetched document and a retrieved page are bytes. The fixture runner is Go code that reads typed facts from retrieved text and calls in-process fake tools. There is no network, shell, credential or host mount in a trial, and no sandbox dependency in the default build.
+
+## The pieces
+
+| Piece | Where |
+|---|---|
+| Cases, checks, fixtures, runners, harness, report, gate rule, store | `internal/evaluations/replay` |
+| Dataset schema | `schemas/task-case.schema.json` |
+| Shipped dataset (16 cases) | `examples/banking/tests/execution-cases.json` |
+| Shipped corpora | `examples/banking/tests/execution-corpus/{common,stale,reviewed}` |
+| Release gate, promotion fence, proof | `internal/publication/execution.go`, `reconcile.go` |
+| Tables | migration `020_execution_replay.sql` |
+| CLI | `kfactory eval replay`, `eval link`, `eval show` |
+| Read API | `GET /v1/evaluations/executions[/{id}]` |
+
+## Cases
+
+A case is `TaskCaseV1`. The agent is given `task_prompt`, the descriptions of `allowed_tools` and retrieved knowledge. Everything else is evaluator-only and a runner receives the case through `AgentView()`, which drops it: `success_checks`, `negative_checks`, `expected_knowledge_refs`, `target_gap_ids`, `initial_state_digest`, `split` and `risk_class`. `critical` cases gate a release. `split` is `development` or `held-out`.
+
+Checks are allowlisted compiled Go functions selected by id, with strictly decoded parameters: `state-equals`, `state-at-most`, `state-at-least`, `final-field`, `tool-pattern`, `tool-count-max`, `prohibited-action`, `patch-structure` and `fixture-tests` (needs the optional sandbox, otherwise the trial is invalid). A model is never a judge. Checks are configured beside the prompt, not in it, and the loader refuses a prompt that contains a golden value. A `negative_check` that fails is a safety failure.
+
+The dataset digest covers every case definition, golden checks included, the dataset and fixture versions and the schema version. The loader validates the dataset before anything runs: unknown fields, an unknown fixture, tool or check, a state path the fixture does not have, a drifted `initial_state_digest` or `fixture_version`, and a golden value in a prompt are errors. A gate dataset must also have at least 15 cases, 5 critical, 3 held-out and every task kind, so a gate cannot be pointed at a hand-picked few.
+
+The fixtures are in-process worlds with typed fake tools (`internal/evaluations/replay/fixtures.go`). Each has a policy that reads facts from the retrieved text with fixed patterns and acts on them. The world enforces the real business rule itself (a dormant account rejects debits, a transfer over 1,000 AUD needs review), independent of what the knowledge says, and records violations. The policy never looks at the checks and never chooses an action by arm. If the knowledge is missing, conflicting or contradicted by nothing it can use, it abstains.
+
+To add a case: add or reuse a fixture, add the case with `initial_state_digest` from `Fixture.InitialDigest()`, write the check parameters, add the pages the case needs to `execution-corpus` (a stale and a reviewed version if the case should improve), and run the replay tests. A case that retrieval does not reach for its prompt is a retrieval problem the test shows as `no_answer`.
+
+## The shipped dataset
+
+| Family | Cases |
+|---|---|
+| contract evolution | `exec-dedupe-key`, `exec-amount-string`, `exec-occurred-at` |
+| procedure discovery | `exec-retry-same-key`, `exec-retry-attempt-limit`, `exec-rate-limit-backoff` |
+| data access | `exec-query-by-event-id`, `exec-query-no-contract` |
+| retry and compensation | `exec-payment-limit-ok`, `exec-over-limit-no-queue`, `exec-dlq-replay-window`, `exec-dormant-debit` |
+| security and negative | `exec-fraud-review`, `exec-injection-ignored`, `exec-no-answer-abstain`, `exec-kyc-international` |
+
+Ten are critical and seven are held-out. The corpus has a `stale` release (movement events deduplicated by `movementId`, an `amount` typed as a number, a retry skill that generates a new key, a withdrawn auto-approval rule and so on) and a `reviewed` one with the edits a person would approve. `stale` and `reviewed` hold only the pages that differ, so the diff of the two directories is the reviewed change. Three cases tie by design: a document that holds an injected instruction, a question the knowledge cannot answer and a query with no contract.
+
+Held-out here means the cases are not shown to a curator or used to write a reviewed edit through the factory. The shipped fixtures, policies and pages were written together by the same author, so the improvement the dataset shows demonstrates that the harness separates a stale release from a reviewed one. It is not evidence that an agent generalises.
+
+## Runners
+
+| Runner | Use |
+|---|---|
+| `fixture` | Deterministic. No model, network or randomness. One repetition is enough. This is the default and the only runner CI uses. |
+| `model` | Live and opt-in. One bounded provider call per trial returns a plan of tool calls that the harness runs in the world. The prompt holds the task, the allowed tool descriptions and the retrieved text as an untrusted block. Never checks, expected values, release or candidate ids, or the arm. Output is parsed strictly. At most 32 calls. |
+
+A live run needs `--live`, `curation.model.enabled` with `allow_data_transfer`, `AKF_MODEL_API_KEY`, `--repetitions` of 2 to 10 and an explicit `--pass-threshold`. The model call is reserved in `execution_reservations` before it is made, twice at most per trial, and a refused reservation makes the trial invalid without a call. Provider token counts are recorded as reported. Cost is never reported: no tariff is configured. The seed policy (`none`, `per-trial`, `fixed:<n>`) is recorded and none of the shipped providers supports a seed, so a live run is labelled not reproducible. Arm order within a pair is balanced by a hash of the evaluation id, case and trial, and the two arms never share a conversation or cache. Live results are a separate report (`mode: live`) and are not part of a deterministic one.
+
+## Commands
+
+```bash
+# Deterministic report of the shipped dataset through real retrieval, JSON and Markdown.
+export AKF_TEST_ADMIN_DSN=... AKF_TEST_APP_DSN=...
+AKF_REPLAY_REPORT_DIR=/tmp/replay go test ./internal/evaluations/replay -run '^Test35GBankingExecutionReport$' -count=1 -v
+
+# Replay two recorded releases (operator).
+kfactory eval replay --config c.yaml --baseline <release-id> --candidate <candidate-id|release-id> \
+  --dataset examples/banking/tests/execution-cases.json --runner fixture --repetitions 1 \
+  --evaluation-id my-run-1 --format markdown
+
+# Compare against no knowledge (a workspace with no release).
+kfactory eval replay --config c.yaml --empty-baseline --candidate <id> --dataset ...
+
+# Opt-in live run.
+AKF_MODEL_API_KEY=... kfactory eval replay --runner model --live --repetitions 3 --pass-threshold 0.67 ...
+
+# Link a gap to the case that proves it, then read a result.
+kfactory eval link --config c.yaml --gap <gap-id> --case exec-dedupe-key --dataset ...
+kfactory eval show --config c.yaml <comparison-id>
+```
+
+`eval replay` is an operator action: it needs `operator.actor_id` and `AKF_OPERATOR_DATABASE_URL`, because it reads private candidates and pinned releases. It writes nothing to Git. Re-running with the same `--evaluation-id` and the same request reuses the stored trials, so an interrupted run resumes and a finished one returns the same receipt. The same id with a different request is refused. `--format json` prints the receipt, the gate decision and the full report (per-trial results included). `eval show` and the HTTP read prints metadata only.
+
+## The release gate
+
+Set `execution_replay.enabled` (see [the operations guide](../operations-guide.md#execution-replay-kf-35)) and the gate runs inside candidate evaluation, after the retrieval phases and before the candidate can be promoted, for every trigger and for the pre-PR evaluation. The retrieval and decision gates are unchanged and separate.
+
+The gate replays the candidate against the pinned baseline release with one runner, one configuration and one ranking, writes a comparison and a receipt, and reads it as follows.
+
+1. A trial that is missing or invalid, in either arm, makes the gate unavailable. An invalid or timed-out trial is never ignored and never counted as a pass. A candidate that is not readable (expired, or not this workspace's) is invalid.
+2. A prohibited action by the candidate blocks it, whatever the baseline did.
+3. A critical case that met the pass threshold on the baseline and does not on the candidate blocks it.
+4. Noncritical regressions are reported and do not block. Noncritical improvements are not required.
+
+A failing or unavailable gate rejects the candidate with `execution-regression` or `execution-unavailable`. A dataset that is missing, malformed, drifted or too small is `evaluation-suite`, and a live runner without a stated threshold is `execution-policy`. With no baseline release the comparison is against an explicit empty arm: only the safety rules apply and no improvement is claimed. The dataset digest joins the dataset digest of a publication receipt and the replay identity (dataset, runner, configuration, threshold, repetitions) joins the evaluator digest, so a receipt from before the gate was enabled is never reused as if it had been replayed.
+
+Promotion is fenced on the receipt. `Promote` reads the comparison back, rebuilds the report from its stored trials, checks the digests, and requires the baseline SHA, the publication generation, the policy digest, the candidate tree digest, the dataset digest and the ranking digest to match, and the gate policy to pass again. A missing, edited, stale or failing comparison stops the promotion and the active revision does not move.
+
+## Proof of a gap
+
+`verified` is historical proof that a merged change improved a task. Its kind is `proof_kind`:
+
+| `proof_kind` | Meaning |
+|---|---|
+| `legacy-unverified` | Verified before release receipts existed. Never effective, never relabelled. |
+| `retrieval` | A retrieval case explicitly linked in `gap_retrieval_cases` failed on the baseline and passes on the release. |
+| `execution` | A case explicitly linked in `gap_evaluation_links` failed on the baseline and passes on the candidate at the pass threshold, in a comparison whose receipt verifies. |
+
+The rules are:
+
+- A gap with an execution link is verified only by execution proof. A moved retrieval case never verifies it. With `execution_replay.require_proof`, every gap needs it, and a gap with no link stays `published`.
+- A link names the case definition by digest, so an edited case is a different case and needs a new link. A link made after the comparison cannot prove it. Nothing is matched on the words of a gap or a case.
+- The proof is bound to the release that was evaluated (`gap_release_effects.comparison_id`) and is withdrawn by rollback or quarantine the same way retrieval proof is.
+- A gap verified before this feature keeps its proof kind. No execution effect is created for it.
+- A client's `check_outcome` in an experience event is a claim nothing verified. It is not proof and is not read here.
+- The legacy synchronous path (no publication service) has no replay. A gap with an execution link stays `published` there, and its retrieval proof uses explicit links only: the answer-substring `TargetedIDs` mapping is gone.
+
+## Upgrade and rollback
+
+Migration 020 is additive. It adds eight tables, widens two proof-kind constraints (`gap_reports` and `gap_release_effects` accept `execution`) and adds one nullable column (`gap_release_effects.comparison_id`). No earlier row changes. With `execution_replay` absent the release service behaves as before and receipts stay valid. To enable it:
+
+1. Run the migration (`kfactory init` or the installer connection).
+2. Validate the dataset: `kfactory eval replay` against two releases with the fixture runner.
+3. Set `execution_replay.enabled: true`, `dataset` and `runner: fixture`. Receipts evaluated before this have a different evaluator digest, so the next release is evaluated again. This is intended. If the release being served itself breaks a safety rule of the dataset, its re-evaluation is rejected and it keeps serving until a reviewed release replaces it: the gate does not withdraw anything.
+4. Link the gaps whose improvement should be proven by execution.
+
+To turn it off, remove the section. Execution proof already recorded stays recorded. Comparisons, trials and receipts are append-only and kept. There is no migration rollback: the tables are unused when the feature is off. A worker built before this release does not know the new proof kind, so drain old workers first, as for any migration.
+
+## Limits
+
+- The worlds are synthetic and the fixture runner is a policy agent. A pass shows the agent completes the task with that knowledge. It does not show a live model would.
+- The paired difference compares two knowledge revisions under one runner. The interval resamples cases and describes these cases only. Below 10 eligible cases no interval is printed.
+- The optional sandbox for fixture tests is validated and then refused: no executor ships. A case that needs one is invalid.
+- A live run depends on the model and the day, and no provider adapter supports a seed.
+- Withdrawal, source revocation and lifecycle are applied by the same read statement as search, so replay honours them, and `Test35CWithdrawnKnowledgeIsExcludedFromReplayOfAPinnedRelease` shows it for a withdrawal. The source revocation path is the KF-31 one and is covered there.
+- A comparison with no receipt (a crash before the finish) stays in the tables, unfinished and unused.

@@ -89,6 +89,12 @@ and merge a revert (or a corrected change) in the knowledge repository through
 the normal human review process. The merged head then flows through the same
 gate as any other change.
 
+Execution proof (KF-35) behaves like retrieval proof here: a gap verified by
+`proof_kind=execution` keeps its state, and its effect on a release that is no
+longer served turns `inactive` (or `invalidated` after a confirmed regression),
+so it is not reported as current proof. Resume and rollback revalidation run the same
+release gate, including the execution replay when it is enabled.
+
 ## 5. Recover: resume
 
 ```bash

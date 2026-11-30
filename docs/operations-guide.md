@@ -367,6 +367,12 @@ File: path in `AKF_CONFIG`. Sample: `examples/banking/config.yaml`.
 | `lifecycle.ordinary_max_overdue` | How long ordinary guidance is served with a `review-overdue` warning. | `8760h` |
 | `lifecycle.claim_patterns[]` | `id`, `predicate`, `pattern` (one capture group), optional `domain`, `subject`, `normalize` (`exact`, `lower`, `upper`). The subject is the item's `x-akf-entity`, else `subject`. | none |
 | `lifecycle.authority[]` | `id`, `domain`, `predicate` (or `*`), `sources` (configured source ids), `precedence` (positive integer). Rank needs a registered `contract` or `policy` source too. Changing it changes the policy digest. | none |
+| `execution_replay.enabled` | Agent execution replay joins the release gate (KF-35). Off by default. Needs `dataset` and `runner`. See [Execution replay](runbooks/execution-replay.md). | `false` |
+| `execution_replay.dataset` | Path of the `TaskCaseV1` dataset. A gate dataset needs 15 cases, 5 critical, 3 held-out and every task kind. Also the default `--dataset` of the CLI. | none |
+| `execution_replay.runner` | `fixture` (deterministic, no model) or `model` (live, opt-in). There is no default. `model` needs `repetitions` 2 to 10, a `pass_threshold`, `curation.model.enabled` and `allow_data_transfer`, and `AKF_MODEL_API_KEY`. | none |
+| `execution_replay.repetitions`, `execution_replay.pass_threshold` | Paired repetitions (1 to 10) and the pass rate a case needs over them. The fixture runner uses 1 and 1. | per runner |
+| `execution_replay.seed_policy` | `none`, `per-trial` or `fixed:<n>`. Recorded in the receipt. A provider without seed support is reported as not reproducible. | `none` |
+| `execution_replay.require_proof` | A gap is verified only by execution proof, so a gap with no explicit link stays published. | `false` |
 | `traces.operator_actor_id`, `traces.run_owners` | Also used by `kfactory experience import` for the audited operator and delegated run owners. | empty |
 | `tokens[].actor_id` | Stable non-secret actor. Required to submit or read experience. `detector` is reserved for the discovery detector and is refused. | empty |
 
@@ -510,6 +516,9 @@ Config and workspace flags are `--config` and `--workspace` on every command tha
 | `kfactory gaps report --file <json> --agent cli` | Store a report and enqueue its canonical attempt. |
 | `kfactory curate --gap <id>` | Enqueue an investigation or return its current attempt ID. |
 | `kfactory eval --cases <file>` | Score cases against the published index. Defaults to `curation.cases`. |
+| `kfactory eval replay --baseline <release> --candidate <candidate-id\|release> --dataset <file> --runner fixture\|model --repetitions <n>` | KF-35 operator replay. Replays the dataset against a pinned baseline and a candidate or release, records the trials and a receipt, and prints the report (`--format json\|markdown`, `--out`). `--empty-baseline` compares against no knowledge. `--evaluation-id` makes it idempotent and resumable. `--runner model` is live and needs `--live`, `--repetitions` and `--pass-threshold`. Needs `operator.actor_id`. See [Execution replay](runbooks/execution-replay.md). |
+| `kfactory eval link --gap <id> --case <case-id> --dataset <file>` | Record the explicit link that lets an execution case prove a gap. Immutable, audited, operator only. |
+| `kfactory eval show <comparison-id>` | Receipt and summary of a recorded comparison. Metadata only. |
 | `kfactory serve --config <file>` | HTTP API. Enqueues signed webhook events using the workspace database. |
 | `kfactory experience import --format native\|otel-json\|trace-json --file <path> [--run-id <id>]` | Operator import of experience events under the configured operator and run owners. Prints counts and reason codes. |
 | `kfactory experience stats` | Event, run, outcome-coverage and receipt counters for the workspace. |
@@ -572,6 +581,8 @@ Bearer token: `Authorization: Bearer <token>`. The token's workspace is the only
 | `GET /v1/feedback/{id}` | bearer | A curator or reviewer reads the record. An agent reads only its own acknowledgement. Another actor's, a legacy row's and another workspace's feedback is 404. |
 | `POST /v1/feedback/{id}/classification` | bearer, reviewer with `actor_id` | `kind`, `scope`, `reason_code` required. Optional `scope_id`, `valid_until`, `attest`, `note`, `policy_owner`. Records a classification or attestation. It is not Git merge authority. |
 | `POST /v1/feedback/{id}/dismissal` | bearer, reviewer with `actor_id` | `reason_code`, optional `note`. |
+| `GET /v1/evaluations/executions?cursor=&limit=` | bearer, curator or reviewer | KF-35 comparison receipts, 100 per page, oldest first. Metadata only. Agents get 403, another workspace's caller 404, and 503 `execution_replay_unavailable` until storage is configured. |
+| `GET /v1/evaluations/executions/{id}` | bearer, curator or reviewer | One receipt and its summary: counts, rates, per-case outcomes, invalid trials and safety findings by id and stable code. No prompt, knowledge text or per-trial rows. |
 | `GET /v1/learning-candidates?status=&kind=&cursor=&limit=` | bearer, curator or reviewer | Learning candidate metadata, 100 per page. Disabled answers 503. Agents get 403. |
 | `GET /v1/learning-candidates/{id}` | bearer, curator or reviewer | One candidate with evidencing event IDs. A `procedure-opportunity` candidate adds `extension` with its steps, support, counterexamples, overlap and synthesis receipt. Another workspace's candidate is 404. |
 
@@ -687,6 +698,16 @@ The ranking, the section index, `knowledge.context`, release sessions, the bench
 - **Run the benchmark** after changing a mode, a weight or the corpus: `go test ./internal/retrieval -run '^Test34DBenchmarkReport$' -count=1 -v`. Put your own labelled queries in `curation.retrieval_cases` to make the release gate use them.
 - **Clients:** an agent should send back `release_session_id`. On 409 `revision_changed` it restarts from a fresh call. It must not retry the old identifier.
 - **Retention:** `knowledge_embeddings` holds numbers keyed by content digest. A workspace that no longer wants them deletes the rows (the runtime role may). Nothing writes them unless an operator wires an embedder and approves a data policy.
+
+### Execution replay (KF-35)
+
+How a candidate release changes whether an agent completes tasks, how the gate reads it and how a gap is proven by execution are in [Agent execution replay](runbooks/execution-replay.md). Day-2 points:
+
+- **Enable deliberately.** Migration 020 is additive and the feature is off. Turning it on changes the evaluator and dataset digests of a release receipt, so the next release is evaluated again with the replay. Run `kfactory eval replay` on two recorded releases first.
+- **Use one `SEARCH_MODE` everywhere.** Replay ranks both arms with the worker's mode. A mismatch with `factoryd` measures a ranking that does not serve.
+- **Link gaps before the release.** `kfactory eval link` must run before the comparison that should prove the gap. A later link proves nothing.
+- **Reading results.** `kfactory eval show`, `GET /v1/evaluations/executions` and the `execution-replay-*` audit events carry ids, digests and reason codes. `unavailable` means a trial could not be judged: look for `invalid-trial:` reasons, then at the runner and the retrieval path, not at the knowledge.
+- **Live runs** are for investigation. They are labelled `live`, are not reproducible without provider seed support, and never feed the deterministic gate unless `runner: model` is configured with a threshold.
 
 ## 10. CI and release
 

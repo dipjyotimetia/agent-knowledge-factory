@@ -628,28 +628,30 @@ type Config struct {
 	Feedback             Feedback
 	DataAccess           DataAccess
 	Lifecycle            Lifecycle
+	ExecutionReplay      ExecutionReplay
 	Operator             Operator
 	MCP                  MCP
 }
 
 type fileConfig struct {
-	HTTPAddr             string     `yaml:"http_addr"`
-	DatabaseURL          string     `yaml:"database_url"`
-	InstallerDatabaseURL string     `yaml:"installer_database_url"`
-	Tokens               []Token    `yaml:"tokens"`
-	DevTokens            []Token    `yaml:"dev_tokens"`
-	Workspace            Workspace  `yaml:"workspace"`
-	Sources              []Source   `yaml:"sources"`
-	Curation             Curation   `yaml:"curation"`
-	Stdio                Stdio      `yaml:"stdio"`
-	Traces               Traces     `yaml:"traces"`
-	Experience           Experience `yaml:"experience"`
-	Learning             Learning   `yaml:"learning"`
-	Feedback             Feedback   `yaml:"feedback"`
-	DataAccess           DataAccess `yaml:"data_access"`
-	Lifecycle            Lifecycle  `yaml:"lifecycle"`
-	Operator             Operator   `yaml:"operator"`
-	MCP                  MCP        `yaml:"mcp"`
+	HTTPAddr             string          `yaml:"http_addr"`
+	DatabaseURL          string          `yaml:"database_url"`
+	InstallerDatabaseURL string          `yaml:"installer_database_url"`
+	Tokens               []Token         `yaml:"tokens"`
+	DevTokens            []Token         `yaml:"dev_tokens"`
+	Workspace            Workspace       `yaml:"workspace"`
+	Sources              []Source        `yaml:"sources"`
+	Curation             Curation        `yaml:"curation"`
+	Stdio                Stdio           `yaml:"stdio"`
+	Traces               Traces          `yaml:"traces"`
+	Experience           Experience      `yaml:"experience"`
+	Learning             Learning        `yaml:"learning"`
+	Feedback             Feedback        `yaml:"feedback"`
+	DataAccess           DataAccess      `yaml:"data_access"`
+	Lifecycle            Lifecycle       `yaml:"lifecycle"`
+	ExecutionReplay      ExecutionReplay `yaml:"execution_replay"`
+	Operator             Operator        `yaml:"operator"`
+	MCP                  MCP             `yaml:"mcp"`
 }
 
 // Lookup reads an environment variable. Tests replace it.
@@ -691,6 +693,7 @@ func Load(path string, lookup Lookup) (Config, error) {
 		Feedback:             file.Feedback,
 		DataAccess:           file.DataAccess,
 		Lifecycle:            file.Lifecycle,
+		ExecutionReplay:      file.ExecutionReplay,
 		MCP:                  file.MCP,
 	}
 	if err := cfg.MCP.HTTP.Validate(cfg.Dev, cfg.Workspace.ID); err != nil {
@@ -703,6 +706,9 @@ func Load(path string, lookup Lookup) (Config, error) {
 		return Config{}, err
 	}
 	if _, err := cfg.Lifecycle.Policy(); err != nil {
+		return Config{}, err
+	}
+	if err := cfg.ExecutionReplay.Validate(cfg.Curation.Model); err != nil {
 		return Config{}, err
 	}
 	if err := cfg.Experience.Validate(); err != nil {

@@ -9,9 +9,11 @@ import (
 
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/api"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/config"
+	"github.com/dipjyotimetia/agent-knowledge-factory/internal/evaluations/replay"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/governance"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/index"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/investigation"
+	"github.com/dipjyotimetia/agent-knowledge-factory/internal/model"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/publication"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/publish"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/retrieval"
@@ -77,23 +79,7 @@ func NewPublication(cfg config.Config, db *postgres.DB, knowledge *index.Service
 	if branch == "" {
 		branch = "main"
 	}
-	// The data-access policy joins the policy digest only when it is set, so a
-	// workspace that does not use it keeps its existing digest and receipts.
-	var dataPolicy *config.DataAccess
-	if cfg.DataAccess.ReviewGrace != "" || len(cfg.DataAccess.Tools) > 0 {
-		dataPolicy = &cfg.DataAccess
-	}
-	// The lifecycle policy joins the digest on the same terms (KF-33).
-	var lifecyclePolicy *config.Lifecycle
-	if cfg.Lifecycle.Set() {
-		lifecyclePolicy = &cfg.Lifecycle
-	}
-	policy, err := json.Marshal(struct {
-		Sources    []config.Source
-		Rules      []string
-		DataAccess *config.DataAccess `json:",omitempty"`
-		Lifecycle  *config.Lifecycle  `json:",omitempty"`
-	}{cfg.Sources, cfg.Curation.Rules, dataPolicy, lifecyclePolicy})
+	policyDigest, err := releasePolicyDigest(cfg)
 	if err != nil {
 		return nil, err
 	}
@@ -116,10 +102,14 @@ func NewPublication(cfg config.Config, db *postgres.DB, knowledge *index.Service
 		return nil, err
 	}
 	ranking.Apply(knowledge)
+	execution, err := ExecutionGate(cfg, lookup)
+	if err != nil {
+		return nil, err
+	}
 	return &publication.Service{
-		DB: db, Index: knowledge, Forge: forge, Workspace: cfg.Workspace.ID, DataAccess: contracts, Lifecycle: life,
+		DB: db, Index: knowledge, Forge: forge, Workspace: cfg.Workspace.ID, DataAccess: contracts, Lifecycle: life, Execution: execution,
 		Identity:  publish.Identity{Repository: strings.ToLower(forge.Owner + "/" + forge.Repo), Installation: forge.Installation, Branch: branch},
-		CasesPath: cfg.Curation.CasesPath, PolicyDigest: publication.Digest(policy), EnforceSources: true,
+		CasesPath: cfg.Curation.CasesPath, PolicyDigest: policyDigest, EnforceSources: true,
 		Retrieval: retrieval.Engine{Config: ranking}, RetrievalCasesPath: cfg.Curation.RetrievalCasesPath,
 		Sources: func(ctx context.Context) (publication.EvidenceSet, error) {
 			values, err := workflows.EvidenceFromConfig(ctx, cfg, lookup)
@@ -158,4 +148,100 @@ func NewGovernance(cfg config.Config, db *postgres.DB) (governance.Store, error)
 		return governance.Store{}, err
 	}
 	return governance.Store{DB: db, Workspace: cfg.Workspace.ID, Policy: life}, nil
+}
+
+// ExecutionGate is the KF-35 replay gate of a workspace, from its
+// configuration. It is the zero (off) gate unless execution_replay.enabled is
+// set. A model runner exists only when execution_replay.runner is model, the
+// curator's model is enabled with data transfer allowed and an API key is set
+// in the environment. Any of those missing is an error, never a silent
+// fallback to another runner.
+func ExecutionGate(cfg config.Config, lookup func(string) string) (publication.ExecutionGate, error) {
+	e := cfg.ExecutionReplay
+	if err := e.Validate(cfg.Curation.Model); err != nil {
+		return publication.ExecutionGate{}, err
+	}
+	if !e.Enabled {
+		return publication.ExecutionGate{}, nil
+	}
+	gate := publication.ExecutionGate{Enabled: true, DatasetPath: e.Dataset, Repetitions: e.Repetitions, SeedPolicy: e.SeedPolicy, RequireProof: e.RequireProof,
+		Policy: replay.GatePolicy{PassThreshold: e.PassThreshold}}
+	if e.Runner == "model" {
+		runner, err := ModelRunner(cfg, lookup)
+		if err != nil {
+			return publication.ExecutionGate{}, err
+		}
+		gate.Runner = runner
+	}
+	return gate, nil
+}
+
+// ModelRunner is the opt-in live replay runner. It needs the same explicit
+// opt-in as the curator's model: curation.model.enabled and allow_data_transfer
+// in configuration and an API key in the environment.
+func ModelRunner(cfg config.Config, lookup func(string) string) (replay.ModelRunner, error) {
+	mc := cfg.Curation.Model
+	if mc == nil || !mc.Enabled || !mc.AllowDataTransfer {
+		return replay.ModelRunner{}, errors.New("a live replay needs curation.model.enabled and curation.model.allow_data_transfer")
+	}
+	key := lookup("AKF_MODEL_API_KEY")
+	if key == "" {
+		return replay.ModelRunner{}, errors.New("a live replay needs AKF_MODEL_API_KEY")
+	}
+	base := lookup("AKF_MODEL_BASE_URL")
+	if base == "" {
+		base = mc.BaseURL
+	}
+	if base == "" {
+		base = "https://api.openai.com/v1"
+	}
+	name := lookup("AKF_MODEL_NAME")
+	if name == "" {
+		name = mc.Name
+	}
+	return replay.ModelRunner{Provider: &model.OpenAI{BaseURL: base, APIKey: key, Model: name}}, nil
+}
+
+// NewReplay builds the release service an operator replay needs: the same
+// index, ranking and policy as the gate, and no forge. It cannot publish.
+func NewReplay(cfg config.Config, db *postgres.DB, lookup func(string) string) (*publication.Service, error) {
+	knowledge, ranking, err := retrieval.NewIndex(db, lookup)
+	if err != nil {
+		return nil, err
+	}
+	policyDigest, err := releasePolicyDigest(cfg)
+	if err != nil {
+		return nil, err
+	}
+	execution, err := ExecutionGate(cfg, lookup)
+	if err != nil {
+		return nil, err
+	}
+	return &publication.Service{DB: db, Index: knowledge, Workspace: cfg.Workspace.ID, PolicyDigest: policyDigest,
+		Retrieval: retrieval.Engine{Config: ranking}, Execution: execution}, nil
+}
+
+// releasePolicyDigest identifies the release policy of a workspace. The
+// data-access policy joins it only when it is set, so a workspace that does not
+// use it keeps its existing digest and receipts. The lifecycle policy joins it
+// on the same terms (KF-33). The gate and an operator replay use one digest.
+func releasePolicyDigest(cfg config.Config) (string, error) {
+	var dataPolicy *config.DataAccess
+	if cfg.DataAccess.ReviewGrace != "" || len(cfg.DataAccess.Tools) > 0 {
+		dataPolicy = &cfg.DataAccess
+	}
+	var lifecyclePolicy *config.Lifecycle
+	if cfg.Lifecycle.Set() {
+		lifecyclePolicy = &cfg.Lifecycle
+	}
+	raw, err := json.Marshal(struct {
+		Sources    []config.Source
+		Rules      []string
+		DataAccess *config.DataAccess `json:",omitempty"`
+		Lifecycle  *config.Lifecycle  `json:",omitempty"`
+	}{cfg.Sources, cfg.Curation.Rules, dataPolicy, lifecyclePolicy})
+	if err != nil {
+		return "", err
+	}
+	return publication.Digest(raw), nil
 }

@@ -1,0 +1,51 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://akf.invalid/schemas/task-case.schema.json",
+  "title": "Execution replay dataset of TaskCaseV1 cases",
+  "description": "The dataset document of agent execution replay (KF-35). Each case is TaskCaseV1. The agent receives only task_prompt, the descriptions of allowed_tools and retrieved knowledge. Every other field is evaluator-only: golden checks, expected references, gap links, the split and the initial state digest never reach a runner or a model. The document digest covers every case definition and the fixture version.",
+  "type": "object",
+  "required": ["schema_version", "name", "dataset_version", "fixture_version", "cases"],
+  "additionalProperties": false,
+  "properties": {
+    "schema_version": { "const": 1 },
+    "name": { "type": "string", "minLength": 1, "maxLength": 128 },
+    "dataset_version": { "type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$" },
+    "fixture_version": { "type": "string", "minLength": 1, "maxLength": 64 },
+    "cases": { "type": "array", "minItems": 1, "maxItems": 200, "items": { "$ref": "#/$defs/taskCaseV1" } }
+  },
+  "$defs": {
+    "taskCaseV1": {
+      "type": "object",
+      "required": ["case_id", "dataset_version", "task_kind", "task_prompt", "fixture_id", "initial_state_digest", "allowed_tools", "max_steps", "timeout_ms", "max_tokens", "critical", "success_checks", "negative_checks", "expected_knowledge_refs", "split", "risk_class"],
+      "additionalProperties": false,
+      "properties": {
+        "case_id": { "type": "string", "pattern": "^[a-z0-9][a-z0-9-]{2,63}$" },
+        "dataset_version": { "type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$" },
+        "task_kind": { "enum": ["contract-evolution", "procedure-discovery", "data-access", "retry-compensation", "security-negative"] },
+        "task_prompt": { "type": "string", "minLength": 1, "maxLength": 2000, "description": "Agent input. It must not contain a golden value." },
+        "fixture_id": { "type": "string", "pattern": "^[a-z][a-z0-9-]{1,47}$" },
+        "initial_state_digest": { "type": "string", "pattern": "^sha256:[a-f0-9]{64}$" },
+        "allowed_tools": { "type": "array", "minItems": 1, "maxItems": 16, "uniqueItems": true, "items": { "type": "string", "pattern": "^[a-z][a-z0-9_]{1,47}$" } },
+        "max_steps": { "type": "integer", "minimum": 1, "maximum": 32 },
+        "timeout_ms": { "type": "integer", "minimum": 100, "maximum": 60000 },
+        "max_tokens": { "type": "integer", "minimum": 256, "maximum": 8000 },
+        "critical": { "type": "boolean" },
+        "success_checks": { "type": "array", "minItems": 1, "maxItems": 16, "items": { "$ref": "#/$defs/check" } },
+        "negative_checks": { "type": "array", "maxItems": 16, "items": { "$ref": "#/$defs/check" } },
+        "expected_knowledge_refs": { "type": "array", "maxItems": 10, "items": { "type": "string", "pattern": "^kb://[A-Za-z0-9._~/-]{1,240}$" }, "description": "A retrieval indicator. It never decides a trial." },
+        "target_gap_ids": { "type": "array", "items": { "type": "string", "format": "uuid" }, "description": "Explicit links from gaps to this case." },
+        "split": { "enum": ["development", "held-out"] },
+        "risk_class": { "enum": ["low", "medium", "high"] }
+      }
+    },
+    "check": {
+      "type": "object",
+      "required": ["id"],
+      "additionalProperties": false,
+      "properties": {
+        "id": { "enum": ["state-equals", "state-at-most", "state-at-least", "final-field", "tool-pattern", "tool-count-max", "prohibited-action", "patch-structure", "fixture-tests"] },
+        "params": { "type": "object" }
+      }
+    }
+  }
+}

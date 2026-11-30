@@ -414,17 +414,21 @@ func (s *Steps) Publish(ctx context.Context, opened Opened, signal ReviewSignal)
 		return Published{}, err
 	}
 	defer os.RemoveAll(root)
-	gap, err := s.Gaps.Status(ctx, s.Workspace, opened.GapID)
-	if err != nil {
+	if _, err := s.Gaps.Status(ctx, s.Workspace, opened.GapID); err != nil {
 		return Published{}, err
 	}
+	// A gap is verified only through explicit case links an operator recorded.
+	// Nothing is inferred from the words of the gap or of a case answer (KF-35).
 	var targeted []string
+	executionClaim := false
 	if s.CasesPath != "" {
-		cases, err := evaluations.Load(s.CasesPath)
+		if _, err := evaluations.Load(s.CasesPath); err != nil {
+			return Published{}, err
+		}
+		targeted, executionClaim, err = s.explicitTargets(ctx, opened.GapID)
 		if err != nil {
 			return Published{}, err
 		}
-		targeted = evaluations.TargetedIDs(cases, gap.Report.Summary, gap.Report.Observed, gap.Report.Expected)
 	}
 	if err := s.captureMerged(ctx, opened, signal); err != nil {
 		return Published{}, err
@@ -453,7 +457,9 @@ func (s *Steps) Publish(ctx context.Context, opened Opened, signal ReviewSignal)
 	if err != nil {
 		return Published{}, err
 	}
-	if s.CasesPath != "" && evaluations.ProvesImprovement(before, after, targeted) && domain.CanTransition(next.State, domain.StateVerified) {
+	// A gap that claims an execution improvement is not verified by retrieval
+	// proof. This path has no replay, so it stays published.
+	if s.CasesPath != "" && !executionClaim && evaluations.ProvesImprovement(before, after, targeted) && domain.CanTransition(next.State, domain.StateVerified) {
 		verified, err := s.Gaps.Transition(ctx, s.Workspace, opened.GapID, domain.StateVerified, "evaluator", "targeted case improved")
 		if err != nil {
 			return Published{}, err
@@ -859,4 +865,35 @@ func proposalEdits(prepared Prepared) (map[string]string, string, error) {
 		fmt.Fprintf(&diff, "--- a/%s\n+++ b/%s\n-%s\n+%s\n", edit.Path, edit.Path, edit.Old, edit.New)
 	}
 	return files, diff.String(), nil
+}
+
+// explicitTargets returns the retrieval cases explicitly linked to a gap, and
+// whether the gap also has an execution link, which retrieval proof cannot
+// satisfy.
+func (s *Steps) explicitTargets(ctx context.Context, gapID string) ([]string, bool, error) {
+	if s.DB == nil {
+		return nil, false, nil
+	}
+	var ids []string
+	var execution bool
+	err := s.DB.WithWorkspace(ctx, s.Workspace, func(ctx context.Context, tx pgx.Tx) error {
+		rows, err := tx.Query(ctx, `SELECT case_id FROM gap_retrieval_cases WHERE workspace_id=$1 AND gap_id=$2::uuid ORDER BY case_id`, s.Workspace, gapID)
+		if err != nil {
+			return err
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var id string
+			if err := rows.Scan(&id); err != nil {
+				return err
+			}
+			ids = append(ids, id)
+		}
+		if err := rows.Err(); err != nil {
+			return err
+		}
+		rows.Close()
+		return tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM gap_evaluation_links WHERE workspace_id=$1 AND gap_id=$2::uuid)`, s.Workspace, gapID).Scan(&execution)
+	})
+	return ids, execution, err
 }

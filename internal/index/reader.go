@@ -70,6 +70,16 @@ func (s *Service) BaselineForEvaluation(workspace, releaseID, sha string) Evalua
 	return EvaluationReader{service: s, scope: readScope{workspace: workspace, kind: "baseline", revision: sha, id: releaseID}}
 }
 
+// CandidateForEvaluation binds a reader to one already staged private
+// candidate, for the evaluation that owns it (KF-35 replay). It is a trusted
+// constructor like BaselineForEvaluation: no HTTP route, MCP tool or public
+// reader can call it, and the read it returns still goes through the scope
+// statement, which resolves only an unexpired candidate of the workspace named
+// here and the operation that staged it.
+func (s *Service) CandidateForEvaluation(workspace, id, operation string) EvaluationReader {
+	return EvaluationReader{service: s, scope: readScope{workspace: workspace, kind: "candidate", id: id, operation: operation}}
+}
+
 type readScope struct {
 	workspace, kind, revision, id, operation string
 	// session pins a published read to the release that issued it (KF-34).
