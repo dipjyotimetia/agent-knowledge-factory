@@ -20,13 +20,16 @@ const (
 	KindRepeatedToolMisuse   Kind = "repeated-tool-misuse"
 	KindDrift                Kind = "drift"
 	KindProcedureOpportunity Kind = "procedure-opportunity"
+	// KindConflict is an unresolved disagreement between claims of approved
+	// knowledge (KF-33). It is deterministic, like drift.
+	KindConflict Kind = "knowledge-conflict"
 )
 
 // Valid reports whether k is a known kind.
 func (k Kind) Valid() bool {
 	switch k {
 	case KindRetrievalMiss, KindRecurringFailure, KindHumanCorrection,
-		KindRepeatedToolMisuse, KindDrift, KindProcedureOpportunity:
+		KindRepeatedToolMisuse, KindDrift, KindProcedureOpportunity, KindConflict:
 		return true
 	}
 	return false
@@ -77,6 +80,9 @@ const (
 	ReasonSourceDeleted    Reason = "source_deleted"
 	ReasonSourcePermission Reason = "source_permission"
 )
+
+// ReasonConflictUnresolved is the signal of a claim conflict (KF-33).
+const ReasonConflictUnresolved Reason = "conflict_unresolved"
 
 // Status reasons.
 const (
@@ -234,7 +240,10 @@ func DefaultKinds() map[Kind]KindSpec {
 		KindRepeatedToolMisuse: {Kind: KindRepeatedToolMisuse, Handoff: "KF-36", Threshold: 3},
 		// A source change is deterministic evidence, so one change makes a drift
 		// candidate eligible. It becomes a gap only when drift_creates_gap is on.
-		KindDrift:                {Kind: KindDrift, Handoff: "KF-31", Threshold: 1, ActorsOptional: true},
+		KindDrift: {Kind: KindDrift, Handoff: "KF-31", Threshold: 1, ActorsOptional: true},
+		// A conflict is deterministic and always becomes a gap: the owner or a
+		// reviewed correction resolves it, so there is nothing to wait for.
+		KindConflict:             {Kind: KindConflict, CreatesGap: true, Threshold: 1, ActorsOptional: true},
 		KindProcedureOpportunity: {Kind: KindProcedureOpportunity, Handoff: "KF-30", Threshold: 3, ActorsOptional: true},
 	}
 }

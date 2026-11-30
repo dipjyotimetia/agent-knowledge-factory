@@ -17,6 +17,7 @@ import (
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/curator"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/feedback"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/gaps"
+	gov "github.com/dipjyotimetia/agent-knowledge-factory/internal/governance"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/index"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/investigation"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/learning/discovery"
@@ -136,6 +137,25 @@ func main() {
 		steps.Procedures = store
 	}
 	var driftScanner *discovery.Service
+	governance, err := runtime.NewGovernance(cfg, db)
+	if err != nil {
+		log.Error("lifecycle policy", "err", err)
+		os.Exit(1)
+	}
+	steps.KnowledgeScan = func(ctx context.Context) error {
+		if _, err := governance.Scan(ctx); err != nil && !errors.Is(err, gov.ErrNoRelease) && !errors.Is(err, gov.ErrStale) {
+			return err
+		}
+		if _, err := governance.Schedule(ctx); err != nil && !errors.Is(err, gov.ErrNoRelease) {
+			return err
+		}
+		if driftScanner != nil {
+			if _, err := driftScanner.ScanConflicts(ctx); err != nil && !errors.Is(err, discovery.ErrDisabled) {
+				return err
+			}
+		}
+		return nil
+	}
 	if cfg.Learning.DiscoveryEnabled {
 		paused := os.Getenv("AKF_PAUSE_INTAKE") == "1"
 		discoverer := discovery.New(db, cfg.Workspace.ID, cfg.Learning)

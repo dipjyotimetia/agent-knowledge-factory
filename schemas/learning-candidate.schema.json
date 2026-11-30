@@ -18,7 +18,7 @@
       "properties": {
         "id": { "type": "string", "format": "uuid" },
         "detector_version": { "type": "integer", "minimum": 1 },
-        "kind": { "enum": ["retrieval-miss", "recurring-knowledge-failure", "human-correction", "repeated-tool-misuse", "drift", "procedure-opportunity"] },
+        "kind": { "enum": ["retrieval-miss", "recurring-knowledge-failure", "human-correction", "repeated-tool-misuse", "drift", "procedure-opportunity", "knowledge-conflict"] },
         "signature": { "type": "string", "pattern": "^[a-f0-9]{64}$" },
         "family": { "type": "string", "pattern": "^[a-f0-9]{64}$" },
         "scope": { "type": "string", "maxLength": 128 },

@@ -74,6 +74,11 @@ func (s *Service) Scan(ctx context.Context) (res ScanResult, err error) {
 	if err != nil {
 		return res, err
 	}
+	// Claim conflicts (KF-33) become candidates on the same cadence as
+	// experience. A page of conflicts is bounded and the call is idempotent.
+	if _, cerr := s.ScanConflicts(ctx); cerr != nil && !errors.Is(cerr, ErrDisabled) {
+		return res, fmt.Errorf("conflict scan: %w", cerr)
+	}
 	if s.AfterScan != nil {
 		defer func() {
 			if after := s.AfterScan(ctx); after != nil && err == nil {

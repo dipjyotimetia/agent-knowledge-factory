@@ -5,7 +5,6 @@ import (
 	"time"
 
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/curator"
-	"github.com/dipjyotimetia/agent-knowledge-factory/internal/domain"
 	"github.com/jackc/pgx/v5"
 	"go.temporal.io/sdk/workflow"
 )
@@ -81,37 +80,15 @@ func (s *Steps) ListOpen(ctx context.Context) ([]string, error) {
 	return ids, err
 }
 
-// RaiseContradictions files one gap per corpus conflict. Repeating the scan is idempotent.
+// RaiseContradictions runs the KF-33 knowledge scan: it extracts the claims of
+// the active release, records the distinct conflicts and runs the review
+// scheduler. Each distinct unresolved conflict becomes one learning candidate
+// and, through the shared outbox, one gap, so repeating the scan files nothing
+// twice. It replaced the token-only pattern scan, which could not tell entities,
+// scopes or periods apart. A workspace with no scan configured skips it.
 func (s *Steps) RaiseContradictions(ctx context.Context) error {
-	if s.Gaps == nil || s.KnowledgeRoot == "" {
+	if s.KnowledgeScan == nil {
 		return nil
 	}
-	files, err := readTree(s.KnowledgeRoot)
-	if err != nil {
-		return err
-	}
-	return s.raiseContradictions(ctx, files)
-}
-
-func (s *Steps) raiseContradictions(ctx context.Context, files map[string]string) error {
-	conflicts, err := curator.ScanClaims(files, curator.DefaultClaimPatterns())
-	if err != nil {
-		return err
-	}
-	for _, conflict := range conflicts {
-		_, err := s.Gaps.Report(ctx, domain.GapReport{
-			WorkspaceID:   s.Workspace,
-			AgentRunID:    "corpus-scan",
-			TaskKind:      "contradiction-scan",
-			Category:      domain.CategoryContradiction,
-			Summary:       "Corpus conflict: " + conflict.Name,
-			Observed:      conflict.Summary(),
-			Expected:      "One value for " + conflict.Name,
-			ClientEventID: "contradiction-" + conflict.Name,
-		}, "curator")
-		if err != nil {
-			return err
-		}
-	}
-	return nil
+	return s.KnowledgeScan(ctx)
 }

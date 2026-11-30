@@ -220,6 +220,9 @@ func (db *DB) GrantAppRole(ctx context.Context, role string) error {
 	if err := grantProcedures(ctx, db); err != nil {
 		return err
 	}
+	if err := grantLifecycle(ctx, db); err != nil {
+		return err
+	}
 	return grantOperator(ctx, db)
 }
 
@@ -258,6 +261,27 @@ func grantProcedures(ctx context.Context, db *DB) error {
 	return nil
 }
 
+// grantLifecycle is the KF-33 block. Claims and review tasks are derived state
+// the runtime role maintains. Conflicts are upserted by scans and moved by
+// reviewers. Lifecycle events are append-only. A withdrawal is inserted only by
+// the operator role (see grantOperator) and the runtime role may only lift one
+// by naming a remediation release: the guard trigger rejects any other update.
+func grantLifecycle(ctx context.Context, db *DB) error {
+	for _, statement := range []string{
+		"GRANT SELECT, INSERT, UPDATE, DELETE ON knowledge_claims TO akf_app",
+		"GRANT SELECT, INSERT, UPDATE ON claim_conflicts, review_tasks TO akf_app",
+		"GRANT SELECT, INSERT ON knowledge_lifecycle_events TO akf_app",
+		"GRANT SELECT ON knowledge_withdrawals TO akf_app",
+		"GRANT UPDATE (active, lifted_at, lifted_release_id, lift_reason) ON knowledge_withdrawals TO akf_app",
+		"GRANT EXECUTE ON FUNCTION knowledge_content_digest(text, text, text), knowledge_lifecycle_ok(jsonb, timestamptz), knowledge_withdrawn(text, text, text, text, text, boolean) TO akf_app",
+	} {
+		if _, err := db.pool.Exec(ctx, statement); err != nil {
+			return fmt.Errorf("grant lifecycle: %w", err)
+		}
+	}
+	return nil
+}
+
 // grantOperator lets the optional akf_operator role use the same tables as the
 // runtime role plus the control tables. The runtime role is never made a member.
 func grantOperator(ctx context.Context, db *DB) error {
@@ -266,6 +290,7 @@ func grantOperator(ctx context.Context, db *DB) error {
 			GRANT akf_app TO akf_operator;
 			GRANT INSERT, UPDATE ON release_quarantines TO akf_operator;
 			GRANT UPDATE ON gap_release_effects TO akf_operator;
+			GRANT INSERT ON knowledge_withdrawals TO akf_operator;
 		END IF;
 	END $$`)
 	if err != nil {

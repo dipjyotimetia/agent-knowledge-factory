@@ -425,14 +425,11 @@ func (a *InvestigationActivities) DrainInvestigationPage(ctx context.Context, in
 		return "", nil
 	}
 	if in.After == "" {
-		_, files, err := a.Steps.Publication.ProposalBase(ctx)
-		if err != nil && !errors.Is(err, publication.ErrHeld) {
+		if _, _, err := a.Steps.Publication.ProposalBase(ctx); err != nil && !errors.Is(err, publication.ErrHeld) {
 			return "", safeActivityError(err)
 		}
-		if err == nil {
-			if err := a.Steps.raiseContradictions(ctx, files); err != nil {
-				return "", safeActivityError(err)
-			}
+		if err := a.Steps.RaiseContradictions(ctx); err != nil {
+			return "", safeActivityError(err)
 		}
 	}
 	ids, err := a.Store.Page(ctx, in.After)

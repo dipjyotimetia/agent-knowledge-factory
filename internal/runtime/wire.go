@@ -9,6 +9,7 @@ import (
 
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/api"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/config"
+	"github.com/dipjyotimetia/agent-knowledge-factory/internal/governance"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/index"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/investigation"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/publication"
@@ -81,11 +82,17 @@ func NewPublication(cfg config.Config, db *postgres.DB, knowledge *index.Service
 	if cfg.DataAccess.ReviewGrace != "" || len(cfg.DataAccess.Tools) > 0 {
 		dataPolicy = &cfg.DataAccess
 	}
+	// The lifecycle policy joins the digest on the same terms (KF-33).
+	var lifecyclePolicy *config.Lifecycle
+	if cfg.Lifecycle.Set() {
+		lifecyclePolicy = &cfg.Lifecycle
+	}
 	policy, err := json.Marshal(struct {
 		Sources    []config.Source
 		Rules      []string
 		DataAccess *config.DataAccess `json:",omitempty"`
-	}{cfg.Sources, cfg.Curation.Rules, dataPolicy})
+		Lifecycle  *config.Lifecycle  `json:",omitempty"`
+	}{cfg.Sources, cfg.Curation.Rules, dataPolicy, lifecyclePolicy})
 	if err != nil {
 		return nil, err
 	}
@@ -96,8 +103,13 @@ func NewPublication(cfg config.Config, db *postgres.DB, knowledge *index.Service
 	// The index validates contracts when it stages a candidate, with the same
 	// policy the release gate uses.
 	knowledge.DataAccess = contracts
+	life, err := cfg.Lifecycle.Policy()
+	if err != nil {
+		return nil, err
+	}
+	knowledge.Lifecycle = life
 	return &publication.Service{
-		DB: db, Index: knowledge, Forge: forge, Workspace: cfg.Workspace.ID, DataAccess: contracts,
+		DB: db, Index: knowledge, Forge: forge, Workspace: cfg.Workspace.ID, DataAccess: contracts, Lifecycle: life,
 		Identity:  publish.Identity{Repository: strings.ToLower(forge.Owner + "/" + forge.Repo), Installation: forge.Installation, Branch: branch},
 		CasesPath: cfg.Curation.CasesPath, PolicyDigest: publication.Digest(policy), EnforceSources: true,
 		Sources: func(ctx context.Context) (publication.EvidenceSet, error) {
@@ -126,4 +138,15 @@ func NewSyncer(cfg config.Config, db *postgres.DB, lookup func(string) string) *
 		Lookup:        lookup,
 		AllowLoopback: cfg.Dev,
 	}
+}
+
+// NewGovernance builds the KF-33 lifecycle store of a workspace from its
+// configured lifecycle policy. The policy is validated again here: a policy
+// that does not validate is an error, never a silent default.
+func NewGovernance(cfg config.Config, db *postgres.DB) (governance.Store, error) {
+	life, err := cfg.Lifecycle.Policy()
+	if err != nil {
+		return governance.Store{}, err
+	}
+	return governance.Store{DB: db, Workspace: cfg.Workspace.ID, Policy: life}, nil
 }

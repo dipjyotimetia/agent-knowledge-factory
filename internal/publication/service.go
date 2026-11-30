@@ -17,7 +17,9 @@ import (
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/evaluations"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/index"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/knowledge/dataaccess"
+	"github.com/dipjyotimetia/agent-knowledge-factory/internal/knowledge/lifecycle"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/knowledge/okf"
+	"github.com/dipjyotimetia/agent-knowledge-factory/internal/knowledge/skills"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/policy"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/publish"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/sources"
@@ -195,6 +197,13 @@ func (s *Service) evaluate(ctx context.Context, op operation, proposal string, b
 		if base.ReleaseID == "" && !grounded {
 			return reject("claim-evidence")
 		}
+	}
+	reason, err = s.checkLifecycle(ctx, bundle, root, base, authoritative)
+	if err != nil {
+		return receipt, err
+	}
+	if reason != "" {
+		return reject(reason)
 	}
 	if proposal != "" {
 		mapping, err := s.getMapping(ctx, proposal)
@@ -532,6 +541,51 @@ func (s *Service) checkContracts(ctx context.Context, bundle *okf.Bundle) (strin
 	}
 	if dataaccess.CheckBundle(bundle, reg, s.DataAccess).Failed() {
 		return "data-access-invalid", nil
+	}
+	return "", nil
+}
+
+// checkLifecycle applies the KF-33 metadata rules to the candidate tree. A
+// malformed validity interval, a dangling or cyclic supersedes reference, a
+// duplicate stable URI or id and a declared claim whose quote is not in the item
+// always reject. With a configured lifecycle policy a NEW item (a path the
+// baseline release does not have) must also have an owner, and a declared claim
+// must cite a registered authoritative source. A legacy item is not rejected for
+// lacking metadata: a reviewed pull request migrates it.
+func (s *Service) checkLifecycle(ctx context.Context, bundle *okf.Bundle, root string, base Baseline, authoritative map[string]bool) (string, error) {
+	var existing map[string]string
+	if s.Lifecycle.Configured && base.SHA != "" {
+		tree, err := s.Forge.Tree(ctx, base.SHA)
+		if err != nil {
+			return "", err
+		}
+		existing = tree
+	}
+	prefix := bundle.URIPrefix
+	if prefix == "" {
+		prefix = "kb://bundle"
+	}
+	items := make([]lifecycle.Item, 0, len(bundle.Concepts))
+	for _, c := range bundle.Concepts {
+		uri := prefix + "/" + c.ID
+		_, had := existing[c.Path]
+		items = append(items, lifecycle.Item{Path: c.Path, URI: uri, New: s.Lifecycle.Configured && !had, Meta: lifecycle.FromConcept(c, uri), Concept: c})
+	}
+	loaded, err := skills.LoadTree(root)
+	if err != nil {
+		return "invalid-bundle", nil
+	}
+	for _, sk := range loaded {
+		rel, err := filepath.Rel(bundle.Root, sk.Dir)
+		if err != nil {
+			rel = sk.Name
+		}
+		rel = filepath.ToSlash(rel)
+		items = append(items, lifecycle.Item{Path: rel, URI: prefix + "/" + rel, Skill: true})
+	}
+	findings := lifecycle.Check(items, lifecycle.CheckOptions{Policy: s.Lifecycle, Authoritative: func(resource string) bool { return authoritative[resource] }})
+	if len(lifecycle.Errors(findings)) > 0 {
+		return "invalid-lifecycle", nil
 	}
 	return "", nil
 }

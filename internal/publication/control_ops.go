@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/audit"
+	"github.com/dipjyotimetia/agent-knowledge-factory/internal/governance"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/publish"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
@@ -144,11 +145,20 @@ func (c *Control) switchTx(ctx context.Context, tx pgx.Tx, st workspaceState, pl
 			return 0, &TargetError{Code: "source-revoked", Cause: err}
 		}
 	}
+	// A withdrawal is not undone by a rollback: a target that carries a
+	// withdrawn item is refused, as one that cites a revoked source is.
+	withdrawn, err := governance.WithdrawnInTx(ctx, tx, c.svc.Workspace, candidateKey(plan.candidateID))
+	if err != nil {
+		return 0, err
+	}
+	if len(withdrawn) > 0 {
+		return 0, &TargetError{Code: "withdrawn"}
+	}
 	if err := installIndex(ctx, tx, c.svc.Workspace, plan.candidateID, st.sha, plan.sha); err != nil {
 		return 0, err
 	}
 	var generation int64
-	err := tx.QueryRow(ctx, `UPDATE workspaces SET published_sha=$2,active_release_id=$3,active_publication_receipt_id=$4,last_safe_release_id=$3,
+	err = tx.QueryRow(ctx, `UPDATE workspaces SET published_sha=$2,active_release_id=$3,active_publication_receipt_id=$4,last_safe_release_id=$3,
         retrieval_unavailable=false,publication_hold=true,hold_reason_code=$5,hold_actor=$6,held_at=coalesce(held_at,now()),
         publication_generation=publication_generation+1 WHERE id=$1 RETURNING publication_generation`,
 		c.svc.Workspace, plan.sha, plan.releaseID, plan.candidateID, reason, c.operator.id).Scan(&generation)
