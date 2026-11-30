@@ -1,0 +1,19 @@
+Makefile
+  s_54729c6f92a474::t_06858ad109d110 32-33,38
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "50fbd5e3accac8e7a6160ccee3e318c0802a10f1",
+  "prompts": {},
+  "sessions": {
+    "s_54729c6f92a474": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "8c144ad6-c1a2-4528-829a-60c970a4e6c3",
+        "model": "unknown"
+      },
+      "human_author": "Dipjyoti Metia <dipjyotimetia@gmail.com>"
+    }
+  }
+}
