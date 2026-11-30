@@ -1,0 +1,59 @@
+docs/adr/0007-streamable-http-mcp.md
+  s_dadf03144700b2::t_3d709bfab9c818 1-48
+docs/architecture.md
+  s_dadf03144700b2::t_d3fb9c11ab3cc2 13,81-84
+docs/operations-guide.md
+  s_dadf03144700b2::t_61d73f76c58f29 288-296,469,471-475,555
+docs/plan-status.md
+  s_dadf03144700b2::t_256bc1894d09a3 72-75,82
+docs/runbooks/experience-ingestion.md
+  s_2d4f5375e6f01a::t_06006a4266e128 23
+docs/runbooks/remote-mcp.md
+  s_dadf03144700b2::t_4616128460424b 1-114
+docs/security.md
+  s_dadf03144700b2::t_243d26574ee8f8 201-217
+examples/banking/config.yaml
+  s_dadf03144700b2::t_8b33aa26bab261 176-180
+internal/auth/jwks.go
+  s_dadf03144700b2::t_bef2d6b5426b9b 191-192,196,200-202,219-226
+internal/mcpserver/remote_rig_test.go
+  s_dadf03144700b2::t_8ab48ed2cf26b1 383-386,389-390,392,399
+internal/mcpserver/remote_test.go
+  s_dadf03144700b2::t_991544c34af385 682,968-975,977-980,982-985,987-993,995-996
+internal/mcpserver/server.go
+  s_dadf03144700b2::t_7d7838e39a4116 54-55,81
+sdk/go/akf/client_test.go
+  s_dadf03144700b2::t_757b06e70fc942 398,439,708
+sdk/go/akf/errors.go
+  s_dadf03144700b2::t_8cd358d104d720 175
+sdk/go/akf/rig_test.go
+  s_dadf03144700b2::t_8b46f67db173a3 46-48
+sdk/go/akf/run.go
+  s_dadf03144700b2::t_2122173c57c525 183
+sdk/go/akf/transport.go
+  s_2d4f5375e6f01a::t_7a54cce0a20f18 117-118,120,123
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "31dd7f5e1387f43e02d07581ca431d6d75769150",
+  "prompts": {},
+  "sessions": {
+    "s_2d4f5375e6f01a": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "agent-a5db2075b0608bacd",
+        "model": "unknown"
+      },
+      "human_author": "Dipjyoti Metia <dipjyotimetia@gmail.com>"
+    },
+    "s_dadf03144700b2": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "agent-abcee23db353fb257",
+        "model": "unknown"
+      },
+      "human_author": "Dipjyoti Metia <dipjyotimetia@gmail.com>"
+    }
+  }
+}
