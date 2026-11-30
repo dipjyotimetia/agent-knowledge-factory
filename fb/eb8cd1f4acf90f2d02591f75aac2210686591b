@@ -1,0 +1,105 @@
+internal/governance/scan.go
+  s_d79f00c75f047c::t_5b29c12cea8eae 1-310
+internal/governance/schedule.go
+  s_d79f00c75f047c::t_abb1f896b5733a 1-186
+internal/governance/store.go
+  s_d79f00c75f047c::t_43ef5f68909df1 1-108
+internal/governance/withdraw.go
+  s_54729c6f92a474::t_286274a1a1777c 1-165
+internal/index/lifecycle.go
+  s_d79f00c75f047c::t_1c6138f8d296ee 1-99
+internal/knowledge/claims/doc.go
+  s_d79f00c75f047c::t_62044b1a2ca24c 1-15
+internal/knowledge/claims/resolve.go
+  s_d79f00c75f047c::t_efb3585b9490d3 1-241
+internal/knowledge/lifecycle/doc.go
+  s_d79f00c75f047c::t_ea3b3db0b2149d 1-11
+internal/knowledge/lifecycle/meta.go
+  s_d79f00c75f047c::t_f481c160619a69 1-275
+internal/knowledge/lifecycle/policy.go
+  s_d79f00c75f047c::t_29e2585234f0c3 1-234
+internal/knowledge/lifecycle/serve.go
+  s_d79f00c75f047c::t_36e462145715bc 1-141
+internal/knowledge/lifecycle/validate.go
+  s_d79f00c75f047c::t_406087330fe81b 1-216
+internal/storage/postgres/db.go
+  s_d79f00c75f047c::t_c476adba1abda9 223-225,264-284,293
+migrations/018_knowledge_lifecycle.sql
+  s_d79f00c75f047c::t_e82749937b002a 1-298
+cmd/factory-worker/main.go
+  s_d79f00c75f047c::t_be919db4b47da8 20,140-158
+cmd/kfactory/knowledge.go
+  s_d79f00c75f047c::t_d808c2f4206959 1-281
+cmd/kfactory/main.go
+  s_d79f00c75f047c::t_bd43ae4e9c8d38 29
+internal/config/config.go
+  s_d79f00c75f047c::t_8c9628ea010591 14,411-478,626,645,687,695-697,719-727
+internal/curator/scan.go
+  s_d79f00c75f047c::t_85ef6814324963 6-8,10-17,20-35,37-40,42
+internal/curator/scan_test.go
+  s_d79f00c75f047c::t_8b3b05e96bda88 7,10-16,19-58
+internal/governance/list.go
+  s_d79f00c75f047c::t_15ce42646fe38c 1-293
+internal/index/index.go
+  s_d79f00c75f047c::t_b45af6d794b0c1 19,48-51,72-89,106-109,157-160,282-285,320-323,481,495,518,589-590,606,627,652,666,678-687,689,704,714-725,837-846
+internal/investigation/curator_scope.go
+  s_d79f00c75f047c::t_93ae4c09cd3848 156-160,171,173-175
+internal/knowledge/claims/claims_test.go
+  s_d79f00c75f047c::t_980fe06d231504 1-270
+internal/knowledge/claims/extract.go
+  s_d79f00c75f047c::t_731ab0f988773c 1-354
+internal/knowledge/lifecycle/lifecycle_test.go
+  s_d79f00c75f047c::t_42b03fd8d10236 1-280
+internal/learning/discovery/conflict.go
+  s_d79f00c75f047c::t_89a2ec2ac9208f 1-208
+internal/learning/discovery/scan.go
+  s_d79f00c75f047c::t_a8856312e5adf5 77-81
+internal/learning/discovery/service.go
+  s_d79f00c75f047c::t_4a5f16e04c5c4d 138,142-143
+internal/learning/discovery/settings.go
+  s_d79f00c75f047c::t_4d4ac1ecd798b0 47-48,89-91,116
+internal/learning/types.go
+  s_d79f00c75f047c::t_f3321c70a6aa85 23-25,32,84-86,243-246
+internal/publication/control_ops.go
+  s_d79f00c75f047c::t_3f385c80e1b2bb 14,148-156,161
+internal/publication/service.go
+  s_d79f00c75f047c::t_17a2cdb56d038f 20,22,201-207,547-591
+internal/publication/store.go
+  s_d79f00c75f047c::t_607907b75411dc 13,16,52-55,358-362
+internal/runtime/wire.go
+  s_d79f00c75f047c::t_abffac8b2b48f1 12,85-89,94-95,106-110,112,142-152
+internal/sources/revoke.go
+  s_d79f00c75f047c::t_5f3fbdd4dfad6d 147-159
+internal/workflows/cadence.go
+  s_d79f00c75f047c::t_5fae5f74a8cb6d 83-88,90,93
+internal/workflows/investigation_activities.go
+  s_d79f00c75f047c::t_37adca11ca2900 428,431-432
+internal/workflows/steps.go
+  s_d79f00c75f047c::t_3bc2f0d17a5e60 67-69
+schemas/learning-candidate.schema.json
+  s_d79f00c75f047c::t_dd883a3bf81656 21
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "fbeb8cd1f4acf90f2d02591f75aac2210686591b",
+  "prompts": {},
+  "sessions": {
+    "s_54729c6f92a474": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "8c144ad6-c1a2-4528-829a-60c970a4e6c3",
+        "model": "unknown"
+      },
+      "human_author": "Dipjyoti Metia <dipjyotimetia@gmail.com>"
+    },
+    "s_d79f00c75f047c": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "agent-ae45da76f2f0e6701",
+        "model": "unknown"
+      },
+      "human_author": "Dipjyoti Metia <dipjyotimetia@gmail.com>"
+    }
+  }
+}
