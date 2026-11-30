@@ -709,3 +709,35 @@ func Test33FSecretValuesNeverReachStorage(t *testing.T) {
 		}
 	}
 }
+
+// 33-D: a private candidate read denies the unchanged withdrawn text and can
+// read a changed text, so a remediation can be evaluated before it is promoted.
+// Every other read is strict.
+func Test33DCandidateReadsDenyOnlyTheUnchangedText(t *testing.T) {
+	r := newRig(t, testPolicy(t))
+	r.install(map[string]string{"bad.md": note("Bad guidance", owned, "Bad guidance says use the old topic.")})
+	ctx := context.Background()
+	if _, err := r.operator().Withdraw(ctx, governance.WithdrawRequest{URI: "kb://t/bad", Reason: "incident", Actor: "ops"}); err != nil {
+		t.Fatal(err)
+	}
+	var title, body string
+	r.tx(func(ctx context.Context, tx pgx.Tx) error {
+		return tx.QueryRow(ctx, `SELECT title, body FROM knowledge_items WHERE workspace_id=$1 AND uri='kb://t/bad'`, r.ws).Scan(&title, &body)
+	})
+	check := func(title, body string, strict bool) bool {
+		var denied bool
+		r.tx(func(ctx context.Context, tx pgx.Tx) error {
+			return tx.QueryRow(ctx, `SELECT knowledge_withdrawn($1,'kb://t/bad',$2,'',$3,$4)`, r.ws, title, body, strict).Scan(&denied)
+		})
+		return denied
+	}
+	if !check(title, body, false) || !check(title, body, true) {
+		t.Fatal("the unchanged text was readable")
+	}
+	if check(title, body+" Now corrected.", false) {
+		t.Fatal("a candidate with changed text could not be evaluated")
+	}
+	if !check(title, body+" Now corrected.", true) {
+		t.Fatal("a strict read served changed text of a withdrawn URI")
+	}
+}
