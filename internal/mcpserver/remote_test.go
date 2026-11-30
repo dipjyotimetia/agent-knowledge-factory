@@ -964,3 +964,48 @@ func Test37B_LogsHoldNoSecrets(t *testing.T) {
 		}
 	}
 }
+
+// 37-A: stdio stays what it was. The tool list is the six earlier tools unless
+// experience ingestion is configured, and then it also carries
+// experience.submit_events under the fixed local actor.
+func Test37A_StdioToolListAndExperienceTool(t *testing.T) {
+	list := func(deps mcpserver.Deps) (*mcp.ClientSession, []string) {
+		server := mcpserver.New(deps)
+		left, right := mcp.NewInMemoryTransports()
+		ss, err := server.Connect(context.Background(), left, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = ss.Close() })
+		s, err := mcp.NewClient(&mcp.Implementation{Name: "t", Version: "0"}, nil).Connect(context.Background(), right, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = s.Close() })
+		tools, err := s.ListTools(context.Background(), nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var names []string
+		for _, tool := range tools.Tools {
+			names = append(names, tool.Name)
+		}
+		return s, names
+	}
+	_, base := list(mcpserver.Deps{WorkspaceID: wsA, Reader: newStore(), Gaps: newDedupGaps()})
+	if len(base) != 6 {
+		t.Fatalf("stdio without experience = %v", base)
+	}
+	ev := &events{}
+	s, with := list(mcpserver.Deps{WorkspaceID: wsA, ActorID: "local-actor", Reader: newStore(), Gaps: newDedupGaps(), Experience: ev})
+	if len(with) != 7 {
+		t.Fatalf("stdio with experience = %v", with)
+	}
+	res, err := callTool(t, s, "experience.submit_events", map[string]any{"events": []any{map[string]any{"client_event_id": "e1"}}})
+	if err != nil || res.IsError {
+		t.Fatalf("submit: %v %s", err, toolText(t, res))
+	}
+	if len(ev.principal) != 1 || ev.principal[0].WorkspaceID != wsA || ev.principal[0].ActorID != "local-actor" || ev.principal[0].Role != "agent" {
+		t.Fatalf("stdio principal = %+v", ev.principal)
+	}
+}
