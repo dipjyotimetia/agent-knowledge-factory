@@ -1,19 +1,31 @@
 // Package mcpserver exposes approved knowledge and gap reporting over MCP.
-// The tool list is fixed. It does not include Git mutation or source-host search.
+// The tool list is fixed. It does not include Git mutation, source-host search
+// or any publication control.
+//
+// Two transports share one set of handlers. Stdio is a trusted local process
+// bound to one workspace and actor by configuration (New). Streamable HTTP
+// (NewRemote, remote.go) is network-facing: every call derives its workspace,
+// actor and scopes from the credential the HTTP layer verified, never from a
+// process default and never from a tool argument.
 package mcpserver
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
+	"strings"
 
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/auth"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/buildinfo"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/domain"
+	"github.com/dipjyotimetia/agent-knowledge-factory/internal/experience"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/feedback"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/gaps"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/index"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/retrieval"
+	"github.com/dipjyotimetia/agent-knowledge-factory/internal/traces"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
@@ -38,8 +50,14 @@ type Reporter interface {
 	FeedbackAs(ctx context.Context, fb domain.Feedback, principal auth.Principal) (feedback.Ack, error)
 }
 
-// Deps is the process boundary. WorkspaceID comes from configuration, not from
-// the model, except as a value that must match.
+// Experience is the KF-26 ingestion service. It accepts only the calling
+// agent's own runs: the owner is the principal's actor, never a field.
+type Experience interface {
+	IngestNative(ctx context.Context, principal auth.Principal, raw []byte) (experience.Result, error)
+}
+
+// Deps is the process boundary of the stdio server. WorkspaceID comes from
+// configuration, not from the model, except as a value that must match.
 type Deps struct {
 	WorkspaceID string
 	AgentID     string
@@ -49,17 +67,43 @@ type Deps struct {
 	// earlier search over Reader and leaves knowledge.context unconfigured.
 	Retrieval Retrieval
 	Gaps      Reporter
+	// Experience enables experience.submit_events. Nil leaves the tool out.
+	Experience Experience
 	// Start begins curation for the canonical gap. Nil skips orchestration.
 	Start func(ctx context.Context, gapID string) error
+	// Logger receives internal failures. Tool input is never logged.
+	Logger *slog.Logger
 }
 
-// New builds an MCP server. The workspace is fixed for the process.
+// New builds the stdio MCP server. The workspace and actor are fixed for the
+// process: stdio is a trusted local principal set by configuration.
 func New(deps Deps) *mcp.Server {
+	h := &handlers{
+		log: loggerOr(deps.Logger), reader: deps.Reader, retrieval: deps.Retrieval, gaps: deps.Gaps, experience: deps.Experience,
+		fixed: &auth.Verified{
+			Principal: auth.Principal{WorkspaceID: deps.WorkspaceID, Role: auth.RoleAgent, ActorID: deps.ActorID},
+			Scopes:    []string{auth.ScopeKnowledgeRead, auth.ScopeKnowledgeReport, auth.ScopeExperienceWrite},
+		},
+		agentID: deps.AgentID, start: deps.Start, startWorkspace: deps.WorkspaceID,
+	}
+	return h.build(nil)
+}
+
+func loggerOr(l *slog.Logger) *slog.Logger {
+	if l != nil {
+		return l
+	}
+	return slog.New(slog.DiscardHandler)
+}
+
+// build registers the fixed tool list. Both transports call it, so a tool can
+// not exist on one transport only.
+func (h *handlers) build(opts *mcp.ServerOptions) *mcp.Server {
 	server := mcp.NewServer(&mcp.Implementation{
 		Name:    "agent-knowledge-factory",
 		Version: buildinfo.Version,
-	}, nil)
-	h := &handlers{deps: deps}
+	}, opts)
+	server.AddReceivingMiddleware(bindRequestContext)
 	mcp.AddTool(server, &mcp.Tool{
 		Name:        "knowledge.search",
 		Description: "Search approved knowledge in this workspace. Results include revision and provenance. Set type to data-access to find structured data-access contracts: they describe how to query a source and carry a typed data_access field. A contract describes access only. Nothing here queries the source, and the caller must hold its own permission.",
@@ -74,7 +118,7 @@ func New(deps Deps) *mcp.Server {
 	}, h.get)
 	mcp.AddTool(server, &mcp.Tool{
 		Name:        "knowledge.report_gap",
-		Description: "Report a missing, stale, or contradictory knowledge item. This does not change knowledge.",
+		Description: "Report a missing, stale, or contradictory knowledge item. This does not change knowledge. Resending the same client_event_id returns the same gap.",
 	}, h.report)
 	mcp.AddTool(server, &mcp.Tool{
 		Name:        "knowledge.submit_feedback",
@@ -84,17 +128,117 @@ func New(deps Deps) *mcp.Server {
 		Name:        "knowledge.get_gap_status",
 		Description: "Read the lifecycle state of a gap in this workspace.",
 	}, h.status)
+	if h.experience != nil {
+		mcp.AddTool(server, &mcp.Tool{
+			Name:        "experience.submit_events",
+			Description: "Report events of your own task run: a bounded batch of at most 100 events, each with a client_event_id you choose. Resending the same event ID with the same content is safe and returns the same receipt. Events are observations about your run, never evidence, and never change knowledge. Never include secrets or customer data.",
+			InputSchema: eventsSchema,
+		}, h.submitEvents)
+	}
 	server.AddResourceTemplate(&mcp.ResourceTemplate{
 		URITemplate: "kb://{authority}/{+path}",
 		Name:        "knowledge",
-		Description: "Approved knowledge item",
+		Description: "Approved knowledge item of the active release",
 		MIMEType:    "text/markdown",
 	}, h.read)
 	return server
 }
 
+// handlers is shared by both transports. fixed is the trusted local principal
+// of the stdio server. It is nil for the remote server, where a call without a
+// verified credential is refused.
 type handlers struct {
-	deps Deps
+	log        *slog.Logger
+	reader     Reader
+	retrieval  Retrieval
+	gaps       Reporter
+	experience Experience
+	fixed      *auth.Verified
+	agentID    string
+	// start begins curation. It runs only for a gap in startWorkspace, the one
+	// workspace this process orchestrates.
+	start          func(ctx context.Context, gapID string) error
+	startWorkspace string
+}
+
+// callerKey is the TokenInfo.Extra member that carries the verified
+// credential. Only the HTTP layer of this package writes it, after it has
+// authenticated the request. A tool argument cannot reach it.
+const callerKey = "akf.verified"
+
+// requestCtxKey carries the HTTP request's context. In stateless mode on the
+// pinned protocol revisions the SDK runs a handler under a context that does
+// not follow the HTTP request, so a client disconnect or the request deadline
+// would not stop the work. bindRequestContext joins the two.
+const requestCtxKey = "akf.request_ctx"
+
+// bindRequestContext makes every handler's context end when the originating
+// HTTP request's context ends. Stdio has no such context and is unchanged.
+func bindRequestContext(next mcp.MethodHandler) mcp.MethodHandler {
+	return func(ctx context.Context, method string, req mcp.Request) (mcp.Result, error) {
+		if req != nil {
+			if extra := req.GetExtra(); extra != nil && extra.TokenInfo != nil {
+				if reqCtx, ok := extra.TokenInfo.Extra[requestCtxKey].(context.Context); ok {
+					ctx, cancel := context.WithCancel(ctx)
+					defer cancel()
+					stop := context.AfterFunc(reqCtx, cancel)
+					defer stop()
+					return next(ctx, method, req)
+				}
+			}
+		}
+		return next(ctx, method, req)
+	}
+}
+
+// who returns the credential a call acts under and checks the scope the tool
+// needs. Workspace, actor and role come from here and nowhere else.
+func (h *handlers) who(req mcp.Request, scope string) (auth.Verified, error) {
+	v, ok := h.credential(req)
+	if !ok {
+		return auth.Verified{}, errors.New("unauthenticated: a verified credential is required")
+	}
+	if v.Principal.Role != auth.RoleAgent {
+		return auth.Verified{}, errors.New("forbidden: this credential may not use the agent tools")
+	}
+	if !v.HasScope(scope) {
+		return auth.Verified{}, fmt.Errorf("insufficient_scope: this tool needs the %s scope", scope)
+	}
+	return v, nil
+}
+
+func (h *handlers) credential(req mcp.Request) (auth.Verified, bool) {
+	if h.fixed != nil {
+		return *h.fixed, true
+	}
+	if req == nil {
+		return auth.Verified{}, false
+	}
+	extra := req.GetExtra()
+	if extra == nil || extra.TokenInfo == nil {
+		return auth.Verified{}, false
+	}
+	v, ok := extra.TokenInfo.Extra[callerKey].(auth.Verified)
+	if !ok || v.Principal.WorkspaceID == "" {
+		return auth.Verified{}, false
+	}
+	return v, true
+}
+
+func (h *handlers) agent() string {
+	if h.agentID == "" {
+		return "mcp"
+	}
+	return h.agentID
+}
+
+// sameWorkspace fails when the model named a workspace other than the
+// caller's. The model's value is only ever compared, never used.
+func sameWorkspace(v auth.Verified, supplied string) error {
+	if supplied == "" || supplied == v.Principal.WorkspaceID {
+		return nil
+	}
+	return fmt.Errorf("workspace does not match this server")
 }
 
 type searchIn struct {
@@ -121,21 +265,26 @@ type searchOut struct {
 	Results          []index.Hit `json:"results"`
 }
 
-func (h *handlers) search(ctx context.Context, _ *mcp.CallToolRequest, in searchIn) (*mcp.CallToolResult, searchOut, error) {
-	if err := h.sameWorkspace(in.WorkspaceID); err != nil {
+func (h *handlers) search(ctx context.Context, req *mcp.CallToolRequest, in searchIn) (*mcp.CallToolResult, searchOut, error) {
+	who, err := h.who(req, auth.ScopeKnowledgeRead)
+	if err != nil {
 		return nil, searchOut{}, err
 	}
-	if h.deps.Retrieval != nil && in.Revision == "" {
-		resp, err := h.deps.Retrieval.Search(ctx, h.deps.WorkspaceID, retrieval.SearchRequest{
+	if err := sameWorkspace(who, in.WorkspaceID); err != nil {
+		return nil, searchOut{}, err
+	}
+	workspace := who.Principal.WorkspaceID
+	if h.retrieval != nil && in.Revision == "" {
+		resp, err := h.retrieval.Search(ctx, workspace, retrieval.SearchRequest{
 			Query: in.Query, Type: in.Type, Limit: in.Limit, Domain: in.Domain, TaskKind: in.TaskKind, ReleaseSessionID: in.SessionID,
 		})
 		if err != nil {
-			return nil, searchOut{}, retrievalError(err)
+			return nil, searchOut{}, h.retrievalError(err)
 		}
 		return nil, searchOut{ReleaseSHA: resp.ReleaseSHA, ReleaseID: resp.ReleaseID, ReleaseSessionID: resp.ReleaseSessionID,
 			PolicyVersion: resp.PolicyVersion, RankingVersion: resp.RankingVersion, Mode: resp.Mode, Warnings: resp.Warnings, Results: resp.Results}, nil
 	}
-	if h.deps.Reader == nil {
+	if h.reader == nil {
 		return nil, searchOut{}, errors.New("search is not configured")
 	}
 	if in.Domain != "" || in.TaskKind != "" || in.SessionID != "" {
@@ -143,9 +292,9 @@ func (h *handlers) search(ctx context.Context, _ *mcp.CallToolRequest, in search
 		// because ignoring it would widen what the caller asked for.
 		return nil, searchOut{}, errors.New("domain, task_kind and release_session_id are not supported with revision")
 	}
-	hits, err := h.deps.Reader.SearchRevision(ctx, h.deps.WorkspaceID, in.Query, in.Type, in.Limit, in.Revision)
+	hits, err := h.reader.SearchRevision(ctx, workspace, in.Query, in.Type, in.Limit, in.Revision)
 	if err != nil {
-		return nil, searchOut{}, err
+		return nil, searchOut{}, h.retrievalError(err)
 	}
 	return nil, searchOut{Results: hits}, nil
 }
@@ -160,27 +309,37 @@ type contextIn struct {
 	WorkspaceID string   `json:"workspace_id,omitempty" jsonschema:"must match the configured workspace when set"`
 }
 
-func (h *handlers) context(ctx context.Context, _ *mcp.CallToolRequest, in contextIn) (*mcp.CallToolResult, retrieval.ContextBundle, error) {
-	if err := h.sameWorkspace(in.WorkspaceID); err != nil {
+func (h *handlers) context(ctx context.Context, req *mcp.CallToolRequest, in contextIn) (*mcp.CallToolResult, retrieval.ContextBundle, error) {
+	who, err := h.who(req, auth.ScopeKnowledgeRead)
+	if err != nil {
 		return nil, retrieval.ContextBundle{}, err
 	}
-	if h.deps.Retrieval == nil {
+	if err := sameWorkspace(who, in.WorkspaceID); err != nil {
+		return nil, retrieval.ContextBundle{}, err
+	}
+	if h.retrieval == nil {
 		return nil, retrieval.ContextBundle{}, errors.New("context is not configured")
 	}
-	bundle, err := h.deps.Retrieval.Context(ctx, h.deps.WorkspaceID, retrieval.ContextRequest{
+	bundle, err := h.retrieval.Context(ctx, who.Principal.WorkspaceID, retrieval.ContextRequest{
 		Query: in.Query, Types: in.Types, Domain: in.Domain, TaskKind: in.TaskKind, TokenBudget: in.TokenBudget, ReleaseSessionID: in.SessionID,
 	})
 	if err != nil {
-		return nil, retrieval.ContextBundle{}, retrievalError(err)
+		return nil, retrieval.ContextBundle{}, h.retrievalError(err)
 	}
 	return nil, bundle, nil
 }
 
-// retrievalError is a tool error with a stable code and no input text.
-func retrievalError(err error) error {
+// retrievalError is a tool error with a stable code and no input text. An
+// error that is not a retrieval failure is logged and never shown: it may
+// carry a database or driver message.
+func (h *handlers) retrievalError(err error) error {
 	if f, ok := retrieval.Classify(err); ok {
 		return fmt.Errorf("%s: %s", f.Code, f.Message)
 	}
+	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+		return errors.New("request_cancelled: the request was cancelled")
+	}
+	h.log.Error("mcp retrieval", "err", err)
 	return errors.New("retrieval is unavailable")
 }
 
@@ -190,41 +349,96 @@ type getIn struct {
 	WorkspaceID string `json:"workspace_id,omitempty"`
 }
 
-func (h *handlers) get(ctx context.Context, _ *mcp.CallToolRequest, in getIn) (*mcp.CallToolResult, index.Item, error) {
-	if err := h.sameWorkspace(in.WorkspaceID); err != nil {
+func (h *handlers) get(ctx context.Context, req *mcp.CallToolRequest, in getIn) (*mcp.CallToolResult, index.Item, error) {
+	who, err := h.who(req, auth.ScopeKnowledgeRead)
+	if err != nil {
 		return nil, index.Item{}, err
 	}
-	if h.deps.Reader == nil {
+	if err := sameWorkspace(who, in.WorkspaceID); err != nil {
+		return nil, index.Item{}, err
+	}
+	if h.reader == nil {
 		return nil, index.Item{}, errors.New("knowledge is not configured")
 	}
-	item, err := h.deps.Reader.Get(ctx, h.deps.WorkspaceID, in.URI, in.Revision)
+	if !ValidKnowledgeURI(in.URI) {
+		return nil, index.Item{}, mcp.ResourceNotFoundError(boundedURI(in.URI))
+	}
+	item, err := h.reader.Get(ctx, who.Principal.WorkspaceID, in.URI, in.Revision)
 	if errors.Is(err, index.ErrNotFound) {
 		return nil, index.Item{}, mcp.ResourceNotFoundError(in.URI)
 	}
-	return nil, item, err
+	if err != nil {
+		return nil, index.Item{}, h.retrievalError(err)
+	}
+	return nil, item, nil
 }
 
-func (h *handlers) report(ctx context.Context, _ *mcp.CallToolRequest, in domain.GapReport) (*mcp.CallToolResult, domain.Gap, error) {
-	if in.WorkspaceID == "" {
-		in.WorkspaceID = h.deps.WorkspaceID
-	}
-	if err := h.sameWorkspace(in.WorkspaceID); err != nil {
-		return nil, domain.Gap{}, err
-	}
-	gap, err := h.deps.Gaps.ReportAs(ctx, in, h.agent(), auth.Principal{WorkspaceID: h.deps.WorkspaceID, Role: auth.RoleAgent, ActorID: h.deps.ActorID})
+// reportIn is a gap report as the model sends it. The workspace is optional
+// and, when present, must match the credential. It is never trusted.
+type reportIn struct {
+	WorkspaceID   string                `json:"workspace_id,omitempty" jsonschema:"must match the credential's workspace when set"`
+	AgentRunID    string                `json:"agent_run_id"`
+	TaskKind      string                `json:"task_kind"`
+	Category      string                `json:"category"`
+	Summary       string                `json:"summary"`
+	Observed      string                `json:"observed"`
+	Expected      string                `json:"expected"`
+	KnowledgeRefs []string              `json:"knowledge_refs,omitempty"`
+	EvidenceRefs  []string              `json:"evidence_refs,omitempty"`
+	TraceRef      *string               `json:"trace_ref,omitempty" jsonschema:"opaque trace ID from an authorized local import"`
+	ClientEventID string                `json:"client_event_id" jsonschema:"idempotency key: the same value returns the same gap"`
+	Severity      string                `json:"severity,omitempty"`
+	Suggested     *domain.SuggestedEdit `json:"suggested_edit,omitempty"`
+}
+
+func (h *handlers) report(ctx context.Context, req *mcp.CallToolRequest, in reportIn) (*mcp.CallToolResult, domain.Gap, error) {
+	who, err := h.who(req, auth.ScopeKnowledgeReport)
 	if err != nil {
 		return nil, domain.Gap{}, err
+	}
+	if err := sameWorkspace(who, in.WorkspaceID); err != nil {
+		return nil, domain.Gap{}, err
+	}
+	if h.gaps == nil {
+		return nil, domain.Gap{}, errors.New("gap intake is not configured")
+	}
+	report := domain.GapReport{
+		WorkspaceID: who.Principal.WorkspaceID, AgentRunID: in.AgentRunID, TaskKind: in.TaskKind, Category: in.Category,
+		Summary: in.Summary, Observed: in.Observed, Expected: in.Expected, KnowledgeRefs: in.KnowledgeRefs,
+		EvidenceRefs: in.EvidenceRefs, TraceRef: in.TraceRef, ClientEventID: in.ClientEventID, Severity: in.Severity, Suggested: in.Suggested,
+	}
+	if err := domain.ValidateReport(report); err != nil {
+		return nil, domain.Gap{}, errors.New("gap rejected: invalid_report")
+	}
+	gap, err := h.gaps.ReportAs(ctx, report, h.agent(), who.Principal)
+	if err != nil {
+		return nil, domain.Gap{}, h.reportError(err)
 	}
 	target := gap.ID
 	if gap.CanonicalID != "" {
 		target = gap.CanonicalID
 	}
-	if h.deps.Start != nil {
-		if err := h.deps.Start(ctx, target); err != nil {
-			return nil, gap, err
+	if h.start != nil && who.Principal.WorkspaceID == h.startWorkspace {
+		if err := h.start(ctx, target); err != nil {
+			h.log.Error("mcp start investigation", "err", err)
+			return nil, gap, errors.New("gap recorded but investigation could not be queued")
 		}
 	}
 	return nil, gap, nil
+}
+
+// reportError is a tool error with a stable code and no input text.
+func (h *handlers) reportError(err error) error {
+	switch {
+	case errors.Is(err, gaps.ErrSecret):
+		return errors.New("gap rejected: secret_detected")
+	case errors.Is(err, traces.ErrNotFound), errors.Is(err, domain.ErrInvalidTraceRef):
+		return errors.New("gap rejected: trace_not_found")
+	case errors.Is(err, context.Canceled), errors.Is(err, context.DeadlineExceeded):
+		return errors.New("request_cancelled: the request was cancelled; retry with the same client_event_id")
+	}
+	h.log.Error("mcp report gap", "err", err)
+	return errors.New("gap could not be recorded")
 }
 
 type feedbackIn struct {
@@ -249,17 +463,21 @@ type feedbackOut struct {
 	Duplicate bool   `json:"duplicate,omitempty"`
 }
 
-func (h *handlers) feedback(ctx context.Context, _ *mcp.CallToolRequest, in feedbackIn) (*mcp.CallToolResult, feedbackOut, error) {
-	if in.WorkspaceID == "" {
-		in.WorkspaceID = h.deps.WorkspaceID
-	}
-	if err := h.sameWorkspace(in.WorkspaceID); err != nil {
+func (h *handlers) feedback(ctx context.Context, req *mcp.CallToolRequest, in feedbackIn) (*mcp.CallToolResult, feedbackOut, error) {
+	who, err := h.who(req, auth.ScopeKnowledgeReport)
+	if err != nil {
 		return nil, feedbackOut{}, err
 	}
-	// Workspace, actor and role come from the process binding. Nothing the model
+	if err := sameWorkspace(who, in.WorkspaceID); err != nil {
+		return nil, feedbackOut{}, err
+	}
+	if h.gaps == nil {
+		return nil, feedbackOut{}, errors.New("feedback is not configured")
+	}
+	// Workspace, actor and role come from the credential. Nothing the model
 	// sent can set them.
-	ack, err := h.deps.Gaps.FeedbackAs(ctx, domain.Feedback{
-		WorkspaceID:   h.deps.WorkspaceID,
+	ack, err := h.gaps.FeedbackAs(ctx, domain.Feedback{
+		WorkspaceID:   who.Principal.WorkspaceID,
 		KnowledgeURI:  in.KnowledgeURI,
 		Revision:      in.Revision,
 		Observation:   in.Observation,
@@ -269,16 +487,16 @@ func (h *handlers) feedback(ctx context.Context, _ *mcp.CallToolRequest, in feed
 		Scope:         in.Scope,
 		ScopeID:       in.ScopeID,
 		ValidUntil:    in.ValidUntil,
-	}, auth.Principal{WorkspaceID: h.deps.WorkspaceID, Role: auth.RoleAgent, ActorID: h.deps.ActorID})
+	}, who.Principal)
 	if err != nil {
-		return nil, feedbackOut{}, feedbackError(err)
+		return nil, feedbackOut{}, h.feedbackError(err)
 	}
 	return nil, feedbackOut{ID: ack.ID, Status: string(ack.Status), Duplicate: ack.Duplicate}, nil
 }
 
 // feedbackError turns a domain error into a tool error with a stable code and
 // no input text.
-func feedbackError(err error) error {
+func (h *handlers) feedbackError(err error) error {
 	var input *feedback.InputError
 	switch {
 	case errors.As(err, &input):
@@ -289,7 +507,10 @@ func feedbackError(err error) error {
 		return errors.New("feedback rejected: idempotency_conflict")
 	case errors.Is(err, feedback.ErrForbidden), errors.Is(err, feedback.ErrNotFound):
 		return errors.New("feedback rejected: forbidden")
+	case errors.Is(err, context.Canceled), errors.Is(err, context.DeadlineExceeded):
+		return errors.New("request_cancelled: the request was cancelled")
 	}
+	h.log.Error("mcp feedback", "err", err)
 	return errors.New("feedback is unavailable")
 }
 
@@ -298,46 +519,185 @@ type statusIn struct {
 	WorkspaceID string `json:"workspace_id,omitempty"`
 }
 
-func (h *handlers) status(ctx context.Context, _ *mcp.CallToolRequest, in statusIn) (*mcp.CallToolResult, domain.Gap, error) {
-	if err := h.sameWorkspace(in.WorkspaceID); err != nil {
+func (h *handlers) status(ctx context.Context, req *mcp.CallToolRequest, in statusIn) (*mcp.CallToolResult, domain.Gap, error) {
+	who, err := h.who(req, auth.ScopeKnowledgeRead)
+	if err != nil {
 		return nil, domain.Gap{}, err
 	}
-	gap, err := h.deps.Gaps.Status(ctx, h.deps.WorkspaceID, in.GapID)
+	if err := sameWorkspace(who, in.WorkspaceID); err != nil {
+		return nil, domain.Gap{}, err
+	}
+	if h.gaps == nil {
+		return nil, domain.Gap{}, errors.New("gap intake is not configured")
+	}
+	gap, err := h.gaps.Status(ctx, who.Principal.WorkspaceID, in.GapID)
 	if errors.Is(err, gaps.ErrNotFound) {
 		return nil, domain.Gap{}, fmt.Errorf("gap not found")
 	}
+	if err != nil {
+		if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+			return nil, domain.Gap{}, errors.New("request_cancelled: the request was cancelled")
+		}
+		h.log.Error("mcp gap status", "err", err)
+		return nil, domain.Gap{}, errors.New("gap status is unavailable")
+	}
 	gap.Report.TraceRef = nil
-	return nil, gap, err
+	return nil, gap, nil
+}
+
+// eventsSchema is the input of experience.submit_events. The events stay raw
+// so the ingestion service validates exactly the bytes the agent sent.
+var eventsSchema = map[string]any{
+	"type": "object",
+	"properties": map[string]any{
+		"events": map[string]any{
+			"type": "array", "minItems": 1, "maxItems": 100,
+			"description": "native experience events, schema_version 1",
+			"items":       map[string]any{"type": "object"},
+		},
+		"workspace_id": map[string]any{"type": "string", "description": "must match the credential's workspace when set"},
+	},
+	"required":             []string{"events"},
+	"additionalProperties": false,
+}
+
+type eventsIn struct {
+	Events      []json.RawMessage `json:"events"`
+	WorkspaceID string            `json:"workspace_id,omitempty"`
+}
+
+type eventsOut struct {
+	BatchID  string               `json:"batch_id"`
+	Receipts []experience.Receipt `json:"receipts"`
+	Counts   map[string]int       `json:"counts"`
+}
+
+func (h *handlers) submitEvents(ctx context.Context, req *mcp.CallToolRequest, in eventsIn) (*mcp.CallToolResult, eventsOut, error) {
+	who, err := h.who(req, auth.ScopeExperienceWrite)
+	if err != nil {
+		return nil, eventsOut{}, err
+	}
+	if err := sameWorkspace(who, in.WorkspaceID); err != nil {
+		return nil, eventsOut{}, err
+	}
+	raw, err := json.Marshal(struct {
+		SchemaVersion int               `json:"schema_version"`
+		Events        []json.RawMessage `json:"events"`
+	}{experience.SchemaVersion, in.Events})
+	if err != nil {
+		return nil, eventsOut{}, errors.New("experience rejected: invalid_batch")
+	}
+	// The service takes the owner from the principal and refuses a run that
+	// another actor owns. The agent cannot submit for anyone else.
+	result, err := h.experience.IngestNative(ctx, who.Principal, raw)
+	if err != nil {
+		return nil, eventsOut{}, h.experienceError(err)
+	}
+	accepted, duplicate, rejected := result.Counts()
+	return nil, eventsOut{BatchID: result.BatchID, Receipts: result.Receipts,
+		Counts: map[string]int{"accepted": accepted, "duplicate": duplicate, "rejected": rejected}}, nil
+}
+
+// experienceError maps a batch-level failure to a stable code. The codes match
+// the HTTP API so a client handles both transports the same way.
+func (h *handlers) experienceError(err error) error {
+	code := ""
+	switch {
+	case errors.Is(err, experience.ErrTooLarge):
+		code = "payload_too_large"
+	case errors.Is(err, experience.ErrBatchInvalid), errors.Is(err, experience.ErrTooMany):
+		code = "invalid_batch"
+	case errors.Is(err, experience.ErrConflict):
+		code = "idempotency_conflict"
+	case errors.Is(err, experience.ErrRateLimited):
+		code = "rate_limited"
+	case errors.Is(err, experience.ErrForbidden), errors.Is(err, experience.ErrActorRequired):
+		code = "actor_required"
+	case errors.Is(err, experience.ErrNotFound):
+		code = "not_found"
+	case errors.Is(err, experience.ErrDisabled):
+		code = "experience_disabled"
+	case errors.Is(err, context.Canceled), errors.Is(err, context.DeadlineExceeded):
+		code = "request_cancelled"
+	}
+	if code != "" {
+		return fmt.Errorf("experience rejected: %s", code)
+	}
+	h.log.Error("mcp experience", "err", err)
+	return errors.New("experience store is unavailable; retry with the same event IDs")
 }
 
 func (h *handlers) read(ctx context.Context, req *mcp.ReadResourceRequest) (*mcp.ReadResourceResult, error) {
-	if h.deps.Reader == nil {
-		return nil, mcp.ResourceNotFoundError(req.Params.URI)
-	}
-	item, err := h.deps.Reader.Get(ctx, h.deps.WorkspaceID, req.Params.URI, "")
-	if errors.Is(err, index.ErrNotFound) {
-		return nil, mcp.ResourceNotFoundError(req.Params.URI)
-	}
+	uri := req.Params.URI
+	who, err := h.who(req, auth.ScopeKnowledgeRead)
 	if err != nil {
 		return nil, err
 	}
+	if h.reader == nil || !ValidKnowledgeURI(uri) {
+		return nil, mcp.ResourceNotFoundError(boundedURI(uri))
+	}
+	// The read is the active release of the credential's workspace. The empty
+	// revision means "the active one": a resource URI cannot name another.
+	item, err := h.reader.Get(ctx, who.Principal.WorkspaceID, uri, "")
+	if errors.Is(err, index.ErrNotFound) {
+		return nil, mcp.ResourceNotFoundError(uri)
+	}
+	if err != nil {
+		return nil, h.retrievalError(err)
+	}
 	return &mcp.ReadResourceResult{Contents: []*mcp.ResourceContents{{
-		URI:      req.Params.URI,
+		URI:      uri,
 		MIMEType: "text/markdown",
 		Text:     item.Body,
 	}}}, nil
 }
 
-func (h *handlers) sameWorkspace(supplied string) error {
-	if supplied == "" || supplied == h.deps.WorkspaceID {
-		return nil
+// ValidKnowledgeURI accepts only the kb://{authority}/{path} form with a
+// plain authority and a normalised path. A URI that fails here cannot name an
+// item, so it is answered exactly like one that does not exist: the answer
+// never says whether the shape or the lookup failed.
+func ValidKnowledgeURI(uri string) bool {
+	rest, ok := strings.CutPrefix(uri, "kb://")
+	if !ok || len(uri) > maxURIBytes {
+		return false
 	}
-	return fmt.Errorf("workspace does not match this server")
+	authority, path, found := strings.Cut(rest, "/")
+	if !found || authority == "" || path == "" || !validAuthority(authority) {
+		return false
+	}
+	for _, r := range path {
+		if r < 0x21 || r == 0x7f || r == '\\' || r == '%' || r == '?' || r == '#' {
+			return false
+		}
+	}
+	for _, seg := range strings.Split(path, "/") {
+		if seg == "" || seg == "." || seg == ".." {
+			return false
+		}
+	}
+	return true
 }
 
-func (h *handlers) agent() string {
-	if h.deps.AgentID == "" {
-		return "mcp"
+const maxURIBytes = 512
+
+func validAuthority(a string) bool {
+	if len(a) > 63 {
+		return false
 	}
-	return h.deps.AgentID
+	for i, r := range a {
+		switch {
+		case r >= 'a' && r <= 'z', r >= 'A' && r <= 'Z', r >= '0' && r <= '9':
+		case (r == '-' || r == '_' || r == '.') && i > 0:
+		default:
+			return false
+		}
+	}
+	return true
+}
+
+func boundedURI(uri string) string {
+	if len(uri) > maxURIBytes {
+		return "kb://invalid"
+	}
+	return uri
 }
