@@ -58,6 +58,7 @@ type Server struct {
 	authn           *auth.Authenticator
 	knowledge       Knowledge
 	retrieval       Retrieval
+	mcpStatus       func() string
 	WebhookSecret   string
 	DefaultBranch   string
 	ReviewWorkspace string
@@ -103,6 +104,13 @@ func (s *Server) SetRetrieval(r Retrieval) {
 	s.retrieval = r
 }
 
+// SetMCPStatus reports the remote MCP endpoint state in /readyz as "disabled",
+// "enabled" or "degraded". It carries no issuer or key detail. Call it before
+// Handler.
+func (s *Server) SetMCPStatus(status func() string) {
+	s.mcpStatus = status
+}
+
 // Handler returns the public routes. Health stays unauthenticated so a
 // process manager can probe it. Workspace reads require a bearer token.
 func (s *Server) Handler() http.Handler {
@@ -136,10 +144,14 @@ func (s *Server) Handler() http.Handler {
 	protected.HandleFunc("POST /v1/feedback/{id}/dismissal", s.dismissFeedback)
 	protected.HandleFunc("GET /v1/learning-candidates", s.listLearningCandidates)
 	protected.HandleFunc("GET /v1/learning-candidates/{id}", s.showLearningCandidate)
+	// Protected routes deny by default: a server built without an
+	// authenticator serves no /v1 route rather than serving them open.
 	if s.authn != nil {
 		mux.Handle("/v1/", s.authn.Middleware(protected))
 	} else {
-		mux.Handle("/v1/", protected)
+		mux.Handle("/v1/", http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			writeCoded(w, http.StatusUnauthorized, "unauthenticated", "authentication required")
+		}))
 	}
 	return mux
 }
@@ -163,7 +175,11 @@ func (s *Server) readyz(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusServiceUnavailable, "database is not ready")
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]string{"status": "ready"})
+	body := map[string]string{"status": "ready"}
+	if s.mcpStatus != nil {
+		body["mcp"] = s.mcpStatus()
+	}
+	writeJSON(w, http.StatusOK, body)
 }
 
 func (s *Server) getWorkspace(w http.ResponseWriter, r *http.Request) {

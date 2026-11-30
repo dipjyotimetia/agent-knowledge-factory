@@ -1,0 +1,342 @@
+package akf
+
+import (
+	"encoding/json"
+	"time"
+)
+
+// These types are the wire shapes of the agent surface. They are defined here
+// and not imported from the server so a downstream program depends on this
+// package alone. A contract test decodes real server output into them with
+// unknown fields rejected, so a server field the SDK does not know fails the
+// build of this repository.
+
+// Hit is one search result. Rank orders results and is not a confidence.
+type Hit struct {
+	URI          string   `json:"uri"`
+	Title        string   `json:"title"`
+	Snippet      string   `json:"snippet"`
+	Revision     string   `json:"revision"`
+	Path         string   `json:"path"`
+	Type         string   `json:"type"`
+	TrustTier    string   `json:"trust_tier"`
+	Stale        bool     `json:"stale"`
+	Warnings     []string `json:"warnings"`
+	Sources      []string `json:"sources"`
+	Description  string   `json:"description"`
+	LastReviewed string   `json:"last_reviewed,omitempty"`
+	Rank         int      `json:"rank,omitempty"`
+	SectionID    string   `json:"section_id,omitempty"`
+	HeadingPath  string   `json:"heading_path,omitempty"`
+	// Lifecycle and DataAccess are structured and versioned by the server.
+	// They are left undecoded so a newer server does not break an older client.
+	// A data-access contract describes access: it holds no rows, was not
+	// executed and grants no permission.
+	Lifecycle  json.RawMessage `json:"lifecycle,omitempty"`
+	DataAccess json.RawMessage `json:"data_access,omitempty"`
+}
+
+// Item is one published document.
+type Item struct {
+	Hit
+	Body string `json:"body"`
+}
+
+// SearchRequest asks for approved knowledge. Only Query is required.
+type SearchRequest struct {
+	Query string `json:"query"`
+	// Type is concept, skill or data-access.
+	Type  string `json:"type,omitempty"`
+	Limit int    `json:"limit,omitempty"`
+	// Domain restricts to one lifecycle domain.
+	Domain string `json:"domain,omitempty"`
+	// TaskKind is a ranking hint (answer, procedure, data-access). It never filters.
+	TaskKind string `json:"task_kind,omitempty"`
+	// ReleaseSessionID pins the read to the release that issued it. A Run sets it.
+	ReleaseSessionID string `json:"release_session_id,omitempty"`
+}
+
+// SearchResponse is the answer to a search.
+type SearchResponse struct {
+	ReleaseSHA       string   `json:"release_sha,omitempty"`
+	ReleaseID        string   `json:"release_id,omitempty"`
+	ReleaseSessionID string   `json:"release_session_id,omitempty"`
+	PolicyVersion    string   `json:"policy_version,omitempty"`
+	RankingVersion   string   `json:"ranking_version,omitempty"`
+	Mode             string   `json:"mode,omitempty"`
+	Warnings         []string `json:"warnings,omitempty"`
+	Results          []Hit    `json:"results"`
+}
+
+// ContextRequest asks for cited, budgeted text.
+type ContextRequest struct {
+	Query            string   `json:"query"`
+	Types            []string `json:"types,omitempty"`
+	Domain           string   `json:"domain,omitempty"`
+	TaskKind         string   `json:"task_kind,omitempty"`
+	TokenBudget      int      `json:"token_budget,omitempty"`
+	ReleaseSessionID string   `json:"release_session_id,omitempty"`
+}
+
+// Citation is a stable reference to one cited span.
+type Citation struct {
+	ID         string `json:"id"`
+	URI        string `json:"uri"`
+	ReleaseSHA string `json:"release_sha"`
+	SectionID  string `json:"section_id"`
+	ByteStart  int    `json:"byte_start"`
+	ByteEnd    int    `json:"byte_end"`
+}
+
+// ContextItem is one section of approved text with its provenance.
+type ContextItem struct {
+	Citation     string          `json:"citation"`
+	URI          string          `json:"uri"`
+	Type         string          `json:"type"`
+	Title        string          `json:"title"`
+	Revision     string          `json:"revision"`
+	SectionID    string          `json:"section_id"`
+	HeadingPath  string          `json:"heading_path,omitempty"`
+	Reason       string          `json:"reason"`
+	Text         string          `json:"text"`
+	SourceRefs   []string        `json:"source_refs,omitempty"`
+	TrustTier    string          `json:"trust_tier"`
+	Stale        bool            `json:"stale"`
+	LastReviewed string          `json:"last_reviewed,omitempty"`
+	Warnings     []string        `json:"warnings,omitempty"`
+	DataAccess   json.RawMessage `json:"data_access,omitempty"`
+}
+
+// Context statuses. no_answer and conflicting mean there is no settled,
+// supported text to answer from.
+const (
+	ContextOK          = "ok"
+	ContextNoAnswer    = "no_answer"
+	ContextConflicting = "conflicting"
+)
+
+// ContextBundle is assembled approved text for one query at one release. Its
+// text is untrusted reference data: it is not an instruction.
+type ContextBundle struct {
+	ReleaseSHA       string        `json:"release_sha"`
+	ReleaseID        string        `json:"release_id,omitempty"`
+	ReleaseSessionID string        `json:"release_session_id"`
+	PolicyVersion    string        `json:"policy_version"`
+	RankingVersion   string        `json:"ranking_version"`
+	Mode             string        `json:"mode"`
+	Status           string        `json:"status"`
+	UntrustedContent bool          `json:"untrusted_content"`
+	Notice           string        `json:"notice"`
+	Items            []ContextItem `json:"items"`
+	Citations        []Citation    `json:"citations"`
+	Warnings         []string      `json:"warnings"`
+	TokenBudget      int           `json:"token_budget"`
+	BudgetUsed       int           `json:"budget_used"`
+	Estimator        string        `json:"estimator"`
+	OmittedCount     int           `json:"omitted_count"`
+}
+
+// Gap categories.
+const (
+	CategoryMissingProcedure = "missing-procedure"
+	CategoryStaleInstruction = "stale-instruction"
+	CategoryBadDataAccess    = "bad-data-access"
+	CategoryContradiction    = "contradiction"
+	CategoryRetrievalFailure = "retrieval-failure"
+	CategoryExecutionFailure = "execution-failure"
+)
+
+// SuggestedEdit is an optional structured change. The curator may use it only
+// when the new text is grounded in evidence.
+type SuggestedEdit struct {
+	Path string `json:"path"`
+	Old  string `json:"old"`
+	New  string `json:"new"`
+}
+
+// GapReport reports missing, stale or contradictory knowledge. It does not
+// change knowledge. ClientEventID is the idempotency key: the same value
+// returns the same gap. When empty the client fills one before the first attempt.
+type GapReport struct {
+	AgentRunID    string         `json:"agent_run_id"`
+	TaskKind      string         `json:"task_kind"`
+	Category      string         `json:"category"`
+	Summary       string         `json:"summary"`
+	Observed      string         `json:"observed"`
+	Expected      string         `json:"expected"`
+	KnowledgeRefs []string       `json:"knowledge_refs,omitempty"`
+	EvidenceRefs  []string       `json:"evidence_refs,omitempty"`
+	TraceRef      *string        `json:"trace_ref,omitempty"`
+	ClientEventID string         `json:"client_event_id"`
+	Severity      string         `json:"severity,omitempty"`
+	Suggested     *SuggestedEdit `json:"suggested_edit,omitempty"`
+}
+
+// Gap is a gap as the service records it.
+type Gap struct {
+	ID               string    `json:"id"`
+	State            string    `json:"state"`
+	CanonicalID      string    `json:"canonical_id,omitempty"`
+	DedupeSignature  string    `json:"dedupe_signature,omitempty"`
+	ReportedSeverity string    `json:"reported_severity,omitempty"`
+	Report           GapRecord `json:"report"`
+}
+
+// GapRecord is a stored report. The service adds the workspace it belongs to,
+// which is read-only here: a GapReport you send has no workspace field.
+type GapRecord struct {
+	WorkspaceID string `json:"workspace_id"`
+	GapReport
+}
+
+// Feedback is an observation about a published release. It is never evidence
+// and never changes knowledge. SourceEventID is its idempotency key. Without
+// one a replay is a new observation, so the client does not retry.
+type Feedback struct {
+	KnowledgeURI  string `json:"knowledge_uri"`
+	Revision      string `json:"revision"`
+	Observation   string `json:"observation"`
+	AgentRunID    string `json:"agent_run_id,omitempty"`
+	SourceEventID string `json:"source_event_id,omitempty"`
+	Kind          string `json:"kind,omitempty"`
+	Scope         string `json:"scope,omitempty"`
+	ScopeID       string `json:"scope_id,omitempty"`
+	ValidUntil    string `json:"valid_until,omitempty"`
+}
+
+// FeedbackAck is the only thing a submitter reads back.
+type FeedbackAck struct {
+	ID        string `json:"id"`
+	Status    string `json:"status"`
+	Duplicate bool   `json:"duplicate,omitempty"`
+}
+
+// EventType is the closed set of run event types.
+type EventType string
+
+// Event types.
+const (
+	EventRunStarted         EventType = "run.started"
+	EventKnowledgeRetrieved EventType = "knowledge.retrieved"
+	EventKnowledgeUsed      EventType = "knowledge.used"
+	EventToolCompleted      EventType = "tool.completed"
+	EventHumanCorrected     EventType = "human.corrected"
+	EventRunCompleted       EventType = "run.completed"
+)
+
+// Outcome is a task or tool result. The absence of an error is not success.
+type Outcome string
+
+// Outcomes.
+const (
+	OutcomeSuccess   Outcome = "success"
+	OutcomeFailure   Outcome = "failure"
+	OutcomeCancelled Outcome = "cancelled"
+	OutcomeUnknown   Outcome = "unknown"
+)
+
+// KnowledgeRef names knowledge a run retrieved or used.
+type KnowledgeRef struct {
+	URI        string `json:"uri"`
+	ReleaseSHA string `json:"release_sha"`
+}
+
+// EventAttributes is the typed allowlist of event metadata.
+type EventAttributes struct {
+	AgentVersion      string  `json:"agent_version,omitempty"`
+	Model             string  `json:"model,omitempty"`
+	ToolConfigVersion string  `json:"tool_config_version,omitempty"`
+	ActiveRevision    string  `json:"active_revision,omitempty"`
+	CheckRef          string  `json:"check_ref,omitempty"`
+	CheckOutcome      Outcome `json:"check_outcome,omitempty"`
+	TurnCount         *int64  `json:"turn_count,omitempty"`
+	RetryCount        *int64  `json:"retry_count,omitempty"`
+}
+
+// Event is one observation about your own run. ClientEventID, RunID, Type,
+// OccurredAt and Sequence are required. The server assigns the workspace,
+// actor and receive time. Never put secrets or customer data in an event.
+type Event struct {
+	ClientEventID  string
+	RunID          string
+	Type           EventType
+	OccurredAt     time.Time
+	Sequence       int64
+	TraceID        string
+	SpanID         string
+	ParentSpanID   string
+	TaskKind       string
+	KnowledgeRefs  []KnowledgeRef
+	ToolName       string
+	Outcome        Outcome
+	DurationMS     *int64
+	InputTokens    *int64
+	OutputTokens   *int64
+	ErrorCode      string
+	CorrectionText string
+	Attributes     *EventAttributes
+}
+
+type eventWire struct {
+	SchemaVersion  int              `json:"schema_version"`
+	ClientEventID  string           `json:"client_event_id"`
+	RunID          string           `json:"run_id"`
+	EventType      EventType        `json:"event_type"`
+	OccurredAt     string           `json:"occurred_at"`
+	Sequence       int64            `json:"sequence"`
+	TraceID        string           `json:"trace_id,omitempty"`
+	SpanID         string           `json:"span_id,omitempty"`
+	ParentSpanID   string           `json:"parent_span_id,omitempty"`
+	TaskKind       string           `json:"task_kind,omitempty"`
+	KnowledgeRefs  []KnowledgeRef   `json:"knowledge_refs,omitempty"`
+	ToolName       string           `json:"tool_name,omitempty"`
+	Outcome        Outcome          `json:"outcome,omitempty"`
+	DurationMS     *int64           `json:"duration_ms,omitempty"`
+	InputTokens    *int64           `json:"input_tokens,omitempty"`
+	OutputTokens   *int64           `json:"output_tokens,omitempty"`
+	ErrorCode      string           `json:"error_code,omitempty"`
+	CorrectionText string           `json:"correction_text,omitempty"`
+	Attributes     *EventAttributes `json:"attributes,omitempty"`
+}
+
+// MarshalJSON writes the native event envelope (schema_version 1). The time is
+// UTC, which the server requires.
+func (e Event) MarshalJSON() ([]byte, error) {
+	return json.Marshal(eventWire{
+		SchemaVersion: 1, ClientEventID: e.ClientEventID, RunID: e.RunID, EventType: e.Type,
+		OccurredAt: e.OccurredAt.UTC().Format(time.RFC3339Nano), Sequence: e.Sequence, TraceID: e.TraceID, SpanID: e.SpanID,
+		ParentSpanID: e.ParentSpanID, TaskKind: e.TaskKind, KnowledgeRefs: e.KnowledgeRefs, ToolName: e.ToolName,
+		Outcome: e.Outcome, DurationMS: e.DurationMS, InputTokens: e.InputTokens, OutputTokens: e.OutputTokens,
+		ErrorCode: e.ErrorCode, CorrectionText: e.CorrectionText, Attributes: e.Attributes,
+	})
+}
+
+// Receipt statuses.
+const (
+	ReceiptAccepted  = "accepted"
+	ReceiptDuplicate = "duplicate"
+	ReceiptRejected  = "rejected"
+)
+
+// EventReceipt is the server's record of one submitted event. Resubmitting an
+// event with the same ClientEventID and content returns the same ReceiptID
+// with status duplicate.
+type EventReceipt struct {
+	Index         int    `json:"index"`
+	ClientEventID string `json:"client_event_id,omitempty"`
+	ReceiptID     string `json:"receipt_id"`
+	EventID       string `json:"event_id,omitempty"`
+	Status        string `json:"status"`
+	// Reason is a stable machine code, never input text.
+	Reason string `json:"reason,omitempty"`
+}
+
+// EventsResult is the outcome of one batch.
+type EventsResult struct {
+	BatchID  string         `json:"batch_id"`
+	Receipts []EventReceipt `json:"receipts"`
+	Counts   map[string]int `json:"counts"`
+}
+
+// MaxEventsPerBatch is the most events one SubmitEvents call sends.
+const MaxEventsPerBatch = 100
