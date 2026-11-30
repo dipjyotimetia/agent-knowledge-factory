@@ -22,6 +22,7 @@ import (
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/investigation"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/learning/discovery"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/learning/procedure"
+	"github.com/dipjyotimetia/agent-knowledge-factory/internal/metrics/telemetry"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/model"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/publication"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/retrieval"
@@ -59,6 +60,12 @@ func main() {
 		os.Exit(1)
 	}
 	ctx := context.Background()
+	// Optional process counters (replay, detector). Off unless AKF_METRICS_ADDR
+	// is set; a non-loopback address needs AKF_METRICS_TOKEN.
+	if err := telemetry.Serve(ctx, log, os.Getenv("AKF_METRICS_ADDR"), os.Getenv("AKF_METRICS_TOKEN")); err != nil {
+		log.Error("metrics endpoint", "err", err)
+		os.Exit(1)
+	}
 	rules, err := workflows.RulesFromConfig(cfg)
 	if err != nil {
 		log.Error("rules", "err", err)

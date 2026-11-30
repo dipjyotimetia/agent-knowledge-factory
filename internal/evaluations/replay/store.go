@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/audit"
+	"github.com/dipjyotimetia/agent-knowledge-factory/internal/metrics/telemetry"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/storage/postgres"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
@@ -483,6 +484,7 @@ func (s Store) Finish(ctx context.Context, c Comparison, rep Report, dec Decisio
 			return err
 		}
 		if tag.RowsAffected() == 1 {
+			telemetry.ReplayComparisons.Inc(receipt.Mode, receipt.Outcome)
 			_, err = audit.Append(ctx, tx, s.Workspace, audit.Event{Actor: "replay", Action: "execution-replay-finished", ObjectType: "execution_comparison", ObjectID: c.ID,
 				Details: map[string]any{"outcome": receipt.Outcome, "dataset": receipt.DatasetDigest, "mode": receipt.Mode, "reasons": receipt.Reasons}})
 			return err

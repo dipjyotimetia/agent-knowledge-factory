@@ -17,6 +17,7 @@ import (
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/gaps"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/index"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/learning/discovery"
+	learningmetrics "github.com/dipjyotimetia/agent-knowledge-factory/internal/metrics/learning"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/publication"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/retrieval"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/storage/postgres"
@@ -77,6 +78,9 @@ type Server struct {
 	// of recorded comparisons. It holds no reader and cannot read knowledge.
 	// Nil answers 503 execution_replay_unavailable.
 	Replay *replay.Store
+	// Metrics is the KF-36 learning effectiveness report. It is read-only and
+	// bound to one workspace. Nil answers 503 metrics_unavailable.
+	Metrics *learningmetrics.Service
 }
 
 // New constructs the HTTP API.
@@ -119,6 +123,7 @@ func (s *Server) Handler() http.Handler {
 	protected.HandleFunc("GET /v1/evaluations", s.listEvaluations)
 	protected.HandleFunc("GET /v1/evaluations/executions", s.listExecutions)
 	protected.HandleFunc("GET /v1/evaluations/executions/{id}", s.showExecution)
+	protected.HandleFunc("GET /v1/metrics/learning", s.learningMetrics)
 	protected.HandleFunc("GET /v1/review", s.review)
 	protected.HandleFunc("POST /v1/experience/events", s.postExperienceEvents)
 	protected.HandleFunc("GET /v1/experience/runs", s.listExperienceRuns)

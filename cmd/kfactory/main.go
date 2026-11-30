@@ -26,7 +26,7 @@ func newRoot() *cobra.Command {
 		Use:   "kfactory",
 		Short: "Operate the Agent Knowledge Factory",
 	}
-	root.AddCommand(newVersion(), newInit(), newValidate(), newSearch(), newIndexCmd(), newGaps(), newTraces(), newExperience(), newLearning(), newFeedback(), newSources(), newCurate(), newEval(), newServe(), newRetain(), newExport(), newAudit(), newPublication(), newKnowledge())
+	root.AddCommand(newVersion(), newInit(), newValidate(), newSearch(), newIndexCmd(), newGaps(), newTraces(), newExperience(), newLearning(), newFeedback(), newSources(), newCurate(), newEval(), newServe(), newRetain(), newExport(), newAudit(), newPublication(), newKnowledge(), newMetrics())
 	return root
 }
 

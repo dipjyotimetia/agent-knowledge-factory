@@ -180,6 +180,7 @@ func bankingCycle(t *testing.T, link bool) {
 	if captured.Channel != "pr-diff" || captured.ActorID != "unknown" || captured.Class.Kind != "review-comment" || captured.Class.Scope != "task" {
 		t.Fatalf("captured review feedback = %+v", captured)
 	}
+	assertMeasuredDemoMetrics(ctx, t, app, link)
 	if err := idx.Reindex(ctx, "banking-demo", "rolled-back", root); err != nil {
 		t.Fatal(err)
 	}
