@@ -10,6 +10,7 @@ import (
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/audit"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/experience"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/learning"
+	"github.com/dipjyotimetia/agent-knowledge-factory/internal/metrics/telemetry"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 )
@@ -191,6 +192,7 @@ func (s *Service) processPage(ctx context.Context, cp Checkpoint, events []exper
 
 	next := cp
 	truncated := false
+	processedEvents := 0
 	err := s.DB.WithWorkspace(ctx, s.WorkspaceID, func(ctx context.Context, tx pgx.Tx) error {
 		// Serialise scanners per workspace, then re-read: a second scanner that
 		// moved the checkpoint wins, and this page is abandoned without a write.
@@ -208,6 +210,7 @@ func (s *Service) processPage(ctx context.Context, cp Checkpoint, events []exper
 		touched := map[string]struct{}{}
 		changed := map[string]struct{}{}
 		processed := len(events)
+		processedEvents = processed
 		for _, id := range order {
 			w := work[id]
 			groups := learning.GroupBySignature(w.signals)
@@ -220,6 +223,7 @@ func (s *Service) processPage(ctx context.Context, cp Checkpoint, events []exper
 			if len(touched) > 0 && len(touched)+fresh > s.Settings.MaxCandidates {
 				// Stop before this run. Events before its first event are done.
 				truncated, processed = true, w.first
+				processedEvents = processed
 				break
 			}
 			res.RunsEvaluated++
@@ -282,6 +286,15 @@ func (s *Service) processPage(ctx context.Context, cp Checkpoint, events []exper
 	})
 	if err != nil {
 		return cp, false, err
+	}
+	// Process counters (never durable figures): one per classified run, by
+	// reason, for the runs this page evaluated.
+	for _, id := range order {
+		if w := work[id]; w.first < processedEvents && w.skipped == "" {
+			for _, reason := range w.reasons {
+				telemetry.DetectorSignals.Inc(string(reason))
+			}
+		}
 	}
 	return next, truncated, nil
 }

@@ -11,6 +11,7 @@ import (
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/auth"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/config"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/domain"
+	"github.com/dipjyotimetia/agent-knowledge-factory/internal/metrics/telemetry"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/storage/postgres"
 	"github.com/google/uuid"
 )
@@ -193,6 +194,9 @@ func (m *metrics) record(in CommitInput, res Result) {
 		m.m.RejectedByReason = map[string]int64{}
 	}
 	for _, receipt := range res.Receipts {
+		// The process counters of the scrape endpoint use fixed label sets, so an
+		// unexpected event type or reason is recorded as "other".
+		telemetry.ExperienceEvents.Inc(string(in.Items[receipt.Index].Decoded.Event.Type), string(receipt.Status))
 		switch receipt.Status {
 		case StatusAccepted:
 			m.m.Accepted++
@@ -205,6 +209,7 @@ func (m *metrics) record(in CommitInput, res Result) {
 		case StatusRejected:
 			m.m.Rejected++
 			m.m.RejectedByReason[receipt.Reason]++
+			telemetry.ExperienceRejections.Inc(receipt.Reason)
 		}
 	}
 }

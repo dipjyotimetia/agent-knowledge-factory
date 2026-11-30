@@ -252,6 +252,8 @@ Process environment overrides the YAML file passed with `-config`, `--config`, o
 | `TEMPORAL_NAMESPACE` | Temporal namespace | `default` | `default` |
 | `TEMPORAL_TASK_QUEUE` | Prefix for the V2 workspace queue | `knowledge-curator` | `knowledge-curator` |
 | `AKF_PAUSE_INTAKE` | Pause new investigation enqueue and dispatch during migration | unset | `1` during import |
+| `AKF_METRICS_ADDR` | Address of the optional scrape endpoint of `factoryd` and `factory-worker` (`GET /metrics`, process counters, KF-36). Off when empty. A non-loopback address needs `AKF_METRICS_TOKEN` | unset | `127.0.0.1:9100` |
+| `AKF_METRICS_TOKEN` | Bearer token the scrape endpoint requires. Required for a non-loopback `AKF_METRICS_ADDR` | unset | a random secret |
 | `TEMPORAL_API_KEY` | Temporal Cloud API key | empty | a Cloud API key |
 | `TEMPORAL_TLS_CERT` | Client certificate file. Requires `TEMPORAL_TLS_KEY` | empty | `/secrets/temporal-client.pem` |
 | `TEMPORAL_TLS_KEY` | Client private key file | empty | `/secrets/temporal-client.key` |
@@ -371,6 +373,11 @@ File: path in `AKF_CONFIG`. Sample: `examples/banking/config.yaml`.
 | `execution_replay.dataset` | Path of the `TaskCaseV1` dataset. A gate dataset needs 15 cases, 5 critical, 3 held-out and every task kind. Also the default `--dataset` of the CLI. | none |
 | `execution_replay.runner` | `fixture` (deterministic, no model) or `model` (live, opt-in). There is no default. `model` needs `repetitions` 2 to 10, a `pass_threshold`, `curation.model.enabled` and `allow_data_transfer`, and `AKF_MODEL_API_KEY`. | none |
 | `execution_replay.repetitions`, `execution_replay.pass_threshold` | Paired repetitions (1 to 10) and the pass rate a case needs over them. The fixture runner uses 1 and 1. | per runner |
+| `metrics.min_sample`, `metrics.min_replay_pairs` | Smallest cohort from which a learning metric rate counts as a trend (KF-36), and the same for replay pairs. Smaller cohorts show their value with status `insufficient-data`. See [Learning metrics](runbooks/learning-metrics.md). | `20`, `10` |
+| `metrics.follow_up_days` | Follow-up window of the knowledge recurrence rate, 1 to 90. | `30` |
+| `metrics.suppress_breakdown_below` | A breakdown group with a smaller denominator is suppressed and counted. | `5` |
+| `metrics.query_timeout` | Per-statement bound of a report, `1s` to `30s`. | `5s` |
+| `metrics.tariff` | `version`, `currency`, `input_micros_per_1k`, `output_micros_per_1k`: an operator-stated price for known model token usage. Without it curator cost is null. | none |
 | `execution_replay.seed_policy` | `none`, `per-trial` or `fixed:<n>`. Recorded in the receipt. A provider without seed support is reported as not reproducible. | `none` |
 | `execution_replay.require_proof` | A gap is verified only by execution proof, so a gap with no explicit link stays published. | `false` |
 | `traces.operator_actor_id`, `traces.run_owners` | Also used by `kfactory experience import` for the audited operator and delegated run owners. | empty |
@@ -519,6 +526,7 @@ Config and workspace flags are `--config` and `--workspace` on every command tha
 | `kfactory eval replay --baseline <release> --candidate <candidate-id\|release> --dataset <file> --runner fixture\|model --repetitions <n>` | KF-35 operator replay. Replays the dataset against a pinned baseline and a candidate or release, records the trials and a receipt, and prints the report (`--format json\|markdown`, `--out`). `--empty-baseline` compares against no knowledge. `--evaluation-id` makes it idempotent and resumable. `--runner model` is live and needs `--live`, `--repetitions` and `--pass-threshold`. Needs `operator.actor_id`. See [Execution replay](runbooks/execution-replay.md). |
 | `kfactory eval link --gap <id> --case <case-id> --dataset <file>` | Record the explicit link that lets an execution case prove a gap. Immutable, audited, operator only. |
 | `kfactory eval show <comparison-id>` | Receipt and summary of a recorded comparison. Metadata only. |
+| `kfactory metrics learning --from <time> --to <time> [--task-kind <kind>] [--release <sha>] [--breakdown task_kind\|release] --format json\|markdown` | KF-36 learning effectiveness report for the window `[from,to)` in UTC, at most 90 days, default the last 30. Needs `operator.actor_id`. Audited. Prints nothing and fails if the database cannot answer. See [Learning metrics](runbooks/learning-metrics.md). |
 | `kfactory serve --config <file>` | HTTP API. Enqueues signed webhook events using the workspace database. |
 | `kfactory experience import --format native\|otel-json\|trace-json --file <path> [--run-id <id>]` | Operator import of experience events under the configured operator and run owners. Prints counts and reason codes. |
 | `kfactory experience stats` | Event, run, outcome-coverage and receipt counters for the workspace. |
@@ -583,6 +591,7 @@ Bearer token: `Authorization: Bearer <token>`. The token's workspace is the only
 | `POST /v1/feedback/{id}/dismissal` | bearer, reviewer with `actor_id` | `reason_code`, optional `note`. |
 | `GET /v1/evaluations/executions?cursor=&limit=` | bearer, curator or reviewer | KF-35 comparison receipts, 100 per page, oldest first. Metadata only. Agents get 403, another workspace's caller 404, and 503 `execution_replay_unavailable` until storage is configured. |
 | `GET /v1/evaluations/executions/{id}` | bearer, curator or reviewer | One receipt and its summary: counts, rates, per-case outcomes, invalid trials and safety findings by id and stable code. No prompt, knowledge text or per-trial rows. |
+| `GET /v1/metrics/learning?from=&to=&task_kind=&release=&breakdown=` | bearer, curator or reviewer | KF-36 learning effectiveness report: per metric a value, unit, numerator, denominator, sample size and status, with definitions, data completeness and caveats (`schemas/learning-metrics.schema.json`). The workspace is the credential's. Range at most 90 days, default 30. Agents get 403, another workspace's caller 404, invalid input 400 with a stable code, and an unavailable store 503 `metrics_unavailable`. Audited. |
 | `GET /v1/learning-candidates?status=&kind=&cursor=&limit=` | bearer, curator or reviewer | Learning candidate metadata, 100 per page. Disabled answers 503. Agents get 403. |
 | `GET /v1/learning-candidates/{id}` | bearer, curator or reviewer | One candidate with evidencing event IDs. A `procedure-opportunity` candidate adds `extension` with its steps, support, counterexamples, overlap and synthesis receipt. Another workspace's candidate is 404. |
 
@@ -709,6 +718,15 @@ How a candidate release changes whether an agent completes tasks, how the gate r
 - **Reading results.** `kfactory eval show`, `GET /v1/evaluations/executions` and the `execution-replay-*` audit events carry ids, digests and reason codes. `unavailable` means a trial could not be judged: look for `invalid-trial:` reasons, then at the runner and the retrieval path, not at the knowledge.
 - **Live runs** are for investigation. They are labelled `live`, are not reproducible without provider seed support, and never feed the deterministic gate unless `runner: model` is configured with a threshold.
 
+### Learning metrics (KF-36)
+
+What each metric measures, how to read a status, a null and a cohort, and how the report is computed are in [Learning effectiveness metrics](runbooks/learning-metrics.md). Day-2 points:
+
+- **Nothing to enable.** Migration 022 only adds indexes and the route and command are read-only. Tune `metrics.*` to your volumes: the default minimum of 20 runs is for a trend, not a gate.
+- **Check coverage first.** `data_completeness` says how many completed runs had a known and an independent outcome, a recorded revision and retrieval telemetry. A rate over a small fraction of the runs describes that fraction.
+- **Reproduce a number.** The same stored rows, window, filters, `as_of` and `metrics.*` give the same bytes. A later recompute can differ by late arrivals and retention, which the report counts.
+- **Scrape counters only on a private network.** `AKF_METRICS_ADDR` serves process counters with fixed labels. They reset on restart and are not a record.
+
 ## 10. CI and release
 
 Workflows: `.github/workflows/ci.yml`, `.github/workflows/security.yml`, `.github/workflows/release.yml`. Permissions on CI and security are `contents: read`.
@@ -796,7 +814,7 @@ Still deferred, from `docs/plan-status.md`:
 - A graph database, and a required pgvector install.
 - Model training.
 - Billing.
-- Task-level proof that a mined skill improves later runs. Procedure mining records `effectiveness: unmeasured` until replay evaluation (KF-35).
+- Task-level proof that a mined skill improves later runs. Procedure mining records `effectiveness: unmeasured` until replay evaluation (KF-35), and the learning metrics (KF-36) report observations and controlled replay, not causal attribution.
 
 ## 14. Context versus knowledge
 

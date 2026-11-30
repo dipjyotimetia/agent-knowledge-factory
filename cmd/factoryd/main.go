@@ -24,6 +24,8 @@ import (
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/learning/discovery"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/learning/procedure"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/mcpserver"
+	learningmetrics "github.com/dipjyotimetia/agent-knowledge-factory/internal/metrics/learning"
+	"github.com/dipjyotimetia/agent-knowledge-factory/internal/metrics/telemetry"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/retrieval"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/runtime"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/storage/postgres"
@@ -85,6 +87,13 @@ func main() {
 		}
 	}
 
+	// Optional process counters for a scraper. Off unless AKF_METRICS_ADDR is
+	// set, and a non-loopback address needs AKF_METRICS_TOKEN.
+	if err := telemetry.Serve(ctx, log, os.Getenv("AKF_METRICS_ADDR"), os.Getenv("AKF_METRICS_TOKEN")); err != nil {
+		log.Error("metrics endpoint", "err", err)
+		os.Exit(1)
+	}
+
 	authn, err := auth.New(cfg.Tokens)
 	if err != nil {
 		log.Error("auth", "err", err)
@@ -130,6 +139,8 @@ func main() {
 		procedure.Enable(apiServer.Learning, cfg.Learning)
 		// Metadata only: receipts and summaries of execution replay.
 		apiServer.Replay = &replay.Store{DB: appDB, Workspace: cfg.Workspace.ID}
+		// Read-only learning effectiveness report, computed from stored rows.
+		apiServer.Metrics = learningmetrics.New(appDB, cfg.Workspace.ID, cfg.Metrics)
 	}
 	var startFn func(context.Context, string) error
 	if appDB != nil && os.Getenv("AKF_PAUSE_INTAKE") != "1" {

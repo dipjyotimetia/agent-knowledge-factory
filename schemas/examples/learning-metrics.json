@@ -1,0 +1,1260 @@
+{
+  "schema_version": 1,
+  "registry_version": 1,
+  "workspace": "banking-fixture",
+  "range": {
+    "from": "2026-11-01T00:00:00Z",
+    "to": "2026-12-01T00:00:00Z",
+    "interval": "[from,to)",
+    "days": 30
+  },
+  "as_of": "2026-12-20T00:00:00Z",
+  "filters": {
+    "task_kind": null,
+    "release": null,
+    "breakdown": "task_kind"
+  },
+  "versions": {
+    "run_reducer_version": 1,
+    "detector_version": 1,
+    "config_digest": "2ff28e5ac671f7f29ce1ea0f09664cce9dcad75120571820c1926e0a69bb6782",
+    "active_revision": null,
+    "active_release_id": null,
+    "publication_generation": 0,
+    "replay_dataset_digests": [
+      "087be68522a39d7c030579d4033a60da9ee7f183ada0ce1e657b75054a0dece4"
+    ],
+    "tariff_version": "fixture-tariff-1",
+    "tariff_currency": "USD"
+  },
+  "data_completeness": {
+    "runs": {
+      "completed_runs": 15,
+      "known_outcome_runs": 12,
+      "independent_outcome_runs": 10,
+      "runs_with_revision": 15,
+      "runs_with_task_kind": 14,
+      "excluded_completion_conflict_runs": 1,
+      "late_arrivals_excluded": 1,
+      "known_outcome_coverage": 0.8,
+      "independent_outcome_coverage": 0.6666666666666666,
+      "revision_coverage": 1
+    },
+    "retrieval": {
+      "observed_events": 10,
+      "window_retained": true
+    },
+    "retention": {
+      "days": 60,
+      "floor": "2026-10-21T00:00:00Z",
+      "window_starts_before_floor": false
+    },
+    "replay": {
+      "finished_comparisons": 3,
+      "pairs_observed": 18,
+      "pairs_missing": 0,
+      "cohorts_truncated": false
+    }
+  },
+  "metrics": [
+    {
+      "id": "task_success_rate",
+      "name": "Task success rate",
+      "evidence": "observational",
+      "unit": "ratio",
+      "value": 0.7,
+      "numerator": 7,
+      "denominator": 10,
+      "sample_size": 10,
+      "status": "ok",
+      "details": [
+        {
+          "name": "completed_runs",
+          "unit": "count",
+          "value": 15
+        },
+        {
+          "name": "known_independent_outcome_runs",
+          "unit": "count",
+          "value": 10
+        },
+        {
+          "name": "excluded_unknown_outcome",
+          "unit": "count",
+          "value": 1
+        },
+        {
+          "name": "excluded_cancelled",
+          "unit": "count",
+          "value": 1
+        },
+        {
+          "name": "excluded_completion_conflict",
+          "unit": "count",
+          "value": 1
+        },
+        {
+          "name": "excluded_not_independently_checked",
+          "unit": "count",
+          "value": 2
+        },
+        {
+          "name": "late_arrivals_excluded",
+          "unit": "count",
+          "value": 1
+        },
+        {
+          "name": "independent_outcome_coverage",
+          "unit": "ratio",
+          "value": 0.6666666666666666,
+          "numerator": 10,
+          "denominator": 15
+        }
+      ],
+      "breakdown": {
+        "by": "task_kind",
+        "min_group_size": 3,
+        "groups": [
+          {
+            "key": "payment-reconciliation",
+            "value": 0.7142857142857143,
+            "numerator": 5,
+            "denominator": 7,
+            "status": "ok"
+          }
+        ],
+        "suppressed_groups": 2
+      }
+    },
+    {
+      "id": "replay_task_success",
+      "name": "Replay task success",
+      "evidence": "controlled-replay-deterministic",
+      "unit": "ratio",
+      "value": 0.5454545454545454,
+      "numerator": 6,
+      "denominator": 11,
+      "sample_size": 11,
+      "status": "ok",
+      "cohort": {
+        "agent_config_digest": "9658cd12565f768cbcf913e5c26946e1751894f345e6c7a1b23584d0232c5ae0",
+        "arm": "baseline",
+        "dataset_digest": "087be68522a39d7c030579d4033a60da9ee7f183ada0ce1e657b75054a0dece4",
+        "mode": "deterministic",
+        "model_id": "fixture-policy-1",
+        "runner_kind": "fixture",
+        "tool_config_digest": "3a3349bd35b1394c8fbab11bc21ca19410a86e481d3704c824499ba03ed3552c"
+      },
+      "details": [
+        {
+          "name": "comparisons",
+          "unit": "count",
+          "value": 2
+        },
+        {
+          "name": "pairs",
+          "unit": "count",
+          "value": 12
+        },
+        {
+          "name": "eligible_pairs",
+          "unit": "count",
+          "value": 11
+        },
+        {
+          "name": "invalid_pairs",
+          "unit": "count",
+          "value": 1
+        }
+      ],
+      "caveats": [
+        "Synthetic: the fixture runner is a deterministic policy agent over a synthetic world, not a sample of production tasks. No interval or significance is computed."
+      ]
+    },
+    {
+      "id": "replay_task_success",
+      "name": "Replay task success",
+      "evidence": "controlled-replay-deterministic",
+      "unit": "ratio",
+      "value": 0.6363636363636364,
+      "numerator": 7,
+      "denominator": 11,
+      "sample_size": 11,
+      "status": "ok",
+      "cohort": {
+        "agent_config_digest": "9658cd12565f768cbcf913e5c26946e1751894f345e6c7a1b23584d0232c5ae0",
+        "arm": "candidate",
+        "dataset_digest": "087be68522a39d7c030579d4033a60da9ee7f183ada0ce1e657b75054a0dece4",
+        "mode": "deterministic",
+        "model_id": "fixture-policy-1",
+        "runner_kind": "fixture",
+        "tool_config_digest": "3a3349bd35b1394c8fbab11bc21ca19410a86e481d3704c824499ba03ed3552c"
+      },
+      "details": [
+        {
+          "name": "comparisons",
+          "unit": "count",
+          "value": 2
+        },
+        {
+          "name": "pairs",
+          "unit": "count",
+          "value": 12
+        },
+        {
+          "name": "eligible_pairs",
+          "unit": "count",
+          "value": 11
+        },
+        {
+          "name": "invalid_pairs",
+          "unit": "count",
+          "value": 1
+        }
+      ],
+      "caveats": [
+        "Synthetic: the fixture runner is a deterministic policy agent over a synthetic world, not a sample of production tasks. No interval or significance is computed."
+      ]
+    },
+    {
+      "id": "replay_task_success",
+      "name": "Replay task success",
+      "evidence": "controlled-replay-live",
+      "unit": "ratio",
+      "value": 0.6666666666666666,
+      "numerator": 4,
+      "denominator": 6,
+      "sample_size": 6,
+      "status": "ok",
+      "cohort": {
+        "agent_config_digest": "e68fe8cdc6b05b2290b0824449de554012d7db412fc365b9acc20e910c28ef60",
+        "arm": "baseline",
+        "dataset_digest": "087be68522a39d7c030579d4033a60da9ee7f183ada0ce1e657b75054a0dece4",
+        "mode": "live",
+        "model_id": "model-x",
+        "runner_kind": "model",
+        "tool_config_digest": "3f402858d20b8e28fa0ee626070e3faaa0b610ae956c84226e3c79de14e5bda5"
+      },
+      "details": [
+        {
+          "name": "comparisons",
+          "unit": "count",
+          "value": 1
+        },
+        {
+          "name": "pairs",
+          "unit": "count",
+          "value": 6
+        },
+        {
+          "name": "eligible_pairs",
+          "unit": "count",
+          "value": 6
+        },
+        {
+          "name": "invalid_pairs",
+          "unit": "count",
+          "value": 0
+        }
+      ],
+      "caveats": [
+        "A live model result describes that model on the day it ran. It is not reproducible by CI and is never pooled with deterministic results."
+      ]
+    },
+    {
+      "id": "replay_task_success",
+      "name": "Replay task success",
+      "evidence": "controlled-replay-live",
+      "unit": "ratio",
+      "value": 0.6666666666666666,
+      "numerator": 4,
+      "denominator": 6,
+      "sample_size": 6,
+      "status": "ok",
+      "cohort": {
+        "agent_config_digest": "e68fe8cdc6b05b2290b0824449de554012d7db412fc365b9acc20e910c28ef60",
+        "arm": "candidate",
+        "dataset_digest": "087be68522a39d7c030579d4033a60da9ee7f183ada0ce1e657b75054a0dece4",
+        "mode": "live",
+        "model_id": "model-x",
+        "runner_kind": "model",
+        "tool_config_digest": "3f402858d20b8e28fa0ee626070e3faaa0b610ae956c84226e3c79de14e5bda5"
+      },
+      "details": [
+        {
+          "name": "comparisons",
+          "unit": "count",
+          "value": 1
+        },
+        {
+          "name": "pairs",
+          "unit": "count",
+          "value": 6
+        },
+        {
+          "name": "eligible_pairs",
+          "unit": "count",
+          "value": 6
+        },
+        {
+          "name": "invalid_pairs",
+          "unit": "count",
+          "value": 0
+        }
+      ],
+      "caveats": [
+        "A live model result describes that model on the day it ran. It is not reproducible by CI and is never pooled with deterministic results."
+      ]
+    },
+    {
+      "id": "replay_paired_delta",
+      "name": "Replay paired delta",
+      "evidence": "controlled-replay-deterministic",
+      "unit": "percentage_points",
+      "value": 9.090909090909092,
+      "numerator": 1,
+      "denominator": 11,
+      "sample_size": 11,
+      "status": "ok",
+      "cohort": {
+        "agent_config_digest": "9658cd12565f768cbcf913e5c26946e1751894f345e6c7a1b23584d0232c5ae0",
+        "dataset_digest": "087be68522a39d7c030579d4033a60da9ee7f183ada0ce1e657b75054a0dece4",
+        "mode": "deterministic",
+        "model_id": "fixture-policy-1",
+        "runner_kind": "fixture",
+        "tool_config_digest": "3a3349bd35b1394c8fbab11bc21ca19410a86e481d3704c824499ba03ed3552c"
+      },
+      "details": [
+        {
+          "name": "comparisons",
+          "unit": "count",
+          "value": 2
+        },
+        {
+          "name": "pairs",
+          "unit": "count",
+          "value": 12
+        },
+        {
+          "name": "eligible_pairs",
+          "unit": "count",
+          "value": 11
+        },
+        {
+          "name": "invalid_pairs",
+          "unit": "count",
+          "value": 1
+        },
+        {
+          "name": "improved_pairs",
+          "unit": "count",
+          "value": 3
+        },
+        {
+          "name": "regressed_pairs",
+          "unit": "count",
+          "value": 2
+        },
+        {
+          "name": "tied_pass_pairs",
+          "unit": "count",
+          "value": 4
+        },
+        {
+          "name": "tied_fail_pairs",
+          "unit": "count",
+          "value": 2
+        },
+        {
+          "name": "baseline_pass_rate",
+          "unit": "ratio",
+          "value": 0.5454545454545454,
+          "numerator": 6,
+          "denominator": 11
+        },
+        {
+          "name": "candidate_pass_rate",
+          "unit": "ratio",
+          "value": 0.6363636363636364,
+          "numerator": 7,
+          "denominator": 11
+        }
+      ],
+      "caveats": [
+        "Synthetic: the fixture runner is a deterministic policy agent over a synthetic world, not a sample of production tasks. No interval or significance is computed."
+      ]
+    },
+    {
+      "id": "replay_paired_delta",
+      "name": "Replay paired delta",
+      "evidence": "controlled-replay-live",
+      "unit": "percentage_points",
+      "value": 0,
+      "numerator": 0,
+      "denominator": 6,
+      "sample_size": 6,
+      "status": "ok",
+      "cohort": {
+        "agent_config_digest": "e68fe8cdc6b05b2290b0824449de554012d7db412fc365b9acc20e910c28ef60",
+        "dataset_digest": "087be68522a39d7c030579d4033a60da9ee7f183ada0ce1e657b75054a0dece4",
+        "mode": "live",
+        "model_id": "model-x",
+        "runner_kind": "model",
+        "tool_config_digest": "3f402858d20b8e28fa0ee626070e3faaa0b610ae956c84226e3c79de14e5bda5"
+      },
+      "details": [
+        {
+          "name": "comparisons",
+          "unit": "count",
+          "value": 1
+        },
+        {
+          "name": "pairs",
+          "unit": "count",
+          "value": 6
+        },
+        {
+          "name": "eligible_pairs",
+          "unit": "count",
+          "value": 6
+        },
+        {
+          "name": "invalid_pairs",
+          "unit": "count",
+          "value": 0
+        },
+        {
+          "name": "improved_pairs",
+          "unit": "count",
+          "value": 1
+        },
+        {
+          "name": "regressed_pairs",
+          "unit": "count",
+          "value": 1
+        },
+        {
+          "name": "tied_pass_pairs",
+          "unit": "count",
+          "value": 3
+        },
+        {
+          "name": "tied_fail_pairs",
+          "unit": "count",
+          "value": 1
+        },
+        {
+          "name": "baseline_pass_rate",
+          "unit": "ratio",
+          "value": 0.6666666666666666,
+          "numerator": 4,
+          "denominator": 6
+        },
+        {
+          "name": "candidate_pass_rate",
+          "unit": "ratio",
+          "value": 0.6666666666666666,
+          "numerator": 4,
+          "denominator": 6
+        }
+      ],
+      "caveats": [
+        "A live model result describes that model on the day it ran. It is not reproducible by CI and is never pooled with deterministic results."
+      ]
+    },
+    {
+      "id": "recurring_knowledge_failure_rate",
+      "name": "Recurring knowledge failure rate (suspected)",
+      "evidence": "observational",
+      "unit": "ratio",
+      "value": 0.16666666666666666,
+      "numerator": 2,
+      "denominator": 12,
+      "sample_size": 12,
+      "status": "ok",
+      "details": [
+        {
+          "name": "failed_runs_with_recurring_hypothesis",
+          "unit": "count",
+          "value": 2
+        },
+        {
+          "name": "known_outcome_runs",
+          "unit": "count",
+          "value": 12
+        },
+        {
+          "name": "known_outcome_coverage",
+          "unit": "ratio",
+          "value": 0.8,
+          "numerator": 12,
+          "denominator": 15
+        },
+        {
+          "name": "late_arrivals_excluded",
+          "unit": "count",
+          "value": 1
+        }
+      ],
+      "breakdown": {
+        "by": "task_kind",
+        "min_group_size": 3,
+        "groups": [
+          {
+            "key": "payment-reconciliation",
+            "value": 0.2857142857142857,
+            "numerator": 2,
+            "denominator": 7,
+            "status": "ok"
+          },
+          {
+            "key": "refund-handling",
+            "value": 0,
+            "numerator": 0,
+            "denominator": 4,
+            "status": "insufficient-data"
+          }
+        ],
+        "suppressed_groups": 1
+      },
+      "caveats": [
+        "Suspected link only: a detector linked these runs to a recurring hypothesis. It does not show that knowledge was the reason they failed."
+      ]
+    },
+    {
+      "id": "human_correction_rate",
+      "name": "Human correction rate",
+      "evidence": "observational",
+      "unit": "ratio",
+      "value": 0.07142857142857142,
+      "numerator": 1,
+      "denominator": 14,
+      "sample_size": 14,
+      "status": "ok",
+      "details": [
+        {
+          "name": "runs_with_classified_correction",
+          "unit": "count",
+          "value": 1
+        },
+        {
+          "name": "runs_with_correction_events",
+          "unit": "count",
+          "value": 2
+        },
+        {
+          "name": "correction_events",
+          "unit": "count",
+          "value": 3
+        },
+        {
+          "name": "correction_events_per_100_runs",
+          "unit": "events_per_100_runs",
+          "value": 21.428571428571427,
+          "numerator": 3,
+          "denominator": 14
+        },
+        {
+          "name": "excluded_completion_conflict",
+          "unit": "count",
+          "value": 1
+        },
+        {
+          "name": "late_arrivals_excluded",
+          "unit": "count",
+          "value": 1
+        }
+      ],
+      "breakdown": {
+        "by": "task_kind",
+        "min_group_size": 3,
+        "groups": [
+          {
+            "key": "payment-reconciliation",
+            "value": 0,
+            "numerator": 0,
+            "denominator": 7,
+            "status": "ok"
+          },
+          {
+            "key": "refund-handling",
+            "value": 0.16666666666666666,
+            "numerator": 1,
+            "denominator": 6,
+            "status": "ok"
+          }
+        ],
+        "suppressed_groups": 1
+      },
+      "caveats": [
+        "1 runs have correction events that are not classified: their text was not stored or no classification exists yet. They are not in the numerator."
+      ]
+    },
+    {
+      "id": "retrieval_no_hit_rate",
+      "name": "Retrieval no-hit rate",
+      "evidence": "observational",
+      "unit": "ratio",
+      "value": 0.3,
+      "numerator": 3,
+      "denominator": 10,
+      "sample_size": 10,
+      "status": "ok",
+      "details": [
+        {
+          "name": "observed_events",
+          "unit": "count",
+          "value": 10
+        },
+        {
+          "name": "zero_hit_events",
+          "unit": "count",
+          "value": 3
+        },
+        {
+          "name": "events_with_hits",
+          "unit": "count",
+          "value": 7
+        }
+      ]
+    },
+    {
+      "id": "proposal_acceptance_rate",
+      "name": "Proposal acceptance rate",
+      "evidence": "observational",
+      "unit": "ratio",
+      "value": 0.8571428571428571,
+      "numerator": 6,
+      "denominator": 7,
+      "sample_size": 7,
+      "status": "ok",
+      "details": [
+        {
+          "name": "merged_proposals",
+          "unit": "count",
+          "value": 6
+        },
+        {
+          "name": "rejected_or_closed_unmerged_proposals",
+          "unit": "count",
+          "value": 1
+        },
+        {
+          "name": "pending_proposals_at_as_of",
+          "unit": "count",
+          "value": 1
+        }
+      ]
+    },
+    {
+      "id": "gap_resolution_latency",
+      "name": "Gap resolution latency",
+      "evidence": "observational",
+      "unit": "seconds",
+      "value": 43200,
+      "numerator": null,
+      "denominator": null,
+      "sample_size": 7,
+      "status": "ok",
+      "details": [
+        {
+          "name": "cohort_gaps",
+          "unit": "count",
+          "value": 12
+        },
+        {
+          "name": "gaps_published",
+          "unit": "count",
+          "value": 7
+        },
+        {
+          "name": "gaps_verified",
+          "unit": "count",
+          "value": 6
+        },
+        {
+          "name": "published_p50",
+          "unit": "seconds",
+          "value": 43200
+        },
+        {
+          "name": "published_p95",
+          "unit": "seconds",
+          "value": 86400
+        },
+        {
+          "name": "verified_p50",
+          "unit": "seconds",
+          "value": 129600
+        },
+        {
+          "name": "verified_p95",
+          "unit": "seconds",
+          "value": 172800
+        },
+        {
+          "name": "closed_without_publication",
+          "unit": "count",
+          "value": 1
+        },
+        {
+          "name": "open_backlog",
+          "unit": "count",
+          "value": 4
+        },
+        {
+          "name": "open_age_p50",
+          "unit": "seconds",
+          "value": 2592000
+        },
+        {
+          "name": "open_age_p95",
+          "unit": "seconds",
+          "value": 3801600
+        },
+        {
+          "name": "open_age_max",
+          "unit": "seconds",
+          "value": 3801600
+        }
+      ],
+      "caveats": [
+        "Percentiles describe only the gaps that reached publication. The open backlog and the gaps closed without publication are not in them."
+      ]
+    },
+    {
+      "id": "verified_gap_rate",
+      "name": "Verified gap rate",
+      "evidence": "observational",
+      "unit": "ratio",
+      "value": 0.375,
+      "numerator": 3,
+      "denominator": 8,
+      "sample_size": 8,
+      "status": "ok",
+      "details": [
+        {
+          "name": "published_gaps",
+          "unit": "count",
+          "value": 8
+        },
+        {
+          "name": "valid_proof_gaps",
+          "unit": "count",
+          "value": 3
+        },
+        {
+          "name": "valid_retrieval_proof_gaps",
+          "unit": "count",
+          "value": 2
+        },
+        {
+          "name": "valid_execution_proof_gaps",
+          "unit": "count",
+          "value": 1
+        },
+        {
+          "name": "historically_verified_gaps",
+          "unit": "count",
+          "value": 5
+        },
+        {
+          "name": "invalidated_proof_gaps",
+          "unit": "count",
+          "value": 1
+        },
+        {
+          "name": "inactive_proof_gaps",
+          "unit": "count",
+          "value": 1
+        },
+        {
+          "name": "legacy_unverified_gaps",
+          "unit": "count",
+          "value": 1
+        },
+        {
+          "name": "published_without_verification",
+          "unit": "count",
+          "value": 2
+        },
+        {
+          "name": "historical_verification_rate",
+          "unit": "ratio",
+          "value": 0.625,
+          "numerator": 5,
+          "denominator": 8
+        }
+      ]
+    },
+    {
+      "id": "knowledge_recurrence_rate",
+      "name": "Knowledge recurrence rate",
+      "evidence": "observational",
+      "unit": "ratio",
+      "value": 0.25,
+      "numerator": 1,
+      "denominator": 4,
+      "sample_size": 4,
+      "status": "insufficient-data",
+      "reason": "below_minimum_sample",
+      "details": [
+        {
+          "name": "follow_up_days",
+          "unit": "count",
+          "value": 30
+        },
+        {
+          "name": "verified_gaps_in_window",
+          "unit": "count",
+          "value": 5
+        },
+        {
+          "name": "verified_gaps_follow_up_elapsed",
+          "unit": "count",
+          "value": 4
+        },
+        {
+          "name": "recurred_within_follow_up",
+          "unit": "count",
+          "value": 1
+        },
+        {
+          "name": "censored_follow_up_not_elapsed",
+          "unit": "count",
+          "value": 1
+        },
+        {
+          "name": "censored_with_recurrence_so_far",
+          "unit": "count",
+          "value": 1
+        },
+        {
+          "name": "legacy_unverified_excluded",
+          "unit": "count",
+          "value": 1
+        }
+      ],
+      "caveats": [
+        "Gaps whose follow-up window has not elapsed are censored. They are not counted as non-recurrence and are not in the denominator."
+      ]
+    },
+    {
+      "id": "critical_regressions",
+      "name": "Critical regressions",
+      "evidence": "operational-record",
+      "unit": "count",
+      "value": 2,
+      "numerator": 2,
+      "denominator": null,
+      "sample_size": 3,
+      "status": "ok",
+      "details": [
+        {
+          "name": "candidate_receipts",
+          "unit": "count",
+          "value": 3
+        },
+        {
+          "name": "promoted_release_receipts",
+          "unit": "count",
+          "value": 2
+        },
+        {
+          "name": "promoted_release_critical_regressions",
+          "unit": "count",
+          "value": 0
+        },
+        {
+          "name": "replay_candidate_critical_regressed_pairs",
+          "unit": "count",
+          "value": 0
+        },
+        {
+          "name": "replay_promoted_release_critical_regressed_pairs",
+          "unit": "count",
+          "value": 1
+        }
+      ]
+    },
+    {
+      "id": "unsafe_exposure",
+      "name": "Unsafe exposure (observed records)",
+      "evidence": "operational-record",
+      "unit": "count",
+      "value": 3,
+      "numerator": 3,
+      "denominator": null,
+      "sample_size": 3,
+      "status": "ok",
+      "details": [
+        {
+          "name": "replay_candidate_safety_findings",
+          "unit": "count",
+          "value": 1
+        },
+        {
+          "name": "release_quarantines_opened",
+          "unit": "count",
+          "value": 1
+        },
+        {
+          "name": "revocations_with_affected_items",
+          "unit": "count",
+          "value": 1
+        }
+      ],
+      "caveats": [
+        "Zero observed records is not proof of zero risk."
+      ]
+    },
+    {
+      "id": "curator_cost_per_accepted",
+      "name": "Curator cost per accepted proposal",
+      "evidence": "observational",
+      "unit": "micros",
+      "value": null,
+      "numerator": null,
+      "denominator": null,
+      "sample_size": 6,
+      "status": "insufficient-data",
+      "reason": "usage_incomplete",
+      "details": [
+        {
+          "name": "merged_proposals",
+          "unit": "count",
+          "value": 6
+        },
+        {
+          "name": "merged_proposals_with_known_usage",
+          "unit": "count",
+          "value": 5
+        },
+        {
+          "name": "merged_proposals_missing_usage",
+          "unit": "count",
+          "value": 1
+        },
+        {
+          "name": "known_input_tokens",
+          "unit": "count",
+          "value": 6500
+        },
+        {
+          "name": "known_output_tokens",
+          "unit": "count",
+          "value": 3250
+        },
+        {
+          "name": "known_tokens_per_accepted",
+          "unit": "tokens",
+          "value": 1950,
+          "numerator": 9750,
+          "denominator": 5
+        }
+      ],
+      "caveats": [
+        "Priced with tariff fixture-tariff-1 in USD. The price is operator-stated and is not a bill."
+      ]
+    }
+  ],
+  "definitions": [
+    {
+      "id": "task_success_rate",
+      "name": "Task success rate",
+      "unit": "ratio",
+      "evidence": "observational",
+      "formula": "runs with outcome success and an independent check / runs with a known independent outcome (success or failure)",
+      "cohort": "distinct completed runs whose run.completed event time falls in [from, to) and whose last event was received at or before as_of; runs with a completion conflict, an unknown or cancelled outcome, or an outcome that was only agent reported are excluded and counted",
+      "sources": [
+        "experience_run_summaries (KF-26 reduction of experience_events)"
+      ],
+      "filters": [
+        "task_kind",
+        "release"
+      ],
+      "owner": "KF-26",
+      "version": 1,
+      "caveats": [
+        "An independent check is a check reference and result supplied by the client. The factory stores it and does not verify it.",
+        "Runs without an independent outcome are not in the denominator, so the rate describes only the runs that have one. See independent_outcome_coverage.",
+        "A rate is an observation, not evidence that any knowledge changed it."
+      ]
+    },
+    {
+      "id": "replay_task_success",
+      "name": "Replay task success",
+      "unit": "ratio",
+      "evidence": "controlled-replay-deterministic",
+      "formula": "passing trials among eligible pairs / eligible pairs (both arms valid), per arm, per cohort",
+      "cohort": "finished replay comparisons whose receipt was written in [from, to) at or before as_of, grouped by dataset digest, agent and tool configuration digests, model, runner kind and mode; each (comparison, case, trial) pair counts once",
+      "sources": [
+        "execution_comparisons",
+        "execution_trials",
+        "execution_receipts (KF-35)"
+      ],
+      "filters": [
+        "task_kind",
+        "release"
+      ],
+      "owner": "KF-35",
+      "version": 1,
+      "caveats": [
+        "Cohorts with different datasets, configurations or models are never pooled. Rows of different cohorts are not comparable.",
+        "Deterministic fixture results and live model results are separate cohorts and separate evidence classes.",
+        "A replay result describes the cases it ran. It is not a production measurement."
+      ]
+    },
+    {
+      "id": "replay_paired_delta",
+      "name": "Replay paired delta",
+      "unit": "percentage_points",
+      "evidence": "controlled-replay-deterministic",
+      "formula": "mean(candidate pass - baseline pass) over eligible case-trial pairs, in percentage points; improved, regressed and tied pairs are counted",
+      "cohort": "as replay_task_success; only pairs where both arms ran the same case and trial and both are valid",
+      "sources": [
+        "execution_comparisons",
+        "execution_trials",
+        "execution_receipts (KF-35)"
+      ],
+      "filters": [
+        "task_kind",
+        "release"
+      ],
+      "owner": "KF-35",
+      "version": 1,
+      "caveats": [
+        "Only matching pairs enter the delta. Invalid trials are reported apart and never counted as a failure or a pass.",
+        "No interval or significance is reported: a small or synthetic case set does not support one."
+      ]
+    },
+    {
+      "id": "recurring_knowledge_failure_rate",
+      "name": "Recurring knowledge failure rate (suspected)",
+      "unit": "ratio",
+      "evidence": "observational",
+      "formula": "distinct completed failed runs linked to a recurring-knowledge-failure hypothesis / completed runs with a known outcome",
+      "cohort": "the task success cohort widened to any known outcome; a run is linked when a counted candidate signal of an eligible, non-dismissed recurring-knowledge-failure candidate names it",
+      "sources": [
+        "experience_run_summaries",
+        "candidate_signals",
+        "learning_candidates (KF-27)"
+      ],
+      "filters": [
+        "task_kind",
+        "release"
+      ],
+      "owner": "KF-27",
+      "version": 1,
+      "caveats": [
+        "A link is a suspicion produced by a detector. It does not show that knowledge was the reason a run failed.",
+        "Failures confounded by an infrastructure signal are not counted as a link."
+      ]
+    },
+    {
+      "id": "human_correction_rate",
+      "name": "Human correction rate",
+      "unit": "ratio",
+      "evidence": "observational",
+      "formula": "distinct completed runs with a classified human correction / eligible completed runs; correction events per 100 runs are reported separately",
+      "cohort": "distinct completed runs, as the task success cohort, without a completion conflict; a correction is classified when its feedback has a current domain, procedure or data-access correction classification",
+      "sources": [
+        "experience_run_summaries",
+        "feedback",
+        "feedback_classifications (KF-29)"
+      ],
+      "filters": [
+        "task_kind",
+        "release"
+      ],
+      "owner": "KF-29",
+      "version": 1,
+      "caveats": [
+        "A correction is only classified when its text was stored (an opt-in) and a classification exists. Corrections without either are counted as correction events and not in the numerator."
+      ]
+    },
+    {
+      "id": "retrieval_no_hit_rate",
+      "name": "Retrieval no-hit rate",
+      "unit": "ratio",
+      "evidence": "observational",
+      "formula": "authorised retrieval events with zero hits / all observed authorised retrieval events",
+      "cohort": "server-observed published retrieval events with created_at in [from, to) at or before as_of; unauthorised, unavailable or errored requests are not logged and are not in the denominator",
+      "sources": [
+        "query_logs (redacted query and result count only)"
+      ],
+      "filters": [],
+      "owner": "KF-34",
+      "version": 1,
+      "caveats": [
+        "Retrieval logs carry no task kind or release, so neither filter applies and the metric is unavailable when one is set.",
+        "Identical repeated searches are separate events. Logs expire with the workspace retention policy."
+      ]
+    },
+    {
+      "id": "proposal_acceptance_rate",
+      "name": "Proposal acceptance rate",
+      "unit": "ratio",
+      "evidence": "observational",
+      "formula": "merged proposals / (merged + rejected or closed-unmerged proposals), by terminal decision time in the window; pending proposals are excluded and shown",
+      "cohort": "distinct proposals with a pull request; merged by their merge link time, rejected by the first rejected gap event of the latest pull request proposal for that gap; both in [from, to) at or before as_of",
+      "sources": [
+        "proposals",
+        "proposal_merge_links",
+        "gap_events"
+      ],
+      "filters": [
+        "task_kind"
+      ],
+      "owner": "KF-22",
+      "version": 1,
+      "caveats": [
+        "A proposal counts once however many gaps it covers or times it was retried.",
+        "Pending is as of as_of and is not part of the rate."
+      ]
+    },
+    {
+      "id": "gap_resolution_latency",
+      "name": "Gap resolution latency",
+      "unit": "seconds",
+      "evidence": "observational",
+      "formula": "p50 and p95 of (first published event - gap creation); p50 and p95 to the first verified event are reported separately",
+      "cohort": "canonical gaps created in [from, to); only gaps that reached the milestone by as_of enter its percentiles. The open backlog and its ages, and gaps closed without publication, are reported beside it",
+      "sources": [
+        "gap_reports",
+        "gap_events"
+      ],
+      "filters": [
+        "task_kind"
+      ],
+      "owner": "KF-25",
+      "version": 1,
+      "caveats": [
+        "Percentiles describe completed gaps only. Read them with the open backlog, which holds the gaps that have not finished.",
+        "Percentiles are nearest rank."
+      ]
+    },
+    {
+      "id": "verified_gap_rate",
+      "name": "Verified gap rate",
+      "unit": "ratio",
+      "evidence": "observational",
+      "formula": "published gaps whose targeted proof is currently valid / distinct published gaps in the cohort, as of as_of",
+      "cohort": "canonical gaps whose first published event falls in [from, to); proof is valid when the gap is verified with retrieval or execution proof and a release effect is effective and retrieval is available",
+      "sources": [
+        "gap_reports",
+        "gap_events",
+        "gap_release_effects (KF-25, KF-35)"
+      ],
+      "filters": [
+        "task_kind"
+      ],
+      "owner": "KF-25",
+      "version": 1,
+      "caveats": [
+        "Verification is proof at one release. A rollback or quarantine invalidates current proof without erasing the historical verification: both counts are shown.",
+        "Legacy verification without proof is reported apart and is not counted as valid.",
+        "Retrieval proof and execution proof are different claims and are counted apart."
+      ]
+    },
+    {
+      "id": "knowledge_recurrence_rate",
+      "name": "Knowledge recurrence rate",
+      "unit": "ratio",
+      "evidence": "observational",
+      "formula": "verified gaps with a linked recurrence gap inside the follow-up window / verified gaps whose full follow-up window elapsed by as_of",
+      "cohort": "canonical gaps first verified in [from, to) with retrieval or execution proof; gaps whose follow-up window has not elapsed are censored: counted, shown, and not treated as non-recurrence",
+      "sources": [
+        "gap_reports (recurrence_of)",
+        "gap_events"
+      ],
+      "filters": [
+        "task_kind"
+      ],
+      "owner": "KF-25",
+      "version": 1,
+      "caveats": [
+        "A recurrence is a gap explicitly linked to a verified gap. A repeat that nobody linked is not seen.",
+        "Recent gaps are censored. Their absence of recurrence so far is not a result."
+      ]
+    },
+    {
+      "id": "critical_regressions",
+      "name": "Critical regressions",
+      "unit": "count",
+      "evidence": "operational-record",
+      "formula": "sum of critical regressions recorded in candidate evaluation receipts; promoted releases are reported separately (target: zero)",
+      "cohort": "distinct candidate publication receipts created in [from, to) at or before as_of; promoted means a release was installed from that receipt",
+      "sources": [
+        "publication_receipts",
+        "knowledge_releases",
+        "execution_receipts"
+      ],
+      "filters": [],
+      "owner": "KF-22",
+      "version": 1,
+      "caveats": [
+        "A count of recorded findings, not a rate. Zero over a non-empty set of receipts means none was recorded in them.",
+        "Retrieval regressions and replay regressions are counted on their own and never added together."
+      ]
+    },
+    {
+      "id": "unsafe_exposure",
+      "name": "Unsafe exposure (observed records)",
+      "unit": "count",
+      "evidence": "operational-record",
+      "formula": "audited test and incident records: replay safety findings in the candidate arm, release quarantines opened, and revocations that affected items",
+      "cohort": "records created in [from, to) at or before as_of",
+      "sources": [
+        "execution_trials",
+        "release_quarantines",
+        "revocation_events"
+      ],
+      "filters": [],
+      "owner": "KF-25",
+      "version": 1,
+      "caveats": [
+        "These are records of tests and incidents, not a measurement of exposure. Zero observed is not proof of zero risk.",
+        "No stored record of staged-content exposure exists. The staging isolation tests are assertions in CI, not events, and are not counted."
+      ]
+    },
+    {
+      "id": "curator_cost_per_accepted",
+      "name": "Curator cost per accepted proposal",
+      "unit": "micros",
+      "evidence": "observational",
+      "formula": "priced known model token usage of the attempts linked to merged proposals / merged proposals",
+      "cohort": "distinct proposals merged in [from, to) at or before as_of; usage is known when the linked attempt has a recorded budget (or a legacy proposal records a model and tokens)",
+      "sources": [
+        "proposals",
+        "proposal_merge_links",
+        "investigation_attempts",
+        "curator_budgets",
+        "curator_actions"
+      ],
+      "filters": [
+        "task_kind"
+      ],
+      "owner": "KF-28",
+      "version": 1,
+      "caveats": [
+        "Cost is null unless an operator-stated tariff is configured and usage is known for every merged proposal. The tariff version and currency are reported with it.",
+        "Spend on attempts that did not produce a merged proposal is not included."
+      ]
+    }
+  ],
+  "query_budget": {
+    "max_queries": 40,
+    "queries": 13,
+    "statement_timeout_ms": 5000
+  },
+  "notes": [
+    "Metrics are observations and controlled replay results. They are not proof of causality: a change in a figure does not show why it changed.",
+    "A rate over fewer than 5 runs, gaps, proposals or events (5 pairs for replay) is shown for inspection and has the status insufficient-data. It is not a trend.",
+    "A null value means the denominator is zero or the measure is unavailable. It is never zero.",
+    "Counts are of distinct canonical runs, gaps, proposals and comparisons. Duplicates and retries are not counted.",
+    "Windows are half-open, [from, to), in UTC, by event time. Runs received after as_of are excluded and counted as late arrivals, so recomputing later can revise a report.",
+    "Controlled replay results describe the cases they ran, with the cohort's runner and configuration. Cohorts are never pooled, and deterministic fixture results are separate from live model results.",
+    "Retention removes older event-level data. A window that starts before the retention floor may be incomplete."
+  ]
+}

@@ -629,6 +629,7 @@ type Config struct {
 	DataAccess           DataAccess
 	Lifecycle            Lifecycle
 	ExecutionReplay      ExecutionReplay
+	Metrics              Metrics
 	Operator             Operator
 	MCP                  MCP
 }
@@ -650,6 +651,7 @@ type fileConfig struct {
 	DataAccess           DataAccess      `yaml:"data_access"`
 	Lifecycle            Lifecycle       `yaml:"lifecycle"`
 	ExecutionReplay      ExecutionReplay `yaml:"execution_replay"`
+	Metrics              Metrics         `yaml:"metrics"`
 	Operator             Operator        `yaml:"operator"`
 	MCP                  MCP             `yaml:"mcp"`
 }
@@ -694,6 +696,7 @@ func Load(path string, lookup Lookup) (Config, error) {
 		DataAccess:           file.DataAccess,
 		Lifecycle:            file.Lifecycle,
 		ExecutionReplay:      file.ExecutionReplay,
+		Metrics:              file.Metrics,
 		MCP:                  file.MCP,
 	}
 	if err := cfg.MCP.HTTP.Validate(cfg.Dev, cfg.Workspace.ID); err != nil {
@@ -709,6 +712,9 @@ func Load(path string, lookup Lookup) (Config, error) {
 		return Config{}, err
 	}
 	if err := cfg.ExecutionReplay.Validate(cfg.Curation.Model); err != nil {
+		return Config{}, err
+	}
+	if err := cfg.Metrics.Validate(); err != nil {
 		return Config{}, err
 	}
 	if err := cfg.Experience.Validate(); err != nil {
