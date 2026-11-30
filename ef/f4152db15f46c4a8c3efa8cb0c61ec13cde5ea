@@ -1,0 +1,59 @@
+.github/workflows/ci.yml
+  s_a8e8fc900a35a4::t_6668610739e517 126-190
+.gitignore
+  s_a8e8fc900a35a4::t_c4c3caee0486c9 15
+Makefile
+  s_a8e8fc900a35a4::t_afe408202fd43c 4,26-41
+README.md
+  s_a8e8fc900a35a4::t_b938008c6bffed 51-54,60
+docs/adr/0008-banking-showcase.md
+  s_a8e8fc900a35a4::t_4208f4c0bf8234 1-33
+docs/architecture.md
+  s_a8e8fc900a35a4::t_fd4ec235ae3579 93-96
+docs/evaluation.md
+  s_a8e8fc900a35a4::t_8bdf475a25c378 31-64
+docs/operations-guide.md
+  s_a8e8fc900a35a4::t_d5483c5fa58c2a 730-740,752
+docs/plan-status.md
+  s_a8e8fc900a35a4::t_f355548c002f28 87-97
+docs/release-checklist-v2.md
+  s_a8e8fc900a35a4::t_40b074c471f0cb 1-85
+docs/runbooks/banking-showcase-live.md
+  s_a8e8fc900a35a4::t_17f8dce6aaa2ba 1-27
+docs/runbooks/banking-showcase.md
+  s_a8e8fc900a35a4::t_9e9d5a614b2739 1-130
+docs/security.md
+  s_a8e8fc900a35a4::t_10e7d36fe10049 248-261
+examples/banking/README.md
+  s_a8e8fc900a35a4::t_f14803b3a80637 30-145
+internal/demo/cmd/democheck/main.go
+  s_a8e8fc900a35a4::t_2e1d63f5b147f8 1-108
+internal/demo/cmd/democheck/main_test.go
+  s_a8e8fc900a35a4::t_0e781feb301fc0 1-71
+internal/demo/showcase/docs_test.go
+  s_a8e8fc900a35a4::t_3bf45714d62db4 1-79
+internal/demo/showcase/report.go
+  s_a8e8fc900a35a4::t_c1e4a36e9fe3da 341
+internal/demo/showcase_d_test.go
+  s_a8e8fc900a35a4::t_a0ffc1fca2968a 257,265-269
+internal/demo/showcase_f_test.go
+  s_a8e8fc900a35a4::t_1a16af28e4d44d 216
+internal/demo/showcase_scenarios_test.go
+  s_a8e8fc900a35a4::t_d929035fb5f6c4 147,156-160
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "eff4152db15f46c4a8c3efa8cb0c61ec13cde5ea",
+  "prompts": {},
+  "sessions": {
+    "s_a8e8fc900a35a4": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "agent-a4f363a1bd9dd1f74",
+        "model": "unknown"
+      },
+      "human_author": "Dipjyoti Metia <dipjyotimetia@gmail.com>"
+    }
+  }
+}
