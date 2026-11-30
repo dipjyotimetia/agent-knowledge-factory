@@ -12,6 +12,7 @@ import (
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/experience"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/feedback"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/learning/discovery"
+	"github.com/dipjyotimetia/agent-knowledge-factory/internal/learning/procedure"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/storage/postgres"
 	"github.com/spf13/cobra"
 )
@@ -32,7 +33,7 @@ database role. dismiss is an operator action: it uses operator.actor_id and the
 akf_operator database role (AKF_OPERATOR_DATABASE_URL), needs a reason code and
 needs --yes or an interactive confirmation.`,
 	}
-	cmd.AddCommand(newLearningList(), newLearningShow(), newLearningStatus(), newLearningScan(), newLearningDismiss())
+	cmd.AddCommand(newLearningList(), newLearningShow(), newLearningStatus(), newLearningScan(), newLearningDismiss(), newLearningResolve())
 	return cmd
 }
 
@@ -70,6 +71,7 @@ func (f *learningFlags) service(cmd *cobra.Command, operator bool) (*discovery.S
 		return nil, cfg, nil, err
 	}
 	svc := discovery.New(db, id, cfg.Learning)
+	procedure.Enable(svc, cfg.Learning)
 	svc.Feedback = feedback.Discovery{Store: feedback.Store{DB: db}, Workspace: id}
 	return svc, cfg, db.Close, nil
 }
@@ -242,6 +244,61 @@ func newLearningDismiss() *cobra.Command {
 	f.common(cmd)
 	cmd.Flags().StringVar(&f.reason, "reason", "", "stable reason code: "+strings.Join(discovery.DismissReasons(), ", "))
 	cmd.Flags().StringVar(&f.note, "note", "", "optional note, at most 200 bytes, never a secret")
+	cmd.Flags().BoolVar(&f.yes, "yes", false, "confirm without a prompt")
+	_ = cmd.MarkFlagRequired("reason")
+	return cmd
+}
+
+func newLearningResolve() *cobra.Command {
+	var f learningFlags
+	cmd := &cobra.Command{
+		Use: "resolve <candidate-id>", Args: cobra.ExactArgs(1),
+		Short: "Resolve the counterexamples that block a procedure candidate (operator)",
+		Long: `A procedure candidate (kind procedure-opportunity) is blocked while the same
+action pattern has an unresolved counterexample: a run that failed its
+independent check or was durably corrected. An operator who has reviewed them
+may resolve them with a reason code. They stay on record, marked resolved, and
+the candidate is evaluated again. This needs operator.actor_id and the
+akf_operator database role.`,
+		RunE: func(cmd *cobra.Command, args []string) error {
+			cfg, id, err := loadOps(f.configPath, f.workspace)
+			if err != nil {
+				return err
+			}
+			if cfg.Workspace.ID == "" || id != cfg.Workspace.ID {
+				return errors.New("the workspace must be named in the config and match --workspace")
+			}
+			if cfg.Operator.ActorID == "" || cfg.Operator.DatabaseURL == "" {
+				return errors.New("resolving needs operator.actor_id and AKF_OPERATOR_DATABASE_URL")
+			}
+			if err = confirm(cmd, id, "resolution of the counterexamples of procedure candidate "+args[0], f.yes); err != nil {
+				return err
+			}
+			svc, _, closeDB, err := f.service(cmd, true)
+			if err != nil {
+				return err
+			}
+			defer closeDB()
+			n, err := (procedure.Store{DB: svc.DB, Workspace: id}).ResolveCounterexamples(cmd.Context(), args[0], cfg.Operator.ActorID, f.reason)
+			switch {
+			case errors.Is(err, procedure.ErrOperatorRequired):
+				return errors.New("the database connection lacks the akf_operator role")
+			case errors.Is(err, procedure.ErrInvalidInput):
+				return fmt.Errorf("invalid reason: it must be one of %s", strings.Join(procedure.ResolveReasons(), ", "))
+			case errors.Is(err, procedure.ErrNotFound):
+				return errors.New("procedure candidate not found")
+			case err != nil:
+				return err
+			}
+			if err := svc.Reevaluate(cmd.Context(), args[0]); err != nil {
+				return err
+			}
+			_, err = fmt.Fprintf(cmd.OutOrStdout(), "resolved %d counterexample(s) of %s\n", n, args[0])
+			return err
+		},
+	}
+	f.common(cmd)
+	cmd.Flags().StringVar(&f.reason, "reason", "", "stable reason code: "+strings.Join(procedure.ResolveReasons(), ", "))
 	cmd.Flags().BoolVar(&f.yes, "yes", false, "confirm without a prompt")
 	_ = cmd.MarkFlagRequired("reason")
 	return cmd

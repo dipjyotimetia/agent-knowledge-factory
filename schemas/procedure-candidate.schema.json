@@ -1,0 +1,78 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://akf.invalid/schemas/procedure-candidate.schema.json",
+  "title": "Procedure candidate (KF-30), the extension of a procedure-opportunity learning candidate",
+  "description": "A hypothesis that an ordered pattern of allowed tools repeatedly passed an independent objective check. It holds tool names from trusted configuration, purpose and parameter-schema identifiers, counts and event identifiers. It never holds an argument, a result, run text or a transcript. The support and the lower bound describe observed correlation and make no claim about cause.",
+  "type": "object",
+  "required": ["candidate_id", "signature", "task_kind", "scope", "entities", "steps", "distinct_success_runs", "distinct_actors", "failure_counterexamples", "competing_procedures", "source_evidence_ids", "existing_skill_refs", "status", "escalated", "success_lower_bound_pct", "note", "counterexamples"],
+  "additionalProperties": false,
+  "properties": {
+    "candidate_id": { "type": "string", "format": "uuid" },
+    "signature": { "type": "string", "pattern": "^[a-f0-9]{64}$" },
+    "task_kind": { "type": "string", "maxLength": 128 },
+    "scope": { "const": "workspace" },
+    "entities": { "type": "array", "maxItems": 3, "items": { "type": "string", "pattern": "^kb://" } },
+    "steps": {
+      "type": "array", "minItems": 1, "maxItems": 12,
+      "items": {
+        "type": "object",
+        "required": ["index", "tool", "after", "result"],
+        "additionalProperties": false,
+        "properties": {
+          "index": { "type": "integer", "minimum": 0 },
+          "tool": { "type": "string", "pattern": "^[a-z][a-z0-9_]{1,63}$" },
+          "purpose": { "type": "string", "pattern": "^[a-z][a-z0-9_]{1,63}$" },
+          "param_schema": { "type": "string", "pattern": "^[a-z][a-z0-9_]{1,63}$" },
+          "after": { "type": "array", "items": { "type": "integer", "minimum": 0 } },
+          "result": { "const": "ok" }
+        }
+      }
+    },
+    "distinct_success_runs": { "type": "integer", "minimum": 0 },
+    "distinct_actors": { "type": "integer", "minimum": 0 },
+    "failure_counterexamples": { "type": "integer", "minimum": 0 },
+    "competing_procedures": { "type": "integer", "minimum": 0 },
+    "source_evidence_ids": { "type": "array", "maxItems": 20, "items": { "type": "string", "format": "uuid" } },
+    "existing_skill_refs": { "type": "array", "maxItems": 5, "items": { "type": "string", "pattern": "^kb://" } },
+    "status": { "enum": ["observed", "eligible", "linked", "dismissed", "expired"] },
+    "escalated": { "type": "boolean" },
+    "success_lower_bound_pct": { "type": "integer", "minimum": 0, "maximum": 100, "description": "Lower bound of a 95 percent Wilson interval on the observed pass share. An uncertainty figure, not a probability and not a cause." },
+    "note": { "type": "string", "maxLength": 300 },
+    "synthesis": {
+      "type": "object",
+      "required": ["id", "status", "target_paths", "support_runs", "counterexamples", "effectiveness", "recurrence_count", "created_at", "updated_at"],
+      "additionalProperties": false,
+      "properties": {
+        "id": { "type": "string", "format": "uuid" },
+        "gap_id": { "type": "string", "format": "uuid" },
+        "proposal_id": { "type": "string", "format": "uuid" },
+        "status": { "enum": ["pending", "abstained", "proposed", "rejected", "merged"] },
+        "decision": { "enum": ["update", "create-skill", "no-change", "escalate", "insufficient-evidence"] },
+        "target_paths": { "type": "array", "maxItems": 8, "items": { "type": "string" } },
+        "support_runs": { "type": "integer", "minimum": 0 },
+        "counterexamples": { "type": "integer", "minimum": 0 },
+        "effectiveness": { "enum": ["unmeasured", "improved", "not-improved"] },
+        "recurrence_count": { "type": "integer", "minimum": 0 },
+        "last_recurrence_at": { "type": "string", "format": "date-time" },
+        "created_at": { "type": "string", "format": "date-time" },
+        "updated_at": { "type": "string", "format": "date-time" }
+      }
+    },
+    "counterexamples": {
+      "type": "array", "maxItems": 50,
+      "items": {
+        "type": "object",
+        "required": ["run_id", "kind", "observed_at"],
+        "additionalProperties": false,
+        "properties": {
+          "run_id": { "type": "string" },
+          "kind": { "enum": ["check-failed", "human-correction"] },
+          "observed_at": { "type": "string", "format": "date-time" },
+          "resolved_at": { "type": "string", "format": "date-time" },
+          "resolved_by": { "type": "string" },
+          "resolve_reason": { "type": "string" }
+        }
+      }
+    }
+  }
+}

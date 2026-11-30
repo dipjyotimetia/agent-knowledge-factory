@@ -58,6 +58,14 @@ type Settings struct {
 	MinActors     int
 	MaxCandidates int
 	MaxNewGaps    int
+	// KindWindows overrides the rolling window of a kind (KF-30: procedure
+	// mining uses 14 days by default).
+	KindWindows map[learning.Kind]time.Duration
+	// KindPerDay is a daily gap quota of one kind. It lowers, never raises, the
+	// shared MaxNewGaps ceiling for that kind.
+	KindPerDay map[learning.Kind]int
+	// ActorsOptional lists kinds that do not need MinActors distinct actors.
+	ActorsOptional map[learning.Kind]bool
 }
 
 // SettingsFrom applies configuration over the documented defaults. Quotas can
@@ -69,8 +77,17 @@ func SettingsFrom(cfg config.Learning, kinds map[learning.Kind]learning.KindSpec
 		Thresholds: map[learning.Kind]int{}, MinActors: max(cfg.MinDistinctActors, 1),
 		MaxCandidates: config.LearningMaxCandidatesPerScan, MaxNewGaps: config.LearningMaxNewGapsPerDay,
 	}
+	st.KindWindows, st.KindPerDay, st.ActorsOptional = map[learning.Kind]time.Duration{}, map[learning.Kind]int{}, map[learning.Kind]bool{}
 	for kind, spec := range kinds {
 		st.Thresholds[kind] = spec.Threshold
+		if spec.ActorsOptional {
+			st.ActorsOptional[kind] = true
+		}
+	}
+	if proc := cfg.Procedure(); proc.Enabled {
+		st.Thresholds[learning.KindProcedureOpportunity] = proc.MinRuns
+		st.KindWindows[learning.KindProcedureOpportunity] = proc.Window
+		st.KindPerDay[learning.KindProcedureOpportunity] = proc.PerDay
 	}
 	if cfg.Threshold > 0 {
 		for _, kind := range []learning.Kind{learning.KindRetrievalMiss, learning.KindRecurringFailure} {
@@ -98,4 +115,28 @@ func (s Settings) Threshold(kind learning.Kind) int {
 		return n
 	}
 	return config.LearningDefaultThreshold
+}
+
+// WindowFor returns the rolling window of a kind.
+func (s Settings) WindowFor(kind learning.Kind) time.Duration {
+	if d, ok := s.KindWindows[kind]; ok && d > 0 {
+		return d
+	}
+	return s.Window
+}
+
+// MinActorsFor returns the distinct-actor requirement of a kind.
+func (s Settings) MinActorsFor(kind learning.Kind) int {
+	if s.ActorsOptional[kind] {
+		return 1
+	}
+	return s.MinActors
+}
+
+// PerDayFor returns the daily gap quota of a kind, never above MaxNewGaps.
+func (s Settings) PerDayFor(kind learning.Kind) int {
+	if n, ok := s.KindPerDay[kind]; ok && n > 0 && n < s.MaxNewGaps {
+		return n
+	}
+	return s.MaxNewGaps
 }

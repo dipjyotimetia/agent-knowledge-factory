@@ -31,6 +31,9 @@ type View struct {
 type Detail struct {
 	View
 	Signals []SignalView `json:"signals"`
+	// Extension is kind-specific metadata from a Hook (KF-30 procedure
+	// support, counterexamples and synthesis receipt). It holds no run text.
+	Extension any `json:"extension,omitempty"`
 	// Drift is set for a drift candidate: the digests and versions of the
 	// source changes behind it. It carries no source content.
 	Drift []DriftView `json:"drift,omitempty"`
@@ -167,6 +170,11 @@ func (s *Service) Get(ctx context.Context, id string) (Detail, error) {
 			return err
 		}
 		rows.Close()
+		if hook := s.Hooks[d.Kind]; hook != nil {
+			if d.Extension, err = hook.Detail(ctx, tx, s.WorkspaceID, id); err != nil {
+				return err
+			}
+		}
 		if d.Kind == learning.KindDrift {
 			d.Drift, err = driftDetails(ctx, tx, s.WorkspaceID, id)
 		}

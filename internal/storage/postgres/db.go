@@ -217,6 +217,9 @@ func (db *DB) GrantAppRole(ctx context.Context, role string) error {
 	if err := grantFeedback(ctx, db); err != nil {
 		return err
 	}
+	if err := grantProcedures(ctx, db); err != nil {
+		return err
+	}
 	return grantOperator(ctx, db)
 }
 
@@ -235,6 +238,21 @@ func grantFeedback(ctx context.Context, db *DB) error {
 	} {
 		if _, err := db.pool.Exec(ctx, statement); err != nil {
 			return fmt.Errorf("grant feedback: %w", err)
+		}
+	}
+	return nil
+}
+
+// grantProcedures is the KF-30 block. Run links are deleted by retention. The
+// runtime role cannot resolve a counterexample: the guard trigger needs the
+// operator role. Receipts are never deleted by the application.
+func grantProcedures(ctx context.Context, db *DB) error {
+	for _, statement := range []string{
+		"GRANT SELECT, INSERT, UPDATE, DELETE ON procedure_run_links, procedure_candidates TO akf_app",
+		"GRANT SELECT, INSERT, UPDATE ON procedure_synthesis_receipts TO akf_app",
+	} {
+		if _, err := db.pool.Exec(ctx, statement); err != nil {
+			return fmt.Errorf("grant procedures: %w", err)
 		}
 	}
 	return nil

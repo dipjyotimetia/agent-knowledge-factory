@@ -101,7 +101,7 @@ type EvaluationIntent struct {
 type ProposalDecision struct {
 	SchemaVersion  int    `json:"schema_version"`
 	Decision       string `json:"decision"`
-	Method         string `json:"method"` // extractor, model, legacy-model or none
+	Method         string `json:"method"` // extractor, model, legacy-model, procedure or none
 	AbstainReason  string `json:"abstain_reason,omitempty"`
 	ReasonDetail   string `json:"reason_detail,omitempty"`
 	Summary        string `json:"summary"`

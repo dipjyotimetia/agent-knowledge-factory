@@ -20,6 +20,7 @@ import (
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/index"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/investigation"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/learning/discovery"
+	"github.com/dipjyotimetia/agent-knowledge-factory/internal/learning/procedure"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/model"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/publication"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/runtime"
@@ -126,6 +127,14 @@ func main() {
 		log.Error("curator", "err", err)
 		os.Exit(1)
 	}
+	if opts := cfg.Learning.Procedure(); opts.Enabled {
+		// Procedure mining (KF-30). The synthesis is deterministic and reads
+		// only the pinned tree and the allowed sources.
+		store := &procedure.Store{DB: db, Workspace: cfg.Workspace.ID}
+		agentic.Procedures = procedure.Synth{Policy: procedure.NewPolicy(opts.Tools), Owner: cfg.Workspace.KnowledgeOwner}
+		agentic.ProcedureSource = store
+		steps.Procedures = store
+	}
 	var driftScanner *discovery.Service
 	if cfg.Learning.DiscoveryEnabled {
 		paused := os.Getenv("AKF_PAUSE_INTAKE") == "1"
@@ -133,6 +142,7 @@ func main() {
 		driftScanner = discoverer
 		discoverer.Gaps, discoverer.Starter, discoverer.Effects, discoverer.Paused = gaps.NewService(db), starter, releases, paused
 		discoverer.Feedback = feedbackDiscovery(db, cfg, agentic)
+		procedure.Enable(discoverer, cfg.Learning)
 		w.RegisterWorkflow(workflows.DiscoverLearningWorkflow)
 		w.RegisterActivity(&workflows.DiscoveryActivities{Service: discoverer})
 		if !paused {
