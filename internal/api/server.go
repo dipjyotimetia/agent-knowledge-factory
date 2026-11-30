@@ -17,6 +17,7 @@ import (
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/index"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/learning/discovery"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/publication"
+	"github.com/dipjyotimetia/agent-knowledge-factory/internal/retrieval"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/storage/postgres"
 )
 
@@ -38,6 +39,15 @@ type Knowledge interface {
 	Get(ctx context.Context, workspaceID, uri, revision string) (index.Item, error)
 }
 
+// Retrieval is the KF-34 retrieval surface: ranked search with release fields
+// and bounded context assembly. The only implementation an HTTP server is
+// given is retrieval.Public, which reads the active release of the caller's
+// workspace and nothing else.
+type Retrieval interface {
+	Search(ctx context.Context, workspace string, req retrieval.SearchRequest) (retrieval.SearchResponse, error)
+	Context(ctx context.Context, workspace string, req retrieval.ContextRequest) (retrieval.ContextBundle, error)
+}
+
 // Server is the control API. It does not hold an installer connection.
 type Server struct {
 	log             *slog.Logger
@@ -45,6 +55,7 @@ type Server struct {
 	spaces          WorkspaceReader
 	authn           *auth.Authenticator
 	knowledge       Knowledge
+	retrieval       Retrieval
 	WebhookSecret   string
 	DefaultBranch   string
 	ReviewWorkspace string
@@ -76,6 +87,13 @@ func (s *Server) SetKnowledge(k Knowledge) {
 	s.knowledge = k
 }
 
+// SetRetrieval attaches ranked search and context assembly. Call it before
+// Handler. Without it the search route keeps its earlier behaviour and the
+// context route answers 503.
+func (s *Server) SetRetrieval(r Retrieval) {
+	s.retrieval = r
+}
+
 // Handler returns the public routes. Health stays unauthenticated so a
 // process manager can probe it. Workspace reads require a bearer token.
 func (s *Server) Handler() http.Handler {
@@ -87,6 +105,7 @@ func (s *Server) Handler() http.Handler {
 	protected.HandleFunc("GET /v1/workspace", s.getWorkspace)
 	protected.HandleFunc("GET /v1/search", s.search)
 	protected.HandleFunc("GET /v1/knowledge", s.getKnowledge)
+	protected.HandleFunc("POST /v1/context", s.context)
 	protected.HandleFunc("GET /v1/gaps", s.listGaps)
 	protected.HandleFunc("POST /v1/gaps", s.reportGap)
 	protected.HandleFunc("GET /v1/gaps/{id}", s.showGap)

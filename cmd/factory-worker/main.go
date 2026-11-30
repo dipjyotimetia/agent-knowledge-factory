@@ -24,6 +24,7 @@ import (
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/learning/procedure"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/model"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/publication"
+	"github.com/dipjyotimetia/agent-knowledge-factory/internal/retrieval"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/runtime"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/storage/postgres"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/workflows"
@@ -75,7 +76,11 @@ func main() {
 		os.Exit(1)
 	}
 	defer db.Close()
-	knowledge := hybridIndex(db)
+	knowledge, err := rankedIndex(db)
+	if err != nil {
+		log.Error("search configuration", "err", err)
+		os.Exit(1)
+	}
 	releases, err := runtime.NewPublication(cfg, db, knowledge, os.Getenv)
 	if err != nil {
 		log.Error("github app", "err", err)
@@ -274,10 +279,11 @@ func firstNonEmpty(values ...string) string {
 	return ""
 }
 
-func hybridIndex(db *postgres.DB) *index.Service {
-	svc := index.New(db)
-	svc.Hybrid = os.Getenv("SEARCH_MODE") == "hybrid"
-	return svc
+// rankedIndex builds the index with the ranking configuration of the
+// environment, the same one factoryd and the release gate use.
+func rankedIndex(db *postgres.DB) (*index.Service, error) {
+	svc, _, err := retrieval.NewIndex(db, os.Getenv)
+	return svc, err
 }
 
 func ensureCurationSchedule(ctx context.Context, c client.Client, queue, workspace string) error {

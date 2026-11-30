@@ -22,6 +22,7 @@ import (
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/knowledge/skills"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/policy"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/publish"
+	"github.com/dipjyotimetia/agent-knowledge-factory/internal/retrieval"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/sources"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
@@ -67,11 +68,53 @@ func (s *Service) dataset() (string, []evaluations.Case, error) {
 		return "", nil, fmt.Errorf("%w: critical retrieval cases required", ErrRejected)
 	}
 	raw, err := json.Marshal(cases)
-	return Digest(raw), cases, err
+	if err != nil {
+		return "", nil, err
+	}
+	if s.RetrievalCasesPath != "" {
+		// The benchmark is part of what a receipt was evaluated against.
+		extra, err := os.ReadFile(s.RetrievalCasesPath) // #nosec G304 -- operator configuration, not request input
+		if err != nil {
+			return "", nil, fmt.Errorf("%w: retrieval benchmark unavailable", ErrRejected)
+		}
+		raw = append(raw, extra...)
+	}
+	return Digest(raw), cases, nil
 }
 
+func (s *Service) benchmark() (*evaluations.Benchmark, error) {
+	if s.RetrievalCasesPath == "" {
+		return nil, nil
+	}
+	b, err := evaluations.LoadBenchmark(s.RetrievalCasesPath)
+	if err != nil {
+		return nil, fmt.Errorf("%w: retrieval benchmark invalid", ErrRejected)
+	}
+	return &b, nil
+}
+
+// engine is the ranking both sides of an evaluation use.
+func (s *Service) engine() retrieval.Engine {
+	e := s.Retrieval
+	if e.Config.Mode == "" {
+		e.Config = retrieval.DefaultConfig()
+		if s.Index != nil && s.Index.Hybrid {
+			e.Config.Mode = retrieval.ModeHashedToken
+		}
+	}
+	return e
+}
+
+// evaluator identifies the retrieval evaluation a receipt was produced by. The
+// default modes keep their earlier identifier, so an upgrade does not
+// invalidate receipts. A section or vector ranking, and the benchmark, are
+// bound by the digest of the whole ranking configuration.
 func (s *Service) evaluator() string {
-	return Digest(fmt.Appendf(nil, "retrieval-v2/top-3/hybrid=%t", s.Index.Hybrid))
+	cfg := s.engine().Config
+	if (cfg.Mode == retrieval.ModeLexical || cfg.Mode == retrieval.ModeHashedToken) && s.RetrievalCasesPath == "" {
+		return Digest(fmt.Appendf(nil, "retrieval-v2/top-3/hybrid=%t", cfg.Mode == retrieval.ModeHashedToken))
+	}
+	return Digest(fmt.Appendf(nil, "retrieval-v3/top-3/%s/bench=%t", cfg.Digest(), s.RetrievalCasesPath != ""))
 }
 
 // EvaluateCandidate scores the exact proposed tree without exposing it to search clients.
@@ -256,6 +299,22 @@ func (s *Service) evaluate(ctx context.Context, op operation, proposal string, b
 	if err != nil {
 		return receipt, err
 	}
+	if bench, err := s.benchmark(); err != nil {
+		return reject("evaluation-suite")
+	} else if bench != nil {
+		var baseReader *index.EvaluationReader
+		if base.ReleaseID != "" && base.SHA != "" {
+			r := s.Index.BaselineForEvaluation(s.Workspace, base.ReleaseID, base.SHA)
+			baseReader = &r
+		}
+		reason, err := s.benchmarkGate(ctx, *bench, baseReader, candidate)
+		if err != nil {
+			return receipt, err
+		}
+		if reason != "" {
+			return reject(reason)
+		}
+	}
 	if ((base.ReleaseID == "" || sha == base.SHA) && receipt.After.CriticalRegressions > 0) || regressed(receipt.Before, receipt.After) {
 		return reject("critical-retrieval")
 	}
@@ -276,13 +335,14 @@ func (s *Service) evaluate(ctx context.Context, op operation, proposal string, b
 }
 
 func (s *Service) score(ctx context.Context, reader index.EvaluationReader, cases []evaluations.Case) (evaluations.Report, error) {
+	engine, src := s.engine(), retrieval.EvaluationSource(reader)
 	report, err := evaluations.RunRetrieval(ctx, cases, func(ctx context.Context, q string) ([]evaluations.Hit, error) {
-		hits, err := reader.Search(ctx, q, 3)
+		res, err := engine.Search(ctx, src, retrieval.SearchRequest{Query: q, Limit: 3})
 		if err != nil {
 			return nil, err
 		}
-		scored := make([]evaluations.Hit, 0, len(hits))
-		for _, hit := range hits {
+		scored := make([]evaluations.Hit, 0, len(res.Results))
+		for _, hit := range res.Results {
 			item, err := reader.Get(ctx, hit.URI)
 			if err != nil {
 				return nil, err
@@ -295,6 +355,48 @@ func (s *Service) score(ctx context.Context, reader index.EvaluationReader, case
 		report.Results[i].Detail = ""
 	}
 	return report, err
+}
+
+// benchmarkGate scores the candidate and the baseline on the labelled
+// benchmark with the same engine and the same configuration, each through the
+// reader bound to its own private tree or pinned release, and applies the
+// release rule. With no baseline only the absolute rule applies: nothing
+// forbidden is returned. A non-empty reason is a rejection.
+func (s *Service) benchmarkGate(ctx context.Context, b evaluations.Benchmark, base *index.EvaluationReader, candidate index.EvaluationReader) (string, error) {
+	engine := s.engine()
+	run := func(r index.EvaluationReader) (evaluations.BenchmarkReport, error) {
+		src := retrieval.EvaluationSource(r)
+		return evaluations.RunBenchmark(ctx, b, string(engine.Config.Mode), func(ctx context.Context, c evaluations.BenchmarkCase) (evaluations.Observation, error) {
+			res, err := engine.Search(ctx, src, retrieval.SearchRequest{Query: c.Query, Type: c.Type, Domain: c.Domain, Limit: b.K})
+			if err != nil {
+				return evaluations.Observation{}, err
+			}
+			var obs evaluations.Observation
+			for _, h := range res.Results {
+				obs.URIs = append(obs.URIs, h.URI)
+				obs.Sections = append(obs.Sections, h.SectionID)
+			}
+			return obs, nil
+		})
+	}
+	after, err := run(candidate)
+	if err != nil {
+		return "", err
+	}
+	if base == nil {
+		if after.All.ForbiddenExposures > 0 {
+			return "critical-retrieval", nil
+		}
+		return "", nil
+	}
+	before, err := run(*base)
+	if err != nil {
+		return "", err
+	}
+	if len(evaluations.CompareBenchmark(before, after)) > 0 {
+		return "critical-retrieval", nil
+	}
+	return "", nil
 }
 
 func regressed(before, after evaluations.Report) bool {

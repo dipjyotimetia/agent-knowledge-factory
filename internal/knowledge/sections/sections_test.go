@@ -1,0 +1,97 @@
+package sections
+
+import (
+	"strings"
+	"testing"
+	"unicode/utf8"
+)
+
+const doc = "Intro text before any heading.\n\n# Contract\n\nTopic `movement-lifecycle-v1` is produced by the outbox.\n\n## Fields\n\n| a | b |\n\n```\n# not a heading\n```\n\n### Empty\n\n## Caveats\n\nDo not copy rows.\n"
+
+// 34-A: the split is a pure function. Every section is the exact byte range it
+// claims, ordinals are dense, identifiers are stable and carry the digest.
+func Test34ASplitIsDeterministicAndSpansAreExact(t *testing.T) {
+	a := Split(doc, 0)
+	b := Split(doc, 0)
+	if len(a) == 0 || len(a) != len(b) {
+		t.Fatalf("sections: %d vs %d", len(a), len(b))
+	}
+	for i, s := range a {
+		if s != b[i] {
+			t.Fatalf("section %d differs between runs", i)
+		}
+		if s.Ordinal != i {
+			t.Fatalf("ordinal %d at %d", s.Ordinal, i)
+		}
+		if doc[s.Start:s.End] != s.Text {
+			t.Fatalf("span %d-%d is not the text of section %d", s.Start, s.End, i)
+		}
+		if s.Digest != Digest(s.Text) || s.ID != ID(i, s.Digest) {
+			t.Fatalf("identifier of section %d", i)
+		}
+	}
+	var paths []string
+	for _, s := range a {
+		paths = append(paths, s.HeadingPath)
+	}
+	want := []string{"", "Contract", "Contract > Fields", "Contract > Caveats"}
+	if strings.Join(paths, "|") != strings.Join(want, "|") {
+		t.Fatalf("heading paths = %q, want %q", paths, want)
+	}
+	if !strings.Contains(a[2].Text, "# not a heading") {
+		t.Fatalf("a fenced line was treated as a heading: %q", a[2].Text)
+	}
+}
+
+// 34-A: the identifier changes with the text and only then.
+func Test34ASectionIdentifierTracksContent(t *testing.T) {
+	a := Split("# A\n\nfirst paragraph\n", 0)
+	b := Split("# A\n\nfirst paragraph\n", 0)
+	c := Split("# A\n\nfirst paragraph changed\n", 0)
+	if a[0].ID != b[0].ID || a[0].ID == c[0].ID {
+		t.Fatalf("ids %s %s %s", a[0].ID, b[0].ID, c[0].ID)
+	}
+}
+
+// 34-C: a section never exceeds the bound, splits at safe boundaries, never
+// cuts a rune and covers all of the text.
+func Test34CSectionsAreBoundedAndRuneSafe(t *testing.T) {
+	para := strings.Repeat("alpha beta gamma delta. ", 30)
+	body := "# Big\n\n" + para + "\n\n" + para + "\n\n" + strings.Repeat("界", 400) + "\n\n" + strings.Repeat("x", 3000)
+	secs := Split(body, 512)
+	if len(secs) < 5 {
+		t.Fatalf("expected the body to be split, got %d", len(secs))
+	}
+	var joined strings.Builder
+	for _, s := range secs {
+		if len(s.Text) > 512 {
+			t.Fatalf("section %d is %d bytes", s.Ordinal, len(s.Text))
+		}
+		if !utf8.ValidString(s.Text) {
+			t.Fatalf("section %d is not valid UTF-8", s.Ordinal)
+		}
+		joined.WriteString(strings.ReplaceAll(s.Text, "\n", ""))
+	}
+	if got := strings.Count(joined.String(), "x"); got != 3000 {
+		t.Fatalf("lost text: %d x", got)
+	}
+	if got := strings.Count(joined.String(), "界"); got != 400 {
+		t.Fatalf("lost text: %d 界", got)
+	}
+}
+
+func TestSplitBoundsSectionCountAndIgnoresBlankBodies(t *testing.T) {
+	if got := Split("   \n\n  ", 0); len(got) != 0 {
+		t.Fatalf("blank body: %v", got)
+	}
+	if got := Split("# Only heading\n", 0); len(got) != 0 {
+		t.Fatalf("heading without text: %v", got)
+	}
+	var b strings.Builder
+	for i := 0; i < MaxSections+50; i++ {
+		b.WriteString("# h\n\ntext\n\n")
+	}
+	if got := Split(b.String(), 0); len(got) != MaxSections {
+		t.Fatalf("sections = %d, want the cap %d", len(got), MaxSections)
+	}
+}

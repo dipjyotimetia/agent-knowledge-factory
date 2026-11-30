@@ -1,7 +1,12 @@
 -- Optional. Do not apply this in the default migration path.
 -- CI and local Postgres do not require the vector extension.
--- Apply it only on a database that has pgvector installed, then set SEARCH_MODE=hybrid.
+-- Apply it only on a database that has pgvector installed.
 -- Full-text search stays the default when SEARCH_MODE is unset.
+--
+-- KF-34 note: SEARCH_MODE=vector does not use this script. It stores embeddings in
+-- knowledge_embeddings (real[], no extension) and computes cosine in Go over a
+-- bounded scan. pgvector would be the index for a larger corpus, and adopting it is
+-- a separate decision (docs/adr/0006-retrieval-sections-and-vector.md).
 --
 -- CREATE EXTENSION IF NOT EXISTS vector;
 -- ALTER TABLE knowledge_items ADD COLUMN IF NOT EXISTS embedding vector(64);

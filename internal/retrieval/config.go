@@ -1,0 +1,222 @@
+// Package retrieval is the one retrieval engine behind knowledge.search,
+// knowledge.context and the evaluation gates (KF-34).
+//
+// There is a single ranking implementation. It reads through a Source, and a
+// Source is either the published reader (what agents may hold) or an
+// evaluation reader bound to one private candidate or one pinned release (what
+// only the publication gate and replay evaluation may hold). The same Config
+// ranks both, so a candidate is always compared with the baseline under the
+// algorithm that will serve it.
+//
+// Visibility is decided in SQL, in the statement that reads the rows: approval,
+// the active or pinned release, lifecycle, withdrawal, quarantine, source
+// revocation and workspace. Nothing in this package widens it, and nothing
+// here executes, fetches or calls a model. Retrieved text is untrusted data.
+package retrieval
+
+import (
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"fmt"
+	"strconv"
+	"strings"
+
+	"github.com/dipjyotimetia/agent-knowledge-factory/internal/index"
+	"github.com/dipjyotimetia/agent-knowledge-factory/internal/knowledge/sections"
+	"github.com/dipjyotimetia/agent-knowledge-factory/internal/storage/postgres"
+)
+
+// RankingVersion names the section ranking algorithm. It changes whenever the
+// SQL features or the scoring in this package change, so a receipt that bound
+// an evaluation to a ranking can tell when it no longer applies.
+const RankingVersion = "kf34-sections-v1"
+
+// Mode is how a query is ranked.
+type Mode string
+
+const (
+	// ModeLexical is PostgreSQL full-text search over whole items. It is the
+	// default and the baseline every other mode is measured against.
+	ModeLexical Mode = "lexical"
+	// ModeHashedToken is full-text search whose top items are reordered by the
+	// cosine of 64-bucket hashed token counts. It measures token overlap. It
+	// is not a semantic embedding and does not recall by meaning. The legacy
+	// name SEARCH_MODE=hybrid selects it.
+	ModeHashedToken Mode = "hashed-token"
+	// ModeSections ranks sections of items: heading and title weighting, exact
+	// symbol matches and a coverage threshold that lets a query find nothing.
+	ModeSections Mode = "sections"
+	// ModeVector fuses the section ranking with cosine similarity over cached
+	// embeddings by reciprocal rank fusion. It needs an operator-configured
+	// provider and an approved data policy. It never reports itself active
+	// when it is not.
+	ModeVector Mode = "vector"
+)
+
+// Weights combine the features of a section. They are part of the ranking
+// identity: changing one changes Config.Digest.
+type Weights struct {
+	Lexical    float64 `json:"lexical"`
+	Title      float64 `json:"title"`
+	Identifier float64 `json:"identifier"`
+	Coverage   float64 `json:"coverage"`
+	TaskKind   float64 `json:"task_kind"`
+}
+
+// Config is the ranking configuration. One value serves a candidate and its
+// baseline.
+type Config struct {
+	Mode Mode `json:"mode"`
+	// SectionBytes bounds the text of one indexed section. It applies to items
+	// indexed after it is set.
+	SectionBytes int `json:"section_bytes"`
+	// Pool is the number of visible sections ranked per query. It bounds the
+	// work of a query.
+	Pool int `json:"pool"`
+	// MinCoverage is the share of a query's content words a section must hold
+	// to be returned, unless it holds an exact symbol of the query. It is what
+	// lets a query with no answer return nothing.
+	MinCoverage float64 `json:"min_coverage"`
+	Weights     Weights `json:"weights"`
+	// RRFK is the reciprocal rank fusion constant of ModeVector.
+	RRFK int `json:"rrf_k"`
+	// VectorMinCosine is the least cosine a section needs to enter the vector
+	// pool.
+	VectorMinCosine float64 `json:"vector_min_cosine"`
+	// VectorScanCap bounds the embedded sections read for one query.
+	VectorScanCap int `json:"vector_scan_cap"`
+	// VectorStrict makes an unavailable vector path an error. When false the
+	// query is answered by ModeSections and says so in its warnings and mode.
+	VectorStrict bool `json:"vector_strict"`
+	// VectorDataPolicy is the operator's approval to send section text and
+	// queries to the configured provider. Empty means not approved.
+	VectorDataPolicy string `json:"vector_data_policy"`
+}
+
+// DefaultConfig is the default: full-text search, unchanged.
+func DefaultConfig() Config {
+	return Config{
+		Mode:            ModeLexical,
+		SectionBytes:    sections.DefaultMaxBytes,
+		Pool:            100,
+		MinCoverage:     0.5,
+		Weights:         Weights{Lexical: 1.0, Title: 0.5, Identifier: 1.5, Coverage: 0.75, TaskKind: 0.25},
+		RRFK:            60,
+		VectorMinCosine: 0.2,
+		VectorScanCap:   2000,
+	}
+}
+
+// Validate refuses a configuration that could not rank deterministically or
+// within bounds.
+func (c Config) Validate() error {
+	switch c.Mode {
+	case ModeLexical, ModeHashedToken, ModeSections, ModeVector:
+	default:
+		return fmt.Errorf("unknown search mode %q", c.Mode)
+	}
+	if c.SectionBytes < sections.MinMaxBytes || c.SectionBytes > sections.MaxMaxBytes {
+		return fmt.Errorf("section bytes must be %d..%d", sections.MinMaxBytes, sections.MaxMaxBytes)
+	}
+	if c.Pool < 10 || c.Pool > 500 {
+		return fmt.Errorf("pool must be 10..500")
+	}
+	if c.MinCoverage < 0 || c.MinCoverage > 1 {
+		return fmt.Errorf("min coverage must be 0..1")
+	}
+	w := c.Weights
+	for _, v := range []float64{w.Lexical, w.Title, w.Identifier, w.Coverage, w.TaskKind} {
+		if v < 0 || v > 10 {
+			return fmt.Errorf("weights must be 0..10")
+		}
+	}
+	if c.RRFK < 1 || c.RRFK > 1000 {
+		return fmt.Errorf("rrf k must be 1..1000")
+	}
+	if c.VectorMinCosine < -1 || c.VectorMinCosine > 1 || c.VectorScanCap < 1 || c.VectorScanCap > 5000 {
+		return fmt.Errorf("vector bounds are invalid")
+	}
+	return nil
+}
+
+// Digest is a SHA-256 over the canonical configuration and the ranking
+// version. A gate receipt binds it, so a receipt does not carry over a change
+// of ranking.
+func (c Config) Digest() string {
+	raw, _ := json.Marshal(struct {
+		Version string `json:"version"`
+		Config
+	}{RankingVersion, c})
+	sum := sha256.Sum256(raw)
+	return hex.EncodeToString(sum[:])
+}
+
+// ID is a short, log-safe identifier of the ranking and its configuration.
+func (c Config) ID() string {
+	return RankingVersion + "/" + string(c.Mode) + "/" + c.Digest()[:12]
+}
+
+// FromEnv reads SEARCH_MODE and the optional bounds. An unknown mode is an
+// error: a typo must not silently serve a different ranking.
+//
+//	SEARCH_MODE            lexical (default) | hashed-token | hybrid | sections | vector
+//	SEARCH_SECTION_BYTES   index-time section size
+//	SEARCH_MIN_COVERAGE    0..1
+//	SEARCH_VECTOR_STRICT   1 makes an unavailable vector path an error
+func FromEnv(getenv func(string) string) (Config, error) {
+	cfg := DefaultConfig()
+	switch raw := strings.ToLower(strings.TrimSpace(getenv("SEARCH_MODE"))); raw {
+	case "", "lexical", "fts":
+	case "hybrid", "hashed-token":
+		cfg.Mode = ModeHashedToken
+	case "sections":
+		cfg.Mode = ModeSections
+	case "vector":
+		cfg.Mode = ModeVector
+	default:
+		return Config{}, fmt.Errorf("unknown SEARCH_MODE %q", raw)
+	}
+	if raw := strings.TrimSpace(getenv("SEARCH_SECTION_BYTES")); raw != "" {
+		n, err := strconv.Atoi(raw)
+		if err != nil {
+			return Config{}, fmt.Errorf("SEARCH_SECTION_BYTES: %w", err)
+		}
+		cfg.SectionBytes = n
+	}
+	if raw := strings.TrimSpace(getenv("SEARCH_MIN_COVERAGE")); raw != "" {
+		f, err := strconv.ParseFloat(raw, 64)
+		if err != nil {
+			return Config{}, fmt.Errorf("SEARCH_MIN_COVERAGE: %w", err)
+		}
+		cfg.MinCoverage = f
+	}
+	cfg.VectorStrict = getenv("SEARCH_VECTOR_STRICT") == "1"
+	if err := cfg.Validate(); err != nil {
+		return Config{}, err
+	}
+	return cfg, nil
+}
+
+// Apply installs the settings the index service owns. It must be called on the
+// service that serves both the published and the evaluation readers, so they
+// cannot disagree.
+func (c Config) Apply(svc *index.Service) {
+	svc.Hybrid = c.Mode == ModeHashedToken
+	svc.SectionBytes = c.SectionBytes
+}
+
+// NewIndex builds the index service every process uses, with the ranking
+// configuration of the environment applied. It returns the configuration so
+// the caller can build the engine that serves with it. Every binary builds its
+// index here, so the API, the MCP server, the worker and the release gate
+// cannot rank differently.
+func NewIndex(db *postgres.DB, getenv func(string) string) (*index.Service, Config, error) {
+	cfg, err := FromEnv(getenv)
+	if err != nil {
+		return nil, Config{}, err
+	}
+	svc := index.New(db)
+	cfg.Apply(svc)
+	return svc, cfg, nil
+}

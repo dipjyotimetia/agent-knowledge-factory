@@ -223,6 +223,9 @@ func (db *DB) GrantAppRole(ctx context.Context, role string) error {
 	if err := grantLifecycle(ctx, db); err != nil {
 		return err
 	}
+	if err := grantRetrieval(ctx, db); err != nil {
+		return err
+	}
 	return grantOperator(ctx, db)
 }
 
@@ -277,6 +280,20 @@ func grantLifecycle(ctx context.Context, db *DB) error {
 	} {
 		if _, err := db.pool.Exec(ctx, statement); err != nil {
 			return fmt.Errorf("grant lifecycle: %w", err)
+		}
+	}
+	return nil
+}
+
+// grantRetrieval is the KF-34 block. Sections are derived from an indexed item
+// and are written and removed with it. Embeddings are a cache the runtime role
+// may fill and prune. Neither table is ever updated in place.
+func grantRetrieval(ctx context.Context, db *DB) error {
+	for _, statement := range []string{
+		"GRANT SELECT, INSERT, DELETE ON knowledge_sections, knowledge_embeddings TO akf_app",
+	} {
+		if _, err := db.pool.Exec(ctx, statement); err != nil {
+			return fmt.Errorf("grant retrieval: %w", err)
 		}
 	}
 	return nil

@@ -141,3 +141,5 @@ It abstains, with the reason in `reason_detail`, when evidence is missing: `no-d
 - Updating an existing page keeps each source entry's `id`, `resource` and `title` only.
 
 KF-33: a data-access page is critical guidance. Its review date is also the review date the scheduler reads, and the page may carry the `x-akf-*` lifecycle fields. See [Knowledge lifecycle](knowledge-lifecycle.md).
+
+KF-34: a contract is also returned by `knowledge.context` as a section item with its typed `data_access` field and `limitations`, under the same read-time checks and the same "describes access, grants none" notice. The limitations are priced into the context budget with the item, so a contract is never returned without them. See [Retrieval](retrieval.md).

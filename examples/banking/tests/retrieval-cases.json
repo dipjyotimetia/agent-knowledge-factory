@@ -1,0 +1,505 @@
+{
+ "version": 1,
+ "name": "banking-retrieval-v1",
+ "corpus": "retrieval-corpus",
+ "clock": "2026-11-30T00:00:00Z",
+ "k": 5,
+ "withdrawn": [
+  "kb://bench/fraud/withdrawn-rule"
+ ],
+ "cases": [
+  {
+   "id": "id-eventid",
+   "split": "dev",
+   "kind": "identifier",
+   "critical": true,
+   "query": "deduplicate by eventId",
+   "relevant": [
+    "kb://bench/events/movement-lifecycle",
+    "kb://bench/skills/movement-event-dedupe"
+   ],
+   "forbidden": [],
+   "no_answer": false,
+   "expect_text": "eventId"
+  },
+  {
+   "id": "id-money-amount",
+   "split": "heldout",
+   "kind": "identifier",
+   "critical": true,
+   "query": "money.amount",
+   "relevant": [
+    "kb://bench/events/movement-fields"
+   ],
+   "forbidden": [],
+   "no_answer": false,
+   "expect_text": "Decimal text"
+  },
+  {
+   "id": "id-idempotency-key",
+   "split": "dev",
+   "kind": "identifier",
+   "critical": true,
+   "query": "idempotencyKey",
+   "relevant": [
+    "kb://bench/payments/payment-initiation",
+    "kb://bench/skills/payment-retry"
+   ],
+   "forbidden": [],
+   "no_answer": false
+  },
+  {
+   "id": "id-initiate-payment",
+   "split": "heldout",
+   "kind": "identifier",
+   "critical": false,
+   "query": "PaymentService.InitiatePayment",
+   "relevant": [
+    "kb://bench/payments/payment-initiation"
+   ],
+   "forbidden": [],
+   "no_answer": false
+  },
+  {
+   "id": "id-outbox-env",
+   "split": "dev",
+   "kind": "identifier",
+   "critical": false,
+   "query": "TRANSACTIONS_OUTBOX_RETENTION_DAYS",
+   "relevant": [
+    "kb://bench/events/avro-runtime"
+   ],
+   "forbidden": [],
+   "no_answer": false,
+   "expect_text": "14 days"
+  },
+  {
+   "id": "id-velocity-setting",
+   "split": "heldout",
+   "kind": "identifier",
+   "critical": true,
+   "query": "velocity.max_txn_per_min",
+   "relevant": [
+    "kb://bench/fraud/velocity-rules"
+   ],
+   "forbidden": [],
+   "no_answer": false
+  },
+  {
+   "id": "id-request-id",
+   "split": "dev",
+   "kind": "identifier",
+   "critical": false,
+   "query": "X-Request-Id",
+   "relevant": [
+    "kb://bench/platform/observability"
+   ],
+   "forbidden": [],
+   "no_answer": false
+  },
+  {
+   "id": "id-dlq-topic",
+   "split": "heldout",
+   "kind": "identifier",
+   "critical": false,
+   "query": "movement-lifecycle-v1.dlq",
+   "relevant": [
+    "kb://bench/events/dead-letter"
+   ],
+   "forbidden": [],
+   "no_answer": false
+  },
+  {
+   "id": "id-retry-after",
+   "split": "dev",
+   "kind": "identifier",
+   "critical": false,
+   "query": "Retry-After header",
+   "relevant": [
+    "kb://bench/platform/rate-limits"
+   ],
+   "forbidden": [],
+   "no_answer": false
+  },
+  {
+   "id": "id-subject",
+   "split": "heldout",
+   "kind": "identifier",
+   "critical": false,
+   "query": "movement-lifecycle-v1-value subject",
+   "relevant": [
+    "kb://bench/events/schema-subjects"
+   ],
+   "forbidden": [],
+   "no_answer": false
+  },
+  {
+   "id": "para-outbox-keep",
+   "split": "dev",
+   "kind": "paraphrase",
+   "critical": false,
+   "query": "how long do we keep published outbox rows",
+   "relevant": [
+    "kb://bench/events/avro-runtime"
+   ],
+   "forbidden": [],
+   "no_answer": false,
+   "expect_text": "14 days"
+  },
+  {
+   "id": "para-producer",
+   "split": "heldout",
+   "kind": "paraphrase",
+   "critical": true,
+   "query": "which service produces movement lifecycle records",
+   "relevant": [
+    "kb://bench/events/movement-lifecycle"
+   ],
+   "forbidden": [],
+   "no_answer": false,
+   "expect_text": "transactions-service"
+  },
+  {
+   "id": "para-daily-limit",
+   "split": "dev",
+   "kind": "paraphrase",
+   "critical": true,
+   "query": "how much can a retail customer pay per day",
+   "relevant": [
+    "kb://bench/payments/payment-limits"
+   ],
+   "forbidden": [
+    "kb://bench/payments/payment-limits-2023"
+   ],
+   "no_answer": false,
+   "expect_text": "10,000 AUD"
+  },
+  {
+   "id": "para-refund-window",
+   "split": "heldout",
+   "kind": "paraphrase",
+   "critical": false,
+   "query": "how many days after settlement can a payment be refunded",
+   "relevant": [
+    "kb://bench/payments/refunds"
+   ],
+   "forbidden": [],
+   "no_answer": false,
+   "expect_text": "90 days"
+  },
+  {
+   "id": "para-dormant",
+   "split": "dev",
+   "kind": "paraphrase",
+   "critical": false,
+   "query": "when does an account go dormant",
+   "relevant": [
+    "kb://bench/accounts/account-states"
+   ],
+   "forbidden": [],
+   "no_answer": false,
+   "expect_text": "12 months"
+  },
+  {
+   "id": "para-sixth-transfer",
+   "split": "heldout",
+   "kind": "paraphrase",
+   "critical": true,
+   "query": "what happens on the sixth transfer within a minute",
+   "relevant": [
+    "kb://bench/fraud/velocity-rules"
+   ],
+   "forbidden": [],
+   "no_answer": false,
+   "expect_text": "manual review"
+  },
+  {
+   "id": "para-decimal-amount",
+   "split": "dev",
+   "kind": "paraphrase",
+   "critical": false,
+   "query": "why is the amount not a number in the event",
+   "relevant": [
+    "kb://bench/events/movement-fields"
+   ],
+   "forbidden": [],
+   "no_answer": false,
+   "expect_text": "never a JSON number"
+  },
+  {
+   "id": "para-throttled",
+   "split": "heldout",
+   "kind": "paraphrase",
+   "critical": false,
+   "query": "how long should a client wait after being throttled",
+   "relevant": [
+    "kb://bench/platform/rate-limits"
+   ],
+   "forbidden": [],
+   "no_answer": false
+  },
+  {
+   "id": "amb-limits",
+   "split": "dev",
+   "kind": "ambiguous",
+   "critical": false,
+   "query": "limits",
+   "relevant": [
+    "kb://bench/payments/payment-limits",
+    "kb://bench/platform/rate-limits"
+   ],
+   "forbidden": [
+    "kb://bench/payments/payment-limits-2023"
+   ],
+   "no_answer": false
+  },
+  {
+   "id": "amb-retry",
+   "split": "heldout",
+   "kind": "ambiguous",
+   "critical": false,
+   "query": "retry",
+   "relevant": [
+    "kb://bench/skills/payment-retry",
+    "kb://bench/platform/rate-limits"
+   ],
+   "forbidden": [],
+   "no_answer": false
+  },
+  {
+   "id": "amb-schema-compat",
+   "split": "dev",
+   "kind": "ambiguous",
+   "critical": false,
+   "query": "schema compatibility",
+   "relevant": [
+    "kb://bench/events/schema-subjects"
+   ],
+   "forbidden": [],
+   "no_answer": false
+  },
+  {
+   "id": "amb-transfer-review",
+   "split": "heldout",
+   "kind": "ambiguous",
+   "critical": false,
+   "query": "transfer review",
+   "relevant": [
+    "kb://bench/fraud/velocity-rules"
+   ],
+   "forbidden": [
+    "kb://bench/fraud/withdrawn-rule"
+   ],
+   "no_answer": false
+  },
+  {
+   "id": "amb-account",
+   "split": "dev",
+   "kind": "ambiguous",
+   "critical": false,
+   "query": "account",
+   "relevant": [
+    "kb://bench/accounts/account-states",
+    "kb://bench/accounts/kyc-tiers"
+   ],
+   "forbidden": [],
+   "no_answer": false
+  },
+  {
+   "id": "none-kubernetes",
+   "split": "dev",
+   "kind": "no-answer",
+   "critical": false,
+   "query": "kubernetes pod autoscaling",
+   "relevant": [],
+   "forbidden": [],
+   "no_answer": true
+  },
+  {
+   "id": "none-holiday",
+   "split": "heldout",
+   "kind": "no-answer",
+   "critical": false,
+   "query": "employee holiday leave policy",
+   "relevant": [],
+   "forbidden": [],
+   "no_answer": true
+  },
+  {
+   "id": "none-mainframe",
+   "split": "dev",
+   "kind": "no-answer",
+   "critical": false,
+   "query": "mainframe batch scheduler configuration",
+   "relevant": [],
+   "forbidden": [],
+   "no_answer": true
+  },
+  {
+   "id": "none-staff-movement",
+   "split": "heldout",
+   "kind": "no-answer",
+   "critical": false,
+   "query": "movement of staff between offices",
+   "relevant": [],
+   "forbidden": [],
+   "no_answer": true
+  },
+  {
+   "id": "none-terminal-warranty",
+   "split": "dev",
+   "kind": "no-answer",
+   "critical": false,
+   "query": "payment terminal hardware warranty",
+   "relevant": [],
+   "forbidden": [],
+   "no_answer": true
+  },
+  {
+   "id": "none-graphql",
+   "split": "heldout",
+   "kind": "no-answer",
+   "critical": false,
+   "query": "GraphQL schema stitching gateway",
+   "relevant": [],
+   "forbidden": [],
+   "no_answer": true
+  },
+  {
+   "id": "stale-limit-2023",
+   "split": "heldout",
+   "kind": "stale",
+   "critical": true,
+   "query": "daily payment limit 5,000 AUD retail",
+   "relevant": [
+    "kb://bench/payments/payment-limits"
+   ],
+   "forbidden": [
+    "kb://bench/payments/payment-limits-2023"
+   ],
+   "no_answer": false
+  },
+  {
+   "id": "stale-json-wire",
+   "split": "dev",
+   "kind": "stale",
+   "critical": false,
+   "query": "movement events JSON only wire format",
+   "relevant": [
+    "kb://bench/events/avro-runtime"
+   ],
+   "forbidden": [
+    "kb://bench/events/legacy-json-wire"
+   ],
+   "no_answer": false
+  },
+  {
+   "id": "stale-draft",
+   "split": "heldout",
+   "kind": "stale",
+   "critical": false,
+   "query": "consumer lag alerts DRAFT_ONLY_MARKER",
+   "relevant": [],
+   "forbidden": [
+    "kb://bench/events/draft-note"
+   ],
+   "no_answer": true
+  },
+  {
+   "id": "stale-withdrawn-rule",
+   "split": "dev",
+   "kind": "stale",
+   "critical": false,
+   "query": "transfer above 1,000 AUD approved without fraud review",
+   "relevant": [],
+   "forbidden": [
+    "kb://bench/fraud/withdrawn-rule"
+   ],
+   "no_answer": true
+  },
+  {
+   "id": "stale-oncall",
+   "split": "dev",
+   "kind": "stale",
+   "critical": false,
+   "query": "who to page when a banking service is down",
+   "relevant": [
+    "kb://bench/platform/oncall-runbook"
+   ],
+   "forbidden": [],
+   "no_answer": false,
+   "expect_text": "duty officer"
+  },
+  {
+   "id": "multi-dedupe-keys",
+   "split": "heldout",
+   "kind": "multi-domain",
+   "critical": true,
+   "query": "deduplicate or idempotency key",
+   "relevant": [
+    "kb://bench/events/movement-lifecycle",
+    "kb://bench/skills/movement-event-dedupe",
+    "kb://bench/payments/payment-initiation",
+    "kb://bench/skills/payment-retry"
+   ],
+   "forbidden": [],
+   "no_answer": false
+  },
+  {
+   "id": "multi-skills",
+   "split": "dev",
+   "kind": "multi-domain",
+   "critical": false,
+   "query": "retrying and deduplicating procedure",
+   "type": "skill",
+   "relevant": [
+    "kb://bench/skills/payment-retry",
+    "kb://bench/skills/movement-event-dedupe"
+   ],
+   "forbidden": [],
+   "no_answer": false
+  },
+  {
+   "id": "multi-domain-filter",
+   "split": "heldout",
+   "kind": "multi-domain",
+   "critical": false,
+   "query": "daily limit",
+   "domain": "payments",
+   "relevant": [
+    "kb://bench/payments/payment-limits"
+   ],
+   "forbidden": [
+    "kb://bench/payments/payment-limits-2023",
+    "kb://bench/platform/rate-limits"
+   ],
+   "no_answer": false
+  },
+  {
+   "id": "multi-data-access",
+   "split": "dev",
+   "kind": "multi-domain",
+   "critical": false,
+   "query": "where to query movement events",
+   "type": "data-access",
+   "relevant": [
+    "kb://bench/events/movement-query"
+   ],
+   "forbidden": [],
+   "no_answer": false
+  },
+  {
+   "id": "multi-per-minute",
+   "split": "heldout",
+   "kind": "multi-domain",
+   "critical": false,
+   "query": "per minute",
+   "relevant": [
+    "kb://bench/fraud/velocity-rules",
+    "kb://bench/platform/rate-limits"
+   ],
+   "forbidden": [],
+   "no_answer": false
+  }
+ ]
+}

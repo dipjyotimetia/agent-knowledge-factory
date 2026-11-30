@@ -1,0 +1,119 @@
+# Retrieval and context assembly (KF-34)
+
+This runbook covers ranking modes, the section index, `knowledge.context`, release sessions, the benchmark and the optional vector path. The security properties are in [Security](../security.md#retrieval-and-context-kf-34). The decision record is [ADR 0006](../adr/0006-retrieval-sections-and-vector.md).
+
+## What is served
+
+One engine, `internal/retrieval`, ranks and assembles. It reads through a `Source`:
+
+| Source | Built by | Can read |
+|---|---|---|
+| `retrieval.PublishedSource` (held by `retrieval.Public`) | factoryd, `kfactory serve`, the MCP stdio server | the active release of the caller's workspace, nothing else |
+| `retrieval.EvaluationSource` | the release gate and replay evaluation | one private candidate (`StageCandidate`) or one pinned release (`BaselineForEvaluation`) |
+
+Every read goes through one SQL statement that applies approval, the release, lifecycle, withdrawal, quarantine and source revocation before any rank or count. The two sources differ only in which release they are bound to. They use the same `retrieval.Config`, so a candidate is scored with the algorithm that will serve it.
+
+## Ranking modes
+
+Set `SEARCH_MODE` on every process. An unknown value stops the process.
+
+| `SEARCH_MODE` | Behaviour |
+|---|---|
+| unset, `lexical` | PostgreSQL full-text search over whole items. The default. Results are identical to earlier releases, plus additive fields. |
+| `hashed-token` (alias `hybrid`) | Full-text hits reordered by cosine over 64 hashed token buckets. It measures token overlap. It is not a semantic embedding. |
+| `sections` | Section ranking: heading and title weighting, exact symbol matches, a coverage threshold that lets a query find nothing, `task_kind` as a ranking hint. `knowledge.context` always uses section ranking whatever the mode. |
+| `vector` | `sections` fused with cosine over cached embeddings by reciprocal rank fusion. Opt-in, see below. |
+
+Other variables: `SEARCH_SECTION_BYTES` (index-time section size, 256 to 16384, default 2048), `SEARCH_MIN_COVERAGE` (0 to 1, default 0.5), `SEARCH_VECTOR_STRICT=1`.
+
+`retrieval.Config.ID()` is a log-safe identifier of the ranking (`kf34-sections-v1/<mode>/<digest12>`). The whole configuration, including weights, is in `Config.Digest()`. The release gate binds it into the evaluator digest of a receipt, except for the default `lexical` and `hashed-token` modes, which keep their earlier identifier so an upgrade does not invalidate receipts.
+
+### How a section is ranked
+
+1. The query is cut to at most 12 distinct lower-case words (letters and digits only) and at most 8 exact symbols (camelCase and PascalCase names, `snake_case` and `UPPER_SNAKE`, dotted or hyphenated names such as `money.amount` or `movement-lifecycle-v1`).
+2. SQL reads at most `pool` (100) visible sections that match a word or a symbol. The match document is the section (heading path weight A, body weight C) plus the item title (A) and description (B).
+3. Go scores each section with fixed weights: text-search rank, title similarity, the share of query words matched (coverage), and exact whole-name symbol matches. A section is eligible when it holds an exact symbol, or when it matches at least `min_coverage` of the query words and at least one of them in the section itself, not only in the title.
+4. Results sort by score, then URI, then ordinal. A search returns the best section of each item. The raw score is never returned: `rank` is an order, not a confidence.
+
+## `knowledge.search`
+
+Unchanged input (`query`, `type`, `limit`, `revision`) and additive input `domain`, `task_kind` (`answer`, `procedure`, `data-access`: a ranking hint that never filters) and `release_session_id`. The output keeps `results` and adds `release_sha`, `release_id`, `release_session_id`, `policy_version` (the lifecycle policy version), `ranking_version`, `mode` and `warnings`. Each result adds `rank` and, in section modes, `section_id` and `heading_path`, and its `snippet` is the matched section. `type` and `domain` filters are validated: an unknown value is an error, never a wider search. The query is at most 200 characters and `limit` is 1 to 20 (default 10).
+
+`GET /v1/search` takes the same parameters. A request that names `revision` keeps its earlier meaning (it must equal the active SHA, otherwise 404) and is answered by the whole-item search.
+
+## `knowledge.context` and `POST /v1/context`
+
+```json
+{"query": "how do I deduplicate movement events", "types": ["concept","skill","data-access"],
+ "domain": "events", "task_kind": "procedure", "token_budget": 2000, "release_session_id": "<from an earlier response>"}
+```
+
+Returns a `ContextBundle`: `release_sha`, `release_id`, `release_session_id`, `policy_version`, `ranking_version`, `mode`, `status`, `untrusted_content` (always true), `notice`, `items[]`, `citations[]`, `warnings[]`, `token_budget`, `budget_used`, `estimator` and `omitted_count`.
+
+- Each item is a whole section: `uri`, `type`, `title`, `revision`, `section_id`, `heading_path`, `text`, `source_refs`, `trust_tier`, `stale`, `last_reviewed`, `warnings`, a `citation` id and a `reason` (`match`, `referenced` or `caveat`). A data-access item carries its typed `data_access` contract, which describes access and was not executed.
+- A citation is `{id, uri, release_sha, section_id, byte_start, byte_end}`. `text` is exactly bytes `byte_start` to `byte_end` of the item body at that revision. `uri` and `release_sha` are the shape of an experience `knowledge_refs` entry, and `ContextBundle.KnowledgeRefs()` returns them.
+- The budget is an estimate, not a tokenizer: `utf8-bytes/3`, rounded up per bundle, which over-counts English prose and code. `budget_used` is the estimate of the serialised bundle, citations, warnings and envelope included, and never exceeds `token_budget` (256 to 8000, default 2000). Sections are never cut: one that does not fit is skipped and counted in `omitted_count`.
+- Advice is not returned without its caveat. The sections of an item whose heading names a caveat, limitation, warning, exception or similar are fetched with it. If they do not fit, the advice section is skipped too. Item warnings (`stale`, `review-overdue`, `contract-review-overdue`, `open-conflict`, `instruction-like-text`, `sections-not-indexed`) travel with the text and are priced into the budget.
+- Text that repeats another selected section (word four-gram overlap of 0.8 or more) is omitted once. Links in selected text to skills and data-access contracts of the same release are followed (at most 8), and those items appear once with reason `referenced`.
+- `status` is `ok`, `no_answer` (nothing supported the query, or nothing fit the budget: see `warnings`) or `conflicting` (an item in the bundle is part of an open claim conflict: do not treat it as settled).
+- Nothing is executed, fetched or queried. No model is called. There is no cache.
+
+Errors use the V2 shape with a stable `code`: `invalid_request` (400), `revision_changed` (409), `retrieval_unavailable` (503), `vector_unavailable` (503, strict mode only), `payload_too_large` (413). The body of `POST /v1/context` is at most 16 KiB and unknown fields are refused, so there is no field that names a revision, candidate or workspace.
+
+## Release sessions
+
+`release_session_id` is the identifier of the release a response came from (the release id, or `sha:<sha>` for a fixture workspace). Send it back on later calls to stay on one release. Inside the same transaction as the read, the engine compares it with the active release. If the release changed, the call fails with `revision_changed` and the agent restarts. It is never answered from the old release. A session identifier is not a capability: it cannot name a historical release or a candidate, and an invented one fails the same way.
+
+## Benchmark
+
+`examples/banking/tests/retrieval-cases.json` holds 39 synthetic labelled queries over `examples/banking/tests/retrieval-corpus` (identifier 10, paraphrase 8, ambiguous 5, no-answer 6, stale or forbidden 5, multi-domain 5; 19 held-out). Each case has relevant URIs, forbidden URIs and an `expect_text` for answer support, which is reported apart from ranking. The golden labels never reach the curator prompt.
+
+```bash
+export AKF_TEST_ADMIN_DSN=... AKF_TEST_APP_DSN=...
+go test ./internal/retrieval -run '^Test34DBenchmarkReport$' -count=1 -v    # table and per-query rows
+AKF_BENCH_OUT=/tmp/retrieval-report.json go test ./internal/retrieval -run '^Test34DBenchmarkReport$' -count=1
+```
+
+The JSON has every query's metrics (`hits`, `relevant`, `considered`, `first_rank`, results, section ids, forbidden returned) and both denominators. Precision@k divides by the results returned within the top k. No-answer cases are counted apart (`no_answer`) and are excluded from precision, recall, MRR and nDCG, which use the `answerable` denominator.
+
+Measured on 2026-11-30 on an arm64 laptop against a local PostgreSQL, k = 5, indexed and read at the fixed clock 2026-11-30:
+
+| Mode | Split | Answerable + no-answer | P@5 | R@5 | MRR | nDCG@5 | Critical R@5 | No-answer false positives | Forbidden returned | p50 / p95 latency |
+|---|---|---|---|---|---|---|---|---|---|---|
+| lexical (baseline) | all | 31 + 8 | 0.609 | 0.726 | 0.726 | 0.716 | 0.722 | 2 of 8 | 0 | 3.6 / 8.6 ms |
+| lexical | held-out | 15 + 4 | 0.613 | 0.767 | 0.767 | 0.746 | 0.750 | 1 of 4 | 0 | 4.2 / 8.6 ms |
+| hashed-token | all | 31 + 8 | 0.609 | 0.726 | 0.669 | 0.674 | 0.722 | 2 of 8 | 0 | 3.4 / 7.6 ms |
+| hashed-token | held-out | 15 + 4 | 0.613 | 0.767 | 0.683 | 0.689 | 0.750 | 1 of 4 | 0 | 3.7 / 7.9 ms |
+| sections | all | 31 + 8 | 0.730 | 0.984 | 0.984 | 0.976 | 0.944 | 0 of 8 | 0 | 6.5 / 26.8 ms |
+| sections | held-out | 15 + 4 | 0.763 | 0.967 | 1.000 | 0.976 | 0.917 | 0 of 4 | 0 | 6.2 / 26.8 ms |
+
+Acceptance rule (held-out, against the lexical baseline): critical recall@5 and MRR do not decrease, nothing forbidden is returned. Sections pass it (0.917 against 0.750, and 1.000 against 0.767). The existing evaluation `examples/banking/tests/cases.json` passes 9 of 11 under lexical and hashed-token and 10 of 11 under sections, with no case lost. Latency is measured, not a target: the section path costs roughly twice the lexical path at the median on this corpus. Latency never gates a release.
+
+Limits of these numbers: the corpus and the labels were written by the same hand, and the corpus descriptions paraphrase the page text, which helps any method that reads descriptions. 39 queries over 21 pages say which mode is better on this fixture, not how a mode performs on your knowledge. Replace the dataset with labelled queries from your own workspace before drawing a conclusion. The hashed-token mode is no better than lexical here on recall and lower on MRR. The vector row of the test double (`Test34DBenchmarkIncludesTheTestOnlyVectorMode`) uses a fixed-vocabulary embedder written for the test. It checks fusion, filtering and fallback and says nothing about any real model: with it the no-answer false positives rise to 4 of 8, which is why `vector_min_cosine` has to be calibrated per model on the no-answer cases.
+
+### The release gate
+
+Set `curation.retrieval_cases` to a dataset in the same format. The gate then stages the candidate as a private index, scores it and the pinned baseline with the same engine and configuration, and rejects the candidate with reason `critical-retrieval` if held-out critical recall@k or MRR is lower than the baseline, if any forbidden URI is returned for any query, or if no-answer false positives grow. With no baseline (bootstrap) only the forbidden rule applies. The dataset joins the dataset digest and the ranking configuration joins the evaluator digest, so a receipt is not reused after either changes. This is in addition to `curation.cases`, which stays required.
+
+## Section index and upgrade
+
+Migration 019 adds `knowledge_sections` and `knowledge_embeddings`. Sections are written with the item by every index path (fixture, candidate staging, promotion keeps them because they hang off the item row) and removed with it. An item indexed before the migration has no section rows. Section reads treat it as one bounded legacy section (the first 1500 characters) and label it `sections-not-indexed`. The next publication of the workspace writes real sections. Rollback of the migration: stop using `SEARCH_MODE` values other than `lexical` and `hashed-token`, and drop the two tables. No earlier table changed except an added unique key on `(workspace_id, id)` of `knowledge_items`.
+
+## Optional vector path
+
+Off by default. It needs an operator-built `retrieval.Embedder` and a data-policy approval, and the shipped binaries wire neither: `SEARCH_MODE=vector` there answers with the documented fallback. The library contract is:
+
+- `Embedder.Spec()` names model, version and dimension. `Config.VectorDataPolicy` is the operator's approval to send served section text and queries to that provider. Without it nothing is sent.
+- `Engine.EmbedPending(ctx, source, limit)` embeds served sections that have no cached vector, skips any section that looks like it holds a secret, and stores vectors in `knowledge_embeddings` keyed by `(workspace, content digest, model, model version)` with the dimension and the data policy. A new model version, a different dimension or a changed section never reads an old vector. The cache holds numbers, not text.
+- A query embeds only if it holds no secret-like value. Vector candidates are read by the same visibility statement as lexical ones, and fused with them (`1/(60+rank)`) only after both are filtered, so a withdrawn item cannot enter through either pool. The scan is bounded (`vector_scan_cap`, default 2000 embedded sections) and cosine is computed in Go, because no extension is required. At that scale pgvector is the better index and is a separate decision.
+- Unavailable (no provider, no approval, provider error, wrong dimension, nothing embedded for the current spec): by default the query is answered by section ranking, `mode` says `sections` and `warnings` has `vector-unavailable:<reason>`. With `SEARCH_VECTOR_STRICT=1` it is an error (503 `vector_unavailable`). A response never says `vector` unless the vector pool was used. `vector-index-incomplete` marks a partly embedded index.
+
+Do not enable it until a benchmark built from your own queries shows a held-out gain with no-answer and forbidden rates held.
+
+## For KF-35 and KF-37
+
+- Candidate and baseline reads: `index.Service.StageCandidate` and `index.Service.BaselineForEvaluation` return an `index.EvaluationReader`. Wrap it with `retrieval.EvaluationSource` and call `retrieval.Engine.Search` or `Context` with the engine the gate uses (`publication.Service.Retrieval`, built from `retrieval.FromEnv`). Do not build a second ranking.
+- Identifiers a receipt can bind: `retrieval.RankingVersion`, `retrieval.Config.Digest()` and `ID()`, and the benchmark file digest (already in the publication dataset digest).
+- Public surfaces take `retrieval.Public` (`Search`, `Context`, `Mode`). It has no method that takes a source, revision or candidate.
+- Replay: `ContextBundle.Citations` and `KnowledgeRefs()` give the URI, release SHA and byte span of every fragment used.
+- Tables: `knowledge_sections`, `knowledge_embeddings`. Functions: `index.PublishedReader.SectionPool`, `index.EvaluationReader.SectionPool`, `VectorPool`, `PendingEmbeddings`, `StoreEmbeddings`.

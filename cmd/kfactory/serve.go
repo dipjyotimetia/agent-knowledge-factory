@@ -15,7 +15,7 @@ import (
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/config"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/experience"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/gaps"
-	"github.com/dipjyotimetia/agent-knowledge-factory/internal/index"
+	"github.com/dipjyotimetia/agent-knowledge-factory/internal/retrieval"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/runtime"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/storage/postgres"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/workflows"
@@ -47,8 +47,12 @@ func newServe() *cobra.Command {
 				return err
 			}
 			srv := api.New(nil, db, db, authn)
-			knowledge := index.New(db)
+			knowledge, ranking, err := retrieval.NewIndex(db, os.Getenv)
+			if err != nil {
+				return err
+			}
 			srv.SetKnowledge(knowledge.Published())
+			srv.SetRetrieval(retrieval.NewPublic(knowledge, retrieval.Engine{Config: ranking}))
 			srv.GapIntake = gaps.NewService(db)
 			srv.Gaps = srv.GapIntake
 			if cfg.Workspace.ID != "" && os.Getenv("AKF_PAUSE_INTAKE") != "1" {

@@ -48,7 +48,10 @@ type Service struct {
 	// Lifecycle is the workspace's lifecycle and authority policy (KF-33). The
 	// zero value is the unconfigured policy.
 	Lifecycle lifecycle.Policy
-	fixture   bool
+	// SectionBytes bounds one indexed section's text (KF-34). Zero is the
+	// default. It applies to items indexed after it is set.
+	SectionBytes int
+	fixture      bool
 }
 
 // New returns a search service.
@@ -103,6 +106,13 @@ type Hit struct {
 	Sources      []string `json:"sources"`
 	Description  string   `json:"description"`
 	LastReviewed string   `json:"last_reviewed,omitempty"`
+	// Rank is the 1-based position in the result list. It is an order, never a
+	// confidence: the ranker's raw scores are not exposed (KF-34).
+	Rank int `json:"rank,omitempty"`
+	// SectionID and HeadingPath name the matched section when the result came
+	// from section retrieval. The section's text is the Snippet.
+	SectionID   string `json:"section_id,omitempty"`
+	HeadingPath string `json:"heading_path,omitempty"`
 	// Lifecycle is the item's lifecycle metadata (KF-33). It is absent for a
 	// legacy item that carries none. These are the author's statements and the
 	// policy version they were checked under, never authority.
@@ -159,7 +169,7 @@ func (s *Service) Reindex(ctx context.Context, workspaceID, sha, root string) er
 	}
 	docs := documents(bundle, loaded, s.now(), s.policy(), s.Lifecycle)
 	return s.DB.WithWorkspace(ctx, workspaceID, func(ctx context.Context, tx pgx.Tx) error {
-		return replaceSHA(ctx, tx, workspaceID, sha, docs)
+		return s.replaceSHA(ctx, tx, workspaceID, sha, docs)
 	})
 }
 
@@ -180,7 +190,7 @@ func (s *Service) Stage(ctx context.Context, workspaceID, sha, root string) erro
 		if published == sha {
 			return errDirectPublication
 		}
-		return insertDocs(ctx, tx, workspaceID, sha, docs)
+		return s.insertDocs(ctx, tx, workspaceID, sha, docs)
 	})
 }
 
@@ -335,7 +345,7 @@ func (s *Service) SyncDelivery(ctx context.Context, workspaceID, deliveryID, sha
 			return nil
 		}
 		applied = true
-		return replaceSHA(ctx, tx, workspaceID, sha, docs)
+		return s.replaceSHA(ctx, tx, workspaceID, sha, docs)
 	})
 	if err != nil {
 		return false, err
@@ -343,7 +353,7 @@ func (s *Service) SyncDelivery(ctx context.Context, workspaceID, deliveryID, sha
 	return applied, nil
 }
 
-func replaceSHA(ctx context.Context, tx pgx.Tx, workspaceID, sha string, docs []Document) error {
+func (s *Service) replaceSHA(ctx context.Context, tx pgx.Tx, workspaceID, sha string, docs []Document) error {
 	if strings.TrimSpace(sha) == "" || strings.HasPrefix(sha, "candidate:") {
 		return errDirectPublication
 	}
@@ -365,7 +375,7 @@ func replaceSHA(ctx context.Context, tx pgx.Tx, workspaceID, sha string, docs []
 			return err
 		}
 	}
-	if err := insertDocs(ctx, tx, workspaceID, sha, docs); err != nil {
+	if err := s.insertDocs(ctx, tx, workspaceID, sha, docs); err != nil {
 		return err
 	}
 	tag, err := tx.Exec(ctx, `UPDATE workspaces SET published_sha = $1 WHERE id = $2`, sha, workspaceID)
@@ -378,7 +388,7 @@ func replaceSHA(ctx context.Context, tx pgx.Tx, workspaceID, sha string, docs []
 	return nil
 }
 
-func insertDocs(ctx context.Context, tx pgx.Tx, workspaceID, sha string, docs []Document) error {
+func (s *Service) insertDocs(ctx context.Context, tx pgx.Tx, workspaceID, sha string, docs []Document) error {
 	if _, err := tx.Exec(ctx, `DELETE FROM knowledge_items WHERE git_sha = $1 AND workspace_id = $2`, sha, workspaceID); err != nil {
 		return err
 	}
@@ -416,14 +426,24 @@ func insertDocs(ctx context.Context, tx pgx.Tx, workspaceID, sha string, docs []
 			`, id); err != nil {
 			return fmt.Errorf("search index %s: %w", doc.URI, err)
 		}
+		if err := insertSections(ctx, tx, workspaceID, id, doc.Body, s.SectionBytes); err != nil {
+			return fmt.Errorf("sections %s: %w", doc.URI, err)
+		}
 	}
 	return nil
 }
 
-func (s *Service) queryHits(ctx context.Context, scope readScope, rawQuery, itemType string, limit int, log bool) ([]Hit, error) {
+// Filter narrows a search. Both fields are validated by the caller and matched
+// as SQL parameters. An empty field is no filter.
+type Filter struct {
+	Type   string
+	Domain string
+}
+
+func (s *Service) queryHits(ctx context.Context, scope readScope, rawQuery string, filter Filter, limit int, log bool) ([]Hit, ReleaseInfo, error) {
 	raw := strings.TrimSpace(rawQuery)
 	if raw == "" || utf8.RuneCountInString(raw) > 200 {
-		return nil, ErrInvalidQuery
+		return nil, ReleaseInfo{}, ErrInvalidQuery
 	}
 	logged := ""
 	if log {
@@ -443,30 +463,14 @@ func (s *Service) queryHits(ctx context.Context, scope readScope, rawQuery, item
 		limit = 20
 	}
 	var hits []Hit
+	var release ReleaseInfo
 	err := s.DB.WithWorkspace(ctx, scope.workspace, func(ctx context.Context, tx pgx.Tx) error {
-		if err := requireAvailable(ctx, tx, scope); err != nil {
+		info, ok, err := s.enter(ctx, tx, scope)
+		if err != nil {
 			return err
 		}
-		if scope.kind == "published" && scope.revision != "" {
-			var current string
-			if err := tx.QueryRow(ctx, `SELECT published_sha FROM workspaces WHERE id=$1 FOR SHARE`, scope.workspace).Scan(&current); err != nil {
-				if errors.Is(err, pgx.ErrNoRows) {
-					return ErrNotFound
-				}
-				return err
-			}
-			if current != scope.revision {
-				return ErrNotFound
-			}
-			var authorized *string
-			if err := tx.QueryRow(ctx, readScopeSQL+`SELECT sha FROM scope`, scope.args()...).Scan(&authorized); err != nil {
-				return err
-			}
-			if authorized == nil {
-				return ErrNotFound
-			}
-		}
-		if logged == "[redacted]" {
+		release = info
+		if !ok || logged == "[redacted]" {
 			return nil
 		}
 		rows, err := tx.Query(ctx, readScopeSQL+`
@@ -480,6 +484,7 @@ func (s *Service) queryHits(ctx context.Context, scope readScope, rawQuery, item
 			  AND si.status = 'stable'
 			  AND ($2 <> 'published' OR coalesce(si.superseded_by, '') = '')`+sourceWithdrawnSQL+dataAccessServedSQL+lifecycleServedSQL(11)+`
 			  AND ($7 = '' OR ki.item_type = $7)
+			  AND ($12::text = '' OR coalesce(ki.metadata->'lifecycle'->>'domain', ki.metadata->'data_access'->>'domain', '') = $12::text)
 			  AND (
 			    si.document @@ websearch_to_tsquery('english', $8)
 			    OR similarity(ki.title, $8) > 0.2
@@ -492,7 +497,7 @@ func (s *Service) queryHits(ctx context.Context, scope readScope, rawQuery, item
 			         similarity(ki.title, $8) DESC,
 			         ki.uri
 			LIMIT $9
-		`, append(scope.args(), itemType, query, limit, idents, s.now())...)
+		`, append(scope.args(), filter.Type, query, limit, idents, s.now(), filter.Domain)...)
 		if err != nil {
 			return err
 		}
@@ -523,7 +528,7 @@ func (s *Service) queryHits(ctx context.Context, scope readScope, rawQuery, item
 		return rows.Err()
 	})
 	if err != nil {
-		return nil, err
+		return nil, ReleaseInfo{}, err
 	}
 	if hits == nil {
 		hits = []Hit{}
@@ -533,10 +538,10 @@ func (s *Service) queryHits(ctx context.Context, scope readScope, rawQuery, item
 	}
 	if log {
 		if err := s.logQuery(ctx, scope.workspace, logged, len(hits)); err != nil {
-			return nil, err
+			return nil, ReleaseInfo{}, err
 		}
 	}
-	return hits, nil
+	return hits, release, nil
 }
 
 // requireAvailable refuses public reads while retrieval is disabled or the
