@@ -3,6 +3,7 @@ package main
 
 import (
 	"context"
+	"crypto/tls"
 	"errors"
 	"flag"
 	"log/slog"
@@ -144,6 +145,31 @@ func main() {
 		apiServer.Reviews = runtime.NewReviews(temporalClient, cfg, appDB, knowledge, os.Getenv)
 	}
 
+	var remote *remoteMCP
+	if cfg.MCP.HTTP.Enabled {
+		in := remoteInputs{Start: startFn, Authn: authn}
+		if knowledge != nil {
+			in.Reader, in.Retrieval = knowledge.Published(), published
+		}
+		if appDB != nil {
+			in.Gaps = gaps.NewService(appDB)
+		}
+		if apiServer.Experience.Enabled() {
+			in.Experience = apiServer.Experience
+		}
+		var buildErr error
+		if remote, buildErr = buildRemoteMCP(ctx, log, cfg, in); buildErr != nil {
+			log.Error("remote mcp", "err", buildErr)
+			os.Exit(1)
+		}
+	}
+	apiServer.SetMCPStatus(remote.Status)
+	handler := remote.Mount(apiServer.Handler())
+	tlsCert, tlsKey := "", ""
+	if remote != nil {
+		tlsCert, tlsKey = remote.TLSCert, remote.TLSKey
+	}
+
 	if *mcpMode {
 		if cfg.Workspace.ID == "" {
 			log.Error("mcp requires workspace.workspace_id in config")
@@ -169,22 +195,28 @@ func main() {
 			Retrieval:   mcpRetrieval,
 			Gaps:        reporter,
 			Start:       startFn,
+			Logger:      log,
 		})
-		go serveHTTP(ctx, log, cfg.HTTPAddr, apiServer.Handler())
+		go serveHTTP(ctx, log, cfg.HTTPAddr, handler, tlsCert, tlsKey)
 		if err := mcpServer.Run(ctx, &mcp.StdioTransport{}); err != nil && ctx.Err() == nil {
 			log.Error("mcp", "err", err)
 			os.Exit(1)
 		}
 		return
 	}
-	serveHTTP(ctx, log, cfg.HTTPAddr, apiServer.Handler())
+	serveHTTP(ctx, log, cfg.HTTPAddr, handler, tlsCert, tlsKey)
 }
 
-func serveHTTP(ctx context.Context, log *slog.Logger, addr string, handler http.Handler) {
+// serveHTTP serves until ctx ends. When tlsCert and tlsKey are set factoryd
+// terminates TLS itself (mcp.http.tls.mode server).
+func serveHTTP(ctx context.Context, log *slog.Logger, addr string, handler http.Handler, tlsCert, tlsKey string) {
 	server := &http.Server{
 		Addr:              addr,
 		Handler:           handler,
 		ReadHeaderTimeout: 5 * time.Second,
+		IdleTimeout:       2 * time.Minute,
+		MaxHeaderBytes:    64 << 10,
+		TLSConfig:         &tls.Config{MinVersion: tls.VersionTLS12},
 	}
 	go func() { // #nosec G118 -- the process context is already cancelled; shutdown needs its own deadline
 		<-ctx.Done()
@@ -192,8 +224,14 @@ func serveHTTP(ctx context.Context, log *slog.Logger, addr string, handler http.
 		defer cancel()
 		_ = server.Shutdown(shutdownCtx)
 	}()
-	log.Info("listening", "addr", addr)
-	if err := server.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
+	log.Info("listening", "addr", addr, "tls", tlsCert != "")
+	var err error
+	if tlsCert != "" {
+		err = server.ListenAndServeTLS(tlsCert, tlsKey)
+	} else {
+		err = server.ListenAndServe()
+	}
+	if err != nil && !errors.Is(err, http.ErrServerClosed) {
 		log.Error("listen", "err", err)
 		os.Exit(1)
 	}

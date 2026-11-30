@@ -51,7 +51,7 @@ func (s *Server) reportGap(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotFound, "trace not found")
 		return
 	case errors.Is(err, gaps.ErrSecret):
-		writeError(w, http.StatusBadRequest, "gap report contained a secret and was rejected")
+		writeCoded(w, http.StatusBadRequest, "secret_detected", "gap report contained a secret and was rejected")
 		return
 	case err != nil:
 		writeError(w, http.StatusInternalServerError, "gap could not be recorded")
