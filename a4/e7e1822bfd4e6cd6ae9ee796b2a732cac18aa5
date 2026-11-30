@@ -1,0 +1,63 @@
+internal/api/metrics.go
+  s_b82e8c36620b24::t_92bd938e7268b6 1-92
+internal/api/server.go
+  s_b82e8c36620b24::t_ce7c705602245c 20,81-83,126
+internal/evaluations/replay/store.go
+  s_b82e8c36620b24::t_170349b5d2790a 14,487
+internal/experience/service.go
+  s_b82e8c36620b24::t_ece53beb9420d4 14,197-199,212
+internal/learning/discovery/scan.go
+  s_b82e8c36620b24::t_19fcdc76a5bde7 13,195,213,226,290-298
+internal/metrics/telemetry/instruments.go
+  s_b82e8c36620b24::t_a350f042de3682 1-41
+internal/metrics/telemetry/serve.go
+  s_b82e8c36620b24::t_659a2f5fcf6e55 1-85
+internal/metrics/telemetry/telemetry.go
+  s_b82e8c36620b24::t_889bb47fa101d3 1-239
+cmd/factory-worker/main.go
+  s_b82e8c36620b24::t_2bc5c835fe8cd7 25,63-68
+cmd/factoryd/main.go
+  s_b82e8c36620b24::t_d349632f628d4e 26-27,89-95,141-142
+cmd/kfactory/main.go
+  s_b82e8c36620b24::t_dc6b169c9f3b94 29
+cmd/kfactory/metrics.go
+  s_b82e8c36620b24::t_a837034b2cc201 1-123
+cmd/kfactory/metrics_test.go
+  s_b82e8c36620b24::t_c978e1c1a7b6a9 1-137
+docs/architecture.md
+  s_b82e8c36620b24::t_bab050435bff10 56-59
+docs/evaluation.md
+  s_b82e8c36620b24::t_4cd64e467e82fb 10-30
+docs/operations-guide.md
+  s_b82e8c36620b24::t_1e890f4761b582 255-256,367-371,516,581,708-716,804
+docs/plan-status.md
+  s_b82e8c36620b24::t_5fe70907c374d2 80-83
+docs/runbooks/learning-metrics.md
+  s_b82e8c36620b24::t_2dbde50634e696 1-122
+docs/security.md
+  s_b82e8c36620b24::t_f20cc007088616 139-153
+internal/api/metrics_test.go
+  s_b82e8c36620b24::t_ee196e64768429 1-341
+internal/demo/banking_test.go
+  s_b82e8c36620b24::t_2dea516007b3d1 183
+internal/demo/metrics_test.go
+  s_b82e8c36620b24::t_14b3e888b3665c 1-145
+internal/metrics/telemetry/telemetry_test.go
+  s_b82e8c36620b24::t_5c5c536cf9b1ac 1-178
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "a4e7e1822bfd4e6cd6ae9ee796b2a732cac18aa5",
+  "prompts": {},
+  "sessions": {
+    "s_b82e8c36620b24": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "agent-a5c82535d7783e282",
+        "model": "unknown"
+      },
+      "human_author": "Dipjyoti Metia <dipjyotimetia@gmail.com>"
+    }
+  }
+}
