@@ -1,7 +1,7 @@
 PATH := /usr/local/go/bin:$(PATH)
 export PATH
 
-.PHONY: test lint vet check dev-up dev-down dev-up-otel db-init build tidy
+.PHONY: test lint vet check dev-up dev-down dev-up-otel db-init build tidy demo-v2
 
 test: vet
 	go test -race -count=1 -p 1 ./...
@@ -22,6 +22,22 @@ build:
 
 tidy:
 	go mod tidy
+
+# The V2 banking showcase (KF-38). One command runs the six synthetic scenarios
+# against a real PostgreSQL (AKF_TEST_ADMIN_DSN and AKF_TEST_APP_DSN, as for
+# make test), the Temporal test environment and the in-memory fixture forge. It
+# needs no credential and no network. With TEMPORAL_ADDRESS set it also re-runs
+# scenarios A and E on that live server. It writes demo-report.json,
+# demo-report.md and go-test.json to DEMO_OUT and exits nonzero on a failed or
+# skipped scenario, test or required live run.
+# See examples/banking/README.md and docs/runbooks/banking-showcase.md.
+DEMO_OUT ?= demo-out
+demo-v2:
+	mkdir -p $(DEMO_OUT)
+	rc=0; AKF_DEMO_OUT=$(DEMO_OUT) AKF_DEMO_COMMAND="make demo-v2" \
+	  AKF_DEMO_COMMIT="$$(git rev-parse HEAD 2>/dev/null)$$(git diff --quiet HEAD -- 2>/dev/null || echo -dirty)" \
+	  go test -race -count=1 -p 1 -json -run '^Test38ADemoV2SixScenarios$$' ./internal/demo > $(DEMO_OUT)/go-test.json || rc=$$?; \
+	  go run ./internal/demo/cmd/democheck -dir $(DEMO_OUT) -test-exit $$rc $(if $(TEMPORAL_ADDRESS),-require-live,)
 
 db-init:
 	psql -d akf -v ON_ERROR_STOP=1 -c "DO \$$\$$ BEGIN CREATE ROLE akf_app LOGIN PASSWORD 'akf' NOSUPERUSER NOBYPASSRLS; EXCEPTION WHEN duplicate_object THEN NULL; END \$$\$$;"

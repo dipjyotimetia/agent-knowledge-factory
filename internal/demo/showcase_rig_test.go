@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"io/fs"
 	"log/slog"
 	"net/http"
@@ -25,7 +24,6 @@ import (
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/config"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/curator"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/demo/showcase"
-	"github.com/dipjyotimetia/agent-knowledge-factory/internal/domain"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/evaluations"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/evaluations/replay"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/experience"
@@ -480,14 +478,6 @@ func (r *showRig) prMerged(number int, delivery string) (int, string) {
 		showInstallation, number))
 }
 
-// prHead delivers the signed event a forge sends when the head of a pull request
-// moves, for example when a reviewer pushes an edit.
-func (r *showRig) prHead(number int, delivery string) (int, string) {
-	return r.webhook("pull_request", delivery, fmt.Sprintf(
-		`{"repository":{"full_name":"fixture/knowledge"},"installation":{"id":%d},"number":%d,"action":"synchronize","pull_request":{"merged":false,"base":{"ref":"main"}}}`,
-		showInstallation, number))
-}
-
 func (r *showRig) pushed(sha, delivery string) (int, string) {
 	return r.webhook("push", delivery, fmt.Sprintf(
 		`{"repository":{"full_name":"fixture/knowledge"},"installation":{"id":%d},"ref":"refs/heads/main","after":%q}`, showInstallation, sha))
@@ -539,18 +529,6 @@ func (r *showRig) count(query string, args ...any) int {
 		r.t.Fatalf("%s: %v", query, err)
 	}
 	return n
-}
-
-// installer runs a statement as the installer. Fixtures use it only to set up
-// state production reaches through an operator or the forge, never to assert.
-func (r *showRig) installer(query string, args ...any) {
-	r.t.Helper()
-	if err := r.admin.WithWorkspace(r.ctx, r.ws, func(ctx context.Context, tx pgx.Tx) error {
-		_, err := tx.Exec(ctx, query, args...)
-		return err
-	}); err != nil {
-		r.t.Fatal(err)
-	}
 }
 
 func (r *showRig) auditOK() bool {
@@ -787,24 +765,6 @@ func (r *showRig) jsonRows(table string) string {
 	return b.String()
 }
 
-// reportGap files a gap through the real intake as a trusted agent.
-func (r *showRig) reportGap(rep domain.GapReport) domain.Gap {
-	r.t.Helper()
-	rep.WorkspaceID = r.ws
-	gap, err := r.gapStore.Report(r.ctx, rep, "banking-qe")
-	if err != nil {
-		r.t.Fatal(err)
-	}
-	return gap
-}
-
-// readBody drains and closes a response body.
-func readBody(resp *http.Response) string {
-	defer func() { _ = resp.Body.Close() }()
-	raw, _ := io.ReadAll(resp.Body)
-	return string(raw)
-}
-
 func jsonOf(v any) string {
 	raw, err := json.Marshal(v)
 	if err != nil {
@@ -826,25 +786,6 @@ func metricLine(lines []showcase.MetricLine, id string) showcase.MetricLine {
 		}
 	}
 	return showcase.MetricLine{ID: id, Status: "absent"}
-}
-
-// debugRows prints a query result, for use while a scenario is developed.
-func (r *showRig) debugRows(query string, args ...any) {
-	r.t.Helper()
-	_ = r.app.WithWorkspace(r.ctx, r.ws, func(ctx context.Context, tx pgx.Tx) error {
-		rows, err := tx.Query(ctx, "SELECT to_jsonb(q)::text FROM ("+query+") q", args...)
-		if err != nil {
-			r.t.Logf("debug: %v", err)
-			return nil
-		}
-		defer rows.Close()
-		for rows.Next() {
-			var s string
-			_ = rows.Scan(&s)
-			r.t.Logf("debug: %s", s)
-		}
-		return nil
-	})
 }
 
 // assertMetricsExact records that the KF-36 report of the scenario's workspace

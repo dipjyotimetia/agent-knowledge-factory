@@ -181,16 +181,6 @@ func (r *showRig) startsOne() investigation.Input {
 	return starts[0]
 }
 
-// branchFiles returns the files of the open pull request of an attempt.
-func (r *showRig) branchFiles(in investigation.Input) map[string]string {
-	r.t.Helper()
-	files, err := r.forge.BranchFiles(r.ctx, "curator/"+in.AttemptID)
-	if err != nil {
-		r.t.Fatalf("branch of %s: %v", in.AttemptID, err)
-	}
-	return files
-}
-
 // published reports whether the default retrieval serves a URI right now.
 func (r *showRig) servedBody(uri string) string {
 	item, err := r.release.Index.Get(r.ctx, r.ws, uri, "")

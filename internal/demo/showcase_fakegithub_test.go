@@ -74,18 +74,6 @@ func (f *demoGitHub) point(ref, id string) {
 	f.refs[ref] = id
 }
 
-func (f *demoGitHub) fetchCount(path, id string) int {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	return f.fetches[path+"@"+id]
-}
-
-func (f *demoGitHub) requestCount() int {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	return f.requests
-}
-
 func (f *demoGitHub) handle(w http.ResponseWriter, r *http.Request) {
 	f.mu.Lock()
 	defer f.mu.Unlock()

@@ -338,7 +338,7 @@ var Limitations = []string{
 	"Synthetic fixture run, not a live LLM benchmark. The fixture runner is a deterministic policy agent that reads typed facts from retrieved text and acts on in-process fake tools; no model was called.",
 	"A pass shows the loop works on these defined cases, and that a reviewed change moves the independent checks of the fixture world. It does not show that an agent generalises, or that production knowledge improves.",
 	"The execution cases and the fixture pages were written together by the same author. Held-out means not shown to the curator and not linked to a gap, not independently authored. One held-out prompt was edited once during authoring so retrieval reaches its page.",
-	"The curator ran as a deterministic extractor, a deterministic procedure and data-access synthesizer, or a scripted mock model behind the bounded tool dispatcher. A real model may propose different patches that these validators would judge differently.",
+	"The curator ran as the deterministic procedure synthesizer (scenario B), the deterministic extractor (the authority conflict of scenario E) or a scripted mock model behind the bounded tool dispatcher (the rest). A real model may propose different patches that the same validators would judge differently.",
 	"Retrieval and execution are separate measures and are never combined into one score.",
 	"The human merge is simulated by the fixture forge's test-only HumanMerge. Real GitHub behaviour (branch protection, review rules, webhook delivery guarantees) is exercised only by the optional sandbox, which this report did not run.",
 	"Recorded GitHub, Slack and Notion responses come from local fakes. Provider semantics that the fakes do not model are not covered.",

@@ -144,7 +144,7 @@ func Test38GApplicationRoleCannotReadAnotherWorkspace(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer pool.Close()
+	t.Cleanup(pool.Close) // registered first, so it runs after the teardowns below
 	svc := gaps.NewService(app)
 	var ids [2]string
 	for i := range ids {
@@ -153,7 +153,11 @@ func Test38GApplicationRoleCannotReadAnotherWorkspace(t *testing.T) {
 		if err := admin.CreateWorkspace(ctx, postgres.Workspace{ID: ws, DisplayName: ws}); err != nil {
 			t.Fatal(err)
 		}
-		t.Cleanup(func() { _ = teardownDemoWorkspace(context.Background(), pool, ws) })
+		t.Cleanup(func() {
+			if err := teardownDemoWorkspace(context.Background(), pool, ws); err != nil {
+				t.Errorf("teardown of %s: %v", ws, err)
+			}
+		})
 		if _, err := svc.Report(ctx, domain.GapReport{WorkspaceID: ws, AgentRunID: "r", TaskKind: "t", Category: domain.CategoryStaleInstruction, Summary: "s", Observed: "o", Expected: "e", ClientEventID: "c"}, "agent"); err != nil {
 			t.Fatal(err)
 		}
