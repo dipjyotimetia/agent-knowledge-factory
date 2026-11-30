@@ -84,7 +84,7 @@ func (s *Service) vectorPool(ctx context.Context, scope readScope, q SectionQuer
 			return nil
 		}
 		out.Release = info
-		if err := tx.QueryRow(ctx, readScopeSQL+`SELECT count(*) `+sectionFromSQL+paramTouch, args()...).Scan(&out.Visible); err != nil {
+		if err := tx.QueryRow(ctx, readScopeSQL+`SELECT count(*) `+sectionFromSQL+paramTouch, args()[:16]...).Scan(&out.Visible); err != nil {
 			return err
 		}
 		if err := tx.QueryRow(ctx, readScopeSQL+`SELECT count(*) `+sectionFromSQL+paramTouch+embeddedExistsSQL, args()...).Scan(&out.Embedded); err != nil {
@@ -97,7 +97,7 @@ func (s *Service) vectorPool(ctx context.Context, scope readScope, q SectionQuer
 			       (SELECT e.embedding FROM knowledge_embeddings e
 			         WHERE e.workspace_id = ki.workspace_id AND e.content_digest = sec.body_digest
 			           AND e.model = $17::text AND e.model_version = $18::text AND e.dimension = $19::int)
-			`+sectionFromSQL+embeddedExistsSQL+`
+			`+sectionFromSQL+paramTouch+embeddedExistsSQL+`
 			ORDER BY ki.uri, sec.ordinal
 			LIMIT $9`, args()...)
 		if err != nil {

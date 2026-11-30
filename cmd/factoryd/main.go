@@ -22,6 +22,7 @@ import (
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/learning/discovery"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/learning/procedure"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/mcpserver"
+	"github.com/dipjyotimetia/agent-knowledge-factory/internal/retrieval"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/runtime"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/storage/postgres"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/workflows"
@@ -94,13 +95,23 @@ func main() {
 		ready = appDB
 	}
 	var knowledge *index.Service
+	var published *retrieval.Public
 	if appDB != nil {
-		knowledge = index.New(appDB)
-		knowledge.Hybrid = os.Getenv("SEARCH_MODE") == "hybrid"
+		var ranking retrieval.Config
+		knowledge, ranking, err = retrieval.NewIndex(appDB, os.Getenv)
+		if err != nil {
+			log.Error("search configuration", "err", err)
+			os.Exit(1)
+		}
+		// Agent-facing surfaces hold only the public capability. The embedder is
+		// left unset: no provider ships, so vector mode answers with its
+		// documented fallback unless an operator builds one in.
+		published = retrieval.NewPublic(knowledge, retrieval.Engine{Config: ranking})
 	}
 	apiServer := api.New(log, ready, reader, authn)
 	if knowledge != nil {
 		apiServer.SetKnowledge(knowledge.Published())
+		apiServer.SetRetrieval(published)
 	}
 	apiServer.WebhookSecret = os.Getenv("GITHUB_WEBHOOK_SECRET")
 	apiServer.DefaultBranch = cfg.Workspace.DefaultBranch
@@ -142,6 +153,10 @@ func main() {
 		if knowledge != nil {
 			mcpReader = knowledge.Published()
 		}
+		var mcpRetrieval mcpserver.Retrieval
+		if published != nil {
+			mcpRetrieval = published
+		}
 		var reporter mcpserver.Reporter = gaps.NewMemory()
 		if appDB != nil {
 			reporter = gaps.NewService(appDB)
@@ -151,6 +166,7 @@ func main() {
 			AgentID:     "stdio",
 			ActorID:     cfg.Stdio.ActorID,
 			Reader:      mcpReader,
+			Retrieval:   mcpRetrieval,
 			Gaps:        reporter,
 			Start:       startFn,
 		})

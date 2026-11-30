@@ -250,6 +250,10 @@ type Curation struct {
 	ReviewReminder    string   `yaml:"review_reminder"`
 	ReviewExpiry      string   `yaml:"review_expiry"`
 
+	// RetrievalCasesPath is the labelled retrieval benchmark the release gate
+	// runs on the candidate and the baseline (KF-34). Optional.
+	RetrievalCasesPath string `yaml:"retrieval_cases" json:",omitempty"`
+
 	MaxToolSteps     int          `yaml:"max_tool_steps" json:",omitempty"`
 	MaxWallTime      string       `yaml:"max_wall_time" json:",omitempty"`
 	MaxEvidenceBytes int          `yaml:"max_evidence_bytes" json:",omitempty"`

@@ -24,6 +24,7 @@ import (
 
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/index"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/knowledge/sections"
+	"github.com/dipjyotimetia/agent-knowledge-factory/internal/storage/postgres"
 )
 
 // RankingVersion names the section ranking algorithm. It changes whenever the
@@ -203,4 +204,19 @@ func FromEnv(getenv func(string) string) (Config, error) {
 func (c Config) Apply(svc *index.Service) {
 	svc.Hybrid = c.Mode == ModeHashedToken
 	svc.SectionBytes = c.SectionBytes
+}
+
+// NewIndex builds the index service every process uses, with the ranking
+// configuration of the environment applied. It returns the configuration so
+// the caller can build the engine that serves with it. Every binary builds its
+// index here, so the API, the MCP server, the worker and the release gate
+// cannot rank differently.
+func NewIndex(db *postgres.DB, getenv func(string) string) (*index.Service, Config, error) {
+	cfg, err := FromEnv(getenv)
+	if err != nil {
+		return nil, Config{}, err
+	}
+	svc := index.New(db)
+	cfg.Apply(svc)
+	return svc, cfg, nil
 }

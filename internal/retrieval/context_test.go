@@ -180,7 +180,7 @@ func Test34CReferencesAreDeduplicated(t *testing.T) {
 	r.install(map[string]string{
 		"one.md":                page("Settlement one", owned, "# Window\n\n"+same+"\n\nSee [the procedure](/skills/close/SKILL.md)."),
 		"two.md":                page("Settlement two", owned, "# Window\n\n"+same+"\n\nSee [the procedure](/skills/close/SKILL.md)."),
-		"skills/close/SKILL.md": "---\nname: close\ndescription: Close the settlement batch.\nlicense: Apache-2.0\n---\n\n# Procedure\n\nClose the batch after the window.\n",
+		"skills/close/SKILL.md": "---\nname: close\ndescription: Close the daily batch.\nlicense: Apache-2.0\n---\n\n# Procedure\n\nClose the batch after the window.\n",
 	})
 	b, err := r.engine(retrieval.ModeSections).Context(context.Background(), retrieval.PublishedSource(r.reader(retrieval.DefaultConfig()), r.ws),
 		retrieval.ContextRequest{Query: "settlement window midnight UTC", TokenBudget: 4000})

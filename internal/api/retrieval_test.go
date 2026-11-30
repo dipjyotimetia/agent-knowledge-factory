@@ -1,0 +1,234 @@
+package api_test
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/dipjyotimetia/agent-knowledge-factory/internal/api"
+	"github.com/dipjyotimetia/agent-knowledge-factory/internal/auth"
+	"github.com/dipjyotimetia/agent-knowledge-factory/internal/config"
+	"github.com/dipjyotimetia/agent-knowledge-factory/internal/index"
+	"github.com/dipjyotimetia/agent-knowledge-factory/internal/retrieval"
+	"github.com/dipjyotimetia/agent-knowledge-factory/internal/storage/postgres"
+	"github.com/dipjyotimetia/agent-knowledge-factory/internal/testutil"
+	"github.com/google/uuid"
+)
+
+type httpRig struct {
+	t       *testing.T
+	handler http.Handler
+	svc     *index.Service
+	ws      string
+	reindex func(sha string, files map[string]string)
+}
+
+func newHTTPRig(t *testing.T, mode retrieval.Mode, withRetrieval bool) *httpRig {
+	t.Helper()
+	ctx := context.Background()
+	admin, app := testutil.OpenMigrated(t)
+	ws := "api-ret-" + uuid.NewString()
+	if err := admin.CreateWorkspace(ctx, postgres.Workspace{ID: ws, DisplayName: ws}); err != nil {
+		t.Fatal(err)
+	}
+	svc := index.NewFixture(app)
+	svc.Now = func() time.Time { return time.Date(2026, 11, 30, 0, 0, 0, 0, time.UTC) }
+	cfg := retrieval.DefaultConfig()
+	cfg.Mode = mode
+	cfg.Apply(svc)
+	authn, err := auth.New([]config.Token{
+		{Token: "agent-token", WorkspaceID: ws, Role: auth.RoleAgent, ActorID: "agent-actor"},
+		{Token: "other-token", WorkspaceID: "someone-else", Role: auth.RoleAgent, ActorID: "other-actor"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv := api.New(nil, app, app, authn)
+	srv.SetKnowledge(svc.Published())
+	if withRetrieval {
+		srv.SetRetrieval(retrieval.NewPublic(svc, retrieval.Engine{Config: cfg}))
+	}
+	r := &httpRig{t: t, handler: srv.Handler(), svc: svc, ws: ws}
+	r.reindex = func(sha string, files map[string]string) {
+		root := t.TempDir()
+		files["index.md"] = "---\nokf_version: \"0.3\"\nx-akf-uri-prefix: kb://h\n---\n# H\n"
+		for name, body := range files {
+			if err := os.WriteFile(filepath.Join(root, name), []byte(body), 0o600); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := svc.Reindex(ctx, ws, sha, root); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return r
+}
+
+func (r *httpRig) do(method, target, token string, body []byte) *httptest.ResponseRecorder {
+	r.t.Helper()
+	req := httptest.NewRequest(method, target, bytes.NewReader(body))
+	if token != "" {
+		req.Header.Set("Authorization", "Bearer "+token)
+	}
+	rec := httptest.NewRecorder()
+	r.handler.ServeHTTP(rec, req)
+	return rec
+}
+
+func decode(t *testing.T, rec *httptest.ResponseRecorder) map[string]any {
+	t.Helper()
+	var out map[string]any
+	if err := json.Unmarshal(rec.Body.Bytes(), &out); err != nil {
+		t.Fatalf("body %s: %v", rec.Body.String(), err)
+	}
+	return out
+}
+
+func httpTree() map[string]string {
+	return map[string]string{
+		"fields.md": "---\ntype: Note\ntitle: Movement fields\nstatus: stable\nx-akf-domain: events\n---\n\n# Schema\n\nThe `money.amount` field is decimal text.\n",
+		"limits.md": "---\ntype: Note\ntitle: Payment limits\nstatus: stable\nx-akf-domain: payments\n---\n\n# Limits\n\nThe retail daily limit is 10,000 AUD.\n",
+	}
+}
+
+// 34-F: an existing HTTP client is unchanged. The same request returns the same
+// results in the same order, with additive release and rank fields, and an
+// explicit revision keeps its meaning.
+func Test34FSearchRouteIsAdditive(t *testing.T) {
+	legacy := newHTTPRig(t, retrieval.ModeLexical, false)
+	legacy.reindex("h1", httpTree())
+	current := newHTTPRig(t, retrieval.ModeLexical, true)
+	current.reindex("h1", httpTree())
+	route := func(r *httpRig, extra string) *httptest.ResponseRecorder {
+		return r.do(http.MethodGet, "/v1/search?q="+url.QueryEscape("retail daily limit")+extra, "agent-token", nil)
+	}
+	old, now := route(legacy, ""), route(current, "")
+	if old.Code != http.StatusOK || now.Code != http.StatusOK {
+		t.Fatalf("status %d / %d", old.Code, now.Code)
+	}
+	oldBody, newBody := decode(t, old), decode(t, now)
+	oldHits, newHits := oldBody["results"].([]any), newBody["results"].([]any)
+	if len(oldHits) == 0 || len(oldHits) != len(newHits) {
+		t.Fatalf("results %d vs %d", len(oldHits), len(newHits))
+	}
+	for i := range oldHits {
+		a, b := oldHits[i].(map[string]any), newHits[i].(map[string]any)
+		if a["uri"] != b["uri"] || a["snippet"] != b["snippet"] || a["revision"] != b["revision"] {
+			t.Fatalf("result %d changed: %v vs %v", i, a, b)
+		}
+		if b["rank"].(float64) != float64(i+1) {
+			t.Fatalf("rank %v at %d", b["rank"], i)
+		}
+	}
+	if newBody["release_sha"] != "h1" || newBody["ranking_version"] != retrieval.RankingVersion || newBody["release_session_id"] == "" {
+		t.Fatalf("additive fields: %v", newBody)
+	}
+	if got := route(current, "&revision=h1"); got.Code != http.StatusOK {
+		t.Fatalf("active revision: %d", got.Code)
+	}
+	if got := route(current, "&revision=other"); got.Code != http.StatusNotFound {
+		t.Fatalf("a non-active revision: %d", got.Code)
+	}
+	if got := current.do(http.MethodGet, "/v1/search?q=x&type=script", "agent-token", nil); got.Code != http.StatusBadRequest || decode(t, got)["code"] != "invalid_request" {
+		t.Fatalf("an unknown type: %d %s", got.Code, got.Body.String())
+	}
+	if got := current.do(http.MethodGet, "/v1/search?q=", "agent-token", nil); got.Code != http.StatusBadRequest {
+		t.Fatalf("an empty query: %d", got.Code)
+	}
+}
+
+// 34-F and 34-C: POST /v1/context returns the bounded bundle for the caller's
+// workspace only, with the V2 error shape on failure.
+func Test34FContextRoute(t *testing.T) {
+	r := newHTTPRig(t, retrieval.ModeSections, true)
+	r.reindex("h1", httpTree())
+	post := func(token string, body any) *httptest.ResponseRecorder {
+		raw, _ := json.Marshal(body)
+		return r.do(http.MethodPost, "/v1/context", token, raw)
+	}
+	rec := post("agent-token", map[string]any{"query": "money.amount", "token_budget": 800})
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status %d: %s", rec.Code, rec.Body.String())
+	}
+	bundle := decode(t, rec)
+	if bundle["status"] != "ok" || bundle["release_sha"] != "h1" || bundle["untrusted_content"] != true || bundle["estimator"] != retrieval.Estimator {
+		t.Fatalf("bundle: %v", bundle)
+	}
+	if bundle["budget_used"].(float64) > 800 || len(bundle["items"].([]any)) == 0 || len(bundle["citations"].([]any)) == 0 {
+		t.Fatalf("bundle bounds: %v", bundle)
+	}
+	for _, tc := range []struct {
+		name  string
+		token string
+		body  any
+		code  int
+		kind  string
+	}{
+		{"unauthenticated", "", map[string]any{"query": "x1"}, http.StatusUnauthorized, ""},
+		{"empty query", "agent-token", map[string]any{"query": ""}, http.StatusBadRequest, "invalid_request"},
+		{"unknown type", "agent-token", map[string]any{"query": "x1", "types": []string{"script"}}, http.StatusBadRequest, "invalid_request"},
+		{"budget", "agent-token", map[string]any{"query": "x1", "token_budget": 99999}, http.StatusBadRequest, "invalid_request"},
+		{"unknown field", "agent-token", map[string]any{"query": "x1", "revision": "h1"}, http.StatusBadRequest, "invalid_request"},
+		{"candidate field", "agent-token", map[string]any{"query": "x1", "candidate_id": uuid.NewString()}, http.StatusBadRequest, "invalid_request"},
+		{"invented session", "agent-token", map[string]any{"query": "x1", "release_session_id": uuid.NewString()}, http.StatusConflict, "revision_changed"},
+	} {
+		got := post(tc.token, tc.body)
+		if got.Code != tc.code {
+			t.Fatalf("%s: status %d body %s", tc.name, got.Code, got.Body.String())
+		}
+		if tc.kind != "" {
+			body := decode(t, got)
+			if body["code"] != tc.kind || body["message"] == "" || body["error"] == "" {
+				t.Fatalf("%s: error shape %v", tc.name, body)
+			}
+			if strings.Contains(got.Body.String(), "candidate_id") || strings.Contains(got.Body.String(), "script") {
+				t.Fatalf("%s: input was echoed: %s", tc.name, got.Body.String())
+			}
+		}
+	}
+	big := bytes.Repeat([]byte("a"), 32<<10)
+	if got := r.do(http.MethodPost, "/v1/context", "agent-token", append([]byte(`{"query":"`), append(big, []byte(`"}`)...)...)); got.Code != http.StatusRequestEntityTooLarge {
+		t.Fatalf("an oversize body: %d", got.Code)
+	}
+	// Another workspace's credential reads nothing of this one.
+	other := post("other-token", map[string]any{"query": "money.amount"})
+	if other.Code == http.StatusOK && strings.Contains(other.Body.String(), "kb://h/fields") {
+		t.Fatalf("cross-workspace read: %s", other.Body.String())
+	}
+	if got := r.do(http.MethodPost, "/v1/context?workspace_id=someone-else", "agent-token", []byte(`{"query":"money.amount"}`)); got.Code != http.StatusForbidden {
+		t.Fatalf("a workspace override: %d", got.Code)
+	}
+	// A stale session after the active release moves is a 409 with a stable code.
+	sess := bundle["release_session_id"].(string)
+	changed := httpTree()
+	changed["limits.md"] = strings.ReplaceAll(changed["limits.md"], "10,000", "12,000")
+	r.reindex("h2", changed)
+	stale := post("agent-token", map[string]any{"query": "money.amount", "release_session_id": sess})
+	if stale.Code != http.StatusConflict || decode(t, stale)["code"] != "revision_changed" {
+		t.Fatalf("stale session: %d %s", stale.Code, stale.Body.String())
+	}
+	if got := r.do(http.MethodGet, "/v1/search?q=money.amount&release_session_id="+url.QueryEscape(sess), "agent-token", nil); got.Code != http.StatusConflict {
+		t.Fatalf("stale session on search: %d", got.Code)
+	}
+}
+
+// 34-F: without retrieval configured the context route is unavailable and search
+// keeps working as before.
+func Test34FContextRouteIsUnavailableWithoutRetrieval(t *testing.T) {
+	r := newHTTPRig(t, retrieval.ModeLexical, false)
+	r.reindex("h1", httpTree())
+	if got := r.do(http.MethodPost, "/v1/context", "agent-token", []byte(`{"query":"money.amount"}`)); got.Code != http.StatusServiceUnavailable {
+		t.Fatalf("status %d", got.Code)
+	}
+	if got := r.do(http.MethodGet, "/v1/search?q=money.amount", "agent-token", nil); got.Code != http.StatusOK {
+		t.Fatalf("search %d", got.Code)
+	}
+}

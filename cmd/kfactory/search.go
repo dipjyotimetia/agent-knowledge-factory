@@ -9,6 +9,7 @@ import (
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/domain"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/index"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/publication"
+	"github.com/dipjyotimetia/agent-knowledge-factory/internal/retrieval"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/runtime"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/storage/postgres"
 	"github.com/spf13/cobra"
@@ -66,8 +67,10 @@ func newIndexCmd() *cobra.Command {
 				return err
 			}
 			defer db.Close()
-			svc := index.New(db)
-			svc.Hybrid = os.Getenv("SEARCH_MODE") == "hybrid"
+			svc, _, err := retrieval.NewIndex(db, os.Getenv)
+			if err != nil {
+				return err
+			}
 			releases, err := runtime.NewPublication(cfg, db, svc, os.Getenv)
 			if err != nil {
 				return err
@@ -118,7 +121,10 @@ func openIndex(configPath, workspace string) (*index.Service, string, error) {
 	if err != nil {
 		return nil, "", err
 	}
-	svc := index.New(db)
-	svc.Hybrid = os.Getenv("SEARCH_MODE") == "hybrid"
+	svc, _, err := retrieval.NewIndex(db, os.Getenv)
+	if err != nil {
+		db.Close()
+		return nil, "", err
+	}
 	return svc, id, nil
 }

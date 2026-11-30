@@ -121,7 +121,7 @@ var sectionFromSQL = `
 			SELECT 1 FROM knowledge_sections s WHERE s.workspace_id = ki.workspace_id AND s.knowledge_item_id = ki.id)
 	) sec
 	CROSS JOIN LATERAL (
-		SELECT sec.document || setweight(to_tsvector('english', ki.title), 'A') AS mdoc,
+		SELECT sec.document || setweight(to_tsvector('english', ki.title), 'A') || setweight(to_tsvector('english', ki.description), 'B') AS mdoc,
 		       to_tsquery('english', $8) AS tsq,
 		       (SELECT count(*) FROM unnest($10::text[]) AS ident
 		         WHERE ident <> '' AND position(lower(ident) in lower(sec.body || ' ' || sec.heading_path || ' ' || ki.title)) > 0) AS idents

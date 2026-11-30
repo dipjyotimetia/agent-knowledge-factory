@@ -120,7 +120,11 @@ func (e Engine) rank(ctx context.Context, src Source, query string, types []stri
 	if pool.Saturated {
 		out.warnings = append(out.warnings, "candidate-pool-capped")
 	}
-	if cfg.Mode != ModeVector || sq.Probe {
+	if sq.Probe {
+		out.warnings = append(out.warnings, "query-withheld")
+		return out, nil
+	}
+	if cfg.Mode != ModeVector {
 		return out, nil
 	}
 	fused, warnings, err := e.fuse(ctx, src, sq, query, session, lexical, task)

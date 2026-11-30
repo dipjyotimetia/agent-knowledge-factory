@@ -10,8 +10,8 @@ import (
 	"strings"
 
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/config"
-	"github.com/dipjyotimetia/agent-knowledge-factory/internal/index"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/publication"
+	"github.com/dipjyotimetia/agent-knowledge-factory/internal/retrieval"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/runtime"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/storage/postgres"
 	"github.com/spf13/cobra"
@@ -20,8 +20,10 @@ import (
 // newReleaseService builds the release service for the operator connection.
 // Tests replace it with a deterministic forge.
 var newReleaseService = func(cfg config.Config, db *postgres.DB) (*publication.Service, error) {
-	knowledge := index.New(db)
-	knowledge.Hybrid = os.Getenv("SEARCH_MODE") == "hybrid"
+	knowledge, _, err := retrieval.NewIndex(db, os.Getenv)
+	if err != nil {
+		return nil, err
+	}
 	return runtime.NewPublication(cfg, db, knowledge, os.Getenv)
 }
 

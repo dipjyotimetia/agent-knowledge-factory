@@ -36,12 +36,12 @@ func TestToolsAndResources(t *testing.T) {
 			}
 		}
 	}
-	for _, name := range []string{"knowledge.search", "knowledge.get", "knowledge.report_gap", "knowledge.submit_feedback", "knowledge.get_gap_status"} {
+	for _, name := range []string{"knowledge.search", "knowledge.get", "knowledge.report_gap", "knowledge.submit_feedback", "knowledge.get_gap_status", "knowledge.context"} {
 		if !names[name] {
 			t.Fatalf("missing %s in %v", name, names)
 		}
 	}
-	if len(names) != 5 {
+	if len(names) != 6 {
 		t.Fatalf("tool count = %d", len(names))
 	}
 

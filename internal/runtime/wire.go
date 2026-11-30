@@ -14,6 +14,7 @@ import (
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/investigation"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/publication"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/publish"
+	"github.com/dipjyotimetia/agent-knowledge-factory/internal/retrieval"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/sources"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/storage/postgres"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/workflows"
@@ -108,10 +109,18 @@ func NewPublication(cfg config.Config, db *postgres.DB, knowledge *index.Service
 		return nil, err
 	}
 	knowledge.Lifecycle = life
+	// The gate ranks the candidate and the baseline with the configuration that
+	// will serve the release.
+	ranking, err := retrieval.FromEnv(lookup)
+	if err != nil {
+		return nil, err
+	}
+	ranking.Apply(knowledge)
 	return &publication.Service{
 		DB: db, Index: knowledge, Forge: forge, Workspace: cfg.Workspace.ID, DataAccess: contracts, Lifecycle: life,
 		Identity:  publish.Identity{Repository: strings.ToLower(forge.Owner + "/" + forge.Repo), Installation: forge.Installation, Branch: branch},
 		CasesPath: cfg.Curation.CasesPath, PolicyDigest: publication.Digest(policy), EnforceSources: true,
+		Retrieval: retrieval.Engine{Config: ranking}, RetrievalCasesPath: cfg.Curation.RetrievalCasesPath,
 		Sources: func(ctx context.Context) (publication.EvidenceSet, error) {
 			values, err := workflows.EvidenceFromConfig(ctx, cfg, lookup)
 			return publication.EvidenceSet(values), err
