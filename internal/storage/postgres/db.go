@@ -226,6 +226,9 @@ func (db *DB) GrantAppRole(ctx context.Context, role string) error {
 	if err := grantRetrieval(ctx, db); err != nil {
 		return err
 	}
+	if err := grantExecutionReplay(ctx, db); err != nil {
+		return err
+	}
 	return grantOperator(ctx, db)
 }
 
@@ -295,6 +298,18 @@ func grantRetrieval(ctx context.Context, db *DB) error {
 		if _, err := db.pool.Exec(ctx, statement); err != nil {
 			return fmt.Errorf("grant retrieval: %w", err)
 		}
+	}
+	return nil
+}
+
+// grantExecutionReplay is the KF-35 block. Every replay table is append-only
+// for the runtime role: it can read and insert and can neither update nor
+// delete a dataset, a case, a link, a comparison, a trial, a check, a
+// reservation or a receipt.
+func grantExecutionReplay(ctx context.Context, db *DB) error {
+	if _, err := db.pool.Exec(ctx, `GRANT SELECT, INSERT ON execution_datasets, execution_cases, gap_evaluation_links,
+		execution_comparisons, execution_trials, trial_checks, execution_reservations, execution_receipts TO akf_app`); err != nil {
+		return fmt.Errorf("grant execution replay: %w", err)
 	}
 	return nil
 }

@@ -131,25 +131,10 @@ func CuratorPrompt(c Case, evidence []curator.Evidence) string {
 	return b.String()
 }
 
-// scoreHits passes when any of the top-k documents contains the answer.
-// Ranking the right page first is not required.
-// TargetedIDs are expects_change cases whose answer appears in the gap text.
-func TargetedIDs(cases []Case, summary, observed, expected string) []string {
-	blob := strings.ToLower(summary + "\n" + observed + "\n" + expected)
-	var ids []string
-	for _, c := range cases {
-		if !c.ExpectsChange || c.Answer == "" {
-			continue
-		}
-		if strings.Contains(blob, strings.ToLower(c.Answer)) {
-			ids = append(ids, c.ID)
-		}
-	}
-	return ids
-}
-
 // ProvesImprovement is true when every targeted case that failed before passes after,
-// and at least one targeted case made that move.
+// and at least one targeted case made that move. The targets are explicit case
+// links an operator recorded for the gap: no case is chosen by matching the
+// words of a gap against an answer (KF-35).
 func ProvesImprovement(before, after Report, ids []string) bool {
 	if len(ids) == 0 {
 		return false
@@ -179,6 +164,8 @@ func ProvesImprovement(before, after Report, ids []string) bool {
 	return moved
 }
 
+// scoreHits passes when any of the top-k documents contains the answer.
+// Ranking the right page first is not required.
 func scoreHits(c Case, hits []Hit) (bool, string) {
 	detail := ""
 	for _, hit := range hits {

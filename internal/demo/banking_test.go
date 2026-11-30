@@ -69,6 +69,7 @@ func TestBankingLearningCycle(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	linkRetrievalCase(t, app, "banking-demo", first.ID, "mov-dedupe-key")
 	report.ClientEventID = "qe-2"
 	report.AgentRunID = "run-qe-2"
 	second, err := store.Report(ctx, report, "other-agent")
@@ -246,7 +247,7 @@ func reset(t *testing.T, id string) {
 	for _, table := range []string{
 		"query_logs", "knowledge_search_index", "knowledge_items", "webhook_deliveries", "audit_events",
 		"feedback", "evidence_links", "gap_events", "validation_runs", "evaluation_runs",
-		"evaluation_cases", "proposals", "gap_reports", "agent_runs", "source_snapshots",
+		"evaluation_cases", "proposals", "gap_retrieval_cases", "gap_evaluation_links", "gap_reports", "agent_runs", "source_snapshots",
 		"source_connections", "workspaces",
 	} {
 		query := "DELETE FROM " + table + " WHERE workspace_id = $1"

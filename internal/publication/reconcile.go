@@ -366,12 +366,19 @@ func (s *Service) advanceGap(ctx context.Context, tx pgx.Tx, id, release, head s
 		if !domain.CanTransition(state, next) {
 			continue
 		}
-		proof := ""
+		proof, comparison := "", ""
 		if next == domain.StateVerified {
-			if !evaluations.ProvesImprovement(reports[0], reports[1], targets) {
+			// A gap is verified by the proof its claim needs: a gap with an
+			// explicit execution link only by execution proof, never by
+			// retrieval alone (KF-35). Without proof it stays published.
+			var err error
+			proof, comparison, err = s.proofFor(ctx, tx, release, id, reports, targets)
+			if err != nil {
+				return err
+			}
+			if proof == "" {
 				break
 			}
-			proof = "retrieval"
 		}
 		if _, err := tx.Exec(ctx, `UPDATE gap_reports SET state=$3,proof_kind=coalesce(NULLIF($4,''),proof_kind),updated_at=now()
             WHERE workspace_id=$1 AND id=$2`, s.Workspace, id, next, proof); err != nil {
@@ -384,8 +391,8 @@ func (s *Service) advanceGap(ctx context.Context, tx pgx.Tx, id, release, head s
 		if next == domain.StateVerified {
 			// Proof is bound to the release that was evaluated. A later rollback or
 			// quarantine changes this row, never the gap lifecycle.
-			if _, err := tx.Exec(ctx, `INSERT INTO gap_release_effects(workspace_id,gap_id,release_id,proof_kind,effect)
-                VALUES ($1,$2,$3,'retrieval','effective') ON CONFLICT DO NOTHING`, s.Workspace, id, release); err != nil {
+			if _, err := tx.Exec(ctx, `INSERT INTO gap_release_effects(workspace_id,gap_id,release_id,proof_kind,effect,comparison_id)
+                VALUES ($1,$2,$3,$4,'effective',NULLIF($5,'')::uuid) ON CONFLICT DO NOTHING`, s.Workspace, id, release, proof, comparison); err != nil {
 				return err
 			}
 		}

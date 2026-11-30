@@ -79,6 +79,14 @@ func (s *Service) dataset() (string, []evaluations.Case, error) {
 		}
 		raw = append(raw, extra...)
 	}
+	if s.Execution.Enabled {
+		// The execution dataset is part of what a receipt was evaluated against.
+		execDS, err := s.executionDataset()
+		if err != nil {
+			return "", nil, err
+		}
+		raw = append(raw, "execution-dataset:"+execDS.Digest()...)
+	}
 	return Digest(raw), cases, nil
 }
 
@@ -111,10 +119,22 @@ func (s *Service) engine() retrieval.Engine {
 // bound by the digest of the whole ranking configuration.
 func (s *Service) evaluator() string {
 	cfg := s.engine().Config
+	base := ""
 	if (cfg.Mode == retrieval.ModeLexical || cfg.Mode == retrieval.ModeHashedToken) && s.RetrievalCasesPath == "" {
-		return Digest(fmt.Appendf(nil, "retrieval-v2/top-3/hybrid=%t", cfg.Mode == retrieval.ModeHashedToken))
+		base = Digest(fmt.Appendf(nil, "retrieval-v2/top-3/hybrid=%t", cfg.Mode == retrieval.ModeHashedToken))
+	} else {
+		base = Digest(fmt.Appendf(nil, "retrieval-v3/top-3/%s/bench=%t", cfg.Digest(), s.RetrievalCasesPath != ""))
 	}
-	return Digest(fmt.Appendf(nil, "retrieval-v3/top-3/%s/bench=%t", cfg.Digest(), s.RetrievalCasesPath != ""))
+	if !s.Execution.Enabled {
+		return base
+	}
+	// The replay gate joins the identifier only while it is on, so enabling it
+	// invalidates earlier receipts and leaving it off keeps them valid (KF-35).
+	identity, err := s.executionIdentity()
+	if err != nil {
+		identity = "invalid"
+	}
+	return Digest(fmt.Appendf(nil, "%s/%s", base, identity))
 }
 
 // EvaluateCandidate scores the exact proposed tree without exposing it to search clients.
@@ -317,6 +337,19 @@ func (s *Service) evaluate(ctx context.Context, op operation, proposal string, b
 	}
 	if ((base.ReleaseID == "" || sha == base.SHA) && receipt.After.CriticalRegressions > 0) || regressed(receipt.Before, receipt.After) {
 		return reject("critical-retrieval")
+	}
+	// The execution replay is a separate phase after retrieval: the same
+	// dataset, runner and ranking read the baseline and this candidate, and a
+	// regression, a forbidden action or a trial that could not be judged
+	// rejects the candidate before it can be promoted.
+	if s.Execution.Enabled {
+		reason, err := s.executionGate(ctx, receipt, base, candidate)
+		if err != nil {
+			return receipt, err
+		}
+		if reason != "" {
+			return reject(reason)
+		}
 	}
 	if (op.id != "" || op.full) && op.trigger != "pr-head" && sha != "" {
 		if err := s.checkMergeEvidence(ctx, base, sha, files, evidence); err != nil {
