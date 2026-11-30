@@ -1,0 +1,63 @@
+cmd/factory-worker/main.go
+  s_a5705785daf0a0::t_1c071d98b08d06 27,79-83,282-286
+cmd/factoryd/main.go
+  s_a5705785daf0a0::t_0d1368b0bbb8f8 25,98,100-109,114,156-159,169
+cmd/kfactory/publication.go
+  s_a5705785daf0a0::t_5e5f12e2dd52a8 14,23-26
+cmd/kfactory/search.go
+  s_a5705785daf0a0::t_b6af5af35ad0d5 12,70-73,124-128
+cmd/kfactory/serve.go
+  s_a5705785daf0a0::t_38119fb90f4e0f 18,50-53,55
+internal/api/knowledge.go
+  s_a5705785daf0a0::t_0e29b70f99cb5d 4,11,32-46,94-139
+internal/api/retrieval_test.go
+  s_a5705785daf0a0::t_55b243482f0c2c 1-234
+internal/api/server.go
+  s_a5705785daf0a0::t_9530c2f0aa2b3a 20,42-50,58,90-96,108
+internal/config/config.go
+  s_a5705785daf0a0::t_0600066ee51529 253-256
+internal/index/sections.go
+  s_a5705785daf0a0::t_76039164432687 124
+internal/index/vector.go
+  s_a5705785daf0a0::t_f6172471b114e5 87,100
+internal/mcpserver/dataaccess_test.go
+  s_a5705785daf0a0::t_5829ed3cfbb6ed 107
+internal/mcpserver/retrieval_test.go
+  s_a5705785daf0a0::t_f18d0db71f74e5 1-293
+internal/mcpserver/server.go
+  s_a5705785daf0a0::t_1bac97c5495ec7 16,26-33,48-51,67-70,104-107,111-112,114-121,128-137,141-145,153-186
+internal/mcpserver/server_test.go
+  s_a5705785daf0a0::t_a852d75dfc60e5 39,44
+internal/publication/service.go
+  s_a5705785daf0a0::t_302d717bc137a8 25,71-93,96-111,113-117,302-317,338,340,344-345,360-401
+internal/publication/store.go
+  s_a5705785daf0a0::t_c3ea1c06986083 18,44-53
+internal/retrieval/benchmark_test.go
+  s_a5705785daf0a0::t_7c9b95495a7453 1-193
+internal/retrieval/config.go
+  s_a5705785daf0a0::t_4382fa7e15ea2f 27,208-222
+internal/retrieval/context_test.go
+  s_a5705785daf0a0::t_8a8666431a8211 183
+internal/retrieval/engine.go
+  s_a5705785daf0a0::t_6fa13c9ec9b492 123-127
+internal/retrieval/vector_test.go
+  s_a5705785daf0a0::t_d567df2f711865 1-417
+internal/runtime/wire.go
+  s_a5705785daf0a0::t_2568f4e595bc54 17,112-118,123
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "480a10ee6a3771bd20cd7e478ae8a4c7cfe29c41",
+  "prompts": {},
+  "sessions": {
+    "s_a5705785daf0a0": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "agent-a31716d52002ce3ed",
+        "model": "unknown"
+      },
+      "human_author": "Dipjyoti Metia <dipjyotimetia@gmail.com>"
+    }
+  }
+}
