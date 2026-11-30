@@ -64,6 +64,9 @@ type Steps struct {
 	// DataAccess is the contract policy (KF-32). The zero value is the default.
 	DataAccess    dataaccess.Policy
 	FetchEvidence EvidenceLoader
+	// KnowledgeScan is the KF-33 claim, conflict and review scan of the active
+	// release. Nil skips it.
+	KnowledgeScan func(context.Context) error
 	// Agentic, when set on an investigation attempt, replaces the direct
 	// call to the deterministic curator with the bounded investigation.
 	Agentic *Agentic

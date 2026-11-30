@@ -135,10 +135,12 @@ func New(db *postgres.DB, workspace string, cfg config.Learning) *Service {
 		spec.CreatesGap, spec.Handoff = true, ""
 		kinds[learning.KindDrift] = spec
 	}
-	return &Service{
+	svc := &Service{
 		DB: db, WorkspaceID: workspace, Experience: experience.Store{DB: db},
 		Settings: SettingsFrom(cfg, kinds), Detectors: learning.DefaultDetectors(), Kinds: kinds,
 	}
+	svc.Reports = map[learning.Kind]ReportBuilder{learning.KindConflict: svc.conflictReport}
+	return svc
 }
 
 // Enabled reports whether discovery is configured on and backed by a store.

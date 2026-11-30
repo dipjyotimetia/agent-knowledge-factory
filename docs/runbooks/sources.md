@@ -71,3 +71,5 @@ When a recorded change supersedes a version that an approved item of the active 
 - Rollback to a release that cites a revoked source is refused rather than served with items removed.
 - Drift candidates expire with the learning window if no one acts.
 - The runtime role writes the access state, so a compromised worker can allow a source. The operator role boundary protects only hold, quarantine and control events.
+
+KF-33 records a `source-withdrawn` lifecycle event for each item a revocation takes out of service, and an operator can withdraw a single item with `kfactory knowledge withdraw`. See [Knowledge lifecycle](knowledge-lifecycle.md).

@@ -80,7 +80,15 @@ func (db *DB) EnforceRetention(ctx context.Context, workspaceID string) error {
 		if _, err := tx.Exec(ctx, `DELETE FROM source_sync_runs WHERE workspace_id=$1 AND started_at < now() - make_interval(days => $2)`, workspaceID, days); err != nil {
 			return err
 		}
-		_, err := tx.Exec(ctx, `DELETE FROM source_changes WHERE workspace_id=$1 AND recorded_at < now() - make_interval(days => $2)`, workspaceID, days*4)
+		if _, err := tx.Exec(ctx, `DELETE FROM source_changes WHERE workspace_id=$1 AND recorded_at < now() - make_interval(days => $2)`, workspaceID, days*4); err != nil {
+			return err
+		}
+		// KF-33. Claims are derived from a release and rebuilt by a scan, so a
+		// release that is no longer active loses them with the retention
+		// window. Conflicts, withdrawals and lifecycle events are history, hold
+		// codes and identifiers only, and are kept.
+		_, err := tx.Exec(ctx, `DELETE FROM knowledge_claims c WHERE c.workspace_id=$1 AND c.created_at < now() - make_interval(days => $2)
+			AND NOT EXISTS (SELECT 1 FROM workspaces w WHERE w.id=c.workspace_id AND w.active_release_id=c.release_id)`, workspaceID, days)
 		return err
 	})
 }

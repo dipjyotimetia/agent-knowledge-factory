@@ -144,6 +144,19 @@ func RevokeTx(ctx context.Context, tx pgx.Tx, workspace string, req RevokeReques
 				return res, err
 			}
 		}
+		if complete {
+			// KF-33 keeps the history of every withdrawal. The permission
+			// decision stays here and in source_access_allowed: this only
+			// records which items it took out of service, with the reason
+			// code and never any text.
+			if _, err := tx.Exec(ctx, `INSERT INTO knowledge_lifecycle_events(workspace_id,id,knowledge_uri,event_kind,from_state,to_state,reason_code,actor,release_id,source_id,dedupe_key)
+				SELECT $1, gen_random_uuid(), u.knowledge_uri, 'source-withdrawn', 'served', 'withdrawn', $5, $6, $2::uuid, $3, 'source-withdrawn:'||$7||':'||u.knowledge_uri
+				FROM (SELECT DISTINCT knowledge_uri FROM knowledge_source_links WHERE workspace_id=$1 AND release_id=$2::uuid AND source_id=$3
+				AND ($4='' OR location=$4)) u ON CONFLICT (workspace_id, dedupe_key) WHERE dedupe_key IS NOT NULL DO NOTHING`,
+				workspace, releaseID, req.SourceID, req.Location, req.Reason, req.Actor, eventID); err != nil {
+				return res, err
+			}
+		}
 	}
 
 	if req.Purge {

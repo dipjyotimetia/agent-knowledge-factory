@@ -11,6 +11,7 @@ import (
 
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/domain"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/knowledge/dataaccess"
+	"github.com/dipjyotimetia/agent-knowledge-factory/internal/knowledge/lifecycle"
 	"gopkg.in/yaml.v3"
 )
 
@@ -407,6 +408,74 @@ func (d DataAccess) Policy() (dataaccess.Policy, error) {
 	return pol, nil
 }
 
+// Lifecycle configures KF-33 knowledge lifecycle, authority and conflict
+// resolution. Every field is optional. Without this section completeness
+// findings for new items are warnings, no source carries authority and every
+// conflict is escalated to its owner. Authority is configured here and in the
+// source registry. It is never read from a document and never set by a model.
+type Lifecycle struct {
+	// DefaultOwner and Owners attribute items that do not name an owner.
+	DefaultOwner string           `yaml:"default_owner" json:",omitempty"`
+	Owners       []LifecycleOwner `yaml:"owners" json:",omitempty"`
+	// ReviewLead is how long before review_due a review task opens (default 336h).
+	ReviewLead string `yaml:"review_lead" json:",omitempty"`
+	// CriticalTypes lists item or concept types whose stale guidance is denied.
+	// A data-access page is always critical.
+	CriticalTypes []string `yaml:"critical_types" json:",omitempty"`
+	// CriticalGrace is how long past review_due critical guidance is served
+	// (default 0).
+	CriticalGrace string `yaml:"critical_grace" json:",omitempty"`
+	// OrdinaryMaxOverdue bounds the warning period of ordinary guidance
+	// (default 8760h): stale guidance is never permanent.
+	OrdinaryMaxOverdue string                    `yaml:"ordinary_max_overdue" json:",omitempty"`
+	ClaimPatterns      []lifecycle.ClaimPattern  `yaml:"claim_patterns" json:",omitempty"`
+	Authority          []lifecycle.AuthorityRule `yaml:"authority" json:",omitempty"`
+}
+
+// LifecycleOwner maps a path prefix to an owner.
+type LifecycleOwner struct {
+	Prefix string `yaml:"prefix" json:"prefix"`
+	Owner  string `yaml:"owner" json:"owner"`
+}
+
+// Set reports whether any lifecycle field is configured.
+func (l Lifecycle) Set() bool {
+	return l.DefaultOwner != "" || len(l.Owners) > 0 || l.ReviewLead != "" || len(l.CriticalTypes) > 0 || l.CriticalGrace != "" ||
+		l.OrdinaryMaxOverdue != "" || len(l.ClaimPatterns) > 0 || len(l.Authority) > 0
+}
+
+// Policy converts the configuration into the validated lifecycle policy.
+func (l Lifecycle) Policy() (lifecycle.Policy, error) {
+	pol := lifecycle.Policy{Configured: l.Set(), DefaultOwner: l.DefaultOwner, CriticalTypes: l.CriticalTypes,
+		Patterns: append([]lifecycle.ClaimPattern(nil), l.ClaimPatterns...), Authority: append([]lifecycle.AuthorityRule(nil), l.Authority...)}
+	for _, o := range l.Owners {
+		pol.Owners = append(pol.Owners, lifecycle.OwnerRule{Prefix: o.Prefix, Owner: o.Owner})
+	}
+	for name, field := range map[string]struct {
+		raw  string
+		dst  *time.Duration
+		min  time.Duration
+		zero bool
+	}{
+		"review_lead":          {l.ReviewLead, &pol.ReviewLead, 24 * time.Hour, false},
+		"critical_grace":       {l.CriticalGrace, &pol.CriticalGrace, 0, true},
+		"ordinary_max_overdue": {l.OrdinaryMaxOverdue, &pol.OrdinaryMaxOverdue, 24 * time.Hour, false},
+	} {
+		if field.raw == "" {
+			continue
+		}
+		d, err := time.ParseDuration(field.raw)
+		if err != nil || d < field.min || d > 8760*3*time.Hour || (d == 0 && !field.zero) {
+			return lifecycle.Policy{}, fmt.Errorf("lifecycle.%s must be a duration of at least %s and at most 26280h", name, field.min)
+		}
+		*field.dst = d
+	}
+	if err := pol.Prepare(); err != nil {
+		return lifecycle.Policy{}, fmt.Errorf("lifecycle: %w", err)
+	}
+	return pol, nil
+}
+
 // Feedback configures KF-29 feedback classification. The deterministic rules
 // always run. The optional model classifier is off unless ModelClassifier is
 // set, and it also needs curation.model to be enabled with allow_data_transfer,
@@ -554,6 +623,7 @@ type Config struct {
 	Learning             Learning
 	Feedback             Feedback
 	DataAccess           DataAccess
+	Lifecycle            Lifecycle
 	Operator             Operator
 }
 
@@ -572,6 +642,7 @@ type fileConfig struct {
 	Learning             Learning   `yaml:"learning"`
 	Feedback             Feedback   `yaml:"feedback"`
 	DataAccess           DataAccess `yaml:"data_access"`
+	Lifecycle            Lifecycle  `yaml:"lifecycle"`
 	Operator             Operator   `yaml:"operator"`
 }
 
@@ -613,11 +684,15 @@ func Load(path string, lookup Lookup) (Config, error) {
 		Learning:             file.Learning,
 		Feedback:             file.Feedback,
 		DataAccess:           file.DataAccess,
+		Lifecycle:            file.Lifecycle,
 	}
 	if err := cfg.Feedback.Validate(); err != nil {
 		return Config{}, err
 	}
 	if _, err := cfg.DataAccess.Policy(); err != nil {
+		return Config{}, err
+	}
+	if _, err := cfg.Lifecycle.Policy(); err != nil {
 		return Config{}, err
 	}
 	if err := cfg.Experience.Validate(); err != nil {
@@ -639,6 +714,15 @@ func Load(path string, lookup Lookup) (Config, error) {
 				return Config{}, fmt.Errorf("duplicate source id %q", src.ID)
 			}
 			seen[src.ID] = true
+		}
+	}
+	if len(cfg.Lifecycle.Authority) > 0 {
+		for _, rule := range cfg.Lifecycle.Authority {
+			for _, id := range rule.Sources {
+				if !seen[id] {
+					return Config{}, fmt.Errorf("lifecycle authority rule %s names source %q, which is not configured", rule.ID, id)
+				}
+			}
 		}
 	}
 	if cfg.Learning.DiscoveryEnabled && !cfg.Experience.Enabled {

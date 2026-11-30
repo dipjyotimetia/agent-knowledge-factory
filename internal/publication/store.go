@@ -10,8 +10,10 @@ import (
 
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/audit"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/evaluations"
+	"github.com/dipjyotimetia/agent-knowledge-factory/internal/governance"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/index"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/knowledge/dataaccess"
+	"github.com/dipjyotimetia/agent-knowledge-factory/internal/knowledge/lifecycle"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/publish"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/sources"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/storage/postgres"
@@ -47,6 +49,10 @@ type Service struct {
 	EnforceSources bool
 	// DataAccess is the contract policy (KF-32). The zero value is the default.
 	DataAccess dataaccess.Policy
+	// Lifecycle is the lifecycle and authority policy (KF-33). The zero value is
+	// the unconfigured policy: completeness is advisory and structure is still
+	// checked.
+	Lifecycle lifecycle.Policy
 
 	hooks testHooks
 }
@@ -348,6 +354,11 @@ func (s *Service) promote(ctx context.Context, claim operation, candidateID stri
 			if err := s.linkRelease(ctx, tx, id, candidateKey(candidateID)); err != nil {
 				return err
 			}
+		}
+		// A release that changes the text of a withdrawn item is the reviewed
+		// remediation that lifts the withdrawal. Nothing else does.
+		if _, err := governance.LiftTx(ctx, tx, s.Workspace, id, candidateKey(candidateID), s.Lifecycle.Version()); err != nil {
+			return err
 		}
 		if err := installIndex(ctx, tx, s.Workspace, candidateID, current.SHA, receipt.SHA); err != nil {
 			return err

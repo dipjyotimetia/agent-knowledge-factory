@@ -16,6 +16,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/knowledge/dataaccess"
+	"github.com/dipjyotimetia/agent-knowledge-factory/internal/knowledge/lifecycle"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/knowledge/okf"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/knowledge/skills"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/policy"
@@ -44,7 +45,10 @@ type Service struct {
 	// DataAccess is the workspace's data-access policy (KF-32). The zero value
 	// is the default policy.
 	DataAccess dataaccess.Policy
-	fixture    bool
+	// Lifecycle is the workspace's lifecycle and authority policy (KF-33). The
+	// zero value is the unconfigured policy.
+	Lifecycle lifecycle.Policy
+	fixture   bool
 }
 
 // New returns a search service.
@@ -65,22 +69,24 @@ var errDirectPublication = errors.New("direct index publication is disabled")
 
 // Document is one indexed item.
 type Document struct {
-	URI          string
-	ItemType     string
-	ConceptType  string
-	Title        string
-	Description  string
-	Body         string
-	Path         string
-	Status       string
-	TrustTier    string
-	Approved     bool
-	Superseded   string
-	Stale        bool
-	Warnings     []string
-	Headings     string
-	Metadata     map[string]any
-	LastReviewed time.Time
+	URI         string
+	ItemType    string
+	ConceptType string
+	Title       string
+	Description string
+	Body        string
+	Path        string
+	Status      string
+	TrustTier   string
+	Approved    bool
+	Superseded  string
+	Stale       bool
+	Warnings    []string
+	Headings    string
+	Metadata    map[string]any
+	// LastReviewed is the newest human verification. Nil when none is recorded;
+	// it is never the indexing time.
+	LastReviewed *time.Time
 }
 
 // Hit is a search result. Snippet is a short extract, not the whole document.
@@ -97,6 +103,10 @@ type Hit struct {
 	Sources      []string `json:"sources"`
 	Description  string   `json:"description"`
 	LastReviewed string   `json:"last_reviewed,omitempty"`
+	// Lifecycle is the item's lifecycle metadata (KF-33). It is absent for a
+	// legacy item that carries none. These are the author's statements and the
+	// policy version they were checked under, never authority.
+	Lifecycle *LifecycleView `json:"lifecycle,omitempty"`
 	// DataAccess is the typed, validated contract of a structured data-access
 	// page (KF-32). It is absent for every other item and for a legacy
 	// advisory data-access page. It describes access: it holds no rows and
@@ -144,7 +154,10 @@ func (s *Service) Reindex(ctx context.Context, workspaceID, sha, root string) er
 			return fmt.Errorf("skill %s is not valid", skill.Name)
 		}
 	}
-	docs := documents(bundle, loaded, s.now(), s.policy())
+	if err := s.checkLifecycle(bundle, loaded); err != nil {
+		return err
+	}
+	docs := documents(bundle, loaded, s.now(), s.policy(), s.Lifecycle)
 	return s.DB.WithWorkspace(ctx, workspaceID, func(ctx context.Context, tx pgx.Tx) error {
 		return replaceSHA(ctx, tx, workspaceID, sha, docs)
 	})
@@ -266,7 +279,10 @@ func (s *Service) loadDocs(root string) ([]Document, error) {
 			return nil, fmt.Errorf("%w: skill %s", ErrInvalidBundle, skill.Name)
 		}
 	}
-	return documents(bundle, loaded, s.now(), s.policy()), nil
+	if err := s.checkLifecycle(bundle, loaded); err != nil {
+		return nil, fmt.Errorf("%w: %w", ErrInvalidBundle, err)
+	}
+	return documents(bundle, loaded, s.now(), s.policy(), s.Lifecycle), nil
 }
 
 // SyncDelivery reindexes sha once per webhook delivery id. A repeated delivery
@@ -301,7 +317,10 @@ func (s *Service) SyncDelivery(ctx context.Context, workspaceID, deliveryID, sha
 			return false, fmt.Errorf("skill %s is not valid", skill.Name)
 		}
 	}
-	docs := documents(bundle, loaded, s.now(), s.policy())
+	if err := s.checkLifecycle(bundle, loaded); err != nil {
+		return false, err
+	}
+	docs := documents(bundle, loaded, s.now(), s.policy(), s.Lifecycle)
 	applied := false
 	err = s.DB.WithWorkspace(ctx, workspaceID, func(ctx context.Context, tx pgx.Tx) error {
 		tag, err := tx.Exec(ctx, `
@@ -459,7 +478,7 @@ func (s *Service) queryHits(ctx context.Context, scope readScope, rawQuery, item
 			WHERE si.workspace_id = $1
 			  AND si.approved = true
 			  AND si.status = 'stable'
-			  AND ($2 <> 'published' OR coalesce(si.superseded_by, '') = '')`+sourceWithdrawnSQL+dataAccessServedSQL+`
+			  AND ($2 <> 'published' OR coalesce(si.superseded_by, '') = '')`+sourceWithdrawnSQL+dataAccessServedSQL+lifecycleServedSQL(11)+`
 			  AND ($7 = '' OR ki.item_type = $7)
 			  AND (
 			    si.document @@ websearch_to_tsquery('english', $8)
@@ -473,7 +492,7 @@ func (s *Service) queryHits(ctx context.Context, scope readScope, rawQuery, item
 			         similarity(ki.title, $8) DESC,
 			         ki.uri
 			LIMIT $9
-		`, append(scope.args(), itemType, query, limit, idents)...)
+		`, append(scope.args(), itemType, query, limit, idents, s.now())...)
 		if err != nil {
 			return err
 		}
@@ -496,7 +515,7 @@ func (s *Service) queryHits(ctx context.Context, scope readScope, rawQuery, item
 			if hit.Stale {
 				hit.Warnings = appendUnique(hit.Warnings, "stale")
 			}
-			if !attachContract(&hit, meta, s.now()) {
+			if !attachContract(&hit, meta, s.now()) || !attachLifecycle(&hit, meta, s.now()) {
 				continue
 			}
 			hits = append(hits, hit)
@@ -567,8 +586,8 @@ func (s *Service) get(ctx context.Context, scope readScope, uri string) (Item, e
 			WHERE ki.workspace_id = $1 AND ki.uri = $7
 			  AND ki.approved = true
 			  AND ki.status = 'stable'
-			  AND ($2 <> 'published' OR coalesce(ki.superseded_by, '') = '')`+sourceWithdrawnSQL+dataAccessServedSQL+`
-		`, append(scope.args(), uri)...)
+			  AND ($2 <> 'published' OR coalesce(ki.superseded_by, '') = '')`+sourceWithdrawnSQL+dataAccessServedSQL+lifecycleServedSQL(8)+`
+		`, append(scope.args(), uri, s.now())...)
 
 		var warnings, meta []byte
 		var reviewed *time.Time
@@ -584,7 +603,7 @@ func (s *Service) get(ctx context.Context, scope readScope, uri string) (Item, e
 		}
 		item.Sources = sourceRefs(meta)
 		item.Snippet = clip(item.Body, 280)
-		if !attachContract(&item.Hit, meta, s.now()) {
+		if !attachContract(&item.Hit, meta, s.now()) || !attachLifecycle(&item.Hit, meta, s.now()) {
 			return pgx.ErrNoRows
 		}
 		return nil
@@ -605,7 +624,7 @@ func (s *Service) now() time.Time {
 	return s.Now()
 }
 
-func documents(bundle *okf.Bundle, loaded []*skills.Skill, now time.Time, pol dataaccess.Policy) []Document {
+func documents(bundle *okf.Bundle, loaded []*skills.Skill, now time.Time, pol dataaccess.Policy, life lifecycle.Policy) []Document {
 	prefix := bundle.URIPrefix
 	if prefix == "" {
 		prefix = "kb://bundle"
@@ -630,6 +649,7 @@ func documents(bundle *okf.Bundle, loaded []*skills.Skill, now time.Time, pol da
 		}
 		meta["sources"] = sources
 		itemType := "concept"
+		contractDue := ""
 		headings := strings.Join(concept.Headings, "\n")
 		if dataaccess.IsDataAccess(concept) {
 			itemType = "data-access"
@@ -643,6 +663,7 @@ func documents(bundle *okf.Bundle, loaded []*skills.Skill, now time.Time, pol da
 				approved = false
 				warnings = appendUnique(warnings, "invalid-contract")
 			} else {
+				contractDue = contract.ReviewDue
 				view := dataaccess.NewView(contract, concept.Status, pol.Now)
 				meta["data_access"] = view.Metadata()
 				if expires, ok := contract.ReviewExpiry(pol); ok {
@@ -654,8 +675,18 @@ func documents(bundle *okf.Bundle, loaded []*skills.Skill, now time.Time, pol da
 				}
 			}
 		}
+		uri := prefix + "/" + concept.ID
+		stored := lifecycle.BuildStored(concept, lifecycle.FromConcept(concept, uri), itemType, life)
+		if stored.ReviewDue == "" && contractDue != "" {
+			// A contract's own review date is its review date. KF-32 already
+			// expires the page on it, so only the scheduler reads it here.
+			stored.ReviewDue = contractDue
+			stored.Missing = removeString(stored.Missing, "review_due")
+			stored.Complete = len(stored.Missing) == 0
+		}
+		meta["lifecycle"] = stored
 		docs = append(docs, Document{
-			URI:          prefix + "/" + concept.ID,
+			URI:          uri,
 			ItemType:     itemType,
 			ConceptType:  concept.Type,
 			Title:        concept.Title,
@@ -670,7 +701,7 @@ func documents(bundle *okf.Bundle, loaded []*skills.Skill, now time.Time, pol da
 			Warnings:     warnings,
 			Headings:     headings,
 			Metadata:     meta,
-			LastReviewed: reviewedAt(concept, now),
+			LastReviewed: lifecycle.LastHumanReview(concept),
 		})
 	}
 	for _, skill := range loaded {
@@ -680,35 +711,21 @@ func documents(bundle *okf.Bundle, loaded []*skills.Skill, now time.Time, pol da
 		}
 		rel = filepath.ToSlash(rel)
 		docs = append(docs, Document{
-			URI:          prefix + "/" + rel,
-			ItemType:     "skill",
-			ConceptType:  "skill",
-			Title:        skill.Name,
-			Description:  skill.Description,
-			Body:         skill.Body,
-			Path:         rel + "/SKILL.md",
-			Status:       "stable",
-			TrustTier:    "unverified",
-			Approved:     true,
-			Headings:     "Procedure",
-			Metadata:     map[string]any{"license": skill.License, "metadata": skill.Metadata},
-			LastReviewed: now.UTC(),
+			URI:         prefix + "/" + rel,
+			ItemType:    "skill",
+			ConceptType: "skill",
+			Title:       skill.Name,
+			Description: skill.Description,
+			Body:        skill.Body,
+			Path:        rel + "/SKILL.md",
+			Status:      "stable",
+			TrustTier:   "unverified",
+			Approved:    true,
+			Headings:    "Procedure",
+			Metadata:    map[string]any{"license": skill.License, "metadata": skill.Metadata},
 		})
 	}
 	return docs
-}
-
-func reviewedAt(concept okf.Concept, fallback time.Time) time.Time {
-	var latest time.Time
-	for _, event := range concept.Verified {
-		if event.At.Valid && event.At.Time.After(latest) {
-			latest = event.At.Time
-		}
-	}
-	if latest.IsZero() {
-		return fallback.UTC()
-	}
-	return latest.UTC()
 }
 
 func sourceRefs(meta []byte) []string {
@@ -816,4 +833,14 @@ func attachContract(hit *Hit, meta []byte, now time.Time) bool {
 	}
 	hit.DataAccess = view
 	return true
+}
+
+func removeString(list []string, drop string) []string {
+	var out []string
+	for _, v := range list {
+		if v != drop {
+			out = append(out, v)
+		}
+	}
+	return out
 }

@@ -1,63 +1,43 @@
 package curator
 
 import (
-	"fmt"
-	"regexp"
 	"sort"
-	"strings"
+
+	"github.com/dipjyotimetia/agent-knowledge-factory/internal/knowledge/claims"
+	"github.com/dipjyotimetia/agent-knowledge-factory/internal/knowledge/lifecycle"
 )
 
-// ClaimPattern is one fact shape the corpus scan compares across documents.
-type ClaimPattern struct {
-	Name    string
-	Pattern string
+// Document is one raw document of a local scan. Entity and Domain are what the
+// author or the operator attributes to it. Nothing here is authority.
+type Document struct {
+	Path   string
+	Body   string
+	Entity string
+	Domain string
+	Scope  string
 }
 
-// DefaultClaimPatterns are the corpus checks. They are not limited to one rule id.
-func DefaultClaimPatterns() []ClaimPattern {
-	return []ClaimPattern{
-		{Name: "dedupe-key", Pattern: "deduplicate by `([A-Za-z0-9_]+)`"},
-		{Name: "status-value", Pattern: "status is `([A-Za-z0-9_]+)`"},
-	}
-}
-
-// Conflict is one pattern with more than one value in the corpus.
-type Conflict struct {
-	Name   string
-	Values map[string][]string
-}
-
-// ScanClaims walks every document. Two different captures for one pattern are a conflict.
-func ScanClaims(files map[string]string, patterns []ClaimPattern) ([]Conflict, error) {
-	var out []Conflict
-	for _, pattern := range patterns {
-		re, err := regexp.Compile(pattern.Pattern)
-		if err != nil {
-			return nil, err
+// ScanClaims compares the claims of raw documents with the configured claim
+// patterns. It is the entity-aware successor of the token-only scan (KF-21):
+// two documents conflict only when they make claims about the same entity and
+// predicate whose scopes and validity overlap and whose values differ. The same
+// status word in two unrelated services is not a conflict. Authority comes from
+// the policy and is zero here, because a raw document has no registered source,
+// so every conflict is escalated. The persisted scan of the active release
+// (internal/governance) assigns authority from the registry.
+func ScanClaims(docs []Document, pol lifecycle.Policy) ([]claims.Conflict, claims.Summary) {
+	sorted := append([]Document(nil), docs...)
+	sort.Slice(sorted, func(i, j int) bool { return sorted[i].Path < sorted[j].Path })
+	var all []claims.KnowledgeClaim
+	for _, d := range sorted {
+		scope := d.Scope
+		if scope == "" {
+			scope = lifecycle.ScopeWorkspace
 		}
-		found := map[string][]string{}
-		for path, body := range files {
-			for _, match := range re.FindAllStringSubmatch(body, -1) {
-				if len(match) < 2 {
-					continue
-				}
-				found[match[1]] = append(found[match[1]], path)
-			}
-		}
-		if len(found) > 1 {
-			out = append(out, Conflict{Name: pattern.Name, Values: found})
-		}
+		item := claims.Item{URI: "doc://" + d.Path, Path: d.Path, Body: d.Body, ContentDigest: claims.BodyDigest(d.Body),
+			Meta: lifecycle.Metadata{URI: "doc://" + d.Path, Entity: d.Entity, Domain: d.Domain, Scope: scope}}
+		got, _ := claims.Extract(item, pol)
+		all = append(all, got...)
 	}
-	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
-	return out, nil
-}
-
-// Summary renders a conflict for a gap report.
-func (c Conflict) Summary() string {
-	var parts []string
-	for value, paths := range c.Values {
-		parts = append(parts, fmt.Sprintf("%s in %s", value, strings.Join(paths, ",")))
-	}
-	sort.Strings(parts)
-	return c.Name + ": " + strings.Join(parts, "; ")
+	return claims.Detect(all)
 }

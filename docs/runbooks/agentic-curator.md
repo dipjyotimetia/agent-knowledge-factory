@@ -117,3 +117,5 @@ A later spec adds a typed tool or a new proposal builder to this module and reus
 ## Mined procedures (KF-30)
 
 For a gap that came from a procedure candidate the registry adds one typed read, `read_procedure`, which returns the abstract steps, support, counterexamples and overlapping skills, labelled `observation-not-evidence`. The curator also tries deterministic synthesis (`Curator.Procedures`, method `procedure`) before the model loop. It reads each allowed source once under one source-fetch reservation, builds a draft whose steps are verbatim authoritative quotes, and passes it through the same `BuildDecision` and `GroundEdits` as a model draft. If synthesis abstains, the abstention is the fallback decision, and a configured model may still try. See [Procedure mining](procedure-mining.md).
+
+KF-33: a gap from a claim conflict tells the curator not to choose a value unless configured precedence names one. The curator abstains on conflicting authoritative sources, and an operator-withdrawn item is omitted from its pinned tree. See [Knowledge lifecycle](knowledge-lifecycle.md).

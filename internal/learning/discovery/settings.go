@@ -44,6 +44,8 @@ const (
 	ClaimBatch = config.LearningMaxNewGapsPerDay
 	// DetectorName is the checkpoint name of the shared discovery detector.
 	DetectorName = "discovery"
+	// ConflictWindow is the rolling window of a claim conflict candidate.
+	ConflictWindow = 365 * 24 * time.Hour
 	// GapActor is the synthetic identity that files gaps.
 	GapActor = "detector"
 )
@@ -84,6 +86,9 @@ func SettingsFrom(cfg config.Learning, kinds map[learning.Kind]learning.KindSpec
 			st.ActorsOptional[kind] = true
 		}
 	}
+	// An open conflict stays a candidate until it is resolved or linked, so its
+	// window is long. The gap outbox, not the window, bounds the work.
+	st.KindWindows[learning.KindConflict] = ConflictWindow
 	if proc := cfg.Procedure(); proc.Enabled {
 		st.Thresholds[learning.KindProcedureOpportunity] = proc.MinRuns
 		st.KindWindows[learning.KindProcedureOpportunity] = proc.Window
@@ -108,7 +113,7 @@ func SettingsFrom(cfg config.Learning, kinds map[learning.Kind]learning.KindSpec
 
 // Threshold returns the distinct-run threshold of a kind.
 func (s Settings) Threshold(kind learning.Kind) int {
-	if kind == learning.KindDrift {
+	if kind == learning.KindDrift || kind == learning.KindConflict {
 		return 1
 	}
 	if n, ok := s.Thresholds[kind]; ok && n >= 2 {

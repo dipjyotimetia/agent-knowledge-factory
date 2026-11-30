@@ -120,6 +120,35 @@ sources:
 #   review_grace: 2160h
 #   tools:
 #     - {name: bank.lookup, permissions: [lookup-read]}
+# Knowledge lifecycle, authority and conflict resolution (KF-33). Every field
+# is optional. Authority is configured here and in the source registry: it is
+# never read from a document and never assigned by a model. A claim has rank only
+# when its item cites a source that is registered as a contract or policy AND a
+# rule below names that source for the claim's domain and predicate. Anything
+# else is a lead, and two leads that disagree are escalated to the owner.
+# See docs/runbooks/knowledge-lifecycle.md.
+lifecycle:
+  # Owner of an item that names none. Required for a new item once this
+  # section exists.
+  default_owner: banking-demo
+  # Review tasks open this long before an item's x-akf-review-due.
+  review_lead: 336h
+  # Stale guidance of these types is denied at once. A data-access page always is.
+  critical_types: [policy]
+  claim_patterns:
+    # The subject is the item's x-akf-entity. These pages name none, so the
+    # pattern supplies it. A match with no subject is never compared.
+    - id: movement-dedupe-key
+      predicate: dedupe-key
+      subject: movement-lifecycle-events
+      pattern: "deduplicate by `([A-Za-z0-9_]+)`"
+  authority:
+    # The domain is empty because these pages declare none (x-akf-domain).
+    - id: movement-contract
+      domain: ""
+      predicate: dedupe-key
+      sources: [distributed-systems]
+      precedence: 100
 # Human feedback is always classified by deterministic rules. The optional model
 # classifier is off. It also needs curation.model.enabled and allow_data_transfer.
 # See docs/operations-guide.md#human-feedback-kf-29.

@@ -1,0 +1,319 @@
+package governance
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"sort"
+
+	"github.com/dipjyotimetia/agent-knowledge-factory/internal/audit"
+	"github.com/dipjyotimetia/agent-knowledge-factory/internal/knowledge/claims"
+	"github.com/dipjyotimetia/agent-knowledge-factory/internal/knowledge/dataaccess"
+	"github.com/dipjyotimetia/agent-knowledge-factory/internal/knowledge/lifecycle"
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
+)
+
+// MaxScanItems bounds the items one scan reads. A larger release is scanned in
+// part and reported as truncated: the scan never loads without bound.
+const MaxScanItems = 5000
+
+// ScanResult reports one Scan. It carries counts and identifiers, no text.
+type ScanResult struct {
+	ReleaseID string
+	Items     int
+	Truncated bool
+	Claims    int
+	Stats     claims.Stats
+	Summary   claims.Summary
+	// Opened counts conflicts seen for the first time or reopened.
+	Opened int
+	// Seen is the number of conflicts present in this release.
+	Seen     int
+	Resolved int
+	Tasks    int
+}
+
+type scanItem struct {
+	uri, path, itemType string
+	owner               string
+	item                claims.Item
+}
+
+// Scan extracts the claims of the items the active release serves and records
+// the conflicts between them. It is deterministic and idempotent: a repeated or
+// concurrent scan of one release writes the same claims and the same conflicts,
+// each conflict once. The scan reads only items that are currently served, so
+// guidance that is withdrawn, expired or cites a revoked source makes no claim.
+func (s Store) Scan(ctx context.Context) (ScanResult, error) {
+	var res ScanResult
+	var releaseID, sha string
+	var items []scanItem
+	now := s.now()
+	err := s.DB.WithWorkspace(ctx, s.Workspace, func(ctx context.Context, tx pgx.Tx) error {
+		if err := tx.QueryRow(ctx, `SELECT coalesce(active_release_id::text,''), published_sha FROM workspaces WHERE id=$1`, s.Workspace).Scan(&releaseID, &sha); err != nil {
+			return err
+		}
+		if releaseID == "" {
+			return ErrNoRelease
+		}
+		links, err := loadLinks(ctx, tx, s.Workspace, releaseID)
+		if err != nil {
+			return err
+		}
+		rows, err := tx.Query(ctx, `SELECT ki.uri, ki.path, ki.item_type, ki.concept_type, ki.body, ki.metadata, knowledge_content_digest(ki.title,ki.description,ki.body)
+			FROM knowledge_items ki
+			WHERE ki.workspace_id=$1 AND ki.git_sha=$2 AND ki.approved AND ki.status='stable' AND coalesce(ki.superseded_by,'')=''
+			  AND knowledge_lifecycle_ok(ki.metadata,$3)
+			  AND NOT knowledge_withdrawn(ki.workspace_id,ki.uri,ki.title,ki.description,ki.body,true)
+			  AND NOT EXISTS (SELECT 1 FROM knowledge_source_links l WHERE l.workspace_id=ki.workspace_id AND l.release_id=$4::uuid AND l.knowledge_uri=ki.uri
+			      AND NOT (l.link_state='active' AND source_access_allowed(l.workspace_id,l.source_id,l.location)))
+			ORDER BY ki.uri LIMIT $5`, s.Workspace, sha, now, releaseID, MaxScanItems+1)
+		if err != nil {
+			return err
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var uri, path, itemType, conceptType, body, digest string
+			var raw []byte
+			if err := rows.Scan(&uri, &path, &itemType, &conceptType, &body, &raw, &digest); err != nil {
+				return err
+			}
+			if len(items) >= MaxScanItems {
+				res.Truncated = true
+				break
+			}
+			items = append(items, buildItem(uri, path, itemType, body, raw, digest, links[uri]))
+		}
+		return rows.Err()
+	})
+	if err != nil {
+		return res, err
+	}
+	res.ReleaseID, res.Items = releaseID, len(items)
+	if s.AfterLoad != nil {
+		s.AfterLoad()
+	}
+	var all []claims.KnowledgeClaim
+	owners := map[string]string{}
+	for _, it := range items {
+		owners[it.uri] = it.owner
+		got, st := claims.Extract(it.item, s.Policy)
+		all = append(all, got...)
+		res.Stats.Unscoped += st.Unscoped
+		res.Stats.RejectedSecret += st.RejectedSecret
+		if s.Proposer != nil {
+			model, ms := claims.ExtractModel(ctx, it.item, s.Policy, s.Proposer)
+			all = append(all, model...)
+			res.Stats.RejectedModel += ms.RejectedModel
+		}
+	}
+	res.Claims = len(all)
+	conflicts, summary := claims.Detect(all)
+	res.Summary = summary
+	version := s.Policy.Version()
+	err = s.DB.WithWorkspace(ctx, s.Workspace, func(ctx context.Context, tx pgx.Tx) error {
+		res.Opened, res.Seen, res.Resolved, res.Tasks = 0, 0, 0, 0
+		if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtext($1))`, "governance-scan:"+s.Workspace); err != nil {
+			return err
+		}
+		var current string
+		if err := tx.QueryRow(ctx, `SELECT coalesce(active_release_id::text,'') FROM workspaces WHERE id=$1 FOR SHARE`, s.Workspace).Scan(&current); err != nil {
+			return err
+		}
+		if current != releaseID {
+			return ErrStale
+		}
+		for _, c := range all {
+			if _, err := tx.Exec(ctx, `INSERT INTO knowledge_claims(workspace_id,release_id,id,knowledge_uri,identity_key,domain,entity,predicate,normalized_value,scope,valid_from,valid_until,
+				source_span_ids,origin,authority_rank,authority_rule,authority_source,snapshot_digest,content_digest,policy_version)
+				VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20) ON CONFLICT DO NOTHING`,
+				s.Workspace, releaseID, c.ID, c.URI, c.IdentityKey(), c.Domain, c.Entity, c.Predicate, c.Value, c.Scope, c.ValidFrom, c.ValidUntil,
+				c.SpanIDs, c.Origin, c.AuthorityRank, c.Rule, c.Source, c.SnapshotDigest, c.ContentDigest, version); err != nil {
+				return err
+			}
+		}
+		signatures := make([]string, 0, len(conflicts))
+		for _, c := range conflicts {
+			signatures = append(signatures, c.Signature)
+			res.Seen++
+			opened, tasks, err := s.upsertConflict(ctx, tx, releaseID, version, c, owners)
+			if err != nil {
+				return err
+			}
+			if opened {
+				res.Opened++
+			}
+			res.Tasks += tasks
+		}
+		sort.Strings(signatures)
+		resolved, err := s.resolveVanished(ctx, tx, releaseID, version, signatures)
+		if err != nil {
+			return err
+		}
+		res.Resolved = resolved
+		if s.BeforeCommit != nil {
+			return s.BeforeCommit()
+		}
+		return nil
+	})
+	return res, err
+}
+
+func (s Store) upsertConflict(ctx context.Context, tx pgx.Tx, releaseID, version string, c claims.Conflict, owners map[string]string) (opened bool, tasks int, err error) {
+	var ownerSet []string
+	seen := map[string]bool{}
+	for _, uri := range c.URIs {
+		if o := owners[uri]; o != "" && !seen[o] {
+			seen[o] = true
+			ownerSet = append(ownerSet, o)
+		}
+	}
+	sort.Strings(ownerSet)
+	if c.Targets == nil {
+		c.Targets = []string{}
+	}
+	if ownerSet == nil {
+		ownerSet = []string{}
+	}
+	var preferred any
+	if c.PreferredClaimID != "" {
+		preferred = c.PreferredClaimID
+	}
+	ids := make([]uuid.UUID, len(c.ClaimIDs))
+	for i, id := range c.ClaimIDs {
+		ids[i] = uuid.MustParse(id)
+	}
+	var id string
+	var inserted bool
+	var reopened int
+	err = tx.QueryRow(ctx, `INSERT INTO claim_conflicts(workspace_id,id,signature,identity_key,domain,entity,predicate,scope,status,resolution,reason_code,claim_ids,knowledge_uris,
+		preferred_claim_id,target_uris,owners,policy_version,first_release_id,last_release_id)
+		VALUES($1,$2,$3,$4,$5,$6,$7,$8,'open',$9,$10,$11,$12,$13,$14,$15,$16,$17,$17)
+		ON CONFLICT (workspace_id, signature) DO UPDATE SET last_seen_at=now(), last_release_id=EXCLUDED.last_release_id, policy_version=EXCLUDED.policy_version,
+		  resolution=EXCLUDED.resolution, reason_code=EXCLUDED.reason_code, preferred_claim_id=EXCLUDED.preferred_claim_id,
+		  target_uris=EXCLUDED.target_uris, owners=EXCLUDED.owners,
+		  reopened=claim_conflicts.reopened + CASE WHEN claim_conflicts.status='resolved' THEN 1 ELSE 0 END,
+		  resolved_at=CASE WHEN claim_conflicts.status='resolved' THEN NULL ELSE claim_conflicts.resolved_at END,
+		  resolved_by=CASE WHEN claim_conflicts.status='resolved' THEN NULL ELSE claim_conflicts.resolved_by END,
+		  resolved_reason=CASE WHEN claim_conflicts.status='resolved' THEN NULL ELSE claim_conflicts.resolved_reason END,
+		  resolved_release_id=CASE WHEN claim_conflicts.status='resolved' THEN NULL ELSE claim_conflicts.resolved_release_id END,
+		  status=CASE WHEN claim_conflicts.status='resolved' THEN 'open' ELSE claim_conflicts.status END
+		RETURNING id::text, (xmax = 0), reopened`,
+		s.Workspace, uuid.NewString(), c.Signature, c.IdentityKey, c.Domain, c.Entity, c.Predicate, c.Scope, c.Resolution, c.Reason, ids, c.URIs, preferred,
+		c.Targets, ownerSet, version, releaseID).Scan(&id, &inserted, &reopened)
+	if err != nil {
+		return false, 0, err
+	}
+	dedupe := fmt.Sprintf("conflict-opened:%s:%d", c.Signature, reopened)
+	wrote, err := recordEvent(ctx, tx, s.Workspace, version, Event{URI: c.URIs[0], Kind: "conflict-opened", To: "open", Reason: c.Reason, Actor: ActorScan, ReleaseID: releaseID, Dedupe: dedupe})
+	if err != nil {
+		return false, 0, err
+	}
+	if wrote {
+		opened = true
+		if _, err := audit.Append(ctx, tx, s.Workspace, audit.Event{Actor: ActorScan, Action: "knowledge-conflict-opened", ObjectType: "claim_conflict", ObjectID: id,
+			Details: map[string]any{"resolution": c.Resolution, "reason": c.Reason, "uris": len(c.URIs), "policy_version": version}}); err != nil {
+			return false, 0, err
+		}
+	}
+	if c.Resolution == claims.ResolutionEscalated {
+		owner := ""
+		if len(ownerSet) > 0 {
+			owner = ownerSet[0]
+		}
+		tag, err := tx.Exec(ctx, `INSERT INTO review_tasks(workspace_id,id,knowledge_uri,kind,state,due_at,owner,release_id,conflict_id,dedupe_key)
+			VALUES($1,$2,$3,'conflict','open',$4,$5,$6,$7,$8) ON CONFLICT (workspace_id, dedupe_key) DO NOTHING`,
+			s.Workspace, uuid.NewString(), c.URIs[0], s.now(), owner, releaseID, id, "conflict:"+c.Signature)
+		if err != nil {
+			return false, 0, err
+		}
+		tasks = int(tag.RowsAffected())
+	}
+	return opened, tasks, nil
+}
+
+func (s Store) resolveVanished(ctx context.Context, tx pgx.Tx, releaseID, version string, present []string) (int, error) {
+	rows, err := tx.Query(ctx, `UPDATE claim_conflicts SET status='resolved', resolved_at=now(), resolved_by=$4, resolved_reason='no-longer-present', resolved_release_id=$2::uuid
+		WHERE workspace_id=$1 AND status IN ('open','acknowledged') AND NOT (signature = ANY($3::text[])) RETURNING id::text, signature, knowledge_uris[1]`,
+		s.Workspace, releaseID, present, ActorScan)
+	if err != nil {
+		return 0, err
+	}
+	type gone struct{ id, signature, uri string }
+	var list []gone
+	for rows.Next() {
+		var g gone
+		if err := rows.Scan(&g.id, &g.signature, &g.uri); err != nil {
+			rows.Close()
+			return 0, err
+		}
+		list = append(list, g)
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return 0, err
+	}
+	for _, g := range list {
+		if _, err := recordEvent(ctx, tx, s.Workspace, version, Event{URI: g.uri, Kind: "conflict-resolved", From: "open", To: "resolved", Reason: "no-longer-present",
+			Actor: ActorScan, ReleaseID: releaseID, Dedupe: "conflict-resolved:" + g.signature + ":" + releaseID}); err != nil {
+			return 0, err
+		}
+		if _, err := tx.Exec(ctx, `UPDATE review_tasks SET state='closed', closed_at=now(), close_reason='conflict-resolved', updated_at=now()
+			WHERE workspace_id=$1 AND conflict_id=$2::uuid AND state<>'closed'`, s.Workspace, g.id); err != nil {
+			return 0, err
+		}
+		if _, err := audit.Append(ctx, tx, s.Workspace, audit.Event{Actor: ActorScan, Action: "knowledge-conflict-resolved", ObjectType: "claim_conflict", ObjectID: g.id,
+			Details: map[string]any{"reason": "no-longer-present", "policy_version": version}}); err != nil {
+			return 0, err
+		}
+	}
+	return len(list), nil
+}
+
+func loadLinks(ctx context.Context, tx pgx.Tx, workspace, releaseID string) (map[string][]claims.SourceRef, error) {
+	rows, err := tx.Query(ctx, `SELECT l.knowledge_uri, l.source_id, coalesce(s.classification, c.default_classification), l.digest
+		FROM knowledge_source_links l
+		JOIN source_connections c ON (c.workspace_id, c.source_id) = (l.workspace_id, l.source_id)
+		LEFT JOIN source_snapshots s ON (s.workspace_id, s.id) = (l.workspace_id, l.snapshot_id)
+		WHERE l.workspace_id=$1 AND l.release_id=$2::uuid AND l.link_state='active' ORDER BY l.knowledge_uri, l.source_id, l.location`, workspace, releaseID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := map[string][]claims.SourceRef{}
+	for rows.Next() {
+		var uri string
+		var ref claims.SourceRef
+		if err := rows.Scan(&uri, &ref.ID, &ref.Classification, &ref.Digest); err != nil {
+			return nil, err
+		}
+		out[uri] = append(out[uri], ref)
+	}
+	return out, rows.Err()
+}
+
+func buildItem(uri, path, itemType, body string, raw []byte, digest string, links []claims.SourceRef) scanItem {
+	var meta map[string]json.RawMessage
+	_ = json.Unmarshal(raw, &meta)
+	it := claims.Item{URI: uri, Path: path, ItemType: itemType, Body: body, Sources: links, ContentDigest: digest, Meta: lifecycle.Metadata{URI: uri, Scope: lifecycle.ScopeWorkspace}}
+	owner := ""
+	if block, ok := meta["lifecycle"]; ok {
+		var st lifecycle.Stored
+		if json.Unmarshal(block, &st) == nil {
+			it.Meta = st.Metadata()
+			it.Meta.URI = uri
+			owner = st.Owner
+		}
+	}
+	if da, ok := meta["data_access"]; ok {
+		var anyView any
+		if json.Unmarshal(da, &anyView) == nil {
+			if view := dataaccess.ViewFromMetadata(anyView); view != nil {
+				c := view.Contract
+				it.Contract = &c
+			}
+		}
+	}
+	return scanItem{uri: uri, path: path, itemType: itemType, owner: owner, item: it}
+}
