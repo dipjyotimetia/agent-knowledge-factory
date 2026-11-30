@@ -1,0 +1,454 @@
+package retrieval
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"path"
+	"regexp"
+	"sort"
+	"strings"
+	"unicode"
+
+	"github.com/dipjyotimetia/agent-knowledge-factory/internal/index"
+	"github.com/dipjyotimetia/agent-knowledge-factory/internal/policy"
+)
+
+const (
+	// maxContextSections bounds the sections of one bundle, whatever the budget.
+	maxContextSections = 8
+	// maxPerItem bounds the sections one item contributes by relevance.
+	maxPerItem = 2
+	// maxReferences bounds the links followed from the selected text.
+	maxReferences = 8
+	// maxCandidates bounds the sections the assembler considers.
+	maxCandidates = 100
+)
+
+// Tokens estimates the tokens of n UTF-8 bytes. It is conservative: it
+// rounds up and assumes three bytes per token. It is an estimate for
+// enforcing a bound, and no exact count is claimed.
+func Tokens(n int) int { return (n + 2) / 3 }
+
+func jsonTokens(v any) int {
+	raw, err := json.Marshal(v)
+	if err != nil {
+		return 1 << 30
+	}
+	return Tokens(len(raw))
+}
+
+// entry is one section chosen for the bundle, with the citation it carries.
+type entry struct {
+	item ContextItem
+	cite Citation
+}
+
+// Context answers knowledge.context: approved text for a query, bounded by a
+// token budget, with provenance on every fragment. It reads sections of the
+// active release (or the one release an evaluation source is bound to) through
+// the same visibility statement as search, so a withdrawn, quarantined,
+// revoked, expired or out-of-workspace item cannot enter a bundle. It makes no
+// model call and executes nothing it returns.
+func (e Engine) Context(ctx context.Context, src Source, req ContextRequest) (ContextBundle, error) {
+	req, err := req.Validate()
+	if err != nil {
+		return ContextBundle{}, err
+	}
+	r, err := e.rank(ctx, src, req.Query, req.Types, req.Domain, req.TaskKind, req.ReleaseSessionID)
+	if err != nil {
+		return ContextBundle{}, err
+	}
+	b := ContextBundle{
+		ReleaseSHA: r.release.SHA, ReleaseID: r.release.ID, ReleaseSessionID: r.release.SessionID,
+		PolicyVersion: src.PolicyVersion(), RankingVersion: RankingVersion, Mode: string(r.mode),
+		Status: StatusOK, UntrustedContent: true, Notice: ContextNotice,
+		Items: []ContextItem{}, Citations: []Citation{}, Warnings: []string{}, TokenBudget: req.TokenBudget, Estimator: Estimator,
+	}
+	for _, w := range r.warnings {
+		b.Warnings = appendUnique(b.Warnings, w)
+	}
+	a := &assembler{bundle: b, budget: req.TokenBudget, conflicts: r.conflicts, seen: map[string]bool{}, perItem: map[string]int{},
+		caveated: map[string]bool{}, paths: map[string]string{}}
+	// Counters are priced at their widest, so the final values can only be
+	// smaller than what every addition was checked against.
+	a.bundle.BudgetUsed, a.bundle.OmittedCount = req.TokenBudget, 9999
+	a.used = jsonTokens(a.bundle)
+	candidates := order(r.sections)
+	if len(candidates) > maxCandidates {
+		a.omitted += len(candidates) - maxCandidates
+		candidates = candidates[:maxCandidates]
+	}
+	if len(candidates) == 0 {
+		a.finish(src.PolicyVersion())
+		return a.bundle, e.record(ctx, src, req.Query, a)
+	}
+	caveats, err := e.caveats(ctx, src, r, candidates, req.ReleaseSessionID)
+	if err != nil {
+		return ContextBundle{}, err
+	}
+	for _, c := range candidates {
+		if len(a.entries) >= maxContextSections {
+			a.omitted++
+			continue
+		}
+		a.consider(c.hit, ReasonMatch, caveats[c.hit.URI])
+	}
+	if err := e.references(ctx, src, a, req); err != nil {
+		return ContextBundle{}, err
+	}
+	a.finish(src.PolicyVersion())
+	return a.bundle, e.record(ctx, src, req.Query, a)
+}
+
+func (e Engine) record(ctx context.Context, src Source, query string, a *assembler) error {
+	return src.Record(ctx, query, len(a.bundle.Items))
+}
+
+// order puts the best section of each item first, in rank order, then the
+// remaining sections in rank order. The bundle therefore covers distinct items
+// before it spends budget on a second section of one.
+func order(sections []section) []section {
+	var first, rest []section
+	seen := map[string]bool{}
+	for _, s := range sections {
+		if seen[s.hit.URI] {
+			rest = append(rest, s)
+			continue
+		}
+		seen[s.hit.URI] = true
+		first = append(first, s)
+	}
+	return append(first, rest...)
+}
+
+// caveats reads the caveat sections (limitations, warnings, exceptions) of the
+// items the bundle may include. They are read by the same statement as every
+// other section, so an item that stopped being served has none.
+func (e Engine) caveats(ctx context.Context, src Source, r ranking, candidates []section, session string) (map[string][]index.SectionHit, error) {
+	var uris []string
+	seen := map[string]bool{}
+	for _, c := range candidates {
+		if !seen[c.hit.URI] {
+			seen[c.hit.URI] = true
+			uris = append(uris, c.hit.URI)
+		}
+	}
+	sort.Strings(uris)
+	if len(uris) > 50 {
+		uris = uris[:50]
+	}
+	pool, err := src.Sections(ctx, index.SectionQuery{Text: r.query.Text, Types: r.query.Types, Domain: r.query.Domain, Pool: 200, Mode: "caveats", URIs: uris}, session)
+	if err != nil {
+		return nil, err
+	}
+	if pool.Release.SHA != r.release.SHA {
+		return nil, index.ErrRevisionChanged
+	}
+	out := map[string][]index.SectionHit{}
+	for _, h := range pool.Hits {
+		out[h.URI] = append(out[h.URI], h)
+	}
+	for uri := range out {
+		sort.SliceStable(out[uri], func(i, j int) bool { return out[uri][i].Ordinal < out[uri][j].Ordinal })
+	}
+	return out, nil
+}
+
+type assembler struct {
+	bundle    ContextBundle
+	budget    int
+	used      int
+	entries   []entry
+	omitted   int
+	conflicts []index.Conflict
+	seen      map[string]bool // section text fingerprints and (uri, section) keys
+	perItem   map[string]int  // match sections taken from an item
+	caveated  map[string]bool // items whose caveat sections were considered
+	paths     map[string]string
+	shingles  []map[string]bool
+}
+
+func appendUnique(list []string, v string) []string {
+	for _, x := range list {
+		if x == v {
+			return list
+		}
+	}
+	return append(list, v)
+}
+
+func (a *assembler) item(h index.SectionHit, reason string) ContextItem {
+	warnings := append([]string(nil), h.Warnings...)
+	if policy.InstructionLike(h.Text) {
+		warnings = appendUnique(warnings, "instruction-like-text")
+	}
+	for _, c := range a.conflicts {
+		for _, u := range c.URIs {
+			if u == h.URI {
+				warnings = appendUnique(warnings, "open-conflict")
+			}
+		}
+	}
+	sort.Strings(warnings)
+	return ContextItem{
+		URI: h.URI, Type: h.ItemType, Title: h.Title, Revision: h.Revision, SectionID: h.SectionID, HeadingPath: h.HeadingPath,
+		Reason: reason, Text: h.Text, SourceRefs: h.Sources, TrustTier: h.TrustTier, Stale: h.Stale, LastReviewed: h.LastReviewed,
+		Warnings: warnings, DataAccess: h.DataAccess,
+	}
+}
+
+// consider tries to add a section and the caveat sections of its item. The set
+// is added whole or not at all: advice is never included without the caveats
+// that qualify it, so a section whose caveats do not fit is left out.
+func (a *assembler) consider(h index.SectionHit, reason string, caveats []index.SectionHit) {
+	key := h.URI + "#" + h.SectionID
+	if a.seen[key] {
+		// Already in the bundle, for example as the caveat of a better section.
+		return
+	}
+	if (reason == ReasonMatch && a.perItem[h.URI] >= maxPerItem) || a.overlaps(h.Text) {
+		a.omitted++
+		return
+	}
+	set := []index.SectionHit{h}
+	reasons := []string{reason}
+	withCaveats := !a.caveated[h.URI]
+	if withCaveats {
+		for _, c := range caveats {
+			if c.SectionID != h.SectionID && !a.seen[c.URI+"#"+c.SectionID] && !a.overlaps(c.Text) {
+				set = append(set, c)
+				reasons = append(reasons, ReasonCaveat)
+			}
+		}
+	}
+	next := a.bundle
+	next.Items = append([]ContextItem(nil), a.bundle.Items...)
+	next.Citations = append([]Citation(nil), a.bundle.Citations...)
+	next.Warnings = append([]string(nil), a.bundle.Warnings...)
+	for i, s := range set {
+		it := a.item(s, reasons[i])
+		cite := Citation{ID: fmt.Sprintf("c%d", len(next.Items)+1), URI: s.URI, ReleaseSHA: s.Revision, SectionID: s.SectionID, ByteStart: s.ByteStart, ByteEnd: s.ByteEnd}
+		it.Citation = cite.ID
+		next.Items = append(next.Items, it)
+		next.Citations = append(next.Citations, cite)
+		for _, w := range it.Warnings {
+			next.Warnings = appendUnique(next.Warnings, w+":"+s.URI)
+		}
+	}
+	cost := jsonTokens(next)
+	if cost > a.budget {
+		a.omitted++
+		return
+	}
+	a.bundle, a.used = next, cost
+	for i, s := range set {
+		a.entries = append(a.entries, entry{item: next.Items[len(next.Items)-len(set)+i], cite: next.Citations[len(next.Citations)-len(set)+i]})
+		a.seen[s.URI+"#"+s.SectionID] = true
+		a.paths[s.URI] = s.Path
+		a.shingles = append(a.shingles, shingle(s.Text))
+	}
+	if reason == ReasonMatch {
+		a.perItem[h.URI]++
+	}
+	a.caveated[h.URI] = true
+}
+
+var wordSplit = func(r rune) bool { return !unicode.IsLetter(r) && !unicode.IsDigit(r) }
+
+func shingle(text string) map[string]bool {
+	words := strings.FieldsFunc(strings.ToLower(text), wordSplit)
+	out := map[string]bool{}
+	if len(words) < 4 {
+		out[strings.Join(words, " ")] = true
+		return out
+	}
+	for i := 0; i+4 <= len(words); i++ {
+		out[strings.Join(words[i:i+4], " ")] = true
+	}
+	return out
+}
+
+// overlaps reports whether text repeats what the bundle already holds: the
+// same words, or a candidate that is almost entirely contained in a selected
+// section. Duplicated text is not spent on twice.
+func (a *assembler) overlaps(text string) bool {
+	s := shingle(text)
+	for _, have := range a.shingles {
+		shared := 0
+		for k := range s {
+			if have[k] {
+				shared++
+			}
+		}
+		union := len(s) + len(have) - shared
+		if union > 0 && float64(shared)/float64(union) >= 0.8 {
+			return true
+		}
+		if len(s) > 0 && float64(shared)/float64(len(s)) >= 0.9 {
+			return true
+		}
+	}
+	return false
+}
+
+var linkPattern = regexp.MustCompile(`\]\(([^)\s]{1,300})\)`)
+
+// references adds the skills and data-access contracts the selected text links
+// to, from the same release. Only what the selected sections point at is read,
+// and the read goes through the same visibility statement.
+func (e Engine) references(ctx context.Context, src Source, a *assembler, req ContextRequest) error {
+	wanted := map[string]bool{TypeSkill: true, TypeDataAccess: true}
+	if len(req.Types) > 0 {
+		for k := range wanted {
+			wanted[k] = false
+		}
+		for _, t := range req.Types {
+			if t == TypeSkill || t == TypeDataAccess {
+				wanted[t] = true
+			}
+		}
+	}
+	var types []string
+	for _, t := range []string{TypeSkill, TypeDataAccess} {
+		if wanted[t] {
+			types = append(types, t)
+		}
+	}
+	if len(types) == 0 {
+		return nil
+	}
+	var uris []string
+	have := map[string]bool{}
+	for _, en := range a.entries {
+		have[en.item.URI] = true
+	}
+	for _, en := range a.entries {
+		if en.item.Reason == ReasonReferenced {
+			continue
+		}
+		prefix, dir, ok := uriBase(en.item.URI, a.paths[en.item.URI])
+		if !ok {
+			continue
+		}
+		for _, m := range linkPattern.FindAllStringSubmatch(en.item.Text, -1) {
+			if u, ok := resolveLink(prefix, dir, m[1]); ok && !have[u] {
+				have[u] = true
+				uris = append(uris, u)
+			}
+		}
+	}
+	sort.Strings(uris)
+	if len(uris) > maxReferences {
+		a.omitted += len(uris) - maxReferences
+		uris = uris[:maxReferences]
+	}
+	if len(uris) == 0 {
+		return nil
+	}
+	pool, err := src.Sections(ctx, index.SectionQuery{Text: req.Query, Types: types, Pool: 200, Mode: "refs", URIs: uris}, req.ReleaseSessionID)
+	if err != nil {
+		return err
+	}
+	if pool.Release.SHA != a.bundle.ReleaseSHA {
+		return index.ErrRevisionChanged
+	}
+	first := map[string]index.SectionHit{}
+	for _, h := range pool.Hits {
+		if cur, ok := first[h.URI]; !ok || h.Ordinal < cur.Ordinal {
+			first[h.URI] = h
+		}
+	}
+	for _, u := range uris {
+		if h, ok := first[u]; ok {
+			a.consider(h, ReasonReferenced, nil)
+		}
+	}
+	return nil
+}
+
+// uriBase derives the URI prefix and the directory of an item from its URI and
+// repository path, so a relative link can be mapped to another item's URI.
+func uriBase(uri, itemPath string) (prefix, dir string, ok bool) {
+	if itemPath == "" {
+		return "", "", false
+	}
+	rel := strings.TrimSuffix(itemPath, ".md")
+	if strings.HasSuffix(itemPath, "/SKILL.md") {
+		rel = path.Dir(itemPath)
+	}
+	if !strings.HasSuffix(uri, "/"+rel) {
+		return "", "", false
+	}
+	return strings.TrimSuffix(uri, "/"+rel), path.Dir(itemPath), true
+}
+
+func resolveLink(prefix, dir, target string) (string, bool) {
+	if strings.Contains(target, "://") || strings.HasPrefix(target, "#") || strings.HasPrefix(target, "mailto:") {
+		return "", false
+	}
+	if i := strings.IndexAny(target, "#?"); i >= 0 {
+		target = target[:i]
+	}
+	var clean string
+	if strings.HasPrefix(target, "/") {
+		clean = path.Clean(strings.TrimPrefix(target, "/"))
+	} else {
+		clean = path.Clean(path.Join(dir, target))
+	}
+	if clean == "." || clean == ".." || strings.HasPrefix(clean, "../") {
+		return "", false
+	}
+	switch {
+	case strings.HasSuffix(clean, "/SKILL.md"):
+		return prefix + "/" + path.Dir(clean), true
+	case strings.HasSuffix(clean, ".md"):
+		return prefix + "/" + strings.TrimSuffix(clean, ".md"), true
+	}
+	return "", false
+}
+
+// finish settles the status and warnings, enforces the budget one last time on
+// the serialised bundle and records what was left out.
+func (a *assembler) finish(policyVersion string) {
+	b := &a.bundle
+	b.PolicyVersion = policyVersion
+	for _, it := range b.Items {
+		for _, w := range it.Warnings {
+			if w == "open-conflict" {
+				b.Status = StatusConflicting
+			}
+		}
+	}
+	// The serialised size is checked against the budget as a whole. This is a
+	// guard: every addition was already priced as it was made.
+	b.BudgetUsed, b.OmittedCount = a.budget, 9999
+	for len(b.Items) > 0 && jsonTokens(*b) > a.budget {
+		last := len(b.Items) - 1
+		b.Items = b.Items[:last]
+		b.Citations = b.Citations[:last]
+		a.omitted++
+	}
+	if len(b.Items) == 0 {
+		b.Status = StatusNoAnswer
+		if a.omitted > 0 {
+			b.Warnings = appendUnique(b.Warnings, "budget-too-small")
+		} else {
+			b.Warnings = appendUnique(b.Warnings, "no-supported-context")
+		}
+	}
+	sort.Strings(b.Warnings)
+	b.OmittedCount = a.omitted
+	// BudgetUsed is the estimate of the bundle that carries it: find the value
+	// that is its own estimate.
+	n := 0
+	for i := 0; i < 4; i++ {
+		b.BudgetUsed = n
+		m := jsonTokens(*b)
+		if m == n {
+			break
+		}
+		n = m
+	}
+	b.BudgetUsed = n
+}

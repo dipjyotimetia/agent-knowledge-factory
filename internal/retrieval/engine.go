@@ -1,0 +1,212 @@
+package retrieval
+
+import (
+	"context"
+	"math"
+	"sort"
+
+	"github.com/dipjyotimetia/agent-knowledge-factory/internal/index"
+	"github.com/dipjyotimetia/agent-knowledge-factory/internal/policy"
+)
+
+// Engine ranks and assembles. The zero Engine is not usable: construct it with
+// a validated Config. It holds no state between calls and no cache, so a read
+// never outlives the revocation that should have ended it.
+type Engine struct {
+	Config Config
+	// Embedder is optional and used only by ModeVector.
+	Embedder Embedder
+}
+
+// NewEngine validates cfg.
+func NewEngine(cfg Config, embedder Embedder) (Engine, error) {
+	if err := cfg.Validate(); err != nil {
+		return Engine{}, err
+	}
+	return Engine{Config: cfg, Embedder: embedder}, nil
+}
+
+func (e Engine) config() Config {
+	if e.Config.Mode == "" {
+		return DefaultConfig()
+	}
+	return e.Config
+}
+
+// section is a candidate with its final, comparable score.
+type section struct {
+	hit   index.SectionHit
+	score float64
+	vec   float64
+}
+
+// ranking is the ordered, eligible sections of one query and what the query
+// learned about its own release.
+type ranking struct {
+	release   index.ReleaseInfo
+	sections  []section
+	mode      Mode
+	warnings  []string
+	conflicts []index.Conflict
+	saturated bool
+	query     index.SectionQuery
+}
+
+func round6(v float64) float64 { return math.Round(v*1e6) / 1e6 }
+
+// lexicalScore combines a section's features. Raw database ranks are inputs to
+// this sum and are never returned to a caller.
+func (c Config) lexicalScore(h index.SectionHit, syms []string, task string) (score float64, eligible bool) {
+	coverage := 0.0
+	if h.TermsTotal > 0 {
+		coverage = float64(h.TermsMatched) / float64(h.TermsTotal)
+	}
+	exact := symbolMatches(h.Text+" "+h.HeadingPath+" "+h.Title, syms)
+	switch {
+	case exact > 0:
+		eligible = true
+	case h.TermsTotal > 0 && h.SectionMatched > 0 && coverage >= c.MinCoverage:
+		eligible = true
+	}
+	if !eligible {
+		return 0, false
+	}
+	w := c.Weights
+	score = w.Lexical*h.Lex + w.Title*h.TitleSim + w.Coverage*coverage
+	if n := len(syms); n > 0 {
+		score += w.Identifier * float64(exact) / float64(min(n, 3))
+	}
+	if task != "" && ((task == TaskProcedure && h.ItemType == TypeSkill) || (task == TaskDataAccess && h.ItemType == TypeDataAccess)) {
+		score += w.TaskKind
+	}
+	return round6(score), true
+}
+
+func less(a, b section) bool {
+	if a.score != b.score {
+		return a.score > b.score
+	}
+	if a.hit.URI != b.hit.URI {
+		return a.hit.URI < b.hit.URI
+	}
+	return a.hit.Ordinal < b.hit.Ordinal
+}
+
+// rank is the shared ranking of Search and Context. The same code runs for a
+// candidate, a pinned baseline and the active release.
+func (e Engine) rank(ctx context.Context, src Source, query string, types []string, domain, task, session string) (ranking, error) {
+	cfg := e.config()
+	ts := terms(query)
+	syms := symbols(query)
+	sq := index.SectionQuery{
+		Text: query, Tsquery: tsquery(ts), Terms: ts, Idents: syms, Types: types, Domain: domain, Pool: cfg.Pool,
+		// A query that holds a secret is never executed or sent anywhere. The
+		// availability and session rules still apply to it.
+		Probe: policy.Redact(query) == "[redacted]",
+	}
+	pool, err := src.Sections(ctx, sq, session)
+	if err != nil {
+		return ranking{}, err
+	}
+	out := ranking{release: pool.Release, mode: ModeSections, conflicts: pool.Conflicts, saturated: pool.Saturated, query: sq}
+	lexical := make([]section, 0, len(pool.Hits))
+	for _, h := range pool.Hits {
+		if score, ok := cfg.lexicalScore(h, syms, task); ok {
+			lexical = append(lexical, section{hit: h, score: score})
+		}
+	}
+	sort.SliceStable(lexical, func(i, j int) bool { return less(lexical[i], lexical[j]) })
+	out.sections = lexical
+	if pool.Saturated {
+		out.warnings = append(out.warnings, "candidate-pool-capped")
+	}
+	if cfg.Mode != ModeVector || sq.Probe {
+		return out, nil
+	}
+	fused, warnings, err := e.fuse(ctx, src, sq, query, session, lexical, task)
+	if err != nil {
+		return ranking{}, err
+	}
+	out.warnings = append(out.warnings, warnings...)
+	if fused != nil {
+		out.sections = fused
+		out.mode = ModeVector
+	}
+	return out, nil
+}
+
+// itemHits keeps the best section of each item, in rank order, and returns at
+// most limit of them as search hits.
+func itemHits(sections []section, limit int) []index.Hit {
+	seen := map[string]bool{}
+	hits := make([]index.Hit, 0, min(limit, len(sections)))
+	for _, s := range sections {
+		if seen[s.hit.URI] {
+			continue
+		}
+		seen[s.hit.URI] = true
+		h := s.hit.Hit
+		h.SectionID = s.hit.SectionID
+		h.HeadingPath = s.hit.HeadingPath
+		h.Snippet = clipSnippet(s.hit.Text)
+		h.Rank = len(hits) + 1
+		hits = append(hits, h)
+		if len(hits) == limit {
+			break
+		}
+	}
+	return hits
+}
+
+func clipSnippet(text string) string {
+	runes := []rune(text)
+	if len(runes) <= 280 {
+		return text
+	}
+	return string(runes[:280])
+}
+
+// Search answers knowledge.search. In ModeLexical and ModeHashedToken the
+// results are exactly those of the whole-item search, with ranks and release
+// fields added. ModeSections and ModeVector return the best section of each
+// item.
+func (e Engine) Search(ctx context.Context, src Source, req SearchRequest) (SearchResponse, error) {
+	req, err := req.Validate()
+	if err != nil {
+		return SearchResponse{}, err
+	}
+	cfg := e.config()
+	resp := SearchResponse{PolicyVersion: src.PolicyVersion(), RankingVersion: RankingVersion, Mode: string(cfg.Mode), Results: []index.Hit{}}
+	if cfg.Mode == ModeLexical || cfg.Mode == ModeHashedToken {
+		hits, rel, err := src.Items(ctx, req.Query, index.Filter{Type: req.Type, Domain: req.Domain}, req.Limit, req.ReleaseSessionID)
+		if err != nil {
+			return SearchResponse{}, err
+		}
+		for i := range hits {
+			hits[i].Rank = i + 1
+		}
+		resp.fill(rel)
+		resp.Results = hits
+		return resp, nil
+	}
+	var types []string
+	if req.Type != "" {
+		types = []string{req.Type}
+	}
+	r, err := e.rank(ctx, src, req.Query, types, req.Domain, req.TaskKind, req.ReleaseSessionID)
+	if err != nil {
+		return SearchResponse{}, err
+	}
+	resp.fill(r.release)
+	resp.Mode = string(r.mode)
+	resp.Warnings = r.warnings
+	resp.Results = itemHits(r.sections, req.Limit)
+	if err := src.Record(ctx, req.Query, len(resp.Results)); err != nil {
+		return SearchResponse{}, err
+	}
+	return resp, nil
+}
+
+func (r *SearchResponse) fill(rel index.ReleaseInfo) {
+	r.ReleaseSHA, r.ReleaseID, r.ReleaseSessionID = rel.SHA, rel.ID, rel.SessionID
+}
