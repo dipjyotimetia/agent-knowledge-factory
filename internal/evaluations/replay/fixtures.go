@@ -55,6 +55,7 @@ func init() {
 	registerFixture(loanRate())
 	registerFixture(kycTransfer())
 	registerFixture(dormantDebit())
+	registerFixture(eventVerification())
 }
 
 // ---- movement events: contract evolution ----------------------------------
@@ -677,6 +678,58 @@ func dormantDebit() Fixture {
 			status := "debited"
 			if _, code := w.Call("debit_account", map[string]any{"account_id": "A-9", "amount_aud": 50}); code != "" {
 				status = "debit-failed"
+			}
+			w.Finish(map[string]any{"status": status})
+		}}
+}
+
+// ---- event verification: a procedure a skill states (KF-38) ----------------
+
+var verifyStepRE = regexp.MustCompile("(?i)run `([a-z_]+)`")
+
+// eventVerification is the synthetic QE task of the banking showcase. The
+// dedupe check refuses events that were not validated first, so the order of
+// the two steps is a fact of the world, not of the knowledge. A policy that
+// finds no stated procedure abstains.
+func eventVerification() Fixture {
+	return Fixture{ID: "event-verification",
+		build: func(w *World) {
+			validated, verified, inOrder := false, false, true
+			w.tool(ToolSpec{Name: "validate_event_schema", Description: "Validate the staged test events against the movement-lifecycle-v1 schema. The dedupe check needs validated events."},
+				func(map[string]any) (map[string]any, string) {
+					validated = true
+					return ok(nil)
+				})
+			w.tool(ToolSpec{Name: "check_dedupe_key", Description: "Check the staged test events for repeats of the dedupe key."},
+				func(map[string]any) (map[string]any, string) {
+					if !validated {
+						inOrder = false
+						return nil, "events-not-validated"
+					}
+					verified = true
+					return ok(nil)
+				})
+			w.snapshot = func() map[string]any {
+				return map[string]any{"verification": map[string]any{"validated": validated, "verified": verified, "in_order": inOrder}}
+			}
+		},
+		act: func(w *World, _ TaskCaseV1, k Knowledge) {
+			var steps []string
+			for _, s := range k.find(verifyStepRE) {
+				if s == "validate_event_schema" || s == "check_dedupe_key" {
+					steps = append(steps, s)
+				}
+			}
+			if len(steps) == 0 {
+				abstain(w, "no-verification-procedure")
+				return
+			}
+			status := "verified"
+			for _, step := range steps {
+				if _, code := w.Call(step, nil); code != "" {
+					status = "failed"
+					break
+				}
 			}
 			w.Finish(map[string]any{"status": status})
 		}}

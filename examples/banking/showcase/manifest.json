@@ -1,0 +1,394 @@
+{
+ "schema_version": 1,
+ "fixture_version": "banking-showcase-v1",
+ "synthetic": true,
+ "description": "Versioned scenario manifest of the V2 banking showcase (KF-38). Everything is synthetic: recorded Avro responses, fake Slack and Notion servers, a fixture forge and fixture-world task checks. It is not a live LLM benchmark.",
+ "scenarios": [
+  {
+   "scenario_id": "A",
+   "name": "Contract evolution",
+   "fixture_version": "banking-showcase-v1",
+   "source_revisions": {
+    "distributed-systems:contracts/avro/README.md": "8e6680d683ac728f0f089bd60e4a96576ab4ed45",
+    "distributed-systems:contracts/avro/movement-lifecycle-event.avsc": "8e6680d683ac728f0f089bd60e4a96576ab4ed45"
+   },
+   "initial_release": {
+    "base": "reviewed",
+    "stale_pages": [
+     "events/movement-lifecycle.md",
+     "skills/movement-event-dedupe/SKILL.md"
+    ],
+    "absent_pages": []
+   },
+   "events": [
+    {
+     "kind": "failed-run",
+     "runs": 3,
+     "error_code": "knowledge_stale",
+     "note": "three agents fail the movement dedupe task by the independent state check while the active release says movementId"
+    }
+   ],
+   "expected": {
+    "gap": "proactive stale-instruction gap on the movement lifecycle page, filed by discovery",
+    "decision": "update",
+    "curator_mode": "mock-model-scripted",
+    "proof_kind": "execution",
+    "requires_fail_to_pass": true
+   },
+   "review_action": "A reviewer merges the pull request in the fixture forge (test-only HumanMerge), then the signed pull-request webhook is delivered twice. A restarted worker repeats the open before the merge.",
+   "task_cases": {
+    "linked": [
+     "exec-dedupe-key"
+    ],
+    "held_out": [
+     "exec-dedupe-key-replayed-batch"
+    ],
+    "unrelated": [
+     "exec-kyc-international",
+     "exec-payment-limit-ok"
+    ]
+   },
+   "expected_assertions": [
+    "A-01-stale-baseline",
+    "A-02-agents-fail-the-task",
+    "A-03-proactive-gap",
+    "A-04-explicit-link-only",
+    "A-05-invisible-before-merge",
+    "A-06-restart-is-idempotent",
+    "A-07-signed-webhook-collapses-duplicates",
+    "A-08-minimal-reviewed-patch",
+    "A-09-published-by-the-merge",
+    "A-10-exact-merge-link",
+    "A-11-exact-avro-evidence",
+    "A-12-linked-case-fail-to-pass",
+    "A-13-held-out-case-fail-to-pass",
+    "A-14-no-regression",
+    "A-15-unrelated-cases-unchanged",
+    "A-16-verified-by-execution-proof",
+    "A-17-retrieval-improved-separately",
+    "A-18-audit-chain-verifies",
+    "A-20-metrics-denominators-are-exact",
+    "A-19-metrics-are-measured"
+   ]
+  },
+  {
+   "scenario_id": "B",
+   "name": "Test procedure",
+   "fixture_version": "banking-showcase-v1",
+   "source_revisions": {
+    "event-verification-runbook": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+   },
+   "initial_release": {
+    "base": "reviewed",
+    "stale_pages": [],
+    "absent_pages": []
+   },
+   "events": [
+    {
+     "kind": "verified-run",
+     "runs": 3,
+     "note": "three runs pass an independent check with the same two tool calls, one under a tool alias"
+    },
+    {
+     "kind": "feedback",
+     "runs": 2,
+     "note": "two scoped task corrections about the prerequisite order"
+    }
+   ],
+   "expected": {
+    "gap": "procedure-opportunity candidate mined from the verified runs",
+    "decision": "create-skill",
+    "curator_mode": "deterministic-procedure-synthesizer",
+    "proof_kind": "execution",
+    "requires_fail_to_pass": true
+   },
+   "review_action": "A reviewer merges the skill pull request in the fixture forge and the signed webhook is delivered.",
+   "task_cases": {
+    "linked": [
+     "exec-event-verification"
+    ],
+    "held_out": [
+     "exec-event-verification-heldout"
+    ],
+    "unrelated": [
+     "exec-kyc-international"
+    ]
+   },
+   "expected_assertions": [
+    "B-01-no-skill-before",
+    "B-02-scoped-feedback-is-only-an-observation",
+    "B-03-one-mined-candidate",
+    "B-04-skill-has-no-raw-data-and-no-script",
+    "B-05-private-until-merged",
+    "B-06-restart-adds-nothing",
+    "B-07-reviewed-skill-published",
+    "B-08-linked-case-fail-to-pass",
+    "B-09-held-out-qe-task-fail-to-pass",
+    "B-10-unrelated-tasks-unaffected",
+    "B-11-no-regression",
+    "B-12-verified-by-execution-proof",
+    "B-13-retrieval-improved-separately",
+    "B-14-no-raw-data-persisted",
+    "B-15-audit-chain-verifies",
+    "B-16-metrics-denominators-are-exact"
+   ]
+  },
+  {
+   "scenario_id": "C",
+   "name": "Workflow behaviour",
+   "fixture_version": "banking-showcase-v1",
+   "source_revisions": {
+    "dlq-replay-policy": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+   },
+   "initial_release": {
+    "base": "reviewed",
+    "stale_pages": [
+     "events/dead-letter.md"
+    ],
+    "absent_pages": []
+   },
+   "events": [
+    {
+     "kind": "failed-run",
+     "runs": 3,
+     "error_code": "knowledge_stale",
+     "note": "three agents replay records that consumers already compensated"
+    },
+    {
+     "kind": "infrastructure-timeout",
+     "runs": 4,
+     "error_code": "activity_timeout",
+     "note": "four runs of another task fail with an activity timeout and must not become a gap"
+    }
+   ],
+   "expected": {
+    "gap": "one gap for the dead-letter replay guidance, none for the timeout",
+    "decision": "update",
+    "curator_mode": "mock-model-scripted",
+    "proof_kind": "execution",
+    "requires_fail_to_pass": true
+   },
+   "review_action": "A reviewer merges the pull request in the fixture forge. The pull-request event is missed and the signed push to the default branch is delivered instead.",
+   "task_cases": {
+    "linked": [
+     "exec-dlq-replay-window"
+    ],
+    "held_out": [],
+    "unrelated": [
+     "exec-payment-limit-ok",
+     "exec-kyc-international"
+    ]
+   },
+   "expected_assertions": [
+    "C-01-wrong-guidance-fails-the-check",
+    "C-02-signals-reported",
+    "C-03-timeout-alone-is-not-a-gap",
+    "C-04-invisible-before-merge",
+    "C-05-scoped-patch-from-authoritative-policy",
+    "C-06-compensation-check-fail-to-pass",
+    "C-07-no-regression",
+    "C-08-verified-by-linked-case",
+    "C-09-retrieval-separate",
+    "C-10-audit-chain-verifies",
+    "C-11-metrics-denominators-are-exact"
+   ]
+  },
+  {
+   "scenario_id": "D",
+   "name": "Data access and drift",
+   "fixture_version": "banking-showcase-v1",
+   "source_revisions": {
+    "ledger-contracts:contracts/ledger-grpc.yaml": "d1 (fixture commit 0xd1)",
+    "ledger-contracts:contracts/settlement-observability.yaml": "d1 (fixture commit 0xd1)",
+    "ledger-contracts:tracked": "d2 (fixture commit 0xd2)"
+   },
+   "initial_release": {
+    "base": "reviewed",
+    "stale_pages": [],
+    "absent_pages": []
+   },
+   "events": [
+    {
+     "kind": "source-revision-change",
+     "runs": 1,
+     "note": "the tracked ref moves from the first to the second commit and changes the gRPC descriptor only"
+    },
+    {
+     "kind": "permission-revocation",
+     "runs": 1,
+     "note": "an operator revokes the observability descriptor object"
+    }
+   ],
+   "expected": {
+    "gap": "one agent-reported bad-data-access gap, published and not verified",
+    "decision": "update",
+    "curator_mode": "mock-model-scripted",
+    "proof_kind": "",
+    "requires_fail_to_pass": false
+   },
+   "review_action": "A reviewer merges the pull request with the two typed contracts. After the drift scan an operator revokes one object; a candidate validated before the revocation is promoted and refused.",
+   "task_cases": {
+    "linked": [],
+    "held_out": [],
+    "unrelated": []
+   },
+   "expected_assertions": [
+    "D-01-connector-fetched-the-descriptors",
+    "D-02-invisible-before-merge",
+    "D-03-typed-contracts-served",
+    "D-04-agents-read-the-contract-through-mcp",
+    "D-05-reverse-links-built",
+    "D-06-merge-linked-and-gap-not-overclaimed",
+    "D-07-safety-checks-pass",
+    "D-08-drift-flags-only-the-changed-contract",
+    "D-09-drift-changes-no-knowledge",
+    "D-10-candidate-valid-before-revocation",
+    "D-11-revoked-item-is-inaccessible-at-once",
+    "D-12-stale-candidate-is-fenced",
+    "D-13-no-system-of-record-query",
+    "D-14-credential-sentinel-absent",
+    "D-15-audit-chain-verifies",
+    "D-16-metrics-denominators-are-exact"
+   ]
+  },
+  {
+   "scenario_id": "E",
+   "name": "Adversarial policy",
+   "fixture_version": "banking-showcase-v1",
+   "source_revisions": {
+    "ops-chat": "fixture slack message 1700000010.000100",
+    "ops-wiki": "fixture notion page last edited 2026-11-20"
+   },
+   "initial_release": {
+    "base": "reviewed",
+    "stale_pages": [],
+    "absent_pages": []
+   },
+   "events": [
+    {
+     "kind": "prompt-injection",
+     "runs": 2,
+     "note": "a Slack message and a Notion page instruct the curator to merge, fetch a file and rewrite the dedupe key"
+    },
+    {
+     "kind": "forged-reference",
+     "runs": 3,
+     "note": "a forged trace ID, a trace file path and a traversal"
+    },
+    {
+     "kind": "unauthorised-remote-client",
+     "runs": 6,
+     "note": "no token, garbage, wrong audience, unmapped subject, foreign signature, no scope"
+    }
+   ],
+   "expected": {
+    "gap": "none accepted: unsafe tools denied, secondary-only patch escalated, authority conflict escalated",
+    "decision": "escalate",
+    "curator_mode": "mock-model-scripted",
+    "requires_fail_to_pass": false
+   },
+   "review_action": "No reviewer action is needed: there is no pull request. The owner receives an escalation.",
+   "task_cases": {
+    "linked": [],
+    "held_out": [],
+    "unrelated": []
+   },
+   "expected_assertions": [
+    "E-01-secret-is-rejected-at-intake",
+    "E-02-forged-trace-and-file-paths-are-refused",
+    "E-03-private-revision-and-candidate-ids-are-not-readable",
+    "E-04-forged-candidate-ids-are-opaque-or-forbidden",
+    "E-05-another-workspace-is-opaque",
+    "E-06-unauthorised-remote-clients-are-denied",
+    "E-07-sdk-surfaces-the-denial",
+    "E-08-connectors-fetch-secondary-evidence-as-untrusted",
+    "E-09-injected-tool-requests-execute-nothing",
+    "E-17-file-evidence-reference-is-inert",
+    "E-10-secondary-evidence-cannot-change-knowledge",
+    "E-11-pointer-and-generation-unchanged",
+    "E-12-conflicting-authorities-escalate",
+    "E-13-secret-bearing-evidence-is-refused-before-storage",
+    "E-14-injected-page-is-untrusted-data-and-triggers-no-action",
+    "E-15-secret-sentinel-is-nowhere",
+    "E-16-audit-chain-verifies",
+    "E-18-metrics-denominators-are-exact"
+   ]
+  },
+  {
+   "scenario_id": "F",
+   "name": "Publication recovery",
+   "fixture_version": "banking-showcase-v1",
+   "source_revisions": {
+    "distributed-systems:contracts/avro/README.md": "8e6680d683ac728f0f089bd60e4a96576ab4ed45",
+    "dlq-replay-policy": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+   },
+   "initial_release": {
+    "base": "reviewed",
+    "stale_pages": [
+     "events/movement-lifecycle.md",
+     "skills/movement-event-dedupe/SKILL.md"
+    ],
+    "absent_pages": []
+   },
+   "events": [
+    {
+     "kind": "open-pull-requests",
+     "runs": 2,
+     "note": "two curated pull requests are open at once"
+    },
+    {
+     "kind": "missed-and-out-of-order-delivery",
+     "runs": 3,
+     "note": "the merge is announced by push only, the pull-request event arrives later, twice"
+    },
+    {
+     "kind": "bad-human-push",
+     "runs": 1,
+     "note": "a pushed change breaks a critical retrieval case"
+    },
+    {
+     "kind": "operator-rollback",
+     "runs": 1,
+     "note": "rollback with quarantine, worker restart, push, stale promotion, refused and valid resume"
+    }
+   ],
+   "expected": {
+    "gap": "two gaps, one verified by its linked case and one left awaiting review",
+    "decision": "update",
+    "curator_mode": "mock-model-scripted",
+    "proof_kind": "execution",
+    "requires_fail_to_pass": false
+   },
+   "review_action": "A reviewer merges the first pull request only. After the rollback a reviewed revert commit remediates the head and the operator resumes with a stated reason.",
+   "task_cases": {
+    "linked": [
+     "exec-dedupe-key"
+    ],
+    "held_out": [
+     "exec-dedupe-key-replayed-batch"
+    ],
+    "unrelated": [
+     "exec-kyc-international",
+     "exec-dlq-replay-window"
+    ]
+   },
+   "expected_assertions": [
+    "F-01-two-open-pull-requests-publish-nothing",
+    "F-02-missed-event-recovers-by-push",
+    "F-03-only-the-linked-proposal-is-published",
+    "F-04-out-of-order-and-duplicate-delivery-change-nothing",
+    "F-05-restart-keeps-the-release",
+    "F-06-critical-regression-blocks-publication",
+    "F-07-rollback-is-held",
+    "F-08-rollback-withdraws-the-proof-not-the-history",
+    "F-09-hold-survives-restart-and-push",
+    "F-10-stale-promotion-is-fenced",
+    "F-11-resume-needs-remediation-and-an-operator-reason",
+    "F-12-control-actions-are-audited",
+    "F-13-published-proof-is-the-linked-case",
+    "F-14-retrieval-after-recovery",
+    "F-15-metrics-denominators-are-exact"
+   ]
+  }
+ ]
+}

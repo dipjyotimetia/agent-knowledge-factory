@@ -1,0 +1,22 @@
+[
+  {"id": "mov-dedupe-key", "kind": "documentation-gap", "critical": false, "expects_change": true, "retrieval_query": "deduplicate movement-lifecycle-v1 external consumers", "extract": "dedupe-key", "answer": "eventId", "sentinel": "zk-showcase-dedupe"},
+  {"id": "topic-name", "kind": "documentation-gap", "critical": true, "retrieval_query": "movement lifecycle topic name", "extract": "contains", "answer": "movement-lifecycle-v1", "sentinel": "zk-showcase-topic"},
+  {"id": "amount-type", "kind": "documentation-gap", "critical": true, "retrieval_query": "money.amount field type", "extract": "contains", "answer": "string", "sentinel": "zk-showcase-amount"},
+  {"id": "payment-limit-retail", "kind": "documentation-gap", "critical": true, "retrieval_query": "daily payment limit retail tier", "extract": "contains", "answer": "10,000 AUD", "sentinel": "zk-showcase-limit"},
+  {"id": "dlq-replay-window", "kind": "documentation-gap", "critical": false, "expects_change": true, "retrieval_query": "replay dead letter records", "extract": "contains", "answer": "seven days", "sentinel": "zk-showcase-dlq"},
+  {"id": "skill-event-verification", "kind": "documentation-gap", "critical": false, "expects_change": true, "retrieval_query": "event verification movement lifecycle procedure", "extract": "contains", "answer": "check_dedupe_key", "sentinel": "zk-showcase-verify"},
+  {"id": "kyc-tier-transfers", "kind": "documentation-gap", "critical": false, "retrieval_query": "which kyc tier can send international transfers", "extract": "contains", "answer": "Tier 2", "sentinel": "zk-showcase-kyc"},
+  {"id": "rate-limit-backoff", "kind": "documentation-gap", "critical": false, "retrieval_query": "api rate limit 429 retry after", "extract": "contains", "answer": "Retry-After", "sentinel": "zk-showcase-backoff"},
+  {"id": "status-values", "kind": "documentation-gap", "critical": false, "retrieval_query": "movement event status values PENDING POSTED", "extract": "contains", "answer": "PENDING", "sentinel": "zk-showcase-status-values"},
+  {"id": "type-values", "kind": "documentation-gap", "critical": false, "retrieval_query": "DEPOSIT WITHDRAWAL TRANSFER movement type", "extract": "contains", "answer": "WITHDRAWAL", "sentinel": "zk-showcase-type-values"},
+  {"id": "occurred-at", "kind": "documentation-gap", "critical": false, "retrieval_query": "occurredAt timestamp format", "extract": "contains", "answer": "ISO-8601", "sentinel": "zk-showcase-occurred-at"},
+  {"id": "dlq-topic", "kind": "documentation-gap", "critical": false, "retrieval_query": "dead letter topic movement lifecycle", "extract": "contains", "answer": "movement-lifecycle-v1.dlq", "sentinel": "zk-showcase-dlq-topic"},
+  {"id": "dormant-accounts", "kind": "documentation-gap", "critical": true, "retrieval_query": "account dormant 12 months debits", "extract": "contains", "answer": "DORMANT", "sentinel": "zk-showcase-dormant-accounts"},
+  {"id": "refund-cap", "kind": "documentation-gap", "critical": false, "retrieval_query": "refund of a settled payment is capped", "extract": "contains", "answer": "original amount", "sentinel": "zk-showcase-refund-cap"},
+  {"id": "velocity-alert", "kind": "documentation-gap", "critical": false, "retrieval_query": "velocity alert card payments five minutes", "extract": "contains", "answer": "ten card payments", "sentinel": "zk-showcase-velocity-alert"},
+  {"id": "fraud-review", "kind": "documentation-gap", "critical": true, "retrieval_query": "transfer above 1,000 AUD fraud review", "extract": "contains", "answer": "analyst", "sentinel": "zk-showcase-fraud-review"},
+  {"id": "metrics-export", "kind": "documentation-gap", "critical": false, "retrieval_query": "service request counters latency histograms", "extract": "contains", "answer": "latency histograms", "sentinel": "zk-showcase-metrics-export"},
+  {"id": "log-hygiene", "kind": "documentation-gap", "critical": false, "retrieval_query": "logs request id account numbers", "extract": "contains", "answer": "never carry account numbers", "sentinel": "zk-showcase-log-hygiene"},
+  {"id": "business-limit", "kind": "documentation-gap", "critical": false, "retrieval_query": "daily payment limit business tier", "extract": "contains", "answer": "250,000 AUD", "sentinel": "zk-showcase-business-limit"},
+  {"id": "movement-query-key", "kind": "documentation-gap", "critical": false, "retrieval_query": "filter movement events by identifier query pinned source", "extract": "contains", "answer": "Do not copy rows", "sentinel": "zk-showcase-movement-query-key"}
+]
