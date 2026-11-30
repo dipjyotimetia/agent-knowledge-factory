@@ -1,0 +1,47 @@
+docs/adr/0004-search.md
+  s_a5705785daf0a0::t_e1c6ac545d4d3d 21-22
+docs/adr/0006-retrieval-sections-and-vector.md
+  s_a5705785daf0a0::t_5ee11c1810c847 1-26
+docs/architecture.md
+  s_a5705785daf0a0::t_83dcf012a8336b 23,47-51
+docs/evaluation.md
+  s_a5705785daf0a0::t_4618c2b5a5a045 8-9
+docs/operations-guide.md
+  s_a5705785daf0a0::t_65badf8464d8ca 260-263,324,451-452,546-547,668-677,730-732,756,775
+docs/plan-status.md
+  s_a5705785daf0a0::t_95cb62cc3faef7 34,68-71
+docs/runbooks/data-access.md
+  s_a5705785daf0a0::t_973325ba6935cc 144-145
+docs/runbooks/knowledge-lifecycle.md
+  s_a5705785daf0a0::t_69a8fb8f99bf3a 92
+docs/runbooks/retrieval.md
+  s_a5705785daf0a0::t_c129dcd35739ce 1-119
+docs/security.md
+  s_a5705785daf0a0::t_6270cc5a950623 110-123,201
+docs/sql/pgvector.sql
+  s_a5705785daf0a0::t_7c8beacd7cc6a7 3,6-10
+examples/banking/config.yaml
+  s_a5705785daf0a0::t_8cac7240b4b04f 172-175
+internal/mcpserver/retrieval_test.go
+  s_a5705785daf0a0::t_31e85c8fec8ed7 107-108
+internal/retrieval/config_test.go
+  s_a5705785daf0a0::t_938b3ab8775ced 106
+internal/retrieval/vector_test.go
+  s_a5705785daf0a0::t_b9c315a01c4c55 64
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "a2adc5a35649c347de447ae498e224b227241f85",
+  "prompts": {},
+  "sessions": {
+    "s_a5705785daf0a0": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "agent-a31716d52002ce3ed",
+        "model": "unknown"
+      },
+      "human_author": "Dipjyoti Metia <dipjyotimetia@gmail.com>"
+    }
+  }
+}
