@@ -1,0 +1,69 @@
+examples/banking/showcase/evidence/dlq-replay-policy.md
+  s_a8e8fc900a35a4::t_e8ad76dfe5bb2b 1-9
+examples/banking/showcase/execution-cases.json
+  s_a8e8fc900a35a4::t_652fdd27efa099 1-766
+examples/banking/showcase/retrieval-cases.json
+  s_a8e8fc900a35a4::t_0ba5f22d3ff779 1-22
+internal/demo/showcase/doc.go
+  s_a8e8fc900a35a4::t_b22e72e3ffc426 1-11
+internal/demo/showcase/guard.go
+  s_a8e8fc900a35a4::t_acda63877f7345 1-78
+internal/demo/showcase/manifest.go
+  s_a8e8fc900a35a4::t_023e01c042ef6e 1-172
+internal/demo/showcase_fakegithub_test.go
+  s_a8e8fc900a35a4::t_53ccde6942c17f 1-238
+internal/evaluations/replay/fixtures.go
+  s_a8e8fc900a35a4::t_4fb6ae86ff8874 58,685-736
+examples/banking/showcase/evidence/ledger-grpc.v1.yaml
+  s_a8e8fc900a35a4::t_0ef41aba0cef85 1-17
+examples/banking/showcase/evidence/ledger-grpc.v2.yaml
+  s_a8e8fc900a35a4::t_134ec34ded7c10 1-17
+examples/banking/showcase/evidence/settlement-observability.yaml
+  s_a8e8fc900a35a4::t_f808c0e1635c1c 1-17
+examples/banking/showcase/manifest.json
+  s_a8e8fc900a35a4::t_5e7a36bd4b483a 1-394
+examples/banking/showcase/teardown.sql
+  s_a8e8fc900a35a4::t_f8e9930693dc7c 1-28
+internal/demo/showcase/report.go
+  s_a8e8fc900a35a4::t_e0eed8733c6ca0 1-489
+internal/demo/showcase/showcase_test.go
+  s_a8e8fc900a35a4::t_01dd63232cb2a9 1-197
+internal/demo/showcase_a_test.go
+  s_a8e8fc900a35a4::t_1f2717172e72cb 1-332
+internal/demo/showcase_b_test.go
+  s_a8e8fc900a35a4::t_bf7b304087abbf 1-197
+internal/demo/showcase_c_test.go
+  s_a8e8fc900a35a4::t_2dea3208de94a2 1-188
+internal/demo/showcase_d_test.go
+  s_a8e8fc900a35a4::t_d9936faeef3a24 1-302
+internal/demo/showcase_demo_test.go
+  s_a8e8fc900a35a4::t_11657a5e58d603 1-182
+internal/demo/showcase_e_test.go
+  s_a8e8fc900a35a4::t_85eabfcbd0314d 1-409
+internal/demo/showcase_f_test.go
+  s_a8e8fc900a35a4::t_d152f462646194 1-290
+internal/demo/showcase_live_test.go
+  s_a8e8fc900a35a4::t_be90afd3b2219a 1-140
+internal/demo/showcase_rig_test.go
+  s_a8e8fc900a35a4::t_9bc58f4481618d 1-883
+internal/demo/showcase_run_test.go
+  s_a8e8fc900a35a4::t_a2616ea5f885ef 1-262
+internal/demo/showcase_scenarios_test.go
+  s_a8e8fc900a35a4::t_79de787c8297d4 1-182
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "403e69ffefab47c2b9cf8988c6fe63b520cab838",
+  "prompts": {},
+  "sessions": {
+    "s_a8e8fc900a35a4": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "agent-a4f363a1bd9dd1f74",
+        "model": "unknown"
+      },
+      "human_author": "Dipjyoti Metia <dipjyotimetia@gmail.com>"
+    }
+  }
+}
