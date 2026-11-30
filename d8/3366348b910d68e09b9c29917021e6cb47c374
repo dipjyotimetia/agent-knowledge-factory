@@ -1,0 +1,49 @@
+internal/auth/jwks.go
+  s_dadf03144700b2::t_15b26dc94288b7 1-242
+internal/auth/verified.go
+  s_dadf03144700b2::t_3d2180d27a2d2b 1-84
+internal/config/config.go
+  s_2d4f5375e6f01a::t_7514cda4a413c3 632,652,694-697,873-877
+internal/config/mcp.go
+  s_dadf03144700b2::t_5943a570fc79d6 1-393
+internal/auth/oauth.go
+  s_dadf03144700b2::t_699db98990cd04 1-251
+internal/auth/oauth_test.go
+  s_dadf03144700b2::t_b5dd20be251a16 1-379
+internal/mcpserver/remote.go
+  s_dadf03144700b2::t_f81a1aed9d69c8 1-666
+internal/mcpserver/remote_db_test.go
+  s_dadf03144700b2::t_6833c7bba7786c 1-478
+internal/mcpserver/remote_rig_test.go
+  s_dadf03144700b2::t_a2a59b6c128639 1-435
+internal/mcpserver/remote_test.go
+  s_dadf03144700b2::t_f985183b1f74f2 1-966
+internal/mcpserver/server.go
+  s_dadf03144700b2::t_61c7cd0b63c96d 2-9,14,17-18,23,28,53-60,70-71,74-75,78-79,81-101,105-106,121,131-137,141,147-149,151-241,268-273,276-278,282,287,295,297,312-317,320,323,327,332-335,339-342,352-354,357-360,363-366,370-391,394-397,399,402-413,415,421-424,430-443,466-469,471,474-477,479-480,490,492,499,510-511,513,522-524,527-533,537-543,545-627,631-634,636-641,643,646,649,655-662,664-678,681-700,702
+internal/testutil/fakeissuer/fakeissuer.go
+  s_dadf03144700b2::t_b4857e16153df2 1-231
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "d83366348b910d68e09b9c29917021e6cb47c374",
+  "prompts": {},
+  "sessions": {
+    "s_2d4f5375e6f01a": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "agent-a5db2075b0608bacd",
+        "model": "unknown"
+      },
+      "human_author": "Dipjyoti Metia <dipjyotimetia@gmail.com>"
+    },
+    "s_dadf03144700b2": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "agent-abcee23db353fb257",
+        "model": "unknown"
+      },
+      "human_author": "Dipjyoti Metia <dipjyotimetia@gmail.com>"
+    }
+  }
+}
