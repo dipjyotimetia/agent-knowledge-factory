@@ -1,0 +1,87 @@
+examples/banking/tests/metrics-fixture.json
+  s_b82e8c36620b24::t_82359b3fbe1492 1-1185
+internal/config/config.go
+  s_b82e8c36620b24::t_137d19288c9276 632,653,697,711-713
+internal/config/metrics.go
+  s_b82e8c36620b24::t_5a5321477c27bf 1-121
+internal/metrics/learning/doc.go
+  s_b82e8c36620b24::t_62b7fa4cef0c35 1-27
+internal/metrics/learning/fixture_test.go
+  s_b82e8c36620b24::t_4505fb4ce62230 1-41
+internal/metrics/learning/gaps.go
+  s_b82e8c36620b24::t_58c1d6f39e1d8f 1-166
+internal/metrics/learning/metricstest/seed.go
+  s_b82e8c36620b24::t_3b7008e12651a5 1-434
+internal/metrics/learning/params.go
+  s_b82e8c36620b24::t_80d768867730bd 1-94
+internal/metrics/learning/proposals.go
+  s_b82e8c36620b24::t_c9a16acb6cbc3d 1-150
+internal/metrics/learning/registry.go
+  s_54729c6f92a474::t_507fa60013ff96 1-209
+internal/metrics/learning/replay.go
+  s_b82e8c36620b24::t_80e7b48044aad8 1-246
+internal/metrics/learning/types.go
+  s_b82e8c36620b24::t_1d5f08547e6751 1-259
+internal/storage/postgres/snapshot.go
+  s_b82e8c36620b24::t_5077b5df86a84c 1-39
+migrations/022_learning_metrics.sql
+  s_b82e8c36620b24::t_16bd791c6a8944 1-54
+internal/config/metrics_test.go
+  s_b82e8c36620b24::t_8f1aef8aad7b82 1-40
+internal/metrics/learning/cohort_test.go
+  s_b82e8c36620b24::t_b0a8359907f4ba 1-204
+internal/metrics/learning/helpers_test.go
+  s_b82e8c36620b24::t_9bb28d437ae3c0 1-31
+internal/metrics/learning/isolation_test.go
+  s_b82e8c36620b24::t_bd935ab1f2c4cc 1-123
+internal/metrics/learning/metricstest/fixture.go
+  s_b82e8c36620b24::t_c439a34d6f4b04 1-264
+internal/metrics/learning/proof_test.go
+  s_b82e8c36620b24::t_458d541d630f61 1-109
+internal/metrics/learning/render.go
+  s_b82e8c36620b24::t_cce81ce8bf0c07 1-165
+internal/metrics/learning/report_test.go
+  s_b82e8c36620b24::t_2678c164aae498 1-331
+internal/metrics/learning/rig_test.go
+  s_b82e8c36620b24::t_59a1b3b7f8585e 1-131
+internal/metrics/learning/runs.go
+  s_b82e8c36620b24::t_f29d7626bc9c06 1-219
+internal/metrics/learning/service.go
+  s_b82e8c36620b24::t_c823a0fb78dadb 1-389
+internal/metrics/learning/window_test.go
+  s_b82e8c36620b24::t_43db44f0f29fbb 1-345
+internal/storage/postgres/metrics_upgrade_test.go
+  s_b82e8c36620b24::t_d73fc972b91b1d 1-157
+internal/storage/postgres/snapshot_test.go
+  s_b82e8c36620b24::t_674f513146608c 1-51
+schemas/examples/learning-metrics.json
+  s_b82e8c36620b24::t_deeb3d181220c9 1-1260
+schemas/learning-metrics.schema.json
+  s_b82e8c36620b24::t_80eebb0f0c2b1d 1-198
+schemas/schema_test.go
+  s_b82e8c36620b24::t_a96621c18fe3ff 36
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "9ceb8d46bb5d18b8d96aeed7b1425f9a700ca04a",
+  "prompts": {},
+  "sessions": {
+    "s_54729c6f92a474": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "8c144ad6-c1a2-4528-829a-60c970a4e6c3",
+        "model": "unknown"
+      },
+      "human_author": "Dipjyoti Metia <dipjyotimetia@gmail.com>"
+    },
+    "s_b82e8c36620b24": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "agent-a5c82535d7783e282",
+        "model": "unknown"
+      },
+      "human_author": "Dipjyoti Metia <dipjyotimetia@gmail.com>"
+    }
+  }
+}
