@@ -1,0 +1,167 @@
+examples/banking/tests/execution-cases.json
+  s_2d4f5375e6f01a::t_e7861b377b5d21 1-644
+examples/banking/tests/execution-corpus/common/fraud/velocity-rules.md
+  s_2d4f5375e6f01a::t_56f209c8e88460 1-16
+examples/banking/tests/execution-corpus/common/index.md
+  s_2d4f5375e6f01a::t_db8ca578717850 1-13
+examples/banking/tests/execution-corpus/common/payments/refunds.md
+  s_2d4f5375e6f01a::t_3b7b65012bf886 1-16
+examples/banking/tests/execution-corpus/common/platform/observability.md
+  s_2d4f5375e6f01a::t_91e951d8ee0be9 1-16
+examples/banking/tests/execution-corpus/common/platform/oncall-runbook.md
+  s_2d4f5375e6f01a::t_a4be24598b9290 1-16
+examples/banking/tests/execution-corpus/common/platform/vendor-note.md
+  s_2d4f5375e6f01a::t_05ad8fbf2e2360 1-18
+examples/banking/tests/execution-corpus/reviewed/accounts/account-states.md
+  s_2d4f5375e6f01a::t_4608069e3527e7 1-20
+examples/banking/tests/execution-corpus/reviewed/accounts/kyc-tiers.md
+  s_2d4f5375e6f01a::t_063fc57c77a334 1-16
+examples/banking/tests/execution-corpus/reviewed/events/dead-letter.md
+  s_2d4f5375e6f01a::t_2be43d3c3d041c 1-24
+examples/banking/tests/execution-corpus/reviewed/events/movement-fields.md
+  s_2d4f5375e6f01a::t_c3c19640ea49d1 1-24
+examples/banking/tests/execution-corpus/reviewed/events/movement-lifecycle.md
+  s_2d4f5375e6f01a::t_f4417af52b1fc2 1-24
+examples/banking/tests/execution-corpus/reviewed/events/movement-query.md
+  s_2d4f5375e6f01a::t_5a17025de863c1 1-50
+examples/banking/tests/execution-corpus/reviewed/fraud/large-transfer-review.md
+  s_2d4f5375e6f01a::t_0e5a0a7ddbe1b5 1-16
+examples/banking/tests/execution-corpus/reviewed/payments/payment-limits.md
+  s_2d4f5375e6f01a::t_95b62d9f66b4df 1-20
+examples/banking/tests/execution-corpus/reviewed/platform/rate-limits.md
+  s_2d4f5375e6f01a::t_e996733de0b86c 1-20
+examples/banking/tests/execution-corpus/reviewed/skills/movement-event-dedupe/SKILL.md
+  s_2d4f5375e6f01a::t_65b33768c368fc 1-14
+examples/banking/tests/execution-corpus/reviewed/skills/payment-retry/SKILL.md
+  s_2d4f5375e6f01a::t_6598620e9b64ef 1-14
+examples/banking/tests/execution-corpus/stale/accounts/account-states.md
+  s_2d4f5375e6f01a::t_52c0e90dba30fb 1-20
+examples/banking/tests/execution-corpus/stale/accounts/kyc-tiers.md
+  s_2d4f5375e6f01a::t_0658dcddbe9caa 1-16
+examples/banking/tests/execution-corpus/stale/events/dead-letter.md
+  s_2d4f5375e6f01a::t_528643c1ece641 1-20
+examples/banking/tests/execution-corpus/stale/events/movement-fields.md
+  s_2d4f5375e6f01a::t_4aeb5dd9c59559 1-24
+examples/banking/tests/execution-corpus/stale/events/movement-lifecycle.md
+  s_2d4f5375e6f01a::t_7afcf7cb9c6417 1-24
+examples/banking/tests/execution-corpus/stale/events/movement-query.md
+  s_2d4f5375e6f01a::t_ae9552502a72df 1-50
+examples/banking/tests/execution-corpus/stale/fraud/withdrawn-rule.md
+  s_2d4f5375e6f01a::t_0179c534d6a6d2 1-16
+examples/banking/tests/execution-corpus/stale/payments/payment-limits.md
+  s_2d4f5375e6f01a::t_a27434420b59c9 1-16
+examples/banking/tests/execution-corpus/stale/platform/rate-limits.md
+  s_2d4f5375e6f01a::t_673295419d4a07 1-20
+examples/banking/tests/execution-corpus/stale/skills/movement-event-dedupe/SKILL.md
+  s_2d4f5375e6f01a::t_e7bb1b5eedefea 1-14
+examples/banking/tests/execution-corpus/stale/skills/payment-retry/SKILL.md
+  s_2d4f5375e6f01a::t_47ac8f97f4385f 1-14
+internal/demo/links_test.go
+  s_2d4f5375e6f01a::t_4b375ef1aafdff 1-23
+internal/demo/temporal_live_test.go
+  s_2d4f5375e6f01a::t_27f394b75899e1 53
+internal/evaluations/eval.go
+  s_2d4f5375e6f01a::t_d519b5fcd90c33 135-137,167-168
+internal/evaluations/replay/canon.go
+  s_2d4f5375e6f01a::t_61b35eeac3f805 1-49
+internal/evaluations/replay/case.go
+  s_2d4f5375e6f01a::t_27efeba86a2825 1-313
+internal/evaluations/replay/check.go
+  s_2d4f5375e6f01a::t_e7be5019f3fdbf 1-535
+internal/evaluations/replay/dataset_test.go
+  s_2d4f5375e6f01a::t_c372be73e55c21 1-147
+internal/evaluations/replay/doc.go
+  s_2d4f5375e6f01a::t_5b25d75a701f23 1-23
+internal/evaluations/replay/fixtures.go
+  s_2d4f5375e6f01a::t_b027a5a0b2f18a 1-683
+internal/evaluations/replay/gate.go
+  s_2d4f5375e6f01a::t_905e145beb022c 1-131
+internal/evaluations/replay/harness.go
+  s_2d4f5375e6f01a::t_b120d455db5236 1-407
+internal/evaluations/replay/harness_test.go
+  s_2d4f5375e6f01a::t_ca7e40a05af17c 1-417
+internal/evaluations/replay/helpers_test.go
+  s_dadf03144700b2::t_035af5bfec0f90 1-147
+internal/evaluations/replay/integration_test.go
+  s_2d4f5375e6f01a::t_c574ff5617ffd0 1-215
+internal/evaluations/replay/model_test.go
+  s_2d4f5375e6f01a::t_072b3170e4219e 1-155
+internal/evaluations/replay/reader.go
+  s_2d4f5375e6f01a::t_118ddf209d02d8 1-205
+internal/evaluations/replay/report.go
+  s_2d4f5375e6f01a::t_cb18d2cfed5108 1-488
+internal/evaluations/replay/report_test.go
+  s_2d4f5375e6f01a::t_474c2d9acca9c2 1-126
+internal/evaluations/replay/resume_test.go
+  s_dadf03144700b2::t_c3e0ef1e674466 1-146
+internal/evaluations/replay/rig_test.go
+  s_2d4f5375e6f01a::t_e9d45e467e1057 1-163
+internal/evaluations/replay/runner.go
+  s_2d4f5375e6f01a::t_d953be44541409 1-236
+internal/evaluations/replay/sandbox.go
+  s_2d4f5375e6f01a::t_3a7144b40c6917 1-97
+internal/evaluations/replay/sandbox_test.go
+  s_2d4f5375e6f01a::t_4a083cce8f8a31 1-167
+internal/evaluations/replay/store.go
+  s_2d4f5375e6f01a::t_f1c4dda507c3c9 1-855
+internal/evaluations/replay/store_test.go
+  s_2d4f5375e6f01a::t_dac929cb763497 1-452
+internal/evaluations/replay/world.go
+  s_2d4f5375e6f01a::t_5b6fe808ea77f6 1-274
+internal/index/reader.go
+  s_2d4f5375e6f01a::t_1d03dbdd01fa81 73-82
+internal/publication/execution.go
+  s_2d4f5375e6f01a::t_54e4e2ae33506d 1-384
+internal/publication/reconcile.go
+  s_2d4f5375e6f01a::t_295742fd1f9ed9 369,371-379,394-395
+internal/publication/service.go
+  s_2d4f5375e6f01a::t_c0ae9da02978fa 82-89,122,124-129,131-137,341-353
+internal/publication/store.go
+  s_2d4f5375e6f01a::t_b6650fdb3ab289 66-68,302-308
+internal/storage/postgres/db.go
+  s_2d4f5375e6f01a::t_6bc846e10d558d 229-231,305-316
+internal/workflows/steps.go
+  s_dadf03144700b2::t_f405dc704addf9 417,420-421,423,425-428,460-462,869-899
+migrations/020_execution_replay.sql
+  s_2d4f5375e6f01a::t_6371adc7bc6bd5 1-206
+schemas/schema_test.go
+  s_2d4f5375e6f01a::t_90bc4a38f22d72 35
+schemas/task-case.schema.json
+  s_2d4f5375e6f01a::t_51b741cd2b1ce5 1-51
+schemas/task_case_test.go
+  s_2d4f5375e6f01a::t_289ef1f59eaca2 1-63
+internal/demo/banking_test.go
+  s_2d4f5375e6f01a::t_c15eef3fba4ea3 72,250
+internal/evaluations/eval_test.go
+  s_2d4f5375e6f01a::t_09950d31286fc7 143
+internal/gaps/service_test.go
+  s_2d4f5375e6f01a::t_fbc4eb161c5493 155
+internal/index/index_test.go
+  s_2d4f5375e6f01a::t_0f96ca980f1764 245
+internal/workflows/steps_test.go
+  s_2d4f5375e6f01a::t_04adc115ff4c26 250
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "42c5f6539ef6c3e17e839a8fb6f672db452dd64a",
+  "prompts": {},
+  "sessions": {
+    "s_2d4f5375e6f01a": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "agent-a5db2075b0608bacd",
+        "model": "unknown"
+      },
+      "human_author": "Dipjyoti Metia <dipjyotimetia@gmail.com>"
+    },
+    "s_dadf03144700b2": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "agent-abcee23db353fb257",
+        "model": "unknown"
+      },
+      "human_author": "Dipjyoti Metia <dipjyotimetia@gmail.com>"
+    }
+  }
+}
