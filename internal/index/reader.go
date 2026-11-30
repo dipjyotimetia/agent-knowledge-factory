@@ -19,7 +19,16 @@ func (r PublishedReader) Search(ctx context.Context, workspace, query, itemType 
 }
 
 func (r PublishedReader) SearchRevision(ctx context.Context, workspace, query, itemType string, limit int, revision string) ([]Hit, error) {
-	return r.service.queryHits(ctx, readScope{workspace: workspace, kind: "published", revision: revision, fixture: r.service.fixture}, query, itemType, limit, true)
+	hits, _, err := r.service.queryHits(ctx, readScope{workspace: workspace, kind: "published", revision: revision, fixture: r.service.fixture}, query, Filter{Type: itemType}, limit, true)
+	return hits, err
+}
+
+// SearchFiltered is the item-level search with the release it was answered
+// from and the KF-34 filters. A non-empty session pins the read to the release
+// that issued it and fails with ErrRevisionChanged once the active release
+// moves.
+func (r PublishedReader) SearchFiltered(ctx context.Context, workspace, query string, filter Filter, limit int, session string) ([]Hit, ReleaseInfo, error) {
+	return r.service.queryHits(ctx, readScope{workspace: workspace, kind: "published", session: session, fixture: r.service.fixture}, query, filter, limit, true)
 }
 
 func (r PublishedReader) Get(ctx context.Context, workspace, uri, revision string) (Item, error) {
@@ -43,7 +52,13 @@ type EvaluationReader struct {
 }
 
 func (r EvaluationReader) Search(ctx context.Context, query string, limit int) ([]Hit, error) {
-	return r.service.queryHits(ctx, r.scope, query, "", limit, false)
+	hits, _, err := r.service.queryHits(ctx, r.scope, query, Filter{}, limit, false)
+	return hits, err
+}
+
+// SearchFiltered is the item-level search with its release and the KF-34 filters.
+func (r EvaluationReader) SearchFiltered(ctx context.Context, query string, filter Filter, limit int) ([]Hit, ReleaseInfo, error) {
+	return r.service.queryHits(ctx, r.scope, query, filter, limit, false)
 }
 
 func (r EvaluationReader) Get(ctx context.Context, uri string) (Item, error) {
@@ -57,7 +72,9 @@ func (s *Service) BaselineForEvaluation(workspace, releaseID, sha string) Evalua
 
 type readScope struct {
 	workspace, kind, revision, id, operation string
-	fixture                                  bool
+	// session pins a published read to the release that issued it (KF-34).
+	session string
+	fixture bool
 }
 
 func (s readScope) args() []any {
@@ -150,7 +167,7 @@ func (s *Service) StageCandidate(ctx context.Context, workspace, id, operation, 
 		if staged == nil || *staged != key {
 			return ErrNotFound
 		}
-		return insertDocs(ctx, tx, workspace, key, docs)
+		return s.insertDocs(ctx, tx, workspace, key, docs)
 	})
 	if err != nil {
 		return EvaluationReader{}, err

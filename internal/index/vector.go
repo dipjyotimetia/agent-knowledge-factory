@@ -1,0 +1,221 @@
+package index
+
+import (
+	"context"
+	"errors"
+	"strings"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+)
+
+// EmbeddingSpec identifies one embedding space. A stored vector is valid only
+// for the exact model, version and dimension that produced it, and for the
+// exact section text whose digest it carries.
+type EmbeddingSpec struct {
+	Model   string
+	Version string
+	Dim     int
+	// DataPolicy is the operator-approved policy id the text was sent under.
+	DataPolicy string
+}
+
+// Valid reports whether the spec can be stored and compared.
+func (s EmbeddingSpec) Valid() bool {
+	return s.Model != "" && len(s.Model) <= 128 && s.Version != "" && len(s.Version) <= 64 && s.Dim >= 1 && s.Dim <= 4096
+}
+
+// EmbeddedHit is a visible section with its cached vector.
+type EmbeddedHit struct {
+	SectionHit
+	Vector []float32
+}
+
+// VectorPool is the visible, embedded sections of one query scope, read under
+// the same gates as every other section read. Visible counts every visible
+// section, so a caller can tell an incomplete index from a complete one.
+type VectorPool struct {
+	Release  ReleaseInfo
+	Hits     []EmbeddedHit
+	Visible  int
+	Embedded int
+	Capped   bool
+}
+
+// PendingSection is a visible section whose text has no cached embedding.
+type PendingSection struct {
+	Digest string
+	Text   string
+}
+
+// EmbeddingRow is one vector to cache.
+type EmbeddingRow struct {
+	Digest string
+	Vector []float32
+}
+
+// paramTouch references the parameters a statement would otherwise leave
+// untyped, so one argument list serves every section statement.
+const paramTouch = `
+	  AND $9::int >= 0 AND cardinality($13::text[]) >= 0 AND $15::text IS NOT NULL`
+
+const embeddedExistsSQL = `
+	  AND EXISTS (SELECT 1 FROM knowledge_embeddings e
+	      WHERE e.workspace_id = ki.workspace_id AND e.content_digest = sec.body_digest
+	        AND e.model = $17::text AND e.model_version = $18::text AND e.dimension = $19::int)`
+
+func (s *Service) vectorPool(ctx context.Context, scope readScope, q SectionQuery, spec EmbeddingSpec, scanCap int) (VectorPool, error) {
+	var out VectorPool
+	if !spec.Valid() {
+		return out, errors.New("invalid embedding spec")
+	}
+	if scanCap <= 0 || scanCap > 5000 {
+		scanCap = 2000
+	}
+	args := func() []any {
+		return append(scope.args(), nonNil(q.Types), "", scanCap, []string{}, s.now(), q.Domain, []string{}, nonNil(q.URIs), "", "all", spec.Model, spec.Version, spec.Dim)
+	}
+	err := s.DB.WithWorkspace(ctx, scope.workspace, func(ctx context.Context, tx pgx.Tx) error {
+		info, ok, err := s.enter(ctx, tx, scope)
+		if err != nil {
+			return err
+		}
+		if !ok {
+			return nil
+		}
+		out.Release = info
+		if err := tx.QueryRow(ctx, readScopeSQL+`SELECT count(*) `+sectionFromSQL+paramTouch, args()...).Scan(&out.Visible); err != nil {
+			return err
+		}
+		if err := tx.QueryRow(ctx, readScopeSQL+`SELECT count(*) `+sectionFromSQL+paramTouch+embeddedExistsSQL, args()...).Scan(&out.Embedded); err != nil {
+			return err
+		}
+		out.Capped = out.Embedded > scanCap
+		rows, err := tx.Query(ctx, readScopeSQL+`
+			SELECT ki.uri, ki.title, ki.description, ki.git_sha, ki.path, ki.item_type, ki.trust_tier, ki.stale, ki.warnings, ki.metadata, ki.last_reviewed_at,
+			       sec.ordinal, sec.section_id, sec.heading_path, sec.body, sec.body_digest, sec.byte_start, sec.byte_end, sec.legacy,
+			       (SELECT e.embedding FROM knowledge_embeddings e
+			         WHERE e.workspace_id = ki.workspace_id AND e.content_digest = sec.body_digest
+			           AND e.model = $17::text AND e.model_version = $18::text AND e.dimension = $19::int)
+			`+sectionFromSQL+embeddedExistsSQL+`
+			ORDER BY ki.uri, sec.ordinal
+			LIMIT $9`, args()...)
+		if err != nil {
+			return err
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var h EmbeddedHit
+			var warnings, meta []byte
+			var reviewed *time.Time
+			if err := rows.Scan(&h.URI, &h.Title, &h.Description, &h.Revision, &h.Path, &h.ItemType, &h.TrustTier, &h.Stale, &warnings, &meta, &reviewed,
+				&h.Ordinal, &h.SectionID, &h.HeadingPath, &h.Text, &h.BodyDigest, &h.ByteStart, &h.ByteEnd, &h.Legacy, &h.Vector); err != nil {
+				return err
+			}
+			if !s.fillHit(&h.SectionHit, warnings, meta, reviewed) {
+				continue
+			}
+			out.Hits = append(out.Hits, h)
+		}
+		return rows.Err()
+	})
+	if err != nil {
+		return VectorPool{}, err
+	}
+	return out, nil
+}
+
+// pendingEmbeddings lists visible, unembedded section texts. Only text that is
+// served today is ever offered to an embedding provider.
+func (s *Service) pendingEmbeddings(ctx context.Context, scope readScope, spec EmbeddingSpec, limit int) ([]PendingSection, error) {
+	if !spec.Valid() {
+		return nil, errors.New("invalid embedding spec")
+	}
+	if limit <= 0 || limit > 1000 {
+		limit = 100
+	}
+	var out []PendingSection
+	err := s.DB.WithWorkspace(ctx, scope.workspace, func(ctx context.Context, tx pgx.Tx) error {
+		_, ok, err := s.enter(ctx, tx, scope)
+		if err != nil || !ok {
+			return err
+		}
+		rows, err := tx.Query(ctx, readScopeSQL+`
+			SELECT DISTINCT ON (sec.body_digest) sec.body_digest, sec.body
+			`+sectionFromSQL+paramTouch+`
+			  AND NOT sec.legacy
+			  AND NOT EXISTS (SELECT 1 FROM knowledge_embeddings e
+			      WHERE e.workspace_id = ki.workspace_id AND e.content_digest = sec.body_digest
+			        AND e.model = $17::text AND e.model_version = $18::text AND e.dimension = $19::int)
+			ORDER BY sec.body_digest
+			LIMIT $9`,
+			append(scope.args(), []string{}, "", limit, []string{}, s.now(), "", []string{}, []string{}, "", "all", spec.Model, spec.Version, spec.Dim)...)
+		if err != nil {
+			return err
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var p PendingSection
+			if err := rows.Scan(&p.Digest, &p.Text); err != nil {
+				return err
+			}
+			out = append(out, p)
+		}
+		return rows.Err()
+	})
+	return out, err
+}
+
+// storeEmbeddings caches vectors by content digest. A vector whose length is
+// not the spec's dimension is refused rather than stored.
+func (s *Service) storeEmbeddings(ctx context.Context, workspace string, spec EmbeddingSpec, rows []EmbeddingRow) error {
+	if !spec.Valid() || strings.TrimSpace(spec.DataPolicy) == "" || len(spec.DataPolicy) > 64 {
+		return errors.New("invalid embedding spec")
+	}
+	for _, r := range rows {
+		if len(r.Vector) != spec.Dim {
+			return errors.New("embedding has the wrong dimension")
+		}
+	}
+	return s.DB.WithWorkspace(ctx, workspace, func(ctx context.Context, tx pgx.Tx) error {
+		for _, r := range rows {
+			if _, err := tx.Exec(ctx, `INSERT INTO knowledge_embeddings (workspace_id, content_digest, model, model_version, dimension, data_policy, embedding)
+				VALUES ($1,$2,$3,$4,$5,$6,$7) ON CONFLICT DO NOTHING`,
+				workspace, r.Digest, spec.Model, spec.Version, spec.Dim, spec.DataPolicy, r.Vector); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+}
+
+// VectorPool reads the embedded sections visible at the active release.
+func (r PublishedReader) VectorPool(ctx context.Context, workspace, session string, q SectionQuery, spec EmbeddingSpec, scanCap int) (VectorPool, error) {
+	return r.service.vectorPool(ctx, readScope{workspace: workspace, kind: "published", session: session, fixture: r.service.fixture}, q, spec, scanCap)
+}
+
+// VectorPool reads the embedded sections of the bound candidate or baseline.
+func (r EvaluationReader) VectorPool(ctx context.Context, q SectionQuery, spec EmbeddingSpec, scanCap int) (VectorPool, error) {
+	return r.service.vectorPool(ctx, r.scope, q, spec, scanCap)
+}
+
+// PendingEmbeddings lists served section texts at the active release that have
+// no cached vector for spec.
+func (r PublishedReader) PendingEmbeddings(ctx context.Context, workspace string, spec EmbeddingSpec, limit int) ([]PendingSection, error) {
+	return r.service.pendingEmbeddings(ctx, readScope{workspace: workspace, kind: "published", fixture: r.service.fixture}, spec, limit)
+}
+
+// PendingEmbeddings lists served section texts of the bound candidate or baseline.
+func (r EvaluationReader) PendingEmbeddings(ctx context.Context, spec EmbeddingSpec, limit int) ([]PendingSection, error) {
+	return r.service.pendingEmbeddings(ctx, r.scope, spec, limit)
+}
+
+// StoreEmbeddings caches vectors for the workspace of the bound scope.
+func (r EvaluationReader) StoreEmbeddings(ctx context.Context, spec EmbeddingSpec, rows []EmbeddingRow) error {
+	return r.service.storeEmbeddings(ctx, r.scope.workspace, spec, rows)
+}
+
+// StoreEmbeddings caches vectors for a workspace.
+func (r PublishedReader) StoreEmbeddings(ctx context.Context, workspace string, spec EmbeddingSpec, rows []EmbeddingRow) error {
+	return r.service.storeEmbeddings(ctx, workspace, spec, rows)
+}
