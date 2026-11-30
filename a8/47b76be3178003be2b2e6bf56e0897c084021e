@@ -1,0 +1,19 @@
+internal/governance/governance_test.go
+  s_d79f00c75f047c::t_e73c7c0f1fae5b 712-743
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "a847b76be3178003be2b2e6bf56e0897c084021e",
+  "prompts": {},
+  "sessions": {
+    "s_d79f00c75f047c": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "agent-ae45da76f2f0e6701",
+        "model": "unknown"
+      },
+      "human_author": "Dipjyoti Metia <dipjyotimetia@gmail.com>"
+    }
+  }
+}
