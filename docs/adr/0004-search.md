@@ -18,3 +18,5 @@ The first retrieval question is whether an agent sees the approved revision of t
 ## Consequences
 
 The index is disposable. Rebuilding it from the published Git tree is the recovery path. KF-15 stages a candidate SHA and promotes it in a later transaction, so a failed evaluation leaves the previous published SHA in place. `SEARCH_MODE=hybrid` (KF-13) reranks the same filtered hits locally.
+
+KF-34 (see [ADR 0006](0006-retrieval-sections-and-vector.md)) keeps these rules and adds section ranking, a bounded context bundle and an opt-in vector path. Full text remains the default.

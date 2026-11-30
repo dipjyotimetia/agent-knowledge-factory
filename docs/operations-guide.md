@@ -257,6 +257,10 @@ Process environment overrides the YAML file passed with `-config`, `--config`, o
 | `TEMPORAL_TLS_KEY` | Client private key file | empty | `/secrets/temporal-client.key` |
 | `TEMPORAL_TLS_CA` | CA bundle file | empty | `/secrets/temporal-ca.pem` |
 | `TEMPORAL_TLS_SERVER_NAME` | TLS server name | empty | the frontend hostname |
+| `SEARCH_MODE` | Ranking mode on every process: `lexical`, `hashed-token` (alias `hybrid`), `sections` or `vector`. An unknown value stops the process. See [Retrieval](runbooks/retrieval.md) | `lexical` | `sections` |
+| `SEARCH_SECTION_BYTES` | Largest section of an item indexed from now on, 256 to 16384 | `2048` | `1024` |
+| `SEARCH_MIN_COVERAGE` | Share of a query's words a section must match to be returned (0 to 1) | `0.5` | `0.6` |
+| `SEARCH_VECTOR_STRICT` | `1` makes an unavailable vector path a 503 `vector_unavailable` instead of a labelled fallback | unset | `1` |
 | `AKF_TEST_ADMIN_DSN` | Installer DSN for `make test` only | local socket `postgres:///akf?host=/var/run/postgresql&sslmode=disable` | the CI Postgres 18 URL |
 | `AKF_TEST_APP_DSN` | API-role DSN for tests | `postgres://akf_app:akf@127.0.0.1:5432/akf?sslmode=disable` | set only if the test role differs |
 | `AKF_TEST_OPERATOR_DSN` | Operator-role DSN for tests | the app DSN with user `akf_operator`, password `akf` | set only if the test role differs |
@@ -317,6 +321,7 @@ File: path in `AKF_CONFIG`. Sample: `examples/banking/config.yaml`.
 | `curation.model.allow_data_transfer` | Workspace data policy. Both flags must be true before content is sent | `false` |
 | `curation.model.base_url`, `curation.model.name` | Provider endpoint and model id | OpenAI URL, empty |
 | `curation.cases` | Required publication retrieval suite. `kfactory eval` uses it by default. | empty |
+| `curation.retrieval_cases` | Optional labelled retrieval benchmark (KF-34). The release gate scores the baseline and the candidate on it with one ranking configuration and rejects a held-out regression or any forbidden result. Joins the dataset digest. | empty |
 | `curation.max_investigations` | Workspace slots for running and reviewing attempts. | 4 |
 | `curation.review_reminder` | Go duration until a review reminder is recorded. | `168h` |
 | `curation.review_expiry` | Go duration until a review is parked. | `720h` |
@@ -443,7 +448,8 @@ Tools (`internal/mcpserver/server.go`):
 
 | Tool | Arguments | What it does |
 |---|---|---|
-| `knowledge.search` | `query`, optional `type` (`concept` or `skill`), optional `limit`, optional `workspace_id` | Published search. `workspace_id` must match the process config when it is sent. |
+| `knowledge.search` | `query`, optional `type` (`concept`, `skill` or `data-access`), optional `limit`, optional `domain`, `task_kind`, `release_session_id` (KF-34), optional `workspace_id` | Published search with the release and rank fields. `workspace_id` must match the process config when it is sent. |
+| `knowledge.context` | `query`, optional `types`, `domain`, `task_kind`, `token_budget`, `release_session_id`, `workspace_id` | KF-34 cited, budgeted section text for the active release, as untrusted data. `status` is `ok`, `no_answer` or `conflicting`. No revision or candidate argument exists. |
 | `knowledge.get` | `uri`, optional `revision`, optional `workspace_id` | One approved item. Empty `revision` is the published SHA. |
 | `knowledge.report_gap` | a gap report object | Stores the gap. Does not change knowledge. Starts `TriageGapWorkflow` when Temporal is configured. |
 | `knowledge.submit_feedback` | `knowledge_uri` (a `kb://` URI), `revision` (a published release), `observation` (at most 4 KiB), optional `agent_run_id`, optional `source_event_id` (idempotency key), optional hints `kind`, `scope`, `scope_id`, `valid_until`, optional `workspace_id` | Stores an observation, never evidence. The reply is only your own acknowledgement (`id`, `status`, `duplicate`). The actor and role are the process binding, and a field that names either is refused. See [Human feedback](#human-feedback-kf-29). |
@@ -537,6 +543,8 @@ Bearer token: `Authorization: Bearer <token>`. The token's workspace is the only
 | `POST /v1/github/webhook` | HMAC, not bearer | See section 4. |
 | `GET /v1/workspace` | bearer | Workspace row, including `knowledge_repo` and `published_sha`. |
 | `GET /v1/search?q=&type=&limit=` | bearer | Published search. `q` is required, at most 200 characters. A secret-shaped query is stored as `[redacted]` and returns no hits. |
+| `GET /v1/search?q=&type=&limit=&domain=&task_kind=&release_session_id=` | bearer | Additive since KF-34: the response carries `release_sha`, `release_id`, `release_session_id`, `policy_version`, `ranking_version`, `mode` and `warnings`, and each result a `rank` (and `section_id` in section modes). An unknown `type`, `domain`, `task_kind` or session format is 400 `invalid_request`. A session whose release is no longer active is 409 `revision_changed`. `revision=` keeps its earlier meaning. |
+| `POST /v1/context` | bearer | KF-34 bounded context bundle. Body: `query`, optional `types`, `domain`, `task_kind`, `token_budget` (256 to 8000, default 2000) and `release_session_id`, at most 16 KiB, unknown fields refused. Returns cited section text for the active release. 503 until retrieval is configured. See [Retrieval](runbooks/retrieval.md). |
 | `GET /v1/knowledge?uri=&revision=` | bearer | One item. |
 | `GET /v1/gaps` | bearer | `{"gaps":[...]}`. |
 | `GET /v1/gaps/{id}` | bearer | One gap. |
@@ -657,6 +665,16 @@ Items may carry optional `x-akf-*` fields: `owner`, `domain`, `entity`, `scope`,
 - **Upgrade:** migration 018 is additive. Legacy items keep being served and are reported `legacy`, with no authority. `last_reviewed_at` is cleared, because it held the indexing time, and the next index of a release derives it from human verification events in Git. Migrate an item by a reviewed pull request that adds its metadata.
 - **Metrics:** `kfactory knowledge lifecycle` prints `conflicts_open`, `conflicts_acknowledged`, `conflicts_escalated`, `review_tasks_open`, `review_overdue`, `withdrawn_active`, `expired` and `legacy_incomplete`. They are counts and say nothing about causes.
 
+### Retrieval and context (KF-34)
+
+The ranking, the section index, `knowledge.context`, release sessions, the benchmark and its measured results are in [Retrieval and context assembly](runbooks/retrieval.md). Day-2 points:
+
+- **Set `SEARCH_MODE` identically on `factoryd`, `factory-worker` and `kfactory`.** The release gate scores the candidate and the baseline with the worker's mode, and `factoryd` serves with its own. A mismatch makes the gate measure a ranking that does not serve. All binaries build their index with `retrieval.NewIndex`.
+- **Upgrade:** migration 019 is additive. Until a workspace publishes again, its items are read as one labelled legacy section each (`sections-not-indexed`). Switching `SEARCH_MODE` takes effect on the next process start and needs no reindex for `lexical` or `hashed-token`.
+- **Run the benchmark** after changing a mode, a weight or the corpus: `go test ./internal/retrieval -run '^Test34DBenchmarkReport$' -count=1 -v`. Put your own labelled queries in `curation.retrieval_cases` to make the release gate use them.
+- **Clients:** an agent should send back `release_session_id`. On 409 `revision_changed` it restarts from a fresh call. It must not retry the old identifier.
+- **Retention:** `knowledge_embeddings` holds numbers keyed by content digest. A workspace that no longer wants them deletes the rows (the runtime role may). Nothing writes them unless an operator wires an embedder and approves a data policy.
+
 ## 10. CI and release
 
 Workflows: `.github/workflows/ci.yml`, `.github/workflows/security.yml`, `.github/workflows/release.yml`. Permissions on CI and security are `contents: read`.
@@ -709,6 +727,9 @@ The same form is used for `factory-worker` and `kfactory`. The job has `id-token
 | Webhook 503 | Check the workspace database and forge configuration. |
 | Publication operation is held | The worker validated the candidate, but the workspace is held. Run `kfactory publication status`, then follow the rollback and recovery runbook to resume. |
 | `GET /v1/search` returns 503 `retrieval_unavailable` | The workspace has no safe release to serve: it was quarantined with no fallback, or it is a migrated legacy pointer. Resume with a validated head or roll back to a safe release. |
+| `GET /v1/search` or `POST /v1/context` returns 409 `revision_changed` | The `release_session_id` sent belongs to a release that is no longer active. Start a new session without it. |
+| `POST /v1/context` returns `status: no_answer` with `no-supported-context` | No served section matched enough of the query. It is not an error: report a gap if the knowledge should exist. `budget-too-small` means sections matched and none fit `token_budget`. |
+| Search mode `vector` answers with `vector-unavailable:<reason>` | The documented fallback: section ranking answered. `not-configured` and `not-approved` mean no operator embedder or data policy. Set `SEARCH_VECTOR_STRICT=1` to fail instead. |
 | `kfactory publication ...` says the generation changed | Another action committed first. Run `status` and retry with the new generation. |
 | `kfactory publication ...` says the connection lacks `akf_operator` | `AKF_OPERATOR_DATABASE_URL` points at the runtime role. Use the operator role. |
 | Publication operation is rejected | Inspect the receipt and audit event for the gate outcome. |
@@ -732,7 +753,7 @@ The same form is used for `factory-worker` and `kfactory`. The job has `id-token
 
 Shipped here: stdio MCP, the control API, Postgres full text, GitHub, Notion and Slack read-only sources with incremental sync, drift candidates and revocation (KF-31), structured data-access contracts (KF-32), knowledge lifecycle, claim authority and withdrawal (KF-33), configured deterministic extractors plus an optional bounded model investigation (OpenAI-compatible), pull requests without merge, evaluation gates, hash-chained audit, retention, export, Temporal Cloud API-key or mTLS dialing, and KF-11 through KF-21 (`specs/`).
 
-`deployments/otel-collector.yaml` is optional. `make dev-up-otel` only starts the collector. Trace intake reads a JSON file named by `trace_ref`. Search stays full text unless `SEARCH_MODE=hybrid`. `docs/sql/pgvector.sql` is not applied by the migrations.
+`deployments/otel-collector.yaml` is optional. `make dev-up-otel` only starts the collector. Trace intake reads a JSON file named by `trace_ref`. Search stays full text unless `SEARCH_MODE` selects another mode (see [Retrieval](runbooks/retrieval.md)). `docs/sql/pgvector.sql` is not applied by the migrations.
 
 Still deferred, from `docs/plan-status.md`:
 
@@ -751,6 +772,6 @@ Evidence is a pinned, allowlisted snapshot. GitHub files, a Notion page, or a Sl
 
 `trace_ref` is a workspace-, run- and actor-scoped ID from a trusted local trace import. The canonical investigation adds sanitized human turns to curator feedback if the link still passes validation. See the [trace upgrade and import runbook](runbooks/trace-upgrade.md).
 
-`CURATION_INTERVAL` defaults to 24h. `SEARCH_MODE` defaults to full text; `hybrid` reranks those hits locally. `docs/sql/pgvector.sql` is not applied by `migrations/`.
+`CURATION_INTERVAL` defaults to 24h. `SEARCH_MODE` defaults to full text; `hybrid` (`hashed-token`) reranks those hits locally by token overlap, and `sections` and `vector` are the KF-34 modes. `docs/sql/pgvector.sql` is not applied by `migrations/` and the vector mode does not need it.
 
 Rollback does not revert Git. The sandbox CI job does not perform a live GitHub call. Live Notion, Slack, and pgvector are opt-in.

@@ -104,8 +104,8 @@ func resultURIs(out map[string]any) []string {
 
 func tree() map[string]string {
 	return map[string]string{
-		"fields.md": "---\ntype: Note\ntitle: Movement fields\nstatus: stable\nx-akf-domain: events\n---\n\n# Schema\n\nThe `money.amount` field is decimal text.\n\n# Caveats\n\nDo not send amount as a JSON number.\n",
-		"limits.md": "---\ntype: Note\ntitle: Payment limits\nstatus: stable\nx-akf-domain: payments\n---\n\n# Limits\n\nThe retail daily limit is 10,000 AUD.\n",
+		"fields.md":             "---\ntype: Note\ntitle: Movement fields\nstatus: stable\nx-akf-domain: events\n---\n\n# Schema\n\nThe `money.amount` field is decimal text.\n\n# Caveats\n\nDo not send amount as a JSON number.\n",
+		"limits.md":             "---\ntype: Note\ntitle: Payment limits\nstatus: stable\nx-akf-domain: payments\n---\n\n# Limits\n\nThe retail daily limit is 10,000 AUD.\n",
 		"skills/retry/SKILL.md": "---\nname: retry\ndescription: Retry a payment safely.\nlicense: Apache-2.0\n---\n\n# Procedure\n\nKeep the same idempotency key when you retry a payment.\n",
 	}
 }

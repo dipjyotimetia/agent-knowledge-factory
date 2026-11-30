@@ -103,7 +103,7 @@ func Test34ATermsAreBoundedAndOperatorFree(t *testing.T) {
 	got := terms(`Deduplicate & (movement | !lifecycle) <-> 'x'; DROP TABLE users -- événement`)
 	for _, term := range got {
 		for _, r := range term {
-			if !(r >= 'a' && r <= 'z') && !(r >= '0' && r <= '9') && r < 128 {
+			if (r < 'a' || r > 'z') && (r < '0' || r > '9') && r < 128 {
 				t.Fatalf("term %q holds an operator", term)
 			}
 		}

@@ -89,3 +89,4 @@ It ends only in the promotion transaction of a release that carries the URI with
 - Tables: `knowledge_claims`, `claim_conflicts`, `knowledge_lifecycle_events`, `knowledge_withdrawals`, `review_tasks`.
 - Go: `governance.Store{Scan, Schedule, Withdraw, Items, Conflicts, ReviewTasks, Acknowledge, Metrics}`, `governance.LiftTx`, `governance.WithdrawnInTx`, `claims.Extract`, `claims.Detect`, `claims.Classify`.
 - Replay permission checks use the same read path, so a withdrawn item is denied in a replay. A pinned historical read is not an exemption.
+- KF-34: `knowledge.context`, section search, caveat and referenced-item reads and the vector pool use `index.lifecycleServedSQL` and `sourceWithdrawnSQL` in the same statement as every other read, so a withdrawn, expired or stale-critical item never enters assembled context, an omitted count or an embedding request. See [Retrieval](retrieval.md).
