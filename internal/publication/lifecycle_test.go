@@ -1,0 +1,197 @@
+package publication
+
+import (
+	"context"
+	"errors"
+	"strings"
+	"testing"
+
+	"github.com/dipjyotimetia/agent-knowledge-factory/internal/governance"
+	"github.com/dipjyotimetia/agent-knowledge-factory/internal/index"
+	"github.com/dipjyotimetia/agent-knowledge-factory/internal/knowledge/lifecycle"
+)
+
+func (f *controlFixture) withdraw(t *testing.T, uri string) governance.WithdrawResult {
+	t.Helper()
+	res, err := governance.Store{DB: f.ops.DB, Workspace: f.svc.Workspace}.Withdraw(context.Background(),
+		governance.WithdrawRequest{URI: uri, Reason: "incident", Actor: "ops-alice"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return res
+}
+
+// 33-D: a withdrawal fences a promotion that was evaluated before it, because
+// it advances the publication generation. The promotion that is evaluated again
+// installs the release and the withdrawn item stays denied.
+func Test33DWithdrawalFencesAPendingPromotion(t *testing.T) {
+	f := newControlFixture(t)
+	ctx := context.Background()
+	files := f.forge.Files()
+	blueBeta(files)
+	head := f.forge.HumanCommit(files)
+	if _, err := f.svc.RequestRelease(ctx, Request{Trigger: "operator"}); err != nil {
+		t.Fatal(err)
+	}
+	op, err := f.svc.claim(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	base := f.baseline(t)
+	receipt, err := f.svc.evaluate(ctx, op, "", base, head, files)
+	if err != nil {
+		t.Fatal(err)
+	}
+	res := f.withdraw(t, "kb://release/alpha")
+	if res.GenerationAfter != base.Generation+1 {
+		t.Fatalf("generation %d, want %d", res.GenerationAfter, base.Generation+1)
+	}
+	if _, err := f.svc.promote(ctx, op, receipt.CandidateID, base.Generation); !errors.Is(err, ErrStale) {
+		t.Fatalf("a promotion validated before the withdrawal was installed: %v", err)
+	}
+	// Run it again at the new generation. Unrelated work is not blocked.
+	if err := f.svc.finish(ctx, op, "rejected", "stale"); err != nil && !errors.Is(err, ErrStale) {
+		t.Fatal(err)
+	}
+	b := f.publishAfterWithdrawal(t)
+	if b.SHA != head {
+		t.Fatalf("promoted %s, want %s", b.SHA, head)
+	}
+	if _, err := f.svc.Index.Get(ctx, f.svc.Workspace, "kb://release/alpha", ""); !errors.Is(err, index.ErrNotFound) {
+		t.Fatalf("the withdrawn item came back with an unrelated release: %v", err)
+	}
+	if item, err := f.svc.Index.Get(ctx, f.svc.Workspace, "kb://release/beta", ""); err != nil || !strings.Contains(item.Body, "blue") {
+		t.Fatalf("an unaffected item: %+v %v", item, err)
+	}
+}
+
+// publishAfterWithdrawal drains the queue for the head already committed.
+func (f *controlFixture) publishAfterWithdrawal(t *testing.T) Baseline {
+	t.Helper()
+	ctx := context.Background()
+	if _, err := f.svc.RequestRelease(ctx, Request{Trigger: "reconcile"}); err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < 5; i++ {
+		done, err := f.svc.Process(ctx)
+		if !done {
+			break
+		}
+		if err != nil && !errors.Is(err, ErrStale) {
+			t.Fatal(err)
+		}
+	}
+	return f.baseline(t)
+}
+
+// 33-D: rollback cannot bring a withdrawn item back. A target that carries it is
+// refused and the pointer stays where it was.
+func Test33DRollbackToAReleaseWithAWithdrawnItemIsRefused(t *testing.T) {
+	f := newControlFixture(t)
+	ctx := context.Background()
+	a := f.base
+	b := f.publish(t, blueAlpha)
+	f.withdraw(t, "kb://release/beta")
+	before := f.baseline(t)
+	_, err := f.control.Rollback(ctx, f.req(before.Generation, "bad-release", a.SHA))
+	if code := targetCode(t, err); code != "withdrawn" {
+		t.Fatalf("refused with %q (%v)", code, err)
+	}
+	after := f.baseline(t)
+	if after.SHA != b.SHA || after.ReleaseID != b.ReleaseID {
+		t.Fatalf("pointer moved: %+v", after)
+	}
+	if _, err := f.svc.Index.Get(ctx, f.svc.Workspace, "kb://release/beta", ""); !errors.Is(err, index.ErrNotFound) {
+		t.Fatalf("withdrawn item served: %v", err)
+	}
+	if _, err := f.svc.Index.Get(ctx, f.svc.Workspace, "kb://release/gamma", ""); err != nil {
+		t.Fatalf("an unaffected item: %v", err)
+	}
+}
+
+// 33-D: only a reviewed release that changes the text lifts the withdrawal, in
+// the promotion transaction, and the history is kept.
+func Test33DPromotionOfChangedTextLiftsTheWithdrawal(t *testing.T) {
+	f := newControlFixture(t)
+	ctx := context.Background()
+	f.withdraw(t, "kb://release/alpha")
+	f.publish(t, blueBeta) // unrelated work promotes and does not lift
+	if n := f.count(t, `SELECT count(*) FROM knowledge_withdrawals WHERE workspace_id=$1 AND active`); n != 1 {
+		t.Fatalf("active withdrawals %d", n)
+	}
+	if _, err := f.svc.Index.Get(ctx, f.svc.Workspace, "kb://release/alpha", ""); !errors.Is(err, index.ErrNotFound) {
+		t.Fatalf("served after an unrelated release: %v", err)
+	}
+	b := f.publish(t, blueAlpha) // reviewed remediation changes the text
+	if n := f.count(t, `SELECT count(*) FROM knowledge_withdrawals WHERE workspace_id=$1 AND NOT active AND lifted_release_id=$2::uuid`, b.ReleaseID); n != 1 {
+		t.Fatal("the remediation release did not lift the withdrawal")
+	}
+	item, err := f.svc.Index.Get(ctx, f.svc.Workspace, "kb://release/alpha", "")
+	if err != nil || !strings.Contains(item.Body, "blue") {
+		t.Fatalf("after remediation: %+v %v", item, err)
+	}
+	if n := f.count(t, `SELECT count(*) FROM knowledge_lifecycle_events WHERE workspace_id=$1 AND event_kind IN ('withdrawn','reinstated')`); n != 2 {
+		t.Fatalf("history %d", n)
+	}
+	f.verifyAudit(t)
+}
+
+// 33-E: the release gate rejects invalid lifecycle metadata for any item, and
+// with a configured policy a new item without an owner. A legacy item is edited
+// without complaint. A new item is evaluated the way the curator's proposal is.
+func Test33EReleaseGateChecksLifecycleMetadata(t *testing.T) {
+	evaluate := func(t *testing.T, f *controlFixture, mutate func(map[string]string)) (Receipt, error) {
+		t.Helper()
+		files := f.forge.Files()
+		mutate(files)
+		return f.svc.EvaluateCandidate(context.Background(), "", f.base.SHA, files)
+	}
+	for name, tc := range map[string]func(map[string]string){
+		"cycle": func(m map[string]string) {
+			m["a1.md"] = withMeta(m["alpha.md"], "x-akf-owner: o\nx-akf-supersedes: [a2]\n")
+			m["a2.md"] = withMeta(m["alpha.md"], "x-akf-owner: o\nx-akf-supersedes: [a1]\n")
+		},
+		"dangling": func(m map[string]string) { m["alpha.md"] = withMeta(m["alpha.md"], "x-akf-supersedes: [nowhere]\n") },
+		"interval": func(m map[string]string) {
+			m["alpha.md"] = withMeta(m["alpha.md"], "x-akf-valid-from: 2026-05-01\nx-akf-valid-until: 2026-01-01\n")
+		},
+		"duplicate id": func(m map[string]string) {
+			m["a1.md"] = withMeta(m["alpha.md"], "x-akf-owner: o\nx-akf-id: same\n")
+			m["a2.md"] = withMeta(m["beta.md"], "x-akf-owner: o\nx-akf-id: same\n")
+		},
+		"new no owner": func(m map[string]string) { m["fresh.md"] = m["alpha.md"] },
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newControlFixture(t)
+			f.svc.Lifecycle = lifecycle.Policy{Configured: true}
+			receipt, err := evaluate(t, f, tc)
+			if !errors.Is(err, ErrRejected) || receipt.Reason != "invalid-lifecycle" {
+				t.Fatalf("reason %q err %v", receipt.Reason, err)
+			}
+		})
+	}
+	f := newControlFixture(t)
+	f.svc.Lifecycle = lifecycle.Policy{Configured: true}
+	// A new item that names its owner passes, and so does an edit of a legacy
+	// item that has no metadata at all.
+	if receipt, err := evaluate(t, f, func(m map[string]string) {
+		m["fresh.md"] = withMeta(m["alpha.md"], "x-akf-owner: team-a\n")
+		m["gamma.md"] = strings.ReplaceAll(m["gamma.md"], "`teal`", "`blue`")
+	}); err != nil {
+		t.Fatalf("a valid candidate was rejected: %q %v", receipt.Reason, err)
+	}
+	// An owner rule attributes an item that names none.
+	f.svc.Lifecycle.Owners = []lifecycle.OwnerRule{{Prefix: "fresh", Owner: "platform"}}
+	if receipt, err := evaluate(t, f, func(m map[string]string) { m["fresh2.md"] = m["alpha.md"] }); err != nil {
+		t.Fatalf("an attributed item was rejected: %q %v", receipt.Reason, err)
+	}
+	// Without a configured policy a new item is accepted with a warning only.
+	f.svc.Lifecycle = lifecycle.Policy{}
+	if receipt, err := evaluate(t, f, func(m map[string]string) { m["fresh3.md"] = m["alpha.md"] }); err != nil {
+		t.Fatalf("legacy mode rejected a new item: %q %v", receipt.Reason, err)
+	}
+}
+
+func withMeta(doc, extra string) string {
+	return strings.Replace(doc, "status: stable\n", "status: stable\n"+extra, 1)
+}

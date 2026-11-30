@@ -175,3 +175,5 @@ they are audit evidence. If you must remove the schema, export those tables firs
 then drop the triggers, functions, tables and columns introduced by
 `migrations/011_publication_control.sql` in reverse order and delete the
 `schema_migrations` row.
+
+A rollback target that carries an operator-withdrawn item (`kfactory knowledge withdraw`, KF-33) is refused with the code `withdrawn`. See [Knowledge lifecycle](knowledge-lifecycle.md).

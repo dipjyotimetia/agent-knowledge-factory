@@ -91,6 +91,9 @@ func (s Store) Scan(ctx context.Context) (ScanResult, error) {
 		return res, err
 	}
 	res.ReleaseID, res.Items = releaseID, len(items)
+	if s.AfterLoad != nil {
+		s.AfterLoad()
+	}
 	var all []claims.KnowledgeClaim
 	owners := map[string]string{}
 	for _, it := range items {
@@ -167,6 +170,12 @@ func (s Store) upsertConflict(ctx context.Context, tx pgx.Tx, releaseID, version
 		}
 	}
 	sort.Strings(ownerSet)
+	if c.Targets == nil {
+		c.Targets = []string{}
+	}
+	if ownerSet == nil {
+		ownerSet = []string{}
+	}
 	var preferred any
 	if c.PreferredClaimID != "" {
 		preferred = c.PreferredClaimID

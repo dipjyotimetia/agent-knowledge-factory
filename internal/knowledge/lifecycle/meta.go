@@ -129,9 +129,7 @@ func FromConcept(c okf.Concept, uri string) Metadata {
 	if m.ValidFrom != nil && m.ValidUntil != nil && !m.ValidUntil.After(*m.ValidFrom) {
 		problem("invalid-interval")
 	}
-	for _, ref := range asStrings(ext[KeySupersedes]) {
-		m.Supersedes = append(m.Supersedes, ref)
-	}
+	m.Supersedes = append(m.Supersedes, asStrings(ext[KeySupersedes])...)
 	switch scalar(ext[KeyCriticality]) {
 	case "", Standard:
 	case Critical:

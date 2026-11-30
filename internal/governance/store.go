@@ -66,8 +66,10 @@ type Store struct {
 	// Proposer is the optional bounded model that proposes claim tuples. Nil
 	// disables it. Its output is a lead and never carries rank.
 	Proposer claims.Proposer
-	// BeforeCommit is a test hook that runs before a scan commits.
+	// BeforeCommit and AfterLoad are test hooks. AfterLoad runs between a
+	// scan's read and its write, BeforeCommit before the write commits.
 	BeforeCommit func() error
+	AfterLoad    func()
 }
 
 func (s Store) now() time.Time {

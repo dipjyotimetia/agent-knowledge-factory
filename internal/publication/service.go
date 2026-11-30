@@ -561,28 +561,22 @@ func (s *Service) checkLifecycle(ctx context.Context, bundle *okf.Bundle, root s
 		}
 		existing = tree
 	}
-	prefix := bundle.URIPrefix
-	if prefix == "" {
-		prefix = "kb://bundle"
-	}
-	items := make([]lifecycle.Item, 0, len(bundle.Concepts))
-	for _, c := range bundle.Concepts {
-		uri := prefix + "/" + c.ID
-		_, had := existing[c.Path]
-		items = append(items, lifecycle.Item{Path: c.Path, URI: uri, New: s.Lifecycle.Configured && !had, Meta: lifecycle.FromConcept(c, uri), Concept: c})
-	}
 	loaded, err := skills.LoadTree(root)
 	if err != nil {
 		return "invalid-bundle", nil
 	}
+	dirs := make([]string, 0, len(loaded))
 	for _, sk := range loaded {
 		rel, err := filepath.Rel(bundle.Root, sk.Dir)
 		if err != nil {
 			rel = sk.Name
 		}
-		rel = filepath.ToSlash(rel)
-		items = append(items, lifecycle.Item{Path: rel, URI: prefix + "/" + rel, Skill: true})
+		dirs = append(dirs, filepath.ToSlash(rel))
 	}
+	items := lifecycle.BundleItems(bundle, dirs, func(path string) bool {
+		_, had := existing[path]
+		return s.Lifecycle.Configured && !had
+	})
 	findings := lifecycle.Check(items, lifecycle.CheckOptions{Policy: s.Lifecycle, Authoritative: func(resource string) bool { return authoritative[resource] }})
 	if len(lifecycle.Errors(findings)) > 0 {
 		return "invalid-lifecycle", nil

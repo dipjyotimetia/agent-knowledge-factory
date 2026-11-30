@@ -347,6 +347,12 @@ File: path in `AKF_CONFIG`. Sample: `examples/banking/config.yaml`.
 | `feedback.model_max_calls` | Lowers the 16 provider-call ceiling per classification pass. | 16 |
 | `data_access.review_grace` | How long after a contract's `review_due` it is still served with a warning. `24h` to `8760h`. See [Data-access contracts](#data-access-contracts-kf-32). | `2160h` |
 | `data_access.tools[]` | Operator-registered read-only logical tools for the `other` provider: `name` (`provider.verb`) and `permissions` (each ends in `-read` or `-query`). Changing it changes the policy digest. | none |
+| `lifecycle.default_owner`, `lifecycle.owners[]` | Owner of an item that names none: a path-prefix rule (`prefix`, `owner`) or the default. With any `lifecycle` field set, a new item with no owner is rejected (`invalid-lifecycle`). See [Knowledge lifecycle](#knowledge-lifecycle-kf-33). | none |
+| `lifecycle.review_lead` | How long before `x-akf-review-due` a review task opens, `24h` or more. | `336h` |
+| `lifecycle.critical_types`, `lifecycle.critical_grace` | Item or concept types whose stale guidance is denied, and how long after the review day it is still served. A data-access page is always critical. | none, `0s` |
+| `lifecycle.ordinary_max_overdue` | How long ordinary guidance is served with a `review-overdue` warning. | `8760h` |
+| `lifecycle.claim_patterns[]` | `id`, `predicate`, `pattern` (one capture group), optional `domain`, `subject`, `normalize` (`exact`, `lower`, `upper`). The subject is the item's `x-akf-entity`, else `subject`. | none |
+| `lifecycle.authority[]` | `id`, `domain`, `predicate` (or `*`), `sources` (configured source ids), `precedence` (positive integer). Rank needs a registered `contract` or `policy` source too. Changing it changes the policy digest. | none |
 | `traces.operator_actor_id`, `traces.run_owners` | Also used by `kfactory experience import` for the audited operator and delegated run owners. | empty |
 | `tokens[].actor_id` | Stable non-secret actor. Required to submit or read experience. `detector` is reserved for the discovery detector and is refused. | empty |
 
@@ -511,6 +517,11 @@ Config and workspace flags are `--config` and `--workspace` on every command tha
 | `kfactory publication rollback --sha <sha> --reason <code> --expected-generation <n> --yes` | Hold, revalidate a previously installed release under current policy, and serve it. Stays held. `--quarantine-previous` also quarantines the release rolled back from. |
 | `kfactory publication resume --reason <code> --expected-generation <n> --yes` | Validate the current Git head under the full release gate, return to normal mode and queue one promotion. |
 | `kfactory publication quarantine --sha <sha> --reason <code> --expected-generation <n> --yes` | Persistently deny a commit and its invalid content. If it affects the active release, move atomically to a safe release or disable retrieval. |
+| `kfactory knowledge scan` | Extract claims from the active release, record conflicts, run the review scheduler. Idempotent. |
+| `kfactory knowledge lifecycle [--after <uri>] [--limit n]` | Lifecycle state per item (served, withdrawn, source-withdrawn, expired, not-yet-valid, narrow-scope, review-overdue) and low-cardinality counts. Metadata only. |
+| `kfactory knowledge conflicts [--status open\|acknowledged\|resolved]`, `conflicts acknowledge <id> --yes` | List conflicts (entity, predicate, resolution, reason, owners). Acknowledging is an operator action and resolves nothing. |
+| `kfactory knowledge review-due`, `review-due acknowledge <id> --yes` | Open review tasks. A task closes only when a release shows the review. |
+| `kfactory knowledge withdraw --uri <kb://...> --reason <code> --yes` | Operator action. Deny the item everywhere until a reviewed release changes its text. |
 | `kfactory publication clear-quarantine --sha <sha> --reason <code> --expected-generation <n> --yes` | Revalidate the quarantined commit with the quarantine suspended, then clear it. Does not publish or resume. |
 
 Gap states the service uses: `new`, `triaged`, `investigating`, `proposal-ready`, `awaiting-review`, `accepted`, `rejected`, `published`, `verified`, `duplicate`, `insufficient-evidence`, `cancelled`, `failed`.
@@ -637,6 +648,15 @@ A DataAccess page can carry a structured `data_access` contract: the logical too
 - **Upgrade:** there is no migration. Existing DataAccess pages keep working as advisory pages. Re-run `kfactory index` or let publication reconcile so the index holds the typed metadata. Migrate a page by pull request.
 - **Troubleshooting:** a contract that is not found by search and is in the tree is outside its review window, not `workspace-shareable`, or its source was denied or revoked (`kfactory sources status`). `kfactory validate` shows `review-expired` for the first.
 
+### Knowledge lifecycle (KF-33)
+
+Items may carry optional `x-akf-*` fields: `owner`, `domain`, `entity`, `scope`, `valid-from`, `valid-until`, `review-due`, `supersedes`, `criticality`, `id` and `claims`. The format, the authority table, the stale policy and the procedures are in [Knowledge lifecycle](runbooks/knowledge-lifecycle.md). The summary:
+
+- **Worker:** the daily curation pass runs the scan and the scheduler, and the discovery scan turns each distinct open conflict into one gap through the shared outbox. Without `learning.discovery_enabled`, conflicts are recorded and listed and no gap is made.
+- **Withdraw:** `kfactory knowledge withdraw` needs `operator.actor_id` and `AKF_OPERATOR_DATABASE_URL`. The next read of the item, by any path, is denied, and staged promotions fail. There is no command to lift it: promote a reviewed release that changes the item's text. A rollback to a release that carries the item is refused with `withdrawn`.
+- **Upgrade:** migration 018 is additive. Legacy items keep being served and are reported `legacy`, with no authority. `last_reviewed_at` is cleared, because it held the indexing time, and the next index of a release derives it from human verification events in Git. Migrate an item by a reviewed pull request that adds its metadata.
+- **Metrics:** `kfactory knowledge lifecycle` prints `conflicts_open`, `conflicts_acknowledged`, `conflicts_escalated`, `review_tasks_open`, `review_overdue`, `withdrawn_active`, `expired` and `legacy_incomplete`. They are counts and say nothing about causes.
+
 ## 10. CI and release
 
 Workflows: `.github/workflows/ci.yml`, `.github/workflows/security.yml`, `.github/workflows/release.yml`. Permissions on CI and security are `contents: read`.
@@ -710,7 +730,7 @@ The same form is used for `factory-worker` and `kfactory`. The job has `id-token
 
 ## 13. Known limitations and deferred work
 
-Shipped here: stdio MCP, the control API, Postgres full text, GitHub, Notion and Slack read-only sources with incremental sync, drift candidates and revocation (KF-31), structured data-access contracts (KF-32), configured deterministic extractors plus an optional bounded model investigation (OpenAI-compatible), pull requests without merge, evaluation gates, hash-chained audit, retention, export, Temporal Cloud API-key or mTLS dialing, and KF-11 through KF-21 (`specs/`).
+Shipped here: stdio MCP, the control API, Postgres full text, GitHub, Notion and Slack read-only sources with incremental sync, drift candidates and revocation (KF-31), structured data-access contracts (KF-32), knowledge lifecycle, claim authority and withdrawal (KF-33), configured deterministic extractors plus an optional bounded model investigation (OpenAI-compatible), pull requests without merge, evaluation gates, hash-chained audit, retention, export, Temporal Cloud API-key or mTLS dialing, and KF-11 through KF-21 (`specs/`).
 
 `deployments/otel-collector.yaml` is optional. `make dev-up-otel` only starts the collector. Trace intake reads a JSON file named by `trace_ref`. Search stays full text unless `SEARCH_MODE=hybrid`. `docs/sql/pgvector.sql` is not applied by the migrations.
 

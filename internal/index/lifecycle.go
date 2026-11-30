@@ -75,23 +75,15 @@ func attachLifecycle(hit *Hit, meta []byte, now time.Time) bool {
 // stable URI or id. Completeness of a new item belongs to the publication gate,
 // which knows the baseline.
 func (s *Service) checkLifecycle(bundle *okf.Bundle, loaded []*skills.Skill) error {
-	prefix := bundle.URIPrefix
-	if prefix == "" {
-		prefix = "kb://bundle"
-	}
-	items := make([]lifecycle.Item, 0, len(bundle.Concepts)+len(loaded))
-	for _, c := range bundle.Concepts {
-		uri := prefix + "/" + c.ID
-		items = append(items, lifecycle.Item{Path: c.Path, URI: uri, Meta: lifecycle.FromConcept(c, uri), Concept: c})
-	}
+	dirs := make([]string, 0, len(loaded))
 	for _, sk := range loaded {
 		rel, err := filepath.Rel(bundle.Root, sk.Dir)
 		if err != nil {
 			rel = sk.Name
 		}
-		rel = filepath.ToSlash(rel)
-		items = append(items, lifecycle.Item{Path: rel, URI: prefix + "/" + rel, Skill: true})
+		dirs = append(dirs, filepath.ToSlash(rel))
 	}
+	items := lifecycle.BundleItems(bundle, dirs, nil)
 	if errs := lifecycle.Errors(lifecycle.Check(items, lifecycle.CheckOptions{Policy: s.Lifecycle})); len(errs) > 0 {
 		return fmt.Errorf("lifecycle metadata is invalid: %s: %s", errs[0].Path, errs[0].Code)
 	}

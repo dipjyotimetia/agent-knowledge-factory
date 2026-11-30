@@ -2,8 +2,10 @@ package main
 
 import (
 	"fmt"
+	"path/filepath"
 
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/knowledge/dataaccess"
+	"github.com/dipjyotimetia/agent-knowledge-factory/internal/knowledge/lifecycle"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/knowledge/okf"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/knowledge/skills"
 	"github.com/spf13/cobra"
@@ -39,6 +41,21 @@ checks them against the workspace's registered sources.`,
 				fmt.Fprintln(cmd.OutOrStdout(), d.String())
 			}
 			if contracts.Failed() {
+				ok = false
+			}
+			// KF-33 lifecycle metadata. Completeness findings are warnings here:
+			// whether an item is new is decided against a baseline release.
+			var dirs []string
+			for _, skill := range loaded {
+				if rel, err := filepath.Rel(bundle.Root, skill.Dir); err == nil {
+					dirs = append(dirs, filepath.ToSlash(rel))
+				}
+			}
+			findings := lifecycle.Check(lifecycle.BundleItems(bundle, dirs, nil), lifecycle.CheckOptions{})
+			for _, f := range findings {
+				fmt.Fprintln(cmd.OutOrStdout(), f.Diagnostic().String())
+			}
+			if len(lifecycle.Errors(findings)) > 0 {
 				ok = false
 			}
 			for _, skill := range loaded {

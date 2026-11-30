@@ -139,3 +139,5 @@ It abstains, with the reason in `reason_detail`, when evidence is missing: `no-d
 - Evidence read back for an attempt now carries its `source_id` (`internal/investigation/evidence.go`): the synthesizer needs it to tie a descriptor to a registered source.
 - The prompt of the model curator does not teach the contract format. A model proposal that does not fit is refused with the violation code.
 - Updating an existing page keeps each source entry's `id`, `resource` and `title` only.
+
+KF-33: a data-access page is critical guidance. Its review date is also the review date the scheduler reads, and the page may carry the `x-akf-*` lifecycle fields. See [Knowledge lifecycle](knowledge-lifecycle.md).

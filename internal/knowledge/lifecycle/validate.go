@@ -214,3 +214,23 @@ func Errors(in []Finding) []Finding {
 	}
 	return out
 }
+
+// BundleItems builds the items of a loaded bundle for Check. skillDirs are the
+// bundle-relative directories of its Agent Skills, which share the URI space.
+// isNew says whether a concept path is absent from the baseline release; nil
+// means no item is new.
+func BundleItems(b *okf.Bundle, skillDirs []string, isNew func(path string) bool) []Item {
+	prefix := b.URIPrefix
+	if prefix == "" {
+		prefix = "kb://bundle"
+	}
+	items := make([]Item, 0, len(b.Concepts)+len(skillDirs))
+	for _, c := range b.Concepts {
+		uri := prefix + "/" + c.ID
+		items = append(items, Item{Path: c.Path, URI: uri, New: isNew != nil && isNew(c.Path), Meta: FromConcept(c, uri), Concept: c})
+	}
+	for _, rel := range skillDirs {
+		items = append(items, Item{Path: rel, URI: prefix + "/" + rel, Skill: true})
+	}
+	return items
+}
