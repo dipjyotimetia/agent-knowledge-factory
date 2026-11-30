@@ -29,12 +29,13 @@ tidy:
 # needs no credential and no network. With TEMPORAL_ADDRESS set it also re-runs
 # scenarios A and E on that live server. It writes demo-report.json,
 # demo-report.md and go-test.json to DEMO_OUT and exits nonzero on a failed or
-# skipped scenario, test or required live run.
+# skipped scenario, test or required live run. DEMO_OUT is made absolute
+# because go test runs from the package directory.
 # See examples/banking/README.md and docs/runbooks/banking-showcase.md.
 DEMO_OUT ?= demo-out
 demo-v2:
 	mkdir -p $(DEMO_OUT)
-	rc=0; AKF_DEMO_OUT=$(DEMO_OUT) AKF_DEMO_COMMAND="make demo-v2" \
+	rc=0; AKF_DEMO_OUT=$(abspath $(DEMO_OUT)) AKF_DEMO_COMMAND="make demo-v2" \
 	  AKF_DEMO_COMMIT="$$(git rev-parse HEAD 2>/dev/null)$$(git diff --quiet HEAD -- 2>/dev/null || echo -dirty)" \
 	  go test -race -count=1 -p 1 -json -run '^Test38ADemoV2SixScenarios$$' ./internal/demo > $(DEMO_OUT)/go-test.json || rc=$$?; \
 	  go run ./internal/demo/cmd/democheck -dir $(DEMO_OUT) -test-exit $$rc $(if $(TEMPORAL_ADDRESS),-require-live,)
