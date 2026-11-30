@@ -188,16 +188,18 @@ func (j jwk) public() (crypto.PublicKey, error) {
 		default:
 			return nil, errors.New("unsupported curve")
 		}
-		x, err := b64Int(j.X)
+		size := (curve.Params().BitSize + 7) / 8
+		x, err := fixedBytes(j.X, size)
 		if err != nil {
 			return nil, err
 		}
-		y, err := b64Int(j.Y)
+		y, err := fixedBytes(j.Y, size)
 		if err != nil {
 			return nil, err
 		}
-		pub := &ecdsa.PublicKey{Curve: curve, X: x, Y: y}
-		if _, err := pub.ECDH(); err != nil { // rejects a point that is not on the curve
+		// ParseUncompressedPublicKey rejects a point that is not on the curve.
+		pub, err := ecdsa.ParseUncompressedPublicKey(curve, append(append([]byte{4}, x...), y...))
+		if err != nil {
 			return nil, errors.New("invalid curve point")
 		}
 		return pub, nil
@@ -212,6 +214,14 @@ func (j jwk) public() (crypto.PublicKey, error) {
 		return ed25519.PublicKey(raw), nil
 	}
 	return nil, errors.New("unsupported key type")
+}
+
+func fixedBytes(s string, size int) ([]byte, error) {
+	raw, err := base64.RawURLEncoding.DecodeString(s)
+	if err != nil || len(raw) != size {
+		return nil, errors.New("bad coordinate")
+	}
+	return raw, nil
 }
 
 func b64Int(s string) (*big.Int, error) {

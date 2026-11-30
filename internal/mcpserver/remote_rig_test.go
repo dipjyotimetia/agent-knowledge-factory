@@ -380,8 +380,14 @@ func (r *rig) req(method, token, body string) *http.Request {
 	return req
 }
 
+// reply is a response whose body has been read and closed.
+type reply struct {
+	StatusCode int
+	Header     http.Header
+}
+
 // do sends the request exactly as built.
-func (r *rig) do(req *http.Request) (*http.Response, string) {
+func (r *rig) do(req *http.Request) (*reply, string) {
 	r.t.Helper()
 	c := &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 	resp, err := c.Do(req)
@@ -390,29 +396,7 @@ func (r *rig) do(req *http.Request) (*http.Response, string) {
 	}
 	defer func() { _ = resp.Body.Close() }()
 	raw, _ := io.ReadAll(resp.Body)
-	return resp, string(raw)
-}
-
-// post sends a raw request through the same proxy shim and returns it.
-func (r *rig) post(token, method, body string, hdr http.Header) (*http.Response, string) {
-	r.t.Helper()
-	req, err := http.NewRequest(method, r.url(), strings.NewReader(body))
-	if err != nil {
-		r.t.Fatal(err)
-	}
-	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("Accept", "application/json, text/event-stream")
-	for k, v := range hdr {
-		req.Header[k] = v
-	}
-	c := &http.Client{Transport: transport{token: func() string { return token }, host: publicHost, base: http.DefaultTransport}, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
-	resp, err := c.Do(req)
-	if err != nil {
-		r.t.Fatal(err)
-	}
-	defer func() { _ = resp.Body.Close() }()
-	raw, _ := io.ReadAll(resp.Body)
-	return resp, string(raw)
+	return &reply{StatusCode: resp.StatusCode, Header: resp.Header}, string(raw)
 }
 
 func rpc(id int, method, params string) string {

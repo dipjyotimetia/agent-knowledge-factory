@@ -395,7 +395,7 @@ func Test37D_RetriedWritesAreIdempotent(t *testing.T) {
 			// sees a 503 after the report was recorded.
 			var lost atomic.Int32
 			r.setHook(func(w http.ResponseWriter, req *http.Request, body []byte) bool {
-				if !(strings.Contains(string(body), `"name":"knowledge.report_gap"`) || req.URL.Path == "/v1/gaps") || lost.Add(1) > 2 {
+				if (!strings.Contains(string(body), `"name":"knowledge.report_gap"`) && req.URL.Path != "/v1/gaps") || lost.Add(1) > 2 {
 					return false
 				}
 				rec := httptest.NewRecorder()
@@ -436,7 +436,7 @@ func Test37D_RetriedWritesAreIdempotent(t *testing.T) {
 			r.reset()
 			var calls atomic.Int32
 			r.setHook(func(w http.ResponseWriter, req *http.Request, body []byte) bool {
-				if !(strings.Contains(string(body), `"name":"knowledge.submit_feedback"`) || req.URL.Path == "/v1/feedback") {
+				if !strings.Contains(string(body), `"name":"knowledge.submit_feedback"`) && req.URL.Path != "/v1/feedback" {
 					return false
 				}
 				calls.Add(1)
@@ -705,7 +705,7 @@ func Test37C_SDKSurfaceHasNoPrivilegedInputs(t *testing.T) {
 				continue
 			}
 			for key := range m {
-				if strings.Contains(key, f) && !(f == "revision" && key == "revision" && isFeedback(v)) {
+				if strings.Contains(key, f) && (f != "revision" || key != "revision" || !isFeedback(v)) {
 					t.Errorf("%T has a %q field %q", v, f, key)
 				}
 			}

@@ -187,10 +187,6 @@ func main() {
 		if appDB != nil {
 			reporter = gaps.NewService(appDB)
 		}
-		var mcpExperience mcpserver.Experience
-		if apiServer.Experience.Enabled() {
-			mcpExperience = apiServer.Experience
-		}
 		mcpServer := mcpserver.New(mcpserver.Deps{
 			WorkspaceID: cfg.Workspace.ID,
 			AgentID:     "stdio",
@@ -198,7 +194,6 @@ func main() {
 			Reader:      mcpReader,
 			Retrieval:   mcpRetrieval,
 			Gaps:        reporter,
-			Experience:  mcpExperience,
 			Start:       startFn,
 			Logger:      log,
 		})

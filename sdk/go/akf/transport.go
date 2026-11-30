@@ -114,13 +114,13 @@ func failureFrom(status int, header http.Header, body []byte) *Error {
 	return e
 }
 
-func newHTTPClient(user *http.Client, base *url.URL, token TokenProvider, ua string, _ time.Duration) *http.Client {
-	var inner http.RoundTripper = http.DefaultTransport
+func newHTTPClient(user *http.Client, target *url.URL, token TokenProvider, ua string, _ time.Duration) *http.Client {
+	base := http.RoundTripper(http.DefaultTransport)
 	if user != nil && user.Transport != nil {
-		inner = user.Transport
+		base = user.Transport
 	}
 	return &http.Client{
-		Transport: &authTransport{base: inner, host: base.Host, scheme: base.Scheme, token: token, ua: ua},
+		Transport: &authTransport{base: base, host: target.Host, scheme: target.Scheme, token: token, ua: ua},
 		// A redirect is a failure: the credential must not follow it.
 		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 	}

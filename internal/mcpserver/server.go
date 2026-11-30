@@ -51,7 +51,8 @@ type Reporter interface {
 }
 
 // Experience is the KF-26 ingestion service. It accepts only the calling
-// agent's own runs: the owner is the principal's actor, never a field.
+// agent's own runs: the owner is the principal's actor, never a field. Only the
+// remote server offers it as a tool. Stdio gains none (KF-26).
 type Experience interface {
 	IngestNative(ctx context.Context, principal auth.Principal, raw []byte) (experience.Result, error)
 }
@@ -67,8 +68,6 @@ type Deps struct {
 	// earlier search over Reader and leaves knowledge.context unconfigured.
 	Retrieval Retrieval
 	Gaps      Reporter
-	// Experience enables experience.submit_events. Nil leaves the tool out.
-	Experience Experience
 	// Start begins curation for the canonical gap. Nil skips orchestration.
 	Start func(ctx context.Context, gapID string) error
 	// Logger receives internal failures. Tool input is never logged.
@@ -79,7 +78,7 @@ type Deps struct {
 // process: stdio is a trusted local principal set by configuration.
 func New(deps Deps) *mcp.Server {
 	h := &handlers{
-		log: loggerOr(deps.Logger), reader: deps.Reader, retrieval: deps.Retrieval, gaps: deps.Gaps, experience: deps.Experience,
+		log: loggerOr(deps.Logger), reader: deps.Reader, retrieval: deps.Retrieval, gaps: deps.Gaps,
 		fixed: &auth.Verified{
 			Principal: auth.Principal{WorkspaceID: deps.WorkspaceID, Role: auth.RoleAgent, ActorID: deps.ActorID},
 			Scopes:    []string{auth.ScopeKnowledgeRead, auth.ScopeKnowledgeReport, auth.ScopeExperienceWrite},

@@ -43,10 +43,9 @@ type rig struct {
 	wsA, wsB   string
 	remote     *mcpserver.Remote
 
-	mu      sync.Mutex
-	hook    func(w http.ResponseWriter, r *http.Request, body []byte) bool
-	seen    []seenRequest
-	pending int
+	mu   sync.Mutex
+	hook func(w http.ResponseWriter, r *http.Request, body []byte) bool
+	seen []seenRequest
 }
 
 type seenRequest struct {
@@ -63,17 +62,6 @@ func (r *rig) requests() []seenRequest {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	return append([]seenRequest(nil), r.seen...)
-}
-
-// toolCalls returns the bodies of tools/call requests for one tool.
-func (r *rig) toolCalls(tool string) []string {
-	var out []string
-	for _, q := range r.requests() {
-		if strings.Contains(q.Body, `"tools/call"`) && strings.Contains(q.Body, `"name":"`+tool+`"`) {
-			out = append(out, q.Body)
-		}
-	}
-	return out
 }
 
 func (r *rig) reset() {

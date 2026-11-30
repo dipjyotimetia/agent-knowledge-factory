@@ -679,7 +679,7 @@ func Test37D_RequestTimeout(t *testing.T) {
 func Test37D_RateLimitPerActor(t *testing.T) {
 	r := newRig(t, func(c *config.MCPHTTP, _ *mcpserver.RemoteOptions) { c.ToolCallsPerMinute = 3 })
 	a, a2 := r.token("agent-a"), r.token("agent-a2")
-	send := func(tok string) *http.Response {
+	send := func(tok string) *reply {
 		resp, _ := r.do(r.req(http.MethodPost, tok, callSearch))
 		return resp
 	}
@@ -965,47 +965,34 @@ func Test37B_LogsHoldNoSecrets(t *testing.T) {
 	}
 }
 
-// 37-A: stdio stays what it was. The tool list is the six earlier tools unless
-// experience ingestion is configured, and then it also carries
-// experience.submit_events under the fixed local actor.
-func Test37A_StdioToolListAndExperienceTool(t *testing.T) {
-	list := func(deps mcpserver.Deps) (*mcp.ClientSession, []string) {
-		server := mcpserver.New(deps)
-		left, right := mcp.NewInMemoryTransports()
-		ss, err := server.Connect(context.Background(), left, nil)
-		if err != nil {
-			t.Fatal(err)
-		}
-		t.Cleanup(func() { _ = ss.Close() })
-		s, err := mcp.NewClient(&mcp.Implementation{Name: "t", Version: "0"}, nil).Connect(context.Background(), right, nil)
-		if err != nil {
-			t.Fatal(err)
-		}
-		t.Cleanup(func() { _ = s.Close() })
-		tools, err := s.ListTools(context.Background(), nil)
-		if err != nil {
-			t.Fatal(err)
-		}
-		var names []string
-		for _, tool := range tools.Tools {
-			names = append(names, tool.Name)
-		}
-		return s, names
+// 37-A: stdio stays what it was: the six earlier tools and no experience
+// tool, which KF-26 decided against. Only the remote server offers it.
+func Test37A_StdioToolListUnchanged(t *testing.T) {
+	server := mcpserver.New(mcpserver.Deps{WorkspaceID: wsA, ActorID: "local-actor", Reader: newStore(), Gaps: newDedupGaps()})
+	left, right := mcp.NewInMemoryTransports()
+	ss, err := server.Connect(context.Background(), left, nil)
+	if err != nil {
+		t.Fatal(err)
 	}
-	_, base := list(mcpserver.Deps{WorkspaceID: wsA, Reader: newStore(), Gaps: newDedupGaps()})
-	if len(base) != 6 {
-		t.Fatalf("stdio without experience = %v", base)
+	t.Cleanup(func() { _ = ss.Close() })
+	s, err := mcp.NewClient(&mcp.Implementation{Name: "t", Version: "0"}, nil).Connect(context.Background(), right, nil)
+	if err != nil {
+		t.Fatal(err)
 	}
-	ev := &events{}
-	s, with := list(mcpserver.Deps{WorkspaceID: wsA, ActorID: "local-actor", Reader: newStore(), Gaps: newDedupGaps(), Experience: ev})
-	if len(with) != 7 {
-		t.Fatalf("stdio with experience = %v", with)
+	t.Cleanup(func() { _ = s.Close() })
+	tools, err := s.ListTools(context.Background(), nil)
+	if err != nil {
+		t.Fatal(err)
 	}
-	res, err := callTool(t, s, "experience.submit_events", map[string]any{"events": []any{map[string]any{"client_event_id": "e1"}}})
-	if err != nil || res.IsError {
-		t.Fatalf("submit: %v %s", err, toolText(t, res))
+	var names []string
+	for _, tool := range tools.Tools {
+		names = append(names, tool.Name)
 	}
-	if len(ev.principal) != 1 || ev.principal[0].WorkspaceID != wsA || ev.principal[0].ActorID != "local-actor" || ev.principal[0].Role != "agent" {
-		t.Fatalf("stdio principal = %+v", ev.principal)
+	want := "knowledge.context,knowledge.get,knowledge.get_gap_status,knowledge.report_gap,knowledge.search,knowledge.submit_feedback"
+	if strings.Join(names, ",") != want {
+		t.Fatalf("stdio tools = %v", names)
+	}
+	if res, err := callTool(t, s, "experience.submit_events", map[string]any{"events": []any{map[string]any{"client_event_id": "e"}}}); err == nil && !res.IsError {
+		t.Fatal("stdio accepted an experience submission")
 	}
 }
