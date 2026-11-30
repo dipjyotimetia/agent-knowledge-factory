@@ -1,0 +1,97 @@
+cmd/factoryd/main.go
+  s_54729c6f92a474::t_1573b0f7c59529 6,151-175,201,203,210,213-215,220-222,230-237
+cmd/factoryd/mcp_http.go
+  s_54729c6f92a474::t_ddd2d060b3ce8e 1-109
+cmd/factoryd/mcp_http_test.go
+  s_54729c6f92a474::t_c17787cafb6939 1-209
+docs/adr/0007-streamable-http-mcp.md
+  s_54729c6f92a474::t_a9168865203f8e 1-48
+docs/architecture.md
+  s_54729c6f92a474::t_6f87a9e5c904e8 13,85-88
+docs/operations-guide.md
+  s_54729c6f92a474::t_452472772cd7f3 288-296,475,477-481,564
+docs/plan-status.md
+  s_54729c6f92a474::t_7a47747cada1ac 75-77,85
+docs/runbooks/experience-ingestion.md
+  s_54729c6f92a474::t_edfd4e7c4674ff 23
+docs/runbooks/remote-mcp.md
+  s_54729c6f92a474::t_8f28e77ba31894 1-114
+docs/security.md
+  s_54729c6f92a474::t_0f0085d733f5c1 216-232
+examples/banking/config.yaml
+  s_54729c6f92a474::t_b4972e64a88a1d 190-194
+examples/sdk/main.go
+  s_54729c6f92a474::t_b1dc675cb41933 1-152
+examples/sdk/main_test.go
+  s_54729c6f92a474::t_6c21ce1e72aa08 1-30
+internal/api/failclosed_test.go
+  s_54729c6f92a474::t_386385e593f886 1-74
+internal/api/gap_intake.go
+  s_54729c6f92a474::t_67660653122f1e 54
+internal/api/server.go
+  s_54729c6f92a474::t_ea9fcdfe664a06 60,103-109,142-143,147-149,173-177
+internal/auth/auth.go
+  s_54729c6f92a474::t_38a83d9cb35cbc 8,15,84,89,97-107
+internal/auth/jwks.go
+  s_54729c6f92a474::t_ed32836c68653a 1-252
+internal/auth/oauth.go
+  s_54729c6f92a474::t_53ac9af214419a 1-251
+internal/auth/oauth_test.go
+  s_54729c6f92a474::t_0ca26e7869de10 1-379
+internal/auth/verified.go
+  s_54729c6f92a474::t_134e348ba862d6 1-84
+internal/config/config.go
+  s_54729c6f92a474::t_53e65e943f99cb 633,654,697-700,879-883
+internal/config/mcp.go
+  s_54729c6f92a474::t_368d3a5dbde892 1-393
+internal/config/mcp_test.go
+  s_54729c6f92a474::t_2ceda459177999 1-183
+internal/mcpserver/remote.go
+  s_54729c6f92a474::t_679b9a4e99be8d 1-666
+internal/mcpserver/remote_db_test.go
+  s_54729c6f92a474::t_7ddd4c7233bfff 1-478
+internal/mcpserver/remote_rig_test.go
+  s_54729c6f92a474::t_08311cb90593d0 1-419
+internal/mcpserver/remote_test.go
+  s_54729c6f92a474::t_02f12f51223cdf 1-998
+internal/mcpserver/server.go
+  s_54729c6f92a474::t_1085375eb66884 2-9,14,17-18,23,28,53-61,73-74,77-78,80-100,104-105,120,130-136,140,146-148,150-240,267-272,275-277,281,286,294,296,311-316,319,322,326,331-334,338-341,351-353,356-359,362-365,369-390,393-396,398,401-412,414,420-423,429-442,465-468,470,473-476,478-479,489,491,498,509-510,512,521-523,526-532,536-542,544-626,630-633,635-640,642,645,648,654-661,663-677,680-699,701
+internal/testutil/fakeissuer/fakeissuer.go
+  s_54729c6f92a474::t_59d0ef34a3a0b3 1-231
+sdk/go/akf/client.go
+  s_54729c6f92a474::t_eef42d8385955c 1-340
+sdk/go/akf/client_test.go
+  s_54729c6f92a474::t_fb59083bbf552f 1-716
+sdk/go/akf/doc.go
+  s_54729c6f92a474::t_b2a96ccb44c030 1-49
+sdk/go/akf/errors.go
+  s_54729c6f92a474::t_9180f185876a82 1-180
+sdk/go/akf/mcp.go
+  s_54729c6f92a474::t_5f9ade933d7795 1-152
+sdk/go/akf/rig_test.go
+  s_54729c6f92a474::t_fced7747981bf9 1-196
+sdk/go/akf/run.go
+  s_54729c6f92a474::t_77e41eba4a8c14 1-311
+sdk/go/akf/run_test.go
+  s_54729c6f92a474::t_90589196f81d04 1-375
+sdk/go/akf/transport.go
+  s_54729c6f92a474::t_fe23ec85f98304 1-229
+sdk/go/akf/types.go
+  s_54729c6f92a474::t_19547539dd9f2d 1-342
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "fd92f8087b0ca19752e88f30cb0c00f541c2f39a",
+  "prompts": {},
+  "sessions": {
+    "s_54729c6f92a474": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "8c144ad6-c1a2-4528-829a-60c970a4e6c3",
+        "model": "unknown"
+      },
+      "human_author": "Dipjyoti Metia <dipjyotimetia@gmail.com>"
+    }
+  }
+}
