@@ -1,0 +1,33 @@
+internal/index/index.go
+  s_a5705785daf0a0::t_3b898d61a9e098 51-54,109-115,172,193,348,356,378,391,429-431,436-443,446,466,468-469,472-473,487,500,531,541,544
+internal/index/reader.go
+  s_a5705785daf0a0::t_8f144f1e08f79a 22-31,55-61,75-77,170
+internal/index/sections.go
+  s_a5705785daf0a0::t_4c7c1cbe3c7d14 1-399
+internal/index/vector.go
+  s_a5705785daf0a0::t_7952fd2f025446 1-221
+internal/knowledge/sections/sections.go
+  s_a5705785daf0a0::t_e1fd845b852a47 1-270
+internal/knowledge/sections/sections_test.go
+  s_a5705785daf0a0::t_e073710859994e 1-97
+internal/storage/postgres/db.go
+  s_a5705785daf0a0::t_abb37509e28d93 226-228,288-301
+migrations/019_retrieval_sections.sql
+  s_a5705785daf0a0::t_95624681a98485 1-66
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "ecdc1982d848a093b805df882790faf8b66498f0",
+  "prompts": {},
+  "sessions": {
+    "s_a5705785daf0a0": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "agent-a31716d52002ce3ed",
+        "model": "unknown"
+      },
+      "human_author": "Dipjyoti Metia <dipjyotimetia@gmail.com>"
+    }
+  }
+}
