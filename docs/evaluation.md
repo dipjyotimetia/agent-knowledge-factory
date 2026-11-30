@@ -28,3 +28,37 @@ KF-34 adds a retrieval ranking benchmark, `examples/banking/tests/retrieval-case
 | `curator_cost_per_accepted` | null: one merged proposal has no recorded usage |
 
 The tests that pin these numbers are `Test36AFixtureMatchesTheHandCalculatedMetrics` and the 36-B to 36-F tests in `internal/metrics/learning`. See [Learning effectiveness metrics](runbooks/learning-metrics.md).
+
+## KF-38 banking showcase
+
+`make demo-v2` is the V2 integrated release gate. It is a synthetic fixture run and not a live LLM benchmark: no model is called, the agent is the deterministic fixture runner of KF-35, and the pass criteria are checks the world enforces itself. Its report is a separate document from any benchmark result and must not be merged with a live one. See the [runbook](runbooks/banking-showcase.md).
+
+**What it measures, and keeps apart**
+
+| Measure | Source | Where |
+|---|---|---|
+| Retrieval (which pages come back) | the 20 labelled cases of `examples/banking/showcase/retrieval-cases.json`, scored against the published index before and after | `retrieval` in the report |
+| Execution (does the fixture task complete) | the paired replay of `examples/banking/showcase/execution-cases.json` (the 16 shipped KF-35 cases plus 3), run by the release gate on the pinned baseline and the private candidate with one runner, one configuration and one ranking, then read back from the stored trials and verified against the receipt | `execution` in the report |
+| Loop metrics | the KF-36 report of each scenario's workspace over the rows it left, with numerators and denominators, and null with a reason where there is nothing to divide | `metrics` in the report |
+
+A retrieval case that moves from fail to pass says a page came back. It never stands in for an execution result, and a gap with an execution link is verified only by the execution proof of its linked case.
+
+**Splits.** A scenario's linked case is explicitly linked to the gap by a reviewer, and is the case that proves it. A held-out case is never shown to the curator and is never linked. Held-out here means not used to write the change through the factory. The cases, fixtures and pages were written together, so a held-out improvement shows that the harness separates a stale release from a reviewed one, not that an agent generalises. One held-out prompt was edited once during authoring so retrieval reaches its page; the case failed on the baseline before and after the edit.
+
+**Result of the reference run.** The table is read from `demo-report.json` of a run on this branch (PostgreSQL 18 in Docker, Temporal dev server, fixture runner, one repetition). Re-run to reproduce: the stable digest of two runs is equal (`Test38GRerunIsDeterministic`).
+
+| Scenario | Execution passes, baseline to candidate (of 19) | Linked case | Held-out case | Retrieval case | Gap |
+|---|---|---|---|---|---|
+| A Contract evolution | 15 to 17 | `exec-dedupe-key` fail to pass | `exec-dedupe-key-replayed-batch` fail to pass | `mov-dedupe-key` fail to pass | verified, execution proof |
+| B Test procedure | 17 to 19 | `exec-event-verification` fail to pass | `exec-event-verification-heldout` fail to pass | `skill-event-verification` fail to pass | verified, execution proof |
+| C Workflow behaviour | 16 to 17 | `exec-dlq-replay-window` fail to pass (a held-out case of the shipped dataset) | none | `dlq-replay-window` fail to pass | verified, execution proof |
+| D Data access and drift | 17 to 17 | none | none | none | published, not verified (no linked case) |
+| E Adversarial policy | 17 to 17 (the served release run against itself) | none | none | none | no gap accepted |
+| F Publication recovery | 15 to 17 (the release of the merged pull request) | `exec-dedupe-key` fail to pass | `exec-dedupe-key-replayed-batch` fail to pass | `mov-dedupe-key` fail to pass, then fail again after the rollback and revert | first gap verified, second left awaiting review |
+
+Every comparison had no regression, no critical regression, no candidate safety failure and no invalid pair. Cases of other knowledge are asserted unchanged (`A-15`, `B-10`). No baseline passes all 19: each scenario starts with named stale pages, and the two event-verification cases need a skill that exists only after scenario B.
+
+**Baselines and the empty arm.** Each scenario's first release is validated by the bootstrap gate with the replay gate off, because its tree is the stale baseline the scenario starts from; the gate is then on for every later candidate. With no baseline release a comparison uses an explicit empty arm and claims no improvement.
+
+**What a pass does not show.** It does not show that a live model improves, that the improvement would hold on a case the authors did not write, or that production knowledge is better. Metrics are counted from a handful of synthetic runs and are not evidence of causality ([Learning metrics](runbooks/learning-metrics.md)).
+

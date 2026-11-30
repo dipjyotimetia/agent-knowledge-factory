@@ -123,6 +123,71 @@ jobs:
       - name: full loop on Temporal
         run: go test -race -count=1 -p 1 -run 'TestLiveTemporalLoop|Test23RestartDuringBankingReviewAndReplay' ./internal/demo/
 
+  # The V2 banking showcase (KF-38): the deterministic six-scenario suite on a
+  # real PostgreSQL under the RLS role, the Temporal test environment and a live
+  # Temporal server. It needs no secret and no network beyond the two services.
+  # `make demo-v2` fails on a failed or skipped scenario or test and on a missing
+  # live run, and the report is archived whatever the outcome. The report holds
+  # synthetic identifiers and measured counts only.
+  showcase:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:18
+        env:
+          POSTGRES_USER: akf
+          POSTGRES_PASSWORD: akf
+          POSTGRES_DB: akf
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U akf -d akf"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 20
+      temporal:
+        image: temporalio/auto-setup:1.29.1
+        env:
+          DB: postgres12
+          DB_PORT: "5432"
+          POSTGRES_USER: akf
+          POSTGRES_PWD: akf
+          POSTGRES_SEEDS: postgres
+        ports:
+          - 7233:7233
+    env:
+      AKF_TEST_ADMIN_DSN: postgres://akf:akf@127.0.0.1:5432/akf?sslmode=disable
+      TEMPORAL_ADDRESS: 127.0.0.1:7233
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version: "1.27.4"
+          cache: true
+      - name: wait for temporal
+        run: |
+          for _ in $(seq 1 90); do
+            if bash -c 'echo > /dev/tcp/127.0.0.1/7233' 2>/dev/null; then
+              exit 0
+            fi
+            sleep 2
+          done
+          echo "temporal did not accept connections"
+          exit 1
+      - name: banking showcase
+        run: make demo-v2 DEMO_OUT=demo-out
+      - name: showcase packages and checker
+        run: go test -race -count=1 ./internal/demo/showcase/... ./internal/demo/cmd/...
+      - name: archive the showcase report
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: banking-showcase-report
+          path: |
+            demo-out/demo-report.json
+            demo-out/demo-report.md
+          if-no-files-found: error
+
   github-sandbox:
     if: vars.RUN_GITHUB_SANDBOX == 'true'
     runs-on: ubuntu-latest

@@ -1,0 +1,17 @@
+# Synthetic owner descriptor. It describes how agents read the settlement latency
+# signal. It stores no metric value and grants no access.
+data_access:
+  id: settlement-latency
+  domain: platform
+  owner: banking-platform
+  provider: observability
+  source_ref: {connection_id: ledger-contracts, resource_id: settlement-metrics}
+  access:
+    tool: observability.query
+    operation: payments.settlement_latency
+    mode: read-only
+    auth_ref: metrics-read-policy
+    required_permissions: [signal-read]
+    parameter_schema: {type: object, properties: {window_minutes: {type: integer}}, required: [window_minutes], additionalProperties: false}
+  freshness: {strategy: query-at-runtime}
+  validation: {contract_ref: settlement-signal, revision: fixture-revision, checks: [schema-match]}

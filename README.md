@@ -48,10 +48,15 @@ go test ./internal/demo -run '^TestBankingLearningCycle$' -count=1
 
 Two agents report stale movement-event deduplication guidance. The curator uses a recorded Avro contract to propose changing the key from `movementId` to `eventId`. The test simulates a human merge, confirms search sees the correction only after publication, checks targeted retrieval improvement, and restores the original fixture revision. The test uses PostgreSQL and runs with recorded evidence, an in-memory publisher, and Temporal's test environment.
 
+### V2 showcase
+
+`make demo-v2` runs six synthetic scenarios (contract evolution, a mined test procedure, workflow behaviour, data access and drift, adversarial policy, publication recovery) through the public flows against PostgreSQL under the RLS application role, and writes `demo-out/demo-report.json` and a Markdown summary of what it measured. It needs no credential and no network. It is a synthetic fixture run, not a live LLM benchmark. See the [showcase runbook](docs/runbooks/banking-showcase.md), the [banking README](examples/banking/README.md) for the diagram and walkthrough, and the [V2 release checklist](docs/release-checklist-v2.md).
+
 ## Documentation
 
 - [Operations guide](docs/operations-guide.md) for environment variables, workspace setup, CLI commands, and HTTP endpoints.
 - [Security](docs/security.md) and the [GitHub App runbook](docs/runbooks/github-app.md) before configuring a live knowledge repository or credentials.
 - [Architecture decisions](docs/adr/), [evaluation](docs/evaluation.md), and [implementation status](docs/plan-status.md) for design context and coverage.
+- [Banking showcase runbook](docs/runbooks/banking-showcase.md) and the [V2 release checklist](docs/release-checklist-v2.md).
 
 Licensed under [Apache-2.0](LICENSE).

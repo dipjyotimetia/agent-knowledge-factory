@@ -727,6 +727,17 @@ What each metric measures, how to read a status, a null and a cohort, and how th
 - **Reproduce a number.** The same stored rows, window, filters, `as_of` and `metrics.*` give the same bytes. A later recompute can differ by late arrivals and retention, which the report counts.
 - **Scrape counters only on a private network.** `AKF_METRICS_ADDR` serves process counters with fixed labels. They reset on restart and are not a record.
 
+### Banking showcase (KF-38)
+
+```bash
+make demo-v2                       # six synthetic scenarios; report in ./demo-out
+make demo-v2 DEMO_OUT=/tmp/out
+TEMPORAL_ADDRESS=127.0.0.1:7233 make demo-v2   # also re-runs scenarios A and E on that server and requires it
+psql "$AKF_TEST_ADMIN_DSN" -v ON_ERROR_STOP=1 -f examples/banking/showcase/teardown.sql   # only after a killed run
+```
+
+It uses `AKF_TEST_ADMIN_DSN` and `AKF_TEST_APP_DSN` like `make test`, needs no credential and refuses a real one. Variables it reads: `AKF_DEMO_OUT` (report directory, set by the Makefile), `AKF_DEMO_COMMIT` and `AKF_DEMO_COMMAND` (recorded in the report), `AKF_DEMO_KEEP=1` (do not delete the demo workspaces). There is no `kfactory demo` command and no HTTP endpoint. See the [showcase runbook](runbooks/banking-showcase.md) and the [V2 release checklist](release-checklist-v2.md).
+
 ## 10. CI and release
 
 Workflows: `.github/workflows/ci.yml`, `.github/workflows/security.yml`, `.github/workflows/release.yml`. Permissions on CI and security are `contents: read`.
@@ -738,6 +749,7 @@ Workflows: `.github/workflows/ci.yml`, `.github/workflows/security.yml`, `.githu
 | `sast` | `ci.yml` | gosec v2.30.0, `-fmt text -quiet ./...`. |
 | `sbom` | `ci.yml` | `anchore/sbom-action` SPDX JSON, uploaded as an artifact. |
 | `temporal` | `ci.yml` | Postgres 18 plus Temporal auto-setup 1.29.1 with `DB=postgres12`. Waits until port 7233 accepts a connection, then `go test -run 'TestLiveTemporalLoop|Test23RestartDuringBankingReviewAndReplay' ./internal/demo/`. |
+| `showcase` | `ci.yml` | Postgres 18 plus Temporal auto-setup. `make demo-v2`: the six synthetic showcase scenarios and a live re-run of A and E, failing on a failed or skipped scenario or test, then archives `demo-report.json` and `demo-report.md` as the `banking-showcase-report` artifact. No secret. |
 | `github-sandbox` | `ci.yml` | Skipped unless the repository variable `RUN_GITHUB_SANDBOX` is `true`. |
 | `govulncheck` | `security.yml` | `govulncheck ./...`. |
 

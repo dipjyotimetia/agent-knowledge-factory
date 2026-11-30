@@ -1,0 +1,17 @@
+# Synthetic owner descriptor, revision 2. It describes how agents read a ledger
+# balance. It stores no account and no balance, and it grants no access.
+data_access:
+  id: ledger-balance
+  domain: payments
+  owner: banking-platform
+  provider: grpc
+  source_ref: {connection_id: ledger-contracts, resource_id: ledger-service}
+  access:
+    tool: grpc.call
+    operation: ledger.v1.LedgerService/GetAccountBalance
+    mode: read-only
+    auth_ref: ledger-read-policy
+    required_permissions: [grpc-read]
+    parameter_schema: {type: object, properties: {account_ref: {type: string}}, required: [account_ref], additionalProperties: false}
+  freshness: {strategy: query-at-runtime}
+  validation: {contract_ref: ledger.proto, revision: fixture-revision, checks: [schema-match]}
