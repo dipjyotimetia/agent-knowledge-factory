@@ -285,6 +285,15 @@ File: path in `AKF_CONFIG`. Sample: `examples/banking/config.yaml`.
 | `tokens[].workspace_id` | Workspace the token can access | required to match the caller |
 | `tokens[].role` | `agent`, `curator`, or `reviewer` | any other role fails config load |
 | `dev_tokens[]` | Same shape. Loaded only when `AKF_DEV` is on | ignored otherwise |
+| `mcp.http.enabled` | KF-37 remote MCP at `/mcp`. Everything below applies only when true | `false` |
+| `mcp.http.public_url` | Canonical origin, `https://` (plain `http://localhost` only under `AKF_DEV=1`). The resource identifier is this plus `/mcp` | required when enabled |
+| `mcp.http.allowed_origins` | Exact `Origin` values a browser client may send. Wildcards refuse startup. No `Origin` is allowed | empty |
+| `mcp.http.allowed_hosts` | Accepted `Host` values (DNS-rebinding defence) | the host of `public_url` |
+| `mcp.http.max_request_bytes`, `tool_calls_per_minute`, `max_concurrent_calls`, `request_timeout` | Body, per-actor quota, per-actor in-flight calls, request deadline. Can be lowered, ceilings 4 MiB, 6000, 100, 5m | 1 MiB, 60, 10, 30s |
+| `mcp.http.tls.mode` | `server` (factoryd terminates TLS with `cert_file` and `key_file`) or `proxy` (a reverse proxy does, with `trusted_proxies` as addresses or CIDRs) | required unless a loopback `http` URL under `AKF_DEV=1` |
+| `mcp.http.auth.mode` | `oauth` or `static_bearer` (`AKF_DEV=1` only) | required |
+| `mcp.http.auth.issuer`, `jwks_url`, `audience`, `algorithms`, `clock_skew` | OAuth resource-server settings. Issuer and key set URLs are https. Algorithms: RS256, ES256, EdDSA | audience defaults to the resource identifier; RS256 and ES256; 30s |
+| `mcp.http.auth.principals[]` | `subject`, optional `client_id`, `workspace_id` (the configured workspace), `actor_id`, `role` (`agent` only), optional `scopes` | required for `oauth` |
 | `workspace.workspace_id` | Workspace id | empty |
 | `workspace.display_name` | Display name. `init` uses the id when this is empty | empty |
 | `workspace.knowledge_owner` | GitHub owner | from `owner/repo` or `GITHUB_KNOWLEDGE_OWNER` |
@@ -463,9 +472,13 @@ Tools (`internal/mcpserver/server.go`):
 
 Resource template: `kb://{authority}/{+path}`, name `knowledge`, MIME type `text/markdown`. The banking lifecycle URI is `kb://banking/events/movement-lifecycle`.
 
-Gap report fields required by `ValidateReport`: `workspace_id`, `agent_run_id`, `task_kind`, `category`, `summary`, `observed`, `expected`, `client_event_id`. Categories: `missing-procedure`, `stale-instruction`, `bad-data-access`, `contradictory-sources`, `retrieval-failure`, `execution-failure`. A copyable body is `schemas/examples/gap-report.json`. The same `client_event_id` dedupes. A secret-shaped report is rejected.
+Gap report fields required by `ValidateReport`: `agent_run_id`, `task_kind`, `category`, `summary`, `observed`, `expected`, `client_event_id`. Categories: `missing-procedure`, `stale-instruction`, `bad-data-access`, `contradictory-sources`, `retrieval-failure`, `execution-failure`. A copyable body is `schemas/examples/gap-report.json`. The same `client_event_id` dedupes. A secret-shaped report is rejected.
 
-There is no HTTP MCP listener. Streamable HTTP MCP is deferred.
+Stdio gains no experience tool. Remote MCP over Streamable HTTP (KF-37) is a separate, opt-in endpoint described next.
+
+#### Remote MCP over Streamable HTTP (KF-37)
+
+Off by default. Set `mcp.http.enabled: true` to mount `POST /mcp` and `/.well-known/oauth-protected-resource[/mcp]` on the HTTP server. It serves the same tools (plus `experience.submit_events` when `experience.enabled`) to credentials verified as OAuth 2.1 access tokens (`auth.mode: oauth`), or, for development only, the static tokens (`static_bearer`, needs `AKF_DEV=1`). Workspace, actor and role come from the verified credential and the `mcp.http.auth.principals` allowlist, never from a tool argument. The endpoint is stateless and has no event stream. Production needs TLS (`tls.mode`), an https public URL and an issuer, JWKS URL and principal allowlist; startup refuses to continue without them. See the [remote MCP runbook](runbooks/remote-mcp.md) for configuration, TLS and proxy setup, scopes, migration from stdio and the Go SDK (`sdk/go/akf`, sample `examples/sdk`).
 
 ### First real run
 
@@ -548,7 +561,7 @@ Bearer token: `Authorization: Bearer <token>`. The token's workspace is the only
 | Route | Auth | Behavior |
 |---|---|---|
 | `GET /healthz` | no | Process is up. |
-| `GET /readyz` | no | Database ping. |
+| `GET /readyz` | no | Database ping. Also `mcp`: `disabled`, `enabled` or `degraded` (KF-37). A server built without an authenticator serves no `/v1` route (401). |
 | `POST /v1/github/webhook` | HMAC, not bearer | See section 4. |
 | `GET /v1/workspace` | bearer | Workspace row, including `knowledge_repo` and `published_sha`. |
 | `GET /v1/search?q=&type=&limit=` | bearer | Published search. `q` is required, at most 200 characters. A secret-shaped query is stored as `[redacted]` and returns no hits. |

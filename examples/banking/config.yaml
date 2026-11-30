@@ -187,3 +187,8 @@ curation:
   # candidate and the baseline. The bundled dataset describes a synthetic corpus
   # (examples/banking/tests/retrieval-corpus), not this workspace, so it is not enabled here.
   # retrieval_cases: examples/banking/tests/retrieval-cases.json
+# Remote MCP over Streamable HTTP (KF-37) is off by default. Production needs
+# TLS, an OAuth issuer and a principal allowlist. See docs/runbooks/remote-mcp.md.
+mcp:
+  http:
+    enabled: false

@@ -630,6 +630,7 @@ type Config struct {
 	Lifecycle            Lifecycle
 	ExecutionReplay      ExecutionReplay
 	Operator             Operator
+	MCP                  MCP
 }
 
 type fileConfig struct {
@@ -650,6 +651,7 @@ type fileConfig struct {
 	Lifecycle            Lifecycle       `yaml:"lifecycle"`
 	ExecutionReplay      ExecutionReplay `yaml:"execution_replay"`
 	Operator             Operator        `yaml:"operator"`
+	MCP                  MCP             `yaml:"mcp"`
 }
 
 // Lookup reads an environment variable. Tests replace it.
@@ -692,6 +694,10 @@ func Load(path string, lookup Lookup) (Config, error) {
 		DataAccess:           file.DataAccess,
 		Lifecycle:            file.Lifecycle,
 		ExecutionReplay:      file.ExecutionReplay,
+		MCP:                  file.MCP,
+	}
+	if err := cfg.MCP.HTTP.Validate(cfg.Dev, cfg.Workspace.ID); err != nil {
+		return Config{}, err
 	}
 	if err := cfg.Feedback.Validate(); err != nil {
 		return Config{}, err
@@ -868,6 +874,11 @@ func (c Config) validateOperator() error {
 	for _, token := range c.Tokens {
 		if token.ActorID == id {
 			return fmt.Errorf("operator actor id must differ from every token actor id")
+		}
+	}
+	for _, p := range c.MCP.HTTP.Auth.Principals {
+		if p.ActorID == id {
+			return fmt.Errorf("operator actor id must differ from every mcp principal actor id")
 		}
 	}
 	return nil

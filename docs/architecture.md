@@ -10,7 +10,7 @@ Open the HTML file from a checkout in a browser. GitHub displays the file as sou
 
 | Component | Responsibility |
 |---|---|
-| [`factoryd`](../cmd/factoryd/main.go) | Runs the HTTP control API and, with `-mcp`, serves workspace-bound MCP on stdio in the same process. The HTTP API offers bearer-authenticated search and operations, a read-only review view, and a signed GitHub webhook endpoint. |
+| [`factoryd`](../cmd/factoryd/main.go) | Runs the HTTP control API and, with `-mcp`, serves workspace-bound MCP on stdio in the same process. With `mcp.http.enabled` it also mounts the stateless Streamable HTTP MCP endpoint `/mcp` and its protected resource metadata on the same HTTP server (KF-37). The HTTP API offers bearer-authenticated search and operations, a read-only review view, and a signed GitHub webhook endpoint. |
 | [`kfactory`](../cmd/kfactory/main.go) | Provides operator commands for workspace initialization, validation, indexing, gap intake, curation, evaluation, audit verification, and publication requests. `serve` runs the HTTP surface. |
 | [Temporal and `factory-worker`](../cmd/factory-worker/main.go) | Temporal keeps durable workflow state. The worker registers the V2 investigation, drain and retention workflows on a workspace-scoped queue. A worker loop dispatches queued starts and feeds the publication queue. Workflow code orchestrates activities and waits for signals. Model and HTTP calls run outside workflow code. |
 | [PostgreSQL 18](../migrations/) | Holds workspace-scoped gaps, proposals, audit events, evidence snapshots, evaluation records, experience events and run summaries, and the rebuildable search index. The workspace's `published_sha` selects the default revision. The factory database and Temporal's backing database are separate in [Compose](../deployments/compose.yaml). |
@@ -81,6 +81,10 @@ The operation ledger reserves external calls before invocation. Activity leases
 fence database writes and a deterministic attempt branch enables exact PR
 recovery. The [investigation upgrade runbook](runbooks/investigation-upgrade.md)
 covers legacy PR import, review parking and resuming the same attempt.
+
+### Remote MCP and the agent SDK (KF-37)
+
+[`internal/mcpserver`](../internal/mcpserver/remote.go) serves one tool list through two doors. Stdio is a trusted local process with a fixed workspace and actor. Streamable HTTP is network-facing and stateless: the HTTP layer checks Host, Origin, transport security, a bearer token, size, quota and concurrency before the MCP SDK sees a request, and hands the tools a verified credential. Tools read workspace, actor, role and scopes only from that credential. [`internal/auth`](../internal/auth/oauth.go) verifies OAuth 2.1 access tokens as a resource server (issuer, audience, expiry, JWKS) and maps the verified subject to a principal through a configured allowlist. The endpoint holds only the public retrieval capability and the published reader, so it cannot read a candidate or a historical release. [`sdk/go/akf`](../sdk/go/akf/doc.go) is the Go client: typed operations over the remote MCP endpoint or the control API, a run helper with stable event IDs and release pinning, and a mock-friendly `Backend`. The endpoint is off by default and factoryd refuses to start it with unsafe or incomplete configuration. See the [remote MCP runbook](runbooks/remote-mcp.md), [security](security.md#remote-mcp-over-streamable-http-kf-37) and [ADR 0007](adr/0007-streamable-http-mcp.md). No new process exists. The diagram source is not regenerated because the Archify CLI is not available in this environment: the one edge to add the next time it is regenerated is agent to factoryd over Streamable HTTP MCP (OAuth bearer), and the factoryd sublabel should read "HTTP API, stdio and HTTP MCP".
 
 ## Regenerate the interactive diagram
 

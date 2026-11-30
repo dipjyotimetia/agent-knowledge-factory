@@ -5,12 +5,14 @@ package auth
 import (
 	"context"
 	"crypto/subtle"
+	"encoding/json"
 	"errors"
 	"net/http"
 	"strings"
 
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/config"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/domain"
+	"github.com/google/uuid"
 )
 
 // Roles that the control API understands. None of them may merge a pull request.
@@ -79,16 +81,27 @@ func (a *Authenticator) Middleware(next http.Handler) http.Handler {
 		header := r.Header.Get("Authorization")
 		scheme, value, ok := strings.Cut(header, " ")
 		if !ok || !strings.EqualFold(scheme, "Bearer") || value == "" {
-			http.Error(w, "authentication required", http.StatusUnauthorized)
+			unauthenticated(w)
 			return
 		}
 		principal, ok := a.Authenticate(value)
 		if !ok {
-			http.Error(w, "authentication required", http.StatusUnauthorized)
+			unauthenticated(w)
 			return
 		}
 		ctx := context.WithValue(r.Context(), principalKey{}, principal)
 		next.ServeHTTP(w, r.WithContext(ctx))
+	})
+}
+
+// unauthenticated answers 401 in the V2 error shape. The legacy "error" field
+// is kept for clients that read it. The message never echoes the credential.
+func unauthenticated(w http.ResponseWriter) {
+	w.Header().Set("WWW-Authenticate", "Bearer")
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(http.StatusUnauthorized)
+	_ = json.NewEncoder(w).Encode(map[string]string{
+		"code": "unauthenticated", "message": "authentication required", "error": "authentication required", "request_id": uuid.NewString(),
 	})
 }
 
