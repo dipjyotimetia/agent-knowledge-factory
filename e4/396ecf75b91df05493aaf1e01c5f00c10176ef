@@ -1,0 +1,145 @@
+cmd/factory-worker/main.go
+  s_54729c6f92a474::t_36ffec9cab8f88 23,130-137,145
+cmd/factoryd/main.go
+  s_54729c6f92a474::t_a9f58ca89371a9 23,117
+cmd/kfactory/learning.go
+  s_54729c6f92a474::t_6fb0ced01a6e55 15,36,74,251-305
+docs/architecture.md
+  s_54729c6f92a474::t_573c33cfe98a4c 53-58
+docs/operations-guide.md
+  s_54729c6f92a474::t_6a211c310ca6e4 341-345,496,544,599-610,724
+docs/plan-status.md
+  s_54729c6f92a474::t_62ef9e80af2148 52-55
+docs/runbooks/agentic-curator.md
+  s_54729c6f92a474::t_489ada6e6408c7 116-119
+docs/runbooks/gap-discovery.md
+  s_54729c6f92a474::t_0dbaca5ac7899d 109
+docs/runbooks/procedure-mining.md
+  s_54729c6f92a474::t_472d19012468fb 1-90
+docs/security.md
+  s_54729c6f92a474::t_ba8b678b4e464a 152-168
+examples/banking/README.md
+  s_54729c6f92a474::t_7d332e615fa3ae 26-29
+examples/banking/config.yaml
+  s_54729c6f92a474::t_632e2e87eab83c 44-57
+examples/banking/evidence/event-verification-runbook.md
+  s_54729c6f92a474::t_711976efaf2b26 1-7
+examples/banking/experience/procedure-runs.json
+  s_54729c6f92a474::t_28b7cb063408b4 1-13
+internal/api/procedure_learning_test.go
+  s_54729c6f92a474::t_4dc7a139466578 1-105
+internal/config/config.go
+  s_54729c6f92a474::t_18ec25cbe929e3 451-457,512,647-649
+internal/config/config_test.go
+  s_54729c6f92a474::t_2567b270db0a9f 433-489
+internal/config/procedure.go
+  s_54729c6f92a474::t_f81a6451e0fa9b 1-152
+internal/curator/grounding.go
+  s_54729c6f92a474::t_e715d28fab4c94 428-430,697-701
+internal/curator/investigate.go
+  s_54729c6f92a474::t_ba44d2c6978acb 35-37,194-199
+internal/curator/procedure.go
+  s_54729c6f92a474::t_32ffba4b3055a2 1-190
+internal/curator/types.go
+  s_54729c6f92a474::t_90e72674adb63a 104
+internal/demo/procedure_live_test.go
+  s_54729c6f92a474::t_e4d3053a00f5f1 1-76
+internal/demo/procedure_test.go
+  s_54729c6f92a474::t_b60abf4d479233 1-460
+internal/knowledge/skills/procedure.go
+  s_54729c6f92a474::t_27aa71412cd2cf 1-180
+internal/knowledge/skills/skills.go
+  s_54729c6f92a474::t_0bd7818d8007ac 52-58,125
+internal/learning/discovery/dispatch.go
+  s_54729c6f92a474::t_e79ef545d994a7 7,91-102,105-131,169,257-266
+internal/learning/discovery/maintain.go
+  s_54729c6f92a474::t_8c4c6468212382 6,44-53,55-56,58,96-100
+internal/learning/discovery/scan.go
+  s_54729c6f92a474::t_39ab8881d836f7 48-64,72-84,174,180-184,204,229-240,260-262,509-510,530-536,544,548-553,567-574,611-684
+internal/learning/discovery/service.go
+  s_54729c6f92a474::t_939fd54b668ea9 56-68,74-117
+internal/learning/discovery/settings.go
+  s_54729c6f92a474::t_52b6536c3db323 61-68,80,83-90,119-142
+internal/learning/discovery/store.go
+  s_54729c6f92a474::t_a196c99180e854 34-36,173-177
+internal/learning/doc.go
+  s_54729c6f92a474::t_945539c85c04d4 13-15
+internal/learning/learningtest/learningtest.go
+  s_54729c6f92a474::t_f249b74fa5ff87 8,10,41-46,53-72,177-185,193-197
+internal/learning/procedure/db_test.go
+  s_54729c6f92a474::t_e6ca8a0f882bb6 1-573
+internal/learning/procedure/detector.go
+  s_54729c6f92a474::t_e34ac7d5997cb7 1-34
+internal/learning/procedure/doc.go
+  s_54729c6f92a474::t_2d054c4a20d1a9 1-28
+internal/learning/procedure/enable.go
+  s_54729c6f92a474::t_781c01c8b70ded 1-119
+internal/learning/procedure/hook.go
+  s_54729c6f92a474::t_b5c1415f6d06bd 1-255
+internal/learning/procedure/overlap.go
+  s_54729c6f92a474::t_ea4a2374eb54fd 1-250
+internal/learning/procedure/pgerr.go
+  s_54729c6f92a474::t_6da802098413e0 1-12
+internal/learning/procedure/policy.go
+  s_54729c6f92a474::t_badf8a32f5f2ea 1-82
+internal/learning/procedure/pure_test.go
+  s_54729c6f92a474::t_8a4f023050b8ea 1-185
+internal/learning/procedure/receipts.go
+  s_54729c6f92a474::t_a5eedb2d5121a8 1-191
+internal/learning/procedure/receipts_test.go
+  s_54729c6f92a474::t_68fb30327fab93 1-178
+internal/learning/procedure/reduce.go
+  s_54729c6f92a474::t_03d2474980dd9d 1-284
+internal/learning/procedure/rig_test.go
+  s_54729c6f92a474::t_77e5e933abd535 1-225
+internal/learning/procedure/store.go
+  s_54729c6f92a474::t_b11d810d0d1d23 1-236
+internal/learning/procedure/synth.go
+  s_54729c6f92a474::t_35b17a831fcaed 1-475
+internal/learning/procedure/synth_test.go
+  s_54729c6f92a474::t_0b6c4531e18e24 1-467
+internal/learning/procedure/types.go
+  s_54729c6f92a474::t_af27b36a043a51 1-145
+internal/learning/procedure/view.go
+  s_54729c6f92a474::t_24d2109587c532 1-52
+internal/learning/types.go
+  s_54729c6f92a474::t_098432bbc53ff6 90-100,222-224,237-238
+internal/storage/postgres/db.go
+  s_54729c6f92a474::t_487bf59a940943 220-222,246-260
+internal/workflows/agentic.go
+  s_54729c6f92a474::t_d52a349e376455 24-28,35-41,54,58-73,172-173,189-192,194,196-198
+internal/workflows/gate.go
+  s_54729c6f92a474::t_2aa8f599136674 9-10,56-58,397-435
+internal/workflows/investigation_activities.go
+  s_54729c6f92a474::t_764bede7510a0c 123
+internal/workflows/procedure_gate_test.go
+  s_54729c6f92a474::t_d89266a2d62ac9 1-95
+internal/workflows/steps.go
+  s_54729c6f92a474::t_e4353c945c837f 70-72,337,692-717,720
+migrations/017_procedure_mining.sql
+  s_54729c6f92a474::t_3f15aa12cfbda3 1-156
+schemas/curator-decision.schema.json
+  s_54729c6f92a474::t_d8cde7d5a86bf1 37
+schemas/examples/procedure-candidate.json
+  s_54729c6f92a474::t_60d07aa43e1844 1-37
+schemas/procedure-candidate.schema.json
+  s_54729c6f92a474::t_8e36435384429d 1-78
+schemas/schema_test.go
+  s_54729c6f92a474::t_f9cbd7e2b29fa5 34
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "e4396ecf75b91df05493aaf1e01c5f00c10176ef",
+  "prompts": {},
+  "sessions": {
+    "s_54729c6f92a474": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "8c144ad6-c1a2-4528-829a-60c970a4e6c3",
+        "model": "unknown"
+      },
+      "human_author": "Dipjyoti Metia <dipjyotimetia@gmail.com>"
+    }
+  }
+}
