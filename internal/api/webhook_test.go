@@ -12,11 +12,11 @@ import (
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/api"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/auth"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/config"
+	"github.com/dipjyotimetia/agent-knowledge-factory/internal/domain"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/publication"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/publish"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/storage/postgres"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/testutil"
-	"github.com/dipjyotimetia/agent-knowledge-factory/internal/workflows"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 )
@@ -26,7 +26,7 @@ type memReviews struct {
 	reconciles int
 }
 
-func (m *memReviews) Signal(context.Context, string, workflows.ReviewSignal) error {
+func (m *memReviews) Signal(context.Context, string, domain.ReviewSignal) error {
 	m.signals++
 	return nil
 }

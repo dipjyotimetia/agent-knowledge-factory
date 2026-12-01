@@ -12,8 +12,8 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/dipjyotimetia/agent-knowledge-factory/internal/domain"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/publication"
-	"github.com/dipjyotimetia/agent-knowledge-factory/internal/workflows"
 )
 
 // Sign returns the GitHub X-Hub-Signature-256 value for body.
@@ -34,7 +34,7 @@ func SignatureOK(secret string, body []byte, header string) bool {
 
 // ReviewSignaler delivers a review or head-change signal to the curator workflow.
 type ReviewSignaler interface {
-	Signal(ctx context.Context, gapID string, signal workflows.ReviewSignal) error
+	Signal(ctx context.Context, gapID string, signal domain.ReviewSignal) error
 	Reconcile(ctx context.Context) error
 }
 

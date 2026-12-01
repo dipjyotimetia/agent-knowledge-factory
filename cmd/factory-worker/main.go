@@ -337,15 +337,68 @@ func ensureSchedule(ctx context.Context, c client.Client, queue, id string, fn a
 	})
 }
 
-// createSchedule creates a schedule once. An existing schedule is left as it is,
-// so changing an interval means deleting the schedule and restarting the worker.
+// createSchedule reconciles a schedule with the current spec. AKF_PAUSE_INTAKE
+// pauses it. An operator pause with a different note is left paused.
 func createSchedule(ctx context.Context, c client.Client, opts client.ScheduleOptions) error {
-	_, err := c.ScheduleClient().Create(ctx, opts)
+	return reconcileSchedule(ctx, c.ScheduleClient(), opts, os.Getenv("AKF_PAUSE_INTAKE") == "1")
+}
+
+const pauseNote = "AKF_PAUSE_INTAKE"
+
+func reconcileSchedule(ctx context.Context, sc client.ScheduleClient, opts client.ScheduleOptions, paused bool) error {
+	_, err := sc.Create(ctx, opts)
 	var existing *serviceerror.AlreadyExists
-	if errors.As(err, &existing) || errors.Is(err, temporal.ErrScheduleAlreadyRunning) {
+	if err != nil && !errors.As(err, &existing) && !errors.Is(err, temporal.ErrScheduleAlreadyRunning) {
+		return err
+	}
+	handle := sc.GetHandle(ctx, opts.ID)
+	if err == nil {
+		if paused {
+			return handle.Pause(ctx, client.SchedulePauseOptions{Note: pauseNote})
+		}
 		return nil
 	}
-	return err
+	desc, err := handle.Describe(ctx)
+	if err != nil {
+		return err
+	}
+	if scheduleChanged(desc, opts) {
+		if err := handle.Update(ctx, client.ScheduleUpdateOptions{DoUpdate: func(client.ScheduleUpdateInput) (*client.ScheduleUpdate, error) {
+			return &client.ScheduleUpdate{Schedule: &client.Schedule{Action: opts.Action, Spec: &opts.Spec, Policy: &client.SchedulePolicies{Overlap: opts.Overlap}}}, nil
+		}}); err != nil {
+			return err
+		}
+	}
+	state := desc.Schedule.State
+	if paused {
+		return handle.Pause(ctx, client.SchedulePauseOptions{Note: pauseNote})
+	}
+	if state != nil && state.Paused && state.Note == pauseNote {
+		return handle.Unpause(ctx, client.ScheduleUnpauseOptions{Note: pauseNote})
+	}
+	return nil
+}
+
+func scheduleChanged(desc *client.ScheduleDescription, opts client.ScheduleOptions) bool {
+	if desc == nil || desc.Schedule.Spec == nil || len(desc.Schedule.Spec.Intervals) == 0 || len(opts.Spec.Intervals) == 0 {
+		return true
+	}
+	if desc.Schedule.Spec.Intervals[0].Every != opts.Spec.Intervals[0].Every {
+		return true
+	}
+	got, ok := desc.Schedule.Action.(*client.ScheduleWorkflowAction)
+	want, okWant := opts.Action.(*client.ScheduleWorkflowAction)
+	if !ok || !okWant {
+		return true
+	}
+	if got.TaskQueue != want.TaskQueue {
+		return true
+	}
+	// Workflow is a function on the client and a name after Describe. Compare
+	// only when both sides are strings so a function value is never compared.
+	named, namedOK := got.Workflow.(string)
+	wantName, wantOK := want.Workflow.(string)
+	return namedOK && wantOK && named != wantName
 }
 
 func pollInvestigations(ctx context.Context, log *slog.Logger, starter workflows.AttemptStarter) {

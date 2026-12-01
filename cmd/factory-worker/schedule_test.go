@@ -1,0 +1,83 @@
+package main
+
+import (
+	"context"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/mock"
+	"go.temporal.io/api/serviceerror"
+	"go.temporal.io/sdk/client"
+	"go.temporal.io/sdk/mocks"
+)
+
+func TestReconcileSchedule(t *testing.T) {
+	ctx := context.Background()
+	opts := client.ScheduleOptions{
+		ID:   "curation",
+		Spec: client.ScheduleSpec{Intervals: []client.ScheduleIntervalSpec{{Every: time.Minute}}},
+		Action: &client.ScheduleWorkflowAction{
+			ID: "curation", Workflow: "Drain", TaskQueue: "q",
+		},
+	}
+	same := &client.ScheduleDescription{Schedule: client.Schedule{
+		Spec:   &client.ScheduleSpec{Intervals: []client.ScheduleIntervalSpec{{Every: time.Minute}}},
+		Action: &client.ScheduleWorkflowAction{Workflow: "Drain", TaskQueue: "q"},
+		State:  &client.ScheduleState{},
+	}}
+
+	t.Run("create", func(t *testing.T) {
+		sc, handle := &mocks.ScheduleClient{}, &mocks.ScheduleHandle{}
+		sc.On("Create", mock.Anything, mock.Anything).Return(handle, nil)
+		sc.On("GetHandle", mock.Anything, "curation").Return(handle)
+		if err := reconcileSchedule(ctx, sc, opts, false); err != nil {
+			t.Fatal(err)
+		}
+	})
+	t.Run("unchanged", func(t *testing.T) {
+		sc, handle := &mocks.ScheduleClient{}, &mocks.ScheduleHandle{}
+		sc.On("Create", mock.Anything, mock.Anything).Return(nil, serviceerror.NewAlreadyExists("curation"))
+		sc.On("GetHandle", mock.Anything, "curation").Return(handle)
+		handle.On("Describe", mock.Anything).Return(same, nil)
+		if err := reconcileSchedule(ctx, sc, opts, false); err != nil {
+			t.Fatal(err)
+		}
+		handle.AssertNotCalled(t, "Update", mock.Anything, mock.Anything)
+		handle.AssertNotCalled(t, "Unpause", mock.Anything, mock.Anything)
+	})
+	t.Run("interval change", func(t *testing.T) {
+		sc, handle := &mocks.ScheduleClient{}, &mocks.ScheduleHandle{}
+		sc.On("Create", mock.Anything, mock.Anything).Return(nil, serviceerror.NewAlreadyExists("curation"))
+		sc.On("GetHandle", mock.Anything, "curation").Return(handle)
+		described := *same
+		described.Schedule.Spec = &client.ScheduleSpec{Intervals: []client.ScheduleIntervalSpec{{Every: 2 * time.Minute}}}
+		handle.On("Describe", mock.Anything).Return(&described, nil)
+		handle.On("Update", mock.Anything, mock.Anything).Return(nil)
+		if err := reconcileSchedule(ctx, sc, opts, false); err != nil {
+			t.Fatal(err)
+		}
+		handle.AssertCalled(t, "Update", mock.Anything, mock.Anything)
+	})
+	t.Run("pause", func(t *testing.T) {
+		sc, handle := &mocks.ScheduleClient{}, &mocks.ScheduleHandle{}
+		sc.On("Create", mock.Anything, mock.Anything).Return(nil, serviceerror.NewAlreadyExists("curation"))
+		sc.On("GetHandle", mock.Anything, "curation").Return(handle)
+		handle.On("Describe", mock.Anything).Return(same, nil)
+		handle.On("Pause", mock.Anything, client.SchedulePauseOptions{Note: pauseNote}).Return(nil)
+		if err := reconcileSchedule(ctx, sc, opts, true); err != nil {
+			t.Fatal(err)
+		}
+	})
+	t.Run("operator pause stays", func(t *testing.T) {
+		sc, handle := &mocks.ScheduleClient{}, &mocks.ScheduleHandle{}
+		sc.On("Create", mock.Anything, mock.Anything).Return(nil, serviceerror.NewAlreadyExists("curation"))
+		sc.On("GetHandle", mock.Anything, "curation").Return(handle)
+		described := *same
+		described.Schedule.State = &client.ScheduleState{Paused: true, Note: "operator hold"}
+		handle.On("Describe", mock.Anything).Return(&described, nil)
+		if err := reconcileSchedule(ctx, sc, opts, false); err != nil {
+			t.Fatal(err)
+		}
+		handle.AssertNotCalled(t, "Unpause", mock.Anything, mock.Anything)
+	})
+}

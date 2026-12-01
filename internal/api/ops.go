@@ -8,7 +8,7 @@ import (
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/auth"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/domain"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/publication"
-	"github.com/dipjyotimetia/agent-knowledge-factory/internal/workflows"
+	"github.com/dipjyotimetia/agent-knowledge-factory/internal/reviewview"
 	"github.com/jackc/pgx/v5"
 )
 
@@ -112,7 +112,7 @@ func (s *Server) decideGap(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "json rejected")
 		return
 	}
-	signal := workflows.ReviewSignal{Reason: body.Reason}
+	signal := domain.ReviewSignal{Reason: body.Reason}
 	switch body.Action {
 	case "reject":
 		signal.Rejected = true
@@ -161,53 +161,44 @@ func (s *Server) listProposals(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusForbidden, "forbidden")
 		return
 	}
-	s.queryJSON(w, r, `
-		SELECT id::text, decision, approval_status, coalesce(git_pr_url, '')
-		FROM proposals ORDER BY created_at DESC LIMIT 50
-	`)
+	reader := s.reviewReader()
+	if reader == nil {
+		writeError(w, http.StatusServiceUnavailable, "database is not configured")
+		return
+	}
+	rows, err := reader.Proposals(r.Context(), principal.WorkspaceID)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "internal error")
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"results": rows})
 }
 
 func (s *Server) listEvaluations(w http.ResponseWriter, r *http.Request) {
-	s.queryJSON(w, r, reviewEvaluationSQL)
-}
-
-func (s *Server) queryJSON(w http.ResponseWriter, r *http.Request, sql string) {
 	principal, ok := auth.FromContext(r.Context())
 	if !ok {
 		writeError(w, http.StatusUnauthorized, "authentication required")
 		return
 	}
-	if s.DB == nil {
+	reader := s.reviewReader()
+	if reader == nil {
 		writeError(w, http.StatusServiceUnavailable, "database is not configured")
 		return
 	}
-	var rowsOut []map[string]any
-	err := s.DB.WithWorkspace(r.Context(), principal.WorkspaceID, func(ctx context.Context, tx pgx.Tx) error {
-		rows, err := tx.Query(ctx, sql)
-		if err != nil {
-			return err
-		}
-		defer rows.Close()
-		for rows.Next() {
-			values, err := rows.Values()
-			if err != nil {
-				return err
-			}
-			descs := rows.FieldDescriptions()
-			item := map[string]any{}
-			for i, desc := range descs {
-				item[string(desc.Name)] = values[i]
-			}
-			rowsOut = append(rowsOut, item)
-		}
-		return rows.Err()
-	})
+	rows, err := reader.Evaluations(r.Context(), principal.WorkspaceID)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "internal error")
 		return
 	}
-	if rowsOut == nil {
-		rowsOut = []map[string]any{}
+	writeJSON(w, http.StatusOK, map[string]any{"results": rows})
+}
+
+func (s *Server) reviewReader() *reviewview.Reader {
+	if s.Review != nil {
+		return s.Review
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"results": rowsOut})
+	if s.DB == nil {
+		return nil
+	}
+	return &reviewview.Reader{DB: s.DB}
 }

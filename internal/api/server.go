@@ -20,6 +20,7 @@ import (
 	learningmetrics "github.com/dipjyotimetia/agent-knowledge-factory/internal/metrics/learning"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/publication"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/retrieval"
+	"github.com/dipjyotimetia/agent-knowledge-factory/internal/reviewview"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/storage/postgres"
 )
 
@@ -68,6 +69,7 @@ type Server struct {
 	GapIntake           *gaps.Service
 	StartGap            func(context.Context, string) error
 	DB                  Querier
+	Review              *reviewview.Reader
 	// Experience is the KF-26 ingestion service. Nil or disabled answers 503.
 	Experience *experience.Service
 	// Learning is the KF-27 candidate reader. Nil or disabled answers 503.

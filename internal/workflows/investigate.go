@@ -2,6 +2,7 @@ package workflows
 
 import (
 	"errors"
+	"fmt"
 	"time"
 
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/investigation"
@@ -69,6 +70,7 @@ func InvestigateGapWorkflowV2(ctx workflow.Context, run InvestigationRun) error 
 			return failInvestigation(ctx, run.Input, err)
 		}
 	}
+	failures := 0
 	for checks := 0; ctx.Err() == nil; checks++ {
 		if checks >= 48 || workflow.GetInfo(ctx).GetContinueAsNewSuggested() {
 			run.ReviewOnly = true
@@ -81,12 +83,19 @@ func InvestigateGapWorkflowV2(ctx workflow.Context, run InvestigationRun) error 
 		}
 		var review ReviewState
 		if err := workflow.ExecuteActivity(ctx, activities.CheckInvestigationReview, run.Input, run.RejectRequested).Get(ctx, &review); err == nil {
+			failures = 0
 			run.RejectRequested = false
 			if review.State == "completed" || review.State == "cancelled" || review.State == "failed" {
 				return nil
 			}
 		} else if ctx.Err() != nil {
 			return ctx.Err()
+		} else {
+			failures++
+			workflow.GetLogger(ctx).Warn("review check failed", "error_type", fmt.Sprintf("%T", err), "consecutive_failures", failures)
+			if workflow.GetVersion(ctx, "review-check-escalation", workflow.DefaultVersion, 1) == 1 && failures >= 24 {
+				return failInvestigation(ctx, run.Input, err)
+			}
 		}
 		waiter, cancel := workflow.WithCancel(ctx)
 		timer := workflow.NewTimer(waiter, time.Hour)

@@ -4,9 +4,12 @@ package postgres
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io/fs"
+	"os"
 	"strings"
 	"time"
 
@@ -150,6 +153,10 @@ func (db *DB) Migrate(ctx context.Context, files fs.FS) error {
 		return fmt.Errorf("acquire: %w", err)
 	}
 	defer conn.Release()
+	if _, err := conn.Exec(ctx, `SELECT pg_advisory_lock(hashtext('akf:migrate'))`); err != nil {
+		return fmt.Errorf("migration lock: %w", err)
+	}
+	defer func() { _, _ = conn.Exec(context.Background(), `SELECT pg_advisory_unlock(hashtext('akf:migrate'))`) }()
 	if err := execSimple(ctx, conn.Conn(), `
 		CREATE TABLE IF NOT EXISTS schema_migrations (
 			version TEXT PRIMARY KEY,
@@ -157,10 +164,20 @@ func (db *DB) Migrate(ctx context.Context, files fs.FS) error {
 		)`); err != nil {
 		return fmt.Errorf("schema_migrations: %w", err)
 	}
+	if err := execSimple(ctx, conn.Conn(), `ALTER TABLE schema_migrations ADD COLUMN IF NOT EXISTS checksum text`); err != nil {
+		return fmt.Errorf("schema_migrations checksum: %w", err)
+	}
 	entries, err := fs.ReadDir(files, ".")
 	if err != nil {
 		return fmt.Errorf("read migrations: %w", err)
 	}
+	type pendingMigration struct {
+		name string
+		body []byte
+		sum  string
+	}
+	var pending []pendingMigration
+	highest := ""
 	for _, entry := range entries {
 		if entry.IsDir() || !strings.HasSuffix(entry.Name(), ".sql") {
 			continue
@@ -169,21 +186,41 @@ func (db *DB) Migrate(ctx context.Context, files fs.FS) error {
 		if strings.ContainsAny(name, "'\\") {
 			return fmt.Errorf("migration name %q is not safe to record", name)
 		}
-		var applied bool
-		if err := db.pool.QueryRow(ctx, "SELECT true FROM schema_migrations WHERE version = $1", name).Scan(&applied); err != nil && !errors.Is(err, pgx.ErrNoRows) {
-			return fmt.Errorf("migration status %s: %w", name, err)
-		}
-		if applied {
-			continue
-		}
 		body, err := fs.ReadFile(files, name)
 		if err != nil {
 			return fmt.Errorf("read migration %s: %w", name, err)
 		}
-		script := "BEGIN;\n" + string(body) + "\nINSERT INTO schema_migrations (version) VALUES ('" + name + "');\nCOMMIT;\n"
+		digest := sha256.Sum256(body)
+		sum := hex.EncodeToString(digest[:])
+		var stored *string
+		err = conn.QueryRow(ctx, `SELECT checksum FROM schema_migrations WHERE version = $1`, name).Scan(&stored)
+		if errors.Is(err, pgx.ErrNoRows) {
+			pending = append(pending, pendingMigration{name: name, body: body, sum: sum})
+			continue
+		}
+		if err != nil {
+			return fmt.Errorf("migration status %s: %w", name, err)
+		}
+		if stored == nil || *stored == "" {
+			if _, err := conn.Exec(ctx, `UPDATE schema_migrations SET checksum = $2 WHERE version = $1`, name, sum); err != nil {
+				return fmt.Errorf("backfill checksum %s: %w", name, err)
+			}
+		} else if *stored != sum {
+			return fmt.Errorf("migration %s changed after it was applied", name)
+		}
+		if name > highest {
+			highest = name
+		}
+	}
+	allowOutOfOrder := os.Getenv("AKF_ALLOW_OUT_OF_ORDER_MIGRATIONS") == "1"
+	for _, migration := range pending {
+		if highest != "" && migration.name < highest && !allowOutOfOrder {
+			return fmt.Errorf("out-of-order migration %s", migration.name)
+		}
+		script := "BEGIN;\n" + string(migration.body) + "\nINSERT INTO schema_migrations (version, checksum) VALUES ('" + migration.name + "', '" + migration.sum + "');\nCOMMIT;\n"
 		if err := execSimple(ctx, conn.Conn(), script); err != nil {
 			_ = execSimple(ctx, conn.Conn(), "ROLLBACK")
-			return fmt.Errorf("apply %s: %w", name, err)
+			return fmt.Errorf("apply %s: %w", migration.name, err)
 		}
 	}
 	return nil

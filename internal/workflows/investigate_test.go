@@ -104,6 +104,27 @@ func TestRetainWorkspaceHeartbeatTimeout(t *testing.T) {
 	}
 }
 
+func TestReviewCheckEscalatesAfterRepeatedFailures(t *testing.T) {
+	var suite testsuite.WorkflowTestSuite
+	activities := &InvestigationActivities{}
+	env := suite.NewTestWorkflowEnvironment()
+	env.OnActivity(activities.CheckInvestigationReview, mock.Anything, mock.Anything, mock.Anything).Return(ReviewState{}, errors.New("review down"))
+	env.OnActivity(activities.FailInvestigation, mock.Anything, mock.Anything).Return(nil)
+	env.ExecuteWorkflow(InvestigateGapWorkflowV2, InvestigationRun{ReviewOnly: true})
+	if err := env.GetWorkflowError(); err == nil {
+		t.Fatal("repeated review failures were ignored")
+	}
+
+	env = suite.NewTestWorkflowEnvironment()
+	env.OnGetVersion("review-check-escalation", workflow.DefaultVersion, 1).Return(workflow.DefaultVersion)
+	env.OnActivity(activities.CheckInvestigationReview, mock.Anything, mock.Anything, mock.Anything).Return(ReviewState{}, errors.New("review down"))
+	env.ExecuteWorkflow(InvestigateGapWorkflowV2, InvestigationRun{ReviewOnly: true})
+	err := env.GetWorkflowError()
+	if err == nil || !workflow.IsContinueAsNewError(err) {
+		t.Fatalf("default version err = %v", err)
+	}
+}
+
 func TestOpenRejectsProviderTokenBeforePullRequest(t *testing.T) {
 	token := "ghs_" + strings.Repeat("a", 36)
 	repo := publish.NewMemory("base", map[string]string{"guide.md": "clean text\n"})

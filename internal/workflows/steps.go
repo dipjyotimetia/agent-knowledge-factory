@@ -33,16 +33,9 @@ import (
 // SignalReview is the durable signal sent by a verified webhook.
 const SignalReview = "review"
 
-// ReviewSignal is what a human did. Merged is not trusted until DefaultHead matches.
-// HeadChanged asks the workflow to revalidate the current pull-request head.
-type ReviewSignal struct {
-	Merged      bool
-	Rejected    bool
-	HeadChanged bool
-	MergeSHA    string
-	HeadSHA     string
-	Reason      string
-}
+// ReviewSignal is what a human did. The alias keeps Temporal payloads identical
+// to the historical workflow type.
+type ReviewSignal = domain.ReviewSignal
 
 // Steps are the side effects of curation.
 type Steps struct {
