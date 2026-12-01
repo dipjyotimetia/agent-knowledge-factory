@@ -3,7 +3,6 @@ package demo_test
 import (
 	"context"
 	"encoding/json"
-	"os"
 	"sync"
 	"testing"
 	"time"
@@ -41,10 +40,7 @@ func (s *liveStarter) StartInvestigation(_ context.Context, id string) error {
 // the schedule is created once with the documented interval and overlap policy.
 // It is skipped unless TEMPORAL_ADDRESS is set.
 func Test27LiveDiscoveryRestartAndSchedule(t *testing.T) {
-	address := os.Getenv("TEMPORAL_ADDRESS")
-	if address == "" {
-		t.Skip("TEMPORAL_ADDRESS is unset")
-	}
+	address := testutil.TemporalAddress(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer cancel()
 	admin, app := testutil.OpenMigrated(t)

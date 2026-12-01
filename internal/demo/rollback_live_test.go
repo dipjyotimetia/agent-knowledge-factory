@@ -34,10 +34,7 @@ import (
 // investigation, and an operator resume under a reviewed remediation lets the
 // queued attempt dispatch again.
 func Test25LiveRollbackSurvivesWorkerRestartAndResume(t *testing.T) {
-	address := os.Getenv("TEMPORAL_ADDRESS")
-	if address == "" {
-		t.Skip("TEMPORAL_ADDRESS is unset")
-	}
+	address := testutil.TemporalAddress(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer cancel()
 	admin, app := testutil.OpenMigrated(t)

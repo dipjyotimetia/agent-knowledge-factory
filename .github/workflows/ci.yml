@@ -105,6 +105,7 @@ jobs:
     env:
       AKF_TEST_ADMIN_DSN: postgres://akf:akf@127.0.0.1:5432/akf?sslmode=disable
       TEMPORAL_ADDRESS: 127.0.0.1:7233
+      AKF_REQUIRE_LIVE: "1"
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-go@v7
@@ -120,8 +121,21 @@ jobs:
           done
           echo "temporal did not accept connections"
           exit 1
-      - name: full loop on Temporal
-        run: go test -race -count=1 -p 1 -run 'TestLiveTemporalLoop|Test23RestartDuringBankingReviewAndReplay' ./internal/demo/
+      - name: live Temporal tests
+        run: go test -race -count=1 -p 1 -timeout 30m -run 'Live|Test23RestartDuringBankingReviewAndReplay' ./internal/demo/ -json | tee live.json
+      - name: fail when a live test was skipped
+        run: |
+          if jq -e 'select(.Action=="skip" and .Test)' live.json >/dev/null; then
+            echo "a live Temporal test was skipped"
+            jq -c 'select(.Action=="skip" and .Test)' live.json
+            exit 1
+          fi
+      - name: upload the live test log
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: live-temporal
+          path: live.json
 
   # The V2 banking showcase (KF-38): the deterministic six-scenario suite on a
   # real PostgreSQL under the RLS role, the Temporal test environment and a live

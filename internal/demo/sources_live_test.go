@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
-	"os"
 	"strings"
 	"sync"
 	"testing"
@@ -28,10 +27,7 @@ import (
 // workflow history replays deterministically without a token, a cursor or
 // message text. It is skipped unless TEMPORAL_ADDRESS is set.
 func Test31LiveSyncSourcesRestartAndReplay(t *testing.T) {
-	address := os.Getenv("TEMPORAL_ADDRESS")
-	if address == "" {
-		t.Skip("TEMPORAL_ADDRESS is unset")
-	}
+	address := testutil.TemporalAddress(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer cancel()
 	admin, app := testutil.OpenMigrated(t)
