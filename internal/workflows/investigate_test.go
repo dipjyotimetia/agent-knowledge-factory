@@ -64,6 +64,46 @@ func TestContinueAsNewCarriesBufferedRejection(t *testing.T) {
 	}
 }
 
+func TestRetainWorkspaceHeartbeatTimeout(t *testing.T) {
+	var suite testsuite.WorkflowTestSuite
+	env := suite.NewTestWorkflowEnvironment()
+	env.SetTestTimeout(2 * time.Minute)
+	activities := &InvestigationActivities{}
+	env.OnActivity(activities.RetainWorkspace, mock.Anything, mock.Anything).Return(func(ctx context.Context, _ string) error {
+		return heartbeatWhile(ctx, 10*time.Second, func(ctx context.Context) error {
+			deadline := time.NewTimer(40 * time.Second)
+			defer deadline.Stop()
+			select {
+			case <-ctx.Done():
+				return ctx.Err()
+			case <-deadline.C:
+				return nil
+			}
+		})
+	})
+	env.ExecuteWorkflow(RetainWorkspaceWorkflowV2, "fixture")
+	if err := env.GetWorkflowError(); err != nil {
+		t.Fatal(err)
+	}
+
+	env = suite.NewTestWorkflowEnvironment()
+	env.SetTestTimeout(2 * time.Minute)
+	env.OnActivity(activities.RetainWorkspace, mock.Anything, mock.Anything).Return(func(ctx context.Context, _ string) error {
+		deadline := time.NewTimer(40 * time.Second)
+		defer deadline.Stop()
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-deadline.C:
+			return nil
+		}
+	})
+	env.ExecuteWorkflow(RetainWorkspaceWorkflowV2, "fixture")
+	if err := env.GetWorkflowError(); err == nil {
+		t.Fatal("a non-heartbeating activity survived the heartbeat timeout")
+	}
+}
+
 func TestOpenRejectsProviderTokenBeforePullRequest(t *testing.T) {
 	token := "ghs_" + strings.Repeat("a", 36)
 	repo := publish.NewMemory("base", map[string]string{"guide.md": "clean text\n"})

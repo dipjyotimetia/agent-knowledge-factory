@@ -295,7 +295,7 @@ func Test22HeadRecheckAndConcurrentGenerationCAS(t *testing.T) {
 		reads <- nil
 	}()
 	cleaned := make(chan error, 1)
-	go func() { cleaned <- svc.DB.EnforceRetention(ctx, svc.Workspace) }()
+	go func() { cleaned <- svc.DB.EnforceRetention(ctx, svc.Workspace, postgres.RetentionOptions{}) }()
 	for _, candidate := range []Receipt{a, b} {
 		go func() {
 			_, err := svc.Promote(ctx, candidate.CandidateID, base.Generation)

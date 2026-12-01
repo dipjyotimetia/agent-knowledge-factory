@@ -10,6 +10,8 @@ import (
 	"maps"
 	"net"
 	"net/http"
+	"os"
+	"strconv"
 	"strings"
 	"time"
 
@@ -19,6 +21,7 @@ import (
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/investigation"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/publication"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/publish"
+	"github.com/dipjyotimetia/agent-knowledge-factory/internal/storage/postgres"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/traces"
 	"github.com/jackc/pgx/v5"
 	"go.temporal.io/sdk/activity"
@@ -353,6 +356,16 @@ func (a *InvestigationActivities) endInvestigation(ctx context.Context, in inves
 }
 
 func (a *InvestigationActivities) CheckInvestigationReview(ctx context.Context, in investigation.Input, reject bool) (ReviewState, error) {
+	var out ReviewState
+	err := heartbeatWhile(ctx, 10*time.Second, func(ctx context.Context) error {
+		var callErr error
+		out, callErr = a.checkInvestigationReview(ctx, in, reject)
+		return callErr
+	})
+	return out, err
+}
+
+func (a *InvestigationActivities) checkInvestigationReview(ctx context.Context, in investigation.Input, reject bool) (ReviewState, error) {
 	review, err := a.Store.ReviewClock(ctx, in)
 	out := ReviewState{State: review.State, ReviewAt: review.At, Reminded: review.Reminded}
 	if err != nil {
@@ -421,6 +434,16 @@ func (a *InvestigationActivities) CheckInvestigationReview(ctx context.Context, 
 }
 
 func (a *InvestigationActivities) DrainInvestigationPage(ctx context.Context, in DrainInvestigationsInput) (string, error) {
+	var next string
+	err := heartbeatWhile(ctx, 10*time.Second, func(ctx context.Context) error {
+		var callErr error
+		next, callErr = a.drainInvestigationPage(ctx, in)
+		return callErr
+	})
+	return next, err
+}
+
+func (a *InvestigationActivities) drainInvestigationPage(ctx context.Context, in DrainInvestigationsInput) (string, error) {
 	if in.WorkspaceID != a.Store.Workspace {
 		return "", safeActivityError(investigation.ErrMismatch)
 	}
@@ -455,13 +478,51 @@ func (a *InvestigationActivities) DrainInvestigationPage(ctx context.Context, in
 }
 
 func (a *InvestigationActivities) RetainWorkspace(ctx context.Context, workspace string) error {
-	if workspace != a.Store.Workspace {
-		return safeActivityError(investigation.ErrMismatch)
+	return heartbeatWhile(ctx, 10*time.Second, func(ctx context.Context) error {
+		if workspace != a.Store.Workspace {
+			return safeActivityError(investigation.ErrMismatch)
+		}
+		if err := a.Store.DB.EnforceRetention(ctx, workspace, postgres.RetentionOptions{BatchSize: retentionBatch(), Heartbeat: func() { activity.RecordHeartbeat(ctx) }}); err != nil {
+			return safeActivityError(fmt.Errorf("retention: %w", err))
+		}
+		return nil
+	})
+}
+
+func retentionBatch() int {
+	if raw := os.Getenv("AKF_RETENTION_BATCH"); raw != "" {
+		if n, err := strconv.Atoi(raw); err == nil && n > 0 {
+			return n
+		}
 	}
-	if err := a.Store.DB.EnforceRetention(ctx, workspace); err != nil {
-		return safeActivityError(fmt.Errorf("retention: %w", err))
+	return 1000
+}
+
+// heartbeatWhile records an activity heartbeat while fn runs. It does nothing
+// outside an activity.
+func heartbeatWhile(ctx context.Context, every time.Duration, fn func(context.Context) error) error {
+	if !activity.IsActivity(ctx) {
+		return fn(ctx)
 	}
-	return nil
+	if every <= 0 {
+		every = 10 * time.Second
+	}
+	stop := make(chan struct{})
+	go func() {
+		ticker := time.NewTicker(every)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-stop:
+				return
+			case <-ticker.C:
+				activity.RecordHeartbeat(ctx)
+			}
+		}
+	}()
+	err := fn(ctx)
+	close(stop)
+	return err
 }
 
 // captureMerged records the human edits of a merged proposal (KF-29) and marks

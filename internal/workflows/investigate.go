@@ -29,8 +29,19 @@ type ReviewState struct {
 func activityOptions(ctx workflow.Context) workflow.Context {
 	return workflow.WithActivityOptions(ctx, workflow.ActivityOptions{
 		StartToCloseTimeout: 3 * time.Minute, HeartbeatTimeout: 35 * time.Second, WaitForCancellation: true,
-		RetryPolicy: &temporal.RetryPolicy{InitialInterval: time.Second, BackoffCoefficient: 2, MaximumInterval: 15 * time.Second, MaximumAttempts: 4},
+		RetryPolicy: activityRetry(),
 	})
+}
+
+func longActivityOptions(ctx workflow.Context) workflow.Context {
+	return workflow.WithActivityOptions(ctx, workflow.ActivityOptions{
+		StartToCloseTimeout: 15 * time.Minute, HeartbeatTimeout: 35 * time.Second, WaitForCancellation: true,
+		RetryPolicy: activityRetry(),
+	})
+}
+
+func activityRetry() *temporal.RetryPolicy {
+	return &temporal.RetryPolicy{InitialInterval: time.Second, BackoffCoefficient: 2, MaximumInterval: 15 * time.Second, MaximumAttempts: 4}
 }
 
 // InvestigateGapWorkflowV2 keeps proposal, evidence and tree bytes in activities.
@@ -114,7 +125,7 @@ type DrainInvestigationsInput struct {
 
 // DrainInvestigationsWorkflowV2 pages canonical gaps into the same queue as intake.
 func DrainInvestigationsWorkflowV2(ctx workflow.Context, in DrainInvestigationsInput) error {
-	ctx = activityOptions(ctx)
+	ctx = longActivityOptions(ctx)
 	var activities *InvestigationActivities
 	for range 10 {
 		var next string
@@ -134,7 +145,7 @@ func DrainInvestigationsWorkflowV2(ctx workflow.Context, in DrainInvestigationsI
 
 // RetainWorkspaceWorkflowV2 has its own idempotent activity and schedule.
 func RetainWorkspaceWorkflowV2(ctx workflow.Context, workspace string) error {
-	ctx = activityOptions(ctx)
+	ctx = longActivityOptions(ctx)
 	var activities *InvestigationActivities
 	return workflow.ExecuteActivity(ctx, activities.RetainWorkspace, workspace).Get(ctx, nil)
 }

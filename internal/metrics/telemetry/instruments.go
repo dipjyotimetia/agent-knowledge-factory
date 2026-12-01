@@ -40,4 +40,17 @@ var (
 		Label{"mode", replayModes}, Label{"outcome", replayOutcomes})
 	// BranchRulesetProtected is 1 when the worker last saw a ruleset the App cannot bypass, and 0 otherwise.
 	BranchRulesetProtected = Default.NewGauge("akf_branch_ruleset_protected", "1 when the knowledge default branch ruleset blocks the GitHub App.")
+	// RetentionRowsDeleted counts rows removed by retention, by table.
+	RetentionRowsDeleted = Default.NewCounter("akf_retention_rows_deleted_total", "Rows deleted by workspace retention, by table.",
+		Label{"table", retentionTables})
+	// RetentionRuns counts retention passes.
+	RetentionRuns = Default.NewCounter("akf_retention_runs_total", "Workspace retention passes by result.",
+		Label{"result", []string{"ok", "error"}})
 )
+
+var retentionTables = []string{
+	"publication_candidates", "knowledge_items", "trace_records", "curator_payloads",
+	"experience_events", "experience_run_summaries", "ingestion_receipts", "query_logs",
+	"evidence_links", "source_snapshots", "source_sync_runs", "source_changes",
+	"knowledge_claims", "feedback", "learning_candidates", "webhook_deliveries",
+}
