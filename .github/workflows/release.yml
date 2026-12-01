@@ -29,7 +29,7 @@ jobs:
           go version -m dist/factoryd > dist/factoryd.version
           go version -m dist/factory-worker > dist/factory-worker.version
           go version -m dist/kfactory > dist/kfactory.version
-      - uses: sigstore/cosign-installer@d58896d6a1865668819e1d91763c7751a165e159 # v3.9.2
+      - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
       - name: sign binaries
         run: |
           cosign sign-blob --yes --bundle dist/factoryd.bundle dist/factoryd
