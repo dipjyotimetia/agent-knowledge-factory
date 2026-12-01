@@ -69,6 +69,21 @@ func TestHealthAndWorkspaceScope(t *testing.T) {
 	}
 }
 
+func TestAgentCannotListProposals(t *testing.T) {
+	authn, err := auth.New([]config.Token{{Token: "agent-secret", WorkspaceID: "banking-demo", Role: "agent", ActorID: "alice"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv := api.New(nil, nil, nil, authn)
+	req := httptest.NewRequest(http.MethodGet, "/v1/proposals", nil)
+	req.Header.Set("Authorization", "Bearer agent-secret")
+	rec := httptest.NewRecorder()
+	srv.Handler().ServeHTTP(rec, req)
+	if rec.Code != http.StatusForbidden {
+		t.Fatalf("status %d body %s", rec.Code, rec.Body)
+	}
+}
+
 func TestReadyzFailure(t *testing.T) {
 	srv := api.New(nil, readyFunc(func(context.Context) error { return errors.New("down") }), nil, nil)
 	rec := httptest.NewRecorder()

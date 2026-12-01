@@ -60,6 +60,9 @@ func main() {
 		log.Error("config", "err", err)
 		os.Exit(1)
 	}
+	for _, warning := range cfg.Warnings {
+		log.Warn(warning)
+	}
 	if cfg.DatabaseURL == "" {
 		log.Error("AKF_DATABASE_URL is required to run activities")
 		os.Exit(1)

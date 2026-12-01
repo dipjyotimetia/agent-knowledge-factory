@@ -4,6 +4,7 @@ package auth
 
 import (
 	"context"
+	"crypto/sha256"
 	"crypto/subtle"
 	"encoding/json"
 	"errors"
@@ -37,16 +38,22 @@ func FromContext(ctx context.Context) (Principal, bool) {
 	return p, ok
 }
 
-// Authenticator matches bearer tokens in constant time relative to each
-// configured token's length. Token count is expected to stay small.
+type tokenEntry struct {
+	digest    [32]byte
+	principal Principal
+}
+
+// Authenticator stores only SHA-256 digests of bearer tokens. It compares a
+// presented digest with every entry and keeps the first match.
 type Authenticator struct {
-	tokens []config.Token
+	entries []tokenEntry
 }
 
 // New builds an authenticator. Empty token lists are allowed; every request
-// then fails authentication.
+// then fails authentication. The raw token is not retained.
 func New(tokens []config.Token) (*Authenticator, error) {
-	seen := map[string]struct{}{}
+	seen := map[[32]byte]struct{}{}
+	entries := make([]tokenEntry, 0, len(tokens))
 	for _, token := range tokens {
 		if token.ActorID != "" && !domain.ValidClientActorID(token.ActorID) {
 			return nil, errors.New("invalid token actor id")
@@ -54,25 +61,39 @@ func New(tokens []config.Token) (*Authenticator, error) {
 		if token.Token == "" {
 			return nil, errors.New("empty token")
 		}
-		if _, ok := seen[token.Token]; ok {
+		digest := sha256.Sum256([]byte(token.Token))
+		if _, ok := seen[digest]; ok {
 			return nil, errors.New("duplicate token")
 		}
-		seen[token.Token] = struct{}{}
+		seen[digest] = struct{}{}
 		if err := domain.ValidateWorkspaceID(token.WorkspaceID); err != nil {
 			return nil, err
 		}
+		entries = append(entries, tokenEntry{
+			digest:    digest,
+			principal: Principal{WorkspaceID: token.WorkspaceID, Role: token.Role, ActorID: token.ActorID},
+		})
 	}
-	return &Authenticator{tokens: tokens}, nil
+	return &Authenticator{entries: entries}, nil
 }
 
-// Authenticate returns the principal for a raw bearer token.
+// Authenticate returns the principal for a raw bearer token. Every stored
+// digest is compared. The loop does not return on the first match.
 func (a *Authenticator) Authenticate(presented string) (Principal, bool) {
-	for _, token := range a.tokens {
-		if subtle.ConstantTimeCompare([]byte(token.Token), []byte(presented)) == 1 {
-			return Principal{WorkspaceID: token.WorkspaceID, Role: token.Role, ActorID: token.ActorID}, true
+	sum := sha256.Sum256([]byte(presented))
+	var found Principal
+	matched := 0
+	for i := range a.entries {
+		eq := subtle.ConstantTimeCompare(a.entries[i].digest[:], sum[:])
+		if eq == 1 && matched == 0 {
+			found = a.entries[i].principal
 		}
+		matched |= eq
 	}
-	return Principal{}, false
+	if matched == 0 {
+		return Principal{}, false
+	}
+	return found, true
 }
 
 // Middleware requires Authorization: Bearer <token>.

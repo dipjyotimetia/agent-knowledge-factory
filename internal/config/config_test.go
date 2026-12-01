@@ -70,6 +70,38 @@ func TestDatabaseAndHTTPTimeouts(t *testing.T) {
 	}
 }
 
+func TestTokenStrengthAndMissingEnv(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "config.yaml")
+	body := "workspace:\n  workspace_id: banking-demo\ntokens:\n  - token: short-token\n    workspace_id: banking-demo\n    role: agent\n  - token_env: AKF_MISSING_TOKEN\n    workspace_id: banking-demo\n    role: curator\n"
+	if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Load(path, func(string) string { return "" }); err == nil || !strings.Contains(err.Error(), "shorter than 32") {
+		t.Fatalf("short token err = %v", err)
+	}
+	cfg, err := Load(path, func(key string) string {
+		if key == "AKF_DEV" {
+			return "1"
+		}
+		return ""
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(cfg.Tokens) != 1 || cfg.Tokens[0].Token != "short-token" {
+		t.Fatalf("dev tokens %+v", cfg.Tokens)
+	}
+	found := false
+	for _, warning := range cfg.Warnings {
+		if strings.Contains(warning, "banking-demo/curator") && strings.Contains(warning, "AKF_MISSING_TOKEN is unset") {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("warnings %+v", cfg.Warnings)
+	}
+}
+
 func TestLoadDevTokensRequireExplicitDevMode(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "config.yaml")
@@ -94,7 +126,7 @@ dev_tokens:
 	lookup := func(key string) string {
 		switch key {
 		case "AKF_AGENT_TOKEN":
-			return "from-env"
+			return "from-env-token-0123456789abcdefx"
 		default:
 			return ""
 		}
@@ -106,7 +138,7 @@ dev_tokens:
 	if cfg.Dev {
 		t.Fatal("dev mode enabled without AKF_DEV")
 	}
-	if len(cfg.Tokens) != 1 || cfg.Tokens[0].Token != "from-env" || cfg.Tokens[0].Role != "agent" {
+	if len(cfg.Tokens) != 1 || cfg.Tokens[0].Token != "from-env-token-0123456789abcdefx" || cfg.Tokens[0].Role != "agent" {
 		t.Fatalf("tokens = %+v", cfg.Tokens)
 	}
 	lookupDev := func(key string) string {
@@ -227,7 +259,7 @@ func TestOperatorIdentityIsConfiguredAndSeparated(t *testing.T) {
 stdio:
   actor_id: local-agent
 tokens:
-  - token: reviewer-secret
+  - token: reviewer-secret-0123456789abcdef
     actor_id: reviewer-bob
     workspace_id: banking-demo
     role: reviewer

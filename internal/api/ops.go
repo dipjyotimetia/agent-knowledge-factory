@@ -33,7 +33,20 @@ func (s *Server) listGaps(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusServiceUnavailable, "gap store is not configured")
 		return
 	}
-	items, err := s.Gaps.List(r.Context(), principal.WorkspaceID)
+	var items []domain.Gap
+	var err error
+	if principal.Role == auth.RoleAgent {
+		reader, ok := s.Gaps.(interface {
+			ListForAgent(context.Context, string, string) ([]domain.Gap, error)
+		})
+		if !ok {
+			writeError(w, http.StatusForbidden, "forbidden")
+			return
+		}
+		items, err = reader.ListForAgent(r.Context(), principal.WorkspaceID, "actor:"+principal.ActorID)
+	} else {
+		items, err = s.Gaps.List(r.Context(), principal.WorkspaceID)
+	}
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "internal error")
 		return
@@ -54,7 +67,20 @@ func (s *Server) showGap(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusServiceUnavailable, "gap store is not configured")
 		return
 	}
-	gap, err := s.Gaps.Status(r.Context(), principal.WorkspaceID, r.PathValue("id"))
+	var gap domain.Gap
+	var err error
+	if principal.Role == auth.RoleAgent {
+		reader, ok := s.Gaps.(interface {
+			StatusForAgent(context.Context, string, string, string) (domain.Gap, error)
+		})
+		if !ok {
+			writeError(w, http.StatusForbidden, "forbidden")
+			return
+		}
+		gap, err = reader.StatusForAgent(r.Context(), principal.WorkspaceID, r.PathValue("id"), "actor:"+principal.ActorID)
+	} else {
+		gap, err = s.Gaps.Status(r.Context(), principal.WorkspaceID, r.PathValue("id"))
+	}
 	if err != nil {
 		writeError(w, http.StatusNotFound, "gap not found")
 		return
@@ -126,6 +152,15 @@ func (s *Server) decideGap(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) listProposals(w http.ResponseWriter, r *http.Request) {
+	principal, ok := auth.FromContext(r.Context())
+	if !ok {
+		writeError(w, http.StatusUnauthorized, "authentication required")
+		return
+	}
+	if principal.Role != auth.RoleCurator && principal.Role != auth.RoleReviewer {
+		writeError(w, http.StatusForbidden, "forbidden")
+		return
+	}
 	s.queryJSON(w, r, `
 		SELECT id::text, decision, approval_status, coalesce(git_pr_url, '')
 		FROM proposals ORDER BY created_at DESC LIMIT 50

@@ -113,6 +113,9 @@ func main() {
 	if cfg.Dev {
 		log.Warn("AKF_DEV is enabled; development tokens are accepted and must not be used in production")
 	}
+	for _, warning := range cfg.Warnings {
+		log.Warn(warning)
+	}
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
 

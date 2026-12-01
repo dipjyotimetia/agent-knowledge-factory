@@ -658,6 +658,7 @@ type Config struct {
 	Metrics              Metrics
 	Operator             Operator
 	MCP                  MCP
+	Warnings             []string
 }
 
 type fileConfig struct {
@@ -862,18 +863,20 @@ func Load(path string, lookup Lookup) (Config, error) {
 			return Config{}, fmt.Errorf("invalid trace run owner binding")
 		}
 	}
-	tokens, err := resolveTokens(file.Tokens, lookup)
+	var warnings []string
+	tokens, err := resolveTokens(file.Tokens, lookup, cfg.Dev, &warnings)
 	if err != nil {
 		return Config{}, err
 	}
 	if cfg.Dev {
-		devTokens, err := resolveTokens(file.DevTokens, lookup)
+		devTokens, err := resolveTokens(file.DevTokens, lookup, true, &warnings)
 		if err != nil {
 			return Config{}, err
 		}
 		tokens = append(tokens, devTokens...)
 	}
 	cfg.Tokens = tokens
+	cfg.Warnings = warnings
 	cfg.Operator = Operator{
 		ActorID:     firstNonEmpty(lookup("AKF_OPERATOR_ID"), file.Operator.ActorID),
 		DatabaseURL: firstNonEmpty(lookup("AKF_OPERATOR_DATABASE_URL"), file.Operator.DatabaseURL),
@@ -884,12 +887,16 @@ func Load(path string, lookup Lookup) (Config, error) {
 	return cfg, nil
 }
 
-func resolveTokens(in []Token, lookup Lookup) ([]Token, error) {
+func resolveTokens(in []Token, lookup Lookup, dev bool, warnings *[]string) ([]Token, error) {
 	out := make([]Token, 0, len(in))
 	for _, token := range in {
 		resolved := token
 		if token.TokenEnv != "" {
 			resolved.Token = lookup(token.TokenEnv)
+			if resolved.Token == "" {
+				*warnings = append(*warnings, fmt.Sprintf("token for %s/%s skipped: %s is unset", token.WorkspaceID, token.Role, token.TokenEnv))
+				continue
+			}
 		}
 		if resolved.Token == "" {
 			continue
@@ -898,6 +905,9 @@ func resolveTokens(in []Token, lookup Lookup) ([]Token, error) {
 		case "agent", "curator", "reviewer":
 		default:
 			return nil, fmt.Errorf("token role %q is not agent, curator, or reviewer", resolved.Role)
+		}
+		if !dev && len(resolved.Token) < 32 {
+			return nil, fmt.Errorf("token for %s/%s is shorter than 32 bytes", resolved.WorkspaceID, resolved.Role)
 		}
 		if strings.Contains(resolved.Token, "\n") || strings.Contains(resolved.Token, "\x00") {
 			return nil, fmt.Errorf("token for workspace %s contains a control character", resolved.WorkspaceID)
