@@ -9,7 +9,7 @@ Install the app on the knowledge repository only.
 - Permissions: Contents (read and write), Pull requests (read and write), Metadata (read).
 - Do not grant Administration.
 - Do not add the app to `CODEOWNERS`.
-- Branch protection on the default branch: require a human review, require the code owner review, dismiss stale reviews, and do not allow the app to bypass the rules.
+- A repository ruleset on the default branch, enforcement Active: require a pull request, block force pushes, and restrict deletion. The App must not be able to bypass the ruleset (`current_user_can_bypass` is `never`). Classic branch protection is not enough: the worker reads the ruleset API and refuses to start without it unless `AKF_DEV=1` and `AKF_REQUIRE_BRANCH_RULESET=0`.
 - Leave "Allow auto-merge" off for the app's pull requests if the repository enables auto-merge globally, and do not grant the app a workflow that merges.
 
 Environment:

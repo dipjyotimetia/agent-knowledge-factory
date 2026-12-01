@@ -38,4 +38,6 @@ var (
 	// ReplayComparisons counts finished replay comparisons by mode and outcome.
 	ReplayComparisons = Default.NewCounter("akf_replay_comparisons_total", "Finished execution replay comparisons by mode and outcome.",
 		Label{"mode", replayModes}, Label{"outcome", replayOutcomes})
+	// BranchRulesetProtected is 1 when the worker last saw a ruleset the App cannot bypass, and 0 otherwise.
+	BranchRulesetProtected = Default.NewGauge("akf_branch_ruleset_protected", "1 when the knowledge default branch ruleset blocks the GitHub App.")
 )

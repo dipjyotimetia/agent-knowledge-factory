@@ -9,6 +9,7 @@ import (
 	"log/slog"
 	"os"
 	"os/signal"
+	"strings"
 	"syscall"
 	"time"
 
@@ -25,6 +26,7 @@ import (
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/metrics/telemetry"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/model"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/publication"
+	"github.com/dipjyotimetia/agent-knowledge-factory/internal/publish"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/retrieval"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/runtime"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/storage/postgres"
@@ -93,6 +95,12 @@ func main() {
 		log.Error("github app", "err", err)
 		os.Exit(1)
 	}
+	if err := verifyForge(ctx, log, releases.Forge, os.Getenv); err != nil {
+		log.Error("branch ruleset", "err", err)
+		telemetry.BranchRulesetProtected.Set(0)
+		os.Exit(1)
+	}
+	telemetry.BranchRulesetProtected.Set(1)
 	temporalClient, err := workflows.Dial(workflows.TemporalFromLookup(os.Getenv))
 	if err != nil {
 		log.Error("temporal", "err", err)
@@ -351,6 +359,7 @@ func pollInvestigations(ctx context.Context, log *slog.Logger, starter workflows
 func enqueueReconciliation(ctx context.Context, log *slog.Logger, service *publication.Service) {
 	ticker := time.NewTicker(time.Minute)
 	defer ticker.Stop()
+	nextRules := time.Now().Add(6 * time.Hour)
 	for {
 		select {
 		case <-ctx.Done():
@@ -362,7 +371,53 @@ func enqueueReconciliation(ctx context.Context, log *slog.Logger, service *publi
 			if err != nil {
 				log.Warn("publication reconciliation enqueue incomplete")
 			}
+			if time.Now().Before(nextRules) {
+				continue
+			}
+			nextRules = time.Now().Add(6 * time.Hour)
+			check, cancelCheck := context.WithTimeout(ctx, 30*time.Second)
+			err = verifyForge(check, log, service.Forge, os.Getenv)
+			cancelCheck()
+			if err != nil {
+				log.Error("branch ruleset", "err", err)
+				telemetry.BranchRulesetProtected.Set(0)
+				continue
+			}
+			telemetry.BranchRulesetProtected.Set(1)
 		}
+	}
+}
+
+// verifyForge refuses to run unless a ruleset on the default branch blocks the
+// App. AKF_REQUIRE_BRANCH_RULESET defaults to 1. 0 is accepted only with AKF_DEV.
+func verifyForge(ctx context.Context, log *slog.Logger, forge publish.Forge, getenv func(string) string) error {
+	if getenv == nil {
+		getenv = func(string) string { return "" }
+	}
+	require := getenv("AKF_REQUIRE_BRANCH_RULESET")
+	if require == "" {
+		require = "1"
+	}
+	if require == "0" {
+		if !envOn(getenv("AKF_DEV")) {
+			return errors.New("AKF_REQUIRE_BRANCH_RULESET=0 is allowed only when AKF_DEV is on")
+		}
+		log.Warn("branch ruleset check disabled")
+		return nil
+	}
+	gh, ok := forge.(*publish.GitHub)
+	if !ok || gh == nil {
+		return errors.New("branch ruleset check requires the GitHub App forge")
+	}
+	return gh.VerifyNoBypass(ctx)
+}
+
+func envOn(value string) bool {
+	switch strings.ToLower(strings.TrimSpace(value)) {
+	case "1", "true", "yes", "on":
+		return true
+	default:
+		return false
 	}
 }
 

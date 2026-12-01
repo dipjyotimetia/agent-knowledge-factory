@@ -129,6 +129,9 @@ func main() {
 	apiServer.ReviewWorkspace = cfg.Workspace.ID
 	if appDB != nil && cfg.Workspace.ID != "" {
 		apiServer.Publication, _ = runtime.NewPublication(cfg, appDB, knowledge, os.Getenv)
+		if apiServer.Publication != nil {
+			log.Info("publication wired; factory-worker checks the default-branch ruleset")
+		}
 		apiServer.GapIntake = gaps.NewService(appDB)
 		apiServer.Gaps = apiServer.GapIntake
 		apiServer.DB = appDB
