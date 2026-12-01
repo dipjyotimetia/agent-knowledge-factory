@@ -60,6 +60,19 @@ func (db *DB) Ping(ctx context.Context) error {
 	return db.pool.Ping(ctx)
 }
 
+// CheckUnprivileged fails when the current role is a superuser or bypasses
+// row-level security. The API and the worker must not use such a role.
+func (db *DB) CheckUnprivileged(ctx context.Context) error {
+	var privileged bool
+	if err := db.pool.QueryRow(ctx, `SELECT rolsuper OR rolbypassrls FROM pg_roles WHERE rolname = current_user`).Scan(&privileged); err != nil {
+		return fmt.Errorf("role check: %w", err)
+	}
+	if privileged {
+		return errors.New("database role is superuser or bypasses row-level security")
+	}
+	return nil
+}
+
 type transactionFenceKey struct{}
 
 // WithTransactionFence applies a lease check inside each workspace transaction.

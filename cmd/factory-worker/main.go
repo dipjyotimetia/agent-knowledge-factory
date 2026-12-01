@@ -85,6 +85,10 @@ func main() {
 		os.Exit(1)
 	}
 	defer db.Close()
+	if err := db.CheckUnprivileged(ctx); err != nil && !cfg.Dev {
+		log.Error("database role", "err", err)
+		os.Exit(1)
+	}
 	knowledge, err := rankedIndex(db)
 	if err != nil {
 		log.Error("search configuration", "err", err)

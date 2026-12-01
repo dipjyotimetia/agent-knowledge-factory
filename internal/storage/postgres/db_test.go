@@ -12,6 +12,27 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
+func TestCheckUnprivileged(t *testing.T) {
+	ctx := context.Background()
+	admin, err := postgres.Open(ctx, adminDatabaseURL())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(admin.Close)
+	if err := admin.CheckUnprivileged(ctx); err == nil {
+		t.Fatal("admin role was accepted")
+	}
+	ensureAppRole(t, adminDatabaseURL())
+	app, err := postgres.Open(ctx, appDatabaseURL())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(app.Close)
+	if err := app.CheckUnprivileged(ctx); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestWorkspaceIsolation(t *testing.T) {
 	ctx := context.Background()
 	adminDSN := adminDatabaseURL()

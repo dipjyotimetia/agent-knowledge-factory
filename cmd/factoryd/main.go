@@ -34,6 +34,57 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
+// openDatabases returns the API pool. The installer pool is closed before
+// this function returns. AKF_MIGRATE_ON_START=0 leaves migration to kfactory init.
+func openDatabases(ctx context.Context, cfg config.Config, log *slog.Logger) (*postgres.DB, error) {
+	if cfg.DatabaseURL == "" {
+		return nil, nil
+	}
+	migrate := os.Getenv("AKF_MIGRATE_ON_START")
+	if migrate == "" {
+		migrate = "1"
+	}
+	if migrate != "0" {
+		if cfg.InstallerDatabaseURL == "" {
+			if !cfg.Dev {
+				return nil, errors.New("set AKF_INSTALLER_DATABASE_URL; the API role must not own migrations")
+			}
+			log.Warn("serving with the same database role used for migrations; set AKF_INSTALLER_DATABASE_URL so the API role is not a superuser")
+		} else {
+			installer, err := postgres.Open(ctx, cfg.InstallerDatabaseURL)
+			if err != nil {
+				return nil, err
+			}
+			installer.Installer = true
+			migrateErr := installer.Migrate(ctx, migrations.Files)
+			if migrateErr == nil {
+				migrateErr = installer.GrantAppRole(ctx, "akf_app")
+			}
+			installer.Close()
+			if migrateErr != nil {
+				return nil, migrateErr
+			}
+		}
+	}
+	app, err := postgres.Open(ctx, cfg.DatabaseURL)
+	if err != nil {
+		return nil, err
+	}
+	if err := app.CheckUnprivileged(ctx); err != nil && !cfg.Dev {
+		app.Close()
+		return nil, err
+	}
+	if migrate != "0" && cfg.InstallerDatabaseURL == "" && cfg.Dev {
+		app.Installer = true
+		if err := app.Migrate(ctx, migrations.Files); err != nil {
+			app.Close()
+			return nil, err
+		}
+		app.Installer = false
+	}
+	return app, nil
+}
+
 func main() {
 	configPath := flag.String("config", os.Getenv("AKF_CONFIG"), "path to a YAML config file")
 	mcpMode := flag.Bool("mcp", false, "also serve the knowledge MCP server on stdio")
@@ -50,41 +101,13 @@ func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
 
-	var appDB *postgres.DB
-	if cfg.InstallerDatabaseURL != "" {
-		installer, openErr := postgres.Open(ctx, cfg.InstallerDatabaseURL)
-		if openErr != nil {
-			log.Error("installer database", "err", openErr)
-			os.Exit(1)
-		}
-		installer.Installer = true
-		defer installer.Close()
-		if migrateErr := installer.Migrate(ctx, migrations.Files); migrateErr != nil {
-			log.Error("migrate", "err", migrateErr)
-			os.Exit(1)
-		}
-		if grantErr := installer.GrantAppRole(ctx, "akf_app"); grantErr != nil {
-			log.Error("grant", "err", grantErr)
-			os.Exit(1)
-		}
+	appDB, err := openDatabases(ctx, cfg, log)
+	if err != nil {
+		log.Error("database", "err", err)
+		os.Exit(1)
 	}
-	if cfg.DatabaseURL != "" {
-		var openErr error
-		appDB, openErr = postgres.Open(ctx, cfg.DatabaseURL)
-		if openErr != nil {
-			log.Error("database", "err", openErr)
-			os.Exit(1)
-		}
+	if appDB != nil {
 		defer appDB.Close()
-		if cfg.InstallerDatabaseURL == "" {
-			log.Warn("serving with the same database role used for migrations; set AKF_INSTALLER_DATABASE_URL so the API role is not a superuser")
-			appDB.Installer = true
-			if migrateErr := appDB.Migrate(ctx, migrations.Files); migrateErr != nil {
-				log.Error("migrate", "err", migrateErr)
-				os.Exit(1)
-			}
-			appDB.Installer = false
-		}
 	}
 
 	// Optional process counters for a scraper. Off unless AKF_METRICS_ADDR is
