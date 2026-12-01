@@ -67,7 +67,7 @@ func TestLiveTemporalLoop(t *testing.T) {
 	}
 	defer temporalClient.Close()
 	w := worker.New(temporalClient, "knowledge-curator-test", worker.Options{})
-	w.RegisterWorkflow(workflows.TriageGapWorkflow)
+	w.RegisterWorkflow(workflows.TriageGapWorkflow) //nolint:staticcheck // V1 replay fixture
 	w.RegisterActivity(steps)
 	if err := w.Start(); err != nil {
 		t.Fatal(err)
@@ -75,7 +75,7 @@ func TestLiveTemporalLoop(t *testing.T) {
 	defer w.Stop()
 	run, err := temporalClient.ExecuteWorkflow(ctx, client.StartWorkflowOptions{
 		ID: "curate-temporal-demo-" + gap.ID, TaskQueue: "knowledge-curator-test",
-	}, workflows.TriageGapWorkflow, workflows.Input{GapID: gap.ID})
+	}, workflows.TriageGapWorkflow, workflows.Input{GapID: gap.ID}) //nolint:staticcheck // V1 replay fixture
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -102,7 +102,7 @@ func TestLiveTemporalLoop(t *testing.T) {
 	if err := run.Get(ctx, &result); err != nil {
 		t.Fatal(err)
 	}
-	replay23(ctx, t, temporalClient, run.GetID(), workflows.TriageGapWorkflow, "")
+	replay23(ctx, t, temporalClient, run.GetID(), workflows.TriageGapWorkflow, "") //nolint:staticcheck // V1 replay fixture
 	if !result.Published || result.State != domain.StateVerified {
 		t.Fatalf("result = %+v", result)
 	}
