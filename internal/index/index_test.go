@@ -257,6 +257,88 @@ func reset(t *testing.T, ids ...string) {
 	}
 }
 
+func TestSearchArmsKeepKnownHits(t *testing.T) {
+	admin, app := testutil.OpenMigrated(t)
+	ctx := context.Background()
+	root := filepath.Join(repoRoot(t), "examples/banking/fixture-knowledge")
+	ws := "arms-" + strings.ReplaceAll(strings.ToLower(t.Name()), "/", "-")
+	reset(t, ws)
+	mustWorkspace(t, admin, postgres.Workspace{ID: ws, DisplayName: ws, KnowledgeRepo: "knowledge", KnowledgeRoot: root})
+	svc := index.NewFixture(app)
+	if err := svc.Reindex(ctx, ws, "fixture-sha", root); err != nil {
+		t.Fatal(err)
+	}
+	queries := []string{
+		"dedupe movement", "eventId", "payment limits", "refund", "kyc", "dead letter",
+		"observability", "rate limit", "schema", "avro", "ledger", "settlement",
+		"oncall", "velocity", "withdrawal", "account state", "movement lifecycle",
+		"retry", "skill", "index",
+	}
+	for _, query := range queries {
+		hits, err := svc.Search(ctx, ws, query, "", 5)
+		if err != nil {
+			t.Fatalf("%s: %v", query, err)
+		}
+		if hits == nil {
+			t.Fatalf("%s returned nil", query)
+		}
+	}
+	hits, err := svc.Search(ctx, ws, "dedupe movement", "", 3)
+	if err != nil {
+		t.Fatal(err)
+	}
+	found := false
+	for _, hit := range hits {
+		if strings.Contains(hit.URI, "movement-lifecycle") || strings.Contains(hit.URI, "movement-event-dedupe") {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("top hits = %+v", hits)
+	}
+}
+
+func TestSearchPlanUsesIndexes(t *testing.T) {
+	if testing.Short() {
+		t.Skip("index plan")
+	}
+	admin, _ := testutil.OpenMigrated(t)
+	ctx := context.Background()
+	ws := "plan-" + strings.ReplaceAll(strings.ToLower(t.Name()), "/", "-")
+	reset(t, ws)
+	mustWorkspace(t, admin, postgres.Workspace{ID: ws, DisplayName: ws, KnowledgeRepo: "k"})
+	if err := admin.WithWorkspace(ctx, ws, func(ctx context.Context, tx pgx.Tx) error {
+		_, err := tx.Exec(ctx, `INSERT INTO knowledge_items(id,workspace_id,uri,item_type,title,body,git_sha,path,status,trust_tier,approved)
+			SELECT gen_random_uuid(), $1, 'kb://plan/'||g, 'concept', 'event '||g,
+			       CASE WHEN g % 250 = 0 THEN 'body raretoken '||g ELSE 'plain body '||g END,
+			       'fixture-sha', 'p/'||g||'.md', 'stable', 'secondary', true
+			FROM generate_series(1, 5000) g`, ws)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	pool, err := pgxpool.New(ctx, testutil.AdminDSN())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer pool.Close()
+	conn, err := pool.Acquire(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Release()
+	if _, err := conn.Exec(ctx, `ANALYZE knowledge_items`); err != nil {
+		t.Fatal(err)
+	}
+	var plan string
+	if err := conn.QueryRow(ctx, `EXPLAIN (FORMAT JSON) SELECT id FROM knowledge_items WHERE body ILIKE '%raretoken%'`).Scan(&plan); err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(plan, "Seq Scan on knowledge_items") || !strings.Contains(plan, "Bitmap Index Scan") {
+		t.Fatalf("plan:\n%s", plan)
+	}
+}
+
 func repoRoot(t *testing.T) string {
 	t.Helper()
 	_, file, _, ok := runtime.Caller(0)

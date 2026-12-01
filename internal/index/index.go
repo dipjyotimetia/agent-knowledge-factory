@@ -473,11 +473,30 @@ func (s *Service) queryHits(ctx context.Context, scope readScope, rawQuery strin
 		if !ok || logged == "[redacted]" {
 			return nil
 		}
+		if _, err := tx.Exec(ctx, `SELECT set_config('pg_trgm.similarity_threshold','0.2',true)`); err != nil {
+			return err
+		}
+		over := limit * 3
+		if over > 60 {
+			over = 60
+		}
 		rows, err := tx.Query(ctx, readScopeSQL+`
+			, cand AS (
+			  SELECT ki.id FROM knowledge_search_index si
+			  JOIN knowledge_items ki ON (ki.workspace_id,ki.id)=(si.workspace_id,si.knowledge_item_id)
+			  WHERE si.workspace_id=$1 AND si.document @@ websearch_to_tsquery('english',$8)
+			  UNION
+			  SELECT ki.id FROM knowledge_items ki
+			  WHERE ki.workspace_id=$1 AND ki.title % $8
+			  UNION
+			  SELECT ki.id FROM knowledge_items ki
+			  WHERE ki.workspace_id=$1 AND cardinality($10::text[])>0 AND ki.body ILIKE ANY($10::text[])
+			)
 			SELECT ki.uri, ki.title, ki.description, left(ki.body, 280), ki.git_sha, ki.path,
 			       ki.item_type, ki.trust_tier, ki.stale, ki.warnings, ki.metadata, ki.last_reviewed_at
-			FROM knowledge_search_index si
-			JOIN knowledge_items ki ON (ki.workspace_id,ki.id) = (si.workspace_id,si.knowledge_item_id)
+			FROM cand
+			JOIN knowledge_items ki ON ki.workspace_id=$1 AND ki.id=cand.id
+			JOIN knowledge_search_index si ON (ki.workspace_id,ki.id)=(si.workspace_id,si.knowledge_item_id)
 			JOIN scope ON scope.sha = si.git_sha AND ki.git_sha = scope.sha
 			WHERE si.workspace_id = $1
 			  AND si.approved = true
@@ -485,19 +504,11 @@ func (s *Service) queryHits(ctx context.Context, scope readScope, rawQuery strin
 			  AND ($2 <> 'published' OR coalesce(si.superseded_by, '') = '')`+sourceWithdrawnSQL+dataAccessServedSQL+lifecycleServedSQL(11)+`
 			  AND ($7 = '' OR ki.item_type = $7)
 			  AND ($12::text = '' OR coalesce(ki.metadata->'lifecycle'->>'domain', ki.metadata->'data_access'->>'domain', '') = $12::text)
-			  AND (
-			    si.document @@ websearch_to_tsquery('english', $8)
-			    OR similarity(ki.title, $8) > 0.2
-			    OR EXISTS (
-			      SELECT 1 FROM unnest($10::text[]) AS ident
-			      WHERE ident <> '' AND position(lower(ident) in lower(ki.body)) > 0
-			    )
-			  )
 			ORDER BY ts_rank(si.document, websearch_to_tsquery('english', $8)) DESC,
 			         similarity(ki.title, $8) DESC,
 			         ki.uri
 			LIMIT $9
-		`, append(scope.args(), filter.Type, query, limit, idents, s.now(), filter.Domain)...)
+		`, append(scope.args(), filter.Type, query, over, likePatterns(idents), s.now(), filter.Domain)...)
 		if err != nil {
 			return err
 		}
@@ -532,6 +543,9 @@ func (s *Service) queryHits(ctx context.Context, scope readScope, rawQuery strin
 	}
 	if hits == nil {
 		hits = []Hit{}
+	}
+	if len(hits) > limit {
+		hits = hits[:limit]
 	}
 	if s.Hybrid {
 		hits = Rerank(raw, hits)
@@ -838,6 +852,18 @@ func attachContract(hit *Hit, meta []byte, now time.Time) bool {
 	}
 	hit.DataAccess = view
 	return true
+}
+
+func likePatterns(idents []string) []string {
+	out := make([]string, 0, len(idents))
+	replacer := strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`)
+	for _, ident := range idents {
+		if ident == "" {
+			continue
+		}
+		out = append(out, "%"+replacer.Replace(ident)+"%")
+	}
+	return out
 }
 
 func removeString(list []string, drop string) []string {
