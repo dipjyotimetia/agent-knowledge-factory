@@ -61,14 +61,14 @@ func (db *DB) EnforceRetention(ctx context.Context, workspaceID string, option .
 		{"webhook_deliveries", `DELETE FROM webhook_deliveries d WHERE d.ctid IN (SELECT d.ctid FROM webhook_deliveries d WHERE d.workspace_id=$1 AND d.received_at < now() - interval '30 days' AND NOT EXISTS (SELECT 1 FROM publication_operations o WHERE (o.workspace_id, o.delivery_id)=(d.workspace_id, d.delivery_id)) LIMIT $2)`, []any{workspaceID}},
 	}
 	for _, statement := range statements {
-		if err = db.deleteInBatches(ctx, workspaceID, statement.table, statement.query, opts, statement.args...); err != nil {
+		if _, err = db.deleteInBatches(ctx, workspaceID, statement.table, statement.query, opts, statement.args...); err != nil {
 			return err
 		}
 	}
 	if err = db.scrubSnapshots(ctx, workspaceID, days, opts); err != nil {
 		return err
 	}
-	if err = db.deleteInBatches(ctx, workspaceID, "source_snapshots", `DELETE FROM source_snapshots p WHERE p.ctid IN (
+	if _, err = db.deleteInBatches(ctx, workspaceID, "source_snapshots", `DELETE FROM source_snapshots p WHERE p.ctid IN (
 		SELECT p.ctid FROM source_snapshots p WHERE workspace_id=$1 AND observed_at < now() - make_interval(days => $2)
 		AND NOT EXISTS (SELECT 1 FROM attempt_evidence e WHERE (e.workspace_id,e.snapshot_id)=(p.workspace_id,p.id)) LIMIT $3)`, opts, workspaceID, days); err != nil {
 		return err
@@ -88,10 +88,11 @@ func (db *DB) beat(opts RetentionOptions) {
 	}
 }
 
-func (db *DB) deleteInBatches(ctx context.Context, workspaceID, table, query string, opts RetentionOptions, args ...any) error {
+func (db *DB) deleteInBatches(ctx context.Context, workspaceID, table, query string, opts RetentionOptions, args ...any) (int64, error) {
+	var total int64
 	for {
 		if err := ctx.Err(); err != nil {
-			return err
+			return total, err
 		}
 		var n int64
 		err := db.WithWorkspace(ctx, workspaceID, func(ctx context.Context, tx pgx.Tx) error {
@@ -103,14 +104,15 @@ func (db *DB) deleteInBatches(ctx context.Context, workspaceID, table, query str
 			return nil
 		})
 		if err != nil {
-			return err
+			return total, err
 		}
+		total += n
 		if n > 0 {
 			telemetry.RetentionRowsDeleted.Add(uint64(n), table)
 		}
 		db.beat(opts)
 		if n < int64(opts.BatchSize) {
-			return nil
+			return total, nil
 		}
 	}
 }
@@ -161,7 +163,8 @@ func (db *DB) scrubSnapshots(ctx context.Context, workspaceID string, days int, 
 			ON (a.workspace_id,a.id)=(e.workspace_id,e.attempt_id)
 			WHERE (e.workspace_id,e.snapshot_id)=(p.workspace_id,p.id) AND a.state IN ('queued','running','review','parked'))
 		LIMIT $3)`
-	return db.deleteInBatches(ctx, workspaceID, "source_snapshots", query, opts, workspaceID, days)
+	_, err := db.deleteInBatches(ctx, workspaceID, "source_snapshots", query, opts, workspaceID, days)
+	return err
 }
 
 // enforceExperienceRetention deletes expired sanitised experience content, its
@@ -170,11 +173,11 @@ func (db *DB) scrubSnapshots(ctx context.Context, workspaceID string, days int, 
 func enforceExperienceRetention(ctx context.Context, db *DB, workspaceID string, opts RetentionOptions) error {
 	var removed [3]int64
 	for i, table := range []string{"experience_events", "experience_run_summaries", "ingestion_receipts"} {
-		before := telemetry.RetentionRowsDeleted.Value(table)
-		if err := db.deleteInBatches(ctx, workspaceID, table, `DELETE FROM `+table+` WHERE ctid IN (SELECT ctid FROM `+table+` WHERE workspace_id=$1 AND expires_at<=clock_timestamp() LIMIT $2)`, opts, workspaceID); err != nil {
+		n, err := db.deleteInBatches(ctx, workspaceID, table, `DELETE FROM `+table+` WHERE ctid IN (SELECT ctid FROM `+table+` WHERE workspace_id=$1 AND expires_at<=clock_timestamp() LIMIT $2)`, opts, workspaceID)
+		if err != nil {
 			return err
 		}
-		removed[i] = int64(telemetry.RetentionRowsDeleted.Value(table) - before)
+		removed[i] = n
 	}
 	if removed[0]+removed[1]+removed[2] == 0 {
 		return nil
@@ -215,16 +218,15 @@ func enforceFeedbackRetention(ctx context.Context, db *DB, workspaceID string, d
 			break
 		}
 	}
-	before := telemetry.RetentionRowsDeleted.Value("feedback")
-	if err := db.deleteInBatches(ctx, workspaceID, "feedback", `DELETE FROM feedback f WHERE f.ctid IN (
+	deleted, err := db.deleteInBatches(ctx, workspaceID, "feedback", `DELETE FROM feedback f WHERE f.ctid IN (
 		SELECT f.ctid FROM feedback f WHERE f.workspace_id=$1 AND f.content_removed_at IS NOT NULL
 		AND f.content_removed_at < clock_timestamp() - make_interval(days => $2)
 		AND NOT EXISTS (SELECT 1 FROM proposal_feedback_links l WHERE (l.workspace_id,l.feedback_id)=(f.workspace_id,f.id))
 		AND NOT EXISTS (SELECT 1 FROM attempt_feedback a WHERE (a.workspace_id,a.feedback_id)=(f.workspace_id,f.id))
-		LIMIT $3)`, opts, workspaceID, days); err != nil {
+		LIMIT $3)`, opts, workspaceID, days)
+	if err != nil {
 		return err
 	}
-	deleted := int64(telemetry.RetentionRowsDeleted.Value("feedback") - before)
 	if scrubbed+deleted == 0 {
 		return nil
 	}
@@ -242,8 +244,7 @@ func enforceFeedbackRetention(ctx context.Context, db *DB, workspaceID string, d
 // candidate with a gap link is the receipt for that gap and is kept. Signals go
 // with their candidate. The audit record carries counts only.
 func enforceLearningRetention(ctx context.Context, db *DB, workspaceID string, days int, opts RetentionOptions) error {
-	before := telemetry.RetentionRowsDeleted.Value("learning_candidates")
-	err := db.deleteInBatches(ctx, workspaceID, "learning_candidates", `DELETE FROM learning_candidates c WHERE c.ctid IN (
+	n, err := db.deleteInBatches(ctx, workspaceID, "learning_candidates", `DELETE FROM learning_candidates c WHERE c.ctid IN (
 		SELECT c.ctid FROM learning_candidates c WHERE c.workspace_id=$1
 		AND c.updated_at < now() - make_interval(days => $2)
 		AND NOT EXISTS (SELECT 1 FROM candidate_gap_links l WHERE (l.workspace_id,l.candidate_id)=(c.workspace_id,c.id))
@@ -252,14 +253,13 @@ func enforceLearningRetention(ctx context.Context, db *DB, workspaceID string, d
 	if err != nil {
 		return err
 	}
-	n := telemetry.RetentionRowsDeleted.Value("learning_candidates") - before
 	if n == 0 {
 		return nil
 	}
 	return db.WithWorkspace(ctx, workspaceID, func(ctx context.Context, tx pgx.Tx) error {
 		_, err := audit.Append(ctx, tx, workspaceID, audit.Event{
 			Actor: "retention", Action: "retain-learning", ObjectType: "learning_candidates",
-			Details: map[string]any{"candidates": n},
+			Details: map[string]any{"candidates": n}, // n is a row count from this pass
 		})
 		return err
 	})

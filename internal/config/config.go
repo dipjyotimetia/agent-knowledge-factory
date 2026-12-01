@@ -698,7 +698,7 @@ func resolveDatabase(file fileDatabase, lookup Lookup) (Database, error) {
 		if err != nil || n < 2 || n > 200 {
 			return Database{}, fmt.Errorf("database max_conns must be from 2 to 200")
 		}
-		out.MaxConns = int32(n)
+		out.MaxConns = int32(n) // #nosec G109 -- n is validated to be between 2 and 200
 	}
 	timeout := lookup("AKF_DB_STATEMENT_TIMEOUT")
 	if timeout == "" {

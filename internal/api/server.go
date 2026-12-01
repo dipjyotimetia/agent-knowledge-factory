@@ -159,7 +159,7 @@ func (s *Server) Handler() http.Handler {
 	}
 	// Protected routes deny by default: a server built without an
 	// authenticator serves no /v1 route rather than serving them open.
-	var guarded http.Handler = noteRoutes(protected)
+	guarded := noteRoutes(protected)
 	if s.requestTimeout > 0 {
 		guarded = http.TimeoutHandler(protected, s.requestTimeout, `{"code":"timeout"}`)
 	}
