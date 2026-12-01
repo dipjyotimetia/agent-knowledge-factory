@@ -84,7 +84,7 @@ jobs:
         with:
           path: .
           format: spdx-json
-          upload-artifact: true
+          artifact-name: agent-knowledge-factory-sbom
 
   temporal:
     runs-on: ubuntu-latest

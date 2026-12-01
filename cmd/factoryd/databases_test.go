@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/config"
+	"github.com/jackc/pgx/v5/pgxpool"
 )
 
 func TestWirePublication(t *testing.T) {
@@ -40,6 +41,7 @@ func TestOpenDatabasesModes(t *testing.T) {
 	ctx := context.Background()
 	admin := adminDSN(t)
 	app := appDSN(t)
+	ensureAppRole(t, admin)
 
 	t.Run("installer url", func(t *testing.T) {
 		t.Setenv("AKF_MIGRATE_ON_START", "1")
@@ -67,6 +69,26 @@ func TestOpenDatabasesModes(t *testing.T) {
 		}
 		t.Cleanup(db.Close)
 	})
+}
+
+func ensureAppRole(t *testing.T, admin string) {
+	t.Helper()
+	ctx := context.Background()
+	pool, err := pgxpool.New(ctx, admin)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer pool.Close()
+	if _, err := pool.Exec(ctx, `
+		DO $$ BEGIN
+			CREATE ROLE akf_app LOGIN PASSWORD 'akf' NOSUPERUSER NOBYPASSRLS;
+		EXCEPTION WHEN duplicate_object THEN NULL;
+		END $$`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(ctx, "GRANT CONNECT ON DATABASE akf TO akf_app"); err != nil {
+		t.Fatal(err)
+	}
 }
 
 func adminDSN(t *testing.T) string {
