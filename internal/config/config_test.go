@@ -9,6 +9,67 @@ import (
 	"time"
 )
 
+func TestDatabaseAndHTTPTimeouts(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "config.yaml")
+	body := []byte("database:\n  max_conns: 4\n  statement_timeout: 2s\nhttp:\n  read_timeout: 5s\n  request_timeout: 6s\n")
+	if err := os.WriteFile(path, body, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := Load(path, func(string) string { return "" })
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.Database.MaxConns != 4 || cfg.Database.StatementTimeout != 2*time.Second || cfg.HTTP.ReadTimeout != 5*time.Second || cfg.HTTP.RequestTimeout != 6*time.Second {
+		t.Fatalf("yaml %+v %+v", cfg.Database, cfg.HTTP)
+	}
+	cfg, err = Load(path, func(key string) string {
+		switch key {
+		case "AKF_DB_MAX_CONNS":
+			return "12"
+		case "AKF_DB_STATEMENT_TIMEOUT":
+			return "1s"
+		case "AKF_HTTP_READ_TIMEOUT":
+			return "9s"
+		default:
+			return ""
+		}
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.Database.MaxConns != 12 || cfg.Database.StatementTimeout != time.Second || cfg.HTTP.ReadTimeout != 9*time.Second {
+		t.Fatalf("env %+v %+v", cfg.Database, cfg.HTTP)
+	}
+	defaults, err := Load("", func(string) string { return "" })
+	if err != nil {
+		t.Fatal(err)
+	}
+	if defaults.Database.MaxConns != 8 || defaults.Database.StatementTimeout != 15*time.Second || defaults.HTTP.ReadTimeout != 30*time.Second || defaults.HTTP.RequestTimeout != 30*time.Second {
+		t.Fatalf("defaults %+v %+v", defaults.Database, defaults.HTTP)
+	}
+	defaults.ApplyWorkerDatabaseDefaults()
+	if defaults.Database.StatementTimeout != 0 {
+		t.Fatalf("worker timeout %s", defaults.Database.StatementTimeout)
+	}
+	if _, err := Load("", func(key string) string {
+		if key == "AKF_DB_MAX_CONNS" {
+			return "1"
+		}
+		return ""
+	}); err == nil {
+		t.Fatal("invalid max conns accepted")
+	}
+	if _, err := Load("", func(key string) string {
+		if key == "AKF_HTTP_READ_TIMEOUT" {
+			return "nope"
+		}
+		return ""
+	}); err == nil {
+		t.Fatal("invalid duration accepted")
+	}
+}
+
 func TestLoadDevTokensRequireExplicitDevMode(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "config.yaml")

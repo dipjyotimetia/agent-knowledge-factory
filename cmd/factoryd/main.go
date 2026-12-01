@@ -66,7 +66,7 @@ func openDatabases(ctx context.Context, cfg config.Config, log *slog.Logger) (*p
 			}
 		}
 	}
-	app, err := postgres.Open(ctx, cfg.DatabaseURL)
+	app, err := postgres.OpenWith(ctx, cfg.DatabaseURL, postgres.Options{MaxConns: cfg.Database.MaxConns, StatementTimeout: cfg.Database.StatementTimeout})
 	if err != nil {
 		return nil, err
 	}
@@ -143,6 +143,7 @@ func main() {
 		published = retrieval.NewPublic(knowledge, retrieval.Engine{Config: ranking})
 	}
 	apiServer := api.New(log, ready, reader, authn)
+	apiServer.SetRequestTimeout(cfg.HTTP.RequestTimeout)
 	if knowledge != nil {
 		apiServer.SetKnowledge(knowledge.Published())
 		apiServer.SetRetrieval(published)
@@ -237,27 +238,32 @@ func main() {
 			Start:       startFn,
 			Logger:      log,
 		})
-		go serveHTTP(ctx, log, cfg.HTTPAddr, handler, tlsCert, tlsKey)
+		go serveHTTP(ctx, log, cfg.HTTPAddr, handler, tlsCert, tlsKey, cfg.HTTP.ReadTimeout)
 		if err := mcpServer.Run(ctx, &mcp.StdioTransport{}); err != nil && ctx.Err() == nil {
 			log.Error("mcp", "err", err)
 			os.Exit(1)
 		}
 		return
 	}
-	serveHTTP(ctx, log, cfg.HTTPAddr, handler, tlsCert, tlsKey)
+	serveHTTP(ctx, log, cfg.HTTPAddr, handler, tlsCert, tlsKey, cfg.HTTP.ReadTimeout)
 }
 
-// serveHTTP serves until ctx ends. When tlsCert and tlsKey are set factoryd
-// terminates TLS itself (mcp.http.tls.mode server).
-func serveHTTP(ctx context.Context, log *slog.Logger, addr string, handler http.Handler, tlsCert, tlsKey string) {
-	server := &http.Server{
+func newHTTPServer(addr string, handler http.Handler, readTimeout time.Duration) *http.Server {
+	return &http.Server{
 		Addr:              addr,
 		Handler:           handler,
+		ReadTimeout:       readTimeout,
 		ReadHeaderTimeout: 5 * time.Second,
 		IdleTimeout:       2 * time.Minute,
 		MaxHeaderBytes:    64 << 10,
 		TLSConfig:         &tls.Config{MinVersion: tls.VersionTLS12},
 	}
+}
+
+// serveHTTP serves until ctx ends. When tlsCert and tlsKey are set factoryd
+// terminates TLS itself (mcp.http.tls.mode server).
+func serveHTTP(ctx context.Context, log *slog.Logger, addr string, handler http.Handler, tlsCert, tlsKey string, readTimeout time.Duration) {
+	server := newHTTPServer(addr, handler, readTimeout)
 	go func() { // #nosec G118 -- the process context is already cancelled; shutdown needs its own deadline
 		<-ctx.Done()
 		shutdownCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)

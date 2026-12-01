@@ -24,6 +24,7 @@ import (
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/publish"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/retrieval"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/sources"
+	"github.com/dipjyotimetia/agent-knowledge-factory/internal/storage/postgres"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 )
@@ -295,7 +296,7 @@ func (s *Service) evaluate(ctx context.Context, op operation, proposal string, b
 	if err := s.registerCandidate(ctx, op, receipt); err != nil {
 		return receipt, err
 	}
-	candidate, err := s.Index.StageCandidate(ctx, s.Workspace, receipt.CandidateID, op.id, root)
+	candidate, err := s.Index.StageCandidate(postgres.WithStatementTimeout(ctx, 0), s.Workspace, receipt.CandidateID, op.id, root)
 	if err != nil {
 		if errors.Is(err, index.ErrInvalidBundle) {
 			return reject("invalid-index")

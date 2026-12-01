@@ -53,6 +53,9 @@ func main() {
 		return
 	}
 	cfg, err := config.Load(os.Getenv("AKF_CONFIG"), os.Getenv)
+	if err == nil {
+		cfg.ApplyWorkerDatabaseDefaults()
+	}
 	if err != nil {
 		log.Error("config", "err", err)
 		os.Exit(1)
@@ -79,7 +82,7 @@ func main() {
 		os.Exit(1)
 	}
 
-	db, err := postgres.Open(ctx, cfg.DatabaseURL)
+	db, err := postgres.OpenWith(ctx, cfg.DatabaseURL, postgres.Options{MaxConns: cfg.Database.MaxConns, StatementTimeout: cfg.Database.StatementTimeout})
 	if err != nil {
 		log.Error("database", "err", err)
 		os.Exit(1)

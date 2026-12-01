@@ -24,17 +24,32 @@ var ErrNotFound = errors.New("not found")
 // bootstrap connection. The HTTP server must be given Installer=false so a
 // request handler cannot create tenants or skip row-level security.
 type DB struct {
-	pool      *pgxpool.Pool
-	Installer bool
+	pool             *pgxpool.Pool
+	Installer        bool
+	StatementTimeout time.Duration
 }
 
-// Open connects to Postgres.
+// Options configures a pool.
+type Options struct {
+	MaxConns         int32
+	StatementTimeout time.Duration
+}
+
+// Open connects to Postgres with the historical pool size.
 func Open(ctx context.Context, databaseURL string) (*DB, error) {
+	return OpenWith(ctx, databaseURL, Options{MaxConns: 8})
+}
+
+// OpenWith connects to Postgres with an explicit pool size and statement timeout.
+func OpenWith(ctx context.Context, databaseURL string, opts Options) (*DB, error) {
 	cfg, err := pgxpool.ParseConfig(databaseURL)
 	if err != nil {
 		return nil, fmt.Errorf("parse database url: %w", err)
 	}
-	cfg.MaxConns = 8
+	if opts.MaxConns <= 0 {
+		opts.MaxConns = 8
+	}
+	cfg.MaxConns = opts.MaxConns
 	pool, err := pgxpool.NewWithConfig(ctx, cfg)
 	if err != nil {
 		return nil, fmt.Errorf("connect database: %w", err)
@@ -45,7 +60,15 @@ func Open(ctx context.Context, databaseURL string) (*DB, error) {
 		pool.Close()
 		return nil, fmt.Errorf("ping database: %w", err)
 	}
-	return &DB{pool: pool}, nil
+	return &DB{pool: pool, StatementTimeout: opts.StatementTimeout}, nil
+}
+
+type statementTimeoutKey struct{}
+
+// WithStatementTimeout overrides the pool statement timeout for one call.
+// Zero disables it.
+func WithStatementTimeout(ctx context.Context, d time.Duration) context.Context {
+	return context.WithValue(ctx, statementTimeoutKey{}, d)
 }
 
 // Close releases the pool.
@@ -90,6 +113,15 @@ func (db *DB) WithWorkspace(ctx context.Context, workspaceID string, fn func(ctx
 	defer func() { _ = tx.Rollback(ctx) }()
 	if _, err := tx.Exec(ctx, "SELECT set_config('akf.workspace_id', $1, true)", workspaceID); err != nil {
 		return fmt.Errorf("set workspace: %w", err)
+	}
+	timeout := db.StatementTimeout
+	if override, ok := ctx.Value(statementTimeoutKey{}).(time.Duration); ok {
+		timeout = override
+	}
+	if timeout > 0 {
+		if _, err := tx.Exec(ctx, "SELECT set_config('statement_timeout', $1, true)", fmt.Sprintf("%d", timeout.Milliseconds())); err != nil {
+			return fmt.Errorf("set statement timeout: %w", err)
+		}
 	}
 	if check, ok := ctx.Value(transactionFenceKey{}).(func(context.Context, pgx.Tx, string) error); ok {
 		if err := check(ctx, tx, workspaceID); err != nil {

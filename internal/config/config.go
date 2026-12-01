@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"regexp"
+	"strconv"
 	"strings"
 	"time"
 
@@ -610,11 +611,36 @@ type Operator struct {
 	DatabaseURL string `yaml:"database_url"`
 }
 
+// Database is the pool and statement-timeout configuration.
+type Database struct {
+	MaxConns            int32         `yaml:"max_conns"`
+	StatementTimeout    time.Duration `yaml:"statement_timeout"`
+	StatementTimeoutSet bool          `yaml:"-"`
+}
+
+// HTTP is the factoryd server timeout configuration.
+type HTTP struct {
+	ReadTimeout    time.Duration `yaml:"read_timeout"`
+	RequestTimeout time.Duration `yaml:"request_timeout"`
+}
+
+type fileDatabase struct {
+	MaxConns         int    `yaml:"max_conns"`
+	StatementTimeout string `yaml:"statement_timeout"`
+}
+
+type fileHTTP struct {
+	ReadTimeout    string `yaml:"read_timeout"`
+	RequestTimeout string `yaml:"request_timeout"`
+}
+
 // Config is the resolved process configuration.
 type Config struct {
 	HTTPAddr             string
 	DatabaseURL          string
 	InstallerDatabaseURL string
+	Database             Database
+	HTTP                 HTTP
 	Dev                  bool
 	Tokens               []Token
 	Workspace            Workspace
@@ -638,6 +664,8 @@ type fileConfig struct {
 	HTTPAddr             string          `yaml:"http_addr"`
 	DatabaseURL          string          `yaml:"database_url"`
 	InstallerDatabaseURL string          `yaml:"installer_database_url"`
+	Database             fileDatabase    `yaml:"database"`
+	HTTP                 fileHTTP        `yaml:"http"`
 	Tokens               []Token         `yaml:"tokens"`
 	DevTokens            []Token         `yaml:"dev_tokens"`
 	Workspace            Workspace       `yaml:"workspace"`
@@ -659,6 +687,65 @@ type fileConfig struct {
 // Lookup reads an environment variable. Tests replace it.
 type Lookup func(string) string
 
+func resolveDatabase(file fileDatabase, lookup Lookup) (Database, error) {
+	out := Database{MaxConns: 8}
+	raw := lookup("AKF_DB_MAX_CONNS")
+	if raw == "" && file.MaxConns != 0 {
+		raw = strconv.Itoa(file.MaxConns)
+	}
+	if raw != "" {
+		n, err := strconv.Atoi(raw)
+		if err != nil || n < 2 || n > 200 {
+			return Database{}, fmt.Errorf("database max_conns must be from 2 to 200")
+		}
+		out.MaxConns = int32(n)
+	}
+	timeout := lookup("AKF_DB_STATEMENT_TIMEOUT")
+	if timeout == "" {
+		timeout = file.StatementTimeout
+	}
+	if timeout != "" {
+		d, err := time.ParseDuration(timeout)
+		if err != nil || d < 0 {
+			return Database{}, fmt.Errorf("database statement_timeout must be a duration of 0 or more")
+		}
+		out.StatementTimeout = d
+		out.StatementTimeoutSet = true
+	}
+	return out, nil
+}
+
+func resolveHTTP(file fileHTTP, lookup Lookup) (HTTP, error) {
+	read, err := resolveDuration("http read_timeout", firstNonEmpty(lookup("AKF_HTTP_READ_TIMEOUT"), file.ReadTimeout), 30*time.Second)
+	if err != nil {
+		return HTTP{}, err
+	}
+	request, err := resolveDuration("http request_timeout", firstNonEmpty(lookup("AKF_HTTP_REQUEST_TIMEOUT"), file.RequestTimeout), 30*time.Second)
+	if err != nil {
+		return HTTP{}, err
+	}
+	return HTTP{ReadTimeout: read, RequestTimeout: request}, nil
+}
+
+func resolveDuration(name, raw string, fallback time.Duration) (time.Duration, error) {
+	if raw == "" {
+		return fallback, nil
+	}
+	d, err := time.ParseDuration(raw)
+	if err != nil || d < 0 {
+		return 0, fmt.Errorf("%s must be a duration of 0 or more", name)
+	}
+	return d, nil
+}
+
+// ApplyWorkerDatabaseDefaults turns an unset statement timeout off. factoryd
+// keeps the 15s default applied by Load.
+func (c *Config) ApplyWorkerDatabaseDefaults() {
+	if !c.Database.StatementTimeoutSet {
+		c.Database.StatementTimeout = 0
+	}
+}
+
 // Load reads an optional YAML file and applies environment overrides.
 // DevTokens are ignored unless AKF_DEV is 1, true, or yes.
 func Load(path string, lookup Lookup) (Config, error) {
@@ -679,10 +766,23 @@ func Load(path string, lookup Lookup) (Config, error) {
 	if err != nil {
 		return Config{}, err
 	}
+	database, err := resolveDatabase(file.Database, lookup)
+	if err != nil {
+		return Config{}, err
+	}
+	if !database.StatementTimeoutSet {
+		database.StatementTimeout = 15 * time.Second
+	}
+	httpCfg, err := resolveHTTP(file.HTTP, lookup)
+	if err != nil {
+		return Config{}, err
+	}
 	cfg := Config{
 		HTTPAddr:             firstNonEmpty(lookup("AKF_HTTP_ADDR"), file.HTTPAddr, ":8080"),
 		DatabaseURL:          firstNonEmpty(lookup("AKF_DATABASE_URL"), file.DatabaseURL),
 		InstallerDatabaseURL: firstNonEmpty(lookup("AKF_INSTALLER_DATABASE_URL"), file.InstallerDatabaseURL),
+		Database:             database,
+		HTTP:                 httpCfg,
 		Dev:                  envTruthy(lookup("AKF_DEV")),
 		Workspace:            workspace,
 		Sources:              file.Sources,

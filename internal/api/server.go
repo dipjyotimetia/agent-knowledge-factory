@@ -78,7 +78,9 @@ type Server struct {
 	// Replay is the KF-35 read side of execution replay: receipts and summaries
 	// of recorded comparisons. It holds no reader and cannot read knowledge.
 	// Nil answers 503 execution_replay_unavailable.
-	Replay *replay.Store
+	Replay         *replay.Store
+	requestTimeout time.Duration
+	testDelay      time.Duration
 	// Metrics is the KF-36 learning effectiveness report. It is read-only and
 	// bound to one workspace. Nil answers 503 metrics_unavailable.
 	Metrics *learningmetrics.Service
@@ -102,6 +104,12 @@ func (s *Server) SetKnowledge(k Knowledge) {
 // context route answers 503.
 func (s *Server) SetRetrieval(r Retrieval) {
 	s.retrieval = r
+}
+
+// SetRequestTimeout limits protected /v1 handlers. Zero leaves them unbounded.
+// Health, readiness and MCP are not wrapped.
+func (s *Server) SetRequestTimeout(d time.Duration) {
+	s.requestTimeout = d
 }
 
 // SetMCPStatus reports the remote MCP endpoint state in /readyz as "disabled",
@@ -144,10 +152,20 @@ func (s *Server) Handler() http.Handler {
 	protected.HandleFunc("POST /v1/feedback/{id}/dismissal", s.dismissFeedback)
 	protected.HandleFunc("GET /v1/learning-candidates", s.listLearningCandidates)
 	protected.HandleFunc("GET /v1/learning-candidates/{id}", s.showLearningCandidate)
+	if s.testDelay > 0 {
+		protected.HandleFunc("GET /v1/test-delay", func(w http.ResponseWriter, r *http.Request) {
+			time.Sleep(s.testDelay)
+			w.WriteHeader(http.StatusNoContent)
+		})
+	}
 	// Protected routes deny by default: a server built without an
 	// authenticator serves no /v1 route rather than serving them open.
+	var guarded http.Handler = protected
+	if s.requestTimeout > 0 {
+		guarded = http.TimeoutHandler(protected, s.requestTimeout, `{"code":"timeout"}`)
+	}
 	if s.authn != nil {
-		mux.Handle("/v1/", s.authn.Middleware(protected))
+		mux.Handle("/v1/", s.authn.Middleware(guarded))
 	} else {
 		mux.Handle("/v1/", http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 			writeCoded(w, http.StatusUnauthorized, "unauthenticated", "authentication required")

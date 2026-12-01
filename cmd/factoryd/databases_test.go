@@ -3,12 +3,21 @@ package main
 import (
 	"context"
 	"log/slog"
+	"net/http"
 	"os"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/config"
 )
+
+func TestHTTPServerReadTimeout(t *testing.T) {
+	server := newHTTPServer(":0", http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}), 30*time.Second)
+	if server.ReadTimeout != 30*time.Second {
+		t.Fatalf("read timeout %s", server.ReadTimeout)
+	}
+}
 
 func TestOpenDatabasesModes(t *testing.T) {
 	log := slog.New(slog.NewTextHandler(&strings.Builder{}, nil))

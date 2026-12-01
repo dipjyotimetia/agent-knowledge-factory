@@ -4,13 +4,38 @@ import (
 	"context"
 	"errors"
 	"os"
+	"strings"
 	"testing"
+	"time"
 
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/storage/postgres"
 	"github.com/dipjyotimetia/agent-knowledge-factory/migrations"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
+
+func TestStatementTimeout(t *testing.T) {
+	ctx := context.Background()
+	db, err := postgres.OpenWith(ctx, appDatabaseURL(), postgres.Options{MaxConns: 2, StatementTimeout: 500 * time.Millisecond})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(db.Close)
+	err = db.WithWorkspace(ctx, "timeout-ws", func(ctx context.Context, tx pgx.Tx) error {
+		_, err := tx.Exec(ctx, `SELECT pg_sleep(2)`)
+		return err
+	})
+	if err == nil || !strings.Contains(err.Error(), "57014") && !strings.Contains(err.Error(), "canceling statement") {
+		t.Fatalf("sleep err = %v", err)
+	}
+	err = db.WithWorkspace(postgres.WithStatementTimeout(ctx, 0), "timeout-ws", func(ctx context.Context, tx pgx.Tx) error {
+		_, err := tx.Exec(ctx, `SELECT pg_sleep(0.1)`)
+		return err
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+}
 
 func TestCheckUnprivileged(t *testing.T) {
 	ctx := context.Background()
