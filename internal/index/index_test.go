@@ -330,6 +330,12 @@ func TestSearchPlanUsesIndexes(t *testing.T) {
 	if _, err := conn.Exec(ctx, `ANALYZE knowledge_items`); err != nil {
 		t.Fatal(err)
 	}
+	// A small table can be cheaper to scan than to probe. Turning sequential
+	// scans off asks whether the trigram index can serve the predicate. Postgres
+	// still sequential-scans when no index applies.
+	if _, err := conn.Exec(ctx, `SET enable_seqscan = off`); err != nil {
+		t.Fatal(err)
+	}
 	var plan string
 	if err := conn.QueryRow(ctx, `EXPLAIN (FORMAT JSON) SELECT id FROM knowledge_items WHERE body ILIKE '%raretoken%'`).Scan(&plan); err != nil {
 		t.Fatal(err)
