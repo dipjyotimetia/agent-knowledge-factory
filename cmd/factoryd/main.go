@@ -130,7 +130,7 @@ func main() {
 
 	// Optional process counters for a scraper. Off unless AKF_METRICS_ADDR is
 	// set, and a non-loopback address needs AKF_METRICS_TOKEN.
-	if err := telemetry.Serve(ctx, log, os.Getenv("AKF_METRICS_ADDR"), os.Getenv("AKF_METRICS_TOKEN")); err != nil {
+	if err := telemetry.Serve(ctx, log, os.Getenv("AKF_METRICS_ADDR"), os.Getenv("AKF_METRICS_TOKEN"), telemetry.Health{}); err != nil {
 		log.Error("metrics endpoint", "err", err)
 		os.Exit(1)
 	}

@@ -2,6 +2,8 @@ package telemetry_test
 
 import (
 	"bytes"
+	"context"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -174,7 +176,7 @@ func Test36EScrapeEndpointIsRestricted(t *testing.T) {
 		h.ServeHTTP(rec, req)
 		return rec
 	}
-	secured := telemetry.Handler(reg, "secret")
+	secured := telemetry.Handler(reg, "secret", telemetry.Health{})
 	if rec := do(secured, "/metrics", ""); rec.Code != http.StatusUnauthorized {
 		t.Errorf("no token: %d", rec.Code)
 	}
@@ -184,19 +186,43 @@ func Test36EScrapeEndpointIsRestricted(t *testing.T) {
 	if rec := do(secured, "/metrics", "Bearer secret"); rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "t_total 1") {
 		t.Errorf("right token: %d %s", rec.Code, rec.Body.String())
 	}
-	for _, path := range []string{"/", "/v1/workspace", "/healthz", "/metrics/extra"} {
+	for _, path := range []string{"/", "/v1/workspace", "/metrics/extra"} {
 		if rec := do(secured, path, "Bearer secret"); rec.Code != http.StatusNotFound {
 			t.Errorf("%s served %d", path, rec.Code)
 		}
 	}
-	if rec := do(telemetry.Handler(reg, ""), "/metrics", ""); rec.Code != http.StatusOK {
+	if rec := do(telemetry.Handler(reg, "", telemetry.Health{}), "/metrics", ""); rec.Code != http.StatusOK {
 		t.Errorf("loopback handler: %d", rec.Code)
 	}
 	req := httptest.NewRequest(http.MethodPost, "/metrics", nil)
 	rec := httptest.NewRecorder()
-	telemetry.Handler(reg, "").ServeHTTP(rec, req)
+	telemetry.Handler(reg, "", telemetry.Health{}).ServeHTTP(rec, req)
 	if rec.Code == http.StatusOK {
 		t.Errorf("POST /metrics succeeded")
 	}
 	_ = io.Discard
+}
+
+func TestHealthAndReadyHideErrors(t *testing.T) {
+	h := telemetry.Handler(telemetry.NewRegistry(), "secret", telemetry.Health{Ready: func(context.Context) error {
+		return errors.New("database password=secret down")
+	}})
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/healthz", nil))
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"status":"ok"`) || !strings.Contains(rec.Body.String(), `"version":"dev"`) {
+		t.Fatalf("health %d %s", rec.Code, rec.Body)
+	}
+	rec = httptest.NewRecorder()
+	req := httptest.NewRequest(http.MethodGet, "/readyz", nil)
+	req.Header.Set("Authorization", "Bearer wrong")
+	h.ServeHTTP(rec, req)
+	if rec.Code != http.StatusServiceUnavailable || strings.Contains(rec.Body.String(), "password") || strings.Contains(rec.Body.String(), "secret") {
+		t.Fatalf("ready %d %s", rec.Code, rec.Body)
+	}
+	ready := telemetry.Handler(telemetry.NewRegistry(), "", telemetry.Health{Ready: func(context.Context) error { return nil }})
+	rec = httptest.NewRecorder()
+	ready.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/readyz", nil))
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"status":"ready"`) {
+		t.Fatalf("ready ok %d %s", rec.Code, rec.Body)
+	}
 }

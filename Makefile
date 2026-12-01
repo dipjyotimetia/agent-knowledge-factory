@@ -14,11 +14,14 @@ lint:
 
 check: lint test
 
+VERSION ?= dev
+LDFLAGS := -X github.com/dipjyotimetia/agent-knowledge-factory/internal/buildinfo.Version=$(VERSION)
+
 build:
 	mkdir -p bin
-	go build -trimpath -o bin/factoryd ./cmd/factoryd
-	go build -trimpath -o bin/factory-worker ./cmd/factory-worker
-	go build -trimpath -o bin/kfactory ./cmd/kfactory
+	go build -trimpath -ldflags "$(LDFLAGS)" -o bin/factoryd ./cmd/factoryd
+	go build -trimpath -ldflags "$(LDFLAGS)" -o bin/factory-worker ./cmd/factory-worker
+	go build -trimpath -ldflags "$(LDFLAGS)" -o bin/kfactory ./cmd/kfactory
 
 tidy:
 	go mod tidy

@@ -2,4 +2,5 @@
 package buildinfo
 
 // Version is the product version stamped into binaries and MCP server info.
-const Version = "0.1.0"
+// Release builds set it with -X. An unstamped binary reports dev.
+var Version = "dev"

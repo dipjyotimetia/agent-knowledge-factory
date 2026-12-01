@@ -67,13 +67,9 @@ func main() {
 		log.Error("AKF_DATABASE_URL is required to run activities")
 		os.Exit(1)
 	}
-	ctx := context.Background()
-	// Optional process counters (replay, detector). Off unless AKF_METRICS_ADDR
-	// is set; a non-loopback address needs AKF_METRICS_TOKEN.
-	if err := telemetry.Serve(ctx, log, os.Getenv("AKF_METRICS_ADDR"), os.Getenv("AKF_METRICS_TOKEN")); err != nil {
-		log.Error("metrics endpoint", "err", err)
-		os.Exit(1)
-	}
+	workerCtx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
+	defer stop()
+	ctx := workerCtx
 	rules, err := workflows.RulesFromConfig(cfg)
 	if err != nil {
 		log.Error("rules", "err", err)
@@ -117,11 +113,14 @@ func main() {
 		os.Exit(1)
 	}
 	defer temporalClient.Close()
+	// The signal context is already running, so the scrape listener stops with
+	// the worker. /readyz pings the database and Temporal and returns no detail.
+	if err := telemetry.Serve(workerCtx, log, os.Getenv("AKF_METRICS_ADDR"), os.Getenv("AKF_METRICS_TOKEN"), telemetry.Health{Ready: workerReady(db, temporalClient)}); err != nil {
+		log.Error("metrics endpoint", "err", err)
+		os.Exit(1)
+	}
 	queue := workflows.AttemptQueue(os.Getenv("TEMPORAL_TASK_QUEUE"), cfg.Workspace.ID)
-	w := worker.New(temporalClient, queue, worker.Options{})
-	w.RegisterWorkflow(workflows.InvestigateGapWorkflowV2)
-	w.RegisterWorkflow(workflows.DrainInvestigationsWorkflowV2)
-	w.RegisterWorkflow(workflows.RetainWorkspaceWorkflowV2)
+	w := buildWorker(temporalClient, queue)
 	attempts := runtime.NewInvestigationStore(cfg, db)
 	starter := workflows.AttemptStarter{Client: temporalClient, Queue: queue, Store: attempts}
 	if err := ensureCurationSchedule(ctx, temporalClient, queue, cfg.Workspace.ID); err != nil {
@@ -206,8 +205,6 @@ func main() {
 		os.Exit(1)
 	}
 	w.RegisterActivity(&workflows.InvestigationActivities{Store: attempts, Steps: steps, Starter: starter, Reminder: reminder, ParkAfter: park, PauseIntake: os.Getenv("AKF_PAUSE_INTAKE") == "1", Agentic: agentic})
-	workerCtx, stop := signal.NotifyContext(ctx, syscall.SIGINT, syscall.SIGTERM)
-	defer stop()
 	go pollPublications(workerCtx, log, releases)
 	if os.Getenv("AKF_PAUSE_INTAKE") != "1" {
 		go pollInvestigations(workerCtx, log, starter)
@@ -293,6 +290,30 @@ func feedbackDiscovery(db *postgres.DB, cfg config.Config, agentic *workflows.Ag
 		d.ModelPolicy = feedback.ModelPolicy{Enabled: agentic.Policy.Enabled, AllowDataTransfer: agentic.Policy.AllowDataTransfer, MaxCalls: cfg.Feedback.ModelMaxCalls}
 	}
 	return d
+}
+
+func buildWorker(c client.Client, queue string) worker.Worker {
+	w := worker.New(c, queue, worker.Options{})
+	w.RegisterWorkflow(workflows.InvestigateGapWorkflowV2)
+	w.RegisterWorkflow(workflows.DrainInvestigationsWorkflowV2)
+	w.RegisterWorkflow(workflows.RetainWorkspaceWorkflowV2)
+	return w
+}
+
+type pinger interface {
+	Ping(context.Context) error
+}
+
+func workerReady(db pinger, temporal client.Client) func(context.Context) error {
+	return func(ctx context.Context) error {
+		ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
+		defer cancel()
+		if err := db.Ping(ctx); err != nil {
+			return err
+		}
+		_, err := temporal.CheckHealth(ctx, &client.CheckHealthRequest{})
+		return err
+	}
 }
 
 func firstNonEmpty(values ...string) string {
@@ -484,6 +505,12 @@ func envOn(value string) bool {
 	}
 }
 
+func notePublication(log *slog.Logger, err error) {
+	if err != nil && !errors.Is(err, publication.ErrHeld) && !errors.Is(err, context.Canceled) {
+		log.Warn("publication operation incomplete", "err", err)
+	}
+}
+
 func pollPublications(ctx context.Context, log *slog.Logger, service *publication.Service) {
 	ticker := time.NewTicker(3 * time.Second)
 	defer ticker.Stop()
@@ -495,9 +522,7 @@ func pollPublications(ctx context.Context, log *slog.Logger, service *publicatio
 			run, cancel := context.WithTimeout(ctx, 4*time.Minute)
 			_, err := service.Process(run)
 			cancel()
-			if err != nil && !errors.Is(err, publication.ErrHeld) && !errors.Is(err, context.Canceled) {
-				log.Warn("publication operation incomplete", "err", err)
-			}
+			notePublication(log, err)
 		}
 	}
 }

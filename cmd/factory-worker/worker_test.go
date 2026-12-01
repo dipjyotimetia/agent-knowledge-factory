@@ -1,0 +1,132 @@
+package main
+
+import (
+	"context"
+	"errors"
+	"log/slog"
+	"testing"
+
+	"github.com/dipjyotimetia/agent-knowledge-factory/internal/config"
+	"github.com/dipjyotimetia/agent-knowledge-factory/internal/feedback"
+	"github.com/dipjyotimetia/agent-knowledge-factory/internal/investigation"
+	"github.com/dipjyotimetia/agent-knowledge-factory/internal/publication"
+	"github.com/dipjyotimetia/agent-knowledge-factory/internal/workflows"
+	"github.com/stretchr/testify/mock"
+	"go.temporal.io/sdk/client"
+	"go.temporal.io/sdk/mocks"
+)
+
+func TestWorkerHelpers(t *testing.T) {
+	if firstNonEmpty("", "a", "b") != "a" || firstNonEmpty() != "" {
+		t.Fatal(firstNonEmpty("", "a"))
+	}
+	log := slog.New(slog.DiscardHandler)
+	if _, err := agenticFromConfig(config.Config{}, investigation.Store{}, log); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("AKF_MODEL_API_KEY", "present")
+	if _, err := agenticFromConfig(config.Config{}, investigation.Store{}, log); err != nil {
+		t.Fatal(err)
+	}
+	enabled := config.Config{Curation: config.Curation{Model: &config.ModelConfig{Enabled: true}}}
+	t.Setenv("AKF_MODEL_API_KEY", "")
+	if _, err := agenticFromConfig(enabled, investigation.Store{}, log); err == nil {
+		t.Fatal("enabled model without a key")
+	}
+	t.Setenv("AKF_MODEL_API_KEY", "present")
+	t.Setenv("AKF_MODEL_NAME", "fixture-model")
+	agentic, err := agenticFromConfig(enabled, investigation.Store{}, log)
+	if err != nil || agentic.Provider == nil {
+		t.Fatal(err)
+	}
+	got := feedbackDiscovery(nil, config.Config{Feedback: config.Feedback{ModelClassifier: true}}, agentic)
+	if got.Model == nil {
+		t.Fatal("model classifier was not connected")
+	}
+	plain := feedbackDiscovery(nil, config.Config{}, &workflows.Agentic{})
+	if plain.Model != nil {
+		t.Fatal("a disabled model was connected")
+	}
+	_ = feedback.Discovery{}
+
+	if _, err := rankedIndex(nil); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("SEARCH_MODE", "not-a-mode")
+	if _, err := rankedIndex(nil); err == nil {
+		t.Fatal("bad search mode")
+	}
+	t.Setenv("SEARCH_MODE", "")
+
+	c := &mocks.Client{}
+	sc := &mocks.ScheduleClient{}
+	handle := &mocks.ScheduleHandle{}
+	c.On("ScheduleClient").Return(sc)
+	sc.On("Create", mock.Anything, mock.Anything).Return(handle, nil)
+	sc.On("GetHandle", mock.Anything, mock.Anything).Return(handle)
+	t.Setenv("CURATION_INTERVAL", "1m")
+	t.Setenv("AKF_PAUSE_INTAKE", "")
+	if err := ensureCurationSchedule(context.Background(), c, "q", "banking-demo"); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("AKF_PAUSE_INTAKE", "1")
+	handle.On("Pause", mock.Anything, mock.Anything).Return(nil)
+	if err := ensureCurationSchedule(context.Background(), c, "q", "banking-demo"); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("CURATION_INTERVAL", "nope")
+	if err := ensureCurationSchedule(context.Background(), c, "q", "banking-demo"); err == nil {
+		t.Fatal("bad interval")
+	}
+	t.Setenv("AKF_PAUSE_INTAKE", "")
+
+	lazy, err := client.NewLazyClient(client.Options{HostPort: "127.0.0.1:1"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(lazy.Close)
+	w := buildWorker(lazy, "q")
+	if err := registerSources(context.Background(), log, w, lazy, "q", config.Config{}, nil, nil); err != nil {
+		t.Fatal(err)
+	}
+
+	ready := workerReady(pingFunc(func(context.Context) error { return errors.New("down") }), c)
+	if err := ready(context.Background()); err == nil || err.Error() != "down" {
+		t.Fatal(err)
+	}
+	c.On("CheckHealth", mock.Anything, mock.Anything).Return(&client.CheckHealthResponse{}, nil)
+	ready = workerReady(pingFunc(func(context.Context) error { return nil }), c)
+	if err := ready(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	pollInvestigations(ctx, log, workflows.AttemptStarter{})
+	pollPublications(ctx, log, nil)
+	enqueueReconciliation(ctx, log, nil)
+}
+
+func TestPublicationLogSkipsHeldAndCanceled(t *testing.T) {
+	log := slog.New(slog.DiscardHandler)
+	notePublication(log, nil)
+	notePublication(log, publication.ErrHeld)
+	notePublication(log, context.Canceled)
+	notePublication(log, errors.New("boom"))
+}
+
+func TestCurationScheduleReportsACreateError(t *testing.T) {
+	c := &mocks.Client{}
+	sc := &mocks.ScheduleClient{}
+	c.On("ScheduleClient").Return(sc)
+	sc.On("Create", mock.Anything, mock.Anything).Return(nil, errors.New("temporal down"))
+	t.Setenv("AKF_PAUSE_INTAKE", "")
+	t.Setenv("CURATION_INTERVAL", "1m")
+	if err := ensureCurationSchedule(context.Background(), c, "q", "banking-demo"); err == nil {
+		t.Fatal("create error was ignored")
+	}
+}
+
+type pingFunc func(context.Context) error
+
+func (f pingFunc) Ping(ctx context.Context) error { return f(ctx) }
