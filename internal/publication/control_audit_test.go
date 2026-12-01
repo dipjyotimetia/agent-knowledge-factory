@@ -395,7 +395,11 @@ func Test25FReconciledProofIsBoundToItsReleaseAndWithdrawnByRollback(t *testing.
 		Claims:          []curator.Claim{{Claim: "Update the protocol marker", EvidenceIDs: []string{"policy"}}},
 		SourceRevisions: []curator.Source{{Location: "github://fixture/sources/policy.md", Revision: strings.Repeat("b", 40), Digest: "test-digest"}},
 	}
-	pr, err := f.forge.CreatePullRequest(ctx, publish.Request{Branch: "curator/" + id, Files: map[string]string{
+	headNow, err := f.forge.DefaultHead(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pr, err := f.forge.CreatePullRequest(ctx, publish.Request{ExpectedBase: headNow, Branch: "curator/" + id, Files: map[string]string{
 		"alpha.md": strings.ReplaceAll(f.files["alpha.md"], "`teal`", "`blue`")}})
 	if err != nil {
 		t.Fatal(err)

@@ -340,7 +340,11 @@ func (f *execFx) fix(t *testing.T, linked string) fix {
 	prop.Decision = "update"
 	prop.Claims = []curator.Claim{{Claim: "The consumers deduplicate by eventId", EvidenceIDs: []string{"policy"}}}
 	prop.SourceRevisions = []curator.Source{{Location: "github://fixture/sources/policy.md", Revision: strings.Repeat("b", 40), Digest: "test-digest"}}
-	pr, err := f.forge.CreatePullRequest(ctx, publish.Request{Branch: "curator/" + id, Files: files})
+	headNow, err := f.forge.DefaultHead(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pr, err := f.forge.CreatePullRequest(ctx, publish.Request{ExpectedBase: headNow, Branch: "curator/" + id, Files: files})
 	if err != nil {
 		t.Fatal(err)
 	}

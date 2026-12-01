@@ -1,6 +1,7 @@
 package publish
 
 import (
+	"bytes"
 	"context"
 	"crypto/rsa"
 	"encoding/json"
@@ -21,7 +22,9 @@ type AppCredentials struct {
 	AppID          string
 	InstallationID string
 	PrivateKeyPEM  string
-	HTTP           *http.Client
+	// Repository is the knowledge repository the installation token may access.
+	Repository string
+	HTTP       *http.Client
 }
 
 // AppToken mints and caches an installation access token.
@@ -69,13 +72,28 @@ func (a *AppToken) mint(ctx context.Context, now time.Time) (string, time.Time, 
 	if err != nil {
 		return "", time.Time{}, err
 	}
+	if a.creds.Repository == "" {
+		return "", time.Time{}, fmt.Errorf("github app token requires the knowledge repository")
+	}
+	body, err := json.Marshal(map[string]any{
+		"repositories": []string{a.creds.Repository},
+		"permissions": map[string]string{
+			"contents":      "write",
+			"pull_requests": "write",
+			"metadata":      "read",
+		},
+	})
+	if err != nil {
+		return "", time.Time{}, err
+	}
 	endpoint := strings.TrimRight(a.creds.BaseURL, "/") + "/app/installations/" + a.creds.InstallationID + "/access_tokens"
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, nil)
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, bytes.NewReader(body))
 	if err != nil {
 		return "", time.Time{}, err
 	}
 	req.Header.Set("Authorization", "Bearer "+signed)
 	req.Header.Set("Accept", "application/vnd.github+json")
+	req.Header.Set("Content-Type", "application/json")
 	client := a.creds.HTTP
 	if client == nil {
 		client = http.DefaultClient
@@ -88,6 +106,9 @@ func (a *AppToken) mint(ctx context.Context, now time.Time) (string, time.Time, 
 	raw, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
 	if err != nil {
 		return "", time.Time{}, err
+	}
+	if resp.StatusCode == http.StatusUnprocessableEntity {
+		return "", time.Time{}, fmt.Errorf("github installation token: app lacks contents:write, pull_requests:write or metadata:read on %s", a.creds.Repository)
 	}
 	if resp.StatusCode != http.StatusCreated && resp.StatusCode != http.StatusOK {
 		return "", time.Time{}, fmt.Errorf("github installation token: %d", resp.StatusCode)

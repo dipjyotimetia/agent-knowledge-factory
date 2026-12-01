@@ -311,6 +311,19 @@ func (s *Steps) Open(ctx context.Context, prepared Prepared) (Opened, error) {
 	if err != nil {
 		return Opened{}, err
 	}
+	expectedBase := prepared.BaseSHA
+	if expectedBase == "" {
+		// A filesystem corpus has no commit SHA. Pin the request to the forge
+		// head instead of the removed unpinned contents API. No head is an error.
+		if s.Publisher == nil {
+			return Opened{}, errors.New("pinned base required")
+		}
+		head, err := s.Publisher.DefaultHead(ctx)
+		if err != nil || head == "" {
+			return Opened{}, errors.New("pinned base required")
+		}
+		expectedBase = head
+	}
 	title := "Knowledge: " + prepared.Proposal.Claims[0].Claim
 	body := prBodyWith(prepared.Proposal, diff, s.reviewNote(ctx))
 	if err := scanPullRequest(title, body, files); err != nil {
@@ -341,7 +354,7 @@ func (s *Steps) Open(ctx context.Context, prepared Prepared) (Opened, error) {
 		branch = "curator/" + prepared.GapID
 	}
 	result, err := s.Publisher.CreatePullRequest(ctx, publish.Request{
-		ExpectedBase: prepared.BaseSHA, TreeDigest: treeDigest,
+		ExpectedBase: expectedBase, TreeDigest: treeDigest,
 		Title:  title,
 		Body:   body,
 		Branch: branch,

@@ -10,8 +10,12 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"regexp"
 	"strings"
 )
+
+// curatorRefPattern is the only ref the App may create.
+var curatorRefPattern = regexp.MustCompile(`^refs/heads/curator/[0-9a-f-]{36}$`)
 
 // GitHub opens a pull request with a GitHub App or installation token.
 // It refuses any URL that would merge.
@@ -33,49 +37,13 @@ type TokenSource interface {
 	Token(ctx context.Context) (string, error)
 }
 
-// CreatePullRequest pushes a branch and opens a pull request. It does not merge.
-// A retry for the same branch returns the existing open pull request.
+// CreatePullRequest pushes a pinned curator branch and opens a pull request.
+// It does not merge. A request without ExpectedBase is refused.
 func (g *GitHub) CreatePullRequest(ctx context.Context, req Request) (Result, error) {
-	if req.ExpectedBase != "" {
-		return g.createPinnedPull(ctx, req)
+	if req.ExpectedBase == "" {
+		return Result{}, errors.New("pinned base required")
 	}
-	if existing, ok, err := g.findOpenPullRequest(ctx, req.Branch); err != nil {
-		return Result{}, err
-	} else if ok {
-		return existing, nil
-	}
-	branch, err := g.branch()
-	if err != nil {
-		return Result{}, err
-	}
-	baseRef, err := g.getJSON(ctx, http.MethodGet, g.repoPath("/git/ref/heads/"+urlQuery(branch)), nil)
-	if err != nil {
-		return Result{}, err
-	}
-	baseSHA, _ := nestedString(baseRef, "object", "sha")
-	if _, status, err := g.request(ctx, http.MethodPost, g.repoPath("/git/refs"), map[string]any{
-		"ref": "refs/heads/" + req.Branch,
-		"sha": baseSHA,
-	}); err != nil {
-		return Result{}, err
-	} else if status != http.StatusCreated && status != http.StatusUnprocessableEntity {
-		return Result{}, fmt.Errorf("github create ref: %d", status)
-	}
-	for path, body := range req.Files {
-		if err := g.putFile(ctx, path, req.Branch, body); err != nil {
-			return Result{}, err
-		}
-	}
-	opened, err := g.getJSON(ctx, http.MethodPost, g.repoPath("/pulls"), map[string]any{
-		"title": req.Title,
-		"body":  req.Body,
-		"head":  req.Branch,
-		"base":  branch,
-	})
-	if err != nil {
-		return Result{}, err
-	}
-	return pullResult(opened, req.Branch), nil
+	return g.createPinnedPull(ctx, req)
 }
 
 // BranchFiles reads the tree at a curator branch. The ref must be a curator branch name.
@@ -105,51 +73,6 @@ func (g *GitHub) Tree(ctx context.Context, sha string) (map[string]string, error
 
 func (g *GitHub) readTree(ctx context.Context, ref string) (map[string]string, error) {
 	return g.completeTree(ctx, ref)
-}
-
-func (g *GitHub) putFile(ctx context.Context, path, branch, content string) error {
-	current, status, err := g.request(ctx, http.MethodGet, g.repoPath("/contents/"+path+"?ref="+urlQuery(branch)), nil)
-	if err != nil {
-		return err
-	}
-	body := map[string]any{
-		"message": "propose knowledge update",
-		"content": base64.StdEncoding.EncodeToString([]byte(content)),
-		"branch":  branch,
-	}
-	if status == http.StatusOK {
-		if sha, _ := current["sha"].(string); sha != "" {
-			body["sha"] = sha
-		}
-	} else if status != http.StatusNotFound {
-		return fmt.Errorf("github read %s: %d", path, status)
-	}
-	_, status, err = g.request(ctx, http.MethodPut, g.repoPath("/contents/"+path), body)
-	if err != nil {
-		return err
-	}
-	if status != http.StatusOK && status != http.StatusCreated {
-		return fmt.Errorf("github write %s: %d", path, status)
-	}
-	return nil
-}
-
-func (g *GitHub) findOpenPullRequest(ctx context.Context, branch string) (Result, bool, error) {
-	raw, status, err := g.requestRaw(ctx, http.MethodGet, g.repoPath("/pulls?head="+urlQuery(g.Owner+":"+branch)+"&state=open"), nil)
-	if err != nil || status == http.StatusNotFound {
-		return Result{}, false, err
-	}
-	if status != http.StatusOK {
-		return Result{}, false, fmt.Errorf("github list pulls: %d", status)
-	}
-	var pulls []map[string]any
-	if err := json.Unmarshal(raw, &pulls); err != nil {
-		return Result{}, false, err
-	}
-	if len(pulls) == 0 {
-		return Result{}, false, nil
-	}
-	return pullResult(pulls[0], branch), true, nil
 }
 
 func (g *GitHub) blob(ctx context.Context, sha string) (string, error) {
@@ -250,7 +173,64 @@ func (g *GitHub) request(ctx context.Context, method, path string, body any) (ma
 	return decoded, status, nil
 }
 
+// allowedCall is the GitHub write allowlist. GET may read the knowledge
+// repository and the installation repository list used to prove identity.
+// POST may create a tree, a commit, a pull request, or a curator ref.
+// PUT, PATCH and DELETE are refused, and so is any path that merges.
+func allowedCall(method, path string, body any) error {
+	if strings.Contains(path, "/merge") {
+		return errors.New("refusing to merge")
+	}
+	clean, _, _ := strings.Cut(path, "?")
+	switch method {
+	case http.MethodGet:
+		if repoScoped(clean) || clean == "/installation/repositories" {
+			return nil
+		}
+		return fmt.Errorf("refusing github read %s", clean)
+	case http.MethodPost:
+		if !repoScoped(clean) {
+			return fmt.Errorf("refusing github POST %s", clean)
+		}
+		switch {
+		case strings.HasSuffix(clean, "/git/trees"), strings.HasSuffix(clean, "/git/commits"), strings.HasSuffix(clean, "/pulls"):
+			return nil
+		case strings.HasSuffix(clean, "/git/refs"):
+			ref, ok := requestRef(body)
+			if ok && curatorRefPattern.MatchString(ref) {
+				return nil
+			}
+			return errors.New("refusing to create a ref outside curator/")
+		default:
+			return fmt.Errorf("refusing github POST %s", clean)
+		}
+	default:
+		return fmt.Errorf("refusing github %s %s", method, clean)
+	}
+}
+
+func repoScoped(path string) bool {
+	parts := strings.Split(strings.Trim(path, "/"), "/")
+	return len(parts) >= 3 && parts[0] == "repos" && parts[1] != "" && parts[2] != ""
+}
+
+func requestRef(body any) (string, bool) {
+	switch body := body.(type) {
+	case map[string]any:
+		ref, ok := body["ref"].(string)
+		return ref, ok
+	case map[string]string:
+		ref, ok := body["ref"]
+		return ref, ok
+	default:
+		return "", false
+	}
+}
+
 func (g *GitHub) requestRaw(ctx context.Context, method, path string, body any) ([]byte, int, error) {
+	if err := allowedCall(method, path, body); err != nil {
+		return nil, 0, err
+	}
 	token := g.Token
 	if g.Tokens != nil {
 		var err error
@@ -258,9 +238,6 @@ func (g *GitHub) requestRaw(ctx context.Context, method, path string, body any) 
 		if err != nil {
 			return nil, 0, err
 		}
-	}
-	if strings.HasSuffix(path, "/merge") || strings.Contains(path, "/merges") {
-		return nil, 0, errors.New("refusing to merge")
 	}
 	var buf io.Reader
 	if body != nil {

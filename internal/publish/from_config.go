@@ -30,6 +30,7 @@ func GitHubFromConfig(cfg config.Config, lookup func(string) string) (*GitHub, e
 			AppID:          lookup("GITHUB_APP_ID"),
 			InstallationID: lookup("GITHUB_APP_INSTALLATION_ID"),
 			PrivateKeyPEM:  lookup("GITHUB_APP_PRIVATE_KEY"),
+			Repository:     cfg.Workspace.KnowledgeRepo,
 		})
 		return client, nil
 	}

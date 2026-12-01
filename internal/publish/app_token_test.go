@@ -5,9 +5,11 @@ import (
 	"crypto/rand"
 	"crypto/rsa"
 	"crypto/x509"
+	"encoding/json"
 	"encoding/pem"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -23,17 +25,22 @@ func TestAppTokenUsesInstallationExchange(t *testing.T) {
 	}
 	pemBytes := pem.EncodeToMemory(&pem.Block{Type: "RSA PRIVATE KEY", Bytes: x509.MarshalPKCS1PrivateKey(key)})
 	var sawAuth string
+	var sawBody map[string]any
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if !strings.HasSuffix(r.URL.Path, "/app/installations/99/access_tokens") {
 			t.Errorf("path %s", r.URL.Path)
 		}
 		sawAuth = r.Header.Get("Authorization")
+		if err := json.NewDecoder(r.Body).Decode(&sawBody); err != nil {
+			t.Errorf("mint body: %v", err)
+		}
 		w.WriteHeader(http.StatusCreated)
 		_, _ = w.Write([]byte(`{"token":"ghs_installation","expires_at":"2026-11-23T05:00:00Z"}`))
 	}))
 	t.Cleanup(srv.Close)
 	source := publish.NewAppToken(publish.AppCredentials{
-		BaseURL: srv.URL, AppID: "123", InstallationID: "99", PrivateKeyPEM: string(pemBytes), HTTP: srv.Client(),
+		BaseURL: srv.URL, AppID: "123", InstallationID: "99", PrivateKeyPEM: string(pemBytes),
+		Repository: "knowledge", HTTP: srv.Client(),
 	})
 	token, err := source.Token(context.Background())
 	if err != nil {
@@ -55,9 +62,34 @@ func TestAppTokenUsesInstallationExchange(t *testing.T) {
 	if claims["iss"] != "123" {
 		t.Fatalf("iss = %v", claims["iss"])
 	}
+	wantPerms := map[string]any{"contents": "write", "pull_requests": "write", "metadata": "read"}
+	if !reflect.DeepEqual(sawBody["repositories"], []any{"knowledge"}) || !reflect.DeepEqual(sawBody["permissions"], wantPerms) {
+		t.Fatalf("mint body = %#v", sawBody)
+	}
 	again, err := source.Token(context.Background())
 	if err != nil || again != token {
 		t.Fatalf("cached token = %s err=%v", again, err)
 	}
 	_ = time.Minute
+}
+
+func TestAppTokenRefusesMissingPermission(t *testing.T) {
+	key, err := rsa.GenerateKey(rand.Reader, 2048)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pemBytes := pem.EncodeToMemory(&pem.Block{Type: "RSA PRIVATE KEY", Bytes: x509.MarshalPKCS1PrivateKey(key)})
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusUnprocessableEntity)
+		_, _ = w.Write([]byte(`{"message":"invalid"}`))
+	}))
+	t.Cleanup(srv.Close)
+	source := publish.NewAppToken(publish.AppCredentials{
+		BaseURL: srv.URL, AppID: "123", InstallationID: "99", PrivateKeyPEM: string(pemBytes),
+		Repository: "knowledge", HTTP: srv.Client(),
+	})
+	_, err = source.Token(context.Background())
+	if err == nil || !strings.Contains(err.Error(), "lacks") {
+		t.Fatalf("err = %v", err)
+	}
 }
