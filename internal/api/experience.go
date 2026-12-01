@@ -15,8 +15,12 @@ import (
 // writeCoded writes the V2 error shape. The legacy "error" field is kept for
 // existing clients. The message is fixed text and never echoes input.
 func writeCoded(w http.ResponseWriter, status int, code, message string) {
+	id := w.Header().Get("X-Request-ID")
+	if id == "" {
+		id = uuid.NewString()
+	}
 	writeJSON(w, status, map[string]string{
-		"code": code, "message": message, "error": message, "request_id": uuid.NewString(),
+		"code": code, "message": message, "error": message, "request_id": id,
 	})
 }
 

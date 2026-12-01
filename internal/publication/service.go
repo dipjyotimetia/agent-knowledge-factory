@@ -20,6 +20,7 @@ import (
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/knowledge/lifecycle"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/knowledge/okf"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/knowledge/skills"
+	"github.com/dipjyotimetia/agent-knowledge-factory/internal/metrics/telemetry"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/policy"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/publish"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/retrieval"
@@ -520,17 +521,19 @@ func (s *Service) Process(ctx context.Context) (bool, error) {
 	}
 	err = s.process(ctx, op)
 	if err == nil {
+		telemetry.PublicationOperations.Inc(op.trigger, "promoted")
 		return true, nil
 	}
-	state, reason := "queued", "transient-error"
+	state, reason, result := "queued", "transient-error", "retry"
 	switch {
 	case errors.Is(err, ErrHeld):
-		state, reason = "held", "rollout-hold"
+		state, reason, result = "held", "rollout-hold", "held"
 	case errors.Is(err, ErrRejected), errors.Is(err, ErrIdentity), errors.Is(err, publish.ErrUnsafeTree):
-		state, reason = "rejected", "publication-check-failed"
+		state, reason, result = "rejected", "publication-check-failed", "rejected"
 	case errors.Is(err, ErrStale), errors.Is(err, publish.ErrStaleBase):
-		reason = "baseline-or-head-advanced"
+		reason, result = "baseline-or-head-advanced", "stale"
 	}
+	telemetry.PublicationOperations.Inc(op.trigger, result)
 	if op.trigger == "resume" && state == "rejected" {
 		// A resumed workspace whose first validation fails goes back to held in
 		// the same transaction that rejects the operation.

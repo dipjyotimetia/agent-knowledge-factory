@@ -1,0 +1,116 @@
+package api
+
+import (
+	"context"
+	"log/slog"
+	"net/http"
+	"regexp"
+	"time"
+
+	"github.com/dipjyotimetia/agent-knowledge-factory/internal/metrics/telemetry"
+	"github.com/google/uuid"
+)
+
+var requestIDPattern = regexp.MustCompile(`^[A-Za-z0-9._-]{8,64}$`)
+
+type routeInfo struct {
+	pattern string
+}
+
+type routeContextKey struct{}
+
+type statusRecorder struct {
+	http.ResponseWriter
+	status int
+	bytes  int
+}
+
+func (r *statusRecorder) WriteHeader(status int) {
+	r.status = status
+	r.ResponseWriter.WriteHeader(status)
+}
+
+func (r *statusRecorder) Write(p []byte) (int, error) {
+	if r.status == 0 {
+		r.status = http.StatusOK
+	}
+	n, err := r.ResponseWriter.Write(p)
+	r.bytes += n
+	return n, err
+}
+
+// Observe attaches a request id, an access log and HTTP metrics. Health,
+// readiness and MCP stay on the same handler. The log never includes a query
+// string or a header.
+func Observe(log *slog.Logger, next http.Handler) http.Handler {
+	if log == nil {
+		log = slog.Default()
+	}
+	return requestID(accessLog(log, next))
+}
+
+func requestID(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		id := r.Header.Get("X-Request-ID")
+		if !requestIDPattern.MatchString(id) {
+			id = uuid.NewString()
+		}
+		w.Header().Set("X-Request-ID", id)
+		info := &routeInfo{}
+		ctx := context.WithValue(r.Context(), routeContextKey{}, info)
+		ctx = context.WithValue(ctx, requestIDContextKey{}, id)
+		ctx = context.WithValue(ctx, loggerContextKey{}, logFrom(ctx).With("request_id", id))
+		next.ServeHTTP(w, r.WithContext(ctx))
+	})
+}
+
+func logFrom(ctx context.Context) *slog.Logger {
+	if log, ok := ctx.Value(loggerContextKey{}).(*slog.Logger); ok && log != nil {
+		return log
+	}
+	return slog.Default()
+}
+
+type requestIDContextKey struct{}
+
+type loggerContextKey struct{}
+
+func accessLog(log *slog.Logger, next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		start := time.Now()
+		rec := &statusRecorder{ResponseWriter: w}
+		next.ServeHTTP(rec, r)
+		if rec.status == 0 {
+			rec.status = http.StatusOK
+		}
+		route := telemetry.HTTPRoute(r.Pattern)
+		if info, ok := r.Context().Value(routeContextKey{}).(*routeInfo); ok && info.pattern != "" {
+			route = info.pattern
+		}
+		id := w.Header().Get("X-Request-ID")
+		log.Info("http",
+			"request_id", id,
+			"method", r.Method,
+			"route", route,
+			"status", rec.status,
+			"duration_ms", time.Since(start).Milliseconds(),
+			"bytes", rec.bytes,
+		)
+		telemetry.HTTPRequests.Inc(route, r.Method, telemetry.CodeClass(rec.status))
+		telemetry.HTTPRequestSeconds.Observe(time.Since(start).Seconds(), route)
+	})
+}
+
+// noteRoute records the matched pattern. Handlers call it when the mux has
+// set r.Pattern, which is the pattern rather than the raw path.
+func noteRoute(r *http.Request) {
+	info, ok := r.Context().Value(routeContextKey{}).(*routeInfo)
+	if !ok || r.Pattern == "" {
+		return
+	}
+	route := telemetry.HTTPRoute(r.Pattern)
+	if route == telemetry.Other && info.pattern != "" {
+		return
+	}
+	info.pattern = route
+}

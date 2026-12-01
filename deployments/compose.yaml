@@ -136,15 +136,5 @@ services:
     tmpfs:
       - /tmp
 
-  otel-collector:
-    image: otel/opentelemetry-collector-contrib:0.136.0
-    profiles: ["otel"]
-    command: ["--config=/etc/otelcol-contrib/config.yaml"]
-    volumes:
-      - ./otel-collector.yaml:/etc/otelcol-contrib/config.yaml:ro
-    ports:
-      - "4317:4317"
-      - "4318:4318"
-
 volumes:
   pgdata:

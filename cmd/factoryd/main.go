@@ -227,7 +227,7 @@ func main() {
 		}
 	}
 	apiServer.SetMCPStatus(remote.Status)
-	handler := remote.Mount(apiServer.Handler())
+	handler := api.Observe(log, remote.Mount(apiServer.Handler()))
 	tlsCert, tlsKey := "", ""
 	if remote != nil {
 		tlsCert, tlsKey = remote.TLSCert, remote.TLSKey

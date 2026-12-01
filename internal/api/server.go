@@ -159,7 +159,7 @@ func (s *Server) Handler() http.Handler {
 	}
 	// Protected routes deny by default: a server built without an
 	// authenticator serves no /v1 route rather than serving them open.
-	var guarded http.Handler = protected
+	var guarded http.Handler = noteRoutes(protected)
 	if s.requestTimeout > 0 {
 		guarded = http.TimeoutHandler(protected, s.requestTimeout, `{"code":"timeout"}`)
 	}
@@ -170,7 +170,14 @@ func (s *Server) Handler() http.Handler {
 			writeCoded(w, http.StatusUnauthorized, "unauthenticated", "authentication required")
 		}))
 	}
-	return mux
+	return noteRoutes(mux)
+}
+
+func noteRoutes(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		next.ServeHTTP(w, r)
+		noteRoute(r)
+	})
 }
 
 func (s *Server) healthz(w http.ResponseWriter, _ *http.Request) {

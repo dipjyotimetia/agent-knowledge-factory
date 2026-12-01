@@ -19,6 +19,7 @@ import (
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/domain"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/feedback"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/investigation"
+	"github.com/dipjyotimetia/agent-knowledge-factory/internal/metrics/telemetry"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/publication"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/publish"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/storage/postgres"
@@ -204,6 +205,8 @@ func (a *InvestigationActivities) attemptSteps(in investigation.Input) Steps {
 }
 
 func (a *InvestigationActivities) executeStep(ctx context.Context, in investigation.Input, kind string, run func(context.Context, investigation.Lease) error) error {
+	result := "error"
+	defer func() { telemetry.InvestigationSteps.Inc(kind, result) }()
 	raw, err := json.Marshal(in)
 	if err != nil {
 		return safeActivityError(err)
@@ -236,6 +239,9 @@ func (a *InvestigationActivities) executeStep(ctx context.Context, in investigat
 		}
 	}()
 	safe := safeActivityError(run(a.Store.Fence(heartbeatCtx, lease), lease))
+	if safe == nil {
+		result = "ok"
+	}
 	var appErr *temporal.ApplicationError
 	if ctx.Err() == nil && errors.As(safe, &appErr) {
 		_ = a.Store.Release(ctx, lease, appErr.Type(), appErr.NonRetryable())

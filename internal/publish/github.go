@@ -12,6 +12,8 @@ import (
 	"net/url"
 	"regexp"
 	"strings"
+
+	"github.com/dipjyotimetia/agent-knowledge-factory/internal/metrics/telemetry"
 )
 
 // curatorRefPattern is the only ref the App may create.
@@ -229,6 +231,7 @@ func requestRef(body any) (string, bool) {
 
 func (g *GitHub) requestRaw(ctx context.Context, method, path string, body any) ([]byte, int, error) {
 	if err := allowedCall(method, path, body); err != nil {
+		telemetry.GitHubRequests.Inc(method, "refused")
 		return nil, 0, err
 	}
 	token := g.Token
@@ -264,16 +267,24 @@ func (g *GitHub) requestRaw(ctx context.Context, method, path string, body any) 
 	}
 	resp, err := client.Do(req)
 	if err != nil {
+		telemetry.GitHubRequests.Inc(method, "error")
 		return nil, 0, err
 	}
 	defer resp.Body.Close()
 	raw, err := io.ReadAll(io.LimitReader(resp.Body, (16<<20)+1))
 	if err != nil {
+		telemetry.GitHubRequests.Inc(method, "error")
 		return nil, resp.StatusCode, err
 	}
 	if len(raw) > 16<<20 {
+		telemetry.GitHubRequests.Inc(method, "error")
 		return nil, resp.StatusCode, errors.New("github response exceeds limit")
 	}
+	result := "ok"
+	if resp.StatusCode >= 400 {
+		result = "error"
+	}
+	telemetry.GitHubRequests.Inc(method, result)
 	return raw, resp.StatusCode, nil
 }
 

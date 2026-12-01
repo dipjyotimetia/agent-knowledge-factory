@@ -1,7 +1,7 @@
 PATH := /usr/local/go/bin:$(PATH)
 export PATH
 
-.PHONY: test lint vet check dev-up dev-down dev-up-otel db-init build tidy demo-v2
+.PHONY: test lint vet check dev-up dev-down db-init build tidy demo-v2
 
 test: vet
 	go test -race -count=1 -p 1 ./...
@@ -51,6 +51,3 @@ dev-up:
 
 dev-down:
 	docker compose -f deployments/compose.yaml down
-
-dev-up-otel:
-	docker compose -f deployments/compose.yaml --profile otel up -d otel-collector

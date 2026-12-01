@@ -35,11 +35,7 @@ make dev-down
 docker compose -f deployments/compose.yaml run --rm -i --service-ports factoryd-mcp
 ```
 
-`factoryd-mcp` listens on port 8081. The OpenTelemetry collector is optional:
-
-```bash
-make dev-up-otel
-```
+`factoryd-mcp` listens on port 8081. Tracing is not implemented. Experience import still reads an OTLP JSON file named by `trace_ref`. It does not start a collector.
 
 Development tokens in `examples/banking/config.yaml` are loaded only when `AKF_DEV=1`, which Compose sets. Do not set `AKF_DEV` in a shared environment.
 

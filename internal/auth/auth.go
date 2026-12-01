@@ -100,8 +100,12 @@ func unauthenticated(w http.ResponseWriter) {
 	w.Header().Set("WWW-Authenticate", "Bearer")
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(http.StatusUnauthorized)
+	id := w.Header().Get("X-Request-ID")
+	if id == "" {
+		id = uuid.NewString()
+	}
 	_ = json.NewEncoder(w).Encode(map[string]string{
-		"code": "unauthenticated", "message": "authentication required", "error": "authentication required", "request_id": uuid.NewString(),
+		"code": "unauthenticated", "message": "authentication required", "error": "authentication required", "request_id": id,
 	})
 }
 

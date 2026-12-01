@@ -90,6 +90,30 @@ func Test36EDefaultInstrumentsRejectIdentifiers(t *testing.T) {
 }
 
 // 36-E: the exposition is deterministic and a histogram is cumulative.
+func TestOperationalSeriesAreExposed(t *testing.T) {
+	telemetry.HTTPRequests.Inc("GET /healthz", "GET", "2xx")
+	telemetry.HTTPRequestSeconds.Observe(0.01, "GET /healthz")
+	telemetry.PublicationOperations.Inc("push", "promoted")
+	telemetry.InvestigationSteps.Inc("prepare", "ok")
+	telemetry.GitHubRequests.Inc("GET", "ok")
+	var out bytes.Buffer
+	if err := telemetry.Default.WriteText(&out); err != nil {
+		t.Fatal(err)
+	}
+	text := out.String()
+	for _, series := range []string{
+		"akf_http_requests_total",
+		"akf_http_request_seconds",
+		"akf_publication_operations_total",
+		"akf_investigation_steps_total",
+		"akf_github_requests_total",
+	} {
+		if !strings.Contains(text, series) {
+			t.Errorf("missing %s", series)
+		}
+	}
+}
+
 func Test36EExpositionIsDeterministicAndCumulative(t *testing.T) {
 	reg := telemetry.NewRegistry()
 	h := reg.NewHistogram("t_seconds", "t", []float64{1, 5}, telemetry.Label{Name: "surface", Allowed: []string{"api", "cli"}})
