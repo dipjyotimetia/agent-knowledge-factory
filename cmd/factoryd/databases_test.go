@@ -12,6 +12,22 @@ import (
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/config"
 )
 
+func TestWirePublication(t *testing.T) {
+	_, disabled, err := wirePublication(config.Config{}, nil, nil, func(string) string { return "" })
+	if err != nil || !disabled {
+		t.Fatalf("disabled=%v err=%v", disabled, err)
+	}
+	_, disabled, err = wirePublication(config.Config{}, nil, nil, func(key string) string {
+		if key == "GITHUB_APP_ID" {
+			return "1"
+		}
+		return ""
+	})
+	if err == nil || disabled {
+		t.Fatalf("configured failure disabled=%v err=%v", disabled, err)
+	}
+}
+
 func TestHTTPServerReadTimeout(t *testing.T) {
 	server := newHTTPServer(":0", http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}), 30*time.Second)
 	if server.ReadTimeout != 30*time.Second {

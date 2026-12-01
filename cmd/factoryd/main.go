@@ -26,6 +26,7 @@ import (
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/mcpserver"
 	learningmetrics "github.com/dipjyotimetia/agent-knowledge-factory/internal/metrics/learning"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/metrics/telemetry"
+	"github.com/dipjyotimetia/agent-knowledge-factory/internal/publication"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/retrieval"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/runtime"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/storage/postgres"
@@ -33,6 +34,20 @@ import (
 	"github.com/dipjyotimetia/agent-knowledge-factory/migrations"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
+
+// wirePublication builds the release service. GitHub credentials that fail to
+// wire stop the process. Without them, publication stays disabled.
+func wirePublication(cfg config.Config, db *postgres.DB, knowledge *index.Service, lookup func(string) string) (*publication.Service, bool, error) {
+	configured := lookup("GITHUB_APP_ID") != "" || lookup("GITHUB_APP_TOKEN") != ""
+	if !configured {
+		return nil, true, nil
+	}
+	svc, err := runtime.NewPublication(cfg, db, knowledge, lookup)
+	if err != nil {
+		return nil, false, err
+	}
+	return svc, false, nil
+}
 
 // openDatabases returns the API pool. The installer pool is closed before
 // this function returns. AKF_MIGRATE_ON_START=0 leaves migration to kfactory init.
@@ -149,11 +164,18 @@ func main() {
 		apiServer.SetRetrieval(published)
 	}
 	apiServer.WebhookSecret = os.Getenv("GITHUB_WEBHOOK_SECRET")
-	apiServer.DefaultBranch = cfg.Workspace.DefaultBranch
 	apiServer.ReviewWorkspace = cfg.Workspace.ID
 	if appDB != nil && cfg.Workspace.ID != "" {
-		apiServer.Publication, _ = runtime.NewPublication(cfg, appDB, knowledge, os.Getenv)
-		if apiServer.Publication != nil {
+		pub, disabled, err := wirePublication(cfg, appDB, knowledge, os.Getenv)
+		if err != nil {
+			log.Error("publication wiring failed", "err", err)
+			os.Exit(1)
+		}
+		if disabled {
+			log.Warn("publication disabled: webhook answers 503")
+			apiServer.PublicationDisabled = true
+		} else {
+			apiServer.Publication = pub
 			log.Info("publication wired; factory-worker checks the default-branch ruleset")
 		}
 		apiServer.GapIntake = gaps.NewService(appDB)

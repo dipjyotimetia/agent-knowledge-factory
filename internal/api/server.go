@@ -52,23 +52,22 @@ type Retrieval interface {
 
 // Server is the control API. It does not hold an installer connection.
 type Server struct {
-	log             *slog.Logger
-	ready           ReadyCheck
-	spaces          WorkspaceReader
-	authn           *auth.Authenticator
-	knowledge       Knowledge
-	retrieval       Retrieval
-	mcpStatus       func() string
-	WebhookSecret   string
-	DefaultBranch   string
-	ReviewWorkspace string
-	Deliveries      DeliveryStore
-	Publication     *publication.Service
-	Reviews         ReviewSignaler
-	Gaps            GapReader
-	GapIntake       *gaps.Service
-	StartGap        func(context.Context, string) error
-	DB              Querier
+	log                 *slog.Logger
+	ready               ReadyCheck
+	spaces              WorkspaceReader
+	authn               *auth.Authenticator
+	knowledge           Knowledge
+	retrieval           Retrieval
+	mcpStatus           func() string
+	WebhookSecret       string
+	ReviewWorkspace     string
+	Publication         *publication.Service
+	PublicationDisabled bool
+	Reviews             ReviewSignaler
+	Gaps                GapReader
+	GapIntake           *gaps.Service
+	StartGap            func(context.Context, string) error
+	DB                  Querier
 	// Experience is the KF-26 ingestion service. Nil or disabled answers 503.
 	Experience *experience.Service
 	// Learning is the KF-27 candidate reader. Nil or disabled answers 503.
@@ -194,6 +193,9 @@ func (s *Server) readyz(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	body := map[string]string{"status": "ready"}
+	if s.PublicationDisabled {
+		body["publication"] = "disabled"
+	}
 	if s.mcpStatus != nil {
 		body["mcp"] = s.mcpStatus()
 	}
