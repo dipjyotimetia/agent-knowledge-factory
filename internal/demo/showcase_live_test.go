@@ -2,7 +2,6 @@ package demo_test
 
 import (
 	"context"
-	"os"
 	"testing"
 	"time"
 
@@ -32,10 +31,7 @@ type liveTemporal struct {
 // is set, and the CI job that sets it fails when this test is skipped.
 func executeScenarioLive(t *testing.T, id string) showcase.ScenarioResult {
 	t.Helper()
-	address := os.Getenv("TEMPORAL_ADDRESS")
-	if address == "" {
-		t.Skip("TEMPORAL_ADDRESS is unset")
-	}
+	address := testutil.TemporalAddress(t)
 	c, err := client.Dial(client.Options{HostPort: address})
 	if err != nil {
 		t.Fatalf("temporal: %v", err)
@@ -126,9 +122,7 @@ func (r *showRig) replayHistory(id string) {
 // 38-G and 38-H: the showcase scenarios whose durable boundaries matter are run on
 // a live Temporal server. It is skipped unless TEMPORAL_ADDRESS is set.
 func Test38GLiveTemporalScenarios(t *testing.T) {
-	if os.Getenv("TEMPORAL_ADDRESS") == "" {
-		t.Skip("TEMPORAL_ADDRESS is unset")
-	}
+	_ = testutil.TemporalAddress(t)
 	for _, id := range liveScenarios {
 		t.Run("live-"+id, func(t *testing.T) {
 			res := executeScenarioLive(t, id)

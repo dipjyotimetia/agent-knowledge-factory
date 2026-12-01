@@ -19,7 +19,7 @@ Set `SEARCH_MODE` on every process. An unknown value stops the process.
 
 | `SEARCH_MODE` | Behaviour |
 |---|---|
-| unset, `lexical` | PostgreSQL full-text search over whole items. The default. Results are identical to earlier releases, plus additive fields. |
+| unset, `lexical` | PostgreSQL full-text search over whole items. The default. Results are identical to earlier releases, plus additive fields. Candidates come from three index arms: the full-text index, a title trigram match, and identifier patterns on the body. Served filters run after that union, and the query over-fetches so a contract or lifecycle filter does not under-fill the limit. |
 | `hashed-token` (alias `hybrid`) | Full-text hits reordered by cosine over 64 hashed token buckets. It measures token overlap. It is not a semantic embedding. |
 | `sections` | Section ranking: heading and title weighting, exact symbol matches, a coverage threshold that lets a query find nothing, `task_kind` as a ranking hint. `knowledge.context` always uses section ranking whatever the mode. |
 | `vector` | `sections` fused with cosine over cached embeddings by reciprocal rank fusion. Opt-in, see below. |

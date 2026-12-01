@@ -43,6 +43,7 @@ type instrument struct {
 	labels     []Label
 	allowed    []map[string]bool
 	bounds     []float64 // nil for a counter
+	gauge      bool
 	mu         sync.Mutex
 	series     map[string]*series
 }
@@ -52,6 +53,9 @@ type Counter struct{ i *instrument }
 
 // Histogram observes values into fixed buckets.
 type Histogram struct{ i *instrument }
+
+// Gauge is a value that can go up or down.
+type Gauge struct{ i *instrument }
 
 // Registry holds instruments.
 type Registry struct {
@@ -83,6 +87,25 @@ func (r *Registry) NewCounter(name, help string, labels ...Label) *Counter {
 		panic("telemetry: counter name must end in _total: " + name)
 	}
 	return &Counter{r.add(name, help, labels, nil)}
+}
+
+// NewGauge registers a gauge. Set replaces its value.
+func (r *Registry) NewGauge(name, help string, labels ...Label) *Gauge {
+	i := r.add(name, help, labels, nil)
+	i.gauge = true
+	return &Gauge{i}
+}
+
+// Set records the current value of the gauge.
+func (g *Gauge) Set(v float64, values ...string) {
+	if g == nil {
+		return
+	}
+	g.i.mu.Lock()
+	defer g.i.mu.Unlock()
+	s := g.i.resolve(values)
+	s.sum = v
+	s.n = 1
 }
 
 // NewHistogram registers a histogram with ascending bucket upper bounds.
@@ -192,7 +215,9 @@ func (i *instrument) write(w io.Writer) error {
 	i.mu.Lock()
 	defer i.mu.Unlock()
 	kind := "counter"
-	if i.bounds != nil {
+	if i.gauge {
+		kind = "gauge"
+	} else if i.bounds != nil {
 		kind = "histogram"
 	}
 	if _, err := fmt.Fprintf(w, "# HELP %s %s\n# TYPE %s %s\n", i.name, i.help, i.name, kind); err != nil {
@@ -206,6 +231,12 @@ func (i *instrument) write(w io.Writer) error {
 	for _, k := range keys {
 		s := i.series[k]
 		labels := i.labelText(s.values, "")
+		if i.gauge {
+			if _, err := fmt.Fprintf(w, "%s%s %g\n", i.name, labels, s.sum); err != nil {
+				return err
+			}
+			continue
+		}
 		if i.bounds == nil {
 			if _, err := fmt.Fprintf(w, "%s%s %d\n", i.name, labels, s.n); err != nil {
 				return err

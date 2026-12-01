@@ -15,6 +15,36 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
+func TestWebhookDigestUpgradeFrom022(t *testing.T) {
+	ctx := context.Background()
+	admin, _ := databaseAtMigration(t, "023", 21)
+	ws := "digest-" + uuid.NewString()
+	if err := admin.CreateWorkspace(ctx, postgres.Workspace{ID: ws, DisplayName: ws, KnowledgeRepo: "fixture/knowledge"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := admin.WithWorkspace(ctx, ws, func(ctx context.Context, tx pgx.Tx) error {
+		_, err := tx.Exec(ctx, `INSERT INTO webhook_deliveries(workspace_id, delivery_id) VALUES ($1,'old-delivery')`, ws)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := admin.Migrate(ctx, migrations.Files); err != nil {
+		t.Fatal(err)
+	}
+	if err := admin.WithWorkspace(ctx, ws, func(ctx context.Context, tx pgx.Tx) error {
+		var event, digest *string
+		if err := tx.QueryRow(ctx, `SELECT event, payload_digest FROM webhook_deliveries WHERE workspace_id=$1 AND delivery_id='old-delivery'`, ws).Scan(&event, &digest); err != nil {
+			return err
+		}
+		if event != nil || digest != nil {
+			t.Fatalf("old delivery event=%v digest=%v", event, digest)
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestV2UpgradePreservesLegacyVerificationUnderAppRole(t *testing.T) {
 	ctx := context.Background()
 	admin, name := databaseAtMigration(t, "008", 7)

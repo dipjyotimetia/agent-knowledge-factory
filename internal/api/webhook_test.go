@@ -3,7 +3,7 @@ package api_test
 import (
 	"bytes"
 	"context"
-	"io"
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -12,35 +12,21 @@ import (
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/api"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/auth"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/config"
+	"github.com/dipjyotimetia/agent-knowledge-factory/internal/domain"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/publication"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/publish"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/storage/postgres"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/testutil"
-	"github.com/dipjyotimetia/agent-knowledge-factory/internal/workflows"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 )
-
-type memDeliveries struct{ ids map[string]bool }
-
-func (m *memDeliveries) Seen(_ context.Context, id string) (bool, error) {
-	return m.ids[id], nil
-}
-
-func (m *memDeliveries) Remember(_ context.Context, id string) (bool, error) {
-	if m.ids[id] {
-		return false, nil
-	}
-	m.ids[id] = true
-	return true, nil
-}
 
 type memReviews struct {
 	signals    int
 	reconciles int
 }
 
-func (m *memReviews) Signal(context.Context, string, workflows.ReviewSignal) error {
+func (m *memReviews) Signal(context.Context, string, domain.ReviewSignal) error {
 	m.signals++
 	return nil
 }
@@ -112,102 +98,20 @@ func TestWebhookRejectsABadSignature(t *testing.T) {
 	}
 }
 
-func TestWebhookSignalsMergeOnce(t *testing.T) {
+func TestWebhookWithoutPublicationReturns503(t *testing.T) {
 	reviews := &memReviews{}
 	srv := api.New(nil, nil, nil, nil)
 	srv.WebhookSecret = "top-secret"
-	srv.Deliveries = &memDeliveries{ids: map[string]bool{}}
 	srv.Reviews = reviews
 	body := []byte(`{"action":"closed","pull_request":{"merged":true,"merge_commit_sha":"abc","head":{"ref":"curator/gap-1","sha":"def"}}}`)
-	post := func() *httptest.ResponseRecorder {
-		req := httptest.NewRequest(http.MethodPost, "/v1/github/webhook", bytes.NewReader(body))
-		req.Header.Set("X-Hub-Signature-256", api.Sign(srv.WebhookSecret, body))
-		req.Header.Set("X-GitHub-Delivery", "d1")
-		req.Header.Set("X-GitHub-Event", "pull_request")
-		rec := httptest.NewRecorder()
-		srv.Handler().ServeHTTP(rec, req)
-		return rec
-	}
-	if post().Code != http.StatusOK || reviews.signals != 1 {
-		t.Fatalf("signals %d", reviews.signals)
-	}
-	if post().Code != http.StatusOK || reviews.signals != 1 {
-		t.Fatalf("duplicate signaled again: %d", reviews.signals)
-	}
-	push := []byte(`{"ref":"refs/heads/main","after":"abc"}`)
-	req := httptest.NewRequest(http.MethodPost, "/v1/github/webhook", bytes.NewReader(push))
-	req.Header.Set("X-Hub-Signature-256", api.Sign(srv.WebhookSecret, push))
-	req.Header.Set("X-GitHub-Delivery", "d2")
-	req.Header.Set("X-GitHub-Event", "push")
+	req := httptest.NewRequest(http.MethodPost, "/v1/github/webhook", bytes.NewReader(body))
+	req.Header.Set("X-Hub-Signature-256", api.Sign(srv.WebhookSecret, body))
+	req.Header.Set("X-GitHub-Delivery", "d1")
+	req.Header.Set("X-GitHub-Event", "pull_request")
 	rec := httptest.NewRecorder()
 	srv.Handler().ServeHTTP(rec, req)
-	if rec.Code != http.StatusOK || reviews.reconciles != 1 {
-		body, _ := io.ReadAll(rec.Body)
-		t.Fatalf("reconcile status %d body %s count %d", rec.Code, body, reviews.reconciles)
-	}
-}
-
-type failOnceReviews struct {
-	memReviews
-	fail bool
-}
-
-func (f *failOnceReviews) Signal(context.Context, string, workflows.ReviewSignal) error {
-	if f.fail {
-		f.fail = false
-		return io.EOF
-	}
-	f.signals++
-	return nil
-}
-
-func TestWebhookRetryAfterSignalFailure(t *testing.T) {
-	reviews := &failOnceReviews{fail: true}
-	store := &memDeliveries{ids: map[string]bool{}}
-	srv := api.New(nil, nil, nil, nil)
-	srv.WebhookSecret = "top-secret"
-	srv.Deliveries = store
-	srv.Reviews = reviews
-	body := []byte(`{"action":"closed","pull_request":{"merged":true,"merge_commit_sha":"abc","head":{"ref":"curator/gap-1","sha":"def"}}}`)
-	post := func() *httptest.ResponseRecorder {
-		req := httptest.NewRequest(http.MethodPost, "/v1/github/webhook", bytes.NewReader(body))
-		req.Header.Set("X-Hub-Signature-256", api.Sign(srv.WebhookSecret, body))
-		req.Header.Set("X-GitHub-Delivery", "retry-me")
-		req.Header.Set("X-GitHub-Event", "pull_request")
-		rec := httptest.NewRecorder()
-		srv.Handler().ServeHTTP(rec, req)
-		return rec
-	}
-	if post().Code != http.StatusBadGateway || store.ids["retry-me"] {
-		t.Fatal("failed signal was recorded")
-	}
-	if post().Code != http.StatusOK || reviews.signals != 1 {
-		t.Fatalf("retry signals=%d", reviews.signals)
-	}
-}
-
-func TestWebhookReconcilesTheConfiguredBranch(t *testing.T) {
-	reviews := &memReviews{}
-	srv := api.New(nil, nil, nil, nil)
-	srv.WebhookSecret = "top-secret"
-	srv.DefaultBranch = "trunk"
-	srv.Deliveries = &memDeliveries{ids: map[string]bool{}}
-	srv.Reviews = reviews
-	push := func(ref string) int {
-		body := []byte(`{"ref":"` + ref + `","after":"abc"}`)
-		req := httptest.NewRequest(http.MethodPost, "/v1/github/webhook", bytes.NewReader(body))
-		req.Header.Set("X-Hub-Signature-256", api.Sign(srv.WebhookSecret, body))
-		req.Header.Set("X-GitHub-Delivery", ref)
-		req.Header.Set("X-GitHub-Event", "push")
-		rec := httptest.NewRecorder()
-		srv.Handler().ServeHTTP(rec, req)
-		return rec.Code
-	}
-	if push("refs/heads/main") != http.StatusOK || reviews.reconciles != 0 {
-		t.Fatalf("main reconciled on a trunk workspace: %d", reviews.reconciles)
-	}
-	if push("refs/heads/trunk") != http.StatusOK || reviews.reconciles != 1 {
-		t.Fatalf("trunk reconcile count %d", reviews.reconciles)
+	if rec.Code != http.StatusServiceUnavailable || reviews.signals != 0 || !bytes.Contains(rec.Body.Bytes(), []byte("release_queue_unavailable")) {
+		t.Fatalf("status %d body %s signals %d", rec.Code, rec.Body, reviews.signals)
 	}
 }
 
@@ -271,6 +175,61 @@ type legacyCloseReviews struct {
 func (m *legacyCloseReviews) SignalLegacyClose(_ context.Context, number int, branch string) (bool, error) {
 	m.number, m.branch = number, branch
 	return true, nil
+}
+
+func TestWebhookReplayIsKeyedOnPayloadDigest(t *testing.T) {
+	ctx := context.Background()
+	admin, app := testutil.OpenMigrated(t)
+	ws := "webhook-digest-" + uuid.NewString()
+	identity := publish.Identity{Repository: "fixture/knowledge", Installation: "42", Branch: "main"}
+	if err := admin.CreateWorkspace(ctx, postgres.Workspace{ID: ws, DisplayName: ws, KnowledgeRepo: identity.Repository}); err != nil {
+		t.Fatal(err)
+	}
+	srv := api.New(nil, nil, nil, nil)
+	srv.WebhookSecret = "local-fixture"
+	srv.Publication = &publication.Service{DB: app, Workspace: ws, Identity: identity}
+	post := func(delivery, body string) *httptest.ResponseRecorder {
+		req := httptest.NewRequest(http.MethodPost, "/v1/github/webhook", strings.NewReader(body))
+		req.Header.Set("X-Hub-Signature-256", api.Sign(srv.WebhookSecret, []byte(body)))
+		req.Header.Set("X-GitHub-Delivery", delivery)
+		req.Header.Set("X-GitHub-Event", "push")
+		rec := httptest.NewRecorder()
+		srv.Handler().ServeHTTP(rec, req)
+		return rec
+	}
+	body := `{"repository":{"full_name":"fixture/knowledge"},"installation":{"id":42},"ref":"refs/heads/main","after":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}`
+	other := strings.Replace(body, "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb", 1)
+	first, replay := post("delivery-a", body), post("delivery-b", body)
+	var left, right map[string]string
+	if err := json.Unmarshal(first.Body.Bytes(), &left); err != nil {
+		t.Fatal(err)
+	}
+	if err := json.Unmarshal(replay.Body.Bytes(), &right); err != nil {
+		t.Fatal(err)
+	}
+	if first.Code != http.StatusAccepted || replay.Code != http.StatusAccepted || left["operation_id"] == "" || left["operation_id"] != right["operation_id"] {
+		t.Fatalf("replay %d %s then %d %s", first.Code, first.Body, replay.Code, replay.Body)
+	}
+	sameID := post("delivery-a", other)
+	var kept map[string]string
+	if err := json.Unmarshal(sameID.Body.Bytes(), &kept); err != nil {
+		t.Fatal(err)
+	}
+	if sameID.Code != http.StatusAccepted || kept["operation_id"] != left["operation_id"] {
+		t.Fatalf("same delivery id %d %s", sameID.Code, sameID.Body)
+	}
+	if err := app.WithWorkspace(ctx, ws, func(ctx context.Context, tx pgx.Tx) error {
+		var n int
+		if err := tx.QueryRow(ctx, `SELECT count(*) FROM publication_operations`).Scan(&n); err != nil {
+			return err
+		}
+		if n != 1 {
+			t.Errorf("operations = %d", n)
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
 }
 
 func TestPublicationWebhookDeliversLegacyClose(t *testing.T) {

@@ -4,6 +4,7 @@ package main
 import (
 	"context"
 	"fmt"
+	"log/slog"
 	"os"
 
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/buildinfo"
@@ -53,6 +54,9 @@ func newInit() *cobra.Command {
 			cfg, err := config.Load(configPath, os.Getenv)
 			if err != nil {
 				return err
+			}
+			for _, warning := range cfg.Warnings {
+				slog.Warn(warning)
 			}
 			id := workspaceID
 			if id == "" {

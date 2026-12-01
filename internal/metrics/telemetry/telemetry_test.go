@@ -2,6 +2,8 @@ package telemetry_test
 
 import (
 	"bytes"
+	"context"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -90,6 +92,30 @@ func Test36EDefaultInstrumentsRejectIdentifiers(t *testing.T) {
 }
 
 // 36-E: the exposition is deterministic and a histogram is cumulative.
+func TestOperationalSeriesAreExposed(t *testing.T) {
+	telemetry.HTTPRequests.Inc("GET /healthz", "GET", "2xx")
+	telemetry.HTTPRequestSeconds.Observe(0.01, "GET /healthz")
+	telemetry.PublicationOperations.Inc("push", "promoted")
+	telemetry.InvestigationSteps.Inc("prepare", "ok")
+	telemetry.GitHubRequests.Inc("GET", "ok")
+	var out bytes.Buffer
+	if err := telemetry.Default.WriteText(&out); err != nil {
+		t.Fatal(err)
+	}
+	text := out.String()
+	for _, series := range []string{
+		"akf_http_requests_total",
+		"akf_http_request_seconds",
+		"akf_publication_operations_total",
+		"akf_investigation_steps_total",
+		"akf_github_requests_total",
+	} {
+		if !strings.Contains(text, series) {
+			t.Errorf("missing %s", series)
+		}
+	}
+}
+
 func Test36EExpositionIsDeterministicAndCumulative(t *testing.T) {
 	reg := telemetry.NewRegistry()
 	h := reg.NewHistogram("t_seconds", "t", []float64{1, 5}, telemetry.Label{Name: "surface", Allowed: []string{"api", "cli"}})
@@ -150,7 +176,7 @@ func Test36EScrapeEndpointIsRestricted(t *testing.T) {
 		h.ServeHTTP(rec, req)
 		return rec
 	}
-	secured := telemetry.Handler(reg, "secret")
+	secured := telemetry.Handler(reg, "secret", telemetry.Health{})
 	if rec := do(secured, "/metrics", ""); rec.Code != http.StatusUnauthorized {
 		t.Errorf("no token: %d", rec.Code)
 	}
@@ -160,19 +186,43 @@ func Test36EScrapeEndpointIsRestricted(t *testing.T) {
 	if rec := do(secured, "/metrics", "Bearer secret"); rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "t_total 1") {
 		t.Errorf("right token: %d %s", rec.Code, rec.Body.String())
 	}
-	for _, path := range []string{"/", "/v1/workspace", "/healthz", "/metrics/extra"} {
+	for _, path := range []string{"/", "/v1/workspace", "/metrics/extra"} {
 		if rec := do(secured, path, "Bearer secret"); rec.Code != http.StatusNotFound {
 			t.Errorf("%s served %d", path, rec.Code)
 		}
 	}
-	if rec := do(telemetry.Handler(reg, ""), "/metrics", ""); rec.Code != http.StatusOK {
+	if rec := do(telemetry.Handler(reg, "", telemetry.Health{}), "/metrics", ""); rec.Code != http.StatusOK {
 		t.Errorf("loopback handler: %d", rec.Code)
 	}
 	req := httptest.NewRequest(http.MethodPost, "/metrics", nil)
 	rec := httptest.NewRecorder()
-	telemetry.Handler(reg, "").ServeHTTP(rec, req)
+	telemetry.Handler(reg, "", telemetry.Health{}).ServeHTTP(rec, req)
 	if rec.Code == http.StatusOK {
 		t.Errorf("POST /metrics succeeded")
 	}
 	_ = io.Discard
+}
+
+func TestHealthAndReadyHideErrors(t *testing.T) {
+	h := telemetry.Handler(telemetry.NewRegistry(), "secret", telemetry.Health{Ready: func(context.Context) error {
+		return errors.New("database password=secret down")
+	}})
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/healthz", nil))
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"status":"ok"`) || !strings.Contains(rec.Body.String(), `"version":"dev"`) {
+		t.Fatalf("health %d %s", rec.Code, rec.Body)
+	}
+	rec = httptest.NewRecorder()
+	req := httptest.NewRequest(http.MethodGet, "/readyz", nil)
+	req.Header.Set("Authorization", "Bearer wrong")
+	h.ServeHTTP(rec, req)
+	if rec.Code != http.StatusServiceUnavailable || strings.Contains(rec.Body.String(), "password") || strings.Contains(rec.Body.String(), "secret") {
+		t.Fatalf("ready %d %s", rec.Code, rec.Body)
+	}
+	ready := telemetry.Handler(telemetry.NewRegistry(), "", telemetry.Health{Ready: func(context.Context) error { return nil }})
+	rec = httptest.NewRecorder()
+	ready.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/readyz", nil))
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"status":"ready"`) {
+		t.Fatalf("ready ok %d %s", rec.Code, rec.Body)
+	}
 }

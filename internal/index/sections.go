@@ -135,7 +135,9 @@ var sectionFromSQL = `
 	  AND ($12::text = '' OR coalesce(ki.metadata->'lifecycle'->>'domain', ki.metadata->'data_access'->>'domain', '') = $12::text)
 	  AND (cardinality($14::text[]) = 0 OR ki.uri = ANY($14::text[]))
 	  AND (CASE $16::text
-	        WHEN 'match' THEN (m.mdoc @@ m.tsq OR m.idents > 0)
+	        WHEN 'match' THEN (m.mdoc @@ m.tsq OR ki.title % $15 OR EXISTS (
+	          SELECT 1 FROM unnest($10::text[]) AS ident
+	          WHERE ident <> '' AND (sec.body ILIKE '%' || ident || '%' OR sec.heading_path ILIKE '%' || ident || '%' OR ki.title ILIKE '%' || ident || '%')))
 	        WHEN 'all' THEN true
 	        WHEN 'refs' THEN sec.ordinal < 3
 	        ELSE sec.heading_path ~* '` + caveatHeadings + `' END)`
@@ -188,6 +190,9 @@ func (s *Service) sectionPool(ctx context.Context, scope readScope, q SectionQue
 		pool.Release = info
 		if q.Probe {
 			return nil
+		}
+		if _, err := tx.Exec(ctx, `SELECT set_config('pg_trgm.similarity_threshold','0.2',true)`); err != nil {
+			return err
 		}
 		rows, err := tx.Query(ctx, readScopeSQL+sectionPoolSQL,
 			append(scope.args(), types, q.Tsquery, q.Pool, idents, s.now(), q.Domain, terms, uris, q.Text, q.Mode)...)

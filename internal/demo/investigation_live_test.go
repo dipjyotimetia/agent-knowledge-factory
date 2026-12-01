@@ -64,10 +64,7 @@ func (f *lostResponseForge) PullRequest(ctx context.Context, number int) (publis
 }
 
 func Test23RestartDuringBankingReviewAndReplay(t *testing.T) {
-	address := os.Getenv("TEMPORAL_ADDRESS")
-	if address == "" {
-		t.Skip("TEMPORAL_ADDRESS is unset")
-	}
+	address := testutil.TemporalAddress(t)
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	defer cancel()
 	admin, app := testutil.OpenMigrated(t)

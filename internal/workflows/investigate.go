@@ -2,6 +2,7 @@ package workflows
 
 import (
 	"errors"
+	"fmt"
 	"time"
 
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/investigation"
@@ -29,8 +30,19 @@ type ReviewState struct {
 func activityOptions(ctx workflow.Context) workflow.Context {
 	return workflow.WithActivityOptions(ctx, workflow.ActivityOptions{
 		StartToCloseTimeout: 3 * time.Minute, HeartbeatTimeout: 35 * time.Second, WaitForCancellation: true,
-		RetryPolicy: &temporal.RetryPolicy{InitialInterval: time.Second, BackoffCoefficient: 2, MaximumInterval: 15 * time.Second, MaximumAttempts: 4},
+		RetryPolicy: activityRetry(),
 	})
+}
+
+func longActivityOptions(ctx workflow.Context) workflow.Context {
+	return workflow.WithActivityOptions(ctx, workflow.ActivityOptions{
+		StartToCloseTimeout: 15 * time.Minute, HeartbeatTimeout: 35 * time.Second, WaitForCancellation: true,
+		RetryPolicy: activityRetry(),
+	})
+}
+
+func activityRetry() *temporal.RetryPolicy {
+	return &temporal.RetryPolicy{InitialInterval: time.Second, BackoffCoefficient: 2, MaximumInterval: 15 * time.Second, MaximumAttempts: 4}
 }
 
 // InvestigateGapWorkflowV2 keeps proposal, evidence and tree bytes in activities.
@@ -58,6 +70,7 @@ func InvestigateGapWorkflowV2(ctx workflow.Context, run InvestigationRun) error 
 			return failInvestigation(ctx, run.Input, err)
 		}
 	}
+	failures := 0
 	for checks := 0; ctx.Err() == nil; checks++ {
 		if checks >= 48 || workflow.GetInfo(ctx).GetContinueAsNewSuggested() {
 			run.ReviewOnly = true
@@ -70,12 +83,19 @@ func InvestigateGapWorkflowV2(ctx workflow.Context, run InvestigationRun) error 
 		}
 		var review ReviewState
 		if err := workflow.ExecuteActivity(ctx, activities.CheckInvestigationReview, run.Input, run.RejectRequested).Get(ctx, &review); err == nil {
+			failures = 0
 			run.RejectRequested = false
 			if review.State == "completed" || review.State == "cancelled" || review.State == "failed" {
 				return nil
 			}
 		} else if ctx.Err() != nil {
 			return ctx.Err()
+		} else {
+			failures++
+			workflow.GetLogger(ctx).Warn("review check failed", "error_type", fmt.Sprintf("%T", err), "consecutive_failures", failures)
+			if workflow.GetVersion(ctx, "review-check-escalation", workflow.DefaultVersion, 1) == 1 && failures >= 24 {
+				return failInvestigation(ctx, run.Input, err)
+			}
 		}
 		waiter, cancel := workflow.WithCancel(ctx)
 		timer := workflow.NewTimer(waiter, time.Hour)
@@ -114,7 +134,7 @@ type DrainInvestigationsInput struct {
 
 // DrainInvestigationsWorkflowV2 pages canonical gaps into the same queue as intake.
 func DrainInvestigationsWorkflowV2(ctx workflow.Context, in DrainInvestigationsInput) error {
-	ctx = activityOptions(ctx)
+	ctx = longActivityOptions(ctx)
 	var activities *InvestigationActivities
 	for range 10 {
 		var next string
@@ -134,7 +154,7 @@ func DrainInvestigationsWorkflowV2(ctx workflow.Context, in DrainInvestigationsI
 
 // RetainWorkspaceWorkflowV2 has its own idempotent activity and schedule.
 func RetainWorkspaceWorkflowV2(ctx workflow.Context, workspace string) error {
-	ctx = activityOptions(ctx)
+	ctx = longActivityOptions(ctx)
 	var activities *InvestigationActivities
 	return workflow.ExecuteActivity(ctx, activities.RetainWorkspace, workspace).Get(ctx, nil)
 }

@@ -23,6 +23,7 @@ import (
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/index"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/investigation"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/knowledge/dataaccess"
+	"github.com/dipjyotimetia/agent-knowledge-factory/internal/policy"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/publication"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/publish"
 	"github.com/google/uuid"
@@ -32,16 +33,9 @@ import (
 // SignalReview is the durable signal sent by a verified webhook.
 const SignalReview = "review"
 
-// ReviewSignal is what a human did. Merged is not trusted until DefaultHead matches.
-// HeadChanged asks the workflow to revalidate the current pull-request head.
-type ReviewSignal struct {
-	Merged      bool
-	Rejected    bool
-	HeadChanged bool
-	MergeSHA    string
-	HeadSHA     string
-	Reason      string
-}
+// ReviewSignal is what a human did. The alias keeps Temporal payloads identical
+// to the historical workflow type.
+type ReviewSignal = domain.ReviewSignal
 
 // Steps are the side effects of curation.
 type Steps struct {
@@ -310,6 +304,24 @@ func (s *Steps) Open(ctx context.Context, prepared Prepared) (Opened, error) {
 	if err != nil {
 		return Opened{}, err
 	}
+	expectedBase := prepared.BaseSHA
+	if expectedBase == "" {
+		// A filesystem corpus has no commit SHA. Pin the request to the forge
+		// head instead of the removed unpinned contents API. No head is an error.
+		if s.Publisher == nil {
+			return Opened{}, errors.New("pinned base required")
+		}
+		head, err := s.Publisher.DefaultHead(ctx)
+		if err != nil || head == "" {
+			return Opened{}, errors.New("pinned base required")
+		}
+		expectedBase = head
+	}
+	title := "Knowledge: " + prepared.Proposal.Claims[0].Claim
+	body := prBodyWith(prepared.Proposal, diff, s.reviewNote(ctx))
+	if err := scanPullRequest(title, body, files); err != nil {
+		return Opened{}, err
+	}
 
 	var treeDigest string
 	var gateErr error
@@ -335,9 +347,9 @@ func (s *Steps) Open(ctx context.Context, prepared Prepared) (Opened, error) {
 		branch = "curator/" + prepared.GapID
 	}
 	result, err := s.Publisher.CreatePullRequest(ctx, publish.Request{
-		ExpectedBase: prepared.BaseSHA, TreeDigest: treeDigest,
-		Title:  "Knowledge: " + prepared.Proposal.Claims[0].Claim,
-		Body:   prBodyWith(prepared.Proposal, diff, s.reviewNote(ctx)),
+		ExpectedBase: expectedBase, TreeDigest: treeDigest,
+		Title:  title,
+		Body:   body,
 		Branch: branch,
 		Files:  files,
 	})
@@ -686,6 +698,20 @@ func actionable(decision string) bool {
 	return decision == "update" || decision == "create-skill"
 }
 
+// scanPullRequest rejects a pull request whose title, body or file contents
+// match a secret rule. The error names the rule and never the matched value.
+func scanPullRequest(title, body string, files map[string]string) error {
+	findings := policy.ScanSecrets("title", title)
+	findings = append(findings, policy.ScanSecrets("body", body)...)
+	for _, contents := range files {
+		findings = append(findings, policy.ScanSecrets("file", contents)...)
+	}
+	if len(findings) == 0 {
+		return nil
+	}
+	return fmt.Errorf("%w: %s", publication.ErrRejected, findings[0].Rule)
+}
+
 func editDiff(prop curator.Proposal) string {
 	var b strings.Builder
 	for _, edit := range prop.Edits {
@@ -720,8 +746,6 @@ func (s *Steps) reviewNote(ctx context.Context) string {
 	}
 	return "Procedure review. " + summary + "\n\n" + procedureReviewText + "\n\n"
 }
-
-func prBody(prop curator.Proposal, diff string) string { return prBodyWith(prop, diff, "") }
 
 func prBodyWith(prop curator.Proposal, diff, note string) string {
 	var b strings.Builder

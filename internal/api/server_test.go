@@ -6,11 +6,15 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/api"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/auth"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/config"
+	"github.com/dipjyotimetia/agent-knowledge-factory/internal/domain"
+	"github.com/dipjyotimetia/agent-knowledge-factory/internal/gaps"
+	"github.com/dipjyotimetia/agent-knowledge-factory/internal/publication"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/storage/postgres"
 )
 
@@ -66,6 +70,85 @@ func TestHealthAndWorkspaceScope(t *testing.T) {
 	}
 	if body["workspace_id"] != "banking-demo" {
 		t.Fatalf("body = %v", body)
+	}
+}
+
+func TestAgentCannotListProposals(t *testing.T) {
+	authn, err := auth.New([]config.Token{{Token: "agent-secret", WorkspaceID: "banking-demo", Role: "agent", ActorID: "alice"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv := api.New(nil, nil, nil, authn)
+	req := httptest.NewRequest(http.MethodGet, "/v1/proposals", nil)
+	req.Header.Set("Authorization", "Bearer agent-secret")
+	rec := httptest.NewRecorder()
+	srv.Handler().ServeHTTP(rec, req)
+	if rec.Code != http.StatusForbidden {
+		t.Fatalf("status %d body %s", rec.Code, rec.Body)
+	}
+}
+
+type gapFunc func(context.Context, string, string) (domain.Gap, error)
+
+func (f gapFunc) List(context.Context, string) ([]domain.Gap, error) { return nil, nil }
+func (f gapFunc) Status(ctx context.Context, workspaceID, id string) (domain.Gap, error) {
+	return f(ctx, workspaceID, id)
+}
+
+type signalFunc func(context.Context, string, domain.ReviewSignal) error
+
+func (f signalFunc) Signal(ctx context.Context, id string, signal domain.ReviewSignal) error {
+	return f(ctx, id, signal)
+}
+func (signalFunc) Reconcile(context.Context) error { return nil }
+
+func TestShowGapAndApprovalErrors(t *testing.T) {
+	authn, err := auth.New([]config.Token{
+		{Token: "review-secret", WorkspaceID: "banking-demo", Role: "reviewer"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv := api.New(nil, nil, nil, authn)
+	srv.Gaps = gapFunc(func(context.Context, string, string) (domain.Gap, error) {
+		return domain.Gap{}, errors.New("database unavailable")
+	})
+	req := httptest.NewRequest(http.MethodGet, "/v1/gaps/gap-1", nil)
+	req.Header.Set("Authorization", "Bearer review-secret")
+	rec := httptest.NewRecorder()
+	srv.Handler().ServeHTTP(rec, req)
+	if rec.Code != http.StatusInternalServerError {
+		t.Fatalf("store error status %d", rec.Code)
+	}
+	srv.Gaps = gapFunc(func(context.Context, string, string) (domain.Gap, error) {
+		return domain.Gap{}, gaps.ErrNotFound
+	})
+	rec = httptest.NewRecorder()
+	req = httptest.NewRequest(http.MethodGet, "/v1/gaps/gap-1", nil)
+	req.Header.Set("Authorization", "Bearer review-secret")
+	srv.Handler().ServeHTTP(rec, req)
+	if rec.Code != http.StatusNotFound {
+		t.Fatalf("missing gap status %d", rec.Code)
+	}
+	srv.Reviews = signalFunc(func(context.Context, string, domain.ReviewSignal) error {
+		return publication.ErrUnmapped
+	})
+	rec = httptest.NewRecorder()
+	req = httptest.NewRequest(http.MethodPost, "/v1/gaps/gap-1/approval", strings.NewReader(`{"action":"reject"}`))
+	req.Header.Set("Authorization", "Bearer review-secret")
+	srv.Handler().ServeHTTP(rec, req)
+	if rec.Code != http.StatusNotFound || !strings.Contains(rec.Body.String(), "unmapped_pull_request") {
+		t.Fatalf("unmapped status %d body %s", rec.Code, rec.Body)
+	}
+	srv.Reviews = signalFunc(func(context.Context, string, domain.ReviewSignal) error {
+		return publication.ErrIdentity
+	})
+	rec = httptest.NewRecorder()
+	req = httptest.NewRequest(http.MethodPost, "/v1/gaps/gap-1/approval", strings.NewReader(`{"action":"reject"}`))
+	req.Header.Set("Authorization", "Bearer review-secret")
+	srv.Handler().ServeHTTP(rec, req)
+	if rec.Code != http.StatusForbidden {
+		t.Fatalf("identity status %d body %s", rec.Code, rec.Body)
 	}
 }
 

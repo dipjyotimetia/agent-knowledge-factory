@@ -38,4 +38,83 @@ var (
 	// ReplayComparisons counts finished replay comparisons by mode and outcome.
 	ReplayComparisons = Default.NewCounter("akf_replay_comparisons_total", "Finished execution replay comparisons by mode and outcome.",
 		Label{"mode", replayModes}, Label{"outcome", replayOutcomes})
+	// BranchRulesetProtected is 1 when the worker last saw a ruleset the App cannot bypass, and 0 otherwise.
+	BranchRulesetProtected = Default.NewGauge("akf_branch_ruleset_protected", "1 when the knowledge default branch ruleset blocks the GitHub App.")
+	// RetentionRowsDeleted counts rows removed by retention, by table.
+	RetentionRowsDeleted = Default.NewCounter("akf_retention_rows_deleted_total", "Rows deleted by workspace retention, by table.",
+		Label{"table", retentionTables})
+	// RetentionRuns counts retention passes.
+	RetentionRuns = Default.NewCounter("akf_retention_runs_total", "Workspace retention passes by result.",
+		Label{"result", []string{"ok", "error"}})
+	// HTTPRequests counts API requests by route, method and status class.
+	HTTPRequests = Default.NewCounter("akf_http_requests_total", "HTTP requests by route, method and status class.",
+		Label{"route", httpRoutes}, Label{"method", httpMethods}, Label{"code_class", codeClasses})
+	// HTTPRequestSeconds is the handler duration by route.
+	HTTPRequestSeconds = Default.NewHistogram("akf_http_request_seconds", "HTTP request duration by route.",
+		[]float64{0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1, 2.5, 5}, Label{"route", httpRoutes})
+	// PublicationOperations counts publication outcomes.
+	PublicationOperations = Default.NewCounter("akf_publication_operations_total", "Publication operations by trigger and result.",
+		Label{"trigger", publicationTriggers}, Label{"result", publicationResults})
+	// InvestigationSteps counts investigation activity steps.
+	InvestigationSteps = Default.NewCounter("akf_investigation_steps_total", "Investigation steps by kind and result.",
+		Label{"kind", investigationKinds}, Label{"result", []string{"ok", "error"}})
+	// GitHubRequests counts GitHub API calls.
+	GitHubRequests = Default.NewCounter("akf_github_requests_total", "GitHub API calls by method and result.",
+		Label{"method", httpMethods}, Label{"result", []string{"ok", "error", "refused"}})
 )
+
+var httpRoutes = []string{
+	"GET /healthz", "GET /readyz", "POST /v1/github/webhook",
+	"GET /v1/workspace", "GET /v1/search", "GET /v1/knowledge", "POST /v1/context",
+	"GET /v1/gaps", "POST /v1/gaps", "GET /v1/gaps/{id}", "POST /v1/gaps/{id}/approval",
+	"GET /v1/proposals", "GET /v1/evaluations", "GET /v1/evaluations/executions", "GET /v1/evaluations/executions/{id}",
+	"GET /v1/metrics/learning", "GET /v1/review",
+	"POST /v1/experience/events", "GET /v1/experience/runs", "GET /v1/experience/runs/{run_id}", "GET /v1/experience/stats",
+	"POST /v1/feedback", "GET /v1/feedback", "GET /v1/feedback/{id}",
+	"POST /v1/feedback/{id}/classification", "POST /v1/feedback/{id}/dismissal",
+	"GET /v1/learning-candidates", "GET /v1/learning-candidates/{id}",
+	"other",
+}
+
+var httpMethods = []string{"GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS"}
+
+var codeClasses = []string{"2xx", "3xx", "4xx", "5xx"}
+
+var publicationTriggers = []string{"push", "pr-merge", "pr-head", "reconcile", "bootstrap", "operator", "resume"}
+
+var publicationResults = []string{"promoted", "rejected", "held", "retry", "stale"}
+
+var investigationKinds = []string{"prepare", "open", "review", "drain", "retain"}
+
+// HTTPRoute returns a registered route pattern, or other.
+func HTTPRoute(pattern string) string {
+	for _, route := range httpRoutes {
+		if route == pattern {
+			return route
+		}
+	}
+	return Other
+}
+
+// CodeClass maps an HTTP status to a fixed class.
+func CodeClass(status int) string {
+	switch {
+	case status >= 200 && status < 300:
+		return "2xx"
+	case status >= 300 && status < 400:
+		return "3xx"
+	case status >= 400 && status < 500:
+		return "4xx"
+	case status >= 500 && status < 600:
+		return "5xx"
+	default:
+		return Other
+	}
+}
+
+var retentionTables = []string{
+	"publication_candidates", "knowledge_items", "trace_records", "curator_payloads",
+	"experience_events", "experience_run_summaries", "ingestion_receipts", "query_logs",
+	"evidence_links", "source_snapshots", "source_sync_runs", "source_changes",
+	"knowledge_claims", "feedback", "learning_candidates", "webhook_deliveries",
+}

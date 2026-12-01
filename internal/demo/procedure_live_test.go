@@ -2,10 +2,10 @@ package demo_test
 
 import (
 	"context"
-	"os"
 	"testing"
 	"time"
 
+	"github.com/dipjyotimetia/agent-knowledge-factory/internal/testutil"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/workflows"
 	"github.com/google/uuid"
 	"go.temporal.io/sdk/client"
@@ -19,10 +19,7 @@ import (
 // unchanged by KF-30, so histories recorded before it still replay. It is
 // skipped unless TEMPORAL_ADDRESS is set.
 func Test30FLiveProcedureDiscoveryRestartAndReplay(t *testing.T) {
-	address := os.Getenv("TEMPORAL_ADDRESS")
-	if address == "" {
-		t.Skip("TEMPORAL_ADDRESS is unset")
-	}
+	address := testutil.TemporalAddress(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer cancel()
 	f := newProcedureFixture(t)

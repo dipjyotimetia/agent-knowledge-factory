@@ -9,6 +9,7 @@ import (
 	"log/slog"
 	"os"
 	"os/signal"
+	"strings"
 	"syscall"
 	"time"
 
@@ -25,6 +26,7 @@ import (
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/metrics/telemetry"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/model"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/publication"
+	"github.com/dipjyotimetia/agent-knowledge-factory/internal/publish"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/retrieval"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/runtime"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/storage/postgres"
@@ -51,21 +53,23 @@ func main() {
 		return
 	}
 	cfg, err := config.Load(os.Getenv("AKF_CONFIG"), os.Getenv)
+	if err == nil {
+		cfg.ApplyWorkerDatabaseDefaults()
+	}
 	if err != nil {
 		log.Error("config", "err", err)
 		os.Exit(1)
+	}
+	for _, warning := range cfg.Warnings {
+		log.Warn(warning)
 	}
 	if cfg.DatabaseURL == "" {
 		log.Error("AKF_DATABASE_URL is required to run activities")
 		os.Exit(1)
 	}
-	ctx := context.Background()
-	// Optional process counters (replay, detector). Off unless AKF_METRICS_ADDR
-	// is set; a non-loopback address needs AKF_METRICS_TOKEN.
-	if err := telemetry.Serve(ctx, log, os.Getenv("AKF_METRICS_ADDR"), os.Getenv("AKF_METRICS_TOKEN")); err != nil {
-		log.Error("metrics endpoint", "err", err)
-		os.Exit(1)
-	}
+	workerCtx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
+	defer stop()
+	ctx := workerCtx
 	rules, err := workflows.RulesFromConfig(cfg)
 	if err != nil {
 		log.Error("rules", "err", err)
@@ -77,12 +81,16 @@ func main() {
 		os.Exit(1)
 	}
 
-	db, err := postgres.Open(ctx, cfg.DatabaseURL)
+	db, err := postgres.OpenWith(ctx, cfg.DatabaseURL, postgres.Options{MaxConns: cfg.Database.MaxConns, StatementTimeout: cfg.Database.StatementTimeout})
 	if err != nil {
 		log.Error("database", "err", err)
 		os.Exit(1)
 	}
 	defer db.Close()
+	if err := db.CheckUnprivileged(ctx); err != nil && !cfg.Dev {
+		log.Error("database role", "err", err)
+		os.Exit(1)
+	}
 	knowledge, err := rankedIndex(db)
 	if err != nil {
 		log.Error("search configuration", "err", err)
@@ -93,17 +101,26 @@ func main() {
 		log.Error("github app", "err", err)
 		os.Exit(1)
 	}
+	if err := verifyForge(ctx, log, releases.Forge, os.Getenv); err != nil {
+		log.Error("branch ruleset", "err", err)
+		telemetry.BranchRulesetProtected.Set(0)
+		os.Exit(1)
+	}
+	telemetry.BranchRulesetProtected.Set(1)
 	temporalClient, err := workflows.Dial(workflows.TemporalFromLookup(os.Getenv))
 	if err != nil {
 		log.Error("temporal", "err", err)
 		os.Exit(1)
 	}
 	defer temporalClient.Close()
+	// The signal context is already running, so the scrape listener stops with
+	// the worker. /readyz pings the database and Temporal and returns no detail.
+	if err := telemetry.Serve(workerCtx, log, os.Getenv("AKF_METRICS_ADDR"), os.Getenv("AKF_METRICS_TOKEN"), telemetry.Health{Ready: workerReady(db, temporalClient)}); err != nil {
+		log.Error("metrics endpoint", "err", err)
+		os.Exit(1)
+	}
 	queue := workflows.AttemptQueue(os.Getenv("TEMPORAL_TASK_QUEUE"), cfg.Workspace.ID)
-	w := worker.New(temporalClient, queue, worker.Options{})
-	w.RegisterWorkflow(workflows.InvestigateGapWorkflowV2)
-	w.RegisterWorkflow(workflows.DrainInvestigationsWorkflowV2)
-	w.RegisterWorkflow(workflows.RetainWorkspaceWorkflowV2)
+	w := buildWorker(temporalClient, queue)
 	attempts := runtime.NewInvestigationStore(cfg, db)
 	starter := workflows.AttemptStarter{Client: temporalClient, Queue: queue, Store: attempts}
 	if err := ensureCurationSchedule(ctx, temporalClient, queue, cfg.Workspace.ID); err != nil {
@@ -188,8 +205,6 @@ func main() {
 		os.Exit(1)
 	}
 	w.RegisterActivity(&workflows.InvestigationActivities{Store: attempts, Steps: steps, Starter: starter, Reminder: reminder, ParkAfter: park, PauseIntake: os.Getenv("AKF_PAUSE_INTAKE") == "1", Agentic: agentic})
-	workerCtx, stop := signal.NotifyContext(ctx, syscall.SIGINT, syscall.SIGTERM)
-	defer stop()
 	go pollPublications(workerCtx, log, releases)
 	if os.Getenv("AKF_PAUSE_INTAKE") != "1" {
 		go pollInvestigations(workerCtx, log, starter)
@@ -277,6 +292,30 @@ func feedbackDiscovery(db *postgres.DB, cfg config.Config, agentic *workflows.Ag
 	return d
 }
 
+func buildWorker(c client.Client, queue string) worker.Worker {
+	w := worker.New(c, queue, worker.Options{})
+	w.RegisterWorkflow(workflows.InvestigateGapWorkflowV2)
+	w.RegisterWorkflow(workflows.DrainInvestigationsWorkflowV2)
+	w.RegisterWorkflow(workflows.RetainWorkspaceWorkflowV2)
+	return w
+}
+
+type pinger interface {
+	Ping(context.Context) error
+}
+
+func workerReady(db pinger, temporal client.Client) func(context.Context) error {
+	return func(ctx context.Context) error {
+		ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
+		defer cancel()
+		if err := db.Ping(ctx); err != nil {
+			return err
+		}
+		_, err := temporal.CheckHealth(ctx, &client.CheckHealthRequest{})
+		return err
+	}
+}
+
 func firstNonEmpty(values ...string) string {
 	for _, v := range values {
 		if v != "" {
@@ -319,15 +358,68 @@ func ensureSchedule(ctx context.Context, c client.Client, queue, id string, fn a
 	})
 }
 
-// createSchedule creates a schedule once. An existing schedule is left as it is,
-// so changing an interval means deleting the schedule and restarting the worker.
+// createSchedule reconciles a schedule with the current spec. AKF_PAUSE_INTAKE
+// pauses it. An operator pause with a different note is left paused.
 func createSchedule(ctx context.Context, c client.Client, opts client.ScheduleOptions) error {
-	_, err := c.ScheduleClient().Create(ctx, opts)
+	return reconcileSchedule(ctx, c.ScheduleClient(), opts, os.Getenv("AKF_PAUSE_INTAKE") == "1")
+}
+
+const pauseNote = "AKF_PAUSE_INTAKE"
+
+func reconcileSchedule(ctx context.Context, sc client.ScheduleClient, opts client.ScheduleOptions, paused bool) error {
+	_, err := sc.Create(ctx, opts)
 	var existing *serviceerror.AlreadyExists
-	if errors.As(err, &existing) || errors.Is(err, temporal.ErrScheduleAlreadyRunning) {
+	if err != nil && !errors.As(err, &existing) && !errors.Is(err, temporal.ErrScheduleAlreadyRunning) {
+		return err
+	}
+	handle := sc.GetHandle(ctx, opts.ID)
+	if err == nil {
+		if paused {
+			return handle.Pause(ctx, client.SchedulePauseOptions{Note: pauseNote})
+		}
 		return nil
 	}
-	return err
+	desc, err := handle.Describe(ctx)
+	if err != nil {
+		return err
+	}
+	if scheduleChanged(desc, opts) {
+		if err := handle.Update(ctx, client.ScheduleUpdateOptions{DoUpdate: func(client.ScheduleUpdateInput) (*client.ScheduleUpdate, error) {
+			return &client.ScheduleUpdate{Schedule: &client.Schedule{Action: opts.Action, Spec: &opts.Spec, Policy: &client.SchedulePolicies{Overlap: opts.Overlap}}}, nil
+		}}); err != nil {
+			return err
+		}
+	}
+	state := desc.Schedule.State
+	if paused {
+		return handle.Pause(ctx, client.SchedulePauseOptions{Note: pauseNote})
+	}
+	if state != nil && state.Paused && state.Note == pauseNote {
+		return handle.Unpause(ctx, client.ScheduleUnpauseOptions{Note: pauseNote})
+	}
+	return nil
+}
+
+func scheduleChanged(desc *client.ScheduleDescription, opts client.ScheduleOptions) bool {
+	if desc == nil || desc.Schedule.Spec == nil || len(desc.Schedule.Spec.Intervals) == 0 || len(opts.Spec.Intervals) == 0 {
+		return true
+	}
+	if desc.Schedule.Spec.Intervals[0].Every != opts.Spec.Intervals[0].Every {
+		return true
+	}
+	got, ok := desc.Schedule.Action.(*client.ScheduleWorkflowAction)
+	want, okWant := opts.Action.(*client.ScheduleWorkflowAction)
+	if !ok || !okWant {
+		return true
+	}
+	if got.TaskQueue != want.TaskQueue {
+		return true
+	}
+	// Workflow is a function on the client and a name after Describe. Compare
+	// only when both sides are strings so a function value is never compared.
+	named, namedOK := got.Workflow.(string)
+	wantName, wantOK := want.Workflow.(string)
+	return namedOK && wantOK && named != wantName
 }
 
 func pollInvestigations(ctx context.Context, log *slog.Logger, starter workflows.AttemptStarter) {
@@ -351,6 +443,7 @@ func pollInvestigations(ctx context.Context, log *slog.Logger, starter workflows
 func enqueueReconciliation(ctx context.Context, log *slog.Logger, service *publication.Service) {
 	ticker := time.NewTicker(time.Minute)
 	defer ticker.Stop()
+	nextRules := time.Now().Add(6 * time.Hour)
 	for {
 		select {
 		case <-ctx.Done():
@@ -362,7 +455,59 @@ func enqueueReconciliation(ctx context.Context, log *slog.Logger, service *publi
 			if err != nil {
 				log.Warn("publication reconciliation enqueue incomplete")
 			}
+			if time.Now().Before(nextRules) {
+				continue
+			}
+			nextRules = time.Now().Add(6 * time.Hour)
+			check, cancelCheck := context.WithTimeout(ctx, 30*time.Second)
+			err = verifyForge(check, log, service.Forge, os.Getenv)
+			cancelCheck()
+			if err != nil {
+				log.Error("branch ruleset", "err", err)
+				telemetry.BranchRulesetProtected.Set(0)
+				continue
+			}
+			telemetry.BranchRulesetProtected.Set(1)
 		}
+	}
+}
+
+// verifyForge refuses to run unless a ruleset on the default branch blocks the
+// App. AKF_REQUIRE_BRANCH_RULESET defaults to 1. 0 is accepted only with AKF_DEV.
+func verifyForge(ctx context.Context, log *slog.Logger, forge publish.Forge, getenv func(string) string) error {
+	if getenv == nil {
+		getenv = func(string) string { return "" }
+	}
+	require := getenv("AKF_REQUIRE_BRANCH_RULESET")
+	if require == "" {
+		require = "1"
+	}
+	if require == "0" {
+		if !envOn(getenv("AKF_DEV")) {
+			return errors.New("AKF_REQUIRE_BRANCH_RULESET=0 is allowed only when AKF_DEV is on")
+		}
+		log.Warn("branch ruleset check disabled")
+		return nil
+	}
+	gh, ok := forge.(*publish.GitHub)
+	if !ok || gh == nil {
+		return errors.New("branch ruleset check requires the GitHub App forge")
+	}
+	return gh.VerifyNoBypass(ctx)
+}
+
+func envOn(value string) bool {
+	switch strings.ToLower(strings.TrimSpace(value)) {
+	case "1", "true", "yes", "on":
+		return true
+	default:
+		return false
+	}
+}
+
+func notePublication(log *slog.Logger, err error) {
+	if err != nil && !errors.Is(err, publication.ErrHeld) && !errors.Is(err, context.Canceled) {
+		log.Warn("publication operation incomplete", "err", err)
 	}
 }
 
@@ -377,9 +522,7 @@ func pollPublications(ctx context.Context, log *slog.Logger, service *publicatio
 			run, cancel := context.WithTimeout(ctx, 4*time.Minute)
 			_, err := service.Process(run)
 			cancel()
-			if err != nil && !errors.Is(err, publication.ErrHeld) && !errors.Is(err, context.Canceled) {
-				log.Warn("publication operation incomplete", "err", err)
-			}
+			notePublication(log, err)
 		}
 	}
 }

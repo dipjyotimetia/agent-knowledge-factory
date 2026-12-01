@@ -56,7 +56,15 @@ func Test38HDocumentationNamesTheImplementedCommand(t *testing.T) {
 			t.Errorf("ci.yml lacks %q", want)
 		}
 	}
-	if strings.Contains(ci, "GITHUB_APP_PRIVATE_KEY") && strings.Contains(ci[strings.Index(ci, "  showcase:"):strings.Index(ci, "  github-sandbox:")], "secrets.") {
+	start := strings.Index(ci, "  showcase:")
+	if start < 0 {
+		t.Fatal("ci.yml has no showcase job")
+	}
+	job := ci[start:]
+	if next := strings.Index(job[len("  showcase:"):], "\n  "); next >= 0 {
+		job = job[:len("  showcase:")+next]
+	}
+	if strings.Contains(job, "secrets.") {
 		t.Error("the showcase job reads a secret")
 	}
 }

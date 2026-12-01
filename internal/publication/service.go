@@ -20,10 +20,12 @@ import (
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/knowledge/lifecycle"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/knowledge/okf"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/knowledge/skills"
+	"github.com/dipjyotimetia/agent-knowledge-factory/internal/metrics/telemetry"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/policy"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/publish"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/retrieval"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/sources"
+	"github.com/dipjyotimetia/agent-knowledge-factory/internal/storage/postgres"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 )
@@ -295,7 +297,7 @@ func (s *Service) evaluate(ctx context.Context, op operation, proposal string, b
 	if err := s.registerCandidate(ctx, op, receipt); err != nil {
 		return receipt, err
 	}
-	candidate, err := s.Index.StageCandidate(ctx, s.Workspace, receipt.CandidateID, op.id, root)
+	candidate, err := s.Index.StageCandidate(postgres.WithStatementTimeout(ctx, 0), s.Workspace, receipt.CandidateID, op.id, root)
 	if err != nil {
 		if errors.Is(err, index.ErrInvalidBundle) {
 			return reject("invalid-index")
@@ -519,17 +521,23 @@ func (s *Service) Process(ctx context.Context) (bool, error) {
 	}
 	err = s.process(ctx, op)
 	if err == nil {
+		telemetry.PublicationOperations.Inc(op.trigger, "promoted")
 		return true, nil
 	}
-	state, reason := "queued", "transient-error"
+	state, reason, result := "queued", "transient-error", "retry"
+	transient := true
 	switch {
 	case errors.Is(err, ErrHeld):
-		state, reason = "held", "rollout-hold"
+		state, reason, result, transient = "held", "rollout-hold", "held", false
 	case errors.Is(err, ErrRejected), errors.Is(err, ErrIdentity), errors.Is(err, publish.ErrUnsafeTree):
-		state, reason = "rejected", "publication-check-failed"
+		state, reason, result, transient = "rejected", "publication-check-failed", "rejected", false
 	case errors.Is(err, ErrStale), errors.Is(err, publish.ErrStaleBase):
-		reason = "baseline-or-head-advanced"
+		reason, result, transient = "baseline-or-head-advanced", "stale", false
 	}
+	if transient && op.attempts >= s.maxAttempts() {
+		state, reason, result, transient = "rejected", "retry-exhausted", "rejected", false
+	}
+	telemetry.PublicationOperations.Inc(op.trigger, result)
 	if op.trigger == "resume" && state == "rejected" {
 		// A resumed workspace whose first validation fails goes back to held in
 		// the same transaction that rejects the operation.
@@ -539,7 +547,13 @@ func (s *Service) Process(ctx context.Context) (bool, error) {
 		}
 		return true, err
 	}
-	if finishErr := s.finish(ctx, op, state, reason); finishErr != nil && !errors.Is(finishErr, ErrStale) {
+	finish := s.finish
+	if transient {
+		finish = func(ctx context.Context, op operation, _, reason string) error {
+			return s.finishRetry(ctx, op, reason)
+		}
+	}
+	if finishErr := finish(ctx, op, state, reason); finishErr != nil && !errors.Is(finishErr, ErrStale) {
 		return true, errors.Join(err, finishErr)
 	}
 	return true, err

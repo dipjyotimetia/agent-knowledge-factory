@@ -20,6 +20,7 @@ import (
 	learningmetrics "github.com/dipjyotimetia/agent-knowledge-factory/internal/metrics/learning"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/publication"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/retrieval"
+	"github.com/dipjyotimetia/agent-knowledge-factory/internal/reviewview"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/storage/postgres"
 )
 
@@ -52,23 +53,23 @@ type Retrieval interface {
 
 // Server is the control API. It does not hold an installer connection.
 type Server struct {
-	log             *slog.Logger
-	ready           ReadyCheck
-	spaces          WorkspaceReader
-	authn           *auth.Authenticator
-	knowledge       Knowledge
-	retrieval       Retrieval
-	mcpStatus       func() string
-	WebhookSecret   string
-	DefaultBranch   string
-	ReviewWorkspace string
-	Deliveries      DeliveryStore
-	Publication     *publication.Service
-	Reviews         ReviewSignaler
-	Gaps            GapReader
-	GapIntake       *gaps.Service
-	StartGap        func(context.Context, string) error
-	DB              Querier
+	log                 *slog.Logger
+	ready               ReadyCheck
+	spaces              WorkspaceReader
+	authn               *auth.Authenticator
+	knowledge           Knowledge
+	retrieval           Retrieval
+	mcpStatus           func() string
+	WebhookSecret       string
+	ReviewWorkspace     string
+	Publication         *publication.Service
+	PublicationDisabled bool
+	Reviews             ReviewSignaler
+	Gaps                GapReader
+	GapIntake           *gaps.Service
+	StartGap            func(context.Context, string) error
+	DB                  Querier
+	Review              *reviewview.Reader
 	// Experience is the KF-26 ingestion service. Nil or disabled answers 503.
 	Experience *experience.Service
 	// Learning is the KF-27 candidate reader. Nil or disabled answers 503.
@@ -78,7 +79,9 @@ type Server struct {
 	// Replay is the KF-35 read side of execution replay: receipts and summaries
 	// of recorded comparisons. It holds no reader and cannot read knowledge.
 	// Nil answers 503 execution_replay_unavailable.
-	Replay *replay.Store
+	Replay         *replay.Store
+	requestTimeout time.Duration
+	testDelay      time.Duration
 	// Metrics is the KF-36 learning effectiveness report. It is read-only and
 	// bound to one workspace. Nil answers 503 metrics_unavailable.
 	Metrics *learningmetrics.Service
@@ -102,6 +105,12 @@ func (s *Server) SetKnowledge(k Knowledge) {
 // context route answers 503.
 func (s *Server) SetRetrieval(r Retrieval) {
 	s.retrieval = r
+}
+
+// SetRequestTimeout limits protected /v1 handlers. Zero leaves them unbounded.
+// Health, readiness and MCP are not wrapped.
+func (s *Server) SetRequestTimeout(d time.Duration) {
+	s.requestTimeout = d
 }
 
 // SetMCPStatus reports the remote MCP endpoint state in /readyz as "disabled",
@@ -144,16 +153,33 @@ func (s *Server) Handler() http.Handler {
 	protected.HandleFunc("POST /v1/feedback/{id}/dismissal", s.dismissFeedback)
 	protected.HandleFunc("GET /v1/learning-candidates", s.listLearningCandidates)
 	protected.HandleFunc("GET /v1/learning-candidates/{id}", s.showLearningCandidate)
+	if s.testDelay > 0 {
+		protected.HandleFunc("GET /v1/test-delay", func(w http.ResponseWriter, r *http.Request) {
+			time.Sleep(s.testDelay)
+			w.WriteHeader(http.StatusNoContent)
+		})
+	}
 	// Protected routes deny by default: a server built without an
 	// authenticator serves no /v1 route rather than serving them open.
+	guarded := noteRoutes(protected)
+	if s.requestTimeout > 0 {
+		guarded = http.TimeoutHandler(protected, s.requestTimeout, `{"code":"timeout"}`)
+	}
 	if s.authn != nil {
-		mux.Handle("/v1/", s.authn.Middleware(protected))
+		mux.Handle("/v1/", s.authn.Middleware(guarded))
 	} else {
 		mux.Handle("/v1/", http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 			writeCoded(w, http.StatusUnauthorized, "unauthenticated", "authentication required")
 		}))
 	}
-	return mux
+	return noteRoutes(mux)
+}
+
+func noteRoutes(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		next.ServeHTTP(w, r)
+		noteRoute(r)
+	})
 }
 
 func (s *Server) healthz(w http.ResponseWriter, _ *http.Request) {
@@ -176,6 +202,9 @@ func (s *Server) readyz(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	body := map[string]string{"status": "ready"}
+	if s.PublicationDisabled {
+		body["publication"] = "disabled"
+	}
 	if s.mcpStatus != nil {
 		body["mcp"] = s.mcpStatus()
 	}

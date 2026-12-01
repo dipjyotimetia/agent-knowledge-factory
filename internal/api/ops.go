@@ -3,12 +3,15 @@ package api
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/auth"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/domain"
+	"github.com/dipjyotimetia/agent-knowledge-factory/internal/gaps"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/publication"
-	"github.com/dipjyotimetia/agent-knowledge-factory/internal/workflows"
+	"github.com/dipjyotimetia/agent-knowledge-factory/internal/reviewview"
+	"github.com/dipjyotimetia/agent-knowledge-factory/internal/storage/postgres"
 	"github.com/jackc/pgx/v5"
 )
 
@@ -33,7 +36,20 @@ func (s *Server) listGaps(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusServiceUnavailable, "gap store is not configured")
 		return
 	}
-	items, err := s.Gaps.List(r.Context(), principal.WorkspaceID)
+	var items []domain.Gap
+	var err error
+	if principal.Role == auth.RoleAgent {
+		reader, ok := s.Gaps.(interface {
+			ListForAgent(context.Context, string, string) ([]domain.Gap, error)
+		})
+		if !ok {
+			writeError(w, http.StatusForbidden, "forbidden")
+			return
+		}
+		items, err = reader.ListForAgent(r.Context(), principal.WorkspaceID, "actor:"+principal.ActorID)
+	} else {
+		items, err = s.Gaps.List(r.Context(), principal.WorkspaceID)
+	}
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "internal error")
 		return
@@ -54,9 +70,29 @@ func (s *Server) showGap(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusServiceUnavailable, "gap store is not configured")
 		return
 	}
-	gap, err := s.Gaps.Status(r.Context(), principal.WorkspaceID, r.PathValue("id"))
+	var gap domain.Gap
+	var err error
+	if principal.Role == auth.RoleAgent {
+		reader, ok := s.Gaps.(interface {
+			StatusForAgent(context.Context, string, string, string) (domain.Gap, error)
+		})
+		if !ok {
+			writeError(w, http.StatusForbidden, "forbidden")
+			return
+		}
+		gap, err = reader.StatusForAgent(r.Context(), principal.WorkspaceID, r.PathValue("id"), "actor:"+principal.ActorID)
+	} else {
+		gap, err = s.Gaps.Status(r.Context(), principal.WorkspaceID, r.PathValue("id"))
+	}
 	if err != nil {
-		writeError(w, http.StatusNotFound, "gap not found")
+		if errors.Is(err, postgres.ErrNotFound) || errors.Is(err, gaps.ErrNotFound) {
+			writeError(w, http.StatusNotFound, "gap not found")
+			return
+		}
+		if s.log != nil {
+			s.log.Error("gap status", "err", err)
+		}
+		writeError(w, http.StatusInternalServerError, "internal error")
 		return
 	}
 	gap.Report.TraceRef = nil
@@ -86,7 +122,7 @@ func (s *Server) decideGap(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "json rejected")
 		return
 	}
-	signal := workflows.ReviewSignal{Reason: body.Reason}
+	signal := domain.ReviewSignal{Reason: body.Reason}
 	switch body.Action {
 	case "reject":
 		signal.Rejected = true
@@ -108,7 +144,7 @@ func (s *Server) decideGap(w http.ResponseWriter, r *http.Request) {
 	if s.Publication != nil && signal.Merged {
 		id, err := s.Publication.RequestRelease(r.Context(), publication.Request{Trigger: "pr-merge", GapID: r.PathValue("id")})
 		if err != nil {
-			writeError(w, http.StatusBadGateway, "release enqueue failed")
+			writeReleaseError(w, err)
 			return
 		}
 		writeJSON(w, http.StatusAccepted, map[string]string{"status": "pending", "operation_id": id})
@@ -119,60 +155,71 @@ func (s *Server) decideGap(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err := s.Reviews.Signal(r.Context(), r.PathValue("id"), signal); err != nil {
-		writeError(w, http.StatusBadGateway, "signal failed")
+		writeReleaseError(w, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]string{"status": "signaled"})
 }
 
 func (s *Server) listProposals(w http.ResponseWriter, r *http.Request) {
-	s.queryJSON(w, r, `
-		SELECT id::text, decision, approval_status, coalesce(git_pr_url, '')
-		FROM proposals ORDER BY created_at DESC LIMIT 50
-	`)
-}
-
-func (s *Server) listEvaluations(w http.ResponseWriter, r *http.Request) {
-	s.queryJSON(w, r, reviewEvaluationSQL)
-}
-
-func (s *Server) queryJSON(w http.ResponseWriter, r *http.Request, sql string) {
 	principal, ok := auth.FromContext(r.Context())
 	if !ok {
 		writeError(w, http.StatusUnauthorized, "authentication required")
 		return
 	}
-	if s.DB == nil {
+	if principal.Role != auth.RoleCurator && principal.Role != auth.RoleReviewer {
+		writeError(w, http.StatusForbidden, "forbidden")
+		return
+	}
+	reader := s.reviewReader()
+	if reader == nil {
 		writeError(w, http.StatusServiceUnavailable, "database is not configured")
 		return
 	}
-	var rowsOut []map[string]any
-	err := s.DB.WithWorkspace(r.Context(), principal.WorkspaceID, func(ctx context.Context, tx pgx.Tx) error {
-		rows, err := tx.Query(ctx, sql)
-		if err != nil {
-			return err
-		}
-		defer rows.Close()
-		for rows.Next() {
-			values, err := rows.Values()
-			if err != nil {
-				return err
-			}
-			descs := rows.FieldDescriptions()
-			item := map[string]any{}
-			for i, desc := range descs {
-				item[string(desc.Name)] = values[i]
-			}
-			rowsOut = append(rowsOut, item)
-		}
-		return rows.Err()
-	})
+	rows, err := reader.Proposals(r.Context(), principal.WorkspaceID)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "internal error")
 		return
 	}
-	if rowsOut == nil {
-		rowsOut = []map[string]any{}
+	writeJSON(w, http.StatusOK, map[string]any{"results": rows})
+}
+
+func (s *Server) listEvaluations(w http.ResponseWriter, r *http.Request) {
+	principal, ok := auth.FromContext(r.Context())
+	if !ok {
+		writeError(w, http.StatusUnauthorized, "authentication required")
+		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"results": rowsOut})
+	reader := s.reviewReader()
+	if reader == nil {
+		writeError(w, http.StatusServiceUnavailable, "database is not configured")
+		return
+	}
+	rows, err := reader.Evaluations(r.Context(), principal.WorkspaceID)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "internal error")
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"results": rows})
+}
+
+func writeReleaseError(w http.ResponseWriter, err error) {
+	switch {
+	case errors.Is(err, publication.ErrUnmapped):
+		writeCoded(w, http.StatusNotFound, "unmapped_pull_request", "unmapped pull request")
+	case errors.Is(err, publication.ErrIdentity):
+		writeCoded(w, http.StatusForbidden, "identity_rejected", "forge identity rejected")
+	default:
+		writeError(w, http.StatusBadGateway, "release enqueue failed")
+	}
+}
+
+func (s *Server) reviewReader() *reviewview.Reader {
+	if s.Review != nil {
+		return s.Review
+	}
+	if s.DB == nil {
+		return nil
+	}
+	return &reviewview.Reader{DB: s.DB}
 }

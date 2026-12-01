@@ -178,3 +178,38 @@ func TestPinnedPullRecoversOnlyAnIdenticalRequest(t *testing.T) {
 		t.Fatal("recovery made a forge write")
 	}
 }
+
+func TestAllowedGitHubCalls(t *testing.T) {
+	curator := "refs/heads/curator/aabbccdd-aabb-aabb-aabb-aabbccddeeff"
+	repo := "/repos/acme/knowledge"
+	cases := []struct {
+		name    string
+		method  string
+		path    string
+		body    any
+		allowed bool
+	}{
+		{"curator ref", http.MethodPost, repo + "/git/refs", map[string]any{"ref": curator, "sha": "abc"}, true},
+		{"main ref", http.MethodPost, repo + "/git/refs", map[string]any{"ref": "refs/heads/main"}, false},
+		{"put contents", http.MethodPut, repo + "/contents/x", nil, false},
+		{"patch default", http.MethodPatch, repo + "/git/refs/heads/main", nil, false},
+		{"put merge", http.MethodPut, repo + "/pulls/1/merge", nil, false},
+		{"delete", http.MethodDelete, repo + "/git/refs/heads/curator/x", nil, false},
+		{"get tree", http.MethodGet, repo + "/git/trees/abc", nil, true},
+		{"post pulls", http.MethodPost, repo + "/pulls", map[string]string{"title": "t"}, true},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			err := allowedCall(tc.method, tc.path, tc.body)
+			if tc.allowed && err != nil {
+				t.Fatal(err)
+			}
+			if !tc.allowed && err == nil {
+				t.Fatal("call was allowed")
+			}
+		})
+	}
+	if _, err := (&GitHub{Owner: "acme", Repo: "knowledge"}).CreatePullRequest(context.Background(), Request{Branch: "curator/1", Files: map[string]string{"a.md": "x"}}); err == nil || !strings.Contains(err.Error(), "pinned base required") {
+		t.Fatalf("unpinned create: %v", err)
+	}
+}

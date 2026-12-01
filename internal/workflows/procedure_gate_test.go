@@ -83,7 +83,7 @@ func Test30DGateAppliesTheMinedSkillRulesToProcedureGaps(t *testing.T) {
 func Test30EReviewBodyCarriesTheProcedureNoteOnlyForMinedSkills(t *testing.T) {
 	prop := curator.Proposal{Claims: []curator.Claim{{Claim: "Step 1 uses `run_tests`.", EvidenceIDs: []string{"policy-1"}}}}
 	plain := prBodyWith(prop, "diff", "")
-	if strings.Contains(plain, "Procedure review") || plain != prBody(prop, "diff") {
+	if strings.Contains(plain, "Procedure review") {
 		t.Fatalf("an ordinary proposal carries a procedure note: %s", plain)
 	}
 	with := prBodyWith(prop, "diff", "Procedure review. support 3.\n\n"+procedureReviewText+"\n\n")

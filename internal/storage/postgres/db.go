@@ -4,9 +4,12 @@ package postgres
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io/fs"
+	"os"
 	"strings"
 	"time"
 
@@ -24,17 +27,32 @@ var ErrNotFound = errors.New("not found")
 // bootstrap connection. The HTTP server must be given Installer=false so a
 // request handler cannot create tenants or skip row-level security.
 type DB struct {
-	pool      *pgxpool.Pool
-	Installer bool
+	pool             *pgxpool.Pool
+	Installer        bool
+	StatementTimeout time.Duration
 }
 
-// Open connects to Postgres.
+// Options configures a pool.
+type Options struct {
+	MaxConns         int32
+	StatementTimeout time.Duration
+}
+
+// Open connects to Postgres with the historical pool size.
 func Open(ctx context.Context, databaseURL string) (*DB, error) {
+	return OpenWith(ctx, databaseURL, Options{MaxConns: 8})
+}
+
+// OpenWith connects to Postgres with an explicit pool size and statement timeout.
+func OpenWith(ctx context.Context, databaseURL string, opts Options) (*DB, error) {
 	cfg, err := pgxpool.ParseConfig(databaseURL)
 	if err != nil {
 		return nil, fmt.Errorf("parse database url: %w", err)
 	}
-	cfg.MaxConns = 8
+	if opts.MaxConns <= 0 {
+		opts.MaxConns = 8
+	}
+	cfg.MaxConns = opts.MaxConns
 	pool, err := pgxpool.NewWithConfig(ctx, cfg)
 	if err != nil {
 		return nil, fmt.Errorf("connect database: %w", err)
@@ -45,7 +63,15 @@ func Open(ctx context.Context, databaseURL string) (*DB, error) {
 		pool.Close()
 		return nil, fmt.Errorf("ping database: %w", err)
 	}
-	return &DB{pool: pool}, nil
+	return &DB{pool: pool, StatementTimeout: opts.StatementTimeout}, nil
+}
+
+type statementTimeoutKey struct{}
+
+// WithStatementTimeout overrides the pool statement timeout for one call.
+// Zero disables it.
+func WithStatementTimeout(ctx context.Context, d time.Duration) context.Context {
+	return context.WithValue(ctx, statementTimeoutKey{}, d)
 }
 
 // Close releases the pool.
@@ -58,6 +84,19 @@ func (db *DB) Close() {
 // Ping reports readiness.
 func (db *DB) Ping(ctx context.Context) error {
 	return db.pool.Ping(ctx)
+}
+
+// CheckUnprivileged fails when the current role is a superuser or bypasses
+// row-level security. The API and the worker must not use such a role.
+func (db *DB) CheckUnprivileged(ctx context.Context) error {
+	var privileged bool
+	if err := db.pool.QueryRow(ctx, `SELECT rolsuper OR rolbypassrls FROM pg_roles WHERE rolname = current_user`).Scan(&privileged); err != nil {
+		return fmt.Errorf("role check: %w", err)
+	}
+	if privileged {
+		return errors.New("database role is superuser or bypasses row-level security")
+	}
+	return nil
 }
 
 type transactionFenceKey struct{}
@@ -77,6 +116,15 @@ func (db *DB) WithWorkspace(ctx context.Context, workspaceID string, fn func(ctx
 	defer func() { _ = tx.Rollback(ctx) }()
 	if _, err := tx.Exec(ctx, "SELECT set_config('akf.workspace_id', $1, true)", workspaceID); err != nil {
 		return fmt.Errorf("set workspace: %w", err)
+	}
+	timeout := db.StatementTimeout
+	if override, ok := ctx.Value(statementTimeoutKey{}).(time.Duration); ok {
+		timeout = override
+	}
+	if timeout > 0 {
+		if _, err := tx.Exec(ctx, "SELECT set_config('statement_timeout', $1, true)", fmt.Sprintf("%d", timeout.Milliseconds())); err != nil {
+			return fmt.Errorf("set statement timeout: %w", err)
+		}
 	}
 	if check, ok := ctx.Value(transactionFenceKey{}).(func(context.Context, pgx.Tx, string) error); ok {
 		if err := check(ctx, tx, workspaceID); err != nil {
@@ -105,6 +153,10 @@ func (db *DB) Migrate(ctx context.Context, files fs.FS) error {
 		return fmt.Errorf("acquire: %w", err)
 	}
 	defer conn.Release()
+	if _, err := conn.Exec(ctx, `SELECT pg_advisory_lock(hashtext('akf:migrate'))`); err != nil {
+		return fmt.Errorf("migration lock: %w", err)
+	}
+	defer func() { _, _ = conn.Exec(context.Background(), `SELECT pg_advisory_unlock(hashtext('akf:migrate'))`) }()
 	if err := execSimple(ctx, conn.Conn(), `
 		CREATE TABLE IF NOT EXISTS schema_migrations (
 			version TEXT PRIMARY KEY,
@@ -112,10 +164,20 @@ func (db *DB) Migrate(ctx context.Context, files fs.FS) error {
 		)`); err != nil {
 		return fmt.Errorf("schema_migrations: %w", err)
 	}
+	if err := execSimple(ctx, conn.Conn(), `ALTER TABLE schema_migrations ADD COLUMN IF NOT EXISTS checksum text`); err != nil {
+		return fmt.Errorf("schema_migrations checksum: %w", err)
+	}
 	entries, err := fs.ReadDir(files, ".")
 	if err != nil {
 		return fmt.Errorf("read migrations: %w", err)
 	}
+	type pendingMigration struct {
+		name string
+		body []byte
+		sum  string
+	}
+	var pending []pendingMigration
+	highest := ""
 	for _, entry := range entries {
 		if entry.IsDir() || !strings.HasSuffix(entry.Name(), ".sql") {
 			continue
@@ -124,21 +186,41 @@ func (db *DB) Migrate(ctx context.Context, files fs.FS) error {
 		if strings.ContainsAny(name, "'\\") {
 			return fmt.Errorf("migration name %q is not safe to record", name)
 		}
-		var applied bool
-		if err := db.pool.QueryRow(ctx, "SELECT true FROM schema_migrations WHERE version = $1", name).Scan(&applied); err != nil && !errors.Is(err, pgx.ErrNoRows) {
-			return fmt.Errorf("migration status %s: %w", name, err)
-		}
-		if applied {
-			continue
-		}
 		body, err := fs.ReadFile(files, name)
 		if err != nil {
 			return fmt.Errorf("read migration %s: %w", name, err)
 		}
-		script := "BEGIN;\n" + string(body) + "\nINSERT INTO schema_migrations (version) VALUES ('" + name + "');\nCOMMIT;\n"
+		digest := sha256.Sum256(body)
+		sum := hex.EncodeToString(digest[:])
+		var stored *string
+		err = conn.QueryRow(ctx, `SELECT checksum FROM schema_migrations WHERE version = $1`, name).Scan(&stored)
+		if errors.Is(err, pgx.ErrNoRows) {
+			pending = append(pending, pendingMigration{name: name, body: body, sum: sum})
+			continue
+		}
+		if err != nil {
+			return fmt.Errorf("migration status %s: %w", name, err)
+		}
+		if stored == nil || *stored == "" {
+			if _, err := conn.Exec(ctx, `UPDATE schema_migrations SET checksum = $2 WHERE version = $1`, name, sum); err != nil {
+				return fmt.Errorf("backfill checksum %s: %w", name, err)
+			}
+		} else if *stored != sum {
+			return fmt.Errorf("migration %s changed after it was applied", name)
+		}
+		if name > highest {
+			highest = name
+		}
+	}
+	allowOutOfOrder := os.Getenv("AKF_ALLOW_OUT_OF_ORDER_MIGRATIONS") == "1"
+	for _, migration := range pending {
+		if highest != "" && migration.name < highest && !allowOutOfOrder {
+			return fmt.Errorf("out-of-order migration %s", migration.name)
+		}
+		script := "BEGIN;\n" + string(migration.body) + "\nINSERT INTO schema_migrations (version, checksum) VALUES ('" + migration.name + "', '" + migration.sum + "');\nCOMMIT;\n"
 		if err := execSimple(ctx, conn.Conn(), script); err != nil {
 			_ = execSimple(ctx, conn.Conn(), "ROLLBACK")
-			return fmt.Errorf("apply %s: %w", name, err)
+			return fmt.Errorf("apply %s: %w", migration.name, err)
 		}
 	}
 	return nil

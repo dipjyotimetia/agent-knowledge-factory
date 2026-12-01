@@ -4,9 +4,13 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 	"testing"
 	"time"
 
+	"github.com/dipjyotimetia/agent-knowledge-factory/internal/curator"
+	"github.com/dipjyotimetia/agent-knowledge-factory/internal/publication"
+	"github.com/dipjyotimetia/agent-knowledge-factory/internal/publish"
 	"github.com/stretchr/testify/mock"
 	"go.temporal.io/sdk/converter"
 	"go.temporal.io/sdk/testsuite"
@@ -57,5 +61,94 @@ func TestContinueAsNewCarriesBufferedRejection(t *testing.T) {
 	}
 	if !next.RejectRequested {
 		t.Fatal("buffered rejection lost on continuation")
+	}
+}
+
+func TestRetainWorkspaceHeartbeatTimeout(t *testing.T) {
+	var suite testsuite.WorkflowTestSuite
+	env := suite.NewTestWorkflowEnvironment()
+	env.SetTestTimeout(2 * time.Minute)
+	activities := &InvestigationActivities{}
+	env.OnActivity(activities.RetainWorkspace, mock.Anything, mock.Anything).Return(func(ctx context.Context, _ string) error {
+		return heartbeatWhile(ctx, 10*time.Second, func(ctx context.Context) error {
+			deadline := time.NewTimer(40 * time.Second)
+			defer deadline.Stop()
+			select {
+			case <-ctx.Done():
+				return ctx.Err()
+			case <-deadline.C:
+				return nil
+			}
+		})
+	})
+	env.ExecuteWorkflow(RetainWorkspaceWorkflowV2, "fixture")
+	if err := env.GetWorkflowError(); err != nil {
+		t.Fatal(err)
+	}
+
+	env = suite.NewTestWorkflowEnvironment()
+	env.SetTestTimeout(2 * time.Minute)
+	env.OnActivity(activities.RetainWorkspace, mock.Anything, mock.Anything).Return(func(ctx context.Context, _ string) error {
+		deadline := time.NewTimer(40 * time.Second)
+		defer deadline.Stop()
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-deadline.C:
+			return nil
+		}
+	})
+	env.ExecuteWorkflow(RetainWorkspaceWorkflowV2, "fixture")
+	if err := env.GetWorkflowError(); err == nil {
+		t.Fatal("a non-heartbeating activity survived the heartbeat timeout")
+	}
+}
+
+func TestReviewCheckEscalatesAfterRepeatedFailures(t *testing.T) {
+	var suite testsuite.WorkflowTestSuite
+	activities := &InvestigationActivities{}
+	env := suite.NewTestWorkflowEnvironment()
+	env.OnActivity(activities.CheckInvestigationReview, mock.Anything, mock.Anything, mock.Anything).Return(ReviewState{}, errors.New("review down"))
+	env.OnActivity(activities.FailInvestigation, mock.Anything, mock.Anything).Return(nil)
+	env.ExecuteWorkflow(InvestigateGapWorkflowV2, InvestigationRun{ReviewOnly: true})
+	if err := env.GetWorkflowError(); err == nil {
+		t.Fatal("repeated review failures were ignored")
+	}
+
+	env = suite.NewTestWorkflowEnvironment()
+	env.OnGetVersion("review-check-escalation", workflow.DefaultVersion, 1).Return(workflow.DefaultVersion)
+	env.OnActivity(activities.CheckInvestigationReview, mock.Anything, mock.Anything, mock.Anything).Return(ReviewState{}, errors.New("review down"))
+	env.ExecuteWorkflow(InvestigateGapWorkflowV2, InvestigationRun{ReviewOnly: true})
+	err := env.GetWorkflowError()
+	if err == nil || !workflow.IsContinueAsNewError(err) {
+		t.Fatalf("default version err = %v", err)
+	}
+}
+
+func TestOpenRejectsProviderTokenBeforePullRequest(t *testing.T) {
+	token := "ghs_" + strings.Repeat("a", 36)
+	repo := publish.NewMemory("base", map[string]string{"guide.md": "clean text\n"})
+	steps := &Steps{Publisher: repo}
+	prepared := Prepared{
+		GapID: "gap-1", Decision: "update", PropID: "prop-1", BaseSHA: "base",
+		Files: map[string]string{"guide.md": "clean text\n"},
+		Proposal: curator.Proposal{
+			Decision: "update",
+			Claims:   []curator.Claim{{Claim: "the dedupe key"}},
+			Edits:    []curator.Edit{{Path: "guide.md", Old: "clean text", New: "clean text " + token}},
+		},
+	}
+	var suite testsuite.WorkflowTestSuite
+	env := suite.NewTestActivityEnvironment()
+	env.RegisterActivity(steps.Open)
+	_, err := env.ExecuteActivity(steps.Open, prepared)
+	if err == nil || !strings.Contains(err.Error(), publication.ErrRejected.Error()) || !strings.Contains(err.Error(), "github-app-token") {
+		t.Fatalf("err = %v", err)
+	}
+	if strings.Contains(err.Error(), token) {
+		t.Fatal("rejection included the token")
+	}
+	if _, ferr := repo.BranchFiles(context.Background(), "curator/gap-1"); ferr == nil {
+		t.Fatal("fixture forge holds a pull request")
 	}
 }

@@ -9,7 +9,7 @@ services:
       POSTGRES_PASSWORD: akf
       POSTGRES_DB: akf
     ports:
-      - "5432:5432"
+      - "127.0.0.1:5432:5432"
     volumes:
       - pgdata:/var/lib/postgresql/data
       - ./postgres-init:/docker-entrypoint-initdb.d:ro
@@ -44,7 +44,7 @@ services:
       POSTGRES_SEEDS: temporal-postgres
       DYNAMIC_CONFIG_FILE_PATH: config/dynamicconfig/development-sql.yaml
     ports:
-      - "7233:7233"
+      - "127.0.0.1:7233:7233"
 
   temporal-ui:
     image: temporalio/ui:2.34.0
@@ -54,7 +54,7 @@ services:
       TEMPORAL_ADDRESS: temporal:7233
       TEMPORAL_CORS_ORIGINS: http://localhost:3000
     ports:
-      - "8088:8080"
+      - "127.0.0.1:8088:8080"
 
   factoryd:
     build:
@@ -80,7 +80,7 @@ services:
     tmpfs:
       - /tmp
     ports:
-      - "8080:8080"
+      - "127.0.0.1:8080:8080"
 
   # factoryd -mcp serves HTTP and MCP on stdio in one process.
   # Attach a client with: docker compose run --rm -i --service-ports factoryd-mcp
@@ -110,7 +110,7 @@ services:
     tmpfs:
       - /tmp
     ports:
-      - "8081:8081"
+      - "127.0.0.1:8081:8081"
     command: ["-mcp"]
 
   factory-worker:
@@ -135,16 +135,6 @@ services:
       - ..:/workspace:ro
     tmpfs:
       - /tmp
-
-  otel-collector:
-    image: otel/opentelemetry-collector-contrib:0.136.0
-    profiles: ["otel"]
-    command: ["--config=/etc/otelcol-contrib/config.yaml"]
-    volumes:
-      - ./otel-collector.yaml:/etc/otelcol-contrib/config.yaml:ro
-    ports:
-      - "4317:4317"
-      - "4318:4318"
 
 volumes:
   pgdata:

@@ -176,8 +176,43 @@ func (s *Service) Status(ctx context.Context, workspaceID, id string) (domain.Ga
 	return gap, err
 }
 
+// ListForAgent returns gaps this agent filed and the canonical gap of a
+// duplicate it filed. agentID is the value ReportAs stored, "actor:"+actor.
+func (s *Service) ListForAgent(ctx context.Context, workspaceID, agentID string) ([]domain.Gap, error) {
+	return s.listGaps(ctx, workspaceID, `
+		WHERE agent_id = $2
+		   OR id IN (
+		        SELECT canonical_gap_id FROM gap_reports
+		        WHERE workspace_id = $1 AND agent_id = $2 AND canonical_gap_id IS NOT NULL
+		   )`, workspaceID, agentID)
+}
+
+// StatusForAgent returns one gap the agent may read. Another agent's gap is
+// indistinguishable from a missing gap.
+func (s *Service) StatusForAgent(ctx context.Context, workspaceID, id, agentID string) (domain.Gap, error) {
+	gaps, err := s.listGaps(ctx, workspaceID, `
+		WHERE id = $3::uuid AND (
+		    agent_id = $2
+		    OR id IN (
+		        SELECT canonical_gap_id FROM gap_reports
+		        WHERE workspace_id = $1 AND agent_id = $2 AND canonical_gap_id IS NOT NULL
+		    )
+		)`, workspaceID, agentID, id)
+	if err != nil {
+		return domain.Gap{}, err
+	}
+	if len(gaps) == 0 {
+		return domain.Gap{}, ErrNotFound
+	}
+	return gaps[0], nil
+}
+
 // List returns gaps in the workspace, newest first.
 func (s *Service) List(ctx context.Context, workspaceID string) ([]domain.Gap, error) {
+	return s.listGaps(ctx, workspaceID, ``)
+}
+
+func (s *Service) listGaps(ctx context.Context, workspaceID, where string, args ...any) ([]domain.Gap, error) {
 	var out []domain.Gap
 	err := s.DB.WithWorkspace(ctx, workspaceID, func(ctx context.Context, tx pgx.Tx) error {
 		rows, err := tx.Query(ctx, `
@@ -185,8 +220,9 @@ func (s *Service) List(ctx context.Context, workspaceID string) ([]domain.Gap, e
 			       agent_run_id, task_kind, category, summary, observed, expected,
 			       knowledge_refs, evidence_refs, trace_ref, client_event_id
 			FROM gap_reports
+			`+where+`
 			ORDER BY created_at DESC
-		`)
+		`, args...)
 		if err != nil {
 			return err
 		}

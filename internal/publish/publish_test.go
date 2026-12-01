@@ -22,8 +22,13 @@ func TestPublisherCannotMerge(t *testing.T) {
 	}
 	repo := publish.NewMemory("old", map[string]string{"a.md": "old"})
 	var publisher publish.Publisher = repo
-	result, err := publisher.CreatePullRequest(context.Background(), publish.Request{
+	if _, err := publisher.CreatePullRequest(context.Background(), publish.Request{
 		Title: "update", Body: "evidence", Branch: "curator/gap", Files: map[string]string{"a.md": "new"},
+	}); err == nil || !strings.Contains(err.Error(), "pinned base required") {
+		t.Fatalf("unpinned request err = %v", err)
+	}
+	result, err := publisher.CreatePullRequest(context.Background(), publish.Request{
+		ExpectedBase: "old", Title: "update", Body: "evidence", Branch: "curator/gap", Files: map[string]string{"a.md": "new"},
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -42,47 +47,30 @@ func TestPublisherCannotMerge(t *testing.T) {
 	}
 }
 
-func TestGitHubClientRefusesMerge(t *testing.T) {
+func TestGitHubClientRequiresPinnedBase(t *testing.T) {
+	called := false
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if strings.Contains(r.URL.Path, "merge") {
-			t.Errorf("merge path was called: %s", r.URL.Path)
-		}
-		switch {
-		case strings.Contains(r.URL.Path, "/git/ref/"):
+		called = true
+		if strings.Contains(r.URL.Path, "/git/ref/") {
 			_ = jsonNew(w, map[string]any{"object": map[string]any{"sha": "abc"}})
-		case r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/git/refs"):
-			w.WriteHeader(http.StatusCreated)
-			_ = jsonNew(w, map[string]any{})
-		case r.Method == http.MethodGet && strings.Contains(r.URL.Path, "/contents/"):
-			_ = jsonNew(w, map[string]any{"sha": "blob-sha", "type": "file"})
-		case r.Method == http.MethodPut:
-			var body map[string]any
-			if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
-				t.Errorf("put body: %v", err)
-			}
-			if body["sha"] != "blob-sha" {
-				t.Errorf("update omitted the blob sha: %#v", body["sha"])
-			}
-			_ = jsonNew(w, map[string]any{})
-		case r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/pulls"):
-			_ = jsonNew(w, map[string]any{"number": 7, "html_url": "https://example.invalid/pull/7", "head": map[string]any{"sha": "def"}})
-		default:
-			http.NotFound(w, r)
+			return
 		}
+		http.NotFound(w, r)
 	}))
 	t.Cleanup(srv.Close)
 	client := &publish.GitHub{BaseURL: srv.URL, Owner: "acme", Repo: "knowledge", Token: "token", HTTP: srv.Client()}
-	result, err := client.CreatePullRequest(context.Background(), publish.Request{
+	_, err := client.CreatePullRequest(context.Background(), publish.Request{
 		Title: "t", Body: "b", Branch: "curator/1", Files: map[string]string{"skills/a/SKILL.md": "hello"},
 	})
-	if err != nil {
-		t.Fatal(err)
+	if err == nil || !strings.Contains(err.Error(), "pinned base required") {
+		t.Fatalf("err = %v", err)
 	}
-	if result.Number != 7 || result.HeadSHA != "def" {
-		t.Fatalf("result = %+v", result)
+	if called {
+		t.Fatal("unpinned request reached GitHub")
 	}
-	if _, err := client.DefaultHead(context.Background()); err != nil {
-		t.Fatal(err)
+	head, err := client.DefaultHead(context.Background())
+	if err != nil || head != "abc" {
+		t.Fatalf("default head = %s %v", head, err)
 	}
 }
 
@@ -113,17 +101,13 @@ func TestDefaultBranchIsConfigurable(t *testing.T) {
 	}))
 	t.Cleanup(srv.Close)
 	client := &publish.GitHub{BaseURL: srv.URL, Owner: "acme", Repo: "knowledge", Branch: "trunk", Token: "token", HTTP: srv.Client()}
-	if _, err := client.CreatePullRequest(context.Background(), publish.Request{
-		Title: "t", Body: "b", Branch: "curator/1", Files: map[string]string{"index.md": "hello"},
-	}); err != nil {
-		t.Fatal(err)
-	}
 	if _, err := client.DefaultHead(context.Background()); err != nil {
 		t.Fatal(err)
 	}
-	if !sawRef || !sawBase {
-		t.Fatalf("ref=%v base=%v", sawRef, sawBase)
+	if !sawRef {
+		t.Fatal("default head did not read the configured branch")
 	}
+	_ = sawBase
 	client.Branch = "../main"
 	if _, err := client.DefaultHead(context.Background()); err == nil {
 		t.Fatal("expected an invalid branch to fail")

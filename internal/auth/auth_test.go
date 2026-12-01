@@ -3,6 +3,7 @@ package auth
 import (
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"testing"
 
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/config"
@@ -57,4 +58,49 @@ func TestMiddleware(t *testing.T) {
 	if rec.Code != http.StatusNoContent {
 		t.Fatalf("status = %d", rec.Code)
 	}
+}
+
+func TestAuthenticatorKeepsDigestsOnly(t *testing.T) {
+	const secret = "agent-secret-value-not-stored"
+	a, err := New([]config.Token{
+		{Token: secret, WorkspaceID: "banking-demo", Role: RoleAgent, ActorID: "agent-a"},
+		{Token: "another-secret-value-second", WorkspaceID: "other-demo", Role: RoleReviewer, ActorID: "rev-b"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, ok := a.Authenticate(secret)
+	if !ok || got.ActorID != "agent-a" {
+		t.Fatalf("match %+v %v", got, ok)
+	}
+	if _, ok := a.Authenticate("no-such-token"); ok {
+		t.Fatal("unknown token matched")
+	}
+	if stringsContainToken(reflect.ValueOf(a).Elem(), secret) {
+		t.Fatal("raw token retained")
+	}
+}
+
+func stringsContainToken(v reflect.Value, secret string) bool {
+	switch v.Kind() {
+	case reflect.String:
+		return v.String() == secret
+	case reflect.Struct:
+		for i := 0; i < v.NumField(); i++ {
+			if stringsContainToken(v.Field(i), secret) {
+				return true
+			}
+		}
+	case reflect.Slice, reflect.Array:
+		for i := 0; i < v.Len(); i++ {
+			if stringsContainToken(v.Index(i), secret) {
+				return true
+			}
+		}
+	case reflect.Pointer, reflect.Interface:
+		if !v.IsNil() {
+			return stringsContainToken(v.Elem(), secret)
+		}
+	}
+	return false
 }

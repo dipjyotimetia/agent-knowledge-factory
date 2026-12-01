@@ -127,7 +127,7 @@ func bankingCycle(t *testing.T, link bool) {
 		}
 		env.SignalWorkflow(workflows.SignalReview, workflows.ReviewSignal{Merged: true, MergeSHA: merged})
 	}, time.Second)
-	env.ExecuteWorkflow(workflows.TriageGapWorkflow, workflows.Input{GapID: first.ID})
+	env.ExecuteWorkflow(workflows.TriageGapWorkflow, workflows.Input{GapID: first.ID}) //nolint:staticcheck // V1 replay fixture
 	if err := env.GetWorkflowError(); err != nil {
 		t.Fatal(err)
 	}

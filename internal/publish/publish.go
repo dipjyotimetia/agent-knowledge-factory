@@ -79,6 +79,9 @@ func NewMemory(sha string, files map[string]string) *Memory {
 func (m *Memory) CreatePullRequest(_ context.Context, req Request) (Result, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	if req.ExpectedBase == "" {
+		return Result{}, errors.New("pinned base required")
+	}
 	if req.Branch == "" || len(req.Files) == 0 {
 		return Result{}, errors.New("branch and files are required")
 	}

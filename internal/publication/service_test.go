@@ -126,7 +126,11 @@ func Test22DurableLeaseHoldAndCandidateIsolation(t *testing.T) {
 	if err := svc.Index.Reindex(ctx, ws, "b", t.TempDir()); err == nil {
 		t.Fatal("direct publication enabled")
 	}
-	pr, err := forge.CreatePullRequest(ctx, publish.Request{Branch: "curator/test", Files: map[string]string{"note.md": strings.ReplaceAll(files["note.md"], "teal", "blue")}})
+	headNow, err := forge.DefaultHead(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pr, err := forge.CreatePullRequest(ctx, publish.Request{ExpectedBase: headNow, Branch: "curator/test", Files: map[string]string{"note.md": strings.ReplaceAll(files["note.md"], "teal", "blue")}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -163,7 +167,11 @@ func Test22ExactMergedPRAndRecoveryAtCurrentHead(t *testing.T) {
 		}
 		// Create all proposals from the same approved base. Git can later merge
 		// each independently because none of the updates overlap.
-		pr, err := forge.CreatePullRequest(ctx, publish.Request{Branch: "curator/" + id, Files: map[string]string{
+		headNow, err := forge.DefaultHead(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		pr, err := forge.CreatePullRequest(ctx, publish.Request{ExpectedBase: headNow, Branch: "curator/" + id, Files: map[string]string{
 			name: strings.ReplaceAll(files[name], "`teal`", "`blue`"),
 		}})
 		if err != nil {
@@ -287,7 +295,7 @@ func Test22HeadRecheckAndConcurrentGenerationCAS(t *testing.T) {
 		reads <- nil
 	}()
 	cleaned := make(chan error, 1)
-	go func() { cleaned <- svc.DB.EnforceRetention(ctx, svc.Workspace) }()
+	go func() { cleaned <- svc.DB.EnforceRetention(ctx, svc.Workspace, postgres.RetentionOptions{}) }()
 	for _, candidate := range []Receipt{a, b} {
 		go func() {
 			_, err := svc.Promote(ctx, candidate.CandidateID, base.Generation)
@@ -418,7 +426,11 @@ func Test22AllReleaseTriggersRejectMissingSuite(t *testing.T) {
 	ctx := context.Background()
 	forge := svc.Forge.(*publish.Memory)
 	id := uuid.NewString()
-	pr, err := forge.CreatePullRequest(ctx, publish.Request{Branch: "curator/" + id, Files: map[string]string{"alpha.md": files["alpha.md"] + "\n"}})
+	headNow, err := forge.DefaultHead(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pr, err := forge.CreatePullRequest(ctx, publish.Request{ExpectedBase: headNow, Branch: "curator/" + id, Files: map[string]string{"alpha.md": files["alpha.md"] + "\n"}})
 	if err != nil {
 		t.Fatal(err)
 	}

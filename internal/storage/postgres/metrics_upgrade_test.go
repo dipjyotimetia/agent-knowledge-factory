@@ -2,6 +2,7 @@ package postgres_test
 
 import (
 	"context"
+	"strings"
 	"testing"
 	"time"
 
@@ -115,8 +116,16 @@ func Test36UpgradeFrom020AddsIndexesOnlyAndReportsLegacyAsLegacy(t *testing.T) {
 			}
 			versions = append(versions, v)
 		}
-		if len(versions) != 2 || versions[1] != "022_learning_metrics.sql" {
-			t.Errorf("migrations applied %v: 021 is reserved and must be absent", versions)
+		has020, has022 := false, false
+		for _, v := range versions {
+			if strings.HasPrefix(v, "021") {
+				t.Errorf("021 is reserved and was applied: %s in %v", v, versions)
+			}
+			has020 = has020 || v == "020_execution_replay.sql"
+			has022 = has022 || v == "022_learning_metrics.sql"
+		}
+		if !has020 || !has022 {
+			t.Errorf("migrations applied %v: 020 and 022 must be present and 021 must be absent", versions)
 		}
 		return vrows.Err()
 	}); err != nil {

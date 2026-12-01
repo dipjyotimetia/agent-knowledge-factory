@@ -28,37 +28,47 @@ jobs:
     env:
       AKF_TEST_ADMIN_DSN: postgres://akf:akf@127.0.0.1:5432/akf?sslmode=disable
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-go@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version: "1.27.4"
           cache: true
       - name: golangci-lint
-        uses: golangci/golangci-lint-action@v9
+        uses: golangci/golangci-lint-action@ba0d7d2ec06a0ea1cb5fa41b2e4a3ab91d21278a # v9.3.0
         with:
           version: v2.15.0
           args: ./...
       - name: vet
         run: go vet ./...
+      - name: deadcode
+        run: |
+          go install golang.org/x/tools/cmd/deadcode@v0.53.0
+          "$(go env GOPATH)/bin/deadcode" ./... > dead.out
+          sed -n 's/^\([^:]*\):.*unreachable func: \(.*\)$/\1 \2/p' dead.out | sort > dead.norm
+          sort .github/deadcode.allow > allow.norm
+          diff -u allow.norm dead.norm
       - name: test
         run: go test -race -count=1 -p 1 ./...
 
   secrets:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
       - name: gitleaks
         run: |
-          curl -sSfL https://github.com/gitleaks/gitleaks/releases/download/v8.30.0/gitleaks_8.30.0_linux_x64.tar.gz | tar -xz gitleaks
+          curl -sSfL -o gitleaks_8.30.0_linux_x64.tar.gz https://github.com/gitleaks/gitleaks/releases/download/v8.30.0/gitleaks_8.30.0_linux_x64.tar.gz
+          curl -sSfL -o gitleaks_8.30.0_checksums.txt https://github.com/gitleaks/gitleaks/releases/download/v8.30.0/gitleaks_8.30.0_checksums.txt
+          sha256sum --ignore-missing -c gitleaks_8.30.0_checksums.txt
+          tar -xzf gitleaks_8.30.0_linux_x64.tar.gz gitleaks
           ./gitleaks detect --source . --redact --verbose --exit-code 1
 
   sast:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-go@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version: "1.27.4"
       - name: gosec
@@ -69,11 +79,12 @@ jobs:
   sbom:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v7
-      - uses: anchore/sbom-action@v0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: anchore/sbom-action@dfcb83b97731532d72be422cbc51ee64adb6fd56 # v0.24.4
         with:
           path: .
           format: spdx-json
+          artifact-name: sbom.spdx.json
           upload-artifact: true
 
   temporal:
@@ -105,9 +116,10 @@ jobs:
     env:
       AKF_TEST_ADMIN_DSN: postgres://akf:akf@127.0.0.1:5432/akf?sslmode=disable
       TEMPORAL_ADDRESS: 127.0.0.1:7233
+      AKF_REQUIRE_LIVE: "1"
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-go@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version: "1.27.4"
       - name: wait for temporal
@@ -120,8 +132,21 @@ jobs:
           done
           echo "temporal did not accept connections"
           exit 1
-      - name: full loop on Temporal
-        run: go test -race -count=1 -p 1 -run 'TestLiveTemporalLoop|Test23RestartDuringBankingReviewAndReplay' ./internal/demo/
+      - name: live Temporal tests
+        run: go test -race -count=1 -p 1 -timeout 30m -run 'Live|Test23RestartDuringBankingReviewAndReplay' ./internal/demo/ -json | tee live.json
+      - name: fail when a live test was skipped
+        run: |
+          if jq -e 'select(.Action=="skip" and .Test)' live.json >/dev/null; then
+            echo "a live Temporal test was skipped"
+            jq -c 'select(.Action=="skip" and .Test)' live.json
+            exit 1
+          fi
+      - name: upload the live test log
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: live-temporal
+          path: live.json
 
   # The V2 banking showcase (KF-38): the deterministic six-scenario suite on a
   # real PostgreSQL under the RLS role, the Temporal test environment and a live
@@ -159,8 +184,8 @@ jobs:
       AKF_TEST_ADMIN_DSN: postgres://akf:akf@127.0.0.1:5432/akf?sslmode=disable
       TEMPORAL_ADDRESS: 127.0.0.1:7233
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-go@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version: "1.27.4"
           cache: true
@@ -180,28 +205,10 @@ jobs:
         run: go test -race -count=1 ./internal/demo/showcase/... ./internal/demo/cmd/...
       - name: archive the showcase report
         if: always()
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: banking-showcase-report
           path: |
             demo-out/demo-report.json
             demo-out/demo-report.md
           if-no-files-found: error
-
-  github-sandbox:
-    if: vars.RUN_GITHUB_SANDBOX == 'true'
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v7
-      - name: owner credentials required
-        env:
-          GITHUB_APP_ID: ${{ secrets.GITHUB_APP_ID }}
-          GITHUB_APP_INSTALLATION_ID: ${{ secrets.GITHUB_APP_INSTALLATION_ID }}
-          GITHUB_APP_PRIVATE_KEY: ${{ secrets.GITHUB_APP_PRIVATE_KEY }}
-          GITHUB_WEBHOOK_SECRET: ${{ secrets.GITHUB_WEBHOOK_SECRET }}
-        run: |
-          test -n "$GITHUB_APP_ID"
-          test -n "$GITHUB_APP_INSTALLATION_ID"
-          test -n "$GITHUB_APP_PRIVATE_KEY"
-          test -n "$GITHUB_WEBHOOK_SECRET"
-          echo "GitHub App credentials are present. Point factory-worker at the knowledge repository before a live run."

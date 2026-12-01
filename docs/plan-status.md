@@ -95,10 +95,14 @@ Implemented against `specs/KF-38.md` (acceptance 38-A to 38-H; test names carry 
 
 Known limitations: the agent is a deterministic policy and the worlds are synthetic, so a pass is not evidence about a model; the cases and pages were authored together (held-out means not shown to the curator and not linked); the curator ran as the deterministic procedure synthesizer, the deterministic extractor (E's authority conflict) or a scripted mock model; the merge is `publish.Memory.HumanMerge` and GitHub, Slack and Notion are local fakes; the optional live model and GitHub sandbox were not run ([guide](runbooks/banking-showcase-live.md)); `evidence_refs` are not validated for a scheme (stored, never fetched); `akf.CategoryContradiction` (`"contradiction"`) differs from the service's `"contradictory-sources"`. Commands: `make demo-v2`, `make check`, `make build`, `gosec -quiet ./...`, `go test ./internal/demo -run '^TestBankingLearningCycle$' -count=1`, and the live suite with `TEMPORAL_ADDRESS` set. See [the runbook](runbooks/banking-showcase.md) for the results of the recorded run.
 
+## Review fixes
+
+The December 2026 architecture review is implemented on the review-fixes branch and is not published knowledge until a person merges that pull request. V1 workflow names stay in `internal/workflows/legacy_v1.go` so an in-flight history can replay. The upgrade notes are `docs/upgrade-review-fixes.md`.
+
 ## Still deferred
 
 Kubernetes, a graph database, model training, and billing. Live Notion or Slack workspaces and a pgvector extension are opt-in and are not required for CI.
 
 ## Owner setup for a live GitHub App
 
-Set repository variable `RUN_GITHUB_SANDBOX` to `true` and these secrets: `GITHUB_APP_ID`, `GITHUB_APP_INSTALLATION_ID`, `GITHUB_APP_PRIVATE_KEY`, `GITHUB_WEBHOOK_SECRET`. The knowledge repository also needs human CODEOWNERS and branch protection that the app cannot bypass. See `docs/runbooks/github-app.md`.
+Set repository variable `RUN_GITHUB_SANDBOX` to `true`. The scheduled workflow is `.github/workflows/sandbox.yml`. Secrets: `GITHUB_APP_ID`, `GITHUB_APP_INSTALLATION_ID`, `GITHUB_APP_PRIVATE_KEY`, `SANDBOX_ADMIN_TOKEN`, `SANDBOX_NOTION_TOKEN`, `SANDBOX_SLACK_TOKEN`. Variables: `SANDBOX_OWNER`, `SANDBOX_REPO`, `SANDBOX_BRANCH`, `SANDBOX_NOTION_PAGE`, `SANDBOX_SLACK_CHANNEL`. The knowledge repository also needs human CODEOWNERS and branch protection that the app cannot bypass. See `docs/runbooks/github-app.md`.

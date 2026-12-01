@@ -26,6 +26,7 @@ import (
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/mcpserver"
 	learningmetrics "github.com/dipjyotimetia/agent-knowledge-factory/internal/metrics/learning"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/metrics/telemetry"
+	"github.com/dipjyotimetia/agent-knowledge-factory/internal/publication"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/retrieval"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/runtime"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/storage/postgres"
@@ -33,6 +34,71 @@ import (
 	"github.com/dipjyotimetia/agent-knowledge-factory/migrations"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
+
+// wirePublication builds the release service. GitHub credentials that fail to
+// wire stop the process. Without them, publication stays disabled.
+func wirePublication(cfg config.Config, db *postgres.DB, knowledge *index.Service, lookup func(string) string) (*publication.Service, bool, error) {
+	configured := lookup("GITHUB_APP_ID") != "" || lookup("GITHUB_APP_TOKEN") != ""
+	if !configured {
+		return nil, true, nil
+	}
+	svc, err := runtime.NewPublication(cfg, db, knowledge, lookup)
+	if err != nil {
+		return nil, false, err
+	}
+	return svc, false, nil
+}
+
+// openDatabases returns the API pool. The installer pool is closed before
+// this function returns. AKF_MIGRATE_ON_START=0 leaves migration to kfactory init.
+func openDatabases(ctx context.Context, cfg config.Config, log *slog.Logger) (*postgres.DB, error) {
+	if cfg.DatabaseURL == "" {
+		return nil, nil
+	}
+	migrate := os.Getenv("AKF_MIGRATE_ON_START")
+	if migrate == "" {
+		migrate = "1"
+	}
+	if migrate != "0" {
+		if cfg.InstallerDatabaseURL == "" {
+			if !cfg.Dev {
+				return nil, errors.New("set AKF_INSTALLER_DATABASE_URL; the API role must not own migrations")
+			}
+			log.Warn("serving with the same database role used for migrations; set AKF_INSTALLER_DATABASE_URL so the API role is not a superuser")
+		} else {
+			installer, err := postgres.Open(ctx, cfg.InstallerDatabaseURL)
+			if err != nil {
+				return nil, err
+			}
+			installer.Installer = true
+			migrateErr := installer.Migrate(ctx, migrations.Files)
+			if migrateErr == nil {
+				migrateErr = installer.GrantAppRole(ctx, "akf_app")
+			}
+			installer.Close()
+			if migrateErr != nil {
+				return nil, migrateErr
+			}
+		}
+	}
+	app, err := postgres.OpenWith(ctx, cfg.DatabaseURL, postgres.Options{MaxConns: cfg.Database.MaxConns, StatementTimeout: cfg.Database.StatementTimeout})
+	if err != nil {
+		return nil, err
+	}
+	if err := app.CheckUnprivileged(ctx); err != nil && !cfg.Dev {
+		app.Close()
+		return nil, err
+	}
+	if migrate != "0" && cfg.InstallerDatabaseURL == "" && cfg.Dev {
+		app.Installer = true
+		if err := app.Migrate(ctx, migrations.Files); err != nil {
+			app.Close()
+			return nil, err
+		}
+		app.Installer = false
+	}
+	return app, nil
+}
 
 func main() {
 	configPath := flag.String("config", os.Getenv("AKF_CONFIG"), "path to a YAML config file")
@@ -47,49 +113,24 @@ func main() {
 	if cfg.Dev {
 		log.Warn("AKF_DEV is enabled; development tokens are accepted and must not be used in production")
 	}
+	for _, warning := range cfg.Warnings {
+		log.Warn(warning)
+	}
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
 
-	var appDB *postgres.DB
-	if cfg.InstallerDatabaseURL != "" {
-		installer, openErr := postgres.Open(ctx, cfg.InstallerDatabaseURL)
-		if openErr != nil {
-			log.Error("installer database", "err", openErr)
-			os.Exit(1)
-		}
-		installer.Installer = true
-		defer installer.Close()
-		if migrateErr := installer.Migrate(ctx, migrations.Files); migrateErr != nil {
-			log.Error("migrate", "err", migrateErr)
-			os.Exit(1)
-		}
-		if grantErr := installer.GrantAppRole(ctx, "akf_app"); grantErr != nil {
-			log.Error("grant", "err", grantErr)
-			os.Exit(1)
-		}
+	appDB, err := openDatabases(ctx, cfg, log)
+	if err != nil {
+		log.Error("database", "err", err)
+		os.Exit(1)
 	}
-	if cfg.DatabaseURL != "" {
-		var openErr error
-		appDB, openErr = postgres.Open(ctx, cfg.DatabaseURL)
-		if openErr != nil {
-			log.Error("database", "err", openErr)
-			os.Exit(1)
-		}
+	if appDB != nil {
 		defer appDB.Close()
-		if cfg.InstallerDatabaseURL == "" {
-			log.Warn("serving with the same database role used for migrations; set AKF_INSTALLER_DATABASE_URL so the API role is not a superuser")
-			appDB.Installer = true
-			if migrateErr := appDB.Migrate(ctx, migrations.Files); migrateErr != nil {
-				log.Error("migrate", "err", migrateErr)
-				os.Exit(1)
-			}
-			appDB.Installer = false
-		}
 	}
 
 	// Optional process counters for a scraper. Off unless AKF_METRICS_ADDR is
 	// set, and a non-loopback address needs AKF_METRICS_TOKEN.
-	if err := telemetry.Serve(ctx, log, os.Getenv("AKF_METRICS_ADDR"), os.Getenv("AKF_METRICS_TOKEN")); err != nil {
+	if err := telemetry.Serve(ctx, log, os.Getenv("AKF_METRICS_ADDR"), os.Getenv("AKF_METRICS_TOKEN"), telemetry.Health{}); err != nil {
 		log.Error("metrics endpoint", "err", err)
 		os.Exit(1)
 	}
@@ -120,15 +161,26 @@ func main() {
 		published = retrieval.NewPublic(knowledge, retrieval.Engine{Config: ranking})
 	}
 	apiServer := api.New(log, ready, reader, authn)
+	apiServer.SetRequestTimeout(cfg.HTTP.RequestTimeout)
 	if knowledge != nil {
 		apiServer.SetKnowledge(knowledge.Published())
 		apiServer.SetRetrieval(published)
 	}
 	apiServer.WebhookSecret = os.Getenv("GITHUB_WEBHOOK_SECRET")
-	apiServer.DefaultBranch = cfg.Workspace.DefaultBranch
 	apiServer.ReviewWorkspace = cfg.Workspace.ID
 	if appDB != nil && cfg.Workspace.ID != "" {
-		apiServer.Publication, _ = runtime.NewPublication(cfg, appDB, knowledge, os.Getenv)
+		pub, disabled, err := wirePublication(cfg, appDB, knowledge, os.Getenv)
+		if err != nil {
+			log.Error("publication wiring failed", "err", err)
+			os.Exit(1)
+		}
+		if disabled {
+			log.Warn("publication disabled: webhook answers 503")
+			apiServer.PublicationDisabled = true
+		} else {
+			apiServer.Publication = pub
+			log.Info("publication wired; factory-worker checks the default-branch ruleset")
+		}
 		apiServer.GapIntake = gaps.NewService(appDB)
 		apiServer.Gaps = apiServer.GapIntake
 		apiServer.DB = appDB
@@ -178,7 +230,7 @@ func main() {
 		}
 	}
 	apiServer.SetMCPStatus(remote.Status)
-	handler := remote.Mount(apiServer.Handler())
+	handler := api.Observe(log, remote.Mount(apiServer.Handler()))
 	tlsCert, tlsKey := "", ""
 	if remote != nil {
 		tlsCert, tlsKey = remote.TLSCert, remote.TLSKey
@@ -211,27 +263,32 @@ func main() {
 			Start:       startFn,
 			Logger:      log,
 		})
-		go serveHTTP(ctx, log, cfg.HTTPAddr, handler, tlsCert, tlsKey)
+		go serveHTTP(ctx, log, cfg.HTTPAddr, handler, tlsCert, tlsKey, cfg.HTTP.ReadTimeout)
 		if err := mcpServer.Run(ctx, &mcp.StdioTransport{}); err != nil && ctx.Err() == nil {
 			log.Error("mcp", "err", err)
 			os.Exit(1)
 		}
 		return
 	}
-	serveHTTP(ctx, log, cfg.HTTPAddr, handler, tlsCert, tlsKey)
+	serveHTTP(ctx, log, cfg.HTTPAddr, handler, tlsCert, tlsKey, cfg.HTTP.ReadTimeout)
 }
 
-// serveHTTP serves until ctx ends. When tlsCert and tlsKey are set factoryd
-// terminates TLS itself (mcp.http.tls.mode server).
-func serveHTTP(ctx context.Context, log *slog.Logger, addr string, handler http.Handler, tlsCert, tlsKey string) {
-	server := &http.Server{
+func newHTTPServer(addr string, handler http.Handler, readTimeout time.Duration) *http.Server {
+	return &http.Server{
 		Addr:              addr,
 		Handler:           handler,
+		ReadTimeout:       readTimeout,
 		ReadHeaderTimeout: 5 * time.Second,
 		IdleTimeout:       2 * time.Minute,
 		MaxHeaderBytes:    64 << 10,
 		TLSConfig:         &tls.Config{MinVersion: tls.VersionTLS12},
 	}
+}
+
+// serveHTTP serves until ctx ends. When tlsCert and tlsKey are set factoryd
+// terminates TLS itself (mcp.http.tls.mode server).
+func serveHTTP(ctx context.Context, log *slog.Logger, addr string, handler http.Handler, tlsCert, tlsKey string, readTimeout time.Duration) {
+	server := newHTTPServer(addr, handler, readTimeout)
 	go func() { // #nosec G118 -- the process context is already cancelled; shutdown needs its own deadline
 		<-ctx.Done()
 		shutdownCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)

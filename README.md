@@ -21,6 +21,8 @@ flowchart LR
     Worker -->|Stage and promote revisions| DB
 ```
 
+An unstamped binary reports version `dev`. A release tag stamps that tag into the binaries and the container image. See [upgrade notes](docs/upgrade-review-fixes.md).
+
 Git holds the approved OKF concepts, Agent Skills, and data-access pages. PostgreSQL holds operational state and a rebuildable search index. Default retrieval reads the workspace's published revision, so changes in open pull requests stay out of agent search results. The banking repository, `dipjyotimetia/distributed-systems`, is a read-only evidence source.
 
 See the [architecture guide](docs/architecture.md) for the knowledge lifecycle, publication gates, and interactive Archify diagram.

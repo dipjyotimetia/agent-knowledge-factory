@@ -1,7 +1,7 @@
 PATH := /usr/local/go/bin:$(PATH)
 export PATH
 
-.PHONY: test lint vet check dev-up dev-down dev-up-otel db-init build tidy demo-v2
+.PHONY: test lint vet check dev-up dev-down db-init build tidy demo-v2
 
 test: vet
 	go test -race -count=1 -p 1 ./...
@@ -14,11 +14,14 @@ lint:
 
 check: lint test
 
+VERSION ?= dev
+LDFLAGS := -X github.com/dipjyotimetia/agent-knowledge-factory/internal/buildinfo.Version=$(VERSION)
+
 build:
 	mkdir -p bin
-	go build -trimpath -o bin/factoryd ./cmd/factoryd
-	go build -trimpath -o bin/factory-worker ./cmd/factory-worker
-	go build -trimpath -o bin/kfactory ./cmd/kfactory
+	go build -trimpath -ldflags "$(LDFLAGS)" -o bin/factoryd ./cmd/factoryd
+	go build -trimpath -ldflags "$(LDFLAGS)" -o bin/factory-worker ./cmd/factory-worker
+	go build -trimpath -ldflags "$(LDFLAGS)" -o bin/kfactory ./cmd/kfactory
 
 tidy:
 	go mod tidy
@@ -51,6 +54,3 @@ dev-up:
 
 dev-down:
 	docker compose -f deployments/compose.yaml down
-
-dev-up-otel:
-	docker compose -f deployments/compose.yaml --profile otel up -d otel-collector

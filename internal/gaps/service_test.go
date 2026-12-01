@@ -3,6 +3,7 @@ package gaps_test
 import (
 	"context"
 	"errors"
+	"strings"
 	"sync"
 	"testing"
 
@@ -76,6 +77,11 @@ func TestDedupeIdempotencySecretAndTransition(t *testing.T) {
 	if _, err := svc.Report(ctx, secret, "agent-a"); !errors.Is(err, gaps.ErrSecret) {
 		t.Fatalf("secret err = %v", err)
 	}
+	slack := sampleReport("slack-secret-event")
+	slack.Observed = "posted xoxb-" + strings.Repeat("a", 12) + " in the channel"
+	if _, err := svc.Report(ctx, slack, "agent-a"); !errors.Is(err, gaps.ErrSecret) {
+		t.Fatalf("slack secret err = %v", err)
+	}
 	found, err := svc.AuditContains(ctx, "banking-demo", "AKIAIOSFODNN7EXAMPLE")
 	if err != nil {
 		t.Fatal(err)
@@ -123,6 +129,88 @@ func TestConcurrentDuplicate(t *testing.T) {
 	if states[domain.StateNew] != 1 || states[domain.StateDuplicate] != 1 {
 		t.Fatalf("states = %v", states)
 	}
+}
+
+func TestAgentSeesOnlyItsGapsAndSharedCanonical(t *testing.T) {
+	admin, app := testutil.OpenMigrated(t)
+	ctx := context.Background()
+	resetGaps(t, "banking-demo")
+	if err := admin.CreateWorkspace(ctx, postgres.Workspace{ID: "banking-demo", DisplayName: "Banking", KnowledgeRepo: "knowledge"}); err != nil {
+		t.Fatal(err)
+	}
+	svc := gaps.NewService(app)
+	alice := auth.Principal{WorkspaceID: "banking-demo", Role: auth.RoleAgent, ActorID: "alice"}
+	bob := auth.Principal{WorkspaceID: "banking-demo", Role: auth.RoleAgent, ActorID: "bob"}
+	aliceOnly := sampleReport("alice-only")
+	aliceOnly.Observed = "alice private observation about the guide"
+	bobOnly := sampleReport("bob-only")
+	bobOnly.Observed = "bob private observation about the guide"
+	sharedA := sampleReport("shared-a")
+	sharedB := sampleReport("shared-b")
+	aGap, err := svc.ReportAs(ctx, aliceOnly, "ignored", alice)
+	if err != nil {
+		t.Fatal(err)
+	}
+	bGap, err := svc.ReportAs(ctx, bobOnly, "ignored", bob)
+	if err != nil {
+		t.Fatal(err)
+	}
+	canon, err := svc.ReportAs(ctx, sharedA, "ignored", alice)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dup, err := svc.ReportAs(ctx, sharedB, "ignored", bob)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if dup.CanonicalID != canon.ID {
+		t.Fatalf("canonical %s dup %+v", canon.ID, dup)
+	}
+	aliceIDs := idsOf(t, svc, "actor:alice")
+	bobIDs := idsOf(t, svc, "actor:bob")
+	if !containsAll(aliceIDs, aGap.ID, canon.ID) || contains(aliceIDs, bGap.ID) {
+		t.Fatalf("alice sees %v", aliceIDs)
+	}
+	if !containsAll(bobIDs, bGap.ID, dup.ID, canon.ID) || contains(bobIDs, aGap.ID) {
+		t.Fatalf("bob sees %v", bobIDs)
+	}
+	if _, err := svc.StatusForAgent(ctx, "banking-demo", aGap.ID, "actor:bob"); !errors.Is(err, gaps.ErrNotFound) {
+		t.Fatalf("bob read alice gap: %v", err)
+	}
+	if got, err := svc.StatusForAgent(ctx, "banking-demo", canon.ID, "actor:bob"); err != nil || got.ID != canon.ID {
+		t.Fatalf("bob canonical %+v %v", got, err)
+	}
+}
+
+func idsOf(t *testing.T, svc *gaps.Service, agent string) []string {
+	t.Helper()
+	items, err := svc.ListForAgent(context.Background(), "banking-demo", agent)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var ids []string
+	for _, item := range items {
+		ids = append(ids, item.ID)
+	}
+	return ids
+}
+
+func containsAll(ids []string, want ...string) bool {
+	for _, id := range want {
+		if !contains(ids, id) {
+			return false
+		}
+	}
+	return true
+}
+
+func contains(ids []string, id string) bool {
+	for _, item := range ids {
+		if item == id {
+			return true
+		}
+	}
+	return false
 }
 
 func sampleReport(eventID string) domain.GapReport {

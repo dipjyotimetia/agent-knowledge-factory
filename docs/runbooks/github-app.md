@@ -9,7 +9,7 @@ Install the app on the knowledge repository only.
 - Permissions: Contents (read and write), Pull requests (read and write), Metadata (read).
 - Do not grant Administration.
 - Do not add the app to `CODEOWNERS`.
-- Branch protection on the default branch: require a human review, require the code owner review, dismiss stale reviews, and do not allow the app to bypass the rules.
+- A repository ruleset on the default branch, enforcement Active: require a pull request, block force pushes, and restrict deletion. The App must not be able to bypass the ruleset (`current_user_can_bypass` is `never`). Classic branch protection is not enough: the worker reads the ruleset API and refuses to start without it unless `AKF_DEV=1` and `AKF_REQUIRE_BRANCH_RULESET=0`.
 - Leave "Allow auto-merge" off for the app's pull requests if the repository enables auto-merge globally, and do not grant the app a workflow that merges.
 
 Environment:
@@ -18,7 +18,7 @@ Environment:
 - `GITHUB_APP_INSTALLATION_ID`
 - `GITHUB_APP_PRIVATE_KEY` (PEM contents; the config file stores `env:GITHUB_APP_PRIVATE_KEY`)
 
-The worker mints an installation token from these three values. It does not read a pre-issued bearer token unless `GITHUB_APP_ID` is unset and `GITHUB_APP_TOKEN` is set for a local fake. The publisher refuses HTTP calls whose path merges a pull request. Merge happens in the GitHub UI, and publish indexes the tree at the verified merge commit.
+The worker mints an installation token from these three values, scoped to `workspace.knowledge_repo` with exactly Contents write, Pull requests write and Metadata read. A 422 from GitHub means the App is missing one of those permissions or is not installed on that repository. It does not read a pre-issued bearer token unless `GITHUB_APP_ID` is unset and `GITHUB_APP_TOKEN` is set for a local fake. The publisher allows GET under the knowledge repository, POST only for a Git tree, a commit, a pull request, or a `refs/heads/curator/<uuid>` ref, and refuses every PUT, PATCH, DELETE and any path that merges. There is no unpinned contents-API path. A pull request requires the expected base SHA. Merge happens in the GitHub UI, and publish indexes the tree at the verified merge commit.
 
 GitHub signs the raw body of `POST /v1/github/webhook` with `GITHUB_WEBHOOK_SECRET`. The handler checks the repository, installation, default branch and, for PR events, the persisted PR number. A supported event returns HTTP 202 with a durable operation ID. Repeated deliveries return the same ID. The worker independently resolves the forge state before validating the tree. Configure the actual default branch using `workspace.default_branch` or `AKF_DEFAULT_BRANCH`. Follow the [publication runbook](publication.md) for bootstrap and recovery.
 
