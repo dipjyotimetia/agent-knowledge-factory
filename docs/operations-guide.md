@@ -740,7 +740,7 @@ It uses `AKF_TEST_ADMIN_DSN` and `AKF_TEST_APP_DSN` like `make test`, needs no c
 
 ## 10. CI and release
 
-Workflows: `.github/workflows/ci.yml`, `.github/workflows/security.yml`, `.github/workflows/release.yml`. Permissions on CI and security are `contents: read`.
+Workflows: `.github/workflows/ci.yml`, `.github/workflows/security.yml`, `.github/workflows/release.yml`, `.github/workflows/sandbox.yml`. Permissions on CI and security are `contents: read`.
 
 | Job | Workflow | What it does |
 |---|---|---|
@@ -750,10 +750,10 @@ Workflows: `.github/workflows/ci.yml`, `.github/workflows/security.yml`, `.githu
 | `sbom` | `ci.yml` | `anchore/sbom-action` SPDX JSON, uploaded as an artifact. |
 | `temporal` | `ci.yml` | Postgres 18 plus Temporal auto-setup 1.29.1 with `DB=postgres12`. Waits until port 7233 accepts a connection, then `go test -run 'TestLiveTemporalLoop|Test23RestartDuringBankingReviewAndReplay' ./internal/demo/`. |
 | `showcase` | `ci.yml` | Postgres 18 plus Temporal auto-setup. `make demo-v2`: the six synthetic showcase scenarios and a live re-run of A and E, failing on a failed or skipped scenario or test, then archives `demo-report.json` and `demo-report.md` as the `banking-showcase-report` artifact. No secret. |
-| `github-sandbox` | `ci.yml` | Skipped unless the repository variable `RUN_GITHUB_SANDBOX` is `true`. |
+| `sandbox` | `sandbox.yml` | Daily at 17:00 UTC and `workflow_dispatch`. Runs only when `RUN_GITHUB_SANDBOX` is `true`. |
 | `govulncheck` | `security.yml` | `govulncheck ./...`. |
 
-The sandbox job checks that these Actions secrets are non-empty: `GITHUB_APP_ID`, `GITHUB_APP_INSTALLATION_ID`, `GITHUB_APP_PRIVATE_KEY`, `GITHUB_WEBHOOK_SECRET`. It does not call GitHub. Turn it on with the repository variable `RUN_GITHUB_SANDBOX=true` and those four secrets.
+The sandbox workflow opens one pinned curator pull request with the GitHub App, reads it, and closes it. `SANDBOX_ADMIN_TOKEN` closes the pull request and deletes the curator branch. The App token is not used for that delete. Notion and Slack tests only read. Turn it on with `RUN_GITHUB_SANDBOX=true`, secrets `GITHUB_APP_ID`, `GITHUB_APP_INSTALLATION_ID`, `GITHUB_APP_PRIVATE_KEY`, `SANDBOX_ADMIN_TOKEN`, `SANDBOX_NOTION_TOKEN`, `SANDBOX_SLACK_TOKEN`, and variables `SANDBOX_OWNER`, `SANDBOX_REPO`, `SANDBOX_BRANCH`, `SANDBOX_NOTION_PAGE`, `SANDBOX_SLACK_CHANNEL`.
 
 Release runs on tags `v*`. It builds `dist/factoryd`, `dist/factory-worker`, and `dist/kfactory` with `CGO_ENABLED=0`, writes `go version -m` output beside each binary, and signs each blob:
 
@@ -811,7 +811,7 @@ The same form is used for `factory-worker` and `kfactory`. The job has `id-token
 | RLS looks unused | The connecting role is a superuser or has `BYPASSRLS`. Use `akf_app`. |
 | Port 8080 already in use | Compose `factoryd` binds 8080. `factoryd -mcp` also binds `AKF_HTTP_ADDR`. Use `factoryd-mcp` on 8081 or change `AKF_HTTP_ADDR`. |
 | Temporal container exits on startup | `DB` must be `postgres12` or `postgres12_pgx` for image `temporalio/auto-setup:1.29.1`. `sqlite` is not a valid driver. Compose already sets `postgres12`. |
-| `github-sandbox` skipped | `RUN_GITHUB_SANDBOX` is not `true`. That skip is expected. |
+| `sandbox` skipped | `RUN_GITHUB_SANDBOX` is not `true`. That skip is expected. |
 
 ## 13. Known limitations and deferred work
 

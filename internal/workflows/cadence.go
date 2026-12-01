@@ -2,44 +2,10 @@ package workflows
 
 import (
 	"context"
-	"time"
 
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/curator"
 	"github.com/jackc/pgx/v5"
-	"go.temporal.io/sdk/workflow"
 )
-
-// DrainOpenWorkflow refetches evidence and proposes for gaps that are still new or triaged.
-// A second start for the same gap is ignored by Prepare and Open.
-func DrainOpenWorkflow(ctx workflow.Context) error {
-	ctx = workflow.WithActivityOptions(ctx, workflow.ActivityOptions{
-		StartToCloseTimeout: time.Minute,
-	})
-	var steps *Steps
-	if err := workflow.ExecuteActivity(ctx, steps.RefreshEvidence).Get(ctx, nil); err != nil {
-		return err
-	}
-	if err := workflow.ExecuteActivity(ctx, steps.RaiseContradictions).Get(ctx, nil); err != nil {
-		return err
-	}
-	var ids []string
-	if err := workflow.ExecuteActivity(ctx, steps.ListOpen).Get(ctx, &ids); err != nil {
-		return err
-	}
-	for _, id := range ids {
-		var prepared Prepared
-		if err := workflow.ExecuteActivity(ctx, steps.Prepare, id).Get(ctx, &prepared); err != nil {
-			return err
-		}
-		if prepared.PropID == "" {
-			continue
-		}
-		if err := workflow.ExecuteActivity(ctx, steps.Open, prepared).Get(ctx, nil); err != nil {
-			return err
-		}
-	}
-	return nil
-}
 
 // EvidenceLoader fetches pinned sources. The worker sets it so each cadence run refetches.
 type EvidenceLoader func(context.Context) ([]curator.Evidence, error)

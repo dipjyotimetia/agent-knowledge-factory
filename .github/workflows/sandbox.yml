@@ -1,0 +1,34 @@
+name: Sandbox
+
+on:
+  schedule:
+    - cron: "0 17 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  sandbox:
+    if: vars.RUN_GITHUB_SANDBOX == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: "1.27.4"
+          cache: true
+      - name: pinned pull request and read-only connectors
+        env:
+          GITHUB_APP_ID: ${{ secrets.GITHUB_APP_ID }}
+          GITHUB_APP_INSTALLATION_ID: ${{ secrets.GITHUB_APP_INSTALLATION_ID }}
+          GITHUB_APP_PRIVATE_KEY: ${{ secrets.GITHUB_APP_PRIVATE_KEY }}
+          SANDBOX_ADMIN_TOKEN: ${{ secrets.SANDBOX_ADMIN_TOKEN }}
+          SANDBOX_OWNER: ${{ vars.SANDBOX_OWNER }}
+          SANDBOX_REPO: ${{ vars.SANDBOX_REPO }}
+          SANDBOX_BRANCH: ${{ vars.SANDBOX_BRANCH }}
+          SANDBOX_NOTION_TOKEN: ${{ secrets.SANDBOX_NOTION_TOKEN }}
+          SANDBOX_NOTION_PAGE: ${{ vars.SANDBOX_NOTION_PAGE }}
+          SANDBOX_SLACK_TOKEN: ${{ secrets.SANDBOX_SLACK_TOKEN }}
+          SANDBOX_SLACK_CHANNEL: ${{ vars.SANDBOX_SLACK_CHANNEL }}
+        run: go test -count=1 -tags sandbox -timeout 10m ./internal/publish/ ./internal/ingestion/notion/ ./internal/ingestion/slack/

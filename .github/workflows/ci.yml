@@ -40,6 +40,13 @@ jobs:
           args: ./...
       - name: vet
         run: go vet ./...
+      - name: deadcode
+        run: |
+          go install golang.org/x/tools/cmd/deadcode@v0.53.0
+          "$(go env GOPATH)/bin/deadcode" ./... > dead.out
+          sed -n 's/^\([^:]*\):.*unreachable func: \(.*\)$/\1 \2/p' dead.out | sort > dead.norm
+          sort .github/deadcode.allow > allow.norm
+          diff -u allow.norm dead.norm
       - name: test
         run: go test -race -count=1 -p 1 ./...
 
@@ -204,21 +211,3 @@ jobs:
             demo-out/demo-report.json
             demo-out/demo-report.md
           if-no-files-found: error
-
-  github-sandbox:
-    if: vars.RUN_GITHUB_SANDBOX == 'true'
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - name: owner credentials required
-        env:
-          GITHUB_APP_ID: ${{ secrets.GITHUB_APP_ID }}
-          GITHUB_APP_INSTALLATION_ID: ${{ secrets.GITHUB_APP_INSTALLATION_ID }}
-          GITHUB_APP_PRIVATE_KEY: ${{ secrets.GITHUB_APP_PRIVATE_KEY }}
-          GITHUB_WEBHOOK_SECRET: ${{ secrets.GITHUB_WEBHOOK_SECRET }}
-        run: |
-          test -n "$GITHUB_APP_ID"
-          test -n "$GITHUB_APP_INSTALLATION_ID"
-          test -n "$GITHUB_APP_PRIVATE_KEY"
-          test -n "$GITHUB_WEBHOOK_SECRET"
-          echo "GitHub App credentials are present. Point factory-worker at the knowledge repository before a live run."

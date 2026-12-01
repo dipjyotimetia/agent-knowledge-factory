@@ -19,7 +19,7 @@ This guide is separate from the default showcase on purpose. The default, `make 
 
 1. Create a throwaway private repository and a GitHub App installed on that repository only, with the minimum permissions in the [GitHub App runbook](github-app.md). Protect the default branch so that only a person can merge.
 2. Point `workspace.knowledge_owner` and `knowledge_repo` at the sandbox, load `examples/banking/showcase/` knowledge into it by a human commit, and run the worker.
-3. File a gap, let the curator open the pull request, review and merge it yourself in GitHub, and watch the signed webhook publish it. The CI job `github-sandbox` only checks that the credentials are present when the repository variable `RUN_GITHUB_SANDBOX` is `true`. It does not run a trial.
+3. File a gap, let the curator open the pull request, review and merge it yourself in GitHub, and watch the signed webhook publish it. The workflow `.github/workflows/sandbox.yml` runs that trial only when the repository variable `RUN_GITHUB_SANDBOX` is `true`.
 4. Tear down: delete the sandbox repository and uninstall the App. Revoke the model key.
 
 ## What to record

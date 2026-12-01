@@ -747,8 +747,6 @@ func (s *Steps) reviewNote(ctx context.Context) string {
 	return "Procedure review. " + summary + "\n\n" + procedureReviewText + "\n\n"
 }
 
-func prBody(prop curator.Proposal, diff string) string { return prBodyWith(prop, diff, "") }
-
 func prBodyWith(prop curator.Proposal, diff, note string) string {
 	var b strings.Builder
 	b.WriteString("Curator proposal. A human must merge this. The curator cannot.\n\n")
