@@ -10,8 +10,10 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"os"
 	"regexp"
 	"strings"
+	"time"
 
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/metrics/telemetry"
 )
@@ -263,7 +265,7 @@ func (g *GitHub) requestRaw(ctx context.Context, method, path string, body any) 
 	}
 	client := g.HTTP
 	if client == nil {
-		client = http.DefaultClient
+		client = &http.Client{Timeout: GitHubTimeout()}
 	}
 	resp, err := client.Do(req)
 	if err != nil {
@@ -286,6 +288,20 @@ func (g *GitHub) requestRaw(ctx context.Context, method, path string, body any) 
 	}
 	telemetry.GitHubRequests.Inc(method, result)
 	return raw, resp.StatusCode, nil
+}
+
+// GitHubTimeout is the HTTP client timeout for GitHub calls. AKF_GITHUB_TIMEOUT
+// overrides the 30s default. An invalid value keeps the default.
+func GitHubTimeout() time.Duration {
+	raw := os.Getenv("AKF_GITHUB_TIMEOUT")
+	if raw == "" {
+		return 30 * time.Second
+	}
+	parsed, err := time.ParseDuration(raw)
+	if err != nil || parsed <= 0 {
+		return 30 * time.Second
+	}
+	return parsed
 }
 
 func urlQuery(value string) string {

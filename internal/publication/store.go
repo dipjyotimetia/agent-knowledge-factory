@@ -6,6 +6,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"os"
+	"strconv"
 	"strings"
 
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/audit"
@@ -66,6 +68,9 @@ type Service struct {
 	// Execution is the agent execution replay gate (KF-35). The zero value is
 	// off, and a service with it off is unchanged.
 	Execution ExecutionGate
+	// MaxAttempts is how many transient failures finish an operation as
+	// rejected. Zero reads AKF_PUBLICATION_MAX_ATTEMPTS, default 20.
+	MaxAttempts int
 
 	hooks testHooks
 }
@@ -89,6 +94,7 @@ type Request struct {
 type operation struct {
 	id, trigger, proposal string
 	token                 int64
+	attempts              int
 	// retain keeps a passing private index so a control action can install it.
 	retain bool
 	// full applies the merge-evidence gate for an evaluation with no queue row.
@@ -212,13 +218,13 @@ func (s *Service) claim(ctx context.Context) (operation, error) {
 	var op operation
 	err := s.DB.WithWorkspace(ctx, s.Workspace, func(ctx context.Context, tx pgx.Tx) error {
 		return tx.QueryRow(ctx, `UPDATE publication_operations SET state='validating',lease_token=lease_token+1,
-            lease_until=now()+interval '5 minutes' WHERE (workspace_id,id) = (
+            attempts=attempts+1, lease_until=now()+interval '5 minutes' WHERE (workspace_id,id) = (
                 SELECT workspace_id,id FROM publication_operations WHERE workspace_id=$1
                 AND repository=$2 AND branch=$3 AND installation=$4 AND available_at<=now()
                 AND (state='queued' OR (state IN ('validating','staged') AND lease_until<=now()))
                 ORDER BY available_at,created_at LIMIT 1 FOR UPDATE SKIP LOCKED
-            ) RETURNING id::text, trigger,coalesce(proposal_id::text,''),lease_token`,
-			s.Workspace, s.Identity.Repository, s.Identity.Branch, s.Identity.Installation).Scan(&op.id, &op.trigger, &op.proposal, &op.token)
+            ) RETURNING id::text, trigger,coalesce(proposal_id::text,''),lease_token,attempts`,
+			s.Workspace, s.Identity.Repository, s.Identity.Branch, s.Identity.Installation).Scan(&op.id, &op.trigger, &op.proposal, &op.token, &op.attempts)
 	})
 	return op, err
 }
@@ -242,6 +248,39 @@ func (s *Service) finish(ctx context.Context, op operation, state, reason string
 			return err
 		}
 		return s.finishTx(ctx, tx, op, state, reason)
+	})
+}
+
+func (s *Service) maxAttempts() int {
+	if s.MaxAttempts > 0 {
+		return s.MaxAttempts
+	}
+	raw := os.Getenv("AKF_PUBLICATION_MAX_ATTEMPTS")
+	if raw == "" {
+		return 20
+	}
+	n, err := strconv.Atoi(raw)
+	if err != nil || n < 1 {
+		return 20
+	}
+	return n
+}
+
+// finishRetry requeues a transient failure. The wait doubles from 15s and
+// stops at 15 minutes. attempts was incremented when the row was claimed.
+func (s *Service) finishRetry(ctx context.Context, op operation, reason string) error {
+	return s.DB.WithWorkspace(ctx, s.Workspace, func(ctx context.Context, tx pgx.Tx) error {
+		if err := s.lockOperation(ctx, tx, op); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(ctx, `UPDATE publication_operations SET state='queued',lease_until=NULL,
+            available_at=now() + least(interval '15 seconds' * power(2::numeric, GREATEST(attempts-1, 0)), interval '15 minutes')
+            WHERE workspace_id=$1 AND id=$2`, s.Workspace, op.id); err != nil {
+			return err
+		}
+		_, err := audit.Append(ctx, tx, s.Workspace, audit.Event{Actor: "publication", Action: "publication-queued", ObjectID: op.id, ObjectType: "publication",
+			Details: map[string]any{"reason": reason}})
+		return err
 	})
 }
 

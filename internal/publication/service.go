@@ -525,13 +525,17 @@ func (s *Service) Process(ctx context.Context) (bool, error) {
 		return true, nil
 	}
 	state, reason, result := "queued", "transient-error", "retry"
+	transient := true
 	switch {
 	case errors.Is(err, ErrHeld):
-		state, reason, result = "held", "rollout-hold", "held"
+		state, reason, result, transient = "held", "rollout-hold", "held", false
 	case errors.Is(err, ErrRejected), errors.Is(err, ErrIdentity), errors.Is(err, publish.ErrUnsafeTree):
-		state, reason, result = "rejected", "publication-check-failed", "rejected"
+		state, reason, result, transient = "rejected", "publication-check-failed", "rejected", false
 	case errors.Is(err, ErrStale), errors.Is(err, publish.ErrStaleBase):
-		reason, result = "baseline-or-head-advanced", "stale"
+		reason, result, transient = "baseline-or-head-advanced", "stale", false
+	}
+	if transient && op.attempts >= s.maxAttempts() {
+		state, reason, result, transient = "rejected", "retry-exhausted", "rejected", false
 	}
 	telemetry.PublicationOperations.Inc(op.trigger, result)
 	if op.trigger == "resume" && state == "rejected" {
@@ -543,7 +547,13 @@ func (s *Service) Process(ctx context.Context) (bool, error) {
 		}
 		return true, err
 	}
-	if finishErr := s.finish(ctx, op, state, reason); finishErr != nil && !errors.Is(finishErr, ErrStale) {
+	finish := s.finish
+	if transient {
+		finish = func(ctx context.Context, op operation, _, reason string) error {
+			return s.finishRetry(ctx, op, reason)
+		}
+	}
+	if finishErr := finish(ctx, op, state, reason); finishErr != nil && !errors.Is(finishErr, ErrStale) {
 		return true, errors.Join(err, finishErr)
 	}
 	return true, err

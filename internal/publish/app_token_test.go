@@ -11,6 +11,8 @@ import (
 	"net/http/httptest"
 	"reflect"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -91,5 +93,65 @@ func TestAppTokenRefusesMissingPermission(t *testing.T) {
 	_, err = source.Token(context.Background())
 	if err == nil || !strings.Contains(err.Error(), "lacks") {
 		t.Fatalf("err = %v", err)
+	}
+}
+
+func TestAppTokenMintsOnceForConcurrentCallers(t *testing.T) {
+	key, err := rsa.GenerateKey(rand.Reader, 2048)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pemBytes := pem.EncodeToMemory(&pem.Block{Type: "RSA PRIVATE KEY", Bytes: x509.MarshalPKCS1PrivateKey(key)})
+	var mints atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mints.Add(1)
+		time.Sleep(50 * time.Millisecond)
+		w.WriteHeader(http.StatusCreated)
+		_, _ = w.Write([]byte(`{"token":"ghs_shared","expires_at":"2026-11-23T05:00:00Z"}`))
+	}))
+	t.Cleanup(srv.Close)
+	source := publish.NewAppToken(publish.AppCredentials{
+		BaseURL: srv.URL, AppID: "123", InstallationID: "99", PrivateKeyPEM: string(pemBytes),
+		Repository: "knowledge", HTTP: srv.Client(),
+	})
+	var ready sync.WaitGroup
+	ready.Add(1)
+	var done sync.WaitGroup
+	errCh := make(chan error, 10)
+	for range 10 {
+		done.Add(1)
+		go func() {
+			defer done.Done()
+			ready.Wait()
+			token, err := source.Token(context.Background())
+			if err != nil || token != "ghs_shared" {
+				errCh <- err
+			}
+		}()
+	}
+	ready.Done()
+	done.Wait()
+	close(errCh)
+	for err := range errCh {
+		t.Fatal(err)
+	}
+	if mints.Load() != 1 {
+		t.Fatalf("mints = %d", mints.Load())
+	}
+}
+
+func TestGitHubClientTimesOutAHungServer(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		<-r.Context().Done()
+	}))
+	t.Cleanup(srv.Close)
+	client := &publish.GitHub{
+		BaseURL: srv.URL, Owner: "acme", Repo: "knowledge", Branch: "main", Token: "token",
+		HTTP: &http.Client{Timeout: 50 * time.Millisecond},
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+	if _, err := client.DefaultHead(ctx); err == nil {
+		t.Fatal("hung github call returned")
 	}
 }

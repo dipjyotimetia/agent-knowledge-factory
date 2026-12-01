@@ -3,12 +3,15 @@ package api
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/auth"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/domain"
+	"github.com/dipjyotimetia/agent-knowledge-factory/internal/gaps"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/publication"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/reviewview"
+	"github.com/dipjyotimetia/agent-knowledge-factory/internal/storage/postgres"
 	"github.com/jackc/pgx/v5"
 )
 
@@ -82,7 +85,14 @@ func (s *Server) showGap(w http.ResponseWriter, r *http.Request) {
 		gap, err = s.Gaps.Status(r.Context(), principal.WorkspaceID, r.PathValue("id"))
 	}
 	if err != nil {
-		writeError(w, http.StatusNotFound, "gap not found")
+		if errors.Is(err, postgres.ErrNotFound) || errors.Is(err, gaps.ErrNotFound) {
+			writeError(w, http.StatusNotFound, "gap not found")
+			return
+		}
+		if s.log != nil {
+			s.log.Error("gap status", "err", err)
+		}
+		writeError(w, http.StatusInternalServerError, "internal error")
 		return
 	}
 	gap.Report.TraceRef = nil
@@ -134,7 +144,7 @@ func (s *Server) decideGap(w http.ResponseWriter, r *http.Request) {
 	if s.Publication != nil && signal.Merged {
 		id, err := s.Publication.RequestRelease(r.Context(), publication.Request{Trigger: "pr-merge", GapID: r.PathValue("id")})
 		if err != nil {
-			writeError(w, http.StatusBadGateway, "release enqueue failed")
+			writeReleaseError(w, err)
 			return
 		}
 		writeJSON(w, http.StatusAccepted, map[string]string{"status": "pending", "operation_id": id})
@@ -145,7 +155,7 @@ func (s *Server) decideGap(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err := s.Reviews.Signal(r.Context(), r.PathValue("id"), signal); err != nil {
-		writeError(w, http.StatusBadGateway, "signal failed")
+		writeReleaseError(w, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]string{"status": "signaled"})
@@ -191,6 +201,17 @@ func (s *Server) listEvaluations(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"results": rows})
+}
+
+func writeReleaseError(w http.ResponseWriter, err error) {
+	switch {
+	case errors.Is(err, publication.ErrUnmapped):
+		writeCoded(w, http.StatusNotFound, "unmapped_pull_request", "unmapped pull request")
+	case errors.Is(err, publication.ErrIdentity):
+		writeCoded(w, http.StatusForbidden, "identity_rejected", "forge identity rejected")
+	default:
+		writeError(w, http.StatusBadGateway, "release enqueue failed")
+	}
 }
 
 func (s *Server) reviewReader() *reviewview.Reader {

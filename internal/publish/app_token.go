@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/golang-jwt/jwt/v5"
+	"golang.org/x/sync/singleflight"
 )
 
 // AppCredentials are the GitHub App values from the runbook. The private key
@@ -31,6 +32,7 @@ type AppCredentials struct {
 type AppToken struct {
 	creds AppCredentials
 	mu    sync.Mutex
+	group singleflight.Group
 	token string
 	exp   time.Time
 	now   func() time.Time
@@ -46,21 +48,39 @@ func NewAppToken(creds AppCredentials) *AppToken {
 }
 
 // Token returns a cached installation token, minting a new one when it is
-// within a minute of expiry.
+// within a minute of expiry. Concurrent callers share one mint.
 func (a *AppToken) Token(ctx context.Context) (string, error) {
-	a.mu.Lock()
-	defer a.mu.Unlock()
-	now := a.now()
-	if a.token != "" && now.Add(time.Minute).Before(a.exp) {
-		return a.token, nil
+	if token, ok := a.cached(); ok {
+		return token, nil
 	}
-	token, exp, err := a.mint(ctx, now)
+	value, err, _ := a.group.Do("mint", func() (any, error) {
+		if token, ok := a.cached(); ok {
+			return token, nil
+		}
+		token, exp, err := a.mint(ctx, a.now())
+		if err != nil {
+			return nil, err
+		}
+		a.mu.Lock()
+		a.token = token
+		a.exp = exp
+		a.mu.Unlock()
+		return token, nil
+	})
 	if err != nil {
 		return "", err
 	}
-	a.token = token
-	a.exp = exp
+	token, _ := value.(string)
 	return token, nil
+}
+
+func (a *AppToken) cached() (string, bool) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.token != "" && a.now().Add(time.Minute).Before(a.exp) {
+		return a.token, true
+	}
+	return "", false
 }
 
 func (a *AppToken) mint(ctx context.Context, now time.Time) (string, time.Time, error) {
@@ -96,7 +116,7 @@ func (a *AppToken) mint(ctx context.Context, now time.Time) (string, time.Time, 
 	req.Header.Set("Content-Type", "application/json")
 	client := a.creds.HTTP
 	if client == nil {
-		client = http.DefaultClient
+		client = &http.Client{Timeout: GitHubTimeout()}
 	}
 	resp, err := client.Do(req)
 	if err != nil {

@@ -2,6 +2,7 @@ package publish
 
 import (
 	"fmt"
+	"net/http"
 
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/config"
 )
@@ -17,12 +18,14 @@ func GitHubFromConfig(cfg config.Config, lookup func(string) string) (*GitHub, e
 	if cfg.Workspace.KnowledgeOwner == "" || cfg.Workspace.KnowledgeRepo == "" {
 		return nil, fmt.Errorf("set workspace.knowledge_owner and workspace.knowledge_repo")
 	}
+	httpClient := &http.Client{Timeout: GitHubTimeout()}
 	client := &GitHub{
 		BaseURL:      firstNonEmpty(lookup("GITHUB_API_URL"), "https://api.github.com"),
 		Owner:        cfg.Workspace.KnowledgeOwner,
 		Repo:         cfg.Workspace.KnowledgeRepo,
 		Branch:       cfg.Workspace.DefaultBranch,
 		Installation: lookup("GITHUB_APP_INSTALLATION_ID"),
+		HTTP:         httpClient,
 	}
 	if lookup("GITHUB_APP_ID") != "" {
 		client.Tokens = NewAppToken(AppCredentials{
@@ -31,6 +34,7 @@ func GitHubFromConfig(cfg config.Config, lookup func(string) string) (*GitHub, e
 			InstallationID: lookup("GITHUB_APP_INSTALLATION_ID"),
 			PrivateKeyPEM:  lookup("GITHUB_APP_PRIVATE_KEY"),
 			Repository:     cfg.Workspace.KnowledgeRepo,
+			HTTP:           httpClient,
 		})
 		return client, nil
 	}
