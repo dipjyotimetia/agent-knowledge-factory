@@ -4,9 +4,13 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 	"testing"
 	"time"
 
+	"github.com/dipjyotimetia/agent-knowledge-factory/internal/curator"
+	"github.com/dipjyotimetia/agent-knowledge-factory/internal/publication"
+	"github.com/dipjyotimetia/agent-knowledge-factory/internal/publish"
 	"github.com/stretchr/testify/mock"
 	"go.temporal.io/sdk/converter"
 	"go.temporal.io/sdk/testsuite"
@@ -57,5 +61,33 @@ func TestContinueAsNewCarriesBufferedRejection(t *testing.T) {
 	}
 	if !next.RejectRequested {
 		t.Fatal("buffered rejection lost on continuation")
+	}
+}
+
+func TestOpenRejectsProviderTokenBeforePullRequest(t *testing.T) {
+	token := "ghs_" + strings.Repeat("a", 36)
+	repo := publish.NewMemory("base", map[string]string{"guide.md": "clean text\n"})
+	steps := &Steps{Publisher: repo}
+	prepared := Prepared{
+		GapID: "gap-1", Decision: "update", PropID: "prop-1", BaseSHA: "base",
+		Files: map[string]string{"guide.md": "clean text\n"},
+		Proposal: curator.Proposal{
+			Decision: "update",
+			Claims:   []curator.Claim{{Claim: "the dedupe key"}},
+			Edits:    []curator.Edit{{Path: "guide.md", Old: "clean text", New: "clean text " + token}},
+		},
+	}
+	var suite testsuite.WorkflowTestSuite
+	env := suite.NewTestActivityEnvironment()
+	env.RegisterActivity(steps.Open)
+	_, err := env.ExecuteActivity(steps.Open, prepared)
+	if err == nil || !strings.Contains(err.Error(), publication.ErrRejected.Error()) || !strings.Contains(err.Error(), "github-app-token") {
+		t.Fatalf("err = %v", err)
+	}
+	if strings.Contains(err.Error(), token) {
+		t.Fatal("rejection included the token")
+	}
+	if _, ferr := repo.BranchFiles(context.Background(), "curator/gap-1"); ferr == nil {
+		t.Fatal("fixture forge holds a pull request")
 	}
 }

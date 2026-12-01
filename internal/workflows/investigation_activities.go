@@ -121,6 +121,9 @@ func (a *InvestigationActivities) ensurePull(ctx context.Context, steps Steps, p
 	maps.Copy(full, edits)
 	req := publish.Request{ExpectedBase: prepared.BaseSHA, TreeDigest: publish.TreeDigest(full), Branch: "curator/" + in.AttemptID,
 		Files: edits, Title: "Knowledge: " + prepared.Proposal.Claims[0].Claim, Body: prBodyWith(prepared.Proposal, diff, steps.reviewNote(ctx))}
+	if err := scanPullRequest(req.Title, req.Body, req.Files); err != nil {
+		return err
+	}
 	raw, err := json.Marshal(req)
 	if err != nil {
 		return err

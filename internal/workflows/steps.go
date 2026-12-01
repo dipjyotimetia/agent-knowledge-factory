@@ -23,6 +23,7 @@ import (
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/index"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/investigation"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/knowledge/dataaccess"
+	"github.com/dipjyotimetia/agent-knowledge-factory/internal/policy"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/publication"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/publish"
 	"github.com/google/uuid"
@@ -310,6 +311,11 @@ func (s *Steps) Open(ctx context.Context, prepared Prepared) (Opened, error) {
 	if err != nil {
 		return Opened{}, err
 	}
+	title := "Knowledge: " + prepared.Proposal.Claims[0].Claim
+	body := prBodyWith(prepared.Proposal, diff, s.reviewNote(ctx))
+	if err := scanPullRequest(title, body, files); err != nil {
+		return Opened{}, err
+	}
 
 	var treeDigest string
 	var gateErr error
@@ -336,8 +342,8 @@ func (s *Steps) Open(ctx context.Context, prepared Prepared) (Opened, error) {
 	}
 	result, err := s.Publisher.CreatePullRequest(ctx, publish.Request{
 		ExpectedBase: prepared.BaseSHA, TreeDigest: treeDigest,
-		Title:  "Knowledge: " + prepared.Proposal.Claims[0].Claim,
-		Body:   prBodyWith(prepared.Proposal, diff, s.reviewNote(ctx)),
+		Title:  title,
+		Body:   body,
 		Branch: branch,
 		Files:  files,
 	})
@@ -684,6 +690,20 @@ func (s *Steps) recordPullRequest(ctx context.Context, proposalID string, result
 
 func actionable(decision string) bool {
 	return decision == "update" || decision == "create-skill"
+}
+
+// scanPullRequest rejects a pull request whose title, body or file contents
+// match a secret rule. The error names the rule and never the matched value.
+func scanPullRequest(title, body string, files map[string]string) error {
+	findings := policy.ScanSecrets("title", title)
+	findings = append(findings, policy.ScanSecrets("body", body)...)
+	for _, contents := range files {
+		findings = append(findings, policy.ScanSecrets("file", contents)...)
+	}
+	if len(findings) == 0 {
+		return nil
+	}
+	return fmt.Errorf("%w: %s", publication.ErrRejected, findings[0].Rule)
 }
 
 func editDiff(prop curator.Proposal) string {

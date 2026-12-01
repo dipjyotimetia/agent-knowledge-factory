@@ -3,6 +3,7 @@ package gaps_test
 import (
 	"context"
 	"errors"
+	"strings"
 	"sync"
 	"testing"
 
@@ -75,6 +76,11 @@ func TestDedupeIdempotencySecretAndTransition(t *testing.T) {
 	secret.Observed = "leaked AKIAIOSFODNN7EXAMPLE in the trace"
 	if _, err := svc.Report(ctx, secret, "agent-a"); !errors.Is(err, gaps.ErrSecret) {
 		t.Fatalf("secret err = %v", err)
+	}
+	slack := sampleReport("slack-secret-event")
+	slack.Observed = "posted xoxb-" + strings.Repeat("a", 12) + " in the channel"
+	if _, err := svc.Report(ctx, slack, "agent-a"); !errors.Is(err, gaps.ErrSecret) {
+		t.Fatalf("slack secret err = %v", err)
 	}
 	found, err := svc.AuditContains(ctx, "banking-demo", "AKIAIOSFODNN7EXAMPLE")
 	if err != nil {
