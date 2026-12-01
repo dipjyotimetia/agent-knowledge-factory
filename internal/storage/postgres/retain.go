@@ -87,8 +87,12 @@ func (db *DB) EnforceRetention(ctx context.Context, workspaceID string) error {
 		// release that is no longer active loses them with the retention
 		// window. Conflicts, withdrawals and lifecycle events are history, hold
 		// codes and identifiers only, and are kept.
-		_, err := tx.Exec(ctx, `DELETE FROM knowledge_claims c WHERE c.workspace_id=$1 AND c.created_at < now() - make_interval(days => $2)
-			AND NOT EXISTS (SELECT 1 FROM workspaces w WHERE w.id=c.workspace_id AND w.active_release_id=c.release_id)`, workspaceID, days)
+		if _, err := tx.Exec(ctx, `DELETE FROM knowledge_claims c WHERE c.workspace_id=$1 AND c.created_at < now() - make_interval(days => $2)
+			AND NOT EXISTS (SELECT 1 FROM workspaces w WHERE w.id=c.workspace_id AND w.active_release_id=c.release_id)`, workspaceID, days); err != nil {
+			return err
+		}
+		_, err := tx.Exec(ctx, `DELETE FROM webhook_deliveries d WHERE d.workspace_id=$1 AND d.received_at < now() - interval '30 days'
+			AND NOT EXISTS (SELECT 1 FROM publication_operations o WHERE (o.workspace_id, o.delivery_id)=(d.workspace_id, d.delivery_id))`, workspaceID)
 		return err
 	})
 }

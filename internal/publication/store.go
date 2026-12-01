@@ -77,11 +77,13 @@ type testHooks struct {
 }
 
 type Request struct {
-	Trigger     string
-	DeliveryID  string
-	ObservedSHA string
-	PRNumber    int
-	GapID       string
+	Trigger       string
+	DeliveryID    string
+	ObservedSHA   string
+	PRNumber      int
+	GapID         string
+	Event         string
+	PayloadDigest string
 }
 
 type operation struct {
@@ -152,6 +154,14 @@ func (s *Service) enqueueTx(ctx context.Context, tx pgx.Tx, req Request) (string
 			return id, err
 		}
 	}
+	if req.Event != "" && req.PayloadDigest != "" {
+		err := tx.QueryRow(ctx, `SELECT o.id::text FROM webhook_deliveries d
+			JOIN publication_operations o ON (o.workspace_id, o.delivery_id)=(d.workspace_id, d.delivery_id)
+			WHERE d.workspace_id=$1 AND d.event=$2 AND d.payload_digest=$3`, s.Workspace, req.Event, req.PayloadDigest).Scan(&id)
+		if !errors.Is(err, pgx.ErrNoRows) {
+			return id, err
+		}
+	}
 	if req.Trigger == "reconcile" {
 		err := tx.QueryRow(ctx, `SELECT id::text FROM publication_operations WHERE workspace_id=$1 AND trigger='reconcile'
             AND state IN ('queued','validating','staged')`, s.Workspace).Scan(&id)
@@ -177,8 +187,8 @@ func (s *Service) enqueueTx(ctx context.Context, tx pgx.Tx, req Request) (string
 		}
 	}
 	if req.DeliveryID != "" {
-		if _, err := tx.Exec(ctx, `INSERT INTO webhook_deliveries(workspace_id,delivery_id) VALUES ($1,$2)
-            ON CONFLICT DO NOTHING`, s.Workspace, req.DeliveryID); err != nil {
+		if _, err := tx.Exec(ctx, `INSERT INTO webhook_deliveries(workspace_id,delivery_id,event,payload_digest) VALUES ($1,$2,NULLIF($3,''),NULLIF($4,''))
+            ON CONFLICT DO NOTHING`, s.Workspace, req.DeliveryID, req.Event, req.PayloadDigest); err != nil {
 			return "", err
 		}
 	}

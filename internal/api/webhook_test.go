@@ -3,6 +3,7 @@ package api_test
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -271,6 +272,61 @@ type legacyCloseReviews struct {
 func (m *legacyCloseReviews) SignalLegacyClose(_ context.Context, number int, branch string) (bool, error) {
 	m.number, m.branch = number, branch
 	return true, nil
+}
+
+func TestWebhookReplayIsKeyedOnPayloadDigest(t *testing.T) {
+	ctx := context.Background()
+	admin, app := testutil.OpenMigrated(t)
+	ws := "webhook-digest-" + uuid.NewString()
+	identity := publish.Identity{Repository: "fixture/knowledge", Installation: "42", Branch: "main"}
+	if err := admin.CreateWorkspace(ctx, postgres.Workspace{ID: ws, DisplayName: ws, KnowledgeRepo: identity.Repository}); err != nil {
+		t.Fatal(err)
+	}
+	srv := api.New(nil, nil, nil, nil)
+	srv.WebhookSecret = "local-fixture"
+	srv.Publication = &publication.Service{DB: app, Workspace: ws, Identity: identity}
+	post := func(delivery, body string) *httptest.ResponseRecorder {
+		req := httptest.NewRequest(http.MethodPost, "/v1/github/webhook", strings.NewReader(body))
+		req.Header.Set("X-Hub-Signature-256", api.Sign(srv.WebhookSecret, []byte(body)))
+		req.Header.Set("X-GitHub-Delivery", delivery)
+		req.Header.Set("X-GitHub-Event", "push")
+		rec := httptest.NewRecorder()
+		srv.Handler().ServeHTTP(rec, req)
+		return rec
+	}
+	body := `{"repository":{"full_name":"fixture/knowledge"},"installation":{"id":42},"ref":"refs/heads/main","after":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}`
+	other := strings.Replace(body, "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb", 1)
+	first, replay := post("delivery-a", body), post("delivery-b", body)
+	var left, right map[string]string
+	if err := json.Unmarshal(first.Body.Bytes(), &left); err != nil {
+		t.Fatal(err)
+	}
+	if err := json.Unmarshal(replay.Body.Bytes(), &right); err != nil {
+		t.Fatal(err)
+	}
+	if first.Code != http.StatusAccepted || replay.Code != http.StatusAccepted || left["operation_id"] == "" || left["operation_id"] != right["operation_id"] {
+		t.Fatalf("replay %d %s then %d %s", first.Code, first.Body, replay.Code, replay.Body)
+	}
+	sameID := post("delivery-a", other)
+	var kept map[string]string
+	if err := json.Unmarshal(sameID.Body.Bytes(), &kept); err != nil {
+		t.Fatal(err)
+	}
+	if sameID.Code != http.StatusAccepted || kept["operation_id"] != left["operation_id"] {
+		t.Fatalf("same delivery id %d %s", sameID.Code, sameID.Body)
+	}
+	if err := app.WithWorkspace(ctx, ws, func(ctx context.Context, tx pgx.Tx) error {
+		var n int
+		if err := tx.QueryRow(ctx, `SELECT count(*) FROM publication_operations`).Scan(&n); err != nil {
+			return err
+		}
+		if n != 1 {
+			t.Errorf("operations = %d", n)
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
 }
 
 func TestPublicationWebhookDeliversLegacyClose(t *testing.T) {

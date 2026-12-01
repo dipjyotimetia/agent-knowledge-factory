@@ -184,7 +184,8 @@ func (s *Server) enqueueWebhook(w http.ResponseWriter, r *http.Request, delivery
 		writeError(w, http.StatusForbidden, "forge identity rejected")
 		return
 	}
-	request := publication.Request{DeliveryID: delivery}
+	sum := sha256.Sum256(raw)
+	request := publication.Request{DeliveryID: delivery, Event: r.Header.Get("X-GitHub-Event"), PayloadDigest: hex.EncodeToString(sum[:])}
 	switch r.Header.Get("X-GitHub-Event") {
 	case "push":
 		if event.Ref == "refs/heads/"+identity.Branch {

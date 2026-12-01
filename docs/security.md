@@ -23,7 +23,7 @@ The sample Compose password `akf` is a local default. Do not reuse it, and do no
 - Evidence that was not fetched through the allowlist stays `unverified` or `forged`.
 - A proposal whose new claims do not resolve to pinned evidence is not publishable.
 - Skill scripts are never executed.
-- Webhook delivery IDs and queue operations commit together. Publication checks forge identity, immutable tree contents, source access, retrieval and the lease and generation fences.
+- Webhook delivery IDs and queue operations commit together. A repeated signed body is one operation even when `X-GitHub-Delivery` changes. The payload digest is the key. Deliveries older than 30 days are deleted when no publication operation still references them. Publication checks forge identity, immutable tree contents, source access, retrieval and the lease and generation fences.
 - Investigation activity writes carry a workspace and lease fence. Attempt histories carry IDs and safe results.
 - Trace payloads are sanitized before storage and expire under workspace retention. Gap links bind the workspace, run and authenticated actor. The worker rechecks the link through the persisted attempt.
 - Experience events are append-only, sanitised and typed. Ingestion is off by default, needs an agent credential with a stable actor ID, and never opens a gap or proposal. Rejected input is never stored.
