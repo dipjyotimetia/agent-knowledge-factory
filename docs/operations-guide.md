@@ -266,6 +266,17 @@ Process environment overrides the YAML file passed with `-config`, `--config`, o
 | `AKF_TEST_ADMIN_DSN` | Installer DSN for `make test` only | local socket `postgres:///akf?host=/var/run/postgresql&sslmode=disable` | the CI Postgres 18 URL |
 | `AKF_TEST_APP_DSN` | API-role DSN for tests | `postgres://akf_app:akf@127.0.0.1:5432/akf?sslmode=disable` | set only if the test role differs |
 | `AKF_TEST_OPERATOR_DSN` | Operator-role DSN for tests | the app DSN with user `akf_operator`, password `akf` | set only if the test role differs |
+| `AKF_DB_MAX_CONNS` | Postgres pool size for factoryd and the worker | `8`, range 2 to 200 | `8` |
+| `AKF_DB_STATEMENT_TIMEOUT` | Statement timeout. `0` disables it. The worker uses `0` when this is unset | `15s` for factoryd | `15s` |
+| `AKF_HTTP_READ_TIMEOUT` | HTTP server read timeout | `30s` | `30s` |
+| `AKF_HTTP_REQUEST_TIMEOUT` | Handler deadline for protected `/v1` routes. The body is `{"code":"timeout"}` | `30s` | `30s` |
+| `AKF_GITHUB_TIMEOUT` | HTTP timeout for GitHub App and API calls | `30s` | `30s` |
+| `AKF_PUBLICATION_MAX_ATTEMPTS` | Transient publication failures before `retry-exhausted` | `20` | `20` |
+| `AKF_RETENTION_BATCH` | Rows deleted per retention batch | `1000` | `1000` |
+| `AKF_REQUIRE_BRANCH_RULESET` | Worker refuses to start unless the knowledge-repo ruleset cannot be bypassed. `0` is accepted only with `AKF_DEV` | `1` | `1` |
+| `AKF_MIGRATE_ON_START` | factoryd applies migrations from the installer URL. `0` leaves that to `kfactory init` | `1` | `1` |
+| `AKF_ALLOW_OUT_OF_ORDER_MIGRATIONS` | `1` lets Migrate apply a file sorted before the highest applied version | off | unset |
+| `AKF_REQUIRE_LIVE` | Test-only. `1` fails a live Temporal test that would otherwise skip | unset | `1` in the CI temporal job |
 
 `RUN_GITHUB_SANDBOX` is a GitHub Actions repository variable, not a process environment variable. See section 10.
 
