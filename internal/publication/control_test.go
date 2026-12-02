@@ -51,7 +51,6 @@ func (f *controlFixture) operatorService(t *testing.T, forge publish.Forge) *Ser
 	ops.hooks = testHooks{}
 	ops.DB, ops.Forge = db, forge
 	ops.Index = index.New(db)
-	ops.Index.Hybrid = f.svc.Index.Hybrid
 	return &ops
 }
 
@@ -73,7 +72,6 @@ func (f *controlFixture) restart(t *testing.T) *Service {
 	next.hooks = testHooks{}
 	next.DB = db
 	next.Index = index.New(db)
-	next.Index.Hybrid = f.svc.Index.Hybrid
 	f.svc = &next
 	return f.svc
 }

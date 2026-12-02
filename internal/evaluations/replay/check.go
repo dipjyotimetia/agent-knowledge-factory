@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"path"
 	"slices"
 	"strings"
 )
@@ -50,16 +51,11 @@ type FixtureState map[string]any
 // Checker applies a case's checks to the state and the outcome of one trial.
 // Checks are compiled Go functions selected by id. A model is never a judge,
 // and the checks are configured apart from the prompt.
-type Checker struct {
-	// Sandbox is nil unless an operator enabled it. Checks that need generated
-	// code to be tested are invalid without it.
-	Sandbox Sandbox
-}
+type Checker struct{}
 
 type checkInput struct {
-	state   FixtureState
-	obs     Observation
-	sandbox Sandbox
+	state FixtureState
+	obs   Observation
 }
 
 type checkDef struct {
@@ -119,7 +115,7 @@ func validateCheck(spec CheckSpec, fx Fixture) ([]string, error) {
 // check invalid.
 func (c Checker) Check(ctx context.Context, tc TaskCaseV1, state FixtureState, obs Observation) []CheckResult {
 	var results []CheckResult
-	in := checkInput{state: state, obs: obs, sandbox: c.Sandbox}
+	in := checkInput{state: state, obs: obs}
 	for _, group := range []struct {
 		kind  string
 		specs []CheckSpec
@@ -435,12 +431,15 @@ func init() {
 			if patch == "" {
 				return OutcomeFail, "patch-missing"
 			}
-			files := patchFiles(patch)
+			files, ok := patchFiles(patch)
+			if !ok {
+				return OutcomeFail, "patch-path"
+			}
 			if len(files) == 0 || len(files) > pp.MaxFiles {
 				return OutcomeFail, "patch-files"
 			}
 			for _, f := range files {
-				if !slices.ContainsFunc(pp.AllowedPaths, func(prefix string) bool { return strings.HasPrefix(f, prefix) }) {
+				if !slices.ContainsFunc(pp.AllowedPaths, func(prefix string) bool { return pathUnder(f, prefix) }) {
 					return OutcomeFail, "patch-path"
 				}
 			}
@@ -450,35 +449,6 @@ func init() {
 				}
 			}
 			return OutcomePass, ""
-		},
-	})
-
-	type testsParam struct {
-		Suite string `json:"suite"`
-	}
-	register("fixture-tests", checkDef{
-		decode: func(raw json.RawMessage, _ Fixture) (any, error) {
-			var p testsParam
-			if err := strict(raw, &p); err != nil {
-				return nil, err
-			}
-			if !caseIDPattern.MatchString(p.Suite) {
-				return nil, errors.New("suite must be a fixed suite id")
-			}
-			return p, nil
-		},
-		run: func(ctx context.Context, p any, in checkInput) (string, string) {
-			if in.sandbox == nil {
-				// Generated code is never run on the host: without an enabled
-				// sandbox the trial cannot be judged.
-				return OutcomeInvalid, "sandbox-disabled"
-			}
-			patch, _ := in.obs.Final["patch"].(string)
-			ok, err := in.sandbox.RunFixedSuite(ctx, p.(testsParam).Suite, patch)
-			if err != nil {
-				return OutcomeInvalid, "sandbox-error"
-			}
-			return verdict(ok, "fixture-tests-failed")
 		},
 	})
 }
@@ -510,15 +480,95 @@ func argsMatch(got, want map[string]any) bool {
 	return true
 }
 
-// patchFiles lists the files a unified diff names on its "+++ b/" lines.
-func patchFiles(patch string) []string {
-	var files []string
-	for _, line := range strings.Split(patch, "\n") {
-		if name, ok := strings.CutPrefix(line, "+++ b/"); ok && name != "" {
-			files = append(files, strings.TrimSpace(name))
+// patchFiles lists every file a unified or git diff touches: both sides of
+// "---"/"+++" headers, both paths of "diff --git" headers, and rename and copy
+// sources and targets. "/dev/null" names no file on its side and the other
+// side is still listed. ok is false when a name is not a clean relative path
+// (absolute, a ".." element, a backslash or empty), which never passes.
+func patchFiles(patch string) (files []string, ok bool) {
+	seen := map[string]bool{}
+	ok = true
+	add := func(name string, strip string) {
+		name = strings.TrimSpace(name)
+		if i := strings.IndexByte(name, '\t'); i >= 0 {
+			name = name[:i] // a timestamp after a tab
+		}
+		if name == "/dev/null" {
+			return
+		}
+		if strip != "" {
+			var cut bool
+			if name, cut = strings.CutPrefix(name, strip); !cut {
+				ok = false
+				return
+			}
+		}
+		clean, valid := cleanPatchPath(name)
+		if !valid {
+			ok = false
+			return
+		}
+		if !seen[clean] {
+			seen[clean] = true
+			files = append(files, clean)
 		}
 	}
-	return files
+	for _, line := range strings.Split(patch, "\n") {
+		line = strings.TrimSuffix(line, "\r")
+		switch {
+		case strings.HasPrefix(line, "+++ "):
+			add(line[4:], "b/")
+		case strings.HasPrefix(line, "--- "):
+			add(line[4:], "a/")
+		case strings.HasPrefix(line, "diff --git "):
+			rest := line[len("diff --git "):]
+			i := strings.Index(rest, " b/")
+			if !strings.HasPrefix(rest, "a/") || i < 0 {
+				ok = false
+				continue
+			}
+			add(rest[:i], "a/")
+			add(rest[i+1:], "b/")
+		case strings.HasPrefix(line, "rename from "), strings.HasPrefix(line, "copy from "):
+			add(line[strings.Index(line, "from ")+5:], "")
+		case strings.HasPrefix(line, "rename to "), strings.HasPrefix(line, "copy to "):
+			add(line[strings.Index(line, "to ")+3:], "")
+		}
+	}
+	return files, ok
+}
+
+// cleanPatchPath cleans a repository-relative path and refuses one that is
+// absolute, climbs out with "..", holds a backslash or is empty.
+func cleanPatchPath(name string) (string, bool) {
+	if name == "" || strings.ContainsRune(name, '\\') || strings.HasPrefix(name, "/") {
+		return "", false
+	}
+	for _, el := range strings.Split(name, "/") {
+		if el == ".." {
+			return "", false
+		}
+	}
+	clean := path.Clean(name)
+	if clean == "." || strings.HasPrefix(clean, "/") {
+		return "", false
+	}
+	return clean, true
+}
+
+// pathUnder reports whether the clean path f is allowed by prefix. A prefix
+// that ends in "/" names a directory; any other prefix is matched as written,
+// after cleaning, so "docs" does not admit "docs-secret/x".
+func pathUnder(f, prefix string) bool {
+	dir := strings.HasSuffix(prefix, "/")
+	p := path.Clean(strings.TrimPrefix(prefix, "./"))
+	if p == "." {
+		return true
+	}
+	if dir {
+		return strings.HasPrefix(f, p+"/")
+	}
+	return f == p || strings.HasPrefix(f, p+"/")
 }
 
 // Observation is what the harness saw the world do in one trial. It is built

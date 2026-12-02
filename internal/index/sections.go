@@ -13,8 +13,9 @@ import (
 )
 
 // ErrRevisionChanged means a read pinned to a release session found that the
-// workspace's active release is no longer that release. The caller must
-// restart its session. It is never answered from the old release (KF-34).
+// workspace's active release is no longer that release, or that a row it read
+// does not belong to the release the read was checked against. The caller must
+// restart its session. It is never answered from another release (KF-34).
 var ErrRevisionChanged = errors.New("the active release changed")
 
 // ReleaseInfo identifies the release a read was answered from. SessionID is
@@ -214,6 +215,9 @@ func (s *Service) sectionPool(ctx context.Context, scope readScope, q SectionQue
 				&h.Lex, &h.TitleSim, &h.Idents, &h.TermsTotal, &h.TermsMatched, &h.SectionMatched); err != nil {
 				return err
 			}
+			if h.Revision != info.SHA {
+				return ErrRevisionChanged
+			}
 			if !s.fillHit(&h, warnings, meta, reviewed) {
 				continue
 			}
@@ -284,7 +288,13 @@ func (s *Service) enter(ctx context.Context, tx pgx.Tx, scope readScope) (Releas
 	if err := requireAvailable(ctx, tx, scope); err != nil {
 		return ReleaseInfo{}, false, err
 	}
-	if scope.kind == "published" && scope.revision != "" {
+	if scope.kind == "published" {
+		// The pointer row is share-locked until the read commits. Every later
+		// statement of the read evaluates the scope again with a new snapshot
+		// (READ COMMITTED), and the lock is what keeps promote, switch and
+		// rollback from moving the pointer between this check and those
+		// statements. Without it a pinned read could return another release's
+		// rows under this release's session (KF-34).
 		var current string
 		if err := tx.QueryRow(ctx, `SELECT published_sha FROM workspaces WHERE id=$1 FOR SHARE`, scope.workspace).Scan(&current); err != nil {
 			if errors.Is(err, pgx.ErrNoRows) {
@@ -292,9 +302,11 @@ func (s *Service) enter(ctx context.Context, tx pgx.Tx, scope readScope) (Releas
 			}
 			return ReleaseInfo{}, false, err
 		}
-		if current != scope.revision {
+		if scope.revision != "" && current != scope.revision {
 			return ReleaseInfo{}, false, ErrNotFound
 		}
+	}
+	if scope.kind == "published" && scope.revision != "" {
 		var authorized *string
 		if err := tx.QueryRow(ctx, readScopeSQL+`SELECT sha FROM scope`, scope.args()...).Scan(&authorized); err != nil {
 			return ReleaseInfo{}, false, err
@@ -377,23 +389,6 @@ func insertSections(ctx context.Context, tx pgx.Tx, workspace string, itemID any
 		}
 	}
 	return results.Close()
-}
-
-// SectionCount reports how many section rows an item of the active release has.
-// It exists so an operator and the tests can tell an indexed item from a
-// legacy one.
-func (r PublishedReader) SectionCount(ctx context.Context, workspace, uri string) (int, error) {
-	var n int
-	err := r.service.DB.WithWorkspace(ctx, workspace, func(ctx context.Context, tx pgx.Tx) error {
-		return tx.QueryRow(ctx, readScopeSQL+`SELECT count(*) FROM knowledge_sections s
-			JOIN knowledge_items ki ON (ki.workspace_id, ki.id) = (s.workspace_id, s.knowledge_item_id)
-			JOIN scope ON scope.sha = ki.git_sha WHERE ki.workspace_id = $1 AND ki.uri = $7`,
-			append(readScope{workspace: workspace, kind: "published", fixture: r.service.fixture}.args(), uri)...).Scan(&n)
-	})
-	if err != nil {
-		return 0, err
-	}
-	return n, nil
 }
 
 // PolicyVersion is the lifecycle and authority policy version retrieval is

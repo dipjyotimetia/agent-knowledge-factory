@@ -14,6 +14,7 @@ import (
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/evaluations"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/index"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/publish"
+	"github.com/dipjyotimetia/agent-knowledge-factory/internal/retrieval"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/storage/postgres"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/testutil"
 	"github.com/google/uuid"
@@ -549,7 +550,9 @@ func TestReviewRevalidatesCurrentSHAAndSkipsIdleTrees(t *testing.T) {
 	if !errors.Is(err, ErrRejected) || receipt.Reason != "claim-evidence" {
 		t.Fatalf("bootstrap receipt=%+v err=%v", receipt, err)
 	}
-	svc.Index.Hybrid = true
+	// A different ranking is a different evaluator.
+	svc.Retrieval.Config = retrieval.DefaultConfig()
+	svc.Retrieval.Config.Mode = retrieval.ModeSections
 	if err := run(); err != nil {
 		t.Fatal(err)
 	}

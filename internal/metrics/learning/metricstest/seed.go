@@ -249,9 +249,19 @@ func (f Fixture) seedGaps(ctx context.Context, tx pgx.Tx, ws string, ids *IDs) e
 func (f Fixture) seedReceiptsAndReleases(ctx context.Context, tx pgx.Tx, ws string, ids *IDs) error {
 	for _, r := range f.Receipts {
 		cid := id(ws, "receipt", r.ID)
+		// Each regression is a critical case that passed at baseline and fails
+		// in the candidate. A critical case that failed in both is a failure,
+		// not a regression, and must not be counted.
+		before, after := []any{map[string]any{"id": "always-failing", "critical": true, "passed": false}},
+			[]any{map[string]any{"id": "always-failing", "critical": true, "passed": false}}
+		for i := range r.CriticalRegressions {
+			cid := fmt.Sprintf("critical-%d", i)
+			before = append(before, map[string]any{"id": cid, "critical": true, "passed": true})
+			after = append(after, map[string]any{"id": cid, "critical": true, "passed": false})
+		}
 		results, err := json.Marshal([2]map[string]any{
-			{"Passed": 1, "Failed": 0, "CriticalRegressions": 0, "Results": []any{}},
-			{"Passed": 1, "Failed": 0, "CriticalRegressions": r.CriticalRegressions, "Results": []any{}},
+			{"Passed": len(before) - 1, "Failed": 1, "CriticalRegressions": 1, "Results": before},
+			{"Passed": 0, "Failed": len(after), "CriticalRegressions": len(after), "Results": after},
 		})
 		if err != nil {
 			return err

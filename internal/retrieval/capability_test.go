@@ -63,8 +63,9 @@ func Test34ALegacyItemWithoutSectionsIsServedAndLabelled(t *testing.T) {
 	if err != nil || len(indexed.Results) == 0 || contains(indexed.Results[0].Warnings, "sections-not-indexed") {
 		t.Fatalf("an indexed item: %+v %v", indexed.Results, err)
 	}
-	if n, err := svc.Published().SectionCount(ctx, r.ws, "kb://t/limits"); err != nil || n == 0 {
-		t.Fatalf("section rows %d %v", n, err)
+	if n := r.count(`SELECT count(*) FROM knowledge_sections s JOIN knowledge_items ki ON (ki.workspace_id, ki.id) = (s.workspace_id, s.knowledge_item_id)
+		WHERE ki.workspace_id = $1 AND ki.uri = 'kb://t/limits'`, r.ws); n == 0 {
+		t.Fatalf("section rows %d", n)
 	}
 	r.exec(`DELETE FROM knowledge_sections WHERE workspace_id=$1`, r.ws)
 	legacy, err := e.Search(ctx, src, retrieval.SearchRequest{Query: "retail daily limit"})

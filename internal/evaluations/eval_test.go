@@ -2,6 +2,7 @@ package evaluations_test
 
 import (
 	"context"
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
@@ -13,6 +14,19 @@ import (
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/testutil"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
+
+// The failing-critical count keeps its stored JSON key, so receipts written
+// before the field was renamed decode to the same value.
+func TestCriticalFailuresKeepsTheStoredKey(t *testing.T) {
+	var r evaluations.Report
+	if err := json.Unmarshal([]byte(`{"Passed":1,"Failed":2,"CriticalRegressions":2,"Results":[]}`), &r); err != nil || r.CriticalFailures != 2 {
+		t.Fatalf("%+v %v", r, err)
+	}
+	raw, err := json.Marshal(evaluations.Report{CriticalFailures: 3})
+	if err != nil || !strings.Contains(string(raw), `"CriticalRegressions":3`) {
+		t.Fatalf("%s %v", raw, err)
+	}
+}
 
 func TestDatasetAndBeforeAfter(t *testing.T) {
 	cases, err := evaluations.Load(filepath.Join(repoRoot(t), "examples/banking/tests/cases.json"))
@@ -65,7 +79,7 @@ func TestDatasetAndBeforeAfter(t *testing.T) {
 	if dedupe.Passed {
 		t.Fatal("stale index already answered eventId")
 	}
-	if before.CriticalRegressions == 0 {
+	if before.CriticalFailures == 0 {
 		t.Fatal("expected the critical dedupe miss to count")
 	}
 }

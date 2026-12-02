@@ -290,7 +290,7 @@ func (s *Steps) commitCandidate(ctx context.Context, sha, root, proposalID strin
 			_ = s.Index.DropStage(ctx, s.Workspace, sha)
 			return before, after, err
 		}
-		if decisions.CriticalRegressions > 0 || regressed(before, after) {
+		if decisions.CriticalFailures > 0 || regressed(before, after) {
 			_ = s.Index.DropStage(ctx, s.Workspace, sha)
 			return before, after, ErrCriticalRegression
 		}
@@ -378,7 +378,7 @@ func (s *Steps) recordEval(ctx context.Context, proposalID, phase string, report
 			INSERT INTO evaluation_runs (
 				id, workspace_id, proposal_id, phase, knowledge_sha, passed, failed, critical_regressions, results
 			) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)
-		`, uuid.NewString(), s.Workspace, proposalID, phase, "proposal", report.Passed, report.Failed, report.CriticalRegressions, raw)
+		`, uuid.NewString(), s.Workspace, proposalID, phase, "proposal", report.Passed, report.Failed, report.CriticalFailures, raw)
 		return err
 	})
 }

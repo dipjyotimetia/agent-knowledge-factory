@@ -1183,7 +1183,7 @@
       "name": "Critical regressions",
       "unit": "count",
       "evidence": "operational-record",
-      "formula": "sum of critical regressions recorded in candidate evaluation receipts; promoted releases are reported separately (target: zero)",
+      "formula": "sum over candidate evaluation receipts of critical cases that passed in the receipt's baseline and fail in its candidate, matched by case id; promoted releases are reported separately (target: zero)",
       "cohort": "distinct candidate publication receipts created in [from, to) at or before as_of; promoted means a release was installed from that receipt",
       "sources": [
         "publication_receipts",
@@ -1192,10 +1192,11 @@
       ],
       "filters": [],
       "owner": "KF-22",
-      "version": 1,
+      "version": 2,
       "caveats": [
         "A count of recorded findings, not a rate. Zero over a non-empty set of receipts means none was recorded in them.",
-        "Retrieval regressions and replay regressions are counted on their own and never added together."
+        "Retrieval regressions and replay regressions are counted on their own and never added together.",
+        "A critical case that already failed at baseline is not a regression and is not counted. A receipt without a baseline report has none."
       ]
     },
     {

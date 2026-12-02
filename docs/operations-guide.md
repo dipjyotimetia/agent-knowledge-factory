@@ -259,7 +259,7 @@ Process environment overrides the YAML file passed with `-config`, `--config`, o
 | `TEMPORAL_TLS_KEY` | Client private key file | empty | `/secrets/temporal-client.key` |
 | `TEMPORAL_TLS_CA` | CA bundle file | empty | `/secrets/temporal-ca.pem` |
 | `TEMPORAL_TLS_SERVER_NAME` | TLS server name | empty | the frontend hostname |
-| `SEARCH_MODE` | Ranking mode on every process: `lexical`, `hashed-token` (alias `hybrid`), `sections` or `vector`. An unknown value stops the process. See [Retrieval](runbooks/retrieval.md) | `lexical` | `sections` |
+| `SEARCH_MODE` | Ranking mode on every process: `lexical`, `sections`, `vector` or `hybrid-rrf`. An unknown value stops the process, and so do the removed `hashed-token` and `hybrid`. See [Retrieval](runbooks/retrieval.md) | `lexical` | `sections` |
 | `SEARCH_SECTION_BYTES` | Largest section of an item indexed from now on, 256 to 16384 | `2048` | `1024` |
 | `SEARCH_MIN_COVERAGE` | Share of a query's words a section must match to be returned (0 to 1) | `0.5` | `0.6` |
 | `SEARCH_VECTOR_STRICT` | `1` makes an unavailable vector path a 503 `vector_unavailable` instead of a labelled fallback | unset | `1` |
@@ -715,7 +715,7 @@ Items may carry optional `x-akf-*` fields: `owner`, `domain`, `entity`, `scope`,
 The ranking, the section index, `knowledge.context`, release sessions, the benchmark and its measured results are in [Retrieval and context assembly](runbooks/retrieval.md). Day-2 points:
 
 - **Set `SEARCH_MODE` identically on `factoryd`, `factory-worker` and `kfactory`.** The release gate scores the candidate and the baseline with the worker's mode, and `factoryd` serves with its own. A mismatch makes the gate measure a ranking that does not serve. All binaries build their index with `retrieval.NewIndex`.
-- **Upgrade:** migration 019 is additive. Until a workspace publishes again, its items are read as one labelled legacy section each (`sections-not-indexed`). Switching `SEARCH_MODE` takes effect on the next process start and needs no reindex for `lexical` or `hashed-token`.
+- **Upgrade:** migration 019 is additive. Until a workspace publishes again, its items are read as one labelled legacy section each (`sections-not-indexed`). Switching `SEARCH_MODE` takes effect on the next process start and needs no reindex for `lexical`.
 - **Run the benchmark** after changing a mode, a weight or the corpus: `go test ./internal/retrieval -run '^Test34DBenchmarkReport$' -count=1 -v`. Put your own labelled queries in `curation.retrieval_cases` to make the release gate use them.
 - **Clients:** an agent should send back `release_session_id`. On 409 `revision_changed` it restarts from a fresh call. It must not retry the old identifier.
 - **Retention:** `knowledge_embeddings` holds numbers keyed by content digest. A workspace that no longer wants them deletes the rows (the runtime role may). Nothing writes them unless an operator wires an embedder and approves a data policy.
@@ -847,6 +847,6 @@ Evidence is a pinned, allowlisted snapshot. GitHub files, a Notion page, or a Sl
 
 `trace_ref` is a workspace-, run- and actor-scoped ID from a trusted local trace import. The canonical investigation adds sanitized human turns to curator feedback if the link still passes validation. See the [trace upgrade and import runbook](runbooks/trace-upgrade.md).
 
-`CURATION_INTERVAL` defaults to 24h. `SEARCH_MODE` defaults to full text; `hybrid` (`hashed-token`) reranks those hits locally by token overlap, and `sections` and `vector` are the KF-34 modes. `docs/sql/pgvector.sql` is not applied by `migrations/` and the vector mode does not need it.
+`CURATION_INTERVAL` defaults to 24h. `SEARCH_MODE` defaults to full text; `sections`, `vector` and `hybrid-rrf` are the KF-34 modes. The hashed-token rerank (`hybrid`, `hashed-token`) was removed. `docs/sql/pgvector.sql` is not applied by `migrations/` and the vector mode does not need it.
 
 Rollback does not revert Git. The sandbox CI job does not perform a live GitHub call. Live Notion, Slack, and pgvector are opt-in.
