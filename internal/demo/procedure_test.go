@@ -177,7 +177,7 @@ func newProcedureFixture(t *testing.T) *procedureFixture {
 	agentic := &workflows.Agentic{Budget: curator.Budget{}, Procedures: procedure.Synth{Policy: procedure.NewPolicy(f.tools), Owner: "banking-demo",
 		Clock: func() time.Time { return learningtest.Base.Add(7 * time.Hour) }}, ProcedureSource: f.procedures}
 	f.activities = &workflows.InvestigationActivities{Store: f.store, Agentic: agentic, Steps: workflows.Steps{
-		Workspace: f.ws, Gaps: f.gapStore, DB: app, Index: f.release.Index, Publication: f.release, Publisher: f.forge, Evidence: f.evidence, Procedures: f.procedures}}
+		Workspace: f.ws, Gaps: f.gapStore, DB: app, Publication: f.release, Publisher: f.forge, Evidence: f.evidence, Procedures: f.procedures}}
 	f.exp = experience.NewService(app, config.Experience{Enabled: true, RateEventsPerMinute: 100000})
 	f.exp.Clock = func() time.Time { return learningtest.Base.Add(6 * time.Hour) }
 	return f

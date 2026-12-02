@@ -45,26 +45,26 @@ func detailCount(t *testing.T, m learningmetrics.Metric, name string) int64 {
 // gap (its duplicate is not counted twice), retrieval events counted from the
 // log, and null, not zero, for the measures that have no data because the cycle
 // recorded no agent runs, no replay and no receipts of a release.
-func assertMeasuredDemoMetrics(ctx context.Context, t *testing.T, app *postgres.DB, link bool) {
+func assertMeasuredDemoMetrics(ctx context.Context, t *testing.T, app *postgres.DB, ws string, link bool) {
 	t.Helper()
-	svc := learningmetrics.New(app, "banking-demo", config.Metrics{MinSample: 1})
+	svc := learningmetrics.New(app, ws, config.Metrics{MinSample: 1})
 	now := time.Now().UTC()
 	rep, err := svc.Compute(ctx, learningmetrics.Params{From: now.Add(-6 * time.Hour), To: now.Add(time.Hour)})
 	if err != nil {
 		t.Fatal(err)
 	}
 	var canonical, events, verifiedEvents, mergeLinks int64
-	if err := app.WithWorkspace(ctx, "banking-demo", func(ctx context.Context, tx pgx.Tx) error {
-		if err := tx.QueryRow(ctx, `SELECT count(*) FROM gap_reports WHERE workspace_id='banking-demo' AND canonical_gap_id IS NULL`).Scan(&canonical); err != nil {
+	if err := app.WithWorkspace(ctx, ws, func(ctx context.Context, tx pgx.Tx) error {
+		if err := tx.QueryRow(ctx, `SELECT count(*) FROM gap_reports WHERE workspace_id=$1 AND canonical_gap_id IS NULL`, ws).Scan(&canonical); err != nil {
 			return err
 		}
-		if err := tx.QueryRow(ctx, `SELECT count(*) FROM query_logs WHERE workspace_id='banking-demo'`).Scan(&events); err != nil {
+		if err := tx.QueryRow(ctx, `SELECT count(*) FROM query_logs WHERE workspace_id=$1`, ws).Scan(&events); err != nil {
 			return err
 		}
-		if err := tx.QueryRow(ctx, `SELECT count(*) FROM gap_events WHERE workspace_id='banking-demo' AND to_state='verified'`).Scan(&verifiedEvents); err != nil {
+		if err := tx.QueryRow(ctx, `SELECT count(*) FROM gap_events WHERE workspace_id=$1 AND to_state='verified'`, ws).Scan(&verifiedEvents); err != nil {
 			return err
 		}
-		return tx.QueryRow(ctx, `SELECT count(*) FROM proposal_merge_links WHERE workspace_id='banking-demo'`).Scan(&mergeLinks)
+		return tx.QueryRow(ctx, `SELECT count(*) FROM proposal_merge_links WHERE workspace_id=$1`, ws).Scan(&mergeLinks)
 	}); err != nil {
 		t.Fatal(err)
 	}

@@ -4,47 +4,11 @@ import (
 	"context"
 
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/curator"
-	"github.com/jackc/pgx/v5"
 )
 
-// EvidenceLoader fetches pinned sources. The worker sets it so each cadence run refetches.
+// EvidenceLoader fetches pinned sources. An investigation attempt snapshots
+// what it returns once, in its prepare step.
 type EvidenceLoader func(context.Context) ([]curator.Evidence, error)
-
-func (s *Steps) RefreshEvidence(ctx context.Context) error {
-	if s.FetchEvidence == nil {
-		return nil
-	}
-	_, err := s.FetchEvidence(ctx)
-	return err
-}
-
-// ListOpen returns gap ids that have not yet reached a proposal.
-func (s *Steps) ListOpen(ctx context.Context) ([]string, error) {
-	if s.DB == nil {
-		return nil, nil
-	}
-	var ids []string
-	err := s.DB.WithWorkspace(ctx, s.Workspace, func(ctx context.Context, tx pgx.Tx) error {
-		rows, err := tx.Query(ctx, `
-			SELECT id::text FROM gap_reports
-			WHERE workspace_id = $1 AND state IN ('new', 'triaged')
-			ORDER BY created_at
-		`, s.Workspace)
-		if err != nil {
-			return err
-		}
-		defer rows.Close()
-		for rows.Next() {
-			var id string
-			if err := rows.Scan(&id); err != nil {
-				return err
-			}
-			ids = append(ids, id)
-		}
-		return rows.Err()
-	})
-	return ids, err
-}
 
 // RaiseContradictions runs the KF-33 knowledge scan: it extracts the claims of
 // the active release, records the distinct conflicts and runs the review

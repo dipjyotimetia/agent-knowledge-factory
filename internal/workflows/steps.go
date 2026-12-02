@@ -1,6 +1,6 @@
-// Package workflows turns a gap into a pull request and publishes only after
-// a verified merge commit. The sync runner and the Temporal workflow call the
-// same steps.
+// Package workflows turns a gap into a pull request through the V2
+// investigation workflow. Publication happens only after a verified merge
+// commit, in the publication service.
 package workflows
 
 import (
@@ -8,31 +8,20 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
-	"maps"
-	"os"
-	"path"
-	"path/filepath"
 	"strings"
 
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/audit"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/curator"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/domain"
-	"github.com/dipjyotimetia/agent-knowledge-factory/internal/evaluations"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/feedback"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/gaps"
-	"github.com/dipjyotimetia/agent-knowledge-factory/internal/index"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/investigation"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/knowledge/dataaccess"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/policy"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/publication"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/publish"
-	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 )
-
-// SignalReview is the durable signal sent by a verified webhook.
-const SignalReview = "review"
 
 // ReviewSignal is what a human did. The alias keeps Temporal payloads identical
 // to the historical workflow type.
@@ -40,30 +29,24 @@ type ReviewSignal = domain.ReviewSignal
 
 // Steps are the side effects of curation.
 type Steps struct {
-	Workspace     string
-	KnowledgeRoot string
-	Gaps          *gaps.Service
-	DB            interface {
+	Workspace string
+	Gaps      *gaps.Service
+	DB        interface {
 		WithWorkspace(ctx context.Context, workspaceID string, fn func(context.Context, pgx.Tx) error) error
 	}
-	Index            *index.Service
 	Publication      *publication.Service
 	Publisher        publish.Publisher
 	Evidence         []curator.Evidence
 	Rules            []curator.Rule
-	Advisor          curator.Modeler
-	MaxModelCalls    int
 	MaxSourceFetches int
-	MaxTokens        int
-	CasesPath        string
 	// DataAccess is the contract policy (KF-32). The zero value is the default.
 	DataAccess    dataaccess.Policy
 	FetchEvidence EvidenceLoader
 	// KnowledgeScan is the KF-33 claim, conflict and review scan of the active
 	// release. Nil skips it.
 	KnowledgeScan func(context.Context) error
-	// Agentic, when set on an investigation attempt, replaces the direct
-	// call to the deterministic curator with the bounded investigation.
+	// Agentic is the bounded curator (KF-28) of an investigation attempt.
+	// Prepare refuses to run without it.
 	Agentic *Agentic
 	// Procedures identifies gaps made from mined procedures (KF-30), so their
 	// skills get the extra validation. Nil applies it to tagged skills only.
@@ -98,28 +81,19 @@ type Prepared struct {
 	Files    map[string]string
 	PropID   string
 	BaseSHA  string
-	Branch   string
 }
 
-// Opened is a pull request waiting for a human.
-type Opened struct {
-	Prepared
-	Number  int
-	URL     string
-	HeadSHA string
-	Branch  string
-}
+// errNoAttempt means Prepare ran outside an investigation attempt or without
+// the bounded curator. Only InvestigationActivities builds such steps.
+var errNoAttempt = errors.New("prepare needs an investigation attempt and the bounded curator")
 
-// Published is the result of the merge check.
-type Published struct {
-	Published bool
-	Revision  string
-	State     string
-}
-
-// Prepare gathers evidence, proposes, and moves the gap. It does not open a PR
-// unless the decision is update; the caller does that in Open.
+// Prepare runs the bounded curator for one investigation attempt, stores the
+// proposal and moves the gap. It does not open a pull request: the
+// investigation's open step does that.
 func (s *Steps) Prepare(ctx context.Context, gapID string) (Prepared, error) {
+	if s.Agentic == nil || s.attemptID == "" {
+		return Prepared{}, errNoAttempt
+	}
 	gap, err := s.Gaps.Status(ctx, s.Workspace, gapID)
 	if err != nil {
 		return Prepared{}, err
@@ -155,56 +129,24 @@ func (s *Steps) Prepare(ctx context.Context, gapID string) (Prepared, error) {
 	if err != nil {
 		return Prepared{}, err
 	}
-	var observations []string
 	if s.attemptFeedback != nil {
-		observations, err = s.attemptFeedback(ctx)
-		if err != nil {
-			return Prepared{}, err
-		}
-		if s.attemptFeedbackIDs != nil {
-			if s.offeredFeedback, err = s.attemptFeedbackIDs(ctx); err != nil {
-				return Prepared{}, err
-			}
-		}
-	} else if s.Feedback != nil && s.Feedback.DB != nil {
-		observations, err = s.relevantFeedback(ctx, gap)
-		if err != nil {
+		// Selecting the attempt's feedback also records which feedback and which
+		// trace the attempt was offered. The curator reads them by id.
+		if _, err = s.attemptFeedback(ctx); err != nil {
 			return Prepared{}, err
 		}
 	}
-	var suggested *curator.Edit
-	if gap.Report.Suggested != nil {
-		suggested = &curator.Edit{Path: gap.Report.Suggested.Path, Old: gap.Report.Suggested.Old, New: gap.Report.Suggested.New}
-	}
-	if s.Agentic != nil && s.attemptID != "" {
-		decision, err := s.investigate(ctx, gap, base, files)
-		if err != nil {
+	if s.attemptFeedbackIDs != nil {
+		if s.offeredFeedback, err = s.attemptFeedbackIDs(ctx); err != nil {
 			return Prepared{}, err
 		}
-		s.citedFeedback = citedFeedback(decision, s.offeredFeedback)
-		return s.finishPrepare(ctx, gapID, base, files, decision.Proposal())
 	}
-	prop, err := curator.Propose(ctx, curator.Request{
-		GapID:         gapID,
-		Category:      gap.Report.Category,
-		Summary:       gap.Report.Summary,
-		Observed:      gap.Report.Observed,
-		Expected:      gap.Report.Expected,
-		Suggested:     suggested,
-		Feedback:      observations,
-		Files:         files,
-		Evidence:      s.Evidence,
-		Rules:         s.Rules,
-		Advisor:       s.Advisor,
-		MaxModelCalls: s.MaxModelCalls,
-		MaxTokens:     s.MaxTokens,
-		DataAccess:    &curator.DataAccessGate{Policy: s.DataAccess},
-	})
+	decision, err := s.investigate(ctx, gap, base, files)
 	if err != nil {
 		return Prepared{}, err
 	}
-	s.citedFeedback = s.offeredFeedback
-	return s.finishPrepare(ctx, gapID, base, files, prop)
+	s.citedFeedback = citedFeedback(decision, s.offeredFeedback)
+	return s.finishPrepare(ctx, gapID, base, files, decision.Proposal())
 }
 
 // citedFeedback is what a decision used as leads. The deterministic extractor
@@ -221,35 +163,9 @@ func citedFeedback(d curator.ProposalDecision, offered []string) []string {
 	return offered
 }
 
-// relevantFeedback is the legacy (non-attempt) selection. It uses the same
-// scoped query as an attempt: the gap's own knowledge refs and run at the
-// published release, never every unread observation in the workspace.
-func (s *Steps) relevantFeedback(ctx context.Context, gap domain.Gap) ([]string, error) {
-	release, err := s.Feedback.PublishedRelease(ctx, s.Workspace)
-	if err != nil {
-		return nil, err
-	}
-	var runs []string
-	if gap.Report.AgentRunID != "" {
-		runs = []string{gap.Report.AgentRunID}
-	}
-	picked, err := s.Feedback.ListRelevantFeedback(ctx, s.Workspace, "", feedback.Workspace(s.Workspace), gap.Report.KnowledgeRefs, runs, release)
-	if err != nil {
-		return nil, err
-	}
-	var out []string
-	s.offeredFeedback = nil
-	for _, f := range picked {
-		out = append(out, f.Observation)
-		s.offeredFeedback = append(s.offeredFeedback, f.ID)
-	}
-	return out, nil
-}
-
 // finishPrepare moves the gap and stores the proposal for any curator result.
 func (s *Steps) finishPrepare(ctx context.Context, gapID, base string, files map[string]string, prop curator.Proposal) (Prepared, error) {
-	gap, err := s.Gaps.Status(ctx, s.Workspace, gapID)
-	if err != nil {
+	if _, err := s.Gaps.Status(ctx, s.Workspace, gapID); err != nil {
 		return Prepared{}, err
 	}
 	prop = curator.Screen(files, prop, 0)
@@ -272,14 +188,6 @@ func (s *Steps) finishPrepare(ctx context.Context, gapID, base string, files map
 		return prepared, nil
 	}
 	prepared.PropID = s.attemptID
-	if prepared.PropID == "" {
-		prepared.PropID = proposalID(s.Workspace, gapID)
-	}
-	if s.attemptID == "" {
-		if err := s.persistEvidence(ctx, gap, prepared.Proposal); err != nil {
-			return Prepared{}, err
-		}
-	}
 	if err := s.upsertProposal(ctx, prepared); err != nil {
 		return Prepared{}, err
 	}
@@ -295,258 +203,6 @@ func (s *Steps) finishPrepare(ctx context.Context, gapID, base string, files map
 	}
 	prepared.State = current.State
 	return prepared, nil
-}
-
-// Open creates the pull request and waits for review. It does not merge.
-func (s *Steps) Open(ctx context.Context, prepared Prepared) (Opened, error) {
-	if !actionable(prepared.Decision) {
-		return Opened{Prepared: prepared}, nil
-	}
-	if prepared.PropID == "" {
-		return Opened{}, fmt.Errorf("refusing to open a pull request without a persisted proposal")
-	}
-	if existing, ok, err := s.loadOpened(ctx, prepared); err != nil {
-		return Opened{}, err
-	} else if ok {
-		return existing, nil
-	}
-	files, diff, err := proposalEdits(prepared)
-	if err != nil {
-		return Opened{}, err
-	}
-	expectedBase := prepared.BaseSHA
-	if expectedBase == "" {
-		// A filesystem corpus has no commit SHA. Pin the request to the forge
-		// head instead of the removed unpinned contents API. No head is an error.
-		if s.Publisher == nil {
-			return Opened{}, errors.New("pinned base required")
-		}
-		head, err := s.Publisher.DefaultHead(ctx)
-		if err != nil || head == "" {
-			return Opened{}, errors.New("pinned base required")
-		}
-		expectedBase = head
-	}
-	title := "Knowledge: " + prepared.Proposal.Claims[0].Claim
-	body := prBodyWith(prepared.Proposal, diff, s.reviewNote(ctx))
-	if err := scanPullRequest(title, body, files); err != nil {
-		return Opened{}, err
-	}
-
-	var treeDigest string
-	var gateErr error
-	if s.Publication != nil {
-		full := maps.Clone(prepared.Files)
-		maps.Copy(full, files)
-		if err := s.Publication.PinProposal(ctx, prepared.PropID, prepared.BaseSHA); err != nil {
-			return Opened{}, err
-		}
-		receipt, err := s.Publication.EvaluateCandidate(ctx, prepared.PropID, prepared.BaseSHA, full)
-		treeDigest, gateErr = receipt.TreeDigest, err
-	} else {
-		gateErr = s.vetProposal(ctx, prepared, files)
-	}
-	if err := gateErr; err != nil {
-		if errors.Is(err, ErrCriticalRegression) {
-			_, _ = s.Gaps.Transition(ctx, s.Workspace, prepared.GapID, domain.StateFailed, "evaluator", err.Error())
-		}
-		return Opened{}, err
-	}
-	branch := prepared.Branch
-	if branch == "" {
-		branch = "curator/" + prepared.GapID
-	}
-	result, err := s.Publisher.CreatePullRequest(ctx, publish.Request{
-		ExpectedBase: expectedBase, TreeDigest: treeDigest,
-		Title:  title,
-		Body:   body,
-		Branch: branch,
-		Files:  files,
-	})
-	if err != nil {
-		return Opened{}, err
-	}
-	if s.Publication != nil {
-		err = s.Publication.RecordMapping(ctx, prepared.PropID, prepared.BaseSHA, result)
-	} else {
-		err = s.recordPullRequest(ctx, prepared.PropID, result)
-	}
-	if err != nil {
-		return Opened{}, err
-	}
-	s.considerAutoMerge(ctx, prepared, result.Number, result.HeadSHA, s.Publication != nil)
-	current, err := s.Gaps.Status(ctx, s.Workspace, prepared.GapID)
-	if err != nil {
-		return Opened{}, err
-	}
-	if domain.CanTransition(current.State, domain.StateAwaitingReview) {
-		if _, err := s.Gaps.Transition(ctx, s.Workspace, prepared.GapID, domain.StateAwaitingReview, "curator", result.URL); err != nil {
-			return Opened{}, err
-		}
-	}
-	opened := Opened{Prepared: prepared, Number: result.Number, URL: result.URL, HeadSHA: result.HeadSHA, Branch: branch}
-	opened.Files = files
-	return opened, nil
-}
-
-// Publish reindexes only when the default branch head is the claimed merge SHA.
-func (s *Steps) Publish(ctx context.Context, opened Opened, signal ReviewSignal) (Published, error) {
-	current, err := s.Gaps.Status(ctx, s.Workspace, opened.GapID)
-	if err != nil {
-		return Published{}, err
-	}
-	if current.State == domain.StatePublished || current.State == domain.StateVerified {
-		return Published{Published: true, Revision: signal.MergeSHA, State: current.State}, nil
-	}
-	if signal.Rejected || !signal.Merged {
-		reason := signal.Reason
-		if reason == "" {
-			reason = "review rejected"
-		}
-		next, err := s.Gaps.Transition(ctx, s.Workspace, opened.GapID, domain.StateRejected, "reviewer", reason)
-		if err != nil {
-			return Published{}, err
-		}
-		// A rejected proposal consumes no feedback. It stays available, and it
-		// cannot produce another proposal without new authoritative evidence.
-		if err := s.disposeFeedback(ctx, opened.PropID, feedback.DispositionRejected); err != nil {
-			return Published{}, err
-		}
-		return Published{State: next.State}, nil
-	}
-	if s.Publication != nil {
-		if err := s.captureMerged(ctx, opened, signal); err != nil {
-			return Published{}, err
-		}
-		_, err := s.Publication.RequestRelease(ctx, publication.Request{Trigger: "pr-merge", GapID: opened.GapID, PRNumber: opened.Number})
-		return Published{State: current.State}, err
-	}
-	head, err := s.Publisher.DefaultHead(ctx)
-	if err != nil {
-		return Published{}, err
-	}
-	if head == "" || head != signal.MergeSHA {
-		return Published{}, publish.ErrNotMerged
-	}
-	merged, err := s.Publisher.Tree(ctx, signal.MergeSHA)
-	if err != nil {
-		return Published{}, err
-	}
-	root, err := materialize(s.KnowledgeRoot, merged)
-	if err != nil {
-		return Published{}, err
-	}
-	defer os.RemoveAll(root)
-	if _, err := s.Gaps.Status(ctx, s.Workspace, opened.GapID); err != nil {
-		return Published{}, err
-	}
-	// A gap is verified only through explicit case links an operator recorded.
-	// Nothing is inferred from the words of the gap or of a case answer (KF-35).
-	var targeted []string
-	executionClaim := false
-	if s.CasesPath != "" {
-		if _, err := evaluations.Load(s.CasesPath); err != nil {
-			return Published{}, err
-		}
-		targeted, executionClaim, err = s.explicitTargets(ctx, opened.GapID)
-		if err != nil {
-			return Published{}, err
-		}
-	}
-	if err := s.captureMerged(ctx, opened, signal); err != nil {
-		return Published{}, err
-	}
-	before, after, err := s.commitCandidate(ctx, signal.MergeSHA, root, opened.PropID)
-	if err != nil {
-		if errors.Is(err, ErrCriticalRegression) {
-			_, _ = s.Gaps.Transition(ctx, s.Workspace, opened.GapID, domain.StateFailed, "evaluator", err.Error())
-		}
-		return Published{}, err
-	}
-	current, err = s.Gaps.Status(ctx, s.Workspace, opened.GapID)
-	if err != nil {
-		return Published{}, err
-	}
-	if domain.CanTransition(current.State, domain.StateAccepted) {
-		if _, err := s.Gaps.Transition(ctx, s.Workspace, opened.GapID, domain.StateAccepted, "reviewer", "merge commit verified"); err != nil {
-			return Published{}, err
-		}
-		current.State = domain.StateAccepted
-	}
-	if !domain.CanTransition(current.State, domain.StatePublished) {
-		return Published{Published: true, Revision: signal.MergeSHA, State: current.State}, nil
-	}
-	next, err := s.Gaps.Transition(ctx, s.Workspace, opened.GapID, domain.StatePublished, "publisher", signal.MergeSHA)
-	if err != nil {
-		return Published{}, err
-	}
-	// A gap that claims an execution improvement is not verified by retrieval
-	// proof. This path has no replay, so it stays published.
-	if s.CasesPath != "" && !executionClaim && evaluations.ProvesImprovement(before, after, targeted) && domain.CanTransition(next.State, domain.StateVerified) {
-		verified, err := s.Gaps.Transition(ctx, s.Workspace, opened.GapID, domain.StateVerified, "evaluator", "targeted case improved")
-		if err != nil {
-			return Published{}, err
-		}
-		next = verified
-	}
-	return Published{Published: true, Revision: signal.MergeSHA, State: next.State}, nil
-}
-
-// captureMerged records the semantic diff of human edits of a merged proposal
-// once the default branch head is the claimed merge commit, then marks the
-// proposal's cited feedback merged. It writes nothing for an unverified merge.
-func (s *Steps) captureMerged(ctx context.Context, opened Opened, signal ReviewSignal) error {
-	if s.Feedback == nil || s.Feedback.DB == nil || s.Publisher == nil || signal.MergeSHA == "" {
-		return nil
-	}
-	head, err := s.Publisher.DefaultHead(ctx)
-	if err != nil {
-		return err
-	}
-	if head != signal.MergeSHA {
-		return nil
-	}
-	var base map[string]string
-	if opened.BaseSHA != "" {
-		base, err = s.Publisher.Tree(ctx, opened.BaseSHA)
-	} else {
-		// A local fixture run has no pinned base commit. The edits are applied
-		// to the local corpus and only the edited paths are compared.
-		_, base, err = s.proposalCorpus(ctx)
-	}
-	if err != nil {
-		return err
-	}
-	edits, _, err := proposalEdits(Prepared{Proposal: opened.Proposal, Files: base})
-	if err != nil {
-		return err
-	}
-	headSHA := signal.HeadSHA
-	if headSHA == "" {
-		headSHA = opened.HeadSHA
-		// The signal does not always carry the head. The forge knows the pull
-		// request's final head, which is what the reviewer approved.
-		if forge, ok := s.Publisher.(interface {
-			PullRequest(context.Context, int) (publish.PullRequest, error)
-		}); ok && opened.Number > 0 {
-			if pr, err := forge.PullRequest(ctx, opened.Number); err == nil && pr.HeadSHA != "" {
-				headSHA = pr.HeadSHA
-			}
-		}
-	}
-	if _, err := captureReview(ctx, s.Feedback, s.Publisher, s.Workspace, opened.PropID, edits,
-		reviewedPR{Number: opened.Number, BaseSHA: opened.BaseSHA, HeadSHA: headSHA, MergeSHA: signal.MergeSHA}, s.ReviewAttribution); err != nil {
-		return err
-	}
-	return s.disposeFeedback(ctx, opened.PropID, feedback.DispositionMerged)
-}
-
-func (s *Steps) disposeFeedback(ctx context.Context, proposalID string, to feedback.Disposition) error {
-	if s.Feedback == nil || s.Feedback.DB == nil || proposalID == "" {
-		return nil
-	}
-	_, err := s.Feedback.Dispose(ctx, s.Workspace, proposalID, to)
-	return err
 }
 
 func (s *Steps) upsertProposal(ctx context.Context, prepared Prepared) error {
@@ -681,41 +337,6 @@ func (s *Steps) loadPrepared(ctx context.Context, gap domain.Gap) (Prepared, err
 	return Prepared{GapID: gap.ID, Decision: prop.Decision, State: gap.State, Proposal: prop, Files: files, PropID: propID, BaseSHA: base}, nil
 }
 
-func (s *Steps) loadOpened(ctx context.Context, prepared Prepared) (Opened, bool, error) {
-	if s.DB == nil || prepared.PropID == "" {
-		return Opened{}, false, nil
-	}
-	var url, branch, head string
-	var number int
-	err := s.DB.WithWorkspace(ctx, s.Workspace, func(ctx context.Context, tx pgx.Tx) error {
-		return tx.QueryRow(ctx, `
-			SELECT coalesce(git_pr_url, ''), coalesce(git_branch, ''), coalesce(head_sha, ''), coalesce(git_pr_number, 0)
-			FROM proposals WHERE id = $1
-		`, prepared.PropID).Scan(&url, &branch, &head, &number)
-	})
-	if errors.Is(err, pgx.ErrNoRows) || (err == nil && url == "") {
-		return Opened{}, false, nil
-	}
-	if err != nil {
-		return Opened{}, false, err
-	}
-	return Opened{Prepared: prepared, Number: number, URL: url, HeadSHA: head, Branch: branch}, true, nil
-}
-
-func (s *Steps) recordPullRequest(ctx context.Context, proposalID string, result publish.Result) error {
-	if s.DB == nil || proposalID == "" {
-		return nil
-	}
-	return s.DB.WithWorkspace(ctx, s.Workspace, func(ctx context.Context, tx pgx.Tx) error {
-		_, err := tx.Exec(ctx, `
-			UPDATE proposals
-			SET git_pr_url = $2, git_branch = $3, head_sha = $4, git_pr_number = $5, approval_status = 'open', updated_at = now()
-			WHERE id = $1
-		`, proposalID, result.URL, result.Branch, result.HeadSHA, result.Number)
-		return err
-	})
-}
-
 func actionable(decision string) bool {
 	return decision == "update" || decision == "create-skill" || decision == curator.DecisionRetire
 }
@@ -819,10 +440,6 @@ func editDiff(prop curator.Proposal) string {
 	return b.String()
 }
 
-func proposalID(workspace, gapID string) string {
-	return uuid.NewSHA1(uuid.MustParse("6ba7b811-9dad-11d1-80b4-00c04fd430c8"), []byte(workspace+"/"+gapID)).String()
-}
-
 // procedureReviewText is the fixed guidance a reviewer sees on a mined skill.
 const procedureReviewText = "Reviewer: this skill was mined from repeated verified runs. Confirm each numbered step against the cited source span. " +
 	"Confirm the access, expected-output, abort and safety sentences yourself: they are not machine-verified. " +
@@ -873,103 +490,12 @@ func prBodyWith(prop curator.Proposal, diff, note string) string {
 	return b.String()
 }
 
-func readTree(root string) (map[string]string, error) {
-	base, err := os.OpenRoot(root)
-	if err != nil {
-		return nil, err
-	}
-	defer base.Close()
-	var rels []string
-	err = filepath.WalkDir(root, func(path string, entry os.DirEntry, walkErr error) error {
-		if walkErr != nil || entry.IsDir() || strings.HasPrefix(entry.Name(), ".") {
-			return walkErr
-		}
-		rel, err := filepath.Rel(root, path)
-		if err != nil {
-			return err
-		}
-		rel, err = safeRel(rel)
-		if err != nil {
-			return err
-		}
-		rels = append(rels, rel)
-		return nil
-	})
-	if err != nil {
-		return nil, err
-	}
-	out := map[string]string{}
-	for _, rel := range rels {
-		body, err := readRoot(base, rel)
-		if err != nil {
-			return nil, err
-		}
-		out[rel] = string(body)
-	}
-	return out, nil
-}
-
-func materialize(root string, overlays map[string]string) (string, error) {
-	files, err := readTree(root)
-	if err != nil {
-		return "", err
-	}
-	for rel, body := range overlays {
-		rel, err = safeRel(rel)
-		if err != nil {
-			return "", err
-		}
-		files[rel] = body
-	}
-	dest, err := os.MkdirTemp("", "akf-publish-")
-	if err != nil {
-		return "", err
-	}
-	tree, err := os.OpenRoot(dest)
-	if err != nil {
-		return "", err
-	}
-	defer tree.Close()
-	for rel, body := range files {
-		if dir := path.Dir(rel); dir != "." {
-			if err := tree.MkdirAll(dir, 0o750); err != nil {
-				return "", err
-			}
-		}
-		if err := tree.WriteFile(rel, []byte(body), 0o600); err != nil {
-			return "", err
-		}
-	}
-	return dest, nil
-}
-
-func readRoot(base *os.Root, rel string) ([]byte, error) {
-	file, err := base.Open(rel)
-	if err != nil {
-		return nil, err
-	}
-	defer file.Close()
-	return io.ReadAll(io.LimitReader(file, 8<<20))
-}
-
-func safeRel(rel string) (string, error) {
-	rel = filepath.ToSlash(filepath.Clean(rel))
-	if rel == "." || rel == "" || rel == ".." || strings.HasPrefix(rel, "../") || strings.Contains(rel, "/../") || filepath.IsAbs(rel) {
-		return "", fmt.Errorf("refusing path %q", rel)
-	}
-	return rel, nil
-}
-
+// proposalCorpus is the attempt's pinned base tree.
 func (s *Steps) proposalCorpus(ctx context.Context) (string, map[string]string, error) {
-	if s.loadCorpus != nil {
-		return s.loadCorpus(ctx)
+	if s.loadCorpus == nil {
+		return "", nil, errNoAttempt
 	}
-	if s.Publication != nil {
-		base, files, err := s.Publication.ProposalBase(ctx)
-		return base.SHA, files, err
-	}
-	files, err := readTree(s.KnowledgeRoot)
-	return "", files, err
+	return s.loadCorpus(ctx)
 }
 
 func proposalEdits(prepared Prepared) (map[string]string, string, error) {
@@ -992,35 +518,4 @@ func proposalEdits(prepared Prepared) (map[string]string, string, error) {
 		fmt.Fprintf(&diff, "--- a/%s\n+++ b/%s\n-%s\n+%s\n", edit.Path, edit.Path, edit.Old, edit.New)
 	}
 	return files, diff.String(), nil
-}
-
-// explicitTargets returns the retrieval cases explicitly linked to a gap, and
-// whether the gap also has an execution link, which retrieval proof cannot
-// satisfy.
-func (s *Steps) explicitTargets(ctx context.Context, gapID string) ([]string, bool, error) {
-	if s.DB == nil {
-		return nil, false, nil
-	}
-	var ids []string
-	var execution bool
-	err := s.DB.WithWorkspace(ctx, s.Workspace, func(ctx context.Context, tx pgx.Tx) error {
-		rows, err := tx.Query(ctx, `SELECT case_id FROM gap_retrieval_cases WHERE workspace_id=$1 AND gap_id=$2::uuid ORDER BY case_id`, s.Workspace, gapID)
-		if err != nil {
-			return err
-		}
-		defer rows.Close()
-		for rows.Next() {
-			var id string
-			if err := rows.Scan(&id); err != nil {
-				return err
-			}
-			ids = append(ids, id)
-		}
-		if err := rows.Err(); err != nil {
-			return err
-		}
-		rows.Close()
-		return tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM gap_evaluation_links WHERE workspace_id=$1 AND gap_id=$2::uuid)`, s.Workspace, gapID).Scan(&execution)
-	})
-	return ids, execution, err
 }

@@ -148,7 +148,7 @@ func main() {
 		log.Error("curation schedule", "err", err)
 	}
 
-	calls, fetches, tokens := cfg.Curation.Limits()
+	_, fetches, _ := cfg.Curation.Limits()
 	contractPolicy, err := cfg.DataAccess.Policy()
 	if err != nil {
 		log.Error("data access policy", "err", err)
@@ -163,17 +163,12 @@ func main() {
 		},
 		DataAccess:       contractPolicy,
 		Workspace:        cfg.Workspace.ID,
-		KnowledgeRoot:    cfg.Workspace.KnowledgeRoot,
 		Gaps:             gaps.NewService(db),
 		DB:               db,
-		Index:            knowledge,
 		Publication:      releases,
 		Publisher:        releases.Forge,
 		Rules:            rules,
-		MaxModelCalls:    calls,
 		MaxSourceFetches: fetches,
-		MaxTokens:        tokens,
-		CasesPath:        cfg.Curation.CasesPath,
 		FetchEvidence: func(ctx context.Context) ([]curator.Evidence, error) {
 			return workflows.EvidenceFromConfig(ctx, cfg, os.Getenv)
 		},

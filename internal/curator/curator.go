@@ -74,12 +74,6 @@ type Source struct {
 	Digest   string `json:"digest"`
 }
 
-// Modeler is an optional provider used only after the deterministic rules abstain.
-// Implementations must call Validate and must not treat model text as evidence.
-type Modeler interface {
-	Propose(ctx context.Context, req Request) (Proposal, error)
-}
-
 // Request is everything the curator may see. Golden answers must not be copied in.
 type Request struct {
 	GapID     string
@@ -95,10 +89,6 @@ type Request struct {
 	// StrictSuggested stops a suggested edit from being authorised by a token
 	// that merely occurs in evidence. The edit text must appear verbatim.
 	StrictSuggested bool
-	Advisor         Modeler
-	MaxModelCalls   int
-	ModelCalls      int
-	MaxTokens       int
 	// Now is the clock for review dates. Zero means time.Now.
 	Now time.Time
 	// DataAccess configures contract validation (KF-32). Nil is the default.
@@ -249,17 +239,6 @@ func Propose(ctx context.Context, req Request) (Proposal, error) {
 				prop.Decision = "insufficient-evidence"
 				prop.Conflicts = append(prop.Conflicts, "data-access: "+abstained)
 			}
-		}
-		if req.Advisor != nil && (prop.Decision == "no-change" || prop.Decision == "insufficient-evidence") {
-			if req.MaxModelCalls > 0 && req.ModelCalls >= req.MaxModelCalls {
-				prop.Conflicts = append(prop.Conflicts, "model budget exhausted")
-				return prop, nil
-			}
-			advised, err := req.Advisor.Propose(ctx, req)
-			if err != nil {
-				return Proposal{}, err
-			}
-			return advised, nil
 		}
 		return prop, nil
 	}

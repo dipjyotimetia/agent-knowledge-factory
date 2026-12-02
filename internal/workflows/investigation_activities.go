@@ -37,8 +37,9 @@ type InvestigationActivities struct {
 	Reminder    time.Duration
 	ParkAfter   time.Duration
 	PauseIntake bool
-	// Agentic enables the bounded curator for attempts (KF-28). Without it an
-	// attempt uses the deterministic rules and the legacy advisor only.
+	// Agentic is the bounded curator for attempts (KF-28). The prepare step
+	// refuses to run without it. A nil Provider leaves the configured
+	// deterministic extractors as the only proposal source.
 	// BoundWorkspace refuses an activity whose input names another workspace.
 	BoundWorkspace string
 	Agentic        *Agentic
@@ -62,9 +63,6 @@ func (a *InvestigationActivities) PrepareInvestigation(ctx context.Context, in i
 		}
 		steps := a.attemptSteps(in)
 		steps.Evidence = evidence
-		if steps.Advisor != nil && steps.Agentic == nil {
-			steps.Advisor = reservedModel{store: a.Store, in: in, next: steps.Advisor, limit: steps.MaxModelCalls}
-		}
 		prepared, err := steps.Prepare(ctx, in.GapID)
 		if err != nil {
 			return err
@@ -287,46 +285,6 @@ func investigationRetryDelay(attempt int32) time.Duration {
 		delay += time.Duration(binary.LittleEndian.Uint16(bytes[:])%500) * time.Millisecond
 	}
 	return delay
-}
-
-type reservedModel struct {
-	store investigation.Store
-	in    investigation.Input
-	next  curator.Modeler
-	limit int
-}
-
-func (m reservedModel) Propose(ctx context.Context, req curator.Request) (curator.Proposal, error) {
-	raw, err := json.Marshal(struct {
-		Summary, Observed, Expected string
-		Evidence                    []curator.Evidence
-		Feedback                    []string
-	}{
-		req.Summary, req.Observed, req.Expected, req.Evidence, req.Feedback})
-	if err != nil {
-		return curator.Proposal{}, err
-	}
-	digest := publication.Digest(raw)
-	if result, ok, err := m.store.ModelResult(ctx, m.in, digest); ok || err != nil {
-		return result, err
-	}
-	if err = m.store.ReserveModel(ctx, m.in, digest, m.limit); err != nil {
-		return curator.Proposal{}, err
-	}
-	prop, err := m.next.Propose(ctx, req)
-	if err != nil {
-		return prop, err
-	}
-	prop.SourceRevisions = nil
-	for _, ev := range req.Evidence {
-		if ev.Classification == "contract" || ev.Classification == "policy" {
-			prop.SourceRevisions = append(prop.SourceRevisions, curator.Source{Location: ev.Location, Revision: ev.Revision, Digest: ev.Digest})
-		}
-	}
-	if err := curator.Validate(req, prop); err != nil {
-		return curator.Proposal{}, publication.ErrRejected
-	}
-	return prop, m.store.CompleteModel(ctx, m.in, digest, prop)
 }
 
 func safeActivityError(err error) error {
