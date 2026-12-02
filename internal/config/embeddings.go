@@ -5,6 +5,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/dipjyotimetia/agent-knowledge-factory/sdk/go/akfsource"
 )
 
 // Embeddings is the optional embedding provider. Provider is empty (off),
@@ -120,7 +122,8 @@ func (e Embeddings) validate() error {
 	if strings.Contains(e.BaseURL, "@") || strings.Contains(strings.ToLower(e.BaseURL), "api_key=") {
 		return fmt.Errorf("embeddings.base_url must not carry credentials")
 	}
-	if e.CredentialRef == "" || !credentialRefPattern.MatchString(e.CredentialRef) {
+	ref, err := akfsource.ParseSecretRef(e.CredentialRef)
+	if err != nil || ref.Kind != akfsource.SecretEnv {
 		return fmt.Errorf("embeddings.credential_ref must be env:NAME")
 	}
 	if e.Dimensions < 1 || e.Dimensions > 4096 {

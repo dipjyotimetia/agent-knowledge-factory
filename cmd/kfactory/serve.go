@@ -19,6 +19,7 @@ import (
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/otelx"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/retrieval"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/runtime"
+	"github.com/dipjyotimetia/agent-knowledge-factory/internal/sources"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/storage/postgres"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/workflows"
 	"github.com/spf13/cobra"
@@ -75,6 +76,7 @@ func newServe() *cobra.Command {
 			srv.Experience = experience.NewService(db, cfg.Experience)
 			srv.WebhookSecret = os.Getenv("GITHUB_WEBHOOK_SECRET")
 			srv.ReviewWorkspace = cfg.Workspace.ID
+			srv.SourceEvents = &sources.WebhookIngest{DB: db, Lookup: os.Getenv}
 			if cfg.Workspace.ID != "" {
 				srv.Publication, _ = runtime.NewPublication(cfg, db, knowledge, os.Getenv)
 			}

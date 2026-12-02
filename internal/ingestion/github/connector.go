@@ -14,6 +14,7 @@ import (
 
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/ingestion"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/ingestion/safehttp"
+	"github.com/dipjyotimetia/agent-knowledge-factory/sdk/go/akfsource"
 )
 
 // ConnectorConfig configures a GitHub SourceConnector. Exactly one of PinSHA
@@ -410,3 +411,4 @@ func (c *Connector) Permissions(ctx context.Context, ref ingestion.SourceRef) (i
 }
 
 var _ ingestion.SourceConnector = (*Connector)(nil)
+var _ akfsource.Connector = (*Connector)(nil)

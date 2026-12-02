@@ -14,6 +14,7 @@ import (
 
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/ingestion"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/ingestion/safehttp"
+	"github.com/dipjyotimetia/agent-knowledge-factory/sdk/go/akfsource"
 )
 
 var pageIDPattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9-]{0,63}$`)
@@ -400,3 +401,4 @@ func safeTitle(s string) string {
 }
 
 var _ ingestion.SourceConnector = (*Connector)(nil)
+var _ akfsource.Connector = (*Connector)(nil)

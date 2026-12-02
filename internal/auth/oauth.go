@@ -143,7 +143,7 @@ func (v *OAuthVerifier) VerifyBearer(ctx context.Context, raw string) (Verified,
 		return Verified{}, invalid("expired")
 	}
 	return Verified{
-		Principal: Principal{WorkspaceID: mapped.WorkspaceID, Role: mapped.Role, ActorID: mapped.ActorID},
+		Principal: Principal{WorkspaceID: mapped.WorkspaceID, Role: mapped.Role, ActorID: mapped.ActorID, AuthzTags: append([]string(nil), mapped.AuthzTags...)},
 		Scopes:    grant(tokenScopes(claims), mapped.Scopes),
 		Subject:   subject,
 		Expires:   exp.Time,

@@ -31,4 +31,8 @@ jobs:
           SANDBOX_NOTION_PAGE: ${{ vars.SANDBOX_NOTION_PAGE }}
           SANDBOX_SLACK_TOKEN: ${{ secrets.SANDBOX_SLACK_TOKEN }}
           SANDBOX_SLACK_CHANNEL: ${{ vars.SANDBOX_SLACK_CHANNEL }}
-        run: go test -count=1 -tags sandbox -timeout 10m ./internal/publish/ ./internal/ingestion/notion/ ./internal/ingestion/slack/
+          SANDBOX_SHAREPOINT_TENANT_ID: ${{ secrets.SANDBOX_SHAREPOINT_TENANT_ID }}
+          SANDBOX_SHAREPOINT_CLIENT_ID: ${{ secrets.SANDBOX_SHAREPOINT_CLIENT_ID }}
+          SANDBOX_SHAREPOINT_CLIENT_SECRET: ${{ secrets.SANDBOX_SHAREPOINT_CLIENT_SECRET }}
+          SANDBOX_SHAREPOINT_SITE_ID: ${{ secrets.SANDBOX_SHAREPOINT_SITE_ID }}
+        run: go test -count=1 -tags sandbox -timeout 10m ./internal/publish/ ./internal/ingestion/notion/ ./internal/ingestion/slack/ ./internal/ingestion/sharepoint/

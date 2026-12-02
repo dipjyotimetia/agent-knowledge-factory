@@ -14,6 +14,7 @@ import (
 
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/ingestion"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/ingestion/safehttp"
+	"github.com/dipjyotimetia/agent-knowledge-factory/sdk/go/akfsource"
 )
 
 var (
@@ -521,3 +522,4 @@ func (c *Connector) Permissions(ctx context.Context, _ ingestion.SourceRef) (ing
 }
 
 var _ ingestion.SourceConnector = (*Connector)(nil)
+var _ akfsource.Connector = (*Connector)(nil)
