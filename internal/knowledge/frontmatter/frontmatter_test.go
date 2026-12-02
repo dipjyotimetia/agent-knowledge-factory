@@ -1,0 +1,41 @@
+package frontmatter
+
+import "testing"
+
+func TestSplitAcceptsEveryClosingLineEnding(t *testing.T) {
+	for _, tc := range []struct {
+		in, fm, body string
+		has          bool
+	}{
+		{"---\nk: v\n---\nbody", "k: v", "body", true},
+		{"---\r\nk: v\r\n---\r\nbody", "k: v", "body", true},
+		// The closing delimiter is the last line, with no newline after it.
+		{"---\nk: v\n---", "k: v", "", true},
+		{"---\r\nk: v\r\n---", "k: v", "", true},
+		{"---\n---\nbody", "", "body", true},
+		{"---\nk: v\n", "", "---\nk: v\n", false},
+		{"---\nk: v\n----\nbody", "", "---\nk: v\n----\nbody", false},
+		{"no frontmatter", "", "no frontmatter", false},
+	} {
+		fm, body, has := Split(tc.in)
+		if fm != tc.fm || body != tc.body || has != tc.has {
+			t.Fatalf("%q: got %q %q %v", tc.in, fm, body, has)
+		}
+	}
+}
+
+func TestParseRefusesDuplicatesAndCustomTags(t *testing.T) {
+	if meta, problems := Parse("a: 1\nb: {c: 1, c: 2}"); meta != nil || len(problems) == 0 {
+		t.Fatalf("duplicate accepted: %v %v", meta, problems)
+	}
+	if meta, problems := Parse("a: !custom 1"); meta != nil || len(problems) == 0 {
+		t.Fatalf("custom tag accepted: %v %v", meta, problems)
+	}
+	if meta, problems := Parse("- a"); meta != nil || len(problems) == 0 {
+		t.Fatalf("sequence accepted: %v %v", meta, problems)
+	}
+	meta, problems := Parse("name: x")
+	if len(problems) != 0 || meta["name"] != "x" {
+		t.Fatalf("%v %v", meta, problems)
+	}
+}

@@ -14,7 +14,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
-	"gopkg.in/yaml.v3"
+	"github.com/dipjyotimetia/agent-knowledge-factory/internal/knowledge/frontmatter"
 )
 
 // Severity is a diagnostic level.
@@ -325,39 +325,18 @@ func inventory(skill *Skill, sub string, visit func(rel string, data []byte)) er
 	return nil
 }
 
-func splitFrontmatter(text string) (string, string, bool) {
-	if !strings.HasPrefix(text, "---\n") && !strings.HasPrefix(text, "---\r\n") {
-		return "", text, false
-	}
-	rest := text[4:]
-	if strings.HasPrefix(text, "---\r\n") {
-		rest = text[5:]
-	}
-	end := strings.Index(rest, "\n---\n")
-	endLen := 5
-	if end < 0 {
-		end = strings.Index(rest, "\n---\r\n")
-		endLen = 6
-	}
-	if end < 0 {
-		return "", text, false
-	}
-	return rest[:end], rest[end+endLen:], true
-}
+func splitFrontmatter(text string) (string, string, bool) { return frontmatter.Split(text) }
 
 func parseFrontmatter(fm string) (map[string]any, []Diagnostic) {
-	var node yaml.Node
-	if err := yaml.Unmarshal([]byte(fm), &node); err != nil {
-		return nil, []Diagnostic{{Path: "SKILL.md", Severity: SeverityError, Message: "frontmatter is not YAML: " + err.Error()}}
+	meta, problems := frontmatter.Parse(fm)
+	if len(problems) == 0 {
+		return meta, nil
 	}
-	if len(node.Content) == 0 || node.Content[0].Kind != yaml.MappingNode {
-		return nil, []Diagnostic{{Path: "SKILL.md", Severity: SeverityError, Message: "frontmatter is not a mapping"}}
+	out := make([]Diagnostic, 0, len(problems))
+	for _, msg := range problems {
+		out = append(out, Diagnostic{Path: "SKILL.md", Severity: SeverityError, Message: msg})
 	}
-	var meta map[string]any
-	if err := node.Content[0].Decode(&meta); err != nil {
-		return nil, []Diagnostic{{Path: "SKILL.md", Severity: SeverityError, Message: err.Error()}}
-	}
-	return meta, nil
+	return nil, out
 }
 
 func stringField(meta map[string]any, key string) string {

@@ -14,7 +14,8 @@ import (
 	"strings"
 	"time"
 
-	"gopkg.in/yaml.v3"
+	"github.com/dipjyotimetia/agent-knowledge-factory/internal/knowledge/frontmatter"
+	"github.com/dipjyotimetia/agent-knowledge-factory/internal/knowledge/sections"
 )
 
 // Severity is a diagnostic level. Error means the bundle is not conformant.
@@ -286,7 +287,7 @@ func (b *Bundle) readConcept(rel, path string, raw []byte, now time.Time) {
 	text := string(raw)
 	fm, body, has := splitFrontmatter(text)
 	if !has {
-		if strings.HasPrefix(text, "---\n") || strings.HasPrefix(text, "---\r\n") {
+		if frontmatter.Opens(text) {
 			b.Diagnostics = append(b.Diagnostics, Diagnostic{
 				Path: rel, Severity: SeverityError, Message: "frontmatter is not closed",
 			})
@@ -511,98 +512,18 @@ func applyAttestation(c *Concept, meta map[string]any, rel string, diags *[]Diag
 	c.Attestable = true
 }
 
-func splitFrontmatter(text string) (string, string, bool) {
-	if !strings.HasPrefix(text, "---\n") && !strings.HasPrefix(text, "---\r\n") {
-		return "", text, false
-	}
-	rest := text[4:]
-	if strings.HasPrefix(text, "---\r\n") {
-		rest = text[5:]
-	}
-	end := strings.Index(rest, "\n---\n")
-	endLen := 5
-	if end < 0 {
-		end = strings.Index(rest, "\n---\r\n")
-		endLen = 6
-	}
-	if end < 0 {
-		return "", text, false
-	}
-	fm := rest[:end]
-	body := rest[end+endLen:]
-	return fm, body, true
-}
+func splitFrontmatter(text string) (string, string, bool) { return frontmatter.Split(text) }
 
 func parseFrontmatter(fm string) (map[string]any, []Diagnostic) {
-	var node yaml.Node
-	if err := yaml.Unmarshal([]byte(fm), &node); err != nil {
-		return nil, []Diagnostic{{Severity: SeverityError, Message: "frontmatter is not YAML: " + err.Error()}}
+	meta, problems := frontmatter.Parse(fm)
+	if len(problems) == 0 {
+		return meta, nil
 	}
-	if len(node.Content) == 0 {
-		return map[string]any{}, nil
+	out := make([]Diagnostic, 0, len(problems))
+	for _, msg := range problems {
+		out = append(out, Diagnostic{Severity: SeverityError, Message: msg})
 	}
-	root := node.Content[0]
-	if root.Kind != yaml.MappingNode {
-		return nil, []Diagnostic{{Severity: SeverityError, Message: "frontmatter is not a mapping"}}
-	}
-	if dups := duplicateKeys(root, ""); len(dups) > 0 {
-		out := make([]Diagnostic, 0, len(dups))
-		for _, key := range dups {
-			out = append(out, Diagnostic{Severity: SeverityError, Message: "duplicate frontmatter key " + key})
-		}
-		return nil, out
-	}
-	if tags := customTags(root); len(tags) > 0 {
-		out := make([]Diagnostic, 0, len(tags))
-		for _, tag := range tags {
-			out = append(out, Diagnostic{Severity: SeverityError, Message: "custom YAML tag " + tag})
-		}
-		return nil, out
-	}
-	var meta map[string]any
-	if err := root.Decode(&meta); err != nil {
-		return nil, []Diagnostic{{Severity: SeverityError, Message: "frontmatter decode: " + err.Error()}}
-	}
-	if meta == nil {
-		meta = map[string]any{}
-	}
-	return meta, nil
-}
-
-func duplicateKeys(node *yaml.Node, prefix string) []string {
-	if node.Kind != yaml.MappingNode {
-		var found []string
-		for _, child := range node.Content {
-			found = append(found, duplicateKeys(child, prefix)...)
-		}
-		return found
-	}
-	seen := map[string]struct{}{}
-	var found []string
-	for i := 0; i+1 < len(node.Content); i += 2 {
-		key := node.Content[i].Value
-		full := key
-		if prefix != "" {
-			full = prefix + "." + key
-		}
-		if _, ok := seen[key]; ok {
-			found = append(found, full)
-		}
-		seen[key] = struct{}{}
-		found = append(found, duplicateKeys(node.Content[i+1], full)...)
-	}
-	return found
-}
-
-func customTags(node *yaml.Node) []string {
-	var found []string
-	if node.Tag != "" && !strings.HasPrefix(node.Tag, "!!") && node.Tag != "!" {
-		found = append(found, node.Tag)
-	}
-	for _, child := range node.Content {
-		found = append(found, customTags(child)...)
-	}
-	return found
+	return nil, out
 }
 
 var knownKeys = map[string]struct{}{
@@ -739,13 +660,23 @@ func parseTimestamp(v any) Timestamp {
 	}
 }
 
-var headingRE = regexp.MustCompile(`(?m)^(#{1,6})\s+(.+?)\s*$`)
+// headingRE matches one ATX heading line. The separator is horizontal space
+// only, so a bare "#" line never takes the next line as its title.
+var headingRE = regexp.MustCompile(`^(#{1,6})[ \t]+(.+?)[ \t]*$`)
 var inlineLinkRE = regexp.MustCompile(`\[[^\]\n]*\]\(([^)\s]+)(?:\s+"[^"]*")?\)`)
 
 func headings(body string) []string {
 	var out []string
-	for _, match := range headingRE.FindAllStringSubmatch(body, -1) {
-		out = append(out, strings.TrimSpace(match[2]))
+	// Fenced code is not scanned: a shell "# comment" is not a heading.
+	var fence sections.Fence
+	for _, line := range strings.Split(body, "\n") {
+		line = strings.TrimSuffix(line, "\r")
+		if fence.Line(line) {
+			continue
+		}
+		if match := headingRE.FindStringSubmatch(line); match != nil {
+			out = append(out, strings.TrimSpace(match[2]))
+		}
 	}
 	return out
 }

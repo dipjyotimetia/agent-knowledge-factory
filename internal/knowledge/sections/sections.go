@@ -90,7 +90,7 @@ func Split(body string, maxBytes int) []Section {
 	var stack []string
 	var levels []int
 	cur := span{start: 0}
-	fenced := false
+	var fence Fence
 	flush := func(end int) {
 		if end > cur.start {
 			cur.end = end
@@ -99,12 +99,7 @@ func Split(body string, maxBytes int) []Section {
 	}
 	for _, ln := range lines {
 		text := body[ln.start:ln.end]
-		trimmed := strings.TrimLeft(text, " ")
-		if strings.HasPrefix(trimmed, "```") || strings.HasPrefix(trimmed, "~~~") {
-			fenced = !fenced
-			continue
-		}
-		if fenced {
+		if fence.Line(text) {
 			continue
 		}
 		level, title, ok := heading(text)
@@ -138,6 +133,39 @@ func Split(body string, maxBytes int) []Section {
 		}
 	}
 	return out
+}
+
+// Fence tracks fenced code blocks line by line. A block opened with a run of
+// backticks closes only on a run of at least as many backticks, and likewise
+// for tildes, so "~~~" inside a backtick fence is code, not a closing fence.
+type Fence struct {
+	marker byte
+	n      int
+}
+
+// Line feeds one line (without its newline) and reports whether it is a fence
+// line or inside a fenced block, and so must not be read as a heading.
+func (f *Fence) Line(text string) bool {
+	trimmed := strings.TrimLeft(text, " ")
+	run := 0
+	var marker byte
+	if trimmed != "" && (trimmed[0] == '`' || trimmed[0] == '~') {
+		marker = trimmed[0]
+		for run < len(trimmed) && trimmed[run] == marker {
+			run++
+		}
+	}
+	if f.n == 0 {
+		if run >= 3 && (marker == '~' || !strings.Contains(trimmed[run:], "`")) {
+			f.marker, f.n = marker, run
+			return true
+		}
+		return false
+	}
+	if run >= f.n && marker == f.marker && strings.TrimSpace(trimmed[run:]) == "" {
+		f.marker, f.n = 0, 0
+	}
+	return true
 }
 
 // onlyHeading reports whether text is nothing but the heading that opens it.

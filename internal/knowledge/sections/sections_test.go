@@ -95,3 +95,16 @@ func TestSplitBoundsSectionCountAndIgnoresBlankBodies(t *testing.T) {
 		t.Fatalf("sections = %d, want the cap %d", len(got), MaxSections)
 	}
 }
+
+// A fence closes only on the marker that opened it: "~~~" inside a backtick
+// block is code, and a heading-like line after it is still code.
+func TestSplitTracksTheFenceMarker(t *testing.T) {
+	body := "# Run\n\n```sh\n~~~\n# not a heading\n```\n\n# After\n\ntext\n"
+	var paths []string
+	for _, s := range Split(body, 0) {
+		paths = append(paths, s.HeadingPath)
+	}
+	if strings.Join(paths, "|") != "Run|After" {
+		t.Fatalf("heading paths = %q", paths)
+	}
+}
