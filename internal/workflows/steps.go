@@ -729,9 +729,14 @@ type nonSkillMerger interface {
 
 // considerAutoMerge runs after a pull request exists. evalPassed is true only
 // when the publication gate or the retrieval suite already accepted the tree.
-// A refusal is audited and does not fail the open.
+// A refusal is audited and does not fail the open. With the opt-in off it
+// still runs for a pull request this workspace armed earlier, so the forge
+// disarms it.
 func (s *Steps) considerAutoMerge(ctx context.Context, prepared Prepared, number int, head string, evalPassed bool) {
-	if s == nil || !s.AutoMerge.Enabled || number <= 0 {
+	if s == nil || number <= 0 {
+		return
+	}
+	if !s.AutoMerge.Enabled && !s.autoMergeArmed(ctx, prepared.PropID) {
 		return
 	}
 	merger, ok := s.Publisher.(nonSkillMerger)
@@ -782,6 +787,22 @@ func (s *Steps) considerStoredAutoMerge(ctx context.Context, proposalID string, 
 		prop.SourceRevisions = append(prop.SourceRevisions, curator.Source{Location: "stored", Revision: strings.Repeat("a", 40), Digest: "sha256"})
 	}
 	s.considerAutoMerge(ctx, Prepared{PropID: proposalID, Decision: decision, Proposal: prop}, number, head, s.Publication != nil)
+}
+
+// autoMergeArmed reports whether the audit log shows auto-merge enabled for
+// the proposal and not disabled since. It is read only when the opt-in is off.
+func (s *Steps) autoMergeArmed(ctx context.Context, proposalID string) bool {
+	if s.DB == nil || s.Workspace == "" || proposalID == "" {
+		return false
+	}
+	var armed bool
+	err := s.DB.WithWorkspace(ctx, s.Workspace, func(ctx context.Context, tx pgx.Tx) error {
+		return tx.QueryRow(ctx, `SELECT coalesce((SELECT action='non-skill-auto-merge-enabled' FROM audit_events
+			WHERE workspace_id=$1 AND object_type='proposal' AND object_id=$2
+			AND action IN ('non-skill-auto-merge-enabled','non-skill-auto-merge-disabled')
+			ORDER BY created_at DESC, id DESC LIMIT 1), false)`, s.Workspace, proposalID).Scan(&armed)
+	})
+	return err == nil && armed
 }
 
 func (s *Steps) auditAutoMerge(ctx context.Context, proposalID string, res publish.AutoMergeResult) {

@@ -21,9 +21,9 @@ GitHub cannot limit a ruleset bypass to a set of paths. A bypass that let the Ap
 
 2. **The curator does not hoard.** Before a pull request is stored, a create whose body is already in the tree, or is below the size floor (40 characters unless a real correction of an existing file), becomes `no-change` with `already-represented` or `below-value-threshold`. A retire is not screened out.
 
-3. **Auto-merge is opt-in and default off.** `publication.auto_merge_non_skill` in the workspace config is the only way to turn it on. `AKF_AUTO_MERGE_KILL=1` forces it off and, on the next review check, disables auto-merge GitHub had already enabled on that pull request. The environment variable cannot turn the feature on.
+3. **Auto-merge is opt-in and default off.** `publication.auto_merge_non_skill` in the workspace config is the only way to turn it on. `AKF_AUTO_MERGE_KILL=1` forces it off and, on the next review check, disables auto-merge GitHub had already enabled on that pull request. Turning the opt-in off does the same for a pull request the audit log shows as armed. The environment variable cannot turn the feature on.
 
-4. **One allowlisted GitHub path.** `GitHub.RequestNonSkillAutoMerge` is the only caller of `enablePullRequestAutoMerge` and `disablePullRequestAutoMerge`. Both are GraphQL mutations with a fixed query and one variable. `publish.Publisher` does not have the method. REST `PUT/POST .../merge`, `mergePullRequest`, and every other GraphQL document are refused by `allowedCall`. The App still cannot bypass the ruleset.
+4. **One allowlisted GitHub path.** `GitHub.RequestNonSkillAutoMerge` is the only caller of `enablePullRequestAutoMerge` and `disablePullRequestAutoMerge`. Both are GraphQL mutations with a fixed query. Disable takes only the pull request node ID. Enable also takes `expectedHeadOid`, the 40-hex head the gates were evaluated at, so GitHub refuses it if the head moved between the checks and the request. A push after that is outside this pin: the ruleset and the required checks still apply to it. `publish.Publisher` does not have the method. REST `PUT/POST .../merge`, `mergePullRequest`, and every other GraphQL document are refused by `allowedCall`. The App still cannot bypass the ruleset.
 
 5. **Every gate has to pass, and the forge re-reads the pull request.** The caller’s path list is not trusted. Auto-merge is requested only when all of these hold:
    - the decision is `update` or `retire`, never `create-skill`;
@@ -33,7 +33,8 @@ GitHub cannot limit a ruleset bypass to a set of paths. A bypass that let the Ap
    - evidence is pinned (a retire cites the pinned tree; an update cites source revisions with a digest);
    - the proposal records no contradictions;
    - the secret scan of the fetched file bytes is clean;
-   - the pull request does not delete a file;
+   - the pull request does not delete or rename a file (a rename deletes its previous path);
+   - the caller names the head it reviewed and the pull request is still at that head;
    - required check runs are present, complete, and successful;
    - the ruleset check still says the App can never bypass, code owners cover skills and scripts but not a plain knowledge page, code-owner review is required, required approvals are 0, and at least one status check is required.
 
