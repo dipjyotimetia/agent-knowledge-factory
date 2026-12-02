@@ -10,6 +10,7 @@ import (
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/ingestion"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/ingestion/github"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/ingestion/notion"
+	// Register the SharePoint builder. The factory looks providers up by name.
 	_ "github.com/dipjyotimetia/agent-knowledge-factory/internal/ingestion/sharepoint"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/ingestion/slack"
 	"github.com/dipjyotimetia/agent-knowledge-factory/sdk/go/akfsource"
@@ -52,15 +53,7 @@ func NewConnector(src config.Source, opts FactoryOptions) (ingestion.SourceConne
 	if !akfsource.Registered(provider) {
 		return nil, fmt.Errorf("unsupported source provider %q", provider)
 	}
-	conn, err := akfsource.Build(provider, hostConfig(src, opts))
-	if err != nil {
-		return nil, err
-	}
-	adapted, ok := conn.(ingestion.SourceConnector)
-	if !ok {
-		return nil, fmt.Errorf("unsupported source provider %q", provider)
-	}
-	return adapted, nil
+	return akfsource.Build(provider, hostConfig(src, opts))
 }
 
 func hostConfig(src config.Source, opts FactoryOptions) akfsource.HostConfig {

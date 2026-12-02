@@ -2,7 +2,7 @@ package sharepoint
 
 import (
 	"crypto/rsa"
-	"crypto/sha1" // #nosec G401 -- Microsoft client-assertion x5t is the SHA-1 thumbprint of the certificate
+	"crypto/sha1" // #nosec G505 G401 -- Microsoft client-assertion x5t is the SHA-1 thumbprint of the certificate
 	"crypto/x509"
 	"encoding/base64"
 	"encoding/pem"
