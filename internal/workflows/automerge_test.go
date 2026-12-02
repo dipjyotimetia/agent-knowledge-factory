@@ -1,0 +1,118 @@
+package workflows
+
+import (
+	"context"
+	"errors"
+	"strings"
+	"testing"
+
+	"github.com/dipjyotimetia/agent-knowledge-factory/internal/curator"
+	"github.com/dipjyotimetia/agent-knowledge-factory/internal/investigation"
+	"github.com/dipjyotimetia/agent-knowledge-factory/internal/publication"
+	"github.com/dipjyotimetia/agent-knowledge-factory/internal/publish"
+	"github.com/dipjyotimetia/agent-knowledge-factory/internal/storage/postgres"
+	"github.com/dipjyotimetia/agent-knowledge-factory/internal/testutil"
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
+)
+
+// mergeRecorder is a forge that records what the curator asks the narrow
+// auto-merge path to consider, and merges nothing.
+type mergeRecorder struct {
+	*publish.Memory
+	got []publish.AutoMergeRequest
+}
+
+func (m *mergeRecorder) RequestNonSkillAutoMerge(_ context.Context, req publish.AutoMergeRequest) (publish.AutoMergeResult, error) {
+	m.got = append(m.got, req)
+	return publish.AutoMergeResult{Action: "refused", Reason: "recorded", Number: req.Number}, nil
+}
+
+// The stored retry of the non-skill auto-merge gate pins the head the pull
+// request had when it was evaluated and opened, never the live head, and it
+// reads the real source revisions.
+func TestStoredAutoMergePinsTheEvaluatedHeadAndStoredSources(t *testing.T) {
+	admin, app := testutil.OpenMigrated(t)
+	ctx := context.Background()
+	ws := "automerge-" + uuid.NewString()
+	if err := admin.CreateWorkspace(ctx, postgres.Workspace{ID: ws, DisplayName: ws, KnowledgeRepo: "fixture/knowledge"}); err != nil {
+		t.Fatal(err)
+	}
+	sha := strings.Repeat("a", 40)
+	pinned := `[{"location":"github://fixture/sources/policy.md","revision":"` + sha + `","digest":"sha256:abc"}]`
+	unpinned := `[{"location":"github://fixture/sources/policy.md","revision":"` + sha + `","digest":""}]`
+	insert := func(head string, number int, sources string) string {
+		t.Helper()
+		id := uuid.NewString()
+		if err := admin.WithWorkspace(ctx, ws, func(ctx context.Context, tx pgx.Tx) error {
+			_, err := tx.Exec(ctx, `INSERT INTO proposals(id,workspace_id,gap_ids,risk_level,approval_status,decision,head_sha,git_pr_number,source_revisions)
+				VALUES($1,$2,ARRAY[$3]::uuid[],'low','open','update',$4,$5,$6::jsonb)`, id, ws, uuid.NewString(), head, number, sources)
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
+		return id
+	}
+	forge := &mergeRecorder{Memory: publish.NewMemory("base", map[string]string{"guide.md": "text\n"})}
+	steps := &Steps{Workspace: ws, DB: app, Publisher: forge, Publication: &publication.Service{},
+		AutoMerge: publish.AutoMergePolicy{Enabled: true}}
+
+	steps.considerStoredAutoMerge(ctx, insert("evaluated-head", 1, pinned), 1)
+	if len(forge.got) != 1 || forge.got[0].HeadSHA != "evaluated-head" || !forge.got[0].EvidencePinned || forge.got[0].Number != 1 {
+		t.Fatalf("stored retry asked %+v, want the evaluated head and pinned evidence", forge.got)
+	}
+	steps.considerStoredAutoMerge(ctx, insert("evaluated-head", 2, unpinned), 2)
+	if len(forge.got) != 2 || forge.got[1].EvidencePinned {
+		t.Fatalf("a source without a digest counted as pinned: %+v", forge.got)
+	}
+	// No recorded head, or a pull request other than the recorded one, is
+	// refused before the forge is asked.
+	steps.considerStoredAutoMerge(ctx, insert("", 3, pinned), 3)
+	steps.considerStoredAutoMerge(ctx, insert("evaluated-head", 4, pinned), 5)
+	if len(forge.got) != 2 {
+		t.Fatalf("an unpinned head reached the forge: %+v", forge.got)
+	}
+	var refused int
+	if err := admin.WithWorkspace(ctx, ws, func(ctx context.Context, tx pgx.Tx) error {
+		return tx.QueryRow(ctx, `SELECT count(*) FROM audit_events WHERE workspace_id=$1 AND action='non-skill-auto-merge-refused' AND details->>'reason'='stale-head'`, ws).Scan(&refused)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if refused != 2 {
+		t.Fatalf("stale-head refusals audited = %d", refused)
+	}
+}
+
+// failingDB fails every workspace transaction with err.
+type failingDB struct{ err error }
+
+func (f failingDB) WithWorkspace(context.Context, string, func(context.Context, pgx.Tx) error) error {
+	return f.err
+}
+
+// A failed read of the procedure note fails the open step. It must not open a
+// pull request whose body lacks the mandatory guidance, and whose request
+// digest a later retry would not match.
+func TestReviewNoteErrorStopsThePullRequest(t *testing.T) {
+	ctx := context.Background()
+	if note, err := (&Steps{DB: failingDB{pgx.ErrNoRows}, attemptID: "a"}).reviewNote(ctx); err != nil || note != "" {
+		t.Fatalf("no procedure decision: %q %v", note, err)
+	}
+	down := errors.New("database unavailable")
+	if _, err := (&Steps{DB: failingDB{down}, attemptID: "a"}).reviewNote(ctx); !errors.Is(err, down) {
+		t.Fatalf("a failed read was swallowed: %v", err)
+	}
+	repo := publish.NewMemory("base", map[string]string{"guide.md": "clean text\n"})
+	steps := Steps{DB: failingDB{down}, Publisher: repo, attemptID: "prop-1"}
+	prepared := Prepared{GapID: "gap-1", Decision: "update", PropID: "prop-1", BaseSHA: "base",
+		Files: map[string]string{"guide.md": "clean text\n"},
+		Proposal: curator.Proposal{Decision: "update", Claims: []curator.Claim{{Claim: "the guide"}},
+			Edits: []curator.Edit{{Path: "guide.md", Old: "clean text", New: "clean text, updated"}}}}
+	err := (&InvestigationActivities{}).ensurePull(ctx, steps, prepared, investigation.Input{GapID: "gap-1", AttemptID: "prop-1"})
+	if !errors.Is(err, down) {
+		t.Fatalf("ensurePull = %v", err)
+	}
+	if _, ferr := repo.BranchFiles(ctx, "curator/prop-1"); ferr == nil {
+		t.Fatal("a pull request was opened without its review note")
+	}
+}

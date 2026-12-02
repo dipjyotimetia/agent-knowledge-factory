@@ -122,10 +122,14 @@ func (a *InvestigationActivities) ensurePull(ctx context.Context, steps Steps, p
 	if err != nil {
 		return err
 	}
+	note, err := steps.reviewNote(ctx)
+	if err != nil {
+		return err
+	}
 	full := maps.Clone(prepared.Files)
 	maps.Copy(full, edits)
 	req := publish.Request{ExpectedBase: prepared.BaseSHA, TreeDigest: publish.TreeDigest(full), Branch: "curator/" + in.AttemptID,
-		Files: edits, Title: "Knowledge: " + prepared.Proposal.Claims[0].Claim, Body: prBodyWith(prepared.Proposal, diff, steps.reviewNote(ctx))}
+		Files: edits, Title: "Knowledge: " + prepared.Proposal.Claims[0].Claim, Body: prBodyWith(prepared.Proposal, diff, note)}
 	if err := scanPullRequest(req.Title, req.Body, req.Files); err != nil {
 		return err
 	}
@@ -370,7 +374,7 @@ func (a *InvestigationActivities) checkInvestigationReview(ctx context.Context, 
 		return out, safeActivityError(err)
 	}
 	if status.MergeSHA == "" && status.State != "closed" && !reject && a.Steps.AutoMerge.Enabled {
-		a.Steps.considerStoredAutoMerge(ctx, review.ProposalID, status.Number, status.HeadSHA)
+		a.Steps.considerStoredAutoMerge(ctx, review.ProposalID, status.Number)
 	}
 	if status.MergeSHA != "" {
 		if err = a.captureMerged(ctx, in, review.ProposalID, status); err != nil {

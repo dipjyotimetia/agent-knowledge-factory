@@ -360,14 +360,14 @@ func (s *Steps) considerAutoMerge(ctx context.Context, prepared Prepared, number
 		s.auditAutoMerge(ctx, prepared.PropID, publish.AutoMergeResult{Action: "refused", Reason: "forge", Number: number})
 		return
 	}
-	evidence := prepared.Decision == curator.DecisionRetire
+	// Evidence is pinned when every recorded source names its location,
+	// revision and digest. An update needs at least one; a retirement may cite
+	// none.
+	evidence := prepared.Decision == curator.DecisionRetire || len(prepared.Proposal.SourceRevisions) > 0
 	for _, src := range prepared.Proposal.SourceRevisions {
-		if src.Digest != "" && src.Location != "" && src.Revision != "" {
-			evidence = true
+		if src.Digest == "" || src.Location == "" || src.Revision == "" {
+			evidence = false
 		}
-	}
-	if prepared.Decision == curator.DecisionUpdate && len(prepared.Proposal.SourceRevisions) == 0 {
-		evidence = false
 	}
 	res, err := merger.RequestNonSkillAutoMerge(ctx, publish.AutoMergeRequest{
 		Policy: s.AutoMerge, Number: number, HeadSHA: head, Decision: prepared.Decision,
@@ -380,27 +380,37 @@ func (s *Steps) considerAutoMerge(ctx context.Context, prepared Prepared, number
 }
 
 // considerStoredAutoMerge retries the non-skill gate for a pull request that
-// was opened before its checks were green. It reads the stored decision.
-func (s *Steps) considerStoredAutoMerge(ctx context.Context, proposalID string, number int, head string) {
+// was opened before its checks were green. It reads the stored decision, the
+// stored source revisions and the head the pull request had when it was
+// evaluated and opened. The forge refuses with stale-head when the pull request
+// has moved since, so a commit pushed after the evaluation is never
+// auto-merged. A pull request without a recorded head is not considered.
+func (s *Steps) considerStoredAutoMerge(ctx context.Context, proposalID string, number int) {
 	if s == nil || s.DB == nil || proposalID == "" {
 		return
 	}
-	var decision string
-	var conflicts, sources int
+	var decision, head string
+	var storedNumber, conflicts int
+	var sources []byte
 	err := s.DB.WithWorkspace(ctx, s.Workspace, func(ctx context.Context, tx pgx.Tx) error {
 		return tx.QueryRow(ctx, `
-			SELECT decision, coalesce(jsonb_array_length(conflicts), 0), coalesce(jsonb_array_length(source_revisions), 0)
-			FROM proposals WHERE workspace_id=$1 AND id=$2`, s.Workspace, proposalID).Scan(&decision, &conflicts, &sources)
+			SELECT decision, coalesce(head_sha, ''), coalesce(git_pr_number, 0), coalesce(jsonb_array_length(conflicts), 0),
+			       coalesce(source_revisions, '[]'::jsonb)
+			FROM proposals WHERE workspace_id=$1 AND id=$2`, s.Workspace, proposalID).Scan(&decision, &head, &storedNumber, &conflicts, &sources)
 	})
 	if err != nil {
+		return
+	}
+	if head == "" || storedNumber != number {
+		s.auditAutoMerge(ctx, proposalID, publish.AutoMergeResult{Action: "refused", Reason: "stale-head", Number: number})
 		return
 	}
 	prop := curator.Proposal{Decision: decision}
 	for range conflicts {
 		prop.Conflicts = append(prop.Conflicts, "recorded")
 	}
-	for range sources {
-		prop.SourceRevisions = append(prop.SourceRevisions, curator.Source{Location: "stored", Revision: strings.Repeat("a", 40), Digest: "sha256"})
+	if err := json.Unmarshal(sources, &prop.SourceRevisions); err != nil {
+		prop.SourceRevisions = nil
 	}
 	s.considerAutoMerge(ctx, Prepared{PropID: proposalID, Decision: decision, Proposal: prop}, number, head, s.Publication != nil)
 }
@@ -447,20 +457,25 @@ const procedureReviewText = "Reviewer: this skill was mined from repeated verifi
 
 // reviewNote returns the review notes of a mined skill: scope, support and
 // counterexamples, from the stored decision. It carries no run, actor or trace
-// data. It is empty for any other proposal.
-func (s *Steps) reviewNote(ctx context.Context) string {
+// data. It is empty for any other proposal. A failed read is returned, not
+// treated as "no note": the pull request body is part of the request digest,
+// so a body built without the note would differ from the one a retry builds.
+func (s *Steps) reviewNote(ctx context.Context) (string, error) {
 	if s.DB == nil || s.attemptID == "" {
-		return ""
+		return "", nil
 	}
 	var summary string
 	err := s.DB.WithWorkspace(ctx, s.Workspace, func(ctx context.Context, tx pgx.Tx) error {
 		return tx.QueryRow(ctx, `SELECT summary FROM curator_decisions WHERE workspace_id=$1 AND attempt_id=$2 AND method='procedure'`,
 			s.Workspace, s.attemptID).Scan(&summary)
 	})
-	if err != nil || summary == "" {
-		return ""
+	if errors.Is(err, pgx.ErrNoRows) || (err == nil && summary == "") {
+		return "", nil
 	}
-	return "Procedure review. " + summary + "\n\n" + procedureReviewText + "\n\n"
+	if err != nil {
+		return "", err
+	}
+	return "Procedure review. " + summary + "\n\n" + procedureReviewText + "\n\n", nil
 }
 
 func prBodyWith(prop curator.Proposal, diff, note string) string {
