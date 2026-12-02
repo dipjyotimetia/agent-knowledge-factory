@@ -110,23 +110,32 @@ func (s Store) ClassifyPending(ctx context.Context, workspace string, m ModelCla
 			res.Failed++
 			continue
 		}
+		wrote := false
+		var next Classification
 		err = s.DB.WithWorkspace(ctx, workspace, func(ctx context.Context, tx pgx.Tx) error {
+			wrote = false
 			cur, _, _, _, _, err := s.lockCurrent(ctx, tx, workspace, it.id)
 			if err != nil || cur.Status != StatusNew || cur.Classifier != ClassifierDeterministic {
 				return err
 			}
-			next := modelClassification(cur, out, workspace, it.run, it.actor)
+			next = modelClassification(cur, out, workspace, it.run, it.actor)
 			if _, err := s.appendClass(ctx, tx, workspace, it.id, next); err != nil {
 				return err
 			}
 			_, err = audit.Append(ctx, tx, workspace, audit.Event{Actor: "feedback-classifier", Action: "feedback-model-classified", ObjectType: "feedback", ObjectID: it.id,
 				Details: map[string]any{"kind": string(next.Kind), "scope": string(next.Scope)}})
+			wrote = err == nil
 			return err
 		})
 		if err != nil {
 			return res, err
 		}
-		if out.Kind == KindUnknown || !out.Kind.Valid() {
+		if !wrote {
+			// Another writer classified the row first. The model call was spent
+			// but no classification was written.
+			continue
+		}
+		if next.Kind == KindUnknown {
 			res.Unknown++
 		} else {
 			res.Classified++
@@ -155,10 +164,15 @@ func modelClassification(cur Classification, out ModelOutput, workspace, run, ac
 		next.Scope, next.ScopeID = ScopeActor, firstNonEmpty(actor, "unknown")
 		next.Status = StatusNew
 	default:
-		// A durable suggestion is workspace scope only. A team or narrower scope
-		// the model names is kept, and none of those is learnable.
+		// A durable suggestion is workspace scope only. A narrower scope the
+		// model names is kept, and none of those is learnable. A team scope
+		// cannot be built (the model names no team) and must never widen to the
+		// workspace, so it stays queued for a person.
 		next.Scope, next.ScopeID = ScopeWorkspace, workspace
 		switch out.Scope {
+		case ScopeTeam:
+			next.Kind, next.Status, next.Reason = KindUnknown, StatusNew, "model:team-scope"
+			next.Scope, next.ScopeID = cur.Scope, cur.ScopeID
 		case ScopeTask:
 			next.Scope, next.ScopeID = ScopeTask, firstNonEmpty(run, cur.ScopeID)
 		case ScopeActor:

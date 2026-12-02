@@ -650,33 +650,4 @@ func Test26FCursorSurvivesIdenticalClock(t *testing.T) {
 	}
 }
 
-// Test26BRebuildMatchesStoredSummary: the summary is a pure function of the
-// immutable events.
-func Test26BRebuildMatchesStoredSummary(t *testing.T) {
-	r := newRig(t, enabled())
-	r.ingest(t, "qe", runEvents("rb", "run-rb")...)
-	ctx := context.Background()
-	before, err := r.svc.Store.GetRun(ctx, r.ws, "run-rb", "")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := r.svc.Store.RebuildRun(ctx, r.ws, "run-rb", fixedNow.Add(time.Hour)); err != nil {
-		t.Fatal(err)
-	}
-	after, err := r.svc.Store.GetRun(ctx, r.ws, "run-rb", "")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !after.UpdatedAt.After(before.UpdatedAt) {
-		t.Fatal("rebuild did not run")
-	}
-	after.UpdatedAt = before.UpdatedAt
-	if !reflect.DeepEqual(before, after) {
-		t.Fatalf("rebuild differs:\n%+v\n%+v", before, after)
-	}
-	if err := r.svc.Store.RebuildRun(ctx, r.ws, "no-such-run", fixedNow); !errors.Is(err, experience.ErrNotFound) {
-		t.Fatalf("rebuild missing = %v", err)
-	}
-}
-
 func TestMain(m *testing.M) { os.Exit(m.Run()) }

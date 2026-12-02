@@ -249,6 +249,15 @@ func (s *Service) Transition(ctx context.Context, workspaceID, id, to, actor, re
 	}
 	var gap domain.Gap
 	err := s.DB.WithWorkspace(ctx, workspaceID, func(ctx context.Context, tx pgx.Tx) error {
+		// Lock the row so two concurrent transitions are serialised and the
+		// second validates against the state the first left.
+		var locked string
+		if err := tx.QueryRow(ctx, `SELECT state FROM gap_reports WHERE id = $1 FOR UPDATE`, id).Scan(&locked); err != nil {
+			if errors.Is(err, pgx.ErrNoRows) {
+				return ErrNotFound
+			}
+			return err
+		}
 		current, err := loadGap(ctx, tx, id)
 		if err != nil {
 			return err
@@ -256,10 +265,14 @@ func (s *Service) Transition(ctx context.Context, workspaceID, id, to, actor, re
 		if !domain.CanTransition(current.State, to) {
 			return ErrConflict
 		}
-		if _, err := tx.Exec(ctx, `
-			UPDATE gap_reports SET state = $2, updated_at = now() WHERE id = $1
-		`, id, to); err != nil {
+		tag, err := tx.Exec(ctx, `
+			UPDATE gap_reports SET state = $2, updated_at = now() WHERE id = $1 AND state = $3
+		`, id, to, locked)
+		if err != nil {
 			return err
+		}
+		if tag.RowsAffected() != 1 {
+			return ErrConflict
 		}
 		if err := insertEvent(ctx, tx, workspaceID, id, current.State, to, actor, reason); err != nil {
 			return err
@@ -268,15 +281,6 @@ func (s *Service) Transition(ctx context.Context, workspaceID, id, to, actor, re
 		return err
 	})
 	return gap, err
-}
-
-// Feedback stores an observation from a caller with no authenticated actor.
-// It is the compatibility path for existing clients: the observation is
-// unverified, owned by "unknown", and a replay is a new observation because the
-// client sent no idempotency key. Use FeedbackAs with a principal.
-func (s *Service) Feedback(ctx context.Context, fb domain.Feedback) (string, error) {
-	ack, err := s.FeedbackAs(ctx, fb, auth.Principal{WorkspaceID: fb.WorkspaceID, Role: auth.RoleAgent})
-	return ack.ID, err
 }
 
 // FeedbackAs stores an observation for the authenticated principal and
@@ -317,22 +321,6 @@ func (s *Service) Events(ctx context.Context, workspaceID, id string) ([]Event, 
 		return rows.Err()
 	})
 	return out, err
-}
-
-// AuditContains reports whether any audit payload in the workspace contains needle.
-// Tests use it to prove a secret was not stored.
-func (s *Service) AuditContains(ctx context.Context, workspaceID, needle string) (bool, error) {
-	found := false
-	err := s.DB.WithWorkspace(ctx, workspaceID, func(ctx context.Context, tx pgx.Tx) error {
-		var n int
-		err := tx.QueryRow(ctx, `
-			SELECT count(*) FROM audit_events
-			WHERE details::text LIKE '%' || $1 || '%'
-		`, needle).Scan(&n)
-		found = n > 0
-		return err
-	})
-	return found, err
 }
 
 func (s *Service) auditRejection(ctx context.Context, workspaceID, actor string, findings []policy.Finding) error {
