@@ -78,6 +78,14 @@ func TestWebhookReplayAndRouting(t *testing.T) {
 	if _, err := ing.Accept(context.Background(), r.ws, "kb", stale, sources.SignEvent("hook-secret", stale, body), body); err == nil {
 		t.Fatal("old timestamp was accepted")
 	}
+	// The same body under a fresh signed timestamp is a new event, not a
+	// permanent duplicate.
+	later := now.Add(time.Second)
+	ing2 := sources.WebhookIngest{DB: r.app, Now: func() time.Time { return later }, Lookup: ing.Lookup}
+	ts2 := strconv.FormatInt(later.Unix(), 10)
+	if res, err := ing2.Accept(context.Background(), r.ws, "kb", ts2, sources.SignEvent("hook-secret", ts2, body), body); err != nil || res.Status != "accepted" {
+		t.Fatalf("repeated identical event under a new timestamp: %+v %v", res, err)
+	}
 	if _, err := ing.Accept(context.Background(), r.ws, "kb", ts, sources.SignEvent("other-secret", ts, body), body); err == nil {
 		t.Fatal("wrong secret was accepted")
 	}

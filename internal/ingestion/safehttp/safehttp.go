@@ -153,7 +153,7 @@ func (c *Client) transport() *http.Transport {
 
 // HTTPClient returns a net/http client with the same address vetting and a
 // same-origin-only redirect rule, for a caller that drives its own requests.
-// Budget and size caps are the caller's job in that case.
+// Each redirect hop reserves the budget. Size caps are the caller's job.
 func (c *Client) HTTPClient() *http.Client {
 	return &http.Client{
 		Timeout:   c.p.Timeout,
@@ -167,6 +167,11 @@ func (c *Client) HTTPClient() *http.Client {
 			}
 			if !sameOrigin(via[0].URL, req.URL) {
 				return fmt.Errorf("%w: redirect to another origin", ErrNotAllowed)
+			}
+			if c.p.Budget != nil {
+				if err := c.p.Budget.Reserve(req.Context()); err != nil {
+					return err
+				}
 			}
 			return nil
 		},
@@ -436,7 +441,12 @@ var blockedPrefixes = []netip.Prefix{
 	netip.MustParsePrefix("203.0.113.0/24"),
 	netip.MustParsePrefix("240.0.0.0/4"),
 	netip.MustParsePrefix("64:ff9b::/96"),
+	netip.MustParsePrefix("64:ff9b:1::/48"), // local-use NAT64
 	netip.MustParsePrefix("2001:db8::/32"),
+	netip.MustParsePrefix("0.0.0.0/8"), // "this network", not only 0.0.0.0
+	netip.MustParsePrefix("2002::/16"), // 6to4 embeds an arbitrary IPv4
+	netip.MustParsePrefix("2001::/32"), // Teredo embeds an arbitrary IPv4
+	netip.MustParsePrefix("fec0::/10"), // deprecated site-local
 }
 
 // blocked reports whether an address is never a legitimate source endpoint.

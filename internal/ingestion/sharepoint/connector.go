@@ -7,11 +7,14 @@ package sharepoint
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
 	"net/url"
+	"slices"
 	"strings"
 	"time"
 
@@ -166,6 +169,16 @@ func (c *Connector) discoverDrives(ctx context.Context, site string, st syncCurs
 		return ingestion.ChangePage{}, err
 	}
 	body, status, err := c.get(ctx, link)
+	if err == nil && status == http.StatusGone && (st.Next != "" || st.Drives[drive] != "") {
+		// The delta token aged out (resyncRequired) or the drive was reset.
+		// Restart the whole scan as a full listing so no drive is left on a
+		// dead link and absent items are inferred from complete listings.
+		next, encErr := encodeCursor(syncCursor{Drives: map[string]string{}, Phase: "drives", Full: true})
+		if encErr != nil {
+			return ingestion.ChangePage{}, encErr
+		}
+		return ingestion.ChangePage{Next: next, More: true, Full: true}, nil
+	}
 	if err != nil || status != http.StatusOK {
 		return ingestion.ChangePage{}, graphErr(status, err)
 	}
@@ -195,7 +208,11 @@ func (c *Connector) discoverDrives(ctx context.Context, site string, st syncCurs
 			return out, nil
 		}
 		skipped++
-		if ch, ok := c.itemChange(drive, item); ok {
+		ch, ok, err := c.itemChange(ctx, drive, item)
+		if err != nil {
+			return ingestion.ChangePage{}, err
+		}
+		if ok {
 			out.Changes = append(out.Changes, ch)
 		}
 	}
@@ -297,9 +314,9 @@ func (c *Connector) discoverPages(ctx context.Context, site string, st syncCurso
 	return out, nil
 }
 
-func (c *Connector) itemChange(drive string, item driveItem) (ingestion.Change, bool) {
+func (c *Connector) itemChange(ctx context.Context, drive string, item driveItem) (ingestion.Change, bool, error) {
 	if item.ID == "" {
-		return ingestion.Change{}, false
+		return ingestion.Change{}, false, nil
 	}
 	loc := itemLocation(drive, item.ID)
 	version := item.ETag
@@ -310,12 +327,32 @@ func (c *Connector) itemChange(drive string, item driveItem) (ingestion.Change, 
 		version = item.ID
 	}
 	if item.Deleted != nil {
-		return ingestion.Change{SourceID: c.cfg.SourceID, Location: loc, Version: version, Kind: ingestion.ChangeDelete, ObservedAt: c.now(), Detail: "deleted"}, true
+		return ingestion.Change{SourceID: c.cfg.SourceID, Location: loc, Version: version, Kind: ingestion.ChangeDelete, ObservedAt: c.now(), Detail: "deleted"}, true, nil
 	}
 	if item.Folder != nil || !textFile(item) {
-		return ingestion.Change{}, false
+		return ingestion.Change{}, false, nil
 	}
-	return ingestion.Change{SourceID: c.cfg.SourceID, Location: loc, Version: version, Kind: ingestion.ChangeUpsert, ObservedAt: c.now(), ContentID: version}, true
+	// The permission set is part of the content identity. A permission-only
+	// change leaves the eTag alone, so without this the object would be
+	// skipped as unchanged and keep its old, possibly wider, authz tags.
+	tags, err := c.itemTags(ctx, drive, item.ID)
+	switch {
+	case errors.Is(err, ingestion.ErrNotFound):
+		return ingestion.Change{}, false, nil
+	case err != nil:
+		return ingestion.Change{}, false, err
+	}
+	return ingestion.Change{SourceID: c.cfg.SourceID, Location: loc, Version: version, Kind: ingestion.ChangeUpsert, ObservedAt: c.now(), ContentID: aclContentID(version, tags)}, true, nil
+}
+
+// aclContentID is version plus a short stable digest of the sorted, deduped
+// permission principals. The version itself stays the provider's pin.
+func aclContentID(version string, tags []string) string {
+	sorted := slices.Clone(tags)
+	slices.Sort(sorted)
+	sorted = slices.Compact(sorted)
+	sum := sha256.Sum256([]byte(strings.Join(sorted, "\n")))
+	return version + "#acl-" + hex.EncodeToString(sum[:6])
 }
 
 // Fetch pins one drive item or one site page. A moved etag is not a deletion.

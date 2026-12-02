@@ -41,7 +41,7 @@ kfactory sources revoke --source <id> [--location <loc>] --reason <code> --yes  
 
 ## Signed source webhooks
 
-`POST /v1/sources/{id}/events` wakes one source. It is not a bearer route. The source's `webhook_secret_ref` (`env:NAME` or `oauth:NAME`) is the HMAC key. Send `X-AKF-Workspace`, `X-AKF-Timestamp` (unix seconds, within five minutes) and `X-AKF-Signature-256` (`sha256=` HMAC-SHA256 of `timestamp + "." + body`). The body is `{"kind":"upsert","locations":["..."]}` with kind `upsert`, `delete` or `permission-change`. Locations are optional and must sit inside the source allowlist. A repeated body is one sync request. The handler enqueues the sync. It does not fetch the provider. The next source schedule runs a source that has a pending request even when its poll interval has not elapsed. The secret is not stored.
+`POST /v1/sources/{id}/events` wakes one source. It is not a bearer route. The source's `webhook_secret_ref` (`env:NAME` or `oauth:NAME`) is the HMAC key. Send `X-AKF-Workspace`, `X-AKF-Timestamp` (unix seconds, within five minutes) and `X-AKF-Signature-256` (`sha256=` HMAC-SHA256 of `timestamp + "." + body`). The body is `{"kind":"upsert","locations":["..."]}` with kind `upsert`, `delete` or `permission-change`. Locations are optional and must sit inside the source allowlist. A replay of the same signed delivery (same timestamp and body) is one sync request. The same body under a new timestamp is a new request. The handler enqueues the sync. It does not fetch the provider. The next source schedule runs a source that has a pending request even when its poll interval has not elapsed. The secret is not stored.
 
 ## SharePoint
 

@@ -248,12 +248,20 @@ func (s *Syncer) SyncSource(ctx context.Context, sourceID, trigger string) (Resu
 	}); err != nil {
 		return res, err
 	}
+	// Only requests that existed before the scan began are covered by it. One
+	// that arrives mid-run stays pending for the next run.
+	covered, err := s.pendingRequests(ctx, sourceID)
+	if err != nil {
+		res.Outcome, res.Code = "failed", "internal"
+		_ = s.finishRun(context.WithoutCancel(ctx), runID, sourceID, nil, &res)
+		return res, nil
+	}
 	budget := &runBudget{s: s, runID: runID}
 	finished := false
 	defer func() {
 		if !finished {
 			res.Requests = budget.used
-			_ = s.finishRun(context.WithoutCancel(ctx), runID, sourceID, &res)
+			_ = s.finishRun(context.WithoutCancel(ctx), runID, sourceID, covered, &res)
 		}
 	}()
 	connector, err := s.factory()(src, FactoryOptions{Token: Credential(src.CredentialRef, s.Lookup), Budget: budget,
@@ -265,12 +273,12 @@ func (s *Syncer) SyncSource(ctx context.Context, sourceID, trigger string) (Resu
 	if stop := s.checkPermission(ctx, src, conn, connector, &res); stop {
 		res.Requests = budget.used
 		finished = true
-		return res, s.finishRun(ctx, runID, sourceID, &res)
+		return res, s.finishRun(ctx, runID, sourceID, covered, &res)
 	}
 	s.scan(ctx, src, conn, connector, &res)
 	res.Requests = budget.used
 	finished = true
-	return res, s.finishRun(ctx, runID, sourceID, &res)
+	return res, s.finishRun(ctx, runID, sourceID, covered, &res)
 }
 
 // failureCode maps an error to a stable, content-free code. Provider text,
@@ -386,6 +394,9 @@ type known struct {
 	version   string
 	contentID string
 	digest    string
+	// emptied is true when the stored snapshot body was emptied by retention
+	// (not purged by a revocation) and so can be restored by a refetch.
+	emptied bool
 }
 
 type prepared struct {
@@ -487,12 +498,15 @@ func (s *Syncer) prepare(ctx context.Context, src config.Source, conn Connection
 		}
 		p := prepared{change: ch, contentID: firstNonEmpty(ch.ContentID, ch.Version)}
 		if ch.Kind == ingestion.ChangeUpsert {
-			if o, ok := objs[ch.Location]; ok && (o.state == "active" || o.state == "revoked") && o.contentID != "" && o.contentID == p.contentID {
+			if o, ok := objs[ch.Location]; ok && (o.state == "active" || o.state == "revoked") && o.contentID != "" && o.contentID == p.contentID && !o.emptied {
 				p.skip = "unchanged"
 				out = append(out, p)
 				continue
 			}
-			if snap, ok := snaps[ch.Location+"\x00"+ch.Version]; ok {
+			// An ACL-enforced source must refetch: a stored snapshot does not
+			// carry the permission tags, and stale or missing tags must never
+			// stand in for the provider's current ACL.
+			if snap, ok := snaps[ch.Location+"\x00"+ch.Version]; ok && !src.ACLEnforced() {
 				snap := snap
 				p.snap = &snap
 				out = append(out, p)
@@ -524,7 +538,10 @@ func (s *Syncer) lookup(ctx context.Context, sourceID, connectionID string, loca
 		return objs, snaps, nil
 	}
 	err := s.DB.WithWorkspace(ctx, s.Workspace, func(ctx context.Context, tx pgx.Tx) error {
-		rows, err := tx.Query(ctx, `SELECT location, state, version, content_id, digest FROM source_objects WHERE workspace_id=$1 AND source_id=$2 AND location=ANY($3)`,
+		rows, err := tx.Query(ctx, `SELECT o.location, o.state, o.version, o.content_id, o.digest,
+				(o.state='active' AND sn.id IS NOT NULL AND sn.content='' AND sn.purged_at IS NULL)
+			FROM source_objects o LEFT JOIN source_snapshots sn ON sn.workspace_id=o.workspace_id AND sn.id=o.snapshot_id
+			WHERE o.workspace_id=$1 AND o.source_id=$2 AND o.location=ANY($3)`,
 			s.Workspace, sourceID, locations)
 		if err != nil {
 			return err
@@ -532,7 +549,7 @@ func (s *Syncer) lookup(ctx context.Context, sourceID, connectionID string, loca
 		for rows.Next() {
 			var loc string
 			var k known
-			if err := rows.Scan(&loc, &k.state, &k.version, &k.contentID, &k.digest); err != nil {
+			if err := rows.Scan(&loc, &k.state, &k.version, &k.contentID, &k.digest, &k.emptied); err != nil {
 				rows.Close()
 				return err
 			}
@@ -601,7 +618,7 @@ func (s *Syncer) apply(ctx context.Context, src config.Source, conn Connection, 
 			}
 		}
 		now := s.now()
-		storedCursor := string(committedCursor(cursor, page))
+		storedCursor := string(page.Next)
 		if page.More {
 			_, err = tx.Exec(ctx, `UPDATE source_checkpoints SET cursor=$3, full_scan=$4, flag=CASE WHEN $5<>'' THEN $5 ELSE flag END, updated_at=$6
 				WHERE workspace_id=$1 AND source_id=$2`, s.Workspace, src.ID, storedCursor, full, page.Flag, now)
@@ -620,11 +637,6 @@ func (s *Syncer) apply(ctx context.Context, src config.Source, conn Connection, 
 		return applied{}, err
 	}
 	return out, nil
-}
-
-func committedCursor(prev ingestion.Cursor, page ingestion.ChangePage) ingestion.Cursor {
-	cp := akfsource.Checkpoint{Cursor: prev}
-	return cp.Advance(page, true)
 }
 
 // objectTags is what source_objects stores. Nil tags on a source that does
@@ -810,8 +822,11 @@ func (s *Syncer) applyOne(ctx context.Context, tx pgx.Tx, src config.Source, con
 		}
 		if inserted {
 			out.changes++
-			out.tombstones++
 		}
+		// The object really moved from active, so count the tombstone and
+		// withdraw below even when this (location,version,kind) was already
+		// recorded by an earlier delete of the same id.
+		out.tombstones++
 		next := "deleted"
 		if ch.Kind == ingestion.ChangePermissionChange {
 			next = "revoked"
@@ -820,7 +835,7 @@ func (s *Syncer) applyOne(ctx context.Context, tx pgx.Tx, src config.Source, con
 			s.Workspace, src.ID, ch.Location, ch.Version, next); err != nil {
 			return err
 		}
-		if inserted && (ch.Kind == ingestion.ChangePermissionChange || conn.WithdrawOnDelete) {
+		if ch.Kind == ingestion.ChangePermissionChange || conn.WithdrawOnDelete {
 			revKind, reason := KindDeleted, "object-deleted"
 			if ch.Kind == ingestion.ChangePermissionChange {
 				revKind, reason = KindPermissionChange, "object-permission-change"
@@ -885,7 +900,28 @@ func (s *Syncer) inferDeletions(ctx context.Context, tx pgx.Tx, src config.Sourc
 	return nil
 }
 
-func (s *Syncer) finishRun(ctx context.Context, runID, sourceID string, res *Result) error {
+func (s *Syncer) pendingRequests(ctx context.Context, sourceID string) ([]string, error) {
+	var ids []string
+	err := s.DB.WithWorkspace(ctx, s.Workspace, func(ctx context.Context, tx pgx.Tx) error {
+		ids = nil
+		rows, err := tx.Query(ctx, `SELECT id::text FROM source_sync_requests WHERE workspace_id=$1 AND source_id=$2 AND state='pending'`, s.Workspace, sourceID)
+		if err != nil {
+			return err
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var id string
+			if err := rows.Scan(&id); err != nil {
+				return err
+			}
+			ids = append(ids, id)
+		}
+		return rows.Err()
+	})
+	return ids, err
+}
+
+func (s *Syncer) finishRun(ctx context.Context, runID, sourceID string, covered []string, res *Result) error {
 	outcome := res.Outcome
 	switch outcome {
 	case "complete", "partial", "failed":
@@ -901,7 +937,7 @@ func (s *Syncer) finishRun(ctx context.Context, runID, sourceID string, res *Res
 			return err
 		}
 		if outcome == "complete" {
-			if _, err := tx.Exec(ctx, `UPDATE source_sync_requests SET state='done' WHERE workspace_id=$1 AND source_id=$2 AND state='pending'`, s.Workspace, sourceID); err != nil {
+			if _, err := tx.Exec(ctx, `UPDATE source_sync_requests SET state='done' WHERE workspace_id=$1 AND source_id=$2 AND state='pending' AND id::text=ANY($3)`, s.Workspace, sourceID, covered); err != nil {
 				return err
 			}
 		}
