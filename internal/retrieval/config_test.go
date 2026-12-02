@@ -1,6 +1,7 @@
 package retrieval
 
 import (
+	"math"
 	"strings"
 	"testing"
 )
@@ -22,10 +23,23 @@ func Test34FSearchModeEnvironment(t *testing.T) {
 	}
 	for _, bad := range []map[string]string{
 		{"SEARCH_MODE": "semantic"}, {"SEARCH_MODE": "sections", "SEARCH_SECTION_BYTES": "12"}, {"SEARCH_SECTION_BYTES": "x"},
-		{"SEARCH_MIN_COVERAGE": "2"}, {"SEARCH_MIN_COVERAGE": "nope"},
+		{"SEARCH_MIN_COVERAGE": "2"}, {"SEARCH_MIN_COVERAGE": "nope"}, {"SEARCH_MIN_COVERAGE": "NaN"},
 	} {
 		if _, err := FromEnv(env(bad)); err == nil {
 			t.Fatalf("accepted %v", bad)
+		}
+	}
+	// NaN compares false with every bound, so each bound must refuse it.
+	nan := math.NaN()
+	for name, mutate := range map[string]func(*Config){
+		"coverage": func(c *Config) { c.MinCoverage = nan },
+		"weight":   func(c *Config) { c.Weights.Title = nan },
+		"cosine":   func(c *Config) { c.VectorMinCosine = nan },
+	} {
+		c := DefaultConfig()
+		mutate(&c)
+		if c.Validate() == nil {
+			t.Fatalf("%s: NaN was accepted", name)
 		}
 	}
 	cfg, err := FromEnv(env(map[string]string{"SEARCH_MODE": "vector", "SEARCH_VECTOR_STRICT": "1", "SEARCH_SECTION_BYTES": "1024", "SEARCH_MIN_COVERAGE": "0.6"}))

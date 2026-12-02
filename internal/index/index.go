@@ -295,64 +295,6 @@ func (s *Service) loadDocs(root string) ([]Document, error) {
 	return documents(bundle, loaded, s.now(), s.policy(), s.Lifecycle), nil
 }
 
-// SyncDelivery reindexes sha once per webhook delivery id. A repeated delivery
-// is a no-op and does not move the published SHA again.
-func (s *Service) SyncDelivery(ctx context.Context, workspaceID, deliveryID, sha, root string) (bool, error) {
-	if !s.fixture {
-		return false, errDirectPublication
-	}
-	if strings.TrimSpace(deliveryID) == "" {
-		return false, errors.New("delivery id is required")
-	}
-	abs, err := filepath.Abs(root)
-	if err != nil {
-		return false, err
-	}
-	bundle, err := okf.Load(abs, okf.Options{Now: s.now()})
-	if err != nil {
-		return false, err
-	}
-	if !bundle.Conformant() {
-		return false, fmt.Errorf("knowledge bundle is not conformant")
-	}
-	if err := s.checkContracts(bundle); err != nil {
-		return false, err
-	}
-	loaded, err := skills.LoadTree(abs)
-	if err != nil {
-		return false, err
-	}
-	for _, skill := range loaded {
-		if !skill.Valid() {
-			return false, fmt.Errorf("skill %s is not valid", skill.Name)
-		}
-	}
-	if err := s.checkLifecycle(bundle, loaded); err != nil {
-		return false, err
-	}
-	docs := documents(bundle, loaded, s.now(), s.policy(), s.Lifecycle)
-	applied := false
-	err = s.DB.WithWorkspace(ctx, workspaceID, func(ctx context.Context, tx pgx.Tx) error {
-		tag, err := tx.Exec(ctx, `
-			INSERT INTO webhook_deliveries (workspace_id, delivery_id)
-			VALUES ($1, $2)
-			ON CONFLICT DO NOTHING
-		`, workspaceID, deliveryID)
-		if err != nil {
-			return err
-		}
-		if tag.RowsAffected() == 0 {
-			return nil
-		}
-		applied = true
-		return s.replaceSHA(ctx, tx, workspaceID, sha, docs)
-	})
-	if err != nil {
-		return false, err
-	}
-	return applied, nil
-}
-
 func (s *Service) replaceSHA(ctx context.Context, tx pgx.Tx, workspaceID, sha string, docs []Document) error {
 	if strings.TrimSpace(sha) == "" || strings.HasPrefix(sha, "candidate:") {
 		return errDirectPublication
@@ -520,6 +462,9 @@ func (s *Service) queryHits(ctx context.Context, scope readScope, rawQuery strin
 			if err := rows.Scan(&hit.URI, &hit.Title, &hit.Description, &hit.Snippet, &hit.Revision, &hit.Path,
 				&hit.ItemType, &hit.TrustTier, &hit.Stale, &warnings, &meta, &reviewed); err != nil {
 				return err
+			}
+			if hit.Revision != info.SHA {
+				return ErrRevisionChanged
 			}
 			if reviewed != nil {
 				hit.LastReviewed = reviewed.UTC().Format(time.RFC3339)

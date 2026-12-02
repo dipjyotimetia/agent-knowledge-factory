@@ -28,14 +28,6 @@ func TestSearchIsPublishedWorkspaceScoped(t *testing.T) {
 	if err := svc.Reindex(ctx, "banking-demo", "fixture-sha", root); err != nil {
 		t.Fatal(err)
 	}
-	applied, err := svc.SyncDelivery(ctx, "banking-demo", "delivery-1", "fixture-sha", root)
-	if err != nil || !applied {
-		t.Fatalf("sync applied=%v err=%v", applied, err)
-	}
-	applied, err = svc.SyncDelivery(ctx, "banking-demo", "delivery-1", "fixture-sha", root)
-	if err != nil || applied {
-		t.Fatalf("duplicate delivery applied=%v err=%v", applied, err)
-	}
 	if err := svc.Reindex(ctx, "other-demo", "other-sha", otherRoot(t)); err != nil {
 		t.Fatal(err)
 	}

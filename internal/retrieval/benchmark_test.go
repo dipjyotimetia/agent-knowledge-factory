@@ -228,7 +228,9 @@ func TestPhase6HeldOutHybridRRFStaysOffByDefault(t *testing.T) {
 		t.Fatalf("hybrid rrf exposed forbidden items")
 	}
 	regs := evaluations.CompareBenchmark(base, rrf)
-	gain := evaluations.HeldOutGain(base, rrf)
+	// A held-out gain: strictly better on the held-out split, with no
+	// regression anywhere. It is reported, and never changes the default.
+	gain := len(regs) == 0 && (rrf.Heldout.CriticalRecall > base.Heldout.CriticalRecall+evaluations.Epsilon || rrf.Heldout.MRR > base.Heldout.MRR+evaluations.Epsilon)
 	t.Logf("held-out gain=%v regressions=%+v lexical critR=%.3f mrr=%.3f fp=%d hybrid-rrf critR=%.3f mrr=%.3f fp=%d",
 		gain, regs, base.Heldout.CriticalRecall, base.Heldout.MRR, base.All.NoAnswerFalsePositives,
 		rrf.Heldout.CriticalRecall, rrf.Heldout.MRR, rrf.All.NoAnswerFalsePositives)

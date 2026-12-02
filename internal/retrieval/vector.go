@@ -73,8 +73,10 @@ func (e Engine) spec() (index.EmbeddingSpec, string) {
 // was assigned, so fusion can only reorder what was already visible. When the
 // vector path cannot answer, fuse returns a nil ranking and a warning, and the
 // caller reports the section mode it actually used. In strict mode it returns
-// an error instead.
-func (e Engine) fuse(ctx context.Context, src Source, sq index.SectionQuery, query, session string, lexical []section, task string) ([]section, []string, error) {
+// an error instead. release is the release the lexical pool was read from: a
+// vector pool read from any other release is refused, so one answer never
+// mixes sections of two releases.
+func (e Engine) fuse(ctx context.Context, src Source, sq index.SectionQuery, query, session string, release index.ReleaseInfo, lexical []section) ([]section, []string, error) {
 	cfg := e.config()
 	unavailable := func(reason string) ([]section, []string, error) {
 		if cfg.VectorStrict {
@@ -104,6 +106,9 @@ func (e Engine) fuse(ctx context.Context, src Source, sq index.SectionQuery, que
 	vp, err := src.Vectors(ctx, sq, spec, cfg.VectorScanCap, session)
 	if err != nil {
 		return nil, nil, err
+	}
+	if vp.Release.SHA != release.SHA || vp.Release.ID != release.ID {
+		return nil, nil, index.ErrRevisionChanged
 	}
 	if len(vp.Hits) == 0 {
 		return unavailable(reasonNoEmbeddings)
@@ -152,7 +157,6 @@ func (e Engine) fuse(ctx context.Context, src Source, sq index.SectionQuery, que
 		out = append(out, *s)
 	}
 	sort.SliceStable(out, func(i, j int) bool { return less(out[i], out[j]) })
-	_ = task
 	return out, warnings, nil
 }
 

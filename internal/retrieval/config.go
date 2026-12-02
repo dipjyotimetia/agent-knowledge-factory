@@ -127,19 +127,21 @@ func (c Config) Validate() error {
 	if c.Pool < 10 || c.Pool > 500 {
 		return fmt.Errorf("pool must be 10..500")
 	}
-	if c.MinCoverage < 0 || c.MinCoverage > 1 {
+	// Bounds are written as "inside the range" and negated, so NaN, which
+	// compares false with everything, is refused rather than accepted.
+	if !(c.MinCoverage >= 0 && c.MinCoverage <= 1) {
 		return fmt.Errorf("min coverage must be 0..1")
 	}
 	w := c.Weights
 	for _, v := range []float64{w.Lexical, w.Title, w.Identifier, w.Coverage, w.TaskKind} {
-		if v < 0 || v > 10 {
+		if !(v >= 0 && v <= 10) {
 			return fmt.Errorf("weights must be 0..10")
 		}
 	}
 	if c.RRFK < 1 || c.RRFK > 1000 {
 		return fmt.Errorf("rrf k must be 1..1000")
 	}
-	if c.VectorMinCosine < -1 || c.VectorMinCosine > 1 || c.VectorScanCap < 1 || c.VectorScanCap > 5000 {
+	if !(c.VectorMinCosine >= -1 && c.VectorMinCosine <= 1) || c.VectorScanCap < 1 || c.VectorScanCap > 5000 {
 		return fmt.Errorf("vector bounds are invalid")
 	}
 	return nil

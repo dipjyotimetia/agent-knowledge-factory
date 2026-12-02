@@ -82,7 +82,10 @@ func (s *Service) vectorPool(ctx context.Context, scope readScope, q SectionQuer
 		if err != nil {
 			return VectorPool{}, err
 		}
-		if ann.Embedded > 0 {
+		// An ANN read that found no visible section falls back to the exact
+		// scan: the nearest stored vectors may all belong to sections that
+		// are not served at this release.
+		if len(ann.Hits) > 0 {
 			return ann, nil
 		}
 	}
@@ -126,6 +129,9 @@ func (s *Service) vectorPool(ctx context.Context, scope readScope, q SectionQuer
 				&h.Ordinal, &h.SectionID, &h.HeadingPath, &h.Text, &h.BodyDigest, &h.ByteStart, &h.ByteEnd, &h.Legacy, &h.Vector); err != nil {
 				return err
 			}
+			if h.Revision != info.SHA {
+				return ErrRevisionChanged
+			}
 			if !s.fillHit(&h.SectionHit, warnings, meta, reviewed) {
 				continue
 			}
@@ -139,9 +145,43 @@ func (s *Service) vectorPool(ctx context.Context, scope readScope, q SectionQuer
 	return out, nil
 }
 
+// annSearchCap bounds hnsw.ef_search: pgvector accepts at most 1000.
+const annSearchCap = 1000
+
+// tuneANN widens the HNSW scan for this transaction only. ef_search bounds how
+// many candidates one index scan returns before the workspace and spec filters
+// run. Iterative scan (pgvector 0.8 and later) lets the scan go on past
+// ef_search until the LIMIT is met by rows that pass those filters. Each
+// setting runs in its own savepoint, so a pgvector that does not know a
+// parameter leaves the read working, with the exact scan as the fallback.
+func tuneANN(ctx context.Context, tx pgx.Tx, scanCap int) error {
+	ef := min(max(scanCap, 40), annSearchCap)
+	for _, set := range [][2]string{
+		{"hnsw.ef_search", strconv.Itoa(ef)},
+		{"hnsw.iterative_scan", "relaxed_order"},
+	} {
+		sp, err := tx.Begin(ctx)
+		if err != nil {
+			return err
+		}
+		if _, err := sp.Exec(ctx, `SELECT set_config($1, $2, true)`, set[0], set[1]); err != nil {
+			if err := sp.Rollback(ctx); err != nil {
+				return err
+			}
+			continue
+		}
+		if err := sp.Commit(ctx); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 // annPool reads the nearest visible sections from the pgvector HNSW index.
-// Embedded is the number of ANN rows for the spec. Zero means the caller
-// should use the real[] scan.
+// The index scan is restricted to the workspace and the embedding spec, and
+// only sections visible at the read's release are returned. Embedded counts
+// the visible sections that have a vector for the spec, as the exact scan
+// does. An empty Hits means the caller should use the real[] scan.
 func (s *Service) annPool(ctx context.Context, scope readScope, q SectionQuery, spec EmbeddingSpec, scanCap int) (VectorPool, error) {
 	var out VectorPool
 	literal := vectorLiteral(q.QueryVector)
@@ -151,17 +191,12 @@ func (s *Service) annPool(ctx context.Context, scope readScope, q SectionQuery, 
 			return err
 		}
 		out.Release = info
-		if err := tx.QueryRow(ctx, `SELECT count(*) FROM knowledge_ann_embeddings WHERE model=$1 AND model_version=$2 AND dimension=$3`,
-			spec.Model, spec.Version, spec.Dim).Scan(&out.Embedded); err != nil {
+		if err := tuneANN(ctx, tx, scanCap); err != nil {
 			return err
 		}
-		if out.Embedded == 0 {
-			return nil
-		}
-		out.Capped = out.Embedded > scanCap
 		rows, err := tx.Query(ctx, `SELECT content_digest FROM knowledge_ann_embeddings
-			WHERE model=$1 AND model_version=$2 AND dimension=$3
-			ORDER BY embedding <=> $4::vector LIMIT $5`, spec.Model, spec.Version, spec.Dim, literal, scanCap)
+			WHERE workspace_id=$1 AND model=$2 AND model_version=$3 AND dimension=$4
+			ORDER BY embedding <=> $5::vector LIMIT $6`, scope.workspace, spec.Model, spec.Version, spec.Dim, literal, scanCap)
 		if err != nil {
 			return err
 		}
@@ -184,6 +219,10 @@ func (s *Service) annPool(ctx context.Context, scope readScope, q SectionQuery, 
 		if err := tx.QueryRow(ctx, readScopeSQL+`SELECT count(*) `+sectionFromSQL+paramTouch, args[:16]...).Scan(&out.Visible); err != nil {
 			return err
 		}
+		if err := tx.QueryRow(ctx, readScopeSQL+`SELECT count(*) `+sectionFromSQL+paramTouch+embeddedExistsSQL, args[:19]...).Scan(&out.Embedded); err != nil {
+			return err
+		}
+		out.Capped = out.Embedded > scanCap
 		sec, err := tx.Query(ctx, readScopeSQL+`
 			SELECT ki.uri, ki.title, ki.description, ki.git_sha, ki.path, ki.item_type, ki.trust_tier, ki.stale, ki.warnings, ki.metadata, ki.last_reviewed_at,
 			       sec.ordinal, sec.section_id, sec.heading_path, sec.body, sec.body_digest, sec.byte_start, sec.byte_end, sec.legacy,
@@ -205,6 +244,9 @@ func (s *Service) annPool(ctx context.Context, scope readScope, q SectionQuery, 
 			if err := sec.Scan(&h.URI, &h.Title, &h.Description, &h.Revision, &h.Path, &h.ItemType, &h.TrustTier, &h.Stale, &warnings, &meta, &reviewed,
 				&h.Ordinal, &h.SectionID, &h.HeadingPath, &h.Text, &h.BodyDigest, &h.ByteStart, &h.ByteEnd, &h.Legacy, &h.Vector); err != nil {
 				return err
+			}
+			if h.Revision != info.SHA {
+				return ErrRevisionChanged
 			}
 			if !s.fillHit(&h.SectionHit, warnings, meta, reviewed) {
 				continue

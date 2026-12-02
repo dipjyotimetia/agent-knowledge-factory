@@ -127,7 +127,7 @@ func (e Engine) rank(ctx context.Context, src Source, query string, types []stri
 	if cfg.Mode != ModeVector && cfg.Mode != ModeHybridRRF {
 		return out, nil
 	}
-	fused, warnings, err := e.fuse(ctx, src, sq, query, session, lexical, task)
+	fused, warnings, err := e.fuse(ctx, src, sq, query, session, pool.Release, lexical)
 	if err != nil {
 		return ranking{}, err
 	}
