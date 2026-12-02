@@ -221,8 +221,6 @@ func Test28CPersistedProposalsAreReverified(t *testing.T) {
 	}
 }
 
-func r0Evidence() curator.Evidence { return policyEvidence("labelling-policy", "policy", policyDoc) }
-
 // A token swap is accepted only when a verified quote carries the new token
 // and agrees with the sentence about negation.
 func Test28CTokenSwapNeedsAMatchingQuote(t *testing.T) {

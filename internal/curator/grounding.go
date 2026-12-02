@@ -753,4 +753,3 @@ func AckSentences(claims []Claim) []string {
 	sort.Strings(out)
 	return out
 }
-
