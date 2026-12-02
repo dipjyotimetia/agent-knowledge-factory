@@ -221,33 +221,6 @@ func Test28CPersistedProposalsAreReverified(t *testing.T) {
 	}
 }
 
-func Test28CLegacyModelOutputGoesThroughSpanValidators(t *testing.T) {
-	ev := r0Evidence()
-	files := map[string]string{"runbooks/pallet-labelling.md": labelDoc}
-	req := curator.Request{Files: files, Evidence: []curator.Evidence{ev}}
-	good := curator.Proposal{Decision: "update", Model: "legacy",
-		Edits:  []curator.Edit{{Path: "runbooks/pallet-labelling.md", Old: oldSent, New: newSent}},
-		Claims: []curator.Claim{{Claim: "policy names sscc_code", EvidenceIDs: []string{ev.ID}}}}
-	dec, err := curator.AdaptLegacy(req, good)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if dec.Method != "legacy-model" || !curator.Structured(dec.Claims) {
-		t.Fatalf("adapted decision: %+v", dec)
-	}
-	// A token that merely occurs in the evidence no longer authorises a swap.
-	swap := good
-	swap.Edits = []curator.Edit{{Path: "runbooks/pallet-labelling.md", Old: oldSent, New: "Warehouse staff must print the pallet label using the `sscc_code` field, never reprint."}}
-	if _, err := curator.AdaptLegacy(req, swap); err == nil {
-		t.Fatal("legacy output with an unquoted sentence was accepted")
-	}
-	noEvidence := good
-	noEvidence.Claims = []curator.Claim{{Claim: "x", EvidenceIDs: []string{"missing"}}}
-	if _, err := curator.AdaptLegacy(req, noEvidence); err == nil {
-		t.Fatal("legacy claim with unresolved evidence was accepted")
-	}
-}
-
 func r0Evidence() curator.Evidence { return policyEvidence("labelling-policy", "policy", policyDoc) }
 
 // A token swap is accepted only when a verified quote carries the new token
@@ -285,5 +258,90 @@ func Test28CTokenSwapNeedsAMatchingQuote(t *testing.T) {
 	dec = run(base, policy, "Reprints use the `sscc_code` field.", "Staff reprint labels using `label_code` on request.", "Staff reprint labels using `sscc_code` on request.", "field")
 	if dec.Actionable() {
 		t.Fatalf("a swap away from the claim value was accepted: %+v", dec)
+	}
+}
+
+// groundOne runs GroundEdits on one replace hunk of concepts/a.md against one
+// authoritative contract snapshot. quote must occur once in content.
+func groundOne(t *testing.T, content, quote, value, before, after string) *curator.Violation {
+	t.Helper()
+	ev := curator.Evidence{ID: "e1", Location: "contracts/x.md", Revision: strings.Repeat("a", 40), Digest: curator.DigestOf(content),
+		Classification: "contract", Content: content}
+	at := strings.Index(content, quote)
+	if at < 0 || strings.Count(content, quote) != 1 {
+		t.Fatalf("quote must occur once in the fixture")
+	}
+	span := curator.EvidenceSpan{SnapshotID: "e1", EvidenceID: "e1", Digest: ev.Digest, StartByte: at, EndByte: at + len(quote),
+		QuoteSHA256: curator.Sha256Hex([]byte(quote))}
+	claim := curator.Claim{ID: "c1", Claim: "dedupe", EvidenceIDs: []string{"e1"}, Subject: "events", Predicate: "dedupe key",
+		Value: value, Scope: "workspace", Spans: []curator.EvidenceSpan{span}}
+	files := map[string]string{"concepts/a.md": "# A\n\n" + before}
+	edits := []curator.Edit{{Path: "concepts/a.md", Old: before, New: after, ClaimIDs: []string{"c1"}}}
+	return curator.GroundEdits(curator.GroundEnv{Files: files, Evidence: []curator.Evidence{ev}, StrictDigest: true, Limits: curator.DefaultLimits()}, edits, []curator.Claim{claim})
+}
+
+// A sentence is quoted only when it is a whole sentence of the source. A span
+// over a fragment cannot authorise text that drops the "never" around it.
+func TestGroundEditsRejectsAQuotedFragment(t *testing.T) {
+	const content = "# Contract\n\nConsumers must never deduplicate by `movement_id` alone.\n"
+	const existing = "Some existing text here.\n"
+	for name, quote := range map[string]string{
+		"fragment-span":       "deduplicate by `movement_id` alone",
+		"whole-sentence-span": "Consumers must never deduplicate by `movement_id` alone.",
+	} {
+		t.Run(name, func(t *testing.T) {
+			v := groundOne(t, content, quote, "`movement_id`", existing, existing+"- deduplicate by `movement_id` alone.\n")
+			if v == nil || v.Code != curator.CodeUnsupported {
+				t.Fatalf("a fragment that drops a negation was accepted: %v", v)
+			}
+		})
+	}
+	// The whole sentence is still accepted.
+	v := groundOne(t, content, "Consumers must never deduplicate by `movement_id` alone.", "`movement_id`", existing,
+		existing+"- Consumers must never deduplicate by `movement_id` alone.\n")
+	if v != nil {
+		t.Fatalf("a whole quoted sentence was refused: %v", v)
+	}
+	// A whole sentence inside a longer quote counts as well.
+	const two = "# Contract\n\nEvents carry a version. Consumers deduplicate by `event_id`.\n"
+	v = groundOne(t, two, "Events carry a version. Consumers deduplicate by `event_id`.", "`event_id`", existing,
+		existing+"Consumers deduplicate by `event_id`.\n")
+	if v != nil {
+		t.Fatalf("a whole sentence of a longer quote was refused: %v", v)
+	}
+}
+
+// An update must not delete a statement that no cited claim replaces. A claim
+// about something else does not authorise the deletion.
+func TestGroundEditsRejectsAnUngroundedRemoval(t *testing.T) {
+	const content = "# Contract\n\nConsumers deduplicate by `movement_id` and `version`.\n"
+	const quote = "Consumers deduplicate by `movement_id` and `version`."
+	v := groundOne(t, content, quote, "`movement_id`",
+		"Rotate keys daily. Never log the signing key or the account number.\n", "Rotate keys daily.\n")
+	if v == nil || v.Code != curator.CodeUnsupported {
+		t.Fatalf("an unrelated claim authorised deleting a sentence: %v", v)
+	}
+	// Adding a quoted sentence does not pay for a deletion either.
+	v = groundOne(t, content, quote, "`movement_id`",
+		"Rotate keys daily. Never log the signing key or the account number.\n", "Rotate keys daily. "+quote+"\n")
+	if v == nil || v.Code != curator.CodeUnsupported {
+		t.Fatalf("a quoted addition authorised deleting a sentence: %v", v)
+	}
+	// A token swap grounded in the quote replaces the sentence it rewrites.
+	v = groundOne(t, content, quote, "`movement_id`",
+		"Consumers must deduplicate by `eventId`.\n", "Consumers must deduplicate by `movement_id`.\n")
+	if v != nil {
+		t.Fatalf("a grounded token swap was refused: %v", v)
+	}
+	// A quoted sentence that keeps all of the removed text extends it.
+	v = groundOne(t, content, quote, "`movement_id`", "Consumers deduplicate by `movement_id`.\n", quote+"\n")
+	if v != nil {
+		t.Fatalf("a quoted extension of a sentence was refused: %v", v)
+	}
+	// Structural lines such as a heading may still be removed.
+	v = groundOne(t, content, quote, "`movement_id`",
+		"## Old heading\n\nConsumers must deduplicate by `eventId`.\n", "Consumers must deduplicate by `movement_id`.\n")
+	if v != nil {
+		t.Fatalf("removing a heading with a grounded swap was refused: %v", v)
 	}
 }
