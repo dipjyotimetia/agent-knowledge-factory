@@ -14,9 +14,8 @@
 //     the evaluator (see TaskCase.AgentView).
 //   - Nothing is executed. The fixture runner is deterministic Go code acting on
 //     in-process fake tools. Knowledge text is untrusted data and is only read
-//     for typed facts. Skill scripts and fetched sources are never run, and the
-//     optional sandbox for generated-code tests is disabled unless an operator
-//     configures it.
+//     for typed facts. Skill scripts, fetched sources and generated patches are
+//     never run: no check executes code.
 //   - Results are counted, not narrated. A trial that could not be judged is
 //     invalid and blocks a gate, a model result is labelled live, and no figure
 //     is reported that was not measured.

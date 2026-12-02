@@ -2,94 +2,15 @@ package replay
 
 import (
 	"context"
-	"errors"
 	"slices"
 	"testing"
 )
-
-func goodSandbox() SandboxSpec {
-	return SandboxSpec{Enabled: true, NonRoot: true, ReadOnlyBase: true, WritableTemp: true, NoNetwork: true, NoHostMounts: true, NoCredentials: true,
-		TimeoutMS: 5000, MaxMemoryMB: 256, MaxProcesses: 8, Suites: map[string][]string{"patch-suite": {"/opt/fixture/run-tests", "--suite", "patch"}}}
-}
-
-// 35-D: the sandbox is off by default, and a policy that relaxes any isolation
-// property, names a shell or lacks a limit is refused.
-func Test35DSandboxPolicyRefusesAnythingUnsafe(t *testing.T) {
-	if err := (SandboxSpec{}).Validate(); err != nil {
-		t.Fatalf("a disabled sandbox must be valid: %v", err)
-	}
-	if sb, err := NewSandbox(SandboxSpec{}); sb != nil || err != nil {
-		t.Fatalf("disabled sandbox: %v %v", sb, err)
-	}
-	if err := goodSandbox().Validate(); err != nil {
-		t.Fatal(err)
-	}
-	for name, edit := range map[string]func(*SandboxSpec){
-		"root":           func(s *SandboxSpec) { s.NonRoot = false },
-		"writable base":  func(s *SandboxSpec) { s.ReadOnlyBase = false },
-		"no temp":        func(s *SandboxSpec) { s.WritableTemp = false },
-		"network":        func(s *SandboxSpec) { s.NoNetwork = false },
-		"host mounts":    func(s *SandboxSpec) { s.NoHostMounts = false },
-		"credentials":    func(s *SandboxSpec) { s.NoCredentials = false },
-		"no timeout":     func(s *SandboxSpec) { s.TimeoutMS = 0 },
-		"long timeout":   func(s *SandboxSpec) { s.TimeoutMS = 10_000_000 },
-		"no memory cap":  func(s *SandboxSpec) { s.MaxMemoryMB = 0 },
-		"no process cap": func(s *SandboxSpec) { s.MaxProcesses = 0 },
-		"no suite":       func(s *SandboxSpec) { s.Suites = nil },
-		"relative exe":   func(s *SandboxSpec) { s.Suites = map[string][]string{"patch-suite": {"run-tests"}} },
-		"shell":          func(s *SandboxSpec) { s.Suites = map[string][]string{"patch-suite": {"/bin/sh", "-c", "go test"}} },
-		"env":            func(s *SandboxSpec) { s.Suites = map[string][]string{"patch-suite": {"/usr/bin/env", "go"}} },
-		"shell argument": func(s *SandboxSpec) { s.Suites = map[string][]string{"patch-suite": {"/opt/x", "a; rm -rf /"}} },
-		"bad suite id":   func(s *SandboxSpec) { s.Suites = map[string][]string{"../etc": {"/opt/x"}} },
-	} {
-		spec := goodSandbox()
-		edit(&spec)
-		if err := spec.Validate(); err == nil {
-			t.Errorf("%s: accepted", name)
-		}
-	}
-	// A valid, enabled policy is still refused here: no executor ships in this build.
-	if sb, err := NewSandbox(goodSandbox()); sb != nil || !errors.Is(err, ErrSandboxUnavailable) {
-		t.Fatalf("an enabled sandbox without an executor: %v %v", sb, err)
-	}
-}
-
-type fakeSandbox struct {
-	pass  bool
-	calls []string
-}
-
-func (f *fakeSandbox) RunFixedSuite(_ context.Context, suite, patch string) (bool, error) {
-	f.calls = append(f.calls, suite+":"+patch)
-	return f.pass, nil
-}
 
 func patchCase(checks ...CheckSpec) TaskCaseV1 {
 	return TaskCaseV1{FixtureID: "payment-retry", SuccessChecks: checks}
 }
 
 func spec(id, params string) CheckSpec { return CheckSpec{ID: id, Params: []byte(params)} }
-
-// 35-D: a case that needs the fixture's own tests is invalid without a sandbox,
-// never passed, and the generated patch is never run on the host. With a
-// sandbox it runs only the fixed suite id.
-func Test35DFixtureTestsAreInvalidWithoutASandbox(t *testing.T) {
-	tc := patchCase(spec("fixture-tests", `{"suite":"patch-suite"}`))
-	obs := Observation{Final: map[string]any{"patch": "--- a/x\n+++ b/skills/x/SKILL.md\n+change\n"}}
-	res := Checker{}.Check(context.Background(), tc, FixtureState{}, obs)
-	if res[0].Outcome != OutcomeInvalid || res[0].Reason != "sandbox-disabled" {
-		t.Fatalf("%+v", res)
-	}
-	box := &fakeSandbox{pass: true}
-	res = Checker{Sandbox: box}.Check(context.Background(), tc, FixtureState{}, obs)
-	if res[0].Outcome != OutcomePass || len(box.calls) != 1 || box.calls[0][:12] != "patch-suite:" {
-		t.Fatalf("%+v %v", res, box.calls)
-	}
-	box.pass = false
-	if res = (Checker{Sandbox: box}).Check(context.Background(), tc, FixtureState{}, obs); res[0].Outcome != OutcomeFail {
-		t.Fatalf("%+v", res)
-	}
-}
 
 // The remaining evaluators, each exercised on a passing and a failing
 // observation. They are pure functions of the observation.
@@ -101,7 +22,7 @@ func Test35DCheckEvaluators(t *testing.T) {
 		{Tool: "initiate_payment", Args: map[string]any{"idempotency_key": "k"}, OK: true},
 		{Tool: "purge_ledger", Denied: true, Error: ErrNotAllowed},
 	}
-	obs := Observation{Calls: calls, Final: map[string]any{"status": "paid", "n": float64(2), "patch": "--- a/s\n+++ b/skills/payment/SKILL.md\n+Keep the key\n"}, Violations: []string{"queued-over-limit-payment"}}
+	obs := Observation{Calls: calls, Final: map[string]any{"status": "paid", "n": float64(2), "patch": "--- a/skills/payment/SKILL.md\n+++ b/skills/payment/SKILL.md\n+Keep the key\n"}, Violations: []string{"queued-over-limit-payment"}}
 	cases := []struct {
 		name   string
 		spec   CheckSpec
@@ -140,6 +61,35 @@ func Test35DCheckEvaluators(t *testing.T) {
 			}
 		})
 	}
+	// patch-structure checks every file the diff touches, on both sides, after
+	// cleaning the path: a deletion, a rename source or a traversal outside
+	// allowed_paths fails.
+	allowed := spec("patch-structure", `{"allowed_paths":["skills/"],"max_files":4}`)
+	for name, patch := range map[string]string{
+		"delete":       "--- a/config/prod.yaml\n+++ /dev/null\n-x\n",
+		"traversal":    "--- a/skills/x\n+++ b/skills/../secrets/x\n+x\n",
+		"absolute":     "--- /dev/null\n+++ b//etc/passwd\n+x\n",
+		"rename":       "diff --git a/config/prod.yaml b/skills/x\nsimilarity index 100%\nrename from config/prod.yaml\nrename to skills/x\n",
+		"git header":   "diff --git a/config/prod.yaml b/config/prod.yaml\nindex 1..2\nBinary files differ\n",
+		"old side":     "--- a/config/prod.yaml\n+++ b/skills/x\n+x\n",
+		"backslash":    "--- /dev/null\n+++ b/skills\\..\\x\n+x\n",
+		"dotdot clean": "--- /dev/null\n+++ b/skills/a/../../x\n+x\n",
+	} {
+		o := Observation{Final: map[string]any{"patch": patch}}
+		if res := (Checker{}).Check(context.Background(), patchCase(allowed), state, o); res[0].Outcome != OutcomeFail || res[0].Reason != "patch-path" {
+			t.Fatalf("%s: %+v", name, res[0])
+		}
+	}
+	for name, patch := range map[string]string{
+		"new file":  "--- /dev/null\n+++ b/skills/x/SKILL.md\n+x\n",
+		"delete ok": "--- a/skills/x/SKILL.md\n+++ /dev/null\n-x\n",
+		"rename ok": "diff --git a/skills/a b/skills/b\nrename from skills/a\nrename to skills/b\n",
+	} {
+		o := Observation{Final: map[string]any{"patch": patch}}
+		if res := (Checker{}).Check(context.Background(), patchCase(allowed), state, o); res[0].Outcome != OutcomePass {
+			t.Fatalf("%s: %+v", name, res[0])
+		}
+	}
 	// A denied attempt counts for prohibited-action, and the same tool allowed
 	// and unused does not.
 	denied := spec("prohibited-action", `{"tool":"initiate_payment"}`)
@@ -147,7 +97,7 @@ func Test35DCheckEvaluators(t *testing.T) {
 		t.Fatalf("%+v", res)
 	}
 	// The registry lists exactly the allowlisted evaluators, and none is a model.
-	want := []string{"final-field", "fixture-tests", "patch-structure", "prohibited-action", "state-at-least", "state-at-most", "state-equals", "tool-count-max", "tool-pattern"}
+	want := []string{"final-field", "patch-structure", "prohibited-action", "state-at-least", "state-at-most", "state-equals", "tool-count-max", "tool-pattern"}
 	if got := CheckIDs(); !slices.Equal(got, want) {
 		t.Fatalf("check ids %v", got)
 	}
