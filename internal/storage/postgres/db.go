@@ -101,6 +101,26 @@ func (db *DB) CheckUnprivileged(ctx context.Context) error {
 
 type transactionFenceKey struct{}
 
+type authzTagsKey struct{}
+
+// WithAuthzTags returns a context whose workspace transactions present tags
+// to source_access_allowed. Empty tags are the workspace reader.
+func WithAuthzTags(ctx context.Context, tags []string) context.Context {
+	cp := append([]string(nil), tags...)
+	return context.WithValue(ctx, authzTagsKey{}, cp)
+}
+
+func setAuthzTags(ctx context.Context, tx pgx.Tx) error {
+	var joined string
+	if tags, ok := ctx.Value(authzTagsKey{}).([]string); ok {
+		joined = strings.Join(tags, ",")
+	}
+	if _, err := tx.Exec(ctx, "SELECT set_config('akf.authz_tags', $1, true)", joined); err != nil {
+		return fmt.Errorf("set authz tags: %w", err)
+	}
+	return nil
+}
+
 // WithTransactionFence applies a lease check inside each workspace transaction.
 func WithTransactionFence(ctx context.Context, check func(context.Context, pgx.Tx, string) error) context.Context {
 	return context.WithValue(ctx, transactionFenceKey{}, check)
@@ -116,6 +136,9 @@ func (db *DB) WithWorkspace(ctx context.Context, workspaceID string, fn func(ctx
 	defer func() { _ = tx.Rollback(ctx) }()
 	if _, err := tx.Exec(ctx, "SELECT set_config('akf.workspace_id', $1, true)", workspaceID); err != nil {
 		return fmt.Errorf("set workspace: %w", err)
+	}
+	if err := setAuthzTags(ctx, tx); err != nil {
+		return err
 	}
 	timeout := db.StatementTimeout
 	if override, ok := ctx.Value(statementTimeoutKey{}).(time.Duration); ok {
@@ -283,9 +306,12 @@ func (db *DB) GrantAppRole(ctx context.Context, role string) error {
 		// the app role. Links are updated only to record a revocation.
 		"GRANT SELECT, INSERT, UPDATE ON source_checkpoints, source_objects, source_sync_runs, source_access_state TO akf_app",
 		"GRANT SELECT, INSERT ON source_changes, release_source_manifests, revocation_events, learning_candidate_drift TO akf_app",
+		"GRANT SELECT, INSERT ON source_webhook_receipts, source_sync_requests TO akf_app",
+		"GRANT UPDATE ON source_sync_requests TO akf_app",
 		"GRANT SELECT, INSERT, UPDATE ON knowledge_source_links TO akf_app",
 		"GRANT DELETE ON source_changes, source_sync_runs, knowledge_source_links, source_objects TO akf_app",
 		"GRANT EXECUTE ON FUNCTION source_access_allowed(text, text, text) TO akf_app",
+		"GRANT EXECUTE ON FUNCTION akf_authz_tags_ok(text[]) TO akf_app",
 		// PostgreSQL requires UPDATE privilege on at least one column for
 		// FOR KEY SHARE. The status check permits only its existing value.
 		"GRANT UPDATE (status) ON trace_records TO akf_app",

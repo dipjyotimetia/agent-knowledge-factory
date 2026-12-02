@@ -45,6 +45,15 @@ func Identity(src config.Source) (provider, ref string, scope Scope) {
 		scope.Host, scope.Channel = hostOf(src.BaseURL, "slack.com"), src.Channel
 		scope.Roots = nil
 		ref = "slack:" + scope.Host + "/" + src.Channel
+	case "sharepoint":
+		site := src.SiteID
+		if site == "" {
+			site = src.SiteHost + src.SitePath
+		}
+		scope.Host = hostOf(src.BaseURL, "graph.microsoft.com")
+		scope.Roots = []string{site}
+		scope.Roots = append(scope.Roots, src.DriveIDs...)
+		ref = "sharepoint:" + strings.ToLower(src.TenantID) + "/" + site
 	default:
 		ref = provider + ":unsupported"
 	}
@@ -66,7 +75,9 @@ func hostOf(raw, fallback string) string {
 // provider withdraws knowledge that cites it. A deleted Git file is a drift
 // signal: its blob stays addressable at the pinned commit. A deleted Notion
 // page or Slack message was removed by its owner.
-func WithdrawsOnDelete(provider string) bool { return provider == "notion" || provider == "slack" }
+func WithdrawsOnDelete(provider string) bool {
+	return provider == "notion" || provider == "slack" || provider == "sharepoint"
+}
 
 // RegisterResult counts what Reconcile did. It holds no content.
 type RegisterResult struct {
@@ -147,10 +158,10 @@ func (s Store) Reconcile(ctx context.Context, cfg []config.Source) (RegisterResu
 			}
 			if !found {
 				if _, err := tx.Exec(ctx, `INSERT INTO source_connections(id,workspace_id,provider,scope,credential_ref,source_id,connection_ref,mode,
-					default_classification,workspace_shareable,shareable_until,permission_ttl_seconds,poll_interval_seconds,withdraw_on_delete,config_digest,updated_at)
-					VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16)`,
+					default_classification,workspace_shareable,shareable_until,permission_ttl_seconds,poll_interval_seconds,withdraw_on_delete,config_digest,acl_enforced,webhook_secret_ref,updated_at)
+					VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18)`,
 					ConnectionID(s.Workspace, src.ID), s.Workspace, provider, raw, src.CredentialRef, src.ID, ref, src.SourceMode(), class,
-					src.WorkspaceShareable, untilPtr, int(src.TTL().Seconds()), int(src.Poll().Seconds()), WithdrawsOnDelete(provider), digest, now); err != nil {
+					src.WorkspaceShareable, untilPtr, int(src.TTL().Seconds()), int(src.Poll().Seconds()), WithdrawsOnDelete(provider), digest, src.ACLEnforced(), src.WebhookSecretRef, now); err != nil {
 					return err
 				}
 				res.Registered++
@@ -164,10 +175,10 @@ func (s Store) Reconcile(ctx context.Context, cfg []config.Source) (RegisterResu
 				res.Revoked++
 			}
 			tag, err := tx.Exec(ctx, `UPDATE source_connections SET scope=$3,credential_ref=$4,mode=$5,default_classification=$6,workspace_shareable=$7,
-				shareable_until=$8,permission_ttl_seconds=$9,poll_interval_seconds=$10,withdraw_on_delete=$11,retired_at=NULL,updated_at=$12,config_digest=$13
+				shareable_until=$8,permission_ttl_seconds=$9,poll_interval_seconds=$10,withdraw_on_delete=$11,retired_at=NULL,updated_at=$12,config_digest=$13,acl_enforced=$14,webhook_secret_ref=$15
 				WHERE workspace_id=$1 AND source_id=$2 AND (config_digest<>$13 OR retired_at IS NOT NULL)`,
 				s.Workspace, src.ID, raw, src.CredentialRef, src.SourceMode(), class, src.WorkspaceShareable, untilPtr,
-				int(src.TTL().Seconds()), int(src.Poll().Seconds()), WithdrawsOnDelete(provider), now, digest)
+				int(src.TTL().Seconds()), int(src.Poll().Seconds()), WithdrawsOnDelete(provider), now, digest, src.ACLEnforced(), src.WebhookSecretRef)
 			if err != nil {
 				return err
 			}
@@ -205,7 +216,9 @@ func configDigest(src config.Source, provider, ref string, scope []byte) string 
 		U          string
 		T, I       int
 		Cl         map[string]string
-	}{provider, ref, src.SourceMode(), src.CredentialRef, scope, src.WorkspaceShareable, src.ShareableUntil, int(src.TTL().Seconds()), int(src.Poll().Seconds()), src.Classification})
+		ACL        bool
+		Hook       string
+	}{provider, ref, src.SourceMode(), src.CredentialRef, scope, src.WorkspaceShareable, src.ShareableUntil, int(src.TTL().Seconds()), int(src.Poll().Seconds()), src.Classification, src.ACLEnforced(), src.WebhookSecretRef})
 	sum := sha256.Sum256(raw)
 	return hex.EncodeToString(sum[:])
 }
@@ -273,6 +286,8 @@ func Resolve(resource string, conns []Connection, known func(sourceID, location 
 		provider, location = "notion", resource
 	case strings.HasPrefix(resource, "slack://"):
 		provider, location = "slack", resource
+	case strings.HasPrefix(resource, "sharepoint://"):
+		provider, location = "sharepoint", resource
 	default:
 		return Ref{}, false
 	}
@@ -305,6 +320,14 @@ func Resolve(resource string, conns []Connection, known func(sourceID, location 
 			}
 		case "slack":
 			if strings.HasPrefix(location, "slack://"+c.Scope.Channel+"/") {
+				return Ref{SourceID: c.SourceID, Location: location}, true
+			}
+		case "sharepoint":
+			if len(c.Scope.Roots) == 0 || !strings.HasPrefix(location, "sharepoint://") {
+				continue
+			}
+			site := c.Scope.Roots[0]
+			if site != "" && (strings.Contains(location, "/"+site+"/") || strings.HasSuffix(location, "/"+site)) {
 				return Ref{SourceID: c.SourceID, Location: location}, true
 			}
 		}

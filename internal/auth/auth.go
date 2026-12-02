@@ -23,11 +23,13 @@ const (
 	RoleReviewer = "reviewer"
 )
 
-// Principal is the authenticated caller.
+// Principal is the authenticated caller. AuthzTags, when set, narrow source
+// objects that carry tags. Empty means the workspace reader.
 type Principal struct {
 	WorkspaceID string
 	Role        string
 	ActorID     string
+	AuthzTags   []string
 }
 
 type principalKey struct{}
@@ -71,7 +73,7 @@ func New(tokens []config.Token) (*Authenticator, error) {
 		}
 		entries = append(entries, tokenEntry{
 			digest:    digest,
-			principal: Principal{WorkspaceID: token.WorkspaceID, Role: token.Role, ActorID: token.ActorID},
+			principal: Principal{WorkspaceID: token.WorkspaceID, Role: token.Role, ActorID: token.ActorID, AuthzTags: append([]string(nil), token.AuthzTags...)},
 		})
 	}
 	return &Authenticator{entries: entries}, nil

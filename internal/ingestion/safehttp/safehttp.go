@@ -17,6 +17,7 @@
 package safehttp
 
 import (
+	"bytes"
 	"context"
 	"crypto/tls"
 	"errors"
@@ -29,6 +30,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/dipjyotimetia/agent-knowledge-factory/sdk/go/akfsource"
 )
 
 // Errors. Their text is safe to log.
@@ -197,17 +200,8 @@ func (c *Client) Vet(u *url.URL) (*url.URL, error) {
 	if strings.Contains(strings.ToLower(u.EscapedPath()), "%2e%2e") || hasDotDot(u.Path) {
 		return nil, fmt.Errorf("%w: path traversal", ErrNotAllowed)
 	}
-	if len(c.p.PathPrefixes) > 0 {
-		ok := false
-		for _, prefix := range c.p.PathPrefixes {
-			if prefix != "" && strings.HasPrefix(u.Path, prefix) {
-				ok = true
-				break
-			}
-		}
-		if !ok {
-			return nil, fmt.Errorf("%w: path is outside the source scope", ErrNotAllowed)
-		}
+	if !(akfsource.Allowlist{PathPrefixes: c.p.PathPrefixes}).AllowsPath(u.Path) {
+		return nil, fmt.Errorf("%w: path is outside the source scope", ErrNotAllowed)
 	}
 	clean := *u
 	clean.Fragment = ""
@@ -223,22 +217,7 @@ func (c *Client) hostAllowed(u *url.URL) bool {
 			port = "80"
 		}
 	}
-	for _, allowed := range c.p.Hosts {
-		allowed = strings.ToLower(strings.TrimSpace(allowed))
-		if allowed == "" {
-			continue
-		}
-		if ah, ap, err := net.SplitHostPort(allowed); err == nil {
-			if ah == host && ap == port {
-				return true
-			}
-			continue
-		}
-		if allowed == host && port == map[string]string{"https": "443", "http": "80"}[u.Scheme] {
-			return true
-		}
-	}
-	return false
+	return akfsource.Allowlist{Hosts: c.p.Hosts}.AllowsHost(host, port, u.Scheme)
 }
 
 // Do performs a GET and returns the full capped body. Redirects are followed
@@ -281,7 +260,7 @@ func (c *Client) Do(ctx context.Context, req Request) (*Response, error) {
 			}
 			if transient(err) && retries < c.p.MaxRetries {
 				retries++
-				if err := c.p.Sleep(ctx, backoff(retries, c.p.MaxBackoff)); err != nil {
+				if err := c.p.Sleep(ctx, akfsource.BackoffDelay(retries, c.p.MaxBackoff)); err != nil {
 					return nil, err
 				}
 				continue
@@ -320,10 +299,73 @@ func (c *Client) Do(ctx context.Context, req Request) (*Response, error) {
 				return &Response{Status: resp.StatusCode, Header: resp.Header.Clone(), Body: body}, nil
 			}
 			retries++
-			if wait > c.p.MaxBackoff {
-				wait = c.p.MaxBackoff
-			}
+			wait = akfsource.CapWait(wait, c.p.MaxBackoff)
 			if err := c.p.Sleep(ctx, wait); err != nil {
+				return nil, err
+			}
+			continue
+		}
+		return &Response{Status: resp.StatusCode, Header: resp.Header.Clone(), Body: body}, nil
+	}
+}
+
+// Post sends one body to an allowlisted URL. Redirects are not followed, so a
+// token request cannot be steered onto another host. The body is never copied
+// into an error. Retries are limited to the same bounded backoff as GET.
+func (c *Client) Post(ctx context.Context, req Request, payload []byte, contentType string) (*Response, error) {
+	if len(payload) > 32<<10 {
+		return nil, fmt.Errorf("%w: request body", ErrNotAllowed)
+	}
+	u, err := c.Vet(req.URL)
+	if err != nil {
+		return nil, err
+	}
+	retries := 0
+	for {
+		if c.p.Budget != nil {
+			if err := c.p.Budget.Reserve(ctx); err != nil {
+				return nil, err
+			}
+		}
+		httpReq, err := http.NewRequestWithContext(ctx, http.MethodPost, u.String(), bytes.NewReader(payload))
+		if err != nil {
+			return nil, &TransportError{Reason: "invalid request"}
+		}
+		if contentType != "" {
+			httpReq.Header.Set("Content-Type", contentType)
+		}
+		httpReq.Header.Set("Accept-Encoding", "identity")
+		resp, err := c.http.Do(httpReq)
+		if err != nil {
+			if ctx.Err() != nil {
+				return nil, ctx.Err()
+			}
+			if errors.Is(err, ErrNotAllowed) {
+				return nil, fmt.Errorf("%w: address", ErrNotAllowed)
+			}
+			if transient(err) && retries < c.p.MaxRetries {
+				retries++
+				if err := c.p.Sleep(ctx, akfsource.BackoffDelay(retries, c.p.MaxBackoff)); err != nil {
+					return nil, err
+				}
+				continue
+			}
+			return nil, &TransportError{Reason: reason(err)}
+		}
+		body, readErr := c.readCapped(resp)
+		_ = resp.Body.Close()
+		if readErr != nil {
+			return nil, readErr
+		}
+		if resp.StatusCode == http.StatusTooManyRequests || resp.StatusCode == http.StatusServiceUnavailable {
+			if retries >= c.p.MaxRetries {
+				if resp.StatusCode == http.StatusTooManyRequests {
+					return nil, &RateLimitError{RetryAfter: akfsource.CapWait(retryAfter(resp.Header), c.p.MaxBackoff)}
+				}
+				return &Response{Status: resp.StatusCode, Header: resp.Header.Clone(), Body: body}, nil
+			}
+			retries++
+			if err := c.p.Sleep(ctx, akfsource.CapWait(retryAfter(resp.Header), c.p.MaxBackoff)); err != nil {
 				return nil, err
 			}
 			continue
@@ -456,14 +498,6 @@ func reason(err error) string {
 		return "tls"
 	}
 	return "network"
-}
-
-func backoff(attempt int, max time.Duration) time.Duration {
-	d := time.Duration(1<<min(attempt, 6)) * 100 * time.Millisecond
-	if d > max {
-		return max
-	}
-	return d
 }
 
 // retryAfter parses seconds or an HTTP date. It never returns a negative value.

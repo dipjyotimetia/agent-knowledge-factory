@@ -13,6 +13,7 @@ import (
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/domain"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/knowledge/dataaccess"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/knowledge/lifecycle"
+	"github.com/dipjyotimetia/agent-knowledge-factory/sdk/go/akfsource"
 	"gopkg.in/yaml.v3"
 )
 
@@ -24,6 +25,10 @@ type Token struct {
 	ActorID     string `yaml:"actor_id"`
 	WorkspaceID string `yaml:"workspace_id"`
 	Role        string `yaml:"role"`
+	// AuthzTags narrow this token. Empty means the workspace reader: tagged
+	// objects on a source that does not enforce ACLs stay visible, and tagged
+	// objects on a source that does enforce them stay hidden.
+	AuthzTags []string `yaml:"authz_tags,omitempty"`
 }
 
 // Workspace is the configured knowledge boundary.
@@ -74,6 +79,26 @@ type Source struct {
 	MaxRequests        int    `yaml:"max_requests" json:",omitempty"`
 	MaxChanges         int    `yaml:"max_changes" json:",omitempty"`
 	OverlapSeconds     int    `yaml:"overlap_seconds" json:",omitempty"`
+	// WebhookSecretRef is env:NAME or oauth:NAME for the HMAC secret of
+	// POST /v1/sources/{id}/events. Empty disables the webhook. The secret
+	// is never stored.
+	WebhookSecretRef string `yaml:"webhook_secret_ref,omitempty" json:",omitempty"`
+	// SharePoint. TenantID and ClientID are not secrets. The client secret or
+	// certificate PEM is credential_ref. Auth is client_secret or certificate.
+	// SiteID is the Graph site id, or set SiteHost and SitePath instead.
+	// DriveIDs, when set, limit document libraries.
+	TenantID string   `yaml:"tenant_id,omitempty" json:",omitempty"`
+	ClientID string   `yaml:"client_id,omitempty" json:",omitempty"`
+	SiteID   string   `yaml:"site_id,omitempty" json:",omitempty"`
+	SiteHost string   `yaml:"site_host,omitempty" json:",omitempty"`
+	SitePath string   `yaml:"site_path,omitempty" json:",omitempty"`
+	DriveIDs []string `yaml:"drive_ids,omitempty" json:",omitempty"`
+	Auth     string   `yaml:"auth,omitempty" json:",omitempty"`
+	// ACL is "workspace" (default) or "mapped". Mapped enforces authz_tags:
+	// a tagged object is visible only to a caller whose tags overlap, and a
+	// caller with no tags does not see it. Empty tags still do not hide the
+	// object. Unset means workspace, which is today's decision.
+	ACL string `yaml:"acl,omitempty" json:",omitempty"`
 }
 
 // Source limits. They bound a single sync run and cannot be raised by config.
@@ -92,9 +117,14 @@ const (
 	SourceMinPoll            = time.Minute
 )
 
-var credentialRefPattern = regexp.MustCompile(`^env:[A-Za-z_][A-Za-z0-9_]{0,63}$`)
-
 var sourceIDPattern = regexp.MustCompile(`^[a-z0-9][a-z0-9_.-]{0,62}$`)
+
+var (
+	sharePointID    = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9.-]{0,80}$`)
+	sharePointSite  = regexp.MustCompile(`^[A-Za-z0-9.,_-]{1,240}$`)
+	sharePointHost  = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9.-]{0,200}$`)
+	sharePointDrive = regexp.MustCompile(`^[A-Za-z0-9!._-]{1,200}$`)
+)
 
 // SourceMode returns the effective mode.
 func (s Source) SourceMode() string {
@@ -187,8 +217,10 @@ func (s Source) Validate() error {
 	} else if s.TrackedRef != "" || s.PinSHA != "" {
 		return fmt.Errorf("source %s: pin_sha and tracked_ref apply to github only", s.ID)
 	}
-	if s.CredentialRef != "" && !credentialRefPattern.MatchString(s.CredentialRef) {
-		return fmt.Errorf("source %s: credential_ref must be an env reference such as env:NAME", s.ID)
+	if s.CredentialRef != "" {
+		if _, err := akfsource.ParseSecretRef(s.CredentialRef); err != nil {
+			return fmt.Errorf("source %s: credential_ref must be env:NAME or oauth:NAME", s.ID)
+		}
 	}
 	if strings.Contains(s.BaseURL, "@") {
 		return fmt.Errorf("source %s: base_url must not carry credentials", s.ID)
@@ -212,7 +244,61 @@ func (s Source) Validate() error {
 	if s.WorkspaceShareable && (s.Provider == "notion" || s.Provider == "slack") && s.ShareableUntil == "" {
 		return fmt.Errorf("source %s: %s has no permission API, so workspace_shareable needs an expiring attestation (shareable_until)", s.ID, s.Provider)
 	}
+	switch s.ACL {
+	case "", "workspace", "mapped":
+	default:
+		return fmt.Errorf("source %s: acl must be workspace or mapped", s.ID)
+	}
+	if s.WebhookSecretRef != "" {
+		if _, err := akfsource.ParseSecretRef(s.WebhookSecretRef); err != nil {
+			return fmt.Errorf("source %s: webhook_secret_ref must be env:NAME or oauth:NAME", s.ID)
+		}
+	}
+	if s.Provider == "sharepoint" {
+		if err := s.validateSharePoint(); err != nil {
+			return err
+		}
+	}
 	return nil
+}
+
+func (s Source) validateSharePoint() error {
+	if !sharePointID.MatchString(s.TenantID) || !sharePointID.MatchString(s.ClientID) {
+		return fmt.Errorf("source %s: sharepoint needs a tenant_id and client_id", s.ID)
+	}
+	if s.SiteID == "" && (s.SiteHost == "" || s.SitePath == "") {
+		return fmt.Errorf("source %s: sharepoint needs site_id or site_host and site_path", s.ID)
+	}
+	if s.SiteID != "" && !sharePointSite.MatchString(s.SiteID) {
+		return fmt.Errorf("source %s: site_id has an unexpected shape", s.ID)
+	}
+	if s.SiteHost != "" && !sharePointHost.MatchString(s.SiteHost) {
+		return fmt.Errorf("source %s: site_host has an unexpected shape", s.ID)
+	}
+	switch s.Auth {
+	case "", "client_secret", "certificate":
+	default:
+		return fmt.Errorf("source %s: auth must be client_secret or certificate", s.ID)
+	}
+	if s.CredentialRef == "" {
+		return fmt.Errorf("source %s: sharepoint needs credential_ref", s.ID)
+	}
+	for _, id := range s.DriveIDs {
+		if !sharePointDrive.MatchString(id) {
+			return fmt.Errorf("source %s: drive id has an unexpected shape", s.ID)
+		}
+	}
+	return nil
+}
+
+// ACLEnforced reports whether item tags restrict callers. SharePoint maps
+// permissions by default. An explicit acl: workspace leaves the workspace
+// decision unchanged.
+func (s Source) ACLEnforced() bool {
+	if s.ACL == "workspace" {
+		return false
+	}
+	return s.ACL == "mapped" || (s.ACL == "" && s.Provider == "sharepoint")
 }
 
 // Extractor is an explicit deterministic contract extractor. It is data, so a
@@ -938,6 +1024,9 @@ func resolveTokens(in []Token, lookup Lookup, dev bool, warnings *[]string) ([]T
 		}
 		if strings.Contains(resolved.Token, "\n") || strings.Contains(resolved.Token, "\x00") {
 			return nil, fmt.Errorf("token for workspace %s contains a control character", resolved.WorkspaceID)
+		}
+		if err := akfsource.ValidateCallerTags(resolved.AuthzTags); err != nil {
+			return nil, fmt.Errorf("token for %s/%s: %w", resolved.WorkspaceID, resolved.Role, err)
 		}
 		out = append(out, resolved)
 	}

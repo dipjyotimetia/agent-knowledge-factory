@@ -29,6 +29,7 @@ import (
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/publication"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/retrieval"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/runtime"
+	"github.com/dipjyotimetia/agent-knowledge-factory/internal/sources"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/storage/postgres"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/workflows"
 	"github.com/dipjyotimetia/agent-knowledge-factory/migrations"
@@ -168,6 +169,9 @@ func main() {
 	}
 	apiServer.WebhookSecret = os.Getenv("GITHUB_WEBHOOK_SECRET")
 	apiServer.ReviewWorkspace = cfg.Workspace.ID
+	if appDB != nil {
+		apiServer.SourceEvents = &sources.WebhookIngest{DB: appDB, Lookup: os.Getenv}
+	}
 	if appDB != nil && cfg.Workspace.ID != "" {
 		pub, disabled, err := wirePublication(cfg, appDB, knowledge, os.Getenv)
 		if err != nil {

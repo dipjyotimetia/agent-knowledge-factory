@@ -1,0 +1,486 @@
+// Package sharepoint reads a SharePoint site through Microsoft Graph.
+// It is read-only. It lists document libraries with delta queries and site
+// pages, pins drive items by etag, and maps Graph permission principals to
+// workspace authz tags. Text is extracted from pages, docx and pdf only,
+// and only inside a byte cap. Other files are ignored.
+package sharepoint
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net/http"
+	"net/url"
+	"strings"
+	"time"
+
+	"github.com/dipjyotimetia/agent-knowledge-factory/internal/ingestion"
+	"github.com/dipjyotimetia/agent-knowledge-factory/internal/ingestion/safehttp"
+	"github.com/dipjyotimetia/agent-knowledge-factory/sdk/go/akfsource"
+)
+
+// ConnectorConfig is the resolved, non-logged configuration. Token is the
+// client secret or the certificate PEM. It must not be logged.
+type ConnectorConfig struct {
+	SourceID      string
+	BaseURL       string
+	Token         string
+	TenantID      string
+	ClientID      string
+	SiteID        string
+	SiteHost      string
+	SitePath      string
+	Auth          string
+	Hosts         []string
+	DriveIDs      []string
+	MaxBytes      int
+	Budget        ingestion.Budget
+	AllowLoopback bool
+	Sleep         func(context.Context, time.Duration) error
+	Now           func() time.Time
+}
+
+// Connector implements the source contract for one SharePoint site.
+type Connector struct {
+	cfg    ConnectorConfig
+	http   *safehttp.Client
+	token  string
+	exp    time.Time
+	drives map[string]bool
+}
+
+// NewConnector builds a connector. It performs no network call.
+func NewConnector(cfg ConnectorConfig) (*Connector, error) {
+	if cfg.TenantID == "" || cfg.ClientID == "" || cfg.Token == "" {
+		return nil, fmt.Errorf("%w: sharepoint credential", ingestion.ErrUnauthorized)
+	}
+	if cfg.SiteID == "" && (cfg.SiteHost == "" || cfg.SitePath == "") {
+		return nil, fmt.Errorf("%w: sharepoint site", ingestion.ErrNotAllowlisted)
+	}
+	if cfg.BaseURL == "" {
+		cfg.BaseURL = "https://graph.microsoft.com/v1.0"
+	}
+	if len(cfg.Hosts) == 0 {
+		cfg.Hosts = []string{"graph.microsoft.com", "login.microsoftonline.com"}
+	}
+	if cfg.MaxBytes <= 0 {
+		cfg.MaxBytes = 1 << 20
+	}
+	if cfg.Auth == "" {
+		cfg.Auth = "client_secret"
+	}
+	client := safehttp.New(safehttp.Policy{
+		Hosts: cfg.Hosts, AllowLoopback: cfg.AllowLoopback, MaxBytes: int64(cfg.MaxBytes),
+		Budget: cfg.Budget, Sleep: cfg.Sleep, MaxRetries: 2,
+	})
+	return &Connector{cfg: cfg, http: client}, nil
+}
+
+func (c *Connector) now() time.Time {
+	if c.cfg.Now != nil {
+		return c.cfg.Now().UTC()
+	}
+	return time.Now().UTC()
+}
+
+type syncCursor struct {
+	Drives map[string]string `json:"drives,omitempty"`
+	Order  []string          `json:"order,omitempty"`
+	Index  int               `json:"i,omitempty"`
+	Next   string            `json:"next,omitempty"`
+	Offset int               `json:"offset,omitempty"`
+	Pages  string            `json:"pages,omitempty"`
+	Phase  string            `json:"phase,omitempty"`
+	Full   bool              `json:"full,omitempty"`
+}
+
+func decodeCursor(raw ingestion.Cursor) (syncCursor, error) {
+	if raw == "" {
+		return syncCursor{Drives: map[string]string{}, Phase: "drives", Full: true}, nil
+	}
+	var st syncCursor
+	if err := json.Unmarshal([]byte(raw), &st); err != nil || len(raw) > 16000 {
+		return syncCursor{}, fmt.Errorf("%w: cursor", ingestion.ErrUnavailable)
+	}
+	if st.Drives == nil {
+		st.Drives = map[string]string{}
+	}
+	if st.Phase == "" {
+		st.Phase = "drives"
+	}
+	return st, nil
+}
+
+func encodeCursor(st syncCursor) (ingestion.Cursor, error) {
+	raw, err := json.Marshal(st)
+	if err != nil || len(raw) > 16000 {
+		return "", fmt.Errorf("%w: cursor", ingestion.ErrUnavailable)
+	}
+	return ingestion.Cursor(raw), nil
+}
+
+// Discover lists drive delta pages and then site pages. The cursor advances
+// only when the caller commits the page.
+func (c *Connector) Discover(ctx context.Context, _ ingestion.Scope, cursor ingestion.Cursor, limit int) (ingestion.ChangePage, error) {
+	limit = akfsource.ClampPage(limit, 50, 200)
+	st, err := decodeCursor(cursor)
+	if err != nil {
+		return ingestion.ChangePage{}, err
+	}
+	if err := c.authorize(ctx); err != nil {
+		return ingestion.ChangePage{}, err
+	}
+	site, err := c.siteID(ctx)
+	if err != nil {
+		return ingestion.ChangePage{}, err
+	}
+	if st.Phase == "pages" {
+		return c.discoverPages(ctx, site, st, limit)
+	}
+	return c.discoverDrives(ctx, site, st, limit)
+}
+
+func (c *Connector) discoverDrives(ctx context.Context, site string, st syncCursor, limit int) (ingestion.ChangePage, error) {
+	if len(st.Order) == 0 {
+		drives, err := c.listDrives(ctx, site)
+		if err != nil {
+			return ingestion.ChangePage{}, err
+		}
+		st.Order = drives
+	}
+	if st.Index >= len(st.Order) {
+		st.Phase = "pages"
+		next, err := encodeCursor(st)
+		if err != nil {
+			return ingestion.ChangePage{}, err
+		}
+		return ingestion.ChangePage{Next: next, More: true, Full: st.Full}, nil
+	}
+	drive := st.Order[st.Index]
+	link := st.Next
+	if link == "" {
+		link = c.deltaStart(drive, st.Drives[drive])
+	}
+	if err := c.allowLink(link); err != nil {
+		return ingestion.ChangePage{}, err
+	}
+	body, status, err := c.get(ctx, link)
+	if err != nil || status != http.StatusOK {
+		return ingestion.ChangePage{}, graphErr(status, err)
+	}
+	var page struct {
+		Value []driveItem `json:"value"`
+		Next  string      `json:"@odata.nextLink"`
+		Delta string      `json:"@odata.deltaLink"`
+	}
+	if err := json.Unmarshal(body, &page); err != nil {
+		return ingestion.ChangePage{}, fmt.Errorf("%w: graph page", ingestion.ErrUnavailable)
+	}
+	out := ingestion.ChangePage{Full: st.Full}
+	skipped := 0
+	for _, item := range page.Value {
+		if skipped < st.Offset {
+			skipped++
+			continue
+		}
+		if len(out.Changes) >= limit {
+			st.Offset = skipped
+			out.More = true
+			next, err := encodeCursor(st)
+			if err != nil {
+				return ingestion.ChangePage{}, err
+			}
+			out.Next = next
+			return out, nil
+		}
+		skipped++
+		if ch, ok := c.itemChange(drive, item); ok {
+			out.Changes = append(out.Changes, ch)
+		}
+	}
+	st.Offset = 0
+	switch {
+	case page.Next != "":
+		if err := c.allowLink(page.Next); err != nil {
+			return ingestion.ChangePage{}, err
+		}
+		st.Next = page.Next
+		out.More = true
+	case page.Delta != "":
+		if err := c.allowLink(page.Delta); err != nil {
+			return ingestion.ChangePage{}, err
+		}
+		st.Drives[drive] = page.Delta
+		st.Next = ""
+		st.Index++
+		out.More = true
+		if st.Index >= len(st.Order) {
+			st.Phase = "pages"
+		}
+	default:
+		return ingestion.ChangePage{}, fmt.Errorf("%w: delta link", ingestion.ErrUnavailable)
+	}
+	next, err := encodeCursor(st)
+	if err != nil {
+		return ingestion.ChangePage{}, err
+	}
+	out.Next = next
+	if st.Phase == "pages" && st.Next == "" {
+		out.More = true
+	}
+	return out, nil
+}
+
+func (c *Connector) discoverPages(ctx context.Context, site string, st syncCursor, limit int) (ingestion.ChangePage, error) {
+	link := st.Next
+	if link == "" {
+		link = c.cfg.BaseURL + "/sites/" + url.PathEscape(site) + "/pages"
+	}
+	if err := c.allowLink(link); err != nil {
+		return ingestion.ChangePage{}, err
+	}
+	body, status, err := c.get(ctx, link)
+	if status == http.StatusNotFound {
+		next, encErr := encodeCursor(syncCursor{Drives: st.Drives})
+		if encErr != nil {
+			return ingestion.ChangePage{}, encErr
+		}
+		return ingestion.ChangePage{Next: next, More: false, Full: st.Full, ListsAll: st.Full}, nil
+	}
+	if err != nil || status != http.StatusOK {
+		return ingestion.ChangePage{}, graphErr(status, err)
+	}
+	var page struct {
+		Value []sitePageRef `json:"value"`
+		Next  string        `json:"@odata.nextLink"`
+	}
+	if err := json.Unmarshal(body, &page); err != nil {
+		return ingestion.ChangePage{}, fmt.Errorf("%w: pages", ingestion.ErrUnavailable)
+	}
+	out := ingestion.ChangePage{Full: st.Full}
+	for _, p := range page.Value {
+		if len(out.Changes) >= limit {
+			break
+		}
+		version := p.ETag
+		if version == "" {
+			version = p.Modified
+		}
+		if p.ID == "" || version == "" {
+			continue
+		}
+		out.Changes = append(out.Changes, ingestion.Change{
+			SourceID: c.cfg.SourceID, Location: pageLocation(site, p.ID), Version: version,
+			Kind: ingestion.ChangeUpsert, ObservedAt: c.now(), ContentID: version,
+		})
+	}
+	if page.Next != "" {
+		if err := c.allowLink(page.Next); err != nil {
+			return ingestion.ChangePage{}, err
+		}
+		st.Next = page.Next
+		out.More = true
+		next, err := encodeCursor(st)
+		if err != nil {
+			return ingestion.ChangePage{}, err
+		}
+		out.Next = next
+		return out, nil
+	}
+	next, err := encodeCursor(syncCursor{Drives: st.Drives})
+	if err != nil {
+		return ingestion.ChangePage{}, err
+	}
+	out.Next = next
+	out.ListsAll = st.Full
+	return out, nil
+}
+
+func (c *Connector) itemChange(drive string, item driveItem) (ingestion.Change, bool) {
+	if item.ID == "" {
+		return ingestion.Change{}, false
+	}
+	loc := itemLocation(drive, item.ID)
+	version := item.ETag
+	if version == "" {
+		version = item.Modified
+	}
+	if version == "" {
+		version = item.ID
+	}
+	if item.Deleted != nil {
+		return ingestion.Change{SourceID: c.cfg.SourceID, Location: loc, Version: version, Kind: ingestion.ChangeDelete, ObservedAt: c.now(), Detail: "deleted"}, true
+	}
+	if item.Folder != nil || !textFile(item) {
+		return ingestion.Change{}, false
+	}
+	return ingestion.Change{SourceID: c.cfg.SourceID, Location: loc, Version: version, Kind: ingestion.ChangeUpsert, ObservedAt: c.now(), ContentID: version}, true
+}
+
+// Fetch pins one drive item or one site page. A moved etag is not a deletion.
+func (c *Connector) Fetch(ctx context.Context, ref ingestion.ImmutableSourceRef) (ingestion.Snapshot, error) {
+	if err := c.allowLocation(ref.Location); err != nil {
+		return ingestion.Snapshot{}, err
+	}
+	if err := c.authorize(ctx); err != nil {
+		return ingestion.Snapshot{}, err
+	}
+	site, err := c.siteID(ctx)
+	if err != nil {
+		return ingestion.Snapshot{}, err
+	}
+	if strings.Contains(ref.Location, "/pages/") {
+		return c.fetchPage(ctx, site, ref)
+	}
+	return c.fetchItem(ctx, ref)
+}
+
+func (c *Connector) fetchItem(ctx context.Context, ref ingestion.ImmutableSourceRef) (ingestion.Snapshot, error) {
+	drive, item, err := parseItem(ref.Location)
+	if err != nil {
+		return ingestion.Snapshot{}, err
+	}
+	body, status, err := c.get(ctx, c.cfg.BaseURL+"/drives/"+url.PathEscape(drive)+"/items/"+url.PathEscape(item))
+	if err != nil || status != http.StatusOK {
+		return ingestion.Snapshot{}, graphErr(status, err)
+	}
+	var got driveItem
+	if err := json.Unmarshal(body, &got); err != nil {
+		return ingestion.Snapshot{}, fmt.Errorf("%w: item", ingestion.ErrUnavailable)
+	}
+	if got.ETag != "" && got.ETag != ref.Version {
+		return ingestion.Snapshot{}, ingestion.ErrVersionMoved
+	}
+	if got.DownloadURL == "" {
+		return ingestion.Snapshot{}, fmt.Errorf("%w: download", ingestion.ErrUnavailable)
+	}
+	raw, err := c.download(ctx, got.DownloadURL)
+	if err != nil {
+		return ingestion.Snapshot{}, err
+	}
+	text, err := extractFile(got.Name, mimeOf(got), raw, c.cfg.MaxBytes)
+	if err != nil {
+		return ingestion.Snapshot{}, err
+	}
+	return c.snapshot(ctx, ref, text, map[string]string{"name": got.Name, "etag": got.ETag}, drive, item)
+}
+
+func (c *Connector) fetchPage(ctx context.Context, site string, ref ingestion.ImmutableSourceRef) (ingestion.Snapshot, error) {
+	pageID := ref.Location[strings.LastIndex(ref.Location, "/")+1:]
+	link := c.cfg.BaseURL + "/sites/" + url.PathEscape(site) + "/pages/" + url.PathEscape(pageID) + "/microsoft.graph.sitePage?$expand=canvasLayout"
+	body, status, err := c.get(ctx, link)
+	if err != nil || status != http.StatusOK {
+		return ingestion.Snapshot{}, graphErr(status, err)
+	}
+	var page sitePage
+	if err := json.Unmarshal(body, &page); err != nil {
+		return ingestion.Snapshot{}, fmt.Errorf("%w: page", ingestion.ErrUnavailable)
+	}
+	if page.ETag != "" && page.ETag != ref.Version {
+		return ingestion.Snapshot{}, ingestion.ErrVersionMoved
+	}
+	text, err := ExtractHTML(page.html(), c.cfg.MaxBytes)
+	if err != nil {
+		return ingestion.Snapshot{}, err
+	}
+	if page.Title != "" {
+		text = page.Title + "\n" + text
+	}
+	return c.snapshot(ctx, ref, text, map[string]string{"title": page.Title, "etag": page.ETag}, "", "")
+}
+
+func (c *Connector) snapshot(ctx context.Context, ref ingestion.ImmutableSourceRef, text string, meta map[string]string, drive, item string) (ingestion.Snapshot, error) {
+	clean, original, digest, err := ingestion.Sanitize([]byte(text), c.cfg.MaxBytes)
+	if err != nil {
+		return ingestion.Snapshot{}, err
+	}
+	perm := ingestion.PermissionState{Status: ingestion.PermissionGranted, Proof: ingestion.ProofProvider, CheckedAt: c.now(), Code: "ok", AuthzTags: []string{}}
+	if drive != "" {
+		tags, err := c.itemTags(ctx, drive, item)
+		if err != nil {
+			return ingestion.Snapshot{}, err
+		}
+		perm.AuthzTags = tags
+	}
+	return ingestion.Snapshot{
+		SourceID: c.cfg.SourceID, Location: ref.Location, Version: ref.Version,
+		Content: clean, Digest: digest, OriginalDigest: original, Metadata: meta,
+		Classification: "secondary", Permission: perm, FetchedAt: c.now(),
+	}, nil
+}
+
+// Metadata returns non-content fields.
+func (c *Connector) Metadata(ctx context.Context, ref ingestion.SourceRef) (ingestion.Metadata, error) {
+	if err := c.allowLocation(ref.Location); err != nil {
+		return ingestion.Metadata{}, err
+	}
+	if strings.Contains(ref.Location, "/pages/") {
+		return ingestion.Metadata{Location: ref.Location, Kind: "page"}, nil
+	}
+	return ingestion.Metadata{Location: ref.Location, Kind: "file"}, nil
+}
+
+// Permissions reads Graph permissions for a drive item. A site page has no
+// item ACL in this connector and stays untagged. Unknown is not an allow.
+func (c *Connector) Permissions(ctx context.Context, ref ingestion.SourceRef) (ingestion.PermissionState, error) {
+	state := ingestion.PermissionState{CheckedAt: c.now(), AuthzTags: []string{}}
+	if ref.Location != "" {
+		if err := c.allowLocation(ref.Location); err != nil {
+			return ingestion.PermissionState{}, err
+		}
+	}
+	if err := c.authorize(ctx); err != nil {
+		return state, err
+	}
+	if _, err := c.siteID(ctx); err != nil {
+		state.Status, state.Proof, state.Code = ingestion.PermissionUnknown, ingestion.ProofNone, "unreachable"
+		return state, nil
+	}
+	state.Status, state.Proof, state.Code = ingestion.PermissionGranted, ingestion.ProofProvider, "ok"
+	if drive, item, err := parseItem(ref.Location); err == nil {
+		tags, err := c.itemTags(ctx, drive, item)
+		if err != nil {
+			state.Status, state.Proof, state.Code = ingestion.PermissionUnknown, ingestion.ProofNone, "unreachable"
+			return state, nil
+		}
+		state.AuthzTags = tags
+	}
+	return state, nil
+}
+
+func (c *Connector) itemTags(ctx context.Context, drive, item string) ([]string, error) {
+	body, status, err := c.get(ctx, c.cfg.BaseURL+"/drives/"+url.PathEscape(drive)+"/items/"+url.PathEscape(item)+"/permissions")
+	if err != nil || status != http.StatusOK {
+		return nil, graphErr(status, err)
+	}
+	var page struct {
+		Value []permission `json:"value"`
+	}
+	if err := json.Unmarshal(body, &page); err != nil {
+		return nil, fmt.Errorf("%w: permissions", ingestion.ErrUnavailable)
+	}
+	return permissionTags(page.Value), nil
+}
+
+var _ akfsource.Connector = (*Connector)(nil)
+
+func graphErr(status int, err error) error {
+	var limited *safehttp.RateLimitError
+	switch {
+	case errors.Is(err, ingestion.ErrRateLimited) || errors.As(err, &limited):
+		return ingestion.ErrRateLimited
+	case errors.Is(err, ingestion.ErrBudgetExhausted) || errors.Is(err, ingestion.ErrNotAllowlisted):
+		return err
+	case status == http.StatusUnauthorized || status == http.StatusForbidden:
+		return ingestion.ErrUnauthorized
+	case status == http.StatusNotFound:
+		return ingestion.ErrNotFound
+	case status == http.StatusTooManyRequests:
+		return ingestion.ErrRateLimited
+	case err != nil:
+		return fmt.Errorf("%w: graph", ingestion.ErrUnavailable)
+	default:
+		return fmt.Errorf("%w: graph status", ingestion.ErrUnavailable)
+	}
+}

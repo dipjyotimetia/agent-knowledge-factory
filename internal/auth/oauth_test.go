@@ -150,7 +150,7 @@ func Test37G_IdentityMapping(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := auth.Principal{WorkspaceID: "ws-a", Role: "agent", ActorID: "actor-a"}
-	if got.Principal != want || got.Subject != "agent-a" {
+	if got.Principal.WorkspaceID != want.WorkspaceID || got.Principal.Role != want.Role || got.Principal.ActorID != want.ActorID || len(got.Principal.AuthzTags) != 0 || got.Subject != "agent-a" {
 		t.Fatalf("verified = %+v", got)
 	}
 	// Same subject, different clients, different actors.
@@ -170,7 +170,7 @@ func Test37G_IdentityMapping(t *testing.T) {
 	c = iss.Claims("agent-b", config.ScopeKnowledgeRead)
 	c["workspace_id"], c["actor_id"], c["role"] = "ws-a", "actor-a", "curator"
 	got, err = v.VerifyBearer(ctx, iss.Sign("k1", c))
-	if err != nil || got.Principal != (auth.Principal{WorkspaceID: "ws-b", Role: "agent", ActorID: "actor-b"}) {
+	if err != nil || got.Principal.WorkspaceID != "ws-b" || got.Principal.Role != "agent" || got.Principal.ActorID != "actor-b" || len(got.Principal.AuthzTags) != 0 {
 		t.Fatalf("claims influenced the principal: %+v err=%v", got, err)
 	}
 }

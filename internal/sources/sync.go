@@ -12,6 +12,7 @@ import (
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/config"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/ingestion"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/ingestion/safehttp"
+	"github.com/dipjyotimetia/agent-knowledge-factory/sdk/go/akfsource"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 )
@@ -153,14 +154,24 @@ func (s *Syncer) due(ctx context.Context, id string) (bool, error) {
 		return false, nil
 	}
 	var last *time.Time
+	var pending bool
 	err := s.DB.WithWorkspace(ctx, s.Workspace, func(ctx context.Context, tx pgx.Tx) error {
 		err := tx.QueryRow(ctx, `SELECT last_scan_at FROM source_checkpoints WHERE workspace_id=$1 AND source_id=$2`, s.Workspace, id).Scan(&last)
 		if errors.Is(err, pgx.ErrNoRows) {
-			return nil
+			err = nil
 		}
-		return err
+		if err != nil {
+			return err
+		}
+		return tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM source_sync_requests WHERE workspace_id=$1 AND source_id=$2 AND state='pending')`, s.Workspace, id).Scan(&pending)
 	})
-	return last == nil || s.now().Sub(*last) >= src.Poll(), err
+	if err != nil {
+		return false, err
+	}
+	if pending {
+		return true, nil
+	}
+	return last == nil || s.now().Sub(*last) >= src.Poll(), nil
 }
 
 func (s *Syncer) probe(src config.Source) ingestion.SourceRef {
@@ -223,6 +234,10 @@ func (s *Syncer) SyncSource(ctx context.Context, sourceID, trigger string) (Resu
 	}
 	if !src.WorkspaceShareable {
 		res.Outcome, res.Code = "skipped", "not-shareable"
+		_ = s.DB.WithWorkspace(ctx, s.Workspace, func(ctx context.Context, tx pgx.Tx) error {
+			_, err := tx.Exec(ctx, `UPDATE source_sync_requests SET state='done' WHERE workspace_id=$1 AND source_id=$2 AND state='pending'`, s.Workspace, sourceID)
+			return err
+		})
 		return res, nil
 	}
 	runID := uuid.NewString()
@@ -405,7 +420,7 @@ func (s *Syncer) scan(ctx context.Context, src config.Source, conn Connection, c
 	}
 	cursor := ingestion.Cursor(cp.cursor)
 	for res.Pages < maxPages {
-		page, err := c.Discover(ctx, scope, cursor, src.ChangeLimit())
+		page, err := c.Discover(ctx, scope, cursor, akfsource.ClampPage(src.ChangeLimit(), config.SourceDefaultMaxChanges, config.SourceHardMaxChanges))
 		if err != nil {
 			s.fail(ctx, src.ID, res, err)
 			return
@@ -586,9 +601,10 @@ func (s *Syncer) apply(ctx context.Context, src config.Source, conn Connection, 
 			}
 		}
 		now := s.now()
+		storedCursor := string(committedCursor(cursor, page))
 		if page.More {
 			_, err = tx.Exec(ctx, `UPDATE source_checkpoints SET cursor=$3, full_scan=$4, flag=CASE WHEN $5<>'' THEN $5 ELSE flag END, updated_at=$6
-				WHERE workspace_id=$1 AND source_id=$2`, s.Workspace, src.ID, string(page.Next), full, page.Flag, now)
+				WHERE workspace_id=$1 AND source_id=$2`, s.Workspace, src.ID, storedCursor, full, page.Flag, now)
 			return err
 		}
 		rescan := 0
@@ -597,13 +613,33 @@ func (s *Syncer) apply(ctx context.Context, src config.Source, conn Connection, 
 		}
 		_, err = tx.Exec(ctx, `UPDATE source_checkpoints SET cursor=$3, head=CASE WHEN $4<>'' THEN $4 ELSE head END, scanning=false, full_scan=false,
 			flag=$5, scans=scans+1, full_rescans=full_rescans+$6, last_scan_at=$7, last_success_at=$7, last_error_code='', consecutive_failures=0, updated_at=$7
-			WHERE workspace_id=$1 AND source_id=$2`, s.Workspace, src.ID, string(page.Next), page.Head, firstNonEmpty(page.Flag, cp.flag), rescan, now)
+			WHERE workspace_id=$1 AND source_id=$2`, s.Workspace, src.ID, storedCursor, page.Head, firstNonEmpty(page.Flag, cp.flag), rescan, now)
 		return err
 	})
 	if err != nil {
 		return applied{}, err
 	}
 	return out, nil
+}
+
+func committedCursor(prev ingestion.Cursor, page ingestion.ChangePage) ingestion.Cursor {
+	cp := akfsource.Checkpoint{Cursor: prev}
+	return cp.Advance(page, true)
+}
+
+// objectTags is what source_objects stores. Nil tags on a source that does
+// not enforce ACLs stay empty, which preserves today's workspace decision.
+// An enforced source with no usable principal is stored as acl:unknown so
+// the empty set is not treated as visible to every caller.
+func objectTags(src config.Source, tags []string) []string {
+	if tags == nil && !src.ACLEnforced() {
+		return []string{}
+	}
+	out := akfsource.NormalizeTags(tags)
+	if src.ACLEnforced() && len(out) == 0 {
+		return []string{akfsource.TagACLUnknown}
+	}
+	return out
 }
 
 func firstNonEmpty(values ...string) string {
@@ -666,6 +702,19 @@ func (s *Syncer) applyOne(ctx context.Context, tx pgx.Tx, src config.Source, con
 			return seen()
 		}
 		snap := it.snap
+		if snap == nil {
+			return errors.New("source snapshot missing")
+		}
+		if _, pinErr := akfsource.EvidencePin(*snap); pinErr != nil {
+			inserted, err := insertChange("upsert", "rejected", "unpinned", "", "")
+			if inserted {
+				out.rejected++
+			}
+			if err != nil {
+				return err
+			}
+			return seen()
+		}
 		snapID := uuid.NewSHA1(uuid.NameSpaceURL, []byte(s.Workspace+"/"+conn.ID+"/"+ch.Location+"/"+ch.Version)).String()
 		meta, _ := json.Marshal(snap.Metadata)
 		if len(meta) > 3000 {
@@ -742,11 +791,12 @@ func (s *Syncer) applyOne(ctx context.Context, tx pgx.Tx, src config.Source, con
 				out.changes++
 			}
 		}
-		_, err = tx.Exec(ctx, `INSERT INTO source_objects(workspace_id,source_id,location,state,version,content_id,digest,snapshot_id,last_seen_batch,updated_at)
-			VALUES($1,$2,$3,'active',$4,$5,$6,$7::uuid,$8::uuid,clock_timestamp())
+		tags := objectTags(src, snap.Permission.AuthzTags)
+		_, err = tx.Exec(ctx, `INSERT INTO source_objects(workspace_id,source_id,location,state,version,content_id,digest,snapshot_id,last_seen_batch,authz_tags,updated_at)
+			VALUES($1,$2,$3,'active',$4,$5,$6,$7::uuid,$8::uuid,$10,clock_timestamp())
 			ON CONFLICT (workspace_id,source_id,location) DO UPDATE SET state='active',version=$4,content_id=$5,digest=$6,snapshot_id=$7::uuid,
-			last_seen_batch=CASE WHEN $9 THEN $8::uuid ELSE source_objects.last_seen_batch END,updated_at=clock_timestamp()`,
-			s.Workspace, src.ID, ch.Location, ch.Version, it.contentID, snap.Digest, stored, batch, fullPage)
+			last_seen_batch=CASE WHEN $9 THEN $8::uuid ELSE source_objects.last_seen_batch END,authz_tags=$10,updated_at=clock_timestamp()`,
+			s.Workspace, src.ID, ch.Location, ch.Version, it.contentID, snap.Digest, stored, batch, fullPage, tags)
 		return err
 	case ingestion.ChangeDelete, ingestion.ChangePermissionChange:
 		if !objExists || obj.state != "active" {
@@ -849,6 +899,11 @@ func (s *Syncer) finishRun(ctx context.Context, runID, sourceID string, res *Res
 		if _, err := tx.Exec(ctx, `UPDATE source_sync_runs SET finished_at=clock_timestamp(), outcome=$3, error_code=$4, pages=$5, changes_recorded=$6, snapshots_stored=$7
 			WHERE workspace_id=$1 AND id=$2`, s.Workspace, runID, outcome, res.Code, res.Pages, res.Changes, res.Snapshots); err != nil {
 			return err
+		}
+		if outcome == "complete" {
+			if _, err := tx.Exec(ctx, `UPDATE source_sync_requests SET state='done' WHERE workspace_id=$1 AND source_id=$2 AND state='pending'`, s.Workspace, sourceID); err != nil {
+				return err
+			}
 		}
 		if res.Outcome != "complete" || res.Changes > 0 || res.Rejected > 0 {
 			_, err := audit.Append(ctx, tx, s.Workspace, audit.Event{Actor: "source-sync", Action: "source-sync", ObjectType: "source", ObjectID: sourceID, RequestID: runID,

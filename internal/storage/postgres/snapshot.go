@@ -23,6 +23,9 @@ func (db *DB) WithWorkspaceSnapshot(ctx context.Context, workspaceID string, sta
 	if _, err := tx.Exec(ctx, "SELECT set_config('akf.workspace_id', $1, true)", workspaceID); err != nil {
 		return fmt.Errorf("set workspace: %w", err)
 	}
+	if err := setAuthzTags(ctx, tx); err != nil {
+		return err
+	}
 	if statementTimeout > 0 {
 		// set_config with is_local scopes the timeout to this transaction.
 		if _, err := tx.Exec(ctx, "SELECT set_config('statement_timeout', $1, true)", fmt.Sprintf("%d", statementTimeout.Milliseconds())); err != nil {
