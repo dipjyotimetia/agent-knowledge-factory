@@ -340,7 +340,7 @@ func (s *Service) evaluate(ctx context.Context, op operation, proposal string, b
 			return reject(reason)
 		}
 	}
-	if ((base.ReleaseID == "" || sha == base.SHA) && receipt.After.CriticalRegressions > 0) || regressed(receipt.Before, receipt.After) {
+	if ((base.ReleaseID == "" || sha == base.SHA) && receipt.After.CriticalFailures > 0) || regressed(receipt.Before, receipt.After) {
 		return reject("critical-retrieval")
 	}
 	// The execution replay is a separate phase after retrieval: the same
@@ -393,7 +393,7 @@ func (s *Service) recordPublishEval(ctx context.Context, _, sha string, report e
 		_, err := tx.Exec(ctx, `INSERT INTO evaluation_runs (
 			id, workspace_id, proposal_id, phase, knowledge_sha, passed, failed, critical_regressions, results
 		) VALUES ($1,$2,NULL,'publish',$3,$4,$5,$6,$7)`,
-			uuid.NewString(), s.Workspace, sha, report.Passed, report.Failed, report.CriticalRegressions, raw)
+			uuid.NewString(), s.Workspace, sha, report.Passed, report.Failed, report.CriticalFailures, raw)
 		return err
 	})
 }

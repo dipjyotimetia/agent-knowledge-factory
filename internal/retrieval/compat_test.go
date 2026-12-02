@@ -52,11 +52,11 @@ func Test34FExistingRetrievalEvaluationIsNotRegressed(t *testing.T) {
 	if baseline.Passed+baseline.Failed != 11 {
 		t.Fatalf("the evaluation has %d documentation-gap cases, want 11", baseline.Passed+baseline.Failed)
 	}
-	t.Logf("lexical baseline: passed=%d failed=%d critical_regressions=%d", baseline.Passed, baseline.Failed, baseline.CriticalRegressions)
+	t.Logf("lexical baseline: passed=%d failed=%d critical_failures=%d", baseline.Passed, baseline.Failed, baseline.CriticalFailures)
 	for _, mode := range []retrieval.Mode{retrieval.ModeHashedToken, retrieval.ModeSections} {
 		got := run(mode)
-		t.Logf("%s: passed=%d failed=%d critical_regressions=%d", mode, got.Passed, got.Failed, got.CriticalRegressions)
-		if got.Passed < baseline.Passed || got.CriticalRegressions > baseline.CriticalRegressions {
+		t.Logf("%s: passed=%d failed=%d critical_failures=%d", mode, got.Passed, got.Failed, got.CriticalFailures)
+		if got.Passed < baseline.Passed || got.CriticalFailures > baseline.CriticalFailures {
 			t.Fatalf("%s regresses the existing evaluation: %+v vs %+v", mode, got, baseline)
 		}
 		passed := map[string]bool{}

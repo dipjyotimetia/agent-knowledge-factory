@@ -162,7 +162,7 @@ func newEval() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			fmt.Fprintf(cmd.OutOrStdout(), "passed=%d failed=%d critical_regressions=%d\n", report.Passed, report.Failed, report.CriticalRegressions)
+			fmt.Fprintf(cmd.OutOrStdout(), "passed=%d failed=%d critical_failures=%d\n", report.Passed, report.Failed, report.CriticalFailures)
 			return nil
 		},
 	}
