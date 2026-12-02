@@ -7,7 +7,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"strings"
 	"time"
 
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/audit"
@@ -25,10 +24,9 @@ type switchPlan struct {
 func (c *Control) read(ctx context.Context) (workspaceState, error) {
 	var st workspaceState
 	err := c.svc.DB.WithWorkspace(ctx, c.svc.Workspace, func(ctx context.Context, tx pgx.Tx) error {
-		return tx.QueryRow(ctx, `SELECT publication_generation,publication_hold,published_sha,coalesce(active_release_id::text,''),
-            coalesce(active_publication_receipt_id::text,''),coalesce(last_safe_release_id::text,''),retrieval_unavailable,hold_reason_code,knowledge_repo
-            FROM workspaces WHERE id=$1`, c.svc.Workspace).
-			Scan(&st.generation, &st.held, &st.sha, &st.releaseID, &st.receiptID, &st.lastSafe, &st.unavailable, &st.holdReason, &st.repository)
+		var err error
+		st, err = scanState(ctx, tx, c.svc.Workspace, workspaceStateQuery)
+		return err
 	})
 	return st, err
 }
@@ -84,7 +82,46 @@ func (c *Control) prepareTarget(ctx context.Context, sha string, generation int6
 		return plan, err
 	}
 	plan.candidateID = receipt.CandidateID
+	if err := c.preflightSwitch(ctx, plan); err != nil {
+		_ = c.svc.Index.DropCandidate(context.WithoutCancel(ctx), c.svc.Workspace, plan.candidateID)
+		return plan, err
+	}
 	return plan, nil
+}
+
+// errPreflightDone rolls back the preflight transaction once its checks pass.
+var errPreflightDone = errors.New("publication: preflight complete")
+
+// preflightSwitch runs the refusals that switchTx applies to a staged target,
+// withdrawn items and revoked sources, in a transaction that is always rolled
+// back. findSafe then skips a target that switchTx would refuse instead of
+// choosing it and failing the whole operation. switchTx repeats both checks
+// under the workspace lock, so this is advisory, never the gate.
+func (c *Control) preflightSwitch(ctx context.Context, plan switchPlan) error {
+	var refused error
+	err := c.svc.DB.WithWorkspace(ctx, c.svc.Workspace, func(ctx context.Context, tx pgx.Tx) error {
+		if c.svc.EnforceSources {
+			if err := c.svc.linkRelease(ctx, tx, plan.releaseID, candidateKey(plan.candidateID)); err != nil {
+				if !errors.Is(err, ErrRejected) {
+					return err
+				}
+				refused = &TargetError{Code: "source-revoked", Cause: err}
+				return errPreflightDone
+			}
+		}
+		withdrawn, err := governance.WithdrawnInTx(ctx, tx, c.svc.Workspace, candidateKey(plan.candidateID))
+		if err != nil {
+			return err
+		}
+		if len(withdrawn) > 0 {
+			refused = &TargetError{Code: "withdrawn"}
+		}
+		return errPreflightDone
+	})
+	if errors.Is(err, errPreflightDone) {
+		return refused
+	}
+	return err
 }
 
 // findSafe revalidates candidate releases in order of preference and returns
@@ -165,6 +202,32 @@ func (c *Control) switchTx(ctx context.Context, tx pgx.Tx, st workspaceState, pl
 	return generation, err
 }
 
+// trySwitchTx runs switchTx in a savepoint. A target refused under the lock
+// (TargetError or ErrStale) rolls back only the savepoint and reports
+// switched=false so the caller can fail closed in the same transaction. Any
+// other error is returned.
+func (c *Control) trySwitchTx(ctx context.Context, tx pgx.Tx, st workspaceState, plan switchPlan, reason string) (bool, int64, error) {
+	sp, err := tx.Begin(ctx)
+	if err != nil {
+		return false, 0, err
+	}
+	after, err := c.switchTx(ctx, sp, st, plan, reason)
+	var target *TargetError
+	if err != nil {
+		if rbErr := sp.Rollback(ctx); rbErr != nil {
+			return false, 0, rbErr
+		}
+		if errors.As(err, &target) || errors.Is(err, ErrStale) {
+			return false, 0, nil
+		}
+		return false, 0, err
+	}
+	if err := sp.Commit(ctx); err != nil {
+		return false, 0, err
+	}
+	return true, after, nil
+}
+
 // withdrawEffectsTx marks proof for releases that are no longer being served.
 // It never changes a gap's lifecycle state. It returns the gaps that lost
 // current proof so a confirmed regression can open linked recurrence gaps.
@@ -190,6 +253,25 @@ func (c *Control) withdrawEffectsTx(ctx context.Context, tx pgx.Tx, effect, reas
 		gaps = append(gaps, gap)
 	}
 	return gaps, rows.Err()
+}
+
+// servedEffectsTx aligns proof with the release now served after a pointer
+// switch to plan. Proof for releases installed after the target is no longer
+// served and becomes inactive. Proof that an earlier switch made inactive for
+// the target or a release installed before it describes the served lineage
+// again and becomes effective, so a rollback that moves forward (R1 back to
+// R2) restores R2's proof. Invalidated proof is never restored.
+func (c *Control) servedEffectsTx(ctx context.Context, tx pgx.Tx, plan switchPlan, reason, eventID string) ([]string, error) {
+	gaps, err := c.withdrawEffectsTx(ctx, tx, "inactive", reason, eventID,
+		`release_id IN (SELECT id FROM knowledge_releases WHERE workspace_id=$1 AND installed_at > $5)`, plan.installed)
+	if err != nil {
+		return nil, err
+	}
+	_, err = tx.Exec(ctx, `UPDATE gap_release_effects SET effect='effective',reason_code=$2,control_event_id=$3::uuid,updated_at=now()
+        WHERE workspace_id=$1 AND effect='inactive'
+        AND release_id IN (SELECT id FROM knowledge_releases WHERE workspace_id=$1 AND installed_at <= $4)`,
+		c.svc.Workspace, reason, eventID, plan.installed)
+	return gaps, err
 }
 
 // openRecurrencesTx links a new gap to each verified gap whose proof was lost
@@ -315,10 +397,19 @@ func (c *Control) Rollback(ctx context.Context, req ControlRequest) (ControlResu
 		ev := controlEvent{id: uuid.NewString(), kind: "rollback", outcome: "applied", reason: req.Reason, note: req.Note, sha: req.SHA,
 			digest: digest, expected: &expected, before: held, after: after, previousRelease: st.releaseID, targetRelease: plan.releaseID,
 			previousReceipt: st.receiptID, targetReceipt: plan.candidateID}
-		gaps, err := c.withdrawEffectsTx(ctx, tx, "inactive", req.Reason, ev.id,
-			`release_id IN (SELECT id FROM knowledge_releases WHERE workspace_id=$1 AND installed_at > $5)`, plan.installed)
+		gaps, err := c.servedEffectsTx(ctx, tx, plan, req.Reason, ev.id)
 		if err != nil {
 			return err
+		}
+		for _, q := range pending {
+			// The release quarantined with the rollback loses its proof the
+			// same way a Quarantine of it does.
+			bad, err := c.withdrawEffectsTx(ctx, tx, "invalidated", req.Reason, ev.id,
+				`release_id IN (SELECT id FROM knowledge_releases WHERE workspace_id=$1 AND git_sha=$5)`, q.sha)
+			if err != nil {
+				return err
+			}
+			gaps = append(gaps, bad...)
 		}
 		if req.Reason == "regression-confirmed" {
 			if err = c.openRecurrencesTx(ctx, tx, gaps, ev.id); err != nil {
@@ -415,7 +506,9 @@ func (c *Control) Quarantine(ctx context.Context, req ControlRequest) (ControlRe
 		plan, havePlan = c.findSafe(ctx, []string{req.SHA, st.sha}, expected, st.lastSafe, []quarantineRecord{pending})
 	}
 	var res ControlResult
+	var failedPlan bool
 	err = c.svc.DB.WithWorkspace(ctx, c.svc.Workspace, func(ctx context.Context, tx pgx.Tx) error {
+		failedPlan = false
 		cur, err := c.lock(ctx, tx)
 		if err != nil {
 			return err
@@ -447,15 +540,23 @@ func (c *Control) Quarantine(ctx context.Context, req ControlRequest) (ControlRe
 			digest: digest, expected: &expected, before: cur.generation, previousRelease: cur.releaseID, previousReceipt: cur.receiptID}
 		var after int64
 		var gaps []string
-		switch {
-		case applies && havePlan:
-			if after, err = c.switchTx(ctx, tx, cur, plan, req.Reason); err != nil {
+		switched := false
+		if applies && havePlan {
+			if switched, after, err = c.trySwitchTx(ctx, tx, cur, plan, req.Reason); err != nil {
 				return err
 			}
+			if !switched {
+				// The target was refused under the lock (withdrawn, source
+				// revoked or stale since findSafe). Fail closed below rather
+				// than roll back the quarantine and leave the bad release served.
+				failedPlan = true
+			}
+		}
+		switch {
+		case switched:
 			ev.targetRelease, ev.targetReceipt = plan.releaseID, plan.candidateID
 			res.ActiveSHA, res.ActiveReleaseID = plan.sha, plan.releaseID
-			gaps, err = c.withdrawEffectsTx(ctx, tx, "inactive", req.Reason, ev.id,
-				`release_id IN (SELECT id FROM knowledge_releases WHERE workspace_id=$1 AND installed_at > $5)`, plan.installed)
+			gaps, err = c.servedEffectsTx(ctx, tx, plan, req.Reason, ev.id)
 		case applies:
 			// No safe release can be proven. Fail closed: nothing is served.
 			err = tx.QueryRow(ctx, `UPDATE workspaces SET published_sha='',active_release_id=NULL,active_publication_receipt_id=NULL,
@@ -495,7 +596,7 @@ func (c *Control) Quarantine(ctx context.Context, req ControlRequest) (ControlRe
 		res.EventID, res.Kind, res.Before, res.Generation = ev.id, "quarantine", cur.generation, after
 		return nil
 	})
-	if err != nil || res.NoChange || res.Replayed {
+	if err != nil || res.NoChange || res.Replayed || failedPlan {
 		if havePlan {
 			_ = c.svc.Index.DropCandidate(context.WithoutCancel(ctx), c.svc.Workspace, plan.candidateID)
 		}
@@ -509,13 +610,18 @@ func (c *Control) Quarantine(ctx context.Context, req ControlRequest) (ControlRe
 func (c *Control) referenceSHA(ctx context.Context, st workspaceState, exclude string) string {
 	var sha string
 	_ = c.svc.DB.WithWorkspace(ctx, c.svc.Workspace, func(ctx context.Context, tx pgx.Tx) error {
-		for _, query := range []string{
-			`SELECT p.git_sha FROM knowledge_releases p WHERE p.workspace_id=$1 AND p.git_sha<>$2 AND p.git_sha ~ '^[a-f0-9]{40}$'
+		queries := []struct {
+			sql  string
+			args []any
+		}{
+			{`SELECT p.git_sha FROM knowledge_releases p WHERE p.workspace_id=$1 AND p.git_sha<>$2 AND p.git_sha ~ '^[a-f0-9]{40}$'
              AND p.installed_at < (SELECT max(installed_at) FROM knowledge_releases WHERE workspace_id=$1 AND git_sha=$2)
-             ORDER BY p.installed_at DESC LIMIT 1`,
-			`SELECT git_sha FROM knowledge_releases WHERE workspace_id=$1 AND git_sha<>$2 AND id::text=$3`,
-		} {
-			err := tx.QueryRow(ctx, query, append([]any{c.svc.Workspace, exclude}, queryArgs(query, st)...)...).Scan(&sha)
+             ORDER BY p.installed_at DESC LIMIT 1`, []any{c.svc.Workspace, exclude}},
+			{`SELECT git_sha FROM knowledge_releases WHERE workspace_id=$1 AND git_sha<>$2 AND id::text=$3`,
+				[]any{c.svc.Workspace, exclude, st.lastSafe}},
+		}
+		for _, q := range queries {
+			err := tx.QueryRow(ctx, q.sql, q.args...).Scan(&sha)
 			if err == nil {
 				return nil
 			}
@@ -529,13 +635,6 @@ func (c *Control) referenceSHA(ctx context.Context, st workspaceState, exclude s
 		sha = st.sha
 	}
 	return sha
-}
-
-func queryArgs(query string, st workspaceState) []any {
-	if strings.Contains(query, "$3") {
-		return []any{st.lastSafe}
-	}
-	return nil
 }
 
 // ClearQuarantine revalidates the quarantined commit under the full release
