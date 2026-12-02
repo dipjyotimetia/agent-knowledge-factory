@@ -114,7 +114,7 @@ func failureFrom(status int, header http.Header, body []byte) *Error {
 	return e
 }
 
-func newHTTPClient(user *http.Client, target *url.URL, token TokenProvider, ua string, _ time.Duration) *http.Client {
+func newHTTPClient(user *http.Client, target *url.URL, token TokenProvider, ua string) *http.Client {
 	base := http.RoundTripper(http.DefaultTransport)
 	if user != nil && user.Transport != nil {
 		base = user.Transport

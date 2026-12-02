@@ -59,7 +59,11 @@ type keySet struct {
 	minRefresh time.Duration
 	maxStale   time.Duration
 
-	mu          sync.Mutex
+	// refreshMu serializes fetches (one in flight, the rest wait and reuse its
+	// result). mu guards the cache and is never held across the HTTP call, so
+	// a token whose key is cached and fresh never waits for a fetch.
+	refreshMu   sync.Mutex
+	mu          sync.RWMutex
 	keys        map[string]cachedKey
 	fetchedAt   time.Time
 	lastAttempt time.Time
@@ -72,8 +76,8 @@ func newKeySet(rawURL string, client *http.Client, now func() time.Time, ttl, mi
 
 // ready reports whether keys are loaded and not older than the staleness bound.
 func (k *keySet) ready() bool {
-	k.mu.Lock()
-	defer k.mu.Unlock()
+	k.mu.RLock()
+	defer k.mu.RUnlock()
 	return len(k.keys) > 0 && k.now().Sub(k.fetchedAt) < k.maxStale
 }
 
@@ -83,16 +87,17 @@ func (k *keySet) lookup(ctx context.Context, kid string) (crypto.PublicKey, stri
 	if kid == "" {
 		return nil, "", errUnknownKey
 	}
-	k.mu.Lock()
-	defer k.mu.Unlock()
 	now := k.now()
+	k.mu.RLock()
 	fresh := !k.fetchedAt.IsZero() && now.Sub(k.fetchedAt) < k.ttl
-	if key, ok := k.keys[kid]; ok && fresh {
+	key, ok := k.keys[kid]
+	k.mu.RUnlock()
+	if ok && fresh {
 		return key.key, key.alg, nil
 	}
-	if k.lastAttempt.IsZero() || now.Sub(k.lastAttempt) >= k.minRefresh {
-		k.refreshLocked(ctx, now)
-	}
+	k.refresh(ctx, now)
+	k.mu.RLock()
+	defer k.mu.RUnlock()
 	if key, ok := k.keys[kid]; ok && now.Sub(k.fetchedAt) < k.maxStale {
 		return key.key, key.alg, nil
 	}
@@ -104,8 +109,22 @@ func (k *keySet) lookup(ctx context.Context, kid string) (crypto.PublicKey, stri
 
 var errJWKSUnavailable = errors.New("key set unavailable")
 
-func (k *keySet) refreshLocked(ctx context.Context, now time.Time) {
+// refresh fetches the key set unless one was attempted within minRefresh. Only
+// one fetch runs at a time: a caller that waited finds the attempt it needed
+// already recorded and returns. The cache lock is taken only to read the
+// throttle and to store the result, never during the request.
+func (k *keySet) refresh(ctx context.Context, now time.Time) {
+	k.refreshMu.Lock()
+	defer k.refreshMu.Unlock()
+	k.mu.RLock()
+	throttled := !k.lastAttempt.IsZero() && now.Sub(k.lastAttempt) < k.minRefresh
+	k.mu.RUnlock()
+	if throttled {
+		return
+	}
 	keys, err := k.fetch(ctx)
+	k.mu.Lock()
+	defer k.mu.Unlock()
 	if err != nil {
 		if ctx.Err() != nil {
 			return

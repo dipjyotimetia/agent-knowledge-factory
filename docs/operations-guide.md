@@ -10,7 +10,7 @@ Git is the source of truth for approved knowledge. Postgres holds operational st
 |---|---|---|
 | `factoryd` | `cmd/factoryd` | HTTP control API. With `-mcp`, the same process also serves MCP on stdio. |
 | `factory-worker` | `cmd/factory-worker` | Temporal worker on a workspace-scoped task queue. Dispatches attempts and processes durable release requests. |
-| `kfactory` | `cmd/kfactory` | Operator CLI, including `serve`, `curate`, `audit verify`, and `publication` (hold, rollback, resume, quarantine). |
+| `kfactory` | `cmd/kfactory` | Operator CLI, including `curate`, `audit verify`, and `publication` (hold, rollback, resume, quarantine). |
 
 MCP and `kfactory gaps report` store gaps and enqueue canonical investigation attempts. The worker opens PRs for human review in GitHub. Signed GitHub events, manual merge hints, periodic reconciliation and `kfactory index` enqueue release operations. See the [architecture guide](architecture.md), [publication runbook](runbooks/publication.md) and [investigation upgrade runbook](runbooks/investigation-upgrade.md).
 
@@ -294,7 +294,7 @@ File: path in `AKF_CONFIG`. Sample: `examples/banking/config.yaml`.
 | `installer_database_url` | Installer DSN if `AKF_INSTALLER_DATABASE_URL` is empty | empty |
 | `operator.actor_id` | Stable non-secret ID recorded as the actor of every control action. Must not equal any token `actor_id`, `stdio.actor_id` or a platform identity (`publication`, `publication-worker`, `migration`, `system`, `detector`) | empty |
 | `operator.database_url` | Operator DSN if `AKF_OPERATOR_DATABASE_URL` is empty. Prefer the environment variable | empty |
-| `tokens[].token` | Inline bearer token. Prefer `token_env` outside tests | skipped when empty |
+| `tokens[].token` | Inline bearer token. Accepted only when `AKF_DEV` is on; otherwise config load fails (a secret must not sit in a tracked file). Use `token_env` | skipped when empty |
 | `tokens[].token_env` | Environment variable that holds the token | empty |
 | `tokens[].workspace_id` | Workspace the token can access | required to match the caller |
 | `tokens[].role` | `agent`, `curator`, or `reviewer` | any other role fails config load |
@@ -487,7 +487,7 @@ Tools (`internal/mcpserver/server.go`):
 | `knowledge.get` | `uri`, optional `revision`, optional `workspace_id` | One approved item. Empty `revision` is the published SHA. |
 | `knowledge.report_gap` | a gap report object | Stores the gap. Does not change knowledge. Starts `TriageGapWorkflow` when Temporal is configured. |
 | `knowledge.submit_feedback` | `knowledge_uri` (a `kb://` URI), `revision` (a published release), `observation` (at most 4 KiB), optional `agent_run_id`, optional `source_event_id` (idempotency key), optional hints `kind`, `scope`, `scope_id`, `valid_until`, optional `workspace_id` | Stores an observation, never evidence. The reply is only your own acknowledgement (`id`, `status`, `duplicate`). The actor and role are the process binding, and a field that names either is refused. See [Human feedback](#human-feedback-kf-29). |
-| `knowledge.get_gap_status` | `gap_id`, optional `workspace_id` | Returns the gap record and `state`. |
+| `knowledge.get_gap_status` | `gap_id`, optional `workspace_id` | Returns the gap record and `state`, only for a gap this credential's actor filed. Another actor's gap answers `gap not found`, as over HTTP. |
 
 Resource template: `kb://{authority}/{+path}`, name `knowledge`, MIME type `text/markdown`. The banking lifecycle URI is `kb://banking/events/movement-lifecycle`.
 
@@ -539,7 +539,6 @@ Config and workspace flags are `--config` and `--workspace` on every command tha
 | `kfactory eval link --gap <id> --case <case-id> --dataset <file>` | Record the explicit link that lets an execution case prove a gap. Immutable, audited, operator only. |
 | `kfactory eval show <comparison-id>` | Receipt and summary of a recorded comparison. Metadata only. |
 | `kfactory metrics learning --from <time> --to <time> [--task-kind <kind>] [--release <sha>] [--breakdown task_kind\|release] --format json\|markdown` | KF-36 learning effectiveness report for the window `[from,to)` in UTC, at most 90 days, default the last 30. Needs `operator.actor_id`. Audited. Prints nothing and fails if the database cannot answer. See [Learning metrics](runbooks/learning-metrics.md). |
-| `kfactory serve --config <file>` | HTTP API. Enqueues signed webhook events using the workspace database. |
 | `kfactory experience import --format native\|otel-json\|trace-json --file <path> [--run-id <id>]` | Operator import of experience events under the configured operator and run owners. Prints counts and reason codes. |
 | `kfactory experience stats` | Event, run, outcome-coverage and receipt counters for the workspace. |
 | `kfactory learning list [--status eligible] [--kind <kind>] [--cursor <c>] [--limit 100]` | Candidate metadata, 100 per page. `--status eligible` is the quota backlog. |
@@ -592,7 +591,8 @@ Bearer token: `Authorization: Bearer <token>`. The token's workspace is the only
 | `GET /v1/gaps/{id}` | bearer | One gap. |
 | `POST /v1/gaps/{id}/approval` | bearer | A reviewer or curator may signal rejection or enqueue a merge hint. The merge hint returns HTTP 202 and an operation ID. The worker checks the exact PR through the forge. |
 | `GET /v1/proposals` | bearer | Latest 50 proposals: id, decision, approval status, pull request URL. |
-| `GET /v1/evaluations` | bearer | Latest 50 evaluation runs: id, phase, passed, failed, critical regressions. |
+| `GET /v1/evaluations` | bearer, curator or reviewer | Latest 50 evaluation runs: id, phase, passed, failed, critical regressions. Agents get 403. |
+| `GET /v1/review` | bearer, curator or reviewer | Read-only view of gaps, proposals, evaluations and evidence metadata for the workspace. Agents get 403: it spans other agents' gaps. |
 | `POST /v1/experience/events` | bearer, agent with actor ID | Batch of up to 100 events and 1 MiB. Per-event receipts. See [Experience ingestion](runbooks/experience-ingestion.md). Disabled answers 503. |
 | `GET /v1/experience/runs`, `GET /v1/experience/runs/{run_id}` | bearer, agent (own) or curator | Run summaries with a cursor. Another actor's run is 404. |
 | `GET /v1/experience/stats` | bearer, curator | Counters. No IDs or payloads. |
