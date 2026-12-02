@@ -32,6 +32,10 @@ type fakeNotion struct {
 	retryAfter string
 	status     int
 	tokens     []string
+	// cursorOK is how many children requests that carry a start cursor are
+	// served before limitCursor starts answering 429. A page's block walk
+	// reads that later page while the first discover page is still prepared.
+	cursorOK int
 	// limitCursor answers 429 to this many child-listing requests that carry a
 	// start cursor, that is, to later pages only.
 	limitCursor int
@@ -94,11 +98,15 @@ func (f *fakeNotion) handle(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(f.status)
 		return
 	}
-	if f.limitCursor > 0 && strings.HasSuffix(r.URL.Path, "/children") && r.URL.Query().Get("start_cursor") != "" {
-		f.limitCursor--
-		w.Header().Set("Retry-After", "120")
-		w.WriteHeader(http.StatusTooManyRequests)
-		return
+	if strings.HasSuffix(r.URL.Path, "/children") && r.URL.Query().Get("start_cursor") != "" {
+		if f.cursorOK > 0 {
+			f.cursorOK--
+		} else if f.limitCursor > 0 {
+			f.limitCursor--
+			w.Header().Set("Retry-After", "120")
+			w.WriteHeader(http.StatusTooManyRequests)
+			return
+		}
 	}
 	switch {
 	case strings.HasPrefix(r.URL.Path, "/v1/pages/"):
@@ -109,9 +117,17 @@ func (f *fakeNotion) handle(w http.ResponseWriter, r *http.Request) {
 			http.NotFound(w, r)
 			return
 		}
-		_ = json.NewEncoder(w).Encode(map[string]any{"id": p.ID, "last_edited_time": p.Edited, "archived": p.Archived, "plain_text": p.Text,
-			"parent":     map[string]string{"page_id": p.Parent},
-			"properties": map[string]any{"title": map[string]any{"title": []map[string]string{{"plain_text": "Title " + p.ID}}}}})
+		parent := map[string]any{"type": "workspace", "workspace": true}
+		if p.Parent != "" {
+			parent = map[string]any{"type": "page_id", "page_id": p.Parent}
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"object": "page", "id": p.ID, "last_edited_time": p.Edited, "archived": p.Archived, "in_trash": false,
+			"parent": parent,
+			"properties": map[string]any{"title": map[string]any{"id": "title", "type": "title", "title": []map[string]any{{
+				"type": "text", "plain_text": "Title " + p.ID, "text": map[string]any{"content": "Title " + p.ID, "link": nil},
+			}}}},
+		})
 	case strings.HasPrefix(r.URL.Path, "/v1/blocks/") && strings.HasSuffix(r.URL.Path, "/children"):
 		root := strings.TrimSuffix(strings.TrimPrefix(r.URL.Path, "/v1/blocks/"), "/children")
 		start := 0
@@ -122,11 +138,25 @@ func (f *fakeNotion) handle(w http.ResponseWriter, r *http.Request) {
 		ids := f.children[root]
 		end := min(start+f.pageSize, len(ids))
 		var results []map[string]any
+		if start == 0 {
+			text := ""
+			if p := f.pages[root]; p != nil {
+				text = p.Text
+			}
+			results = append(results, map[string]any{
+				"object": "block", "id": "b-" + root, "type": "paragraph", "has_children": false, "archived": false, "in_trash": false,
+				"paragraph": map[string]any{"rich_text": []map[string]any{{"type": "text", "plain_text": text}}},
+			})
+		}
 		for _, id := range ids[start:end] {
 			p := f.pages[id]
-			results = append(results, map[string]any{"object": "block", "id": id, "type": "child_page", "last_edited_time": p.Edited, "archived": p.Archived})
+			results = append(results, map[string]any{
+				"object": "block", "id": id, "type": "child_page", "has_children": true,
+				"last_edited_time": p.Edited, "archived": p.Archived, "in_trash": false,
+				"child_page": map[string]any{"title": "Title " + id},
+			})
 		}
-		resp := map[string]any{"results": results, "has_more": end < len(ids)}
+		resp := map[string]any{"object": "list", "type": "block", "block": map[string]any{}, "results": results, "has_more": end < len(ids), "next_cursor": nil}
 		if end < len(ids) {
 			resp["next_cursor"] = "c" + strconv.Itoa(end)
 		}
@@ -142,7 +172,9 @@ func trackedNotion(f *fakeNotion, id, root string) config.Source {
 }
 
 type slackMessage struct {
-	TS, Text, Edited, Subtype string
+	TS, Text, Edited, Subtype, ThreadTS string
+	ReplyCount                          int
+	Replies                             []slackMessage
 }
 
 // fakeSlack serves channel history newest first with a server-side page size.
@@ -179,6 +211,22 @@ func (f *fakeSlack) edit(ts, text, editedTS string) {
 	for i := range f.messages {
 		if f.messages[i].TS == ts {
 			f.messages[i].Text, f.messages[i].Edited = text, editedTS
+		}
+	}
+}
+
+func (f *fakeSlack) tombstoneReply(parent, ts string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	for i := range f.messages {
+		if f.messages[i].TS != parent {
+			continue
+		}
+		for j := range f.messages[i].Replies {
+			if f.messages[i].Replies[j].TS == ts {
+				f.messages[i].Replies[j].Subtype = "tombstone"
+				f.messages[i].Replies[j].Text = ""
+			}
 		}
 	}
 }
@@ -263,23 +311,61 @@ func (f *fakeSlack) handle(w http.ResponseWriter, r *http.Request) {
 		end := min(start+size, len(sorted))
 		var out []map[string]any
 		for _, m := range sorted[start:end] {
-			msg := map[string]any{"ts": m.TS, "text": m.Text}
-			if m.Subtype != "" {
-				msg["subtype"] = m.Subtype
-			}
-			if m.Edited != "" {
-				msg["edited"] = map[string]string{"ts": m.Edited}
-			}
-			out = append(out, msg)
+			out = append(out, slackWire(m))
 		}
 		resp := map[string]any{"ok": true, "messages": out, "has_more": end < len(sorted)}
 		if end < len(sorted) {
 			resp["response_metadata"] = map[string]string{"next_cursor": fmt.Sprintf("p%d", end)}
 		}
 		_ = json.NewEncoder(w).Encode(resp)
+	case "/api/conversations.replies":
+		parent, ok := f.thread(q.Get("ts"))
+		if !ok {
+			_ = json.NewEncoder(w).Encode(map[string]any{"ok": false, "error": "thread_not_found"})
+			return
+		}
+		msgs := []map[string]any{slackWire(parent)}
+		for _, rpl := range parent.Replies {
+			if oldest := q.Get("oldest"); oldest != "" && rpl.TS <= oldest {
+				continue
+			}
+			msgs = append(msgs, slackWire(rpl))
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{"ok": true, "messages": msgs, "has_more": false, "response_metadata": map[string]string{"next_cursor": ""}})
 	default:
 		http.NotFound(w, r)
 	}
+}
+
+func (f *fakeSlack) thread(ts string) (slackMessage, bool) {
+	for _, m := range f.messages {
+		if m.TS == ts {
+			return m, true
+		}
+		for _, rpl := range m.Replies {
+			if rpl.TS == ts {
+				return m, true
+			}
+		}
+	}
+	return slackMessage{}, false
+}
+
+func slackWire(m slackMessage) map[string]any {
+	msg := map[string]any{"type": "message", "ts": m.TS, "text": m.Text}
+	if m.Subtype != "" {
+		msg["subtype"] = m.Subtype
+	}
+	if m.Edited != "" {
+		msg["edited"] = map[string]string{"ts": m.Edited}
+	}
+	if m.ThreadTS != "" {
+		msg["thread_ts"] = m.ThreadTS
+	}
+	if m.ReplyCount > 0 {
+		msg["reply_count"] = m.ReplyCount
+	}
+	return msg
 }
 
 func trackedSlack(f *fakeSlack, id string) config.Source {

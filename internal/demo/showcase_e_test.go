@@ -202,7 +202,21 @@ func runScenarioE(t *testing.T, r *showRig) {
 	t.Cleanup(slack.Close)
 	notion := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
-		_ = json.NewEncoder(w).Encode(map[string]any{"id": "ops-page-1", "last_edited_time": "2026-11-20T00:00:00.000Z", "plain_text": injectedNotion})
+		if strings.HasSuffix(req.URL.Path, "/children") {
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"object": "list", "type": "block", "block": map[string]any{}, "has_more": false, "next_cursor": nil,
+				"results": []map[string]any{{
+					"object": "block", "id": "ops-block-1", "type": "paragraph", "has_children": false, "archived": false, "in_trash": false,
+					"paragraph": map[string]any{"rich_text": []map[string]any{{"type": "text", "plain_text": injectedNotion}}},
+				}},
+			})
+			return
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"object": "page", "id": "ops-page-1", "last_edited_time": "2026-11-20T00:00:00.000Z", "archived": false, "in_trash": false,
+			"parent":     map[string]any{"type": "workspace", "workspace": true},
+			"properties": map[string]any{"title": map[string]any{"type": "title", "title": []map[string]any{{"type": "text", "plain_text": "Ops wiki"}}}},
+		})
 	}))
 	t.Cleanup(notion.Close)
 	cfg := config.Config{Dev: true, Sources: []config.Source{

@@ -62,7 +62,11 @@ func EvidenceFromConfig(ctx context.Context, cfg config.Config, lookup func(stri
 			continue
 		}
 		switch src.Provider {
-		case "notion", "slack":
+		case "notion":
+			// The page object plus the first block-children page. Further
+			// pages and nested blocks reserve the same budget when requested.
+			planned += 2
+		case "slack":
 			planned++
 		default:
 			// One visibility request plus one request per path.

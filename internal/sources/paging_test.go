@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 	"testing"
 	"time"
 
@@ -61,11 +62,11 @@ func Test31BNotionPaginationAndInterruptionRetriesExactly(t *testing.T) {
 	if got := r.count(`SELECT count(*) FROM source_snapshots WHERE workspace_id=$1 AND source_id='wiki'`); got != 4 {
 		t.Fatalf("snapshots = %d", got)
 	}
-	if n := f.hitCount("children:root-1:0"); n != 1 {
-		t.Fatalf("the committed first page was requested %d times", n)
+	if n := f.hitCount("children:root-1:0"); n != 2 {
+		t.Fatalf("the committed first page was requested %d times, want the discover read and the block-body read", n)
 	}
-	if n := f.hitCount("children:root-1:2"); n != 2 {
-		t.Fatalf("the interrupted page was requested %d times, want exactly one retry", n)
+	if n := f.hitCount("children:root-1:2"); n != 3 {
+		t.Fatalf("the later children page was requested %d times, want the body read, the rolled-back discover and one retry", n)
 	}
 	if n := f.hitCount("page:kid-1"); n != 1 {
 		t.Fatalf("a committed page was fetched %d times", n)
@@ -143,6 +144,50 @@ func Test31BSlackOverlapDedupesAndNeverInfersDeletion(t *testing.T) {
 	}
 }
 
+// 31-B: a thread reply is its own pinned snapshot, with the parent timestamp
+// in metadata. A reply tombstone deletes that location and nothing else.
+func Test31BSlackThreadRepliesArePinnedSeparately(t *testing.T) {
+	r := newRig(t)
+	f := newFakeSlack(t)
+	f.add(slackMessage{
+		TS: "1700000001.000100", Text: "parent question", ThreadTS: "1700000001.000100", ReplyCount: 2,
+		Replies: []slackMessage{
+			{TS: "1700000002.000100", Text: "use the source header", ThreadTS: "1700000001.000100"},
+			{TS: "1700000003.000100", Text: "do not copy rows", ThreadTS: "1700000001.000100"},
+		},
+	})
+	s := r.syncer([]config.Source{trackedSlack(f, "chat")})
+	first := mustSync(t, s, "chat")
+	if first.Outcome != "complete" || first.Changes != 3 || first.Snapshots != 3 {
+		t.Fatalf("first scan: %+v", first)
+	}
+	reply := "slack://C1/1700000002.000100"
+	if got := r.snapshots(reply); len(got) != 1 || got[0].Content != "use the source header" {
+		t.Fatalf("reply snapshot = %+v", got)
+	}
+	var meta string
+	r.tx(func(ctx context.Context, tx pgx.Tx) error {
+		return tx.QueryRow(ctx, `SELECT provider_metadata::text FROM source_snapshots WHERE workspace_id=$1 AND location=$2`, r.ws, reply).Scan(&meta)
+	})
+	if !strings.Contains(meta, `"parent"`) || !strings.Contains(meta, "1700000001.000100") {
+		t.Fatalf("reply metadata = %s", meta)
+	}
+	second, err := s.SyncSource(context.Background(), "chat", "test")
+	if err != nil || second.Changes != 0 || second.Snapshots != 0 {
+		t.Fatalf("rescan: %+v %v", second, err)
+	}
+	f.tombstoneReply("1700000001.000100", "1700000002.000100")
+	if _, err := s.SyncSource(context.Background(), "chat", "test"); err != nil {
+		t.Fatal(err)
+	}
+	if got := r.objectState("chat", reply); got != "deleted" {
+		t.Fatalf("tombstoned reply = %q", got)
+	}
+	if got := r.objectState("chat", "slack://C1/1700000001.000100"); got != "active" {
+		t.Fatalf("parent was withdrawn with the reply: %q", got)
+	}
+}
+
 // 31-B: a 429 waits no longer than the bounded backoff, retries a bounded
 // number of times, and a source that stays limited stops without skipping or
 // advancing past anything it has not stored.
@@ -155,8 +200,10 @@ func Test31BRateLimitBackoffIsBoundedAndSkipsNothing(t *testing.T) {
 	}
 	s := r.syncer([]config.Source{trackedNotion(f, "wiki", "root-1")})
 
-	// The first page succeeds. Every request for the second page is limited,
-	// with a Retry-After far beyond the client's bound.
+	// The first page succeeds. Its block walk is allowed to read the later
+	// children page once. Every later request for that page is limited, with
+	// a Retry-After far beyond the client's bound.
+	f.cursorOK = 1
 	f.setLaterPageLimit(1000)
 	res := mustSync(t, s, "wiki")
 	if res.Code != "rate-limited" || res.Outcome != "partial" || res.Pages != 1 {

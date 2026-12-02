@@ -19,8 +19,9 @@ import (
 var pageIDPattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9-]{0,63}$`)
 
 // ConnectorConfig configures a Notion SourceConnector. Roots are the only
-// pages it will read, plus their direct child pages in tracked mode. There is
-// no workspace search.
+// pages it will read, plus their direct child pages in tracked mode. A page
+// body is rendered from that page's block children. There is no workspace
+// search.
 type ConnectorConfig struct {
 	SourceID       string
 	BaseURL        string
@@ -78,14 +79,8 @@ type page struct {
 	Parent   struct {
 		PageID string `json:"page_id"`
 	} `json:"parent"`
-	Properties struct {
-		Title struct {
-			Title []struct {
-				PlainText string `json:"plain_text"`
-			} `json:"title"`
-		} `json:"title"`
-	} `json:"properties"`
-	PlainText string `json:"plain_text"`
+	// title is the page title, taken from a title property. It is not the body.
+	title string
 }
 
 func (c *Connector) get(ctx context.Context, path string, q url.Values) (*safehttp.Response, error) {
@@ -105,7 +100,9 @@ func (c *Connector) get(ctx context.Context, path string, q url.Values) (*safeht
 		return nil, ingestion.ErrUnauthorized
 	case resp.Status == http.StatusNotFound || resp.Status == http.StatusForbidden:
 		return nil, ingestion.ErrNotFound
-	case resp.Status >= 500 || resp.Status == http.StatusTooManyRequests:
+	case resp.Status == http.StatusTooManyRequests:
+		return nil, ingestion.ErrRateLimited
+	case resp.Status >= 500:
 		return nil, ingestion.ErrUnavailable
 	}
 	return nil, fmt.Errorf("notion status %d", resp.Status)
@@ -197,8 +194,8 @@ func (c *Connector) Discover(ctx context.Context, _ ingestion.Scope, cursor inge
 			Archived bool   `json:"archived"`
 			InTrash  bool   `json:"in_trash"`
 		} `json:"results"`
-		HasMore bool   `json:"has_more"`
-		Next    string `json:"next_cursor"`
+		HasMore bool      `json:"has_more"`
+		Next    apiString `json:"next_cursor"`
 	}
 	if err := json.Unmarshal(resp.Body, &kids); err != nil {
 		return ingestion.ChangePage{}, fmt.Errorf("%w: children", ingestion.ErrUnavailable)
@@ -215,7 +212,7 @@ func (c *Connector) Discover(ctx context.Context, _ ingestion.Scope, cursor inge
 	}
 	switch {
 	case kids.HasMore && kids.Next != "":
-		out.More, out.Next = true, ingestion.Cursor("r"+strconv.Itoa(idx)+":"+kids.Next)
+		out.More, out.Next = true, ingestion.Cursor("r"+strconv.Itoa(idx)+":"+string(kids.Next))
 	case idx+1 < len(c.cfg.Roots):
 		out.More, out.Next = true, ingestion.Cursor("r"+strconv.Itoa(idx+1)+":")
 	}
@@ -261,11 +258,55 @@ func (c *Connector) readPage(ctx context.Context, id string) (page, error) {
 	if !c.isRoot(id) && (!c.cfg.Tracked || !c.isRoot(p.Parent.PageID)) {
 		return page{}, ingestion.ErrNotAllowlisted
 	}
+	p.title = plainTitle(resp.Body)
 	return p, nil
 }
 
-// Fetch implements ingestion.SourceConnector. Notion serves only the current
-// version, so a requested version that is no longer current is ErrVersionMoved.
+// plainTitle reads the page title. The property is often named "title" and
+// sometimes another name whose type is title. The page object has no body.
+func plainTitle(raw []byte) string {
+	var env struct {
+		Properties map[string]struct {
+			Type  string `json:"type"`
+			Title []struct {
+				Plain string `json:"plain_text"`
+			} `json:"title"`
+		} `json:"properties"`
+	}
+	if err := json.Unmarshal(raw, &env); err != nil {
+		return ""
+	}
+	if p, ok := env.Properties["title"]; ok {
+		if s := joinPlain(p.Title); s != "" {
+			return s
+		}
+	}
+	for _, p := range env.Properties {
+		if p.Type != "title" {
+			continue
+		}
+		if s := joinPlain(p.Title); s != "" {
+			return s
+		}
+	}
+	return ""
+}
+
+func joinPlain(items []struct {
+	Plain string `json:"plain_text"`
+}) string {
+	var b strings.Builder
+	for _, it := range items {
+		b.WriteString(it.Plain)
+	}
+	return b.String()
+}
+
+// Fetch implements ingestion.SourceConnector. The body is rendered from the
+// page's block children. Notion serves only the current version, so a
+// requested version that is no longer current is ErrVersionMoved. The
+// version is checked before the block walk, so a moved page spends no
+// further requests.
 func (c *Connector) Fetch(ctx context.Context, ref ingestion.ImmutableSourceRef) (ingestion.Snapshot, error) {
 	id, err := c.idOf(ref.Location)
 	if err != nil {
@@ -281,13 +322,17 @@ func (c *Connector) Fetch(ctx context.Context, ref ingestion.ImmutableSourceRef)
 	if p.Edited != ref.Version {
 		return ingestion.Snapshot{}, ingestion.ErrVersionMoved
 	}
-	clean, original, digest, err := ingestion.Sanitize([]byte(p.PlainText), c.cfg.MaxBytes)
+	body, err := c.pageBody(ctx, id)
 	if err != nil {
 		return ingestion.Snapshot{}, err
 	}
-	title := id
-	if len(p.Properties.Title.Title) > 0 {
-		title = p.Properties.Title.Title[0].PlainText
+	clean, original, digest, err := ingestion.Sanitize([]byte(body), c.cfg.MaxBytes)
+	if err != nil {
+		return ingestion.Snapshot{}, err
+	}
+	title := p.title
+	if title == "" {
+		title = id
 	}
 	return ingestion.Snapshot{
 		SourceID: c.cfg.SourceID, Location: ref.Location, Version: p.Edited, Content: clean, Digest: digest, OriginalDigest: original,
@@ -307,7 +352,15 @@ func (c *Connector) Metadata(ctx context.Context, ref ingestion.SourceRef) (inge
 	if err != nil {
 		return ingestion.Metadata{}, err
 	}
-	return ingestion.Metadata{Location: ref.Location, Version: p.Edited, Kind: "page", Size: int64(len(p.PlainText)), Archived: p.Archived || p.InTrash}, nil
+	var size int64
+	if !p.Archived && !p.InTrash {
+		body, err := c.pageBody(ctx, id)
+		if err != nil {
+			return ingestion.Metadata{}, err
+		}
+		size = int64(len(body))
+	}
+	return ingestion.Metadata{Location: ref.Location, Version: p.Edited, Kind: "page", Size: size, Archived: p.Archived || p.InTrash}, nil
 }
 
 // Permissions implements ingestion.SourceConnector. Notion has no API that

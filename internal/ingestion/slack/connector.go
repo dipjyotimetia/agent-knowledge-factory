@@ -23,7 +23,8 @@ var (
 
 // ConnectorConfig configures a Slack SourceConnector for one allowlisted
 // channel. Pinned mode names explicit message timestamps in Messages. Tracked
-// mode reads the channel history through a cursor with an overlap window.
+// mode reads the channel history through a cursor with an overlap window, and
+// reads conversations.replies for each thread parent in that window.
 type ConnectorConfig struct {
 	SourceID       string
 	BaseURL        string
@@ -79,10 +80,12 @@ func (c *Connector) now() time.Time {
 }
 
 type message struct {
-	Text    string `json:"text"`
-	TS      string `json:"ts"`
-	Subtype string `json:"subtype"`
-	Edited  struct {
+	Text       string `json:"text"`
+	TS         string `json:"ts"`
+	ThreadTS   string `json:"thread_ts"`
+	ReplyCount int    `json:"reply_count"`
+	Subtype    string `json:"subtype"`
+	Edited     struct {
 		TS string `json:"ts"`
 	} `json:"edited"`
 }
@@ -96,6 +99,13 @@ func (m message) Version() string {
 }
 
 func (m message) deleted() bool { return m.Subtype == "tombstone" || m.Subtype == "message_deleted" }
+
+// threadParent reports a channel message that owns replies. A reply that
+// also appears in history (a thread broadcast) points thread_ts at its parent
+// and is not expanded again.
+func (m message) threadParent() bool {
+	return m.ReplyCount > 0 && (m.ThreadTS == "" || m.ThreadTS == m.TS)
+}
 
 type envelope struct {
 	OK       bool      `json:"ok"`
@@ -166,10 +176,83 @@ func (c *Connector) readMessage(ctx context.Context, ts string) (message, error)
 	if err != nil {
 		return message{}, err
 	}
-	if len(env.Messages) == 0 || env.Messages[0].TS != ts {
-		return message{}, ingestion.ErrNotFound
+	if len(env.Messages) > 0 && env.Messages[0].TS == ts {
+		return env.Messages[0], nil
 	}
-	return env.Messages[0], nil
+	// A thread reply is not in channel history. conversations.replies accepts
+	// the reply timestamp as well as the parent timestamp.
+	return c.readReply(ctx, ts)
+}
+
+// readReply pages conversations.replies until it finds ts. The first message
+// of a thread is the parent, so a reply may sit on a later page.
+func (c *Connector) readReply(ctx context.Context, ts string) (message, error) {
+	cursor := ""
+	seen := map[string]struct{}{}
+	for pages := 0; pages < 50; pages++ {
+		q := url.Values{"channel": {c.cfg.Channel}, "ts": {ts}, "limit": {"200"}}
+		if cursor != "" {
+			q.Set("cursor", cursor)
+		}
+		env, err := c.call(ctx, "conversations.replies", q)
+		if err != nil {
+			return message{}, err
+		}
+		for _, m := range env.Messages {
+			if m.TS == ts {
+				return m, nil
+			}
+		}
+		if !env.HasMore || env.Meta.Next == "" {
+			return message{}, ingestion.ErrNotFound
+		}
+		if _, ok := seen[env.Meta.Next]; ok {
+			return message{}, fmt.Errorf("%w: reply pagination", ingestion.ErrUnavailable)
+		}
+		seen[env.Meta.Next] = struct{}{}
+		cursor = env.Meta.Next
+	}
+	return message{}, fmt.Errorf("%w: reply pagination", ingestion.ErrUnavailable)
+}
+
+// listReplies pages conversations.replies for a thread parent. oldest is the
+// same overlap bound as the history scan, empty on a first or pinned read.
+// The parent message itself is omitted; the caller already has it.
+func (c *Connector) listReplies(ctx context.Context, threadTS, oldest string, limit int) ([]message, error) {
+	if limit <= 0 || limit > 200 {
+		limit = 200
+	}
+	var out []message
+	cursor := ""
+	seen := map[string]struct{}{}
+	for pages := 0; pages < 50; pages++ {
+		q := url.Values{"channel": {c.cfg.Channel}, "ts": {threadTS}, "limit": {strconv.Itoa(limit)}}
+		if oldest != "" {
+			q.Set("oldest", oldest)
+		}
+		if cursor != "" {
+			q.Set("cursor", cursor)
+		}
+		env, err := c.call(ctx, "conversations.replies", q)
+		if err != nil {
+			return nil, err
+		}
+		for _, m := range env.Messages {
+			if m.TS == threadTS || !tsPattern.MatchString(m.TS) {
+				continue
+			}
+			out = append(out, m)
+		}
+		if !env.HasMore || env.Meta.Next == "" {
+			return out, nil
+		}
+		if _, ok := seen[env.Meta.Next]; ok {
+			return nil, fmt.Errorf("%w: reply pagination", ingestion.ErrUnavailable)
+		}
+		seen[env.Meta.Next] = struct{}{}
+		cursor = env.Meta.Next
+	}
+	return nil, fmt.Errorf("%w: reply pagination", ingestion.ErrUnavailable)
 }
 
 // cursor is "<high water>;<page cursor>;<max seen>". The high-water mark moves
@@ -215,27 +298,56 @@ func laterTS(a, b string) string {
 	return a
 }
 
+// oldestQuery is the history overlap bound. Empty means the scan has no
+// high-water mark yet and should read everything it is given.
+func (c *Connector) oldestQuery(hw string) string {
+	if hw == "" || hw == "0" {
+		return ""
+	}
+	oldest := tsFloat(hw) - float64(c.cfg.OverlapSeconds)
+	if oldest <= 0 {
+		return ""
+	}
+	return strconv.FormatFloat(oldest, 'f', 6, 64)
+}
+
+func (c *Connector) messageChange(m message) (ingestion.Change, bool) {
+	if !tsPattern.MatchString(m.TS) {
+		return ingestion.Change{}, false
+	}
+	ch := ingestion.Change{SourceID: c.cfg.SourceID, Location: c.location(m.TS), Version: m.Version(),
+		ObservedAt: c.now(), ContentID: m.Version()}
+	switch {
+	case m.deleted():
+		ch.Kind, ch.Detail = ingestion.ChangeDelete, "deleted"
+	case m.Subtype == "" || m.Subtype == "bot_message" || m.Subtype == "thread_broadcast" || m.Subtype == "me_message":
+		ch.Kind = ingestion.ChangeUpsert
+	default:
+		return ingestion.Change{}, false
+	}
+	return ch, true
+}
+
 // Discover implements ingestion.SourceConnector. A scan reads channel history
-// from the high-water mark minus the overlap window, page by page. Re-reading
-// the overlap is intended: the store deduplicates by (location, version). A
-// message that is not returned is never inferred deleted.
+// from the high-water mark minus the overlap window, page by page, and reads
+// replies of each thread parent on that page with the same overlap bound.
+// Re-reading the overlap is intended: the store deduplicates by (location,
+// version). A message that is not returned is never inferred deleted.
 func (c *Connector) Discover(ctx context.Context, _ ingestion.Scope, raw ingestion.Cursor, limit int) (ingestion.ChangePage, error) {
 	if limit <= 0 || limit > 200 {
 		limit = 200
 	}
 	if !c.cfg.Tracked {
-		return c.discoverPinned(ctx, raw)
+		return c.discoverPinned(ctx, raw, limit)
 	}
 	cur, err := parseCursor(raw)
 	if err != nil {
 		return ingestion.ChangePage{}, err
 	}
 	q := url.Values{"channel": {c.cfg.Channel}, "limit": {strconv.Itoa(limit)}}
-	if cur.hw != "" && cur.hw != "0" {
-		oldest := tsFloat(cur.hw) - float64(c.cfg.OverlapSeconds)
-		if oldest > 0 {
-			q.Set("oldest", strconv.FormatFloat(oldest, 'f', 6, 64))
-		}
+	oldest := c.oldestQuery(cur.hw)
+	if oldest != "" {
+		q.Set("oldest", oldest)
 	}
 	if cur.page != "" {
 		q.Set("cursor", cur.page)
@@ -246,18 +358,35 @@ func (c *Connector) Discover(ctx context.Context, _ ingestion.Scope, raw ingesti
 	}
 	out := ingestion.ChangePage{Full: false, ListsAll: false}
 	maxSeen := cur.max
+	seen := map[string]struct{}{}
+	add := func(m message) {
+		if tsPattern.MatchString(m.TS) {
+			maxSeen = laterTS(maxSeen, m.TS)
+		}
+		ch, ok := c.messageChange(m)
+		if !ok {
+			return
+		}
+		if _, dup := seen[ch.Location]; dup {
+			return
+		}
+		seen[ch.Location] = struct{}{}
+		out.Changes = append(out.Changes, ch)
+	}
 	for _, m := range env.Messages {
 		if !tsPattern.MatchString(m.TS) {
 			continue
 		}
-		maxSeen = laterTS(maxSeen, m.TS)
-		switch {
-		case m.deleted():
-			out.Changes = append(out.Changes, ingestion.Change{SourceID: c.cfg.SourceID, Location: c.location(m.TS), Version: m.Version(),
-				Kind: ingestion.ChangeDelete, ObservedAt: c.now(), Detail: "deleted", ContentID: m.Version()})
-		case m.Subtype == "" || m.Subtype == "bot_message" || m.Subtype == "thread_broadcast" || m.Subtype == "me_message":
-			out.Changes = append(out.Changes, ingestion.Change{SourceID: c.cfg.SourceID, Location: c.location(m.TS), Version: m.Version(),
-				Kind: ingestion.ChangeUpsert, ObservedAt: c.now(), ContentID: m.Version()})
+		add(m)
+		if !m.threadParent() {
+			continue
+		}
+		replies, err := c.listReplies(ctx, m.TS, oldest, limit)
+		if err != nil {
+			return ingestion.ChangePage{}, err
+		}
+		for _, r := range replies {
+			add(r)
 		}
 	}
 	if env.HasMore && env.Meta.Next != "" {
@@ -270,18 +399,50 @@ func (c *Connector) Discover(ctx context.Context, _ ingestion.Scope, raw ingesti
 	return out, nil
 }
 
-func (c *Connector) discoverPinned(ctx context.Context, raw ingestion.Cursor) (ingestion.ChangePage, error) {
+func (c *Connector) discoverPinned(ctx context.Context, raw ingestion.Cursor, limit int) (ingestion.ChangePage, error) {
 	if raw == "done" {
 		return ingestion.ChangePage{Next: "done"}, nil
 	}
 	out := ingestion.ChangePage{Next: "done"}
+	seen := map[string]struct{}{}
+	add := func(m message) {
+		ch, ok := c.messageChange(m)
+		if !ok {
+			return
+		}
+		if _, dup := seen[ch.Location]; dup {
+			return
+		}
+		seen[ch.Location] = struct{}{}
+		out.Changes = append(out.Changes, ch)
+	}
 	for _, ts := range c.cfg.Messages {
 		m, err := c.readMessage(ctx, ts)
 		if err != nil {
 			return ingestion.ChangePage{}, err
 		}
-		out.Changes = append(out.Changes, ingestion.Change{SourceID: c.cfg.SourceID, Location: c.location(ts), Version: m.Version(),
-			Kind: ingestion.ChangeUpsert, ObservedAt: c.now(), ContentID: m.Version()})
+		if _, ok := c.messageChange(m); ok {
+			add(m)
+		} else if tsPattern.MatchString(m.TS) {
+			// The operator named this timestamp. Record it even when its
+			// subtype is outside the history filter.
+			ch := ingestion.Change{SourceID: c.cfg.SourceID, Location: c.location(m.TS), Version: m.Version(),
+				Kind: ingestion.ChangeUpsert, ObservedAt: c.now(), ContentID: m.Version()}
+			if _, dup := seen[ch.Location]; !dup {
+				seen[ch.Location] = struct{}{}
+				out.Changes = append(out.Changes, ch)
+			}
+		}
+		if !m.threadParent() {
+			continue
+		}
+		replies, err := c.listReplies(ctx, m.TS, "", limit)
+		if err != nil {
+			return ingestion.ChangePage{}, err
+		}
+		for _, r := range replies {
+			add(r)
+		}
 	}
 	return out, nil
 }
@@ -314,9 +475,13 @@ func (c *Connector) Fetch(ctx context.Context, ref ingestion.ImmutableSourceRef)
 	if err != nil {
 		return ingestion.Snapshot{}, err
 	}
+	meta := map[string]string{"channel": c.cfg.Channel}
+	if m.ThreadTS != "" && m.ThreadTS != m.TS {
+		meta["parent"] = m.ThreadTS
+	}
 	return ingestion.Snapshot{
 		SourceID: c.cfg.SourceID, Location: ref.Location, Version: m.Version(), Content: clean, Digest: digest, OriginalDigest: original,
-		Metadata: map[string]string{"channel": c.cfg.Channel}, Classification: c.cfg.Classification,
+		Metadata: meta, Classification: c.cfg.Classification,
 		Permission: ingestion.PermissionState{Status: ingestion.PermissionGranted, Proof: ingestion.ProofNone, CheckedAt: c.now(), Code: "ok"},
 		FetchedAt:  c.now(),
 	}, nil
