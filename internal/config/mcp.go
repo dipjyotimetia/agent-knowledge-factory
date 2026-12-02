@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/domain"
+	"github.com/dipjyotimetia/agent-knowledge-factory/sdk/go/akfsource"
 )
 
 // MCP configures the KF-37 remote MCP transport. Stdio stays under Stdio. The
@@ -110,6 +111,8 @@ type MCPPrincipal struct {
 	ActorID     string   `yaml:"actor_id"`
 	Role        string   `yaml:"role"`
 	Scopes      []string `yaml:"scopes"`
+	// AuthzTags narrow this principal the same way as a bearer token.
+	AuthzTags []string `yaml:"authz_tags,omitempty"`
 }
 
 // MCP scopes. A token needs the scope of the tool it calls. An unknown scope
@@ -354,6 +357,9 @@ func (p MCPPrincipal) validate(workspaceID string) error {
 		if !known {
 			return fmt.Errorf("mcp.http.auth.principals: unknown scope %q", scope)
 		}
+	}
+	if err := akfsource.ValidateCallerTags(p.AuthzTags); err != nil {
+		return fmt.Errorf("mcp.http.auth.principals: %w", err)
 	}
 	return nil
 }

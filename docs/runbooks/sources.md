@@ -10,7 +10,10 @@ A source is configured under `sources[]` with a stable `id`. The id plus the pro
 |---|---|
 | `mode` | `pinned` (default) reads exactly the configured revision. `tracked` follows a ref or an allowlisted scope. |
 | `pin_sha` xor `tracked_ref` | GitHub only. Exactly one, matching `mode`. |
-| `credential_ref` | `env:NAME`. A literal secret fails config load and the database refuses it. |
+| `credential_ref` | `env:NAME` or `oauth:NAME`. A literal secret fails config load and the database refuses it. `oauth:NAME` is read from `AKF_OAUTH_NAME`, which the process may fill from a local secret store at start. The value is never stored. |
+| `acl` | `workspace` (default) or `mapped`. `mapped` enforces `authz_tags` on each object. Empty tags never hide an object. SharePoint defaults to `mapped` unless `acl: workspace` is set. |
+| `webhook_secret_ref` | Optional `env:NAME` or `oauth:NAME` for `POST /v1/sources/{id}/events`. Empty disables the webhook. |
+| `tenant_id`, `client_id`, `site_id` or `site_host`+`site_path`, `drive_ids`, `auth` | SharePoint only. `auth` is `client_secret` (default) or `certificate`. The secret or PEM is `credential_ref`, never a literal. |
 | `allow_hosts`, `base_url` | Allowed `host` or `host:port` values. https only. Credentials in `base_url` fail config load. |
 | `allow_paths`, `paths`, `channel` | GitHub path prefixes, Notion root page ids and Slack channel or message timestamps. |
 | `classification` | Prefix to `contract`, `policy` or `secondary`. The empty key is the provider default. Assigned by the operator, never inferred from text. |
@@ -36,11 +39,35 @@ kfactory sources revoke --source <id> [--location <loc>] --reason <code> --yes  
 
 `status` and `list` print metadata only: no content, URL, cursor or credential. `lag_seconds` is the time since the last successful scan, and `-1` means never. `consecutive_failures` and `last_error_code` explain a stalled source. Codes: `unauthorized`, `rate-limited`, `provider-unavailable`, `not-allowlisted`, `budget-exhausted`, `permission-unknown`, `attestation-expired`, `provider-denied`, `page-limit`.
 
+## Signed source webhooks
+
+`POST /v1/sources/{id}/events` wakes one source. It is not a bearer route. The source's `webhook_secret_ref` (`env:NAME` or `oauth:NAME`) is the HMAC key. Send `X-AKF-Workspace`, `X-AKF-Timestamp` (unix seconds, within five minutes) and `X-AKF-Signature-256` (`sha256=` HMAC-SHA256 of `timestamp + "." + body`). The body is `{"kind":"upsert","locations":["..."]}` with kind `upsert`, `delete` or `permission-change`. Locations are optional and must sit inside the source allowlist. A repeated body is one sync request. The handler enqueues the sync. It does not fetch the provider. The next source schedule runs a source that has a pending request even when its poll interval has not elapsed. The secret is not stored.
+
+## SharePoint
+
+`provider: sharepoint` reads one site through Microsoft Graph. It is read-only. App-only auth is client credentials (`auth: client_secret`, the secret in `credential_ref`) or a certificate (`auth: certificate`, the PEM of the certificate and private key in `credential_ref`). `tenant_id` and `client_id` are not secrets. Set `site_id`, or `site_host` and `site_path`. `drive_ids` limits document libraries. Leave it empty to read every document library on the site.
+
+Discovery uses drive delta queries and the site pages list. A drive item is pinned by its eTag. A page is pinned by its eTag. Text is extracted from site pages, docx and pdf only, and only up to `max_bytes`. A pdf with JavaScript, launch, embedded-file or encryption markers is refused. Other files are not stored. A deleted drive item is a tombstone. Absence is a deletion only for a scan that listed the whole site. A later delta does not treat a missing row as a delete.
+
+Permissions become `user:<id>` and `group:<id>` tags. Display names are not stored. SharePoint defaults to `acl: mapped`, so a tagged object is hidden from a caller who presents no tags and from a caller whose tags do not overlap. An object with no tags stays visible. Set `acl: workspace` only when the site is meant to be workspace-wide. `allow_hosts` defaults to `graph.microsoft.com` and `login.microsoftonline.com`. A file download uses the Graph download URL without the Graph bearer token, and only on `*.sharepoint.com` or an allowlisted host.
+
+Entra app registration, done by the owner, not by this service:
+
+1. Register an application in the tenant. Note the tenant id and application (client) id.
+2. Create a client secret or upload a certificate. Put the secret or the PEM in the environment named by `credential_ref`. Do not write it into config or Git.
+3. Grant Microsoft Graph application permission `Sites.Selected`. Admin consent is required. `Sites.Selected` does not grant every site.
+4. Grant the app access to the one site, for example with `POST /sites/{site-id}/permissions` as a Global Admin or SharePoint Admin, role `read`. Do not grant `Sites.Read.All` or `Sites.FullControl.All` for this connector.
+5. Optional sandbox: set `SANDBOX_SHAREPOINT_TENANT_ID`, `SANDBOX_SHAREPOINT_CLIENT_ID`, `SANDBOX_SHAREPOINT_CLIENT_SECRET` and `SANDBOX_SHAREPOINT_SITE_ID`, then `go test -tags sandbox ./internal/ingestion/sharepoint/`. Without those values the test skips.
+
+A token's `authz_tags` must use the same `user:` and `group:` ids the Graph permission objects carry. A token with no tags does not see mapped SharePoint objects.
+
 First use after an upgrade: run `kfactory sources sync` (or start the worker) so the registry and the access state exist, then `kfactory publication resume`. Until a source has a successful permission check it denies, and publication rejects trees that cite it with `source-revoked` or `source-unregistered`.
 
 ## The permission decision
 
 One database function, `source_access_allowed(workspace, source, location)`, answers for serving, publication, evaluation and rollback. A source is shareable when the operator configured it so and its attestation has not expired, and its last permission check says allow and has not expired, and the object is not revoked or (for Notion and Slack) deleted. GitHub proves access with a repository read. Notion and Slack prove reachability only, so shareability rests on the operator's expiring attestation.
+
+Item tags (`source_objects.authz_tags`) narrow that decision. An object with no tags is unchanged. A caller that presents `authz_tags` on its token sees a tagged object only when the sets overlap. A source with `acl: mapped` also hides a tagged object from a caller who presents no tags. GitHub, Notion and Slack stay on `acl: workspace`, so their empty tags do not change who can read them. The connector SDK is [`sdk/go/akfsource`](../../sdk/go/akfsource). The three connectors implement that interface and are registered with it. A sync cursor moves only after the page commits (`Checkpoint`).
 
 A failed check records the failure and keeps the previous check's own expiry. A transient failure is therefore never a deletion and never an immediate denial, and a source that cannot be checked stops being served when its last proof expires.
 

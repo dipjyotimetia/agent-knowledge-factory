@@ -21,6 +21,7 @@ import (
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/publication"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/retrieval"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/reviewview"
+	"github.com/dipjyotimetia/agent-knowledge-factory/internal/sources"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/storage/postgres"
 )
 
@@ -53,15 +54,19 @@ type Retrieval interface {
 
 // Server is the control API. It does not hold an installer connection.
 type Server struct {
-	log                 *slog.Logger
-	ready               ReadyCheck
-	spaces              WorkspaceReader
-	authn               *auth.Authenticator
-	knowledge           Knowledge
-	retrieval           Retrieval
-	mcpStatus           func() string
-	WebhookSecret       string
-	ReviewWorkspace     string
+	log             *slog.Logger
+	ready           ReadyCheck
+	spaces          WorkspaceReader
+	authn           *auth.Authenticator
+	knowledge       Knowledge
+	retrieval       Retrieval
+	mcpStatus       func() string
+	WebhookSecret   string
+	ReviewWorkspace string
+	// SourceEvents verifies per-source webhooks and enqueues a sync. Nil
+	// answers 503. It is not behind the bearer middleware: the HMAC is the
+	// credential.
+	SourceEvents        *sources.WebhookIngest
 	Publication         *publication.Service
 	PublicationDisabled bool
 	Reviews             ReviewSignaler
@@ -127,6 +132,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /healthz", s.healthz)
 	mux.HandleFunc("GET /readyz", s.readyz)
 	mux.HandleFunc("POST /v1/github/webhook", s.githubWebhook)
+	mux.HandleFunc("POST /v1/sources/{id}/events", s.sourceWebhook)
 	protected := http.NewServeMux()
 	protected.HandleFunc("GET /v1/workspace", s.getWorkspace)
 	protected.HandleFunc("GET /v1/search", s.search)
@@ -166,7 +172,12 @@ func (s *Server) Handler() http.Handler {
 		guarded = http.TimeoutHandler(protected, s.requestTimeout, `{"code":"timeout"}`)
 	}
 	if s.authn != nil {
-		mux.Handle("/v1/", s.authn.Middleware(guarded))
+		mux.Handle("/v1/", s.authn.Middleware(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if p, ok := auth.FromContext(r.Context()); ok && len(p.AuthzTags) > 0 {
+				r = r.WithContext(postgres.WithAuthzTags(r.Context(), p.AuthzTags))
+			}
+			guarded.ServeHTTP(w, r)
+		})))
 	} else {
 		mux.Handle("/v1/", http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 			writeCoded(w, http.StatusUnauthorized, "unauthenticated", "authentication required")

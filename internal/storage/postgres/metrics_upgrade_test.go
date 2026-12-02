@@ -84,8 +84,11 @@ func Test36UpgradeFrom020AddsIndexesOnlyAndReportsLegacyAsLegacy(t *testing.T) {
 		t.Fatal(err)
 	}
 	after := tableSet(t, admin)
+	// 022 adds indexes only. Later migrations may add tables; those are named
+	// here so an unexpected table still fails this upgrade.
+	later := map[string]bool{"source_webhook_receipts": true, "source_sync_requests": true}
 	for table := range after {
-		if !before[table] {
+		if !before[table] && !later[table] {
 			t.Errorf("migration 022 created table %s", table)
 		}
 	}

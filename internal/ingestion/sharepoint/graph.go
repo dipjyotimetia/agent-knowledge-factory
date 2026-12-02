@@ -1,0 +1,322 @@
+package sharepoint
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"net/url"
+	"strings"
+	"time"
+
+	"github.com/dipjyotimetia/agent-knowledge-factory/internal/ingestion"
+	"github.com/dipjyotimetia/agent-knowledge-factory/internal/ingestion/safehttp"
+)
+
+type driveItem struct {
+	ID       string    `json:"id"`
+	Name     string    `json:"name"`
+	ETag     string    `json:"eTag"`
+	Modified string    `json:"lastModifiedDateTime"`
+	Deleted  *struct{} `json:"deleted"`
+	File     *struct {
+		Mime string `json:"mimeType"`
+	} `json:"file"`
+	Folder      json.RawMessage `json:"folder"`
+	DownloadURL string          `json:"@microsoft.graph.downloadUrl"`
+}
+
+type sitePageRef struct {
+	ID       string `json:"id"`
+	Title    string `json:"title"`
+	ETag     string `json:"eTag"`
+	Modified string `json:"lastModifiedDateTime"`
+}
+
+type sitePage struct {
+	Title  string `json:"title"`
+	ETag   string `json:"eTag"`
+	Canvas struct {
+		Sections []struct {
+			Columns []struct {
+				Webparts []struct {
+					HTML string `json:"innerHtml"`
+				} `json:"webparts"`
+			} `json:"columns"`
+		} `json:"horizontalSections"`
+	} `json:"canvasLayout"`
+}
+
+func (p sitePage) html() string {
+	var b strings.Builder
+	for _, section := range p.Canvas.Sections {
+		for _, col := range section.Columns {
+			for _, part := range col.Webparts {
+				b.WriteString(part.HTML)
+				b.WriteByte('\n')
+			}
+		}
+	}
+	return b.String()
+}
+
+type permission struct {
+	GrantedToV2 struct {
+		User struct {
+			ID string `json:"id"`
+		} `json:"user"`
+		Group struct {
+			ID string `json:"id"`
+		} `json:"group"`
+	} `json:"grantedToV2"`
+	GrantedToIdentitiesV2 []struct {
+		User struct {
+			ID string `json:"id"`
+		} `json:"user"`
+		Group struct {
+			ID string `json:"id"`
+		} `json:"group"`
+	} `json:"grantedToIdentitiesV2"`
+}
+
+func (c *Connector) authorize(ctx context.Context) error {
+	if c.token != "" && c.now().Before(c.exp) {
+		return nil
+	}
+	form, err := c.tokenForm()
+	if err != nil {
+		return err
+	}
+	u, err := url.Parse(c.tokenEndpoint())
+	if err != nil {
+		return fmt.Errorf("%w: token url", ingestion.ErrNotAllowlisted)
+	}
+	resp, err := c.http.Post(ctx, safehttp.Request{URL: u}, []byte(form), "application/x-www-form-urlencoded")
+	if err != nil {
+		return graphErr(0, err)
+	}
+	if resp.Status != http.StatusOK {
+		return graphErr(resp.Status, nil)
+	}
+	var tok struct {
+		AccessToken string `json:"access_token"`
+		ExpiresIn   int    `json:"expires_in"`
+	}
+	if err := json.Unmarshal(resp.Body, &tok); err != nil || tok.AccessToken == "" {
+		return ingestion.ErrUnauthorized
+	}
+	c.token = tok.AccessToken
+	ttl := time.Duration(tok.ExpiresIn) * time.Second
+	if ttl < time.Minute {
+		ttl = time.Minute
+	}
+	c.exp = c.now().Add(ttl - 30*time.Second)
+	return nil
+}
+
+func (c *Connector) tokenEndpoint() string {
+	if base, err := url.Parse(c.cfg.BaseURL); err == nil && base.Hostname() != "" && base.Hostname() != "graph.microsoft.com" {
+		return base.Scheme + "://" + base.Host + "/oauth2/v2.0/token"
+	}
+	return "https://login.microsoftonline.com/" + url.PathEscape(c.cfg.TenantID) + "/oauth2/v2.0/token"
+}
+
+func (c *Connector) siteID(ctx context.Context) (string, error) {
+	if c.cfg.SiteID != "" {
+		return c.cfg.SiteID, nil
+	}
+	link := c.cfg.BaseURL + "/sites/" + url.PathEscape(c.cfg.SiteHost) + ":/" + strings.TrimPrefix(c.cfg.SitePath, "/")
+	body, status, err := c.get(ctx, link)
+	if err != nil || status != http.StatusOK {
+		return "", graphErr(status, err)
+	}
+	var site struct {
+		ID string `json:"id"`
+	}
+	if err := json.Unmarshal(body, &site); err != nil || site.ID == "" {
+		return "", fmt.Errorf("%w: site", ingestion.ErrUnavailable)
+	}
+	c.cfg.SiteID = site.ID
+	return site.ID, nil
+}
+
+func (c *Connector) listDrives(ctx context.Context, site string) ([]string, error) {
+	body, status, err := c.get(ctx, c.cfg.BaseURL+"/sites/"+url.PathEscape(site)+"/drives")
+	if err != nil || status != http.StatusOK {
+		return nil, graphErr(status, err)
+	}
+	var page struct {
+		Value []struct {
+			ID        string `json:"id"`
+			DriveType string `json:"driveType"`
+		} `json:"value"`
+	}
+	if err := json.Unmarshal(body, &page); err != nil {
+		return nil, fmt.Errorf("%w: drives", ingestion.ErrUnavailable)
+	}
+	allow := map[string]bool{}
+	for _, id := range c.cfg.DriveIDs {
+		allow[id] = true
+	}
+	var ids []string
+	c.drives = map[string]bool{}
+	for _, d := range page.Value {
+		if d.DriveType != "" && d.DriveType != "documentLibrary" {
+			continue
+		}
+		if len(allow) > 0 && !allow[d.ID] {
+			continue
+		}
+		ids = append(ids, d.ID)
+		c.drives[d.ID] = true
+	}
+	return ids, nil
+}
+
+func (c *Connector) deltaStart(drive, previous string) string {
+	if previous != "" {
+		return previous
+	}
+	return c.cfg.BaseURL + "/drives/" + url.PathEscape(drive) + "/root/delta"
+}
+
+func (c *Connector) get(ctx context.Context, link string) ([]byte, int, error) {
+	u, err := url.Parse(link)
+	if err != nil {
+		return nil, 0, fmt.Errorf("%w: url", ingestion.ErrNotAllowlisted)
+	}
+	resp, err := c.http.Do(ctx, safehttp.Request{URL: u, Bearer: c.token})
+	if err != nil {
+		return nil, 0, err
+	}
+	return resp.Body, resp.Status, nil
+}
+
+func (c *Connector) allowLink(link string) error {
+	u, err := url.Parse(link)
+	if err != nil || u.User != nil || u.Host == "" {
+		return fmt.Errorf("%w: link", ingestion.ErrNotAllowlisted)
+	}
+	base, err := url.Parse(c.cfg.BaseURL)
+	if err != nil || !strings.EqualFold(u.Hostname(), base.Hostname()) {
+		return fmt.Errorf("%w: link host", ingestion.ErrNotAllowlisted)
+	}
+	return nil
+}
+
+func (c *Connector) allowLocation(location string) error {
+	if !strings.HasPrefix(location, "sharepoint://") || strings.Contains(location, "..") {
+		return ingestion.ErrNotAllowlisted
+	}
+	if drive, _, err := parseItem(location); err == nil {
+		if len(c.drives) > 0 && !c.drives[drive] {
+			return ingestion.ErrNotAllowlisted
+		}
+		if len(c.cfg.DriveIDs) > 0 {
+			ok := false
+			for _, id := range c.cfg.DriveIDs {
+				if id == drive {
+					ok = true
+				}
+			}
+			if !ok {
+				return ingestion.ErrNotAllowlisted
+			}
+		}
+		return nil
+	}
+	site := c.cfg.SiteID
+	if site == "" {
+		site = c.cfg.SiteHost
+	}
+	if strings.Contains(location, "/pages/") && site != "" && !strings.Contains(location, "/"+site+"/") {
+		return ingestion.ErrNotAllowlisted
+	}
+	return nil
+}
+
+func (c *Connector) download(ctx context.Context, raw string) ([]byte, error) {
+	u, err := url.Parse(raw)
+	if err != nil || u.User != nil || !downloadHostOK(u.Hostname(), c.cfg.Hosts, c.cfg.AllowLoopback) {
+		return nil, ingestion.ErrNotAllowlisted
+	}
+	host := u.Host
+	if host == "" {
+		return nil, ingestion.ErrNotAllowlisted
+	}
+	client := safehttp.New(safehttp.Policy{
+		Hosts: []string{host}, AllowLoopback: c.cfg.AllowLoopback, MaxBytes: int64(c.cfg.MaxBytes),
+		Budget: c.cfg.Budget, Sleep: c.cfg.Sleep, MaxRetries: 2, MaxRedirects: 0,
+	})
+	resp, err := client.Do(ctx, safehttp.Request{URL: u})
+	if err != nil {
+		return nil, graphErr(0, err)
+	}
+	if resp.Status != http.StatusOK {
+		return nil, graphErr(resp.Status, nil)
+	}
+	return resp.Body, nil
+}
+
+func downloadHostOK(host string, allowed []string, loopback bool) bool {
+	host = strings.ToLower(host)
+	if host == "sharepoint.com" || strings.HasSuffix(host, ".sharepoint.com") {
+		return true
+	}
+	for _, a := range allowed {
+		a = strings.ToLower(strings.TrimSpace(a))
+		if a == host || strings.HasPrefix(a, host+":") {
+			return true
+		}
+	}
+	if loopback && (host == "127.0.0.1" || host == "localhost") {
+		return true
+	}
+	return false
+}
+
+func itemLocation(drive, item string) string {
+	return "sharepoint://drives/" + drive + "/items/" + item
+}
+
+func pageLocation(site, page string) string {
+	return "sharepoint://sites/" + site + "/pages/" + page
+}
+
+func parseItem(location string) (drive, item string, err error) {
+	const prefix = "sharepoint://drives/"
+	if !strings.HasPrefix(location, prefix) {
+		return "", "", ingestion.ErrNotAllowlisted
+	}
+	rest := strings.TrimPrefix(location, prefix)
+	drive, rest, ok := strings.Cut(rest, "/items/")
+	if !ok || drive == "" || rest == "" || strings.Contains(rest, "/") {
+		return "", "", ingestion.ErrNotAllowlisted
+	}
+	return drive, rest, nil
+}
+
+func textFile(item driveItem) bool {
+	name := strings.ToLower(item.Name)
+	mime := strings.ToLower(mimeOf(item))
+	return strings.HasSuffix(name, ".docx") || strings.HasSuffix(name, ".pdf") ||
+		strings.Contains(mime, "wordprocessingml") || mime == "application/pdf"
+}
+
+func mimeOf(item driveItem) string {
+	if item.File == nil {
+		return ""
+	}
+	return item.File.Mime
+}
+
+func extractFile(name, mime string, raw []byte, max int) (string, error) {
+	switch {
+	case strings.HasSuffix(strings.ToLower(name), ".docx") || strings.Contains(strings.ToLower(mime), "wordprocessingml"):
+		return ExtractDocx(raw, max)
+	case strings.HasSuffix(strings.ToLower(name), ".pdf") || mime == "application/pdf":
+		return ExtractPDF(raw, max)
+	default:
+		return "", fmt.Errorf("%w: unsupported type", ingestion.ErrContentRejected)
+	}
+}
