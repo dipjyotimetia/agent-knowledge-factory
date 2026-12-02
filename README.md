@@ -48,7 +48,7 @@ With the test database configured, run the learning-cycle integration test.
 go test ./internal/demo -run '^TestBankingLearningCycle$' -count=1
 ```
 
-Two agents report stale movement-event deduplication guidance. The curator uses a recorded Avro contract to propose changing the key from `movementId` to `eventId`. The test simulates a human merge, confirms search sees the correction only after publication, checks targeted retrieval improvement, and restores the original fixture revision. The test uses PostgreSQL and runs with recorded evidence, an in-memory publisher, and Temporal's test environment.
+Two agents report stale movement-event deduplication guidance, and the second report is linked as a duplicate. `InvestigateGapWorkflowV2` runs the bounded curator, which grounds its edit in a recorded Avro contract and proposes changing the key from `movementId` to `eventId`. The test simulates a human merge, confirms search sees the correction only after the publication service publishes it, checks targeted retrieval improvement with no critical regression, and then uses an operator rollback to restore the original revision. The test uses PostgreSQL and runs with recorded evidence, an in-memory publisher, and Temporal's test environment.
 
 ### V2 showcase
 

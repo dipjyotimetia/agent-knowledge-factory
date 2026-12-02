@@ -251,7 +251,7 @@ Process environment overrides the YAML file passed with `-config`, `--config`, o
 | `TEMPORAL_ADDRESS` | Frontend host:port | empty, and curation is not started | `localhost:7233` |
 | `TEMPORAL_NAMESPACE` | Temporal namespace | `default` | `default` |
 | `TEMPORAL_TASK_QUEUE` | Prefix for the V2 workspace queue | `knowledge-curator` | `knowledge-curator` |
-| `AKF_PAUSE_INTAKE` | Pause new investigation enqueue and dispatch during migration | unset | `1` during import |
+| `AKF_PAUSE_INTAKE` | Pause new investigation enqueue and dispatch during migration. The worker pauses the curation drain schedule with the note `AKF_PAUSE_INTAKE` and unpauses it when the flag is cleared. Retention and re-embedding schedules keep running | unset | `1` during import |
 | `AKF_METRICS_ADDR` | Address of the optional scrape endpoint of `factoryd` and `factory-worker` (`GET /metrics`, process counters, KF-36). Off when empty. A non-loopback address needs `AKF_METRICS_TOKEN` | unset | `127.0.0.1:9100` |
 | `AKF_METRICS_TOKEN` | Bearer token the scrape endpoint requires. Required for a non-loopback `AKF_METRICS_ADDR` | unset | a random secret |
 | `TEMPORAL_API_KEY` | Temporal Cloud API key | empty | a Cloud API key |
@@ -435,12 +435,12 @@ go run ./cmd/kfactory gaps report \
 already queued or running investigation. The Temporal UI is at
 `http://127.0.0.1:8088`.
 
-A full learning cycle without a live GitHub repository is `make test`, which includes `go test ./internal/demo`. That test uses the in-memory forge and the Temporal test suite. `TestLiveTemporalLoop` runs only when `TEMPORAL_ADDRESS` is set. CI sets it. Locally:
+A full learning cycle without a live GitHub repository is `make test`, which includes `go test ./internal/demo`. That test uses the in-memory forge and the Temporal test suite. The `Live` tests, such as `Test28DLiveAgenticAttemptSurvivesACrashAndReplays` and `Test25LiveRollbackSurvivesWorkerRestartAndResume`, run only when `TEMPORAL_ADDRESS` is set. CI sets it. Locally:
 
 ```bash
 export TEMPORAL_ADDRESS=localhost:7233
 export AKF_TEST_ADMIN_DSN="postgres://akf:akf@127.0.0.1:5432/akf?sslmode=disable"
-go test -race -count=1 -p 1 -run 'TestLiveTemporalLoop|Test23RestartDuringBankingReviewAndReplay' ./internal/demo/
+go test -race -count=1 -p 1 -run 'Live|Test23RestartDuringBankingReviewAndReplay' ./internal/demo/
 ```
 
 ### MCP client
@@ -485,7 +485,7 @@ Tools (`internal/mcpserver/server.go`):
 | `knowledge.search` | `query`, optional `type` (`concept`, `skill` or `data-access`), optional `limit`, optional `domain`, `task_kind`, `release_session_id` (KF-34), optional `workspace_id` | Published search with the release and rank fields. `workspace_id` must match the process config when it is sent. |
 | `knowledge.context` | `query`, optional `types`, `domain`, `task_kind`, `token_budget`, `release_session_id`, `workspace_id` | KF-34 cited, budgeted section text for the active release, as untrusted data. `status` is `ok`, `no_answer` or `conflicting`. No revision or candidate argument exists. |
 | `knowledge.get` | `uri`, optional `revision`, optional `workspace_id` | One approved item. Empty `revision` is the published SHA. |
-| `knowledge.report_gap` | a gap report object | Stores the gap. Does not change knowledge. Starts `TriageGapWorkflow` when Temporal is configured. |
+| `knowledge.report_gap` | a gap report object | Stores the gap. Does not change knowledge. Queues an investigation attempt (`InvestigateGapWorkflowV2`) for the canonical gap when Temporal is configured. |
 | `knowledge.submit_feedback` | `knowledge_uri` (a `kb://` URI), `revision` (a published release), `observation` (at most 4 KiB), optional `agent_run_id`, optional `source_event_id` (idempotency key), optional hints `kind`, `scope`, `scope_id`, `valid_until`, optional `workspace_id` | Stores an observation, never evidence. The reply is only your own acknowledgement (`id`, `status`, `duplicate`). The actor and role are the process binding, and a field that names either is refused. See [Human feedback](#human-feedback-kf-29). |
 | `knowledge.get_gap_status` | `gap_id`, optional `workspace_id` | Returns the gap record and `state`. |
 
@@ -760,7 +760,7 @@ Workflows: `.github/workflows/ci.yml`, `.github/workflows/security.yml`, `.githu
 | `secrets` | `ci.yml` | gitleaks 8.30.0 `detect --redact --exit-code 1` on the full history. No allowlist file. |
 | `sast` | `ci.yml` | gosec v2.30.0, `-fmt text -quiet ./...`. |
 | `sbom` | `ci.yml` | `anchore/sbom-action` SPDX JSON, uploaded as an artifact. |
-| `temporal` | `ci.yml` | Postgres 18 plus Temporal auto-setup 1.29.1 with `DB=postgres12`. Waits until port 7233 accepts a connection, then `go test -run 'TestLiveTemporalLoop|Test23RestartDuringBankingReviewAndReplay' ./internal/demo/`. |
+| `temporal` | `ci.yml` | Postgres 18 plus Temporal auto-setup 1.29.1 with `DB=postgres12`. Waits until port 7233 accepts a connection, then `go test -run 'Live|Test23RestartDuringBankingReviewAndReplay' ./internal/demo/`. |
 | `showcase` | `ci.yml` | Postgres 18 plus Temporal auto-setup. `make demo-v2`: the six synthetic showcase scenarios and a live re-run of A and E, failing on a failed or skipped scenario or test, then archives `demo-report.json` and `demo-report.md` as the `banking-showcase-report` artifact. No secret. |
 | `sandbox` | `sandbox.yml` | Daily at 17:00 UTC and `workflow_dispatch`. Runs only when `RUN_GITHUB_SANDBOX` is `true`. |
 | `govulncheck` | `security.yml` | `govulncheck ./...`. |

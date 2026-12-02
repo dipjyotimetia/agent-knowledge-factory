@@ -4,7 +4,7 @@ Updated against Implementation Plan v1.0 after the post-MVP gap work. `main` at 
 
 ## In scope and implemented in this stack
 
-- Gap reports from MCP and `kfactory gaps report` start `TriageGapWorkflow` when `TEMPORAL_ADDRESS` is set. `kfactory curate` refuses to start, and does not print a workflow id, when that variable is unset. The workflow id is `curate-<workspace>-<gap>` and a second start is ignored.
+- Gap reports from MCP and `kfactory gaps report` queue an `InvestigateGapWorkflowV2` attempt when `TEMPORAL_ADDRESS` is set (the V1 `TriageGapWorkflow` was removed). `kfactory curate` refuses to start, and does not print a workflow id, when that variable is unset. The workflow id is `curate-<workspace>-<gap>` and a second start is ignored.
 - `POST /v1/github/webhook` checks `X-Hub-Signature-256` with HMAC-SHA256 in constant time, records the delivery id once, signals `review` with the merge SHA, revalidates on `synchronize`, and reconciles a push to `workspace.default_branch`. `factoryd` and `kfactory serve` both wire that signal and the delivery store. Reconcile uses the publisher built from the workspace repository. The worker also reconciles every minute.
 - Temporal Cloud API keys (`TEMPORAL_API_KEY`) and mTLS (`TEMPORAL_TLS_CERT`, `TEMPORAL_TLS_KEY`, `TEMPORAL_TLS_CA`) are accepted by `factoryd`, `kfactory`, and `factory-worker`.
 - Source snapshots, evidence links, agent runs, validation runs, and evaluation cases/runs are written in Postgres. Proposal rows store the diff, source revisions, conflicts, and token counts. Snapshot text is not written to Git.
@@ -97,7 +97,7 @@ Known limitations: the agent is a deterministic policy and the worlds are synthe
 
 ## Review fixes
 
-The December 2026 architecture review is implemented on the review-fixes branch and is not published knowledge until a person merges that pull request. V1 workflow names stay in `internal/workflows/legacy_v1.go` so an in-flight history can replay. The upgrade notes are `docs/upgrade-review-fixes.md`.
+The December 2026 architecture review is implemented on the review-fixes branch and is not published knowledge until a person merges that pull request. The V1 workflows (`internal/workflows/legacy_v1.go`) and the V1 curator path were later removed. Drain V1 histories before deploying that build. The V2 `GetVersion` markers are kept. The upgrade notes are `docs/upgrade-review-fixes.md`.
 
 ## Still deferred
 
