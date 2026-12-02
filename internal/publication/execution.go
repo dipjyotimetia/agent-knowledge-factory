@@ -398,7 +398,3 @@ func (s *Service) LinkGap(ctx context.Context, gapID string, ds replay.Dataset, 
 func (s *Service) ReplayView(ctx context.Context, id string) (replay.View, error) {
 	return s.replayStore().Get(ctx, id)
 }
-
-// ReplayStore is the persistence of replay for this workspace. It exposes
-// metadata and receipts. It holds no reader and cannot read knowledge.
-func (s *Service) ReplayStore() replay.Store { return s.replayStore() }

@@ -129,7 +129,7 @@ func runScenarioA(t *testing.T, r *showRig) {
 	if _, err := r.release.LinkGap(ctx, gapID, files.execDS, "exec-dedupe-key", "banking-reviewer"); err != nil {
 		t.Fatal(err)
 	}
-	links, err := r.release.ReplayStore().Links(ctx, gapID)
+	links, err := replay.Store{DB: r.release.DB, Workspace: r.ws}.Links(ctx, gapID)
 	if err != nil {
 		t.Fatal(err)
 	}

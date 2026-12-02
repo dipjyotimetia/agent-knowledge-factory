@@ -98,11 +98,22 @@ func (s *Service) quarantineDigests(ctx context.Context, sha, reference string) 
 	if err != nil {
 		return nil, false
 	}
+	// A deletion has no content to deny by digest: a descendant that still
+	// lacks the file would pass. Record such a quarantine as unresolved so the
+	// gate falls back to ancestry. The same applies when nothing differs.
+	for path := range base {
+		if _, ok := invalid[path]; !ok {
+			return nil, false
+		}
+	}
 	out := map[string]string{}
 	for path, body := range invalid {
 		if before, ok := base[path]; !ok || before != body {
 			out[path] = Digest([]byte(body))
 		}
+	}
+	if len(out) == 0 {
+		return nil, false
 	}
 	return out, true
 }

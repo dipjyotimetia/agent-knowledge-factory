@@ -18,13 +18,17 @@ import (
 // These two queries are the only GitHub mutations that can change whether a
 // pull request merges. The allowlist compares the query with whitespace
 // removed, and it refuses every other GraphQL document, including
-// mergePullRequest and a direct REST merge.
+// mergePullRequest and a direct REST merge. Enabling pins the head that the
+// gates checked: GitHub refuses the mutation if the head has moved since.
 const (
-	enableAutoMergeQuery  = `mutation EnableNonSkillAutoMerge($pullRequestId:ID!){enablePullRequestAutoMerge(input:{pullRequestId:$pullRequestId,mergeMethod:SQUASH}){clientMutationId}}`
+	enableAutoMergeQuery  = `mutation EnableNonSkillAutoMerge($pullRequestId:ID!,$expectedHeadOid:GitObjectID!){enablePullRequestAutoMerge(input:{pullRequestId:$pullRequestId,expectedHeadOid:$expectedHeadOid,mergeMethod:SQUASH}){clientMutationId}}`
 	disableAutoMergeQuery = `mutation DisableNonSkillAutoMerge($pullRequestId:ID!){disablePullRequestAutoMerge(input:{pullRequestId:$pullRequestId}){clientMutationId}}`
 )
 
-var nodeIDPattern = regexp.MustCompile(`^[A-Za-z0-9_]{4,80}$`)
+var (
+	nodeIDPattern  = regexp.MustCompile(`^[A-Za-z0-9_]{4,80}$`)
+	headOIDPattern = regexp.MustCompile(`^[0-9a-f]{40}$`)
+)
 
 // graphBody is the only body allowed on POST /graphql.
 type graphBody struct {
@@ -38,10 +42,18 @@ func allowAutoMergeGraphQL(body any) error {
 		return errors.New("refusing graphql call")
 	}
 	q := stripSpace(g.Query)
-	if q != stripSpace(enableAutoMergeQuery) && q != stripSpace(disableAutoMergeQuery) {
+	vars := 1
+	switch q {
+	case stripSpace(enableAutoMergeQuery):
+		vars = 2
+		if !headOIDPattern.MatchString(g.Variables["expectedHeadOid"]) {
+			return errors.New("refusing graphql head")
+		}
+	case stripSpace(disableAutoMergeQuery):
+	default:
 		return errors.New("refusing graphql query")
 	}
-	if len(g.Variables) != 1 || !nodeIDPattern.MatchString(g.Variables["pullRequestId"]) {
+	if len(g.Variables) != vars || !nodeIDPattern.MatchString(g.Variables["pullRequestId"]) {
 		return errors.New("refusing graphql target")
 	}
 	return nil
@@ -120,25 +132,32 @@ func (g *GitHub) RequestNonSkillAutoMerge(ctx context.Context, req AutoMergeRequ
 		out.Reason = "pull-request"
 		return out, nil
 	}
-	if !req.Policy.Enabled {
-		return out, nil
-	}
 	pr, err := g.pullNode(ctx, req.Number)
 	if err != nil {
 		return out, err
 	}
 	out.Head = pr.Head
-	if req.Policy.Killed {
-		out.Reason = "kill-switch"
+	// The kill switch and the opt-out both disarm a pull request that already
+	// has auto-merge enabled: turning the opt-in off must not leave it armed.
+	if req.Policy.Killed || !req.Policy.Enabled {
+		if req.Policy.Killed {
+			out.Reason = "kill-switch"
+		}
 		if pr.AutoMerge {
-			if err := g.graph(ctx, disableAutoMergeQuery, pr.NodeID); err != nil {
+			if err := g.graph(ctx, disableAutoMergeQuery, map[string]string{"pullRequestId": pr.NodeID}); err != nil {
 				return out, err
 			}
 			out.Action = "disabled"
 		}
 		return out, nil
 	}
-	if req.HeadSHA != "" && pr.Head != req.HeadSHA {
+	// Every gate below is evaluated at the head the caller reviewed, and the
+	// mutation pins it. Without a head there is nothing to pin.
+	if req.HeadSHA == "" {
+		out.Reason = "head-unpinned"
+		return out, nil
+	}
+	if pr.Head != req.HeadSHA {
 		out.Reason = "stale-head"
 		return out, nil
 	}
@@ -176,7 +195,7 @@ func (g *GitHub) RequestNonSkillAutoMerge(ctx context.Context, req AutoMergeRequ
 		out.Action, out.Reason = "enabled", "already"
 		return out, nil
 	}
-	if err := g.graph(ctx, enableAutoMergeQuery, pr.NodeID); err != nil {
+	if err := g.graph(ctx, enableAutoMergeQuery, map[string]string{"pullRequestId": pr.NodeID, "expectedHeadOid": pr.Head}); err != nil {
 		return out, err
 	}
 	out.Action, out.Reason = "enabled", "gates-passed"
@@ -278,6 +297,7 @@ func (g *GitHub) pullFiles(ctx context.Context, number int, head string, policy 
 	}
 	var listed []struct {
 		Filename string `json:"filename"`
+		Previous string `json:"previous_filename"`
 		Status   string `json:"status"`
 	}
 	if err := json.Unmarshal(raw, &listed); err != nil {
@@ -289,7 +309,10 @@ func (g *GitHub) pullFiles(ctx context.Context, number int, head string, policy 
 	out := map[string]string{}
 	total := 0
 	for _, file := range listed {
-		if file.Status == "removed" {
+		// A rename deletes its previous path, so it is a deletion. Any other
+		// entry that names a previous path is refused too: only the new path
+		// would reach the skill and size gates.
+		if file.Status == "removed" || file.Status == "renamed" || file.Previous != "" {
 			return nil, 0, errPullDeletion
 		}
 		if file.Filename == "" || strings.Contains(file.Filename, "..") || strings.HasPrefix(file.Filename, "/") {
@@ -364,10 +387,8 @@ func escapeRepoPath(itemPath string) string {
 	return strings.Join(parts, "/")
 }
 
-func (g *GitHub) graph(ctx context.Context, query, nodeID string) error {
-	raw, status, err := g.requestRaw(ctx, http.MethodPost, "/graphql", graphBody{
-		Query: query, Variables: map[string]string{"pullRequestId": nodeID},
-	})
+func (g *GitHub) graph(ctx context.Context, query string, vars map[string]string) error {
+	raw, status, err := g.requestRaw(ctx, http.MethodPost, "/graphql", graphBody{Query: query, Variables: vars})
 	if err != nil {
 		return err
 	}

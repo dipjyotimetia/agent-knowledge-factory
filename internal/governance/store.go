@@ -71,10 +71,20 @@ type Store struct {
 	Vectorizer claims.Vectorizer
 	// SimilarMin is the cosine threshold. Zero uses the default.
 	SimilarMin float64
+	// ScanLimit bounds the items one Scan or Schedule reads. Zero means
+	// MaxScanItems. A run that hits it is reported as truncated.
+	ScanLimit int
 	// BeforeCommit and AfterLoad are test hooks. AfterLoad runs between a
 	// scan's read and its write, BeforeCommit before the write commits.
 	BeforeCommit func() error
 	AfterLoad    func()
+}
+
+func (s Store) limit() int {
+	if s.ScanLimit > 0 {
+		return s.ScanLimit
+	}
+	return MaxScanItems
 }
 
 func (s Store) now() time.Time {

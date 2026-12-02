@@ -113,7 +113,7 @@ func Test25CRollbackTargetSelection(t *testing.T) {
 			}
 			// The failed rollback left the hold in force, so nothing else can
 			// replace the active release either.
-			if _, err := f.svc.Promote(ctx, uuid.NewString(), after.Generation); err == nil {
+			if _, err := f.svc.promote(ctx, operation{}, uuid.NewString(), after.Generation); err == nil {
 				t.Fatal("promotion was possible after a refused rollback")
 			}
 		})
@@ -344,6 +344,124 @@ func Test25DRecoverFromDisabledRetrievalByRollback(t *testing.T) {
 	}
 	if status, err := f.svc.Status(ctx); err != nil || status.RetrievalUnavailable || len(status.Quarantines) != 1 {
 		t.Fatalf("status %+v %v", status, err)
+	}
+	f.verifyAudit(t)
+}
+
+// 25-D and 33-D: quarantining the active release when every older release
+// carries a withdrawn URI fails closed. Before, findSafe chose a target that
+// switchTx then refused, and the whole quarantine rolled back: no quarantine,
+// no hold, and the bad release kept being served.
+func Test25DQuarantineFailsClosedWhenSafeTargetsCarryAWithdrawal(t *testing.T) {
+	f := newControlFixture(t)
+	ctx := context.Background()
+	f.publish(t, blueAlpha)
+	c := f.publish(t, blueBeta)
+	f.withdraw(t, "kb://release/gamma")
+	gen := f.baseline(t).Generation
+	res, err := f.control.Quarantine(ctx, f.req(gen, "incident", c.SHA))
+	if err != nil {
+		t.Fatalf("quarantine of the active release failed: %v", err)
+	}
+	after := f.baseline(t)
+	if !res.RetrievalUnavailable || after.SHA != "" || !after.Held {
+		t.Fatalf("result %+v baseline %+v", res, after)
+	}
+	if f.count(t, `SELECT count(*) FROM release_quarantines WHERE workspace_id=$1 AND git_sha=$2 AND cleared_at IS NULL`, c.SHA) != 1 {
+		t.Fatal("quarantine was not recorded")
+	}
+	f.verifyAudit(t)
+}
+
+// The belt-and-braces path: a target that passed findSafe but is refused
+// under the lock is reported as not switched, with nothing written, so the
+// caller can fail closed in the same transaction.
+func Test25DTrySwitchRefusedTargetDoesNotAbort(t *testing.T) {
+	f := newControlFixture(t)
+	ctx := context.Background()
+	b := f.publish(t, blueAlpha)
+	plan, err := f.control.prepareTarget(ctx, f.base.SHA, b.Generation, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.withdraw(t, "kb://release/gamma")
+	err = f.ops.DB.WithWorkspace(ctx, f.svc.Workspace, func(ctx context.Context, tx pgx.Tx) error {
+		st, err := f.control.lock(ctx, tx)
+		if err != nil {
+			return err
+		}
+		switched, _, err := f.control.trySwitchTx(ctx, tx, st, plan, "incident")
+		if err != nil {
+			return err
+		}
+		if switched {
+			t.Error("a target carrying a withdrawn item was switched to")
+		}
+		// The transaction is still usable after the refused savepoint.
+		var one int
+		return tx.QueryRow(ctx, `SELECT 1`).Scan(&one)
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := f.baseline(t); got.SHA != b.SHA {
+		t.Fatalf("pointer moved: %+v", got)
+	}
+}
+
+// 25-E: a quarantined commit whose change only deletes a file has no content
+// to deny by digest, so it is recorded unresolved and its descendants that
+// still lack the file are denied by ancestry.
+func Test25EDeletionOnlyQuarantineIsUnresolved(t *testing.T) {
+	f := newControlFixture(t)
+	ctx := context.Background()
+	bad := f.commit(func(files map[string]string) { delete(files, "gamma.md") })
+	if _, err := f.control.Quarantine(ctx, f.req(f.base.Generation, "incident", bad)); err != nil {
+		t.Fatal(err)
+	}
+	status, err := f.svc.Status(ctx)
+	if err != nil || len(status.Quarantines) != 1 || status.Quarantines[0].Resolved {
+		t.Fatalf("a deletion-only quarantine must be unresolved: %+v %v", status, err)
+	}
+	files := f.forge.Files()
+	blueAlpha(files)
+	child := f.forge.HumanCommit(files)
+	if _, ok := files["gamma.md"]; ok {
+		t.Fatal("fixture: the descendant should still lack gamma.md")
+	}
+	code, err := f.svc.quarantineGate(ctx, operation{}, child, files)
+	if err != nil || code != "quarantined-descendant" {
+		t.Fatalf("descendant that still lacks the deleted file: %q %v", code, err)
+	}
+}
+
+// 25-F: a rollback that moves forward again restores the proof that the
+// earlier rollback made inactive. Rolling back with QuarantinePrevious
+// invalidates the quarantined release's proof, as Quarantine does.
+func Test25FRollbackForwardRestoresProof(t *testing.T) {
+	f := newControlFixture(t)
+	ctx := context.Background()
+	b := f.publish(t, blueAlpha)
+	gap := f.verifiedGap(t, "retrieval", b.ReleaseID)
+	if _, err := f.control.Rollback(ctx, f.req(b.Generation, "maintenance", f.base.SHA)); err != nil {
+		t.Fatal(err)
+	}
+	if ok, why, err := f.svc.GapEffective(ctx, gap); err != nil || ok || why != "inactive" {
+		t.Fatalf("after rollback: %t %q %v", ok, why, err)
+	}
+	if _, err := f.control.Rollback(ctx, f.req(f.baseline(t).Generation, "maintenance", b.SHA)); err != nil {
+		t.Fatal(err)
+	}
+	if ok, why, err := f.svc.GapEffective(ctx, gap); err != nil || !ok {
+		t.Fatalf("after rolling forward to the proven release: %t %q %v", ok, why, err)
+	}
+	req := f.req(f.baseline(t).Generation, "bad-release", f.base.SHA)
+	req.QuarantinePrevious = true
+	if _, err := f.control.Rollback(ctx, req); err != nil {
+		t.Fatal(err)
+	}
+	if ok, why, err := f.svc.GapEffective(ctx, gap); err != nil || ok || why != "invalidated" {
+		t.Fatalf("after quarantine-previous: %t %q %v", ok, why, err)
 	}
 	f.verifyAudit(t)
 }

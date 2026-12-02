@@ -156,10 +156,18 @@ type workspaceState struct {
 }
 
 func (c *Control) lock(ctx context.Context, tx pgx.Tx) (workspaceState, error) {
-	var st workspaceState
-	err := tx.QueryRow(ctx, `SELECT publication_generation,publication_hold,published_sha,coalesce(active_release_id::text,''),
+	return scanState(ctx, tx, c.svc.Workspace, workspaceStateQuery+` FOR UPDATE`)
+}
+
+// workspaceStateQuery reads the control fields of a workspace. lock appends
+// FOR UPDATE; read uses it as is.
+const workspaceStateQuery = `SELECT publication_generation,publication_hold,published_sha,coalesce(active_release_id::text,''),
         coalesce(active_publication_receipt_id::text,''),coalesce(last_safe_release_id::text,''),retrieval_unavailable,hold_reason_code,knowledge_repo
-        FROM workspaces WHERE id=$1 FOR UPDATE`, c.svc.Workspace).
+        FROM workspaces WHERE id=$1`
+
+func scanState(ctx context.Context, tx pgx.Tx, workspace, query string) (workspaceState, error) {
+	var st workspaceState
+	err := tx.QueryRow(ctx, query, workspace).
 		Scan(&st.generation, &st.held, &st.sha, &st.releaseID, &st.receiptID, &st.lastSafe, &st.unavailable, &st.holdReason, &st.repository)
 	return st, err
 }

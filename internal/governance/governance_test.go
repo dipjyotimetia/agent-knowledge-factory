@@ -741,3 +741,52 @@ func Test33DCandidateReadsDenyOnlyTheUnchangedText(t *testing.T) {
 		t.Fatal("a strict read served changed text of a withdrawn URI")
 	}
 }
+
+// 33-F: a truncated scan did not read every served item, so it never resolves
+// a conflict between items it did not read as no longer present.
+func Test33FTruncatedScanKeepsUnreadConflictsOpen(t *testing.T) {
+	r := newRig(t, testPolicy(t))
+	r.install(conflictingTree())
+	ctx := context.Background()
+	if res, err := r.store().Scan(ctx); err != nil || res.Opened != 1 || res.Truncated {
+		t.Fatalf("full scan %+v %v", res, err)
+	}
+	// kb://t/contract and kb://t/other are read; kb://t/wiki is not.
+	partial := r.store()
+	partial.ScanLimit = 2
+	res, err := partial.Scan(ctx)
+	if err != nil || !res.Truncated || res.Items != 2 || res.Resolved != 0 {
+		t.Fatalf("truncated scan %+v %v", res, err)
+	}
+	if n := r.count(`SELECT count(*) FROM claim_conflicts WHERE workspace_id=$1 AND status='open'`); n != 1 {
+		t.Fatalf("a conflict between unread items was resolved: open=%d", n)
+	}
+	// A full scan still resolves a conflict that is really gone.
+	r.install(map[string]string{"contract.md": conflictingTree()["contract.md"]})
+	if res, err := r.store().Scan(ctx); err != nil || res.Truncated || res.Resolved != 1 {
+		t.Fatalf("full scan after the conflict left %+v %v", res, err)
+	}
+}
+
+// 33-C: a truncated schedule never closes a review task as item-removed for an
+// item it did not read.
+func Test33CTruncatedScheduleKeepsUnreadTasksOpen(t *testing.T) {
+	r := newRig(t, testPolicy(t))
+	r.install(map[string]string{
+		"far.md":  note("Far", owned+"x-akf-review-due: 2026-12-01\n", "Far due."),
+		"soon.md": note("Soon", owned+"x-akf-review-due: 2026-06-10\n", "Soon due."),
+	})
+	ctx := context.Background()
+	if res, err := r.store().Schedule(ctx); err != nil || res.TasksOpened != 1 || res.Truncated {
+		t.Fatalf("%+v %v", res, err)
+	}
+	partial := r.store()
+	partial.ScanLimit = 1 // reads kb://t/far only
+	res, err := partial.Schedule(ctx)
+	if err != nil || !res.Truncated || res.TasksClosed != 0 {
+		t.Fatalf("truncated schedule %+v %v", res, err)
+	}
+	if n := r.count(`SELECT count(*) FROM review_tasks WHERE workspace_id=$1 AND kind='review-due' AND state<>'closed'`); n != 1 {
+		t.Fatalf("an unread item's task was closed: open=%d", n)
+	}
+}

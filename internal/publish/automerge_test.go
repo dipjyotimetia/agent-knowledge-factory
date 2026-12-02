@@ -80,13 +80,15 @@ func TestRequestNonSkillAutoMergeGates(t *testing.T) {
 	sha := strings.Repeat("a", 40)
 	note := "The limit is 10.\n"
 	var sawGraph string
+	var armed any
+	listed := []map[string]string{{"filename": "events/note.md", "status": "modified"}}
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		write := func(v any) { _ = json.NewEncoder(w).Encode(v) }
 		switch {
 		case strings.HasSuffix(r.URL.Path, "/pulls/7") && r.Method == http.MethodGet:
-			write(map[string]any{"node_id": "PR_kwDO1234", "auto_merge": nil, "head": map[string]string{"sha": sha}})
+			write(map[string]any{"node_id": "PR_kwDO1234", "auto_merge": armed, "head": map[string]string{"sha": sha}})
 		case strings.Contains(r.URL.Path, "/pulls/7/files"):
-			write([]map[string]string{{"filename": "events/note.md", "status": "modified"}})
+			write(listed)
 		case strings.Contains(r.URL.Path, "/contents/events/note.md"):
 			write(map[string]string{"encoding": "base64", "content": base64.StdEncoding.EncodeToString([]byte(note))})
 		case strings.Contains(r.URL.Path, "/check-runs"):
@@ -129,6 +131,35 @@ func TestRequestNonSkillAutoMergeGates(t *testing.T) {
 	if !strings.Contains(sawGraph, "enablePullRequestAutoMerge") || strings.Contains(sawGraph, "mergePullRequest") {
 		t.Fatalf("graph = %s", sawGraph)
 	}
+	// The mutation pins the head the gates were evaluated at.
+	if !strings.Contains(sawGraph, `"expectedHeadOid":"`+sha+`"`) || !strings.Contains(sawGraph, "expectedHeadOid:$expectedHeadOid") {
+		t.Fatalf("auto-merge was enabled without pinning the head: %s", sawGraph)
+	}
+
+	// Without a head from the caller there is nothing to pin, so it is refused.
+	sawGraph = ""
+	unpinned := base
+	unpinned.HeadSHA = ""
+	got, err = gh.RequestNonSkillAutoMerge(context.Background(), unpinned)
+	if err != nil || got.Action != "refused" || got.Reason != "head-unpinned" || sawGraph != "" {
+		t.Fatalf("unpinned = %+v %v graph=%s", got, err, sawGraph)
+	}
+
+	// A rename deletes its previous path: moving a skill out of skills/ is a deletion.
+	listed = []map[string]string{{"filename": "events/note.md", "previous_filename": "skills/deploy/SKILL.md", "status": "renamed"}}
+	got, err = gh.RequestNonSkillAutoMerge(context.Background(), base)
+	if err != nil || got.Action != "refused" || got.Reason != "deletion" || sawGraph != "" {
+		t.Fatalf("rename = %+v %v graph=%s", got, err, sawGraph)
+	}
+	listed = []map[string]string{{"filename": "events/note.md", "status": "modified"}}
+
+	// Turning the opt-in off disarms a pull request that is already armed.
+	armed = map[string]any{"merge_method": "squash"}
+	got, err = gh.RequestNonSkillAutoMerge(context.Background(), off)
+	if err != nil || got.Action != "disabled" || !strings.Contains(sawGraph, "disablePullRequestAutoMerge") {
+		t.Fatalf("opt-out of an armed PR = %+v %v graph=%s", got, err, sawGraph)
+	}
+	armed = nil
 
 	sawGraph = ""
 	killed := base

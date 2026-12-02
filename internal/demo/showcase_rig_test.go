@@ -676,7 +676,7 @@ func (r *showRig) replayComparison(releaseID string) (replay.Report, replay.Rece
 	}); err != nil {
 		r.t.Fatal(err)
 	}
-	store := r.release.ReplayStore()
+	store := replay.Store{DB: r.release.DB, Workspace: r.ws}
 	rec, ok, err := store.LatestReceipt(r.ctx, replay.CandidatePrivate, candidate)
 	if err != nil || !ok {
 		r.t.Fatalf("no replay receipt for release %s: %t %v", releaseID, ok, err)
