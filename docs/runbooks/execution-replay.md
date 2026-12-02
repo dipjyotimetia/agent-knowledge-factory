@@ -109,7 +109,7 @@ The rules are:
 - The proof is bound to the release that was evaluated (`gap_release_effects.comparison_id`) and is withdrawn by rollback or quarantine the same way retrieval proof is.
 - A gap verified before this feature keeps its proof kind. No execution effect is created for it.
 - A client's `check_outcome` in an experience event is a claim nothing verified. It is not proof and is not read here.
-- The legacy synchronous path (no publication service) has no replay. A gap with an execution link stays `published` there, and its retrieval proof uses explicit links only: the answer-substring `TargetedIDs` mapping is gone.
+- The legacy synchronous path (no publication service) was removed. Every gap is verified through the publication service, and the answer-substring `TargetedIDs` mapping is gone.
 
 ## Upgrade and rollback
 

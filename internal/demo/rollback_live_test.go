@@ -144,8 +144,8 @@ func Test25LiveRollbackSurvivesWorkerRestartAndResume(t *testing.T) {
 		t.Fatal(err)
 	}
 	startWorker := func(svc *publication.Service) worker.Worker {
-		activities := &workflows.InvestigationActivities{Store: store, Starter: starter, Steps: workflows.Steps{
-			Workspace: ws, Gaps: gapStore, DB: app, Index: svc.Index, Publication: svc, Publisher: forge,
+		activities := &workflows.InvestigationActivities{Store: store, Starter: starter, Agentic: &workflows.Agentic{}, Steps: workflows.Steps{
+			Workspace: ws, Gaps: gapStore, DB: app, Publication: svc, Publisher: forge,
 			Rules: []curator.Rule{curator.BankingDedupeRule()}, Evidence: []curator.Evidence(evidence)}}
 		w := worker.New(c, starter.Queue, worker.Options{})
 		w.RegisterWorkflow(workflows.InvestigateGapWorkflowV2)

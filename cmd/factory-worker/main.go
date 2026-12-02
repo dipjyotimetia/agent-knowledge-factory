@@ -138,7 +138,7 @@ func main() {
 		w.RegisterWorkflow(workflows.ReembedWorkspaceWorkflow)
 		w.RegisterActivity(&workflows.ReembedActivities{Index: knowledge, Engine: engine, BoundWorkspace: cfg.Workspace.ID, Batch: cfg.Embeddings.BatchSize})
 		if err := ensureSchedule(ctx, temporalClient, queue, "akf-reembed-"+cfg.Workspace.ID, workflows.ReembedWorkspaceWorkflow, cfg.Embeddings.Interval,
-			workflows.ReembedInput{WorkspaceID: cfg.Workspace.ID, BatchSize: cfg.Embeddings.BatchSize}); err != nil {
+			workflows.ReembedInput{WorkspaceID: cfg.Workspace.ID, BatchSize: cfg.Embeddings.BatchSize}, false); err != nil {
 			log.Error("reembed schedule", "err", err)
 		}
 	}
@@ -148,7 +148,7 @@ func main() {
 		log.Error("curation schedule", "err", err)
 	}
 
-	calls, fetches, tokens := cfg.Curation.Limits()
+	_, fetches, _ := cfg.Curation.Limits()
 	contractPolicy, err := cfg.DataAccess.Policy()
 	if err != nil {
 		log.Error("data access policy", "err", err)
@@ -163,17 +163,12 @@ func main() {
 		},
 		DataAccess:       contractPolicy,
 		Workspace:        cfg.Workspace.ID,
-		KnowledgeRoot:    cfg.Workspace.KnowledgeRoot,
 		Gaps:             gaps.NewService(db),
 		DB:               db,
-		Index:            knowledge,
 		Publication:      releases,
 		Publisher:        releases.Forge,
 		Rules:            rules,
-		MaxModelCalls:    calls,
 		MaxSourceFetches: fetches,
-		MaxTokens:        tokens,
-		CasesPath:        cfg.Curation.CasesPath,
 		FetchEvidence: func(ctx context.Context) ([]curator.Evidence, error) {
 			return workflows.EvidenceFromConfig(ctx, cfg, os.Getenv)
 		},
@@ -367,25 +362,30 @@ func ensureCurationSchedule(ctx context.Context, c client.Client, queue, workspa
 		}
 		every = parsed
 	}
-	if os.Getenv("AKF_PAUSE_INTAKE") != "1" {
-		if err := ensureSchedule(ctx, c, queue, "akf-curation-v2-"+workspace, workflows.DrainInvestigationsWorkflowV2, every,
-			workflows.DrainInvestigationsInput{WorkspaceID: workspace}); err != nil {
-			return err
-		}
+	// AKF_PAUSE_INTAKE pauses the curation schedule, so an existing one stops
+	// draining investigations. Retention and re-embedding are not intake: they
+	// keep running, and a pause the intake flag left on them is lifted.
+	paused := os.Getenv("AKF_PAUSE_INTAKE") == "1"
+	if err := ensureSchedule(ctx, c, queue, "akf-curation-v2-"+workspace, workflows.DrainInvestigationsWorkflowV2, every,
+		workflows.DrainInvestigationsInput{WorkspaceID: workspace}, paused); err != nil {
+		return err
 	}
-	return ensureSchedule(ctx, c, queue, "akf-retention-v2-"+workspace, workflows.RetainWorkspaceWorkflowV2, 24*time.Hour, workspace)
+	return ensureSchedule(ctx, c, queue, "akf-retention-v2-"+workspace, workflows.RetainWorkspaceWorkflowV2, 24*time.Hour, workspace, false)
 }
 
-func ensureSchedule(ctx context.Context, c client.Client, queue, id string, fn any, every time.Duration, arg any) error {
-	return createSchedule(ctx, c, client.ScheduleOptions{
+// ensureSchedule reconciles a schedule with the current spec. paused pauses
+// it with the intake note. An operator pause with a different note is left
+// paused.
+func ensureSchedule(ctx context.Context, c client.Client, queue, id string, fn any, every time.Duration, arg any, paused bool) error {
+	return reconcileSchedule(ctx, c.ScheduleClient(), client.ScheduleOptions{
 		ID: id, Overlap: enums.SCHEDULE_OVERLAP_POLICY_SKIP,
 		Spec:   client.ScheduleSpec{Intervals: []client.ScheduleIntervalSpec{{Every: every}}},
 		Action: &client.ScheduleWorkflowAction{ID: id, Workflow: fn, TaskQueue: queue, Args: []any{arg}},
-	})
+	}, paused)
 }
 
-// createSchedule reconciles a schedule with the current spec. AKF_PAUSE_INTAKE
-// pauses it. An operator pause with a different note is left paused.
+// createSchedule reconciles an intake schedule with the current spec.
+// AKF_PAUSE_INTAKE pauses it.
 func createSchedule(ctx context.Context, c client.Client, opts client.ScheduleOptions) error {
 	return reconcileSchedule(ctx, c.ScheduleClient(), opts, os.Getenv("AKF_PAUSE_INTAKE") == "1")
 }

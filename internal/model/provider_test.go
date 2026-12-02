@@ -180,26 +180,3 @@ func (b *memBackend) Experience(context.Context, curator.InvestigationContext, s
 func (b *memBackend) Feedback(context.Context, curator.InvestigationContext, string) (curator.FeedbackView, error) {
 	return curator.FeedbackView{}, curator.ErrNotFound
 }
-
-// Legacy output is accepted only through the span validators.
-func Test28ELegacyProposeIsGroundedByQuotes(t *testing.T) {
-	doc := "Staff print the label using the `label_code` field."
-	policy := "Staff print the label using the `sscc_code` field.\n"
-	ev := curator.Evidence{ID: "policy", Location: "l", Revision: strings.Repeat("a", 40), Digest: curator.DigestOf(policy), Classification: "policy", Content: policy}
-	respond := func(newText string) *httptest.Server {
-		content := `{"decision":"update","edits":[{"path":"runbooks/labels.md","old":"` + doc + `","new":"` + newText + `"}],"claims":[{"claim":"x","evidence_ids":["policy"]}]}`
-		return httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write(completion(content)) }))
-	}
-	req := curator.Request{Files: map[string]string{"runbooks/labels.md": doc}, Evidence: []curator.Evidence{ev}}
-	good := respond("Staff print the label using the `sscc_code` field.")
-	t.Cleanup(good.Close)
-	prop, err := model.Propose(context.Background(), &model.OpenAI{BaseURL: good.URL, APIKey: "k", Model: "m", HTTP: good.Client()}, req, 300)
-	if err != nil || !curator.Structured(prop.Claims) {
-		t.Fatalf("grounded legacy output: %+v %v", prop, err)
-	}
-	bad := respond("Staff print the label using the `sscc_code` field and skip scanning.")
-	t.Cleanup(bad.Close)
-	if _, err := model.Propose(context.Background(), &model.OpenAI{BaseURL: bad.URL, APIKey: "k", Model: "m", HTTP: bad.Client()}, req, 300); err == nil {
-		t.Fatal("legacy output with an extra sentence was accepted")
-	}
-}

@@ -219,7 +219,7 @@ func GroundEdits(env GroundEnv, edits []Edit, claims []Claim) *Violation {
 		return violate("no-claims", "claim count must be between 1 and %d", lim.MaxClaims)
 	}
 	lookup := newLookup(env.Evidence, nil)
-	quotes, v := verifyClaims(claims, lookup, env.StrictDigest, lim)
+	quotes, whole, v := verifyClaims(claims, lookup, env.StrictDigest, lim)
 	if v != nil {
 		return v
 	}
@@ -252,7 +252,7 @@ func GroundEdits(env GroundEnv, edits []Edit, claims []Claim) *Violation {
 			referenced[id] = true
 			mine = append(mine, c)
 		}
-		if v := supportEdit(edit, mine, quotes, ackUsed, lim); v != nil {
+		if v := supportEdit(edit, mine, quotes, whole, ackUsed, lim); v != nil {
 			return v
 		}
 		for _, c := range mine {
@@ -285,32 +285,34 @@ func claimByID(claims []Claim, id string) (Claim, bool) {
 }
 
 // verifyClaims checks the structure of each claim and every span. It returns
-// the verified quotes keyed by claim id.
-func verifyClaims(claims []Claim, lookup evidenceLookup, strict bool, lim Limits) (map[string][]string, *Violation) {
+// the verified quotes keyed by claim id, and the whole source sentences each
+// claim's quotes contain (see wholeSentences).
+func verifyClaims(claims []Claim, lookup evidenceLookup, strict bool, lim Limits) (map[string][]string, map[string][]string, *Violation) {
 	quotes := map[string][]string{}
+	whole := map[string][]string{}
 	seen := map[string]bool{}
 	secondaryOnly := false
 	for _, c := range claims {
 		if c.ID == "" || seen[c.ID] {
-			return nil, violate("claim-id", "claim ids must be unique and non-empty")
+			return nil, nil, violate("claim-id", "claim ids must be unique and non-empty")
 		}
 		seen[c.ID] = true
 		for _, field := range []string{c.Subject, c.Predicate, c.Value} {
 			if strings.TrimSpace(field) == "" || len(field) > 300 {
-				return nil, violate("claim-shape", "claim %s needs a bounded subject, predicate and value", c.ID)
+				return nil, nil, violate("claim-shape", "claim %s needs a bounded subject, predicate and value", c.ID)
 			}
 		}
 		if !scopeRE.MatchString(c.Scope) {
-			return nil, violate("scope-mismatch", "claim %s has an invalid scope", c.ID)
+			return nil, nil, violate("scope-mismatch", "claim %s has an invalid scope", c.ID)
 		}
 		if len(c.Spans) == 0 || len(c.Spans) > lim.MaxSpansPerClaim {
-			return nil, violate(CodeSpanUnresolved, "claim %s needs between 1 and %d spans", c.ID, lim.MaxSpansPerClaim)
+			return nil, nil, violate(CodeSpanUnresolved, "claim %s needs between 1 and %d spans", c.ID, lim.MaxSpansPerClaim)
 		}
 		authoritative, valueFound := false, false
 		for _, span := range c.Spans {
 			ev, ok := lookup.resolve(span)
 			if !ok {
-				return nil, violate(CodeSpanUnresolved, "claim %s cites an unknown or out-of-scope source", c.ID)
+				return nil, nil, violate(CodeSpanUnresolved, "claim %s cites an unknown or out-of-scope source", c.ID)
 			}
 			if !Authoritative(ev) {
 				// Secondary evidence can corroborate but never authorise.
@@ -318,26 +320,52 @@ func verifyClaims(claims []Claim, lookup evidenceLookup, strict bool, lim Limits
 			}
 			quote, v := VerifySpan(span, ev, strict, lim)
 			if v != nil {
-				return nil, v
+				return nil, nil, v
 			}
 			authoritative = true
 			if strings.Contains(normSpace(quote), normSpace(c.Value)) {
 				valueFound = true
 			}
 			quotes[c.ID] = append(quotes[c.ID], quote)
+			whole[c.ID] = append(whole[c.ID], wholeSentences(ev.Content, span.StartByte, span.EndByte)...)
 		}
 		if !authoritative {
 			secondaryOnly = true
 			continue
 		}
 		if !valueFound {
-			return nil, violate(CodeValueNotInQuote, "claim %s value is not inside an authoritative quote", c.ID)
+			return nil, nil, violate(CodeValueNotInQuote, "claim %s value is not inside an authoritative quote", c.ID)
 		}
 	}
 	if secondaryOnly {
-		return nil, violate(CodeSecondaryOnly, "a claim has no authoritative span")
+		return nil, nil, violate(CodeSecondaryOnly, "a claim has no authoritative span")
 	}
-	return quotes, nil
+	return quotes, whole, nil
+}
+
+// wholeSentences returns the sentences of content[start:end] that are whole
+// sentences of the source, not fragments of one. The quote is read in the
+// context of the full source lines it sits on, so a span that starts or ends
+// inside a sentence contributes nothing for that sentence. Without this, a span
+// over "deduplicate by `x` alone" would authorise that text as a statement even
+// though the source says "must never deduplicate by `x` alone".
+func wholeSentences(content string, start, end int) []string {
+	lineStart := strings.LastIndexByte(content[:start], '\n') + 1
+	lineEnd := len(content)
+	if i := strings.IndexByte(content[end:], '\n'); i >= 0 {
+		lineEnd = end + i
+	}
+	inContext := map[string]bool{}
+	for _, s := range splitSentences(content[lineStart:lineEnd]) {
+		inContext[s] = true
+	}
+	var out []string
+	for _, s := range splitSentences(content[start:end]) {
+		if inContext[s] {
+			out = append(out, strings.TrimRight(s, "."))
+		}
+	}
+	return out
 }
 
 // checkConflicts finds two claims about the same subject, predicate and scope
@@ -546,14 +574,19 @@ func tokenSkeleton(s string) string {
 	return normSpace(tokenRE.ReplaceAllString(s, " § "))
 }
 
-// supportEdit demands a reason for every sentence an edit adds. A sentence is
-// supported when it is structural, appears inside a verified authoritative
-// quote, is a token swap of the sentence it replaces, or is explicitly listed
-// for reviewer acknowledgement against a claim whose value it contains.
-func supportEdit(edit Edit, claims []Claim, quotes map[string][]string, ackUsed map[string]bool, lim Limits) *Violation {
-	var allQuotes []string
+// supportEdit demands a reason for every sentence an edit adds and for every
+// sentence it removes. An added sentence is supported when it is structural, is
+// a whole sentence of a verified authoritative quote, is a token swap of the
+// sentence it replaces, or is explicitly listed for reviewer acknowledgement
+// against a claim whose value it contains. A removed non-structural sentence is
+// supported only when a proven token swap rewrites it or a supported added
+// sentence keeps all of its text: a claim about something else does not
+// authorise deleting a statement.
+func supportEdit(edit Edit, claims []Claim, quotes, whole map[string][]string, ackUsed map[string]bool, lim Limits) *Violation {
+	var allQuotes, wholeQuoted []string
 	for _, c := range claims {
 		allQuotes = append(allQuotes, quotes[c.ID]...)
+		wholeQuoted = append(wholeQuoted, whole[c.ID]...)
 	}
 	if v := unsafeText(edit.New, allQuotes); v != nil {
 		return v
@@ -566,10 +599,8 @@ func supportEdit(edit Edit, claims []Claim, quotes map[string][]string, ackUsed 
 	oldText := dataaccess.StripBlock(edit.Old, dataaccess.FrontmatterKey)
 	added := multisetDiff(splitSentences(newText), splitSentences(oldText))
 	removed := multisetDiff(splitSentences(oldText), splitSentences(newText))
-	normQuotes := make([]string, len(allQuotes))
-	for i, q := range allQuotes {
-		normQuotes[i] = strings.TrimRight(normSpace(q), ".")
-	}
+	replaced := make([]bool, len(removed))
+	var kept []string
 	for _, sentence := range added {
 		if len(sentence) > lim.MaxSentenceBytes {
 			return violate(CodeUnsupported, "a sentence is longer than %d bytes", lim.MaxSentenceBytes)
@@ -577,24 +608,49 @@ func supportEdit(edit Edit, claims []Claim, quotes map[string][]string, ackUsed 
 		if isStructural(sentence) {
 			continue
 		}
-		if quoted(sentence, normQuotes) || tokenSwap(sentence, removed, claims, allQuotes) {
+		if i := tokenSwap(sentence, removed, replaced, claims, allQuotes); i >= 0 {
+			replaced[i] = true
 			continue
 		}
-		if acknowledged(sentence, claims, ackUsed) {
+		if quoted(sentence, wholeQuoted) || acknowledged(sentence, claims, ackUsed) {
+			kept = append(kept, sentence)
 			continue
 		}
 		return violate(CodeUnsupported, "a new sentence is not tied to a cited quote")
 	}
+	for i, sentence := range removed {
+		if !replaced[i] && !isStructural(sentence) && !extended(sentence, kept) {
+			return violate(CodeUnsupported, "a removed sentence has no grounded replacement")
+		}
+	}
 	return nil
 }
 
-func quoted(sentence string, normQuotes []string) bool {
+// extended reports whether a supported added sentence keeps every word of a
+// removed one, so the edit extends the statement instead of dropping it.
+func extended(removed string, kept []string) bool {
+	trimmed := strings.TrimRight(removed, ".")
+	if trimmed == "" {
+		return false
+	}
+	for _, s := range kept {
+		if strings.Contains(s, trimmed) {
+			return true
+		}
+	}
+	return false
+}
+
+// quoted reports whether sentence is, after normalisation, a whole sentence of
+// a cited quote. A fragment of a quoted sentence is not accepted: dropping the
+// words around it can drop a "never" or a "not".
+func quoted(sentence string, wholeQuoted []string) bool {
 	trimmed := strings.TrimRight(sentence, ".")
 	if len(trimmed) < 12 {
 		return false
 	}
-	for _, q := range normQuotes {
-		if strings.Contains(q, trimmed) {
+	for _, q := range wholeQuoted {
+		if q == trimmed {
 			return true
 		}
 	}
@@ -606,10 +662,13 @@ func quoted(sentence string, normQuotes []string) bool {
 // inside a verified quote, and where the sentence and that quote agree on
 // negation. A swap that introduces or drops "not" relative to the authority
 // is a different statement and needs a reviewer.
-func tokenSwap(sentence string, removed []string, claims []Claim, quotes []string) bool {
+//
+// It returns the index of the removed sentence the swap replaces, or -1. A
+// removed sentence another swap already replaced is not used again.
+func tokenSwap(sentence string, removed []string, replaced []bool, claims []Claim, quotes []string) int {
 	skeleton := tokenSkeleton(sentence)
-	for _, old := range removed {
-		if tokenSkeleton(old) != skeleton {
+	for i, old := range removed {
+		if replaced[i] || tokenSkeleton(old) != skeleton {
 			continue
 		}
 		oldTokens := backtickTokens(old)
@@ -636,11 +695,11 @@ func tokenSwap(sentence string, removed []string, claims []Claim, quotes []strin
 		want := negationSet(sentence)
 		for _, q := range quotes {
 			if containsAll(q, changedTokens) && sameSet(negationSet(q), want) {
-				return true
+				return i
 			}
 		}
 	}
-	return false
+	return -1
 }
 
 func containsAll(text string, tokens []string) bool {
@@ -694,8 +753,3 @@ func AckSentences(claims []Claim) []string {
 	sort.Strings(out)
 	return out
 }
-
-// Sentences splits text the way the grounding check does. A caller that builds
-// text from quotes uses it so each sentence it writes is one the check will see
-// as a whole.
-func Sentences(text string) []string { return splitSentences(text) }

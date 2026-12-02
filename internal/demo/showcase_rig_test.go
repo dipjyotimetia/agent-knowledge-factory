@@ -243,7 +243,7 @@ func newShowRig(t *testing.T, spec showcase.ScenarioSpec) *showRig {
 	r.store = investigation.Store{DB: r.app, Workspace: r.ws, PolicyVersion: "demo-v2", MaxConcurrent: 4}
 	r.fbStore = &feedback.Store{DB: r.app}
 	r.acts = &workflows.InvestigationActivities{Store: r.store, Steps: workflows.Steps{
-		Workspace: r.ws, Gaps: r.gapStore, DB: r.app, Index: r.release.Index, Publication: r.release, Publisher: r.forge,
+		Workspace: r.ws, Gaps: r.gapStore, DB: r.app, Publication: r.release, Publisher: r.forge,
 		Evidence: r.evidence, Feedback: r.fbStore}}
 	r.startSurface()
 	t.Cleanup(r.cleanup)

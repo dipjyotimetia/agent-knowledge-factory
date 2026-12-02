@@ -93,3 +93,36 @@ func Test30EReviewBodyCarriesTheProcedureNoteOnlyForMinedSkills(t *testing.T) {
 		}
 	}
 }
+
+// 30-D on the V2 path: Prepare rebuilds the proposed skill directories from the
+// proposal and the base tree, so a procedure gap that creates a bare skill, or
+// any proposal that leaves a mined-tagged skill broken, is refused before a
+// proposal is stored. An ordinary skill edit passes.
+func Test30DPrepareVetsTheProposedSkillTree(t *testing.T) {
+	tagged := strings.Replace(bareSkill, "description: A short skill.", "description: A short skill.\ntags: [procedure-mining]", 1)
+	cases := []struct {
+		name     string
+		steps    Steps
+		prepared Prepared
+		fails    bool
+	}{
+		{"procedure gap creating a bare skill", Steps{Procedures: fakeProcedures{true}},
+			Prepared{GapID: "g1", Proposal: curator.Proposal{Edits: []curator.Edit{{Path: "skills/bare-skill/SKILL.md", New: bareSkill}}}}, true},
+		{"ordinary gap creating a bare skill", Steps{Procedures: fakeProcedures{false}},
+			Prepared{GapID: "g1", Proposal: curator.Proposal{Edits: []curator.Edit{{Path: "skills/bare-skill/SKILL.md", New: bareSkill}}}}, false},
+		{"edit that leaves a mined skill broken", Steps{},
+			Prepared{GapID: "g2", Files: map[string]string{"skills/bare-skill/SKILL.md": tagged},
+				Proposal: curator.Proposal{Edits: []curator.Edit{{Path: "skills/bare-skill/SKILL.md", Old: "# Bare", New: "# Bare skill"}}}}, true},
+		{"edit outside skills", Steps{Procedures: fakeProcedures{true}},
+			Prepared{GapID: "g3", Files: map[string]string{"docs/a.md": "x"},
+				Proposal: curator.Proposal{Edits: []curator.Edit{{Path: "docs/a.md", Old: "x", New: "y"}}}}, false},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			err := c.steps.vetProposedSkills(context.Background(), c.prepared)
+			if (err != nil) != c.fails {
+				t.Fatalf("err = %v, fails = %v", err, c.fails)
+			}
+		})
+	}
+}

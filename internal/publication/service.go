@@ -740,6 +740,20 @@ func (s *Service) checkLifecycle(ctx context.Context, bundle *okf.Bundle, root s
 	if err != nil {
 		return "invalid-bundle", nil
 	}
+	// A skill that declares itself mined (KF-30) must also pass the procedure
+	// rules, whoever proposed it: no scripts or tool grants, use conditions,
+	// owner, review date, sources and the required sections. This is the one
+	// gate every candidate release passes, curator pull request or human merge.
+	for _, sk := range loaded {
+		if !skills.IsProcedureSkill(sk) {
+			continue
+		}
+		for _, d := range skills.ValidateProcedure(sk) {
+			if d.Severity == skills.SeverityError {
+				return "invalid-procedure-skill", nil
+			}
+		}
+	}
 	dirs := make([]string, 0, len(loaded))
 	for _, sk := range loaded {
 		rel, err := filepath.Rel(bundle.Root, sk.Dir)

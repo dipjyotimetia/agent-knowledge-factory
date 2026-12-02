@@ -112,46 +112,6 @@ func TestCreateSkillFromContractSentence(t *testing.T) {
 	}
 }
 
-type countingAdvisor struct {
-	calls int
-}
-
-func (c *countingAdvisor) Propose(context.Context, curator.Request) (curator.Proposal, error) {
-	c.calls++
-	return curator.Proposal{Decision: "no-change", Model: "stub"}, nil
-}
-
-func TestAdvisorRunsOnlyAfterDeterministicAbstains(t *testing.T) {
-	req := bankingRequest(t)
-	advisor := &countingAdvisor{}
-	req.Advisor = advisor
-	prop, err := curator.Propose(context.Background(), req)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if prop.Decision != "update" || advisor.calls != 0 {
-		t.Fatalf("deterministic result was replaced: %+v calls=%d", prop.Decision, advisor.calls)
-	}
-	req.Category = "execution-failure"
-	prop, err = curator.Propose(context.Background(), req)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if advisor.calls != 0 || prop.Decision != "no-change" {
-		t.Fatalf("execution failure consulted the model: %+v calls=%d", prop, advisor.calls)
-	}
-	req.Category = "stale-instruction"
-	req.Files = map[string]string{"events/other.md": "# Other\n"}
-	req.MaxModelCalls = 1
-	prop, err = curator.Propose(context.Background(), req)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if advisor.calls != 1 || prop.Model != "stub" {
-		t.Fatalf("advisor = %+v calls=%d", prop, advisor.calls)
-	}
-}
-
 func TestExecutionFailureDoesNotEdit(t *testing.T) {
 	req := bankingRequest(t)
 	req.Category = "execution-failure"

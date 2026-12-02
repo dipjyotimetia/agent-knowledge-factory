@@ -3,6 +3,7 @@ package publication
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
 
@@ -194,4 +195,25 @@ func Test33EReleaseGateChecksLifecycleMetadata(t *testing.T) {
 
 func withMeta(doc, extra string) string {
 	return strings.Replace(doc, "status: stable\n", "status: stable\n"+extra, 1)
+}
+
+// 30-D at the release gate: a skill that declares itself mined must pass the
+// procedure rules in every candidate release, whoever proposed it. A bare
+// mined-tagged skill (no owner, review date, sources or sections) is rejected,
+// and the same skill without the tag is judged by the ordinary loader.
+func Test30DReleaseGateAppliesTheMinedSkillRules(t *testing.T) {
+	const skill = "---\nname: bare-skill\ndescription: A short skill.\n%s---\n\n# Bare\n\n1. Do the thing.\n"
+	evaluate := func(t *testing.T, tags string) (Receipt, error) {
+		t.Helper()
+		f := newControlFixture(t)
+		files := f.forge.Files()
+		files["skills/bare-skill/SKILL.md"] = fmt.Sprintf(skill, tags)
+		return f.svc.EvaluateCandidate(context.Background(), "", f.base.SHA, files)
+	}
+	if receipt, err := evaluate(t, "tags: [procedure-mining]\n"); !errors.Is(err, ErrRejected) || receipt.Reason != "invalid-procedure-skill" {
+		t.Fatalf("mined skill: reason %q err %v", receipt.Reason, err)
+	}
+	if receipt, err := evaluate(t, ""); receipt.Reason == "invalid-procedure-skill" {
+		t.Fatalf("an ordinary skill was held to the mined rules: %v", err)
+	}
 }
