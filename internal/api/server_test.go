@@ -100,7 +100,6 @@ type signalFunc func(context.Context, string, domain.ReviewSignal) error
 func (f signalFunc) Signal(ctx context.Context, id string, signal domain.ReviewSignal) error {
 	return f(ctx, id, signal)
 }
-func (signalFunc) Reconcile(context.Context) error { return nil }
 
 func TestShowGapAndApprovalErrors(t *testing.T) {
 	authn, err := auth.New([]config.Token{

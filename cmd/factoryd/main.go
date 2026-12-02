@@ -226,7 +226,7 @@ func main() {
 			os.Exit(1)
 		}
 		defer temporalClient.Close()
-		apiServer.Reviews = runtime.NewReviews(temporalClient, cfg, appDB, knowledge, os.Getenv)
+		apiServer.Reviews = runtime.NewReviews(temporalClient, cfg, appDB)
 	}
 
 	var remote *remoteMCP
@@ -281,8 +281,18 @@ func main() {
 			Start:       startFn,
 			Logger:      log,
 		})
-		go serveHTTP(ctx, log, cfg.HTTPAddr, handler, tlsCert, tlsKey, cfg.HTTP.ReadTimeout)
-		if err := mcpServer.Run(ctx, &mcp.StdioTransport{}); err != nil && ctx.Err() == nil {
+		// The HTTP server stops when stdio ends or the process is signalled, and
+		// main waits for its graceful shutdown before the deferred closes run.
+		httpCtx, stopHTTP := context.WithCancel(ctx)
+		served := make(chan struct{})
+		go func() {
+			defer close(served)
+			serveHTTP(httpCtx, log, cfg.HTTPAddr, handler, tlsCert, tlsKey, cfg.HTTP.ReadTimeout)
+		}()
+		err := mcpServer.Run(ctx, &mcp.StdioTransport{})
+		stopHTTP()
+		<-served
+		if err != nil && ctx.Err() == nil {
 			log.Error("mcp", "err", err)
 			os.Exit(1)
 		}
@@ -303,13 +313,27 @@ func newHTTPServer(addr string, handler http.Handler, readTimeout time.Duration)
 	}
 }
 
-// serveHTTP serves until ctx ends. When tlsCert and tlsKey are set factoryd
-// terminates TLS itself (mcp.http.tls.mode server).
+// shutdownTimeout bounds how long in-flight requests may drain after a stop
+// signal.
+const shutdownTimeout = 5 * time.Second
+
+// serveHTTP serves until ctx ends, then blocks until in-flight requests have
+// drained (or shutdownTimeout passes), so the caller's deferred database close
+// and telemetry flush run after the last handler. When tlsCert and tlsKey are
+// set factoryd terminates TLS itself (mcp.http.tls.mode server).
 func serveHTTP(ctx context.Context, log *slog.Logger, addr string, handler http.Handler, tlsCert, tlsKey string, readTimeout time.Duration) {
 	server := newHTTPServer(addr, handler, readTimeout)
+	shutdownDone := make(chan struct{})
+	stopWatch := make(chan struct{})
+	defer close(stopWatch)
 	go func() { // #nosec G118 -- the process context is already cancelled; shutdown needs its own deadline
-		<-ctx.Done()
-		shutdownCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer close(shutdownDone)
+		select {
+		case <-ctx.Done():
+		case <-stopWatch:
+			return
+		}
+		shutdownCtx, cancel := context.WithTimeout(context.Background(), shutdownTimeout)
 		defer cancel()
 		_ = server.Shutdown(shutdownCtx)
 	}()
@@ -324,4 +348,6 @@ func serveHTTP(ctx context.Context, log *slog.Logger, addr string, handler http.
 		log.Error("listen", "err", err)
 		os.Exit(1)
 	}
+	// ListenAndServe returns as soon as Shutdown starts; wait for it to finish.
+	<-shutdownDone
 }

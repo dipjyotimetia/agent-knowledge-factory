@@ -76,8 +76,22 @@ func TestTokenStrengthAndMissingEnv(t *testing.T) {
 	if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := Load(path, func(string) string { return "" }); err == nil || !strings.Contains(err.Error(), "shorter than 32") {
-		t.Fatalf("short token err = %v", err)
+	if _, err := Load(path, func(string) string { return "" }); err == nil || !strings.Contains(err.Error(), "inline") || !strings.Contains(err.Error(), "token_env") {
+		t.Fatalf("inline token outside dev err = %v", err)
+	}
+	// A token_env value is still held to the minimum length outside dev.
+	envPath := filepath.Join(t.TempDir(), "config.yaml")
+	envBody := "workspace:\n  workspace_id: banking-demo\ntokens:\n  - token_env: AKF_SHORT_TOKEN\n    workspace_id: banking-demo\n    role: agent\n"
+	if err := os.WriteFile(envPath, []byte(envBody), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Load(envPath, func(key string) string {
+		if key == "AKF_SHORT_TOKEN" {
+			return "short-token"
+		}
+		return ""
+	}); err == nil || !strings.Contains(err.Error(), "shorter than 32") {
+		t.Fatalf("short env token err = %v", err)
 	}
 	cfg, err := Load(path, func(key string) string {
 		if key == "AKF_DEV" {
@@ -259,7 +273,7 @@ func TestOperatorIdentityIsConfiguredAndSeparated(t *testing.T) {
 stdio:
   actor_id: local-agent
 tokens:
-  - token: reviewer-secret-0123456789abcdef
+  - token_env: AKF_REVIEWER_TOKEN
     actor_id: reviewer-bob
     workspace_id: banking-demo
     role: reviewer
@@ -269,13 +283,20 @@ tokens:
 		}
 		return path
 	}
-	none := func(string) string { return "" }
+	none := func(key string) string {
+		if key == "AKF_REVIEWER_TOKEN" {
+			return "reviewer-secret-0123456789abcdef"
+		}
+		return ""
+	}
 	cfg, err := Load(write("operator:\n  actor_id: ops-alice\n"), none)
 	if err != nil || cfg.Operator.ActorID != "ops-alice" {
 		t.Fatalf("%+v %v", cfg.Operator, err)
 	}
 	env := func(key string) string {
 		switch key {
+		case "AKF_REVIEWER_TOKEN":
+			return "reviewer-secret-0123456789abcdef"
 		case "AKF_OPERATOR_ID":
 			return "ops-carol"
 		case "AKF_OPERATOR_DATABASE_URL":

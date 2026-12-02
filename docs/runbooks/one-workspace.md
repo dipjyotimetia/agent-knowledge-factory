@@ -1,6 +1,6 @@
 # One process per workspace
 
-Each factoryd, `kfactory serve` and factory-worker process serves exactly one workspace.
+Each factoryd and factory-worker process serves exactly one workspace.
 
 Set `workspace.workspace_id` in the config file, or override it with `AKF_WORKSPACE_ID`. The two must agree with every bearer token and every MCP principal. A token for another workspace is rejected when the process loads its config. A request that authenticates as another workspace is refused with `403 workspace_refused` and is not read. A worker activity whose input names another workspace is not run.
 

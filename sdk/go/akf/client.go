@@ -139,7 +139,7 @@ func New(opts Options) (*Client, error) {
 	if ua == "" {
 		ua = "akf-go-sdk"
 	}
-	hc := newHTTPClient(opts.HTTPClient, base, opts.Token, ua, c.timeout)
+	hc := newHTTPClient(opts.HTTPClient, base, opts.Token, ua)
 	switch opts.Kind {
 	case "", KindMCP:
 		c.backend = &mcpBackend{base: base, http: hc, timeout: c.timeout}

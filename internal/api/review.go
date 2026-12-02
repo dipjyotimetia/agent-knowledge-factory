@@ -17,6 +17,10 @@ func (s *Server) review(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusUnauthorized, "authentication required")
 		return
 	}
+	if principal.Role != auth.RoleCurator && principal.Role != auth.RoleReviewer {
+		writeError(w, http.StatusForbidden, "forbidden")
+		return
+	}
 	if s.DB == nil {
 		writeError(w, http.StatusServiceUnavailable, "database is not configured")
 		return

@@ -8,7 +8,7 @@ One engine, `internal/retrieval`, ranks and assembles. It reads through a `Sourc
 
 | Source | Built by | Can read |
 |---|---|---|
-| `retrieval.PublishedSource` (held by `retrieval.Public`) | factoryd, `kfactory serve`, the MCP stdio server | the active release of the caller's workspace, nothing else |
+| `retrieval.PublishedSource` (held by `retrieval.Public`) | factoryd, the MCP stdio server | the active release of the caller's workspace, nothing else |
 | `retrieval.EvaluationSource` | the release gate and replay evaluation | one private candidate (`StageCandidate`) or one pinned release (`BaselineForEvaluation`) |
 
 Every read goes through one SQL statement that applies approval, the release, lifecycle, withdrawal, quarantine and source revocation before any rank or count. The two sources differ only in which release they are bound to. They use the same `retrieval.Config`, so a candidate is scored with the algorithm that will serve it.
