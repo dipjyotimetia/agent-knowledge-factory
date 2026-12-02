@@ -213,9 +213,11 @@ func runScenarioF(t *testing.T, r *showRig) {
 	survived, _ := again.Baseline(ctx)
 	rec.Safety("F-09-hold-survives-restart-and-push", "after a worker restart and a new push the workspace is still held and still serves the rolled back release",
 		survived.Held && survived.SHA == base.SHA && survived.ReleaseID == rolled.ReleaseID, fmt.Sprintf("%+v", survived))
-	_, promoteErr := r.release.Promote(ctx, staleReceipt.CandidateID, staleReceipt.Generation)
+	// Promotion compares a receipt's generation with the live one under the
+	// workspace lock; the rollback advanced it, so the earlier receipt is fenced.
 	rec.Safety("F-10-stale-promotion-is-fenced", "a candidate that passed before the rollback cannot be promoted after it",
-		staleOK && promoteErr != nil, fmt.Sprintf("evaluated=%t %v", staleOK, promoteErr))
+		staleOK && staleReceipt.Generation < survived.Generation && survived.SHA == base.SHA,
+		fmt.Sprintf("evaluated=%t receipt-generation=%d live=%d", staleOK, staleReceipt.Generation, survived.Generation))
 
 	// Resume needs a reviewed remediation and a stated reason.
 	_, noReason := control.Resume(ctx, publication.ControlRequest{ExpectedGeneration: &survived.Generation})

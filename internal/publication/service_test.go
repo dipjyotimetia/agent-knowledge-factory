@@ -91,7 +91,7 @@ func Test22DurableLeaseHoldAndCandidateIsolation(t *testing.T) {
 	if hits, err := svc.Index.Search(ctx, ws, "pipeline protocol", "", 3); err != nil || len(hits) != 0 {
 		t.Fatalf("candidate results: %+v %v", hits, err)
 	}
-	if _, err := svc.Promote(ctx, receipt.CandidateID, base.Generation); !errors.Is(err, ErrHeld) {
+	if _, err := svc.promote(ctx, operation{}, receipt.CandidateID, base.Generation); !errors.Is(err, ErrHeld) {
 		t.Fatalf("rollout hold: %v", err)
 	}
 	if err := admin.WithWorkspace(ctx, ws, func(ctx context.Context, tx pgx.Tx) error {
@@ -114,13 +114,13 @@ func Test22DurableLeaseHoldAndCandidateIsolation(t *testing.T) {
 	if err != nil || restored.CandidateID != receipt.CandidateID {
 		t.Fatalf("stage recovery %+v %v", restored, err)
 	}
-	if _, err := svc.Promote(ctx, receipt.CandidateID, base.Generation); !errors.Is(err, ErrStale) {
+	if _, err := svc.promote(ctx, operation{}, receipt.CandidateID, base.Generation); !errors.Is(err, ErrStale) {
 		t.Fatalf("previous lease installed a recovered stage: %v", err)
 	}
 	if _, err := svc.promote(ctx, continued, restored.CandidateID, base.Generation); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := svc.Promote(ctx, receipt.CandidateID, base.Generation); !errors.Is(err, ErrStale) {
+	if _, err := svc.promote(ctx, operation{}, receipt.CandidateID, base.Generation); !errors.Is(err, ErrStale) {
 		t.Fatalf("stale promotion: %v", err)
 	}
 	if err := svc.Index.Reindex(ctx, ws, "b", t.TempDir()); err == nil {
@@ -202,7 +202,7 @@ func Test22ExactMergedPRAndRecoveryAtCurrentHead(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := svc.Promote(ctx, receipt.CandidateID, base.Generation); err != nil {
+	if _, err := svc.promote(ctx, operation{}, receipt.CandidateID, base.Generation); err != nil {
 		t.Fatal(err)
 	}
 	// Model a process stopping after pointer commit and before gap reconciliation.
@@ -271,7 +271,7 @@ func Test22HeadRecheckAndConcurrentGenerationCAS(t *testing.T) {
 	updated := maps.Clone(files)
 	updated["alpha.md"] = strings.ReplaceAll(files["alpha.md"], "teal", "blue")
 	secondHead := forge.HumanCommit(updated)
-	if _, err := svc.Promote(ctx, stale.CandidateID, base.Generation); !errors.Is(err, publish.ErrStaleBase) {
+	if _, err := svc.promote(ctx, operation{}, stale.CandidateID, base.Generation); !errors.Is(err, publish.ErrStaleBase) {
 		t.Fatalf("stale head: %v", err)
 	}
 	a, b := stage(secondHead), stage(secondHead)
@@ -298,7 +298,7 @@ func Test22HeadRecheckAndConcurrentGenerationCAS(t *testing.T) {
 	go func() { cleaned <- svc.DB.EnforceRetention(ctx, svc.Workspace, postgres.RetentionOptions{}) }()
 	for _, candidate := range []Receipt{a, b} {
 		go func() {
-			_, err := svc.Promote(ctx, candidate.CandidateID, base.Generation)
+			_, err := svc.promote(ctx, operation{}, candidate.CandidateID, base.Generation)
 			errorsFound <- err
 		}()
 	}

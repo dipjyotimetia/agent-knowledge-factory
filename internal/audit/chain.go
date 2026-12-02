@@ -98,13 +98,6 @@ func Verify(ctx context.Context, tx pgx.Tx, workspaceID string) error {
 	return rows.Err()
 }
 
-// ErrBroken is a mismatched audit hash.
-var errBroken = brokenError{}
-
-type brokenError struct{}
-
-func (brokenError) Error() string { return "audit hash chain is broken" }
-
 func canonicalJSON(v any) ([]byte, error) {
 	raw, err := json.Marshal(v)
 	if err != nil {
@@ -121,5 +114,5 @@ func hashMaterial(prev, id, actor, action, objectType, objectID, revision string
 	return prev + "\n" + id + "\n" + actor + "\n" + action + "\n" + objectType + "\n" + objectID + "\n" + revision + "\n" + string(details)
 }
 
-// ErrBrokenChain is returned when Verify fails.
-var ErrBrokenChain = errBroken
+// ErrBrokenChain is returned when Verify finds a mismatched audit hash.
+var ErrBrokenChain = errors.New("audit hash chain is broken")
