@@ -64,7 +64,7 @@ var (
 )
 
 var httpRoutes = []string{
-	"GET /healthz", "GET /readyz", "POST /v1/github/webhook",
+	"GET /healthz", "GET /readyz", "POST /v1/github/webhook", "POST /v1/sources/{id}/events",
 	"GET /v1/workspace", "GET /v1/search", "GET /v1/knowledge", "POST /v1/context",
 	"GET /v1/gaps", "POST /v1/gaps", "GET /v1/gaps/{id}", "POST /v1/gaps/{id}/approval",
 	"GET /v1/proposals", "GET /v1/evaluations", "GET /v1/evaluations/executions", "GET /v1/evaluations/executions/{id}",

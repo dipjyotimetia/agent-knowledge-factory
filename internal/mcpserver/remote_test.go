@@ -635,22 +635,23 @@ func Test37D_CancellationReleasesResources(t *testing.T) {
 	case <-time.After(10 * time.Second):
 		t.Fatal("the cancellation never reached the store")
 	}
-	drain(t, r.finished, 4) // initialize, discover, initialized, call
-	if n := r.remote.InFlight(); n != 0 {
+	// The client may also post a cancellation notification, so the number of
+	// completed requests is not a reliable signal. Wait for the slot itself.
+	if n := waitIdle(r.remote, 10*time.Second); n != 0 {
 		t.Fatalf("a cancelled call left %d in flight", n)
 	}
 }
 
-// drain waits for server-side completion of up to n requests, stopping once the
-// channel has been quiet for the bounded wait.
-func drain(t *testing.T, ch chan struct{}, n int) {
-	t.Helper()
-	for range n {
-		select {
-		case <-ch:
-		case <-time.After(5 * time.Second):
-			return
+// waitIdle polls until no tool call is in flight or the limit passes, and
+// returns the last count it saw.
+func waitIdle(remote *mcpserver.Remote, limit time.Duration) int {
+	deadline := time.Now().Add(limit)
+	for {
+		n := remote.InFlight()
+		if n == 0 || time.Now().After(deadline) {
+			return n
 		}
+		time.Sleep(10 * time.Millisecond)
 	}
 }
 
@@ -668,8 +669,7 @@ func Test37D_RequestTimeout(t *testing.T) {
 	case <-time.After(10 * time.Second):
 		t.Fatal("the deadline never reached the store")
 	}
-	drain(t, r.finished, 4)
-	if n := r.remote.InFlight(); n != 0 {
+	if n := waitIdle(r.remote, 10*time.Second); n != 0 {
 		t.Fatalf("a timed-out call left %d in flight", n)
 	}
 }
