@@ -394,3 +394,15 @@ func CompareBenchmark(baseline, candidate BenchmarkReport) []Regression {
 	}
 	return out
 }
+
+// HeldOutGain reports whether the candidate is strictly better than the
+// baseline on the held-out split without exposing a forbidden result or adding
+// a no-answer false positive. A gain is necessary before hybrid-rrf replaces
+// lexical search. The default stays lexical until an operator sets it.
+func HeldOutGain(baseline, candidate BenchmarkReport) bool {
+	if len(CompareBenchmark(baseline, candidate)) != 0 {
+		return false
+	}
+	b, c := baseline.Heldout, candidate.Heldout
+	return c.CriticalRecall > b.CriticalRecall+Epsilon || c.MRR > b.MRR+Epsilon
+}

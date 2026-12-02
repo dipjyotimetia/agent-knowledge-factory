@@ -9,6 +9,7 @@ import (
 
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/api"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/config"
+	"github.com/dipjyotimetia/agent-knowledge-factory/internal/embeddings"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/evaluations/replay"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/governance"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/index"
@@ -102,6 +103,10 @@ func NewPublication(cfg config.Config, db *postgres.DB, knowledge *index.Service
 		return nil, err
 	}
 	ranking.Apply(knowledge)
+	engine, err := embeddings.Build(cfg.Embeddings, ranking, lookup)
+	if err != nil {
+		return nil, err
+	}
 	execution, err := ExecutionGate(cfg, lookup)
 	if err != nil {
 		return nil, err
@@ -110,7 +115,7 @@ func NewPublication(cfg config.Config, db *postgres.DB, knowledge *index.Service
 		DB: db, Index: knowledge, Forge: forge, Workspace: cfg.Workspace.ID, DataAccess: contracts, Lifecycle: life, Execution: execution,
 		Identity:  publish.Identity{Repository: strings.ToLower(forge.Owner + "/" + forge.Repo), Installation: forge.Installation, Branch: branch},
 		CasesPath: cfg.Curation.CasesPath, PolicyDigest: policyDigest, EnforceSources: true,
-		Retrieval: retrieval.Engine{Config: ranking}, RetrievalCasesPath: cfg.Curation.RetrievalCasesPath,
+		Retrieval: engine, RetrievalCasesPath: cfg.Curation.RetrievalCasesPath,
 		Sources: func(ctx context.Context) (publication.EvidenceSet, error) {
 			values, err := workflows.EvidenceFromConfig(ctx, cfg, lookup)
 			return publication.EvidenceSet(values), err

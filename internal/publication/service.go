@@ -321,6 +321,9 @@ func (s *Service) evaluate(ctx context.Context, op operation, proposal string, b
 	if err != nil {
 		return receipt, err
 	}
+	if err := s.recordPublishEval(ctx, proposal, sha, receipt.After); err != nil {
+		return receipt, err
+	}
 	if bench, err := s.benchmark(); err != nil {
 		return reject("evaluation-suite")
 	} else if bench != nil {
@@ -367,6 +370,32 @@ func (s *Service) evaluate(ctx context.Context, op operation, proposal string, b
 	}
 	keep = op.retain || (op.id != "" && op.trigger != "pr-head")
 	return receipt, nil
+}
+
+// recordPublishEval stores the gate result for this publish. The proposal
+// link is left empty: the publication receipt already names the proposal, and
+// a missing proposal row must not fail the gate.
+func (s *Service) recordPublishEval(ctx context.Context, _, sha string, report evaluations.Report) error {
+	if s.DB == nil {
+		return nil
+	}
+	if report.Results == nil {
+		report.Results = []evaluations.Result{}
+	}
+	raw, err := json.Marshal(report.Results)
+	if err != nil {
+		return err
+	}
+	if sha == "" {
+		sha = "candidate"
+	}
+	return s.DB.WithWorkspace(ctx, s.Workspace, func(ctx context.Context, tx pgx.Tx) error {
+		_, err := tx.Exec(ctx, `INSERT INTO evaluation_runs (
+			id, workspace_id, proposal_id, phase, knowledge_sha, passed, failed, critical_regressions, results
+		) VALUES ($1,$2,NULL,'publish',$3,$4,$5,$6,$7)`,
+			uuid.NewString(), s.Workspace, sha, report.Passed, report.Failed, report.CriticalRegressions, raw)
+		return err
+	})
 }
 
 func (s *Service) score(ctx context.Context, reader index.EvaluationReader, cases []evaluations.Case) (evaluations.Report, error) {

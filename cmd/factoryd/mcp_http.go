@@ -79,6 +79,7 @@ func buildRemoteMCP(ctx context.Context, log *slog.Logger, cfg config.Config, in
 	})
 	remote, err := mcpserver.NewRemoteHandler(mcpserver.RemoteOptions{
 		Server: server, Config: h, Dev: cfg.Dev, Verifier: verifier, Ready: ready, Logger: log,
+		BoundWorkspace: cfg.Workspace.ID,
 	})
 	if err != nil {
 		return nil, err

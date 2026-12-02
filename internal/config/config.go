@@ -435,6 +435,9 @@ type Lifecycle struct {
 	OrdinaryMaxOverdue string                    `yaml:"ordinary_max_overdue" json:",omitempty"`
 	ClaimPatterns      []lifecycle.ClaimPattern  `yaml:"claim_patterns" json:",omitempty"`
 	Authority          []lifecycle.AuthorityRule `yaml:"authority" json:",omitempty"`
+	// StructuredClaims extracts numeric limits, status and enum values, owners,
+	// versions and must/never rules in addition to claim_patterns.
+	StructuredClaims bool `yaml:"structured_claims" json:",omitempty"`
 }
 
 // LifecycleOwner maps a path prefix to an owner.
@@ -446,13 +449,14 @@ type LifecycleOwner struct {
 // Set reports whether any lifecycle field is configured.
 func (l Lifecycle) Set() bool {
 	return l.DefaultOwner != "" || len(l.Owners) > 0 || l.ReviewLead != "" || len(l.CriticalTypes) > 0 || l.CriticalGrace != "" ||
-		l.OrdinaryMaxOverdue != "" || len(l.ClaimPatterns) > 0 || len(l.Authority) > 0
+		l.OrdinaryMaxOverdue != "" || len(l.ClaimPatterns) > 0 || len(l.Authority) > 0 || l.StructuredClaims
 }
 
 // Policy converts the configuration into the validated lifecycle policy.
 func (l Lifecycle) Policy() (lifecycle.Policy, error) {
 	pol := lifecycle.Policy{Configured: l.Set(), DefaultOwner: l.DefaultOwner, CriticalTypes: l.CriticalTypes,
-		Patterns: append([]lifecycle.ClaimPattern(nil), l.ClaimPatterns...), Authority: append([]lifecycle.AuthorityRule(nil), l.Authority...)}
+		Structured: l.StructuredClaims,
+		Patterns:   append([]lifecycle.ClaimPattern(nil), l.ClaimPatterns...), Authority: append([]lifecycle.AuthorityRule(nil), l.Authority...)}
 	for _, o := range l.Owners {
 		pol.Owners = append(pol.Owners, lifecycle.OwnerRule{Prefix: o.Prefix, Owner: o.Owner})
 	}
@@ -678,6 +682,7 @@ type Config struct {
 	Publication          Publication
 	ExecutionReplay      ExecutionReplay
 	Metrics              Metrics
+	Embeddings           Embeddings
 	Operator             Operator
 	MCP                  MCP
 	Warnings             []string
@@ -704,6 +709,7 @@ type fileConfig struct {
 	Publication          Publication     `yaml:"publication"`
 	ExecutionReplay      ExecutionReplay `yaml:"execution_replay"`
 	Metrics              Metrics         `yaml:"metrics"`
+	Embeddings           Embeddings      `yaml:"embeddings"`
 	Operator             Operator        `yaml:"operator"`
 	MCP                  MCP             `yaml:"mcp"`
 }
@@ -801,6 +807,10 @@ func Load(path string, lookup Lookup) (Config, error) {
 	if err != nil {
 		return Config{}, err
 	}
+	embedCfg, err := file.Embeddings.Resolve(lookup)
+	if err != nil {
+		return Config{}, err
+	}
 	cfg := Config{
 		HTTPAddr:             firstNonEmpty(lookup("AKF_HTTP_ADDR"), file.HTTPAddr, ":8080"),
 		DatabaseURL:          firstNonEmpty(lookup("AKF_DATABASE_URL"), file.DatabaseURL),
@@ -822,6 +832,7 @@ func Load(path string, lookup Lookup) (Config, error) {
 		Publication:          file.Publication,
 		ExecutionReplay:      file.ExecutionReplay,
 		Metrics:              file.Metrics,
+		Embeddings:           embedCfg,
 		MCP:                  file.MCP,
 	}
 	if err := cfg.MCP.HTTP.Validate(cfg.Dev, cfg.Workspace.ID); err != nil {
@@ -902,6 +913,9 @@ func Load(path string, lookup Lookup) (Config, error) {
 		}
 		tokens = append(tokens, devTokens...)
 	}
+	if err := sameWorkspace(workspace.ID, tokens); err != nil {
+		return Config{}, err
+	}
 	cfg.Tokens = tokens
 	cfg.Warnings = warnings
 	cfg.Operator = Operator{
@@ -912,6 +926,23 @@ func Load(path string, lookup Lookup) (Config, error) {
 		return Config{}, err
 	}
 	return cfg, nil
+}
+
+// sameWorkspace refuses a credential for a workspace this process does not
+// serve. An empty process id is a test config and is not checked.
+func sameWorkspace(bound string, tokens []Token) error {
+	if bound == "" {
+		return nil
+	}
+	if err := domain.ValidateWorkspaceID(bound); err != nil {
+		return err
+	}
+	for _, token := range tokens {
+		if token.WorkspaceID != bound {
+			return fmt.Errorf("token workspace %q is not the process workspace %q", token.WorkspaceID, bound)
+		}
+	}
+	return nil
 }
 
 func resolveTokens(in []Token, lookup Lookup, dev bool, warnings *[]string) ([]Token, error) {
@@ -945,6 +976,9 @@ func resolveTokens(in []Token, lookup Lookup, dev bool, warnings *[]string) ([]T
 }
 
 func resolveWorkspace(ws Workspace, lookup Lookup) (Workspace, error) {
+	if id := lookup("AKF_WORKSPACE_ID"); id != "" {
+		ws.ID = id
+	}
 	if owner := lookup("GITHUB_KNOWLEDGE_OWNER"); owner != "" {
 		ws.KnowledgeOwner = owner
 	}

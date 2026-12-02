@@ -375,7 +375,7 @@ func grantLifecycle(ctx context.Context, db *DB) error {
 // may fill and prune. Neither table is ever updated in place.
 func grantRetrieval(ctx context.Context, db *DB) error {
 	for _, statement := range []string{
-		"GRANT SELECT, INSERT, DELETE ON knowledge_sections, knowledge_embeddings TO akf_app",
+		"GRANT SELECT, INSERT, DELETE ON knowledge_sections, knowledge_embeddings, knowledge_ann_embeddings TO akf_app",
 	} {
 		if _, err := db.pool.Exec(ctx, statement); err != nil {
 			return fmt.Errorf("grant retrieval: %w", err)

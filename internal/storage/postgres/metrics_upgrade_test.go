@@ -84,8 +84,10 @@ func Test36UpgradeFrom020AddsIndexesOnlyAndReportsLegacyAsLegacy(t *testing.T) {
 		t.Fatal(err)
 	}
 	after := tableSet(t, admin)
+	// Migration 026 adds the ANN table. 022 itself adds indexes only.
+	later := map[string]bool{"knowledge_ann_embeddings": true}
 	for table := range after {
-		if !before[table] {
+		if !before[table] && !later[table] {
 			t.Errorf("migration 022 created table %s", table)
 		}
 	}

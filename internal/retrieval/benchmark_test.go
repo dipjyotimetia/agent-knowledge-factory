@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/dipjyotimetia/agent-knowledge-factory/internal/embeddings"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/evaluations"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/index"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/retrieval"
@@ -189,5 +190,49 @@ func Test34DDatasetIsWellFormed(t *testing.T) {
 	short.Cases = b.Cases[:10]
 	if err := short.Validate(); err == nil {
 		t.Fatal("a short dataset was accepted")
+	}
+}
+
+// Phase 6: hybrid RRF is compared with lexical search on the held-out split.
+// The hashing provider is local. Lexical search stays the default whether or
+// not this comparison shows a gain; adopting hybrid-rrf is an operator setting
+// after a gain on the workspace's own labels.
+func TestPhase6HeldOutHybridRRFStaysOffByDefault(t *testing.T) {
+	if retrieval.DefaultConfig().Mode != retrieval.ModeLexical {
+		t.Fatal("lexical search is the default")
+	}
+	b, corpus := benchDataset(t)
+	r, _, _ := benchRig(t, b, corpus)
+	base := runMode(t, r, b, retrieval.ModeLexical)
+	cfg := retrieval.DefaultConfig()
+	cfg.Mode = retrieval.ModeHybridRRF
+	cfg.VectorDataPolicy = "phase6-heldout"
+	hash := embeddings.Hashing{Version: "heldout"}
+	engine := retrieval.Engine{Config: cfg, Embedder: hash}
+	svc := r.reader(cfg)
+	src := retrieval.PublishedSource(svc, r.ws)
+	for {
+		stored, _, err := engine.EmbedPending(context.Background(), src, 100)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if stored == 0 {
+			break
+		}
+	}
+	rrf, err := evaluations.RunBenchmark(context.Background(), b, string(retrieval.ModeHybridRRF), retriever(engine, src, b.K, bodyOf(t, svc, r.ws)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rrf.All.ForbiddenExposures != 0 {
+		t.Fatalf("hybrid rrf exposed forbidden items")
+	}
+	regs := evaluations.CompareBenchmark(base, rrf)
+	gain := evaluations.HeldOutGain(base, rrf)
+	t.Logf("held-out gain=%v regressions=%+v lexical critR=%.3f mrr=%.3f fp=%d hybrid-rrf critR=%.3f mrr=%.3f fp=%d",
+		gain, regs, base.Heldout.CriticalRecall, base.Heldout.MRR, base.All.NoAnswerFalsePositives,
+		rrf.Heldout.CriticalRecall, rrf.Heldout.MRR, rrf.All.NoAnswerFalsePositives)
+	if retrieval.DefaultConfig().Mode != retrieval.ModeLexical {
+		t.Fatal("a held-out comparison must not change the default by itself")
 	}
 }

@@ -16,6 +16,7 @@ import (
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/buildinfo"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/config"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/curator"
+	"github.com/dipjyotimetia/agent-knowledge-factory/internal/embeddings"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/feedback"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/gaps"
 	gov "github.com/dipjyotimetia/agent-knowledge-factory/internal/governance"
@@ -25,6 +26,7 @@ import (
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/learning/procedure"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/metrics/telemetry"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/model"
+	"github.com/dipjyotimetia/agent-knowledge-factory/internal/otelx"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/publication"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/publish"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/retrieval"
@@ -69,6 +71,12 @@ func main() {
 	}
 	workerCtx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
+	stopOTEL, err := otelx.Start(workerCtx, "factory-worker")
+	if err != nil {
+		log.Error("opentelemetry", "err", err)
+		os.Exit(1)
+	}
+	defer func() { _ = stopOTEL(context.Background()) }()
 	ctx := workerCtx
 	rules, err := workflows.RulesFromConfig(cfg)
 	if err != nil {
@@ -91,9 +99,14 @@ func main() {
 		log.Error("database role", "err", err)
 		os.Exit(1)
 	}
-	knowledge, err := rankedIndex(db)
+	knowledge, ranking, err := retrieval.NewIndex(db, os.Getenv)
 	if err != nil {
 		log.Error("search configuration", "err", err)
+		os.Exit(1)
+	}
+	engine, err := embeddings.Build(cfg.Embeddings, ranking, os.Getenv)
+	if err != nil {
+		log.Error("embeddings", "err", err)
 		os.Exit(1)
 	}
 	releases, err := runtime.NewPublication(cfg, db, knowledge, os.Getenv)
@@ -121,6 +134,14 @@ func main() {
 	}
 	queue := workflows.AttemptQueue(os.Getenv("TEMPORAL_TASK_QUEUE"), cfg.Workspace.ID)
 	w := buildWorker(temporalClient, queue)
+	if cfg.Embeddings.Provider != "" {
+		w.RegisterWorkflow(workflows.ReembedWorkspaceWorkflow)
+		w.RegisterActivity(&workflows.ReembedActivities{Index: knowledge, Engine: engine, BoundWorkspace: cfg.Workspace.ID, Batch: cfg.Embeddings.BatchSize})
+		if err := ensureSchedule(ctx, temporalClient, queue, "akf-reembed-"+cfg.Workspace.ID, workflows.ReembedWorkspaceWorkflow, cfg.Embeddings.Interval,
+			workflows.ReembedInput{WorkspaceID: cfg.Workspace.ID, BatchSize: cfg.Embeddings.BatchSize}); err != nil {
+			log.Error("reembed schedule", "err", err)
+		}
+	}
 	attempts := runtime.NewInvestigationStore(cfg, db)
 	starter := workflows.AttemptStarter{Client: temporalClient, Queue: queue, Store: attempts}
 	if err := ensureCurationSchedule(ctx, temporalClient, queue, cfg.Workspace.ID); err != nil {
@@ -210,7 +231,7 @@ func main() {
 		log.Error("sources", "err", err)
 		os.Exit(1)
 	}
-	w.RegisterActivity(&workflows.InvestigationActivities{Store: attempts, Steps: steps, Starter: starter, Reminder: reminder, ParkAfter: park, PauseIntake: os.Getenv("AKF_PAUSE_INTAKE") == "1", Agentic: agentic})
+	w.RegisterActivity(&workflows.InvestigationActivities{Store: attempts, Steps: steps, Starter: starter, Reminder: reminder, ParkAfter: park, PauseIntake: os.Getenv("AKF_PAUSE_INTAKE") == "1", Agentic: agentic, BoundWorkspace: cfg.Workspace.ID})
 	go pollPublications(workerCtx, log, releases)
 	if os.Getenv("AKF_PAUSE_INTAKE") != "1" {
 		go pollInvestigations(workerCtx, log, starter)

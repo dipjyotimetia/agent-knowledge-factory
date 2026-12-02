@@ -3,11 +3,16 @@ package index
 import (
 	"context"
 	"errors"
+	"strconv"
 	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
 )
+
+// ANNDimension is the width of the pgvector HNSW column. Other widths stay in
+// the real[] cache and are scored in process.
+const ANNDimension = 1536
 
 // EmbeddingSpec identifies one embedding space. A stored vector is valid only
 // for the exact model, version and dimension that produced it, and for the
@@ -72,6 +77,15 @@ func (s *Service) vectorPool(ctx context.Context, scope readScope, q SectionQuer
 	if scanCap <= 0 || scanCap > 5000 {
 		scanCap = 2000
 	}
+	if spec.Dim == ANNDimension && len(q.QueryVector) == ANNDimension {
+		ann, err := s.annPool(ctx, scope, q, spec, scanCap)
+		if err != nil {
+			return VectorPool{}, err
+		}
+		if ann.Embedded > 0 {
+			return ann, nil
+		}
+	}
 	args := func() []any {
 		return append(scope.args(), nonNil(q.Types), "", scanCap, []string{}, s.now(), q.Domain, []string{}, nonNil(q.URIs), "", "all", spec.Model, spec.Version, spec.Dim)
 	}
@@ -123,6 +137,99 @@ func (s *Service) vectorPool(ctx context.Context, scope readScope, q SectionQuer
 		return VectorPool{}, err
 	}
 	return out, nil
+}
+
+// annPool reads the nearest visible sections from the pgvector HNSW index.
+// Embedded is the number of ANN rows for the spec. Zero means the caller
+// should use the real[] scan.
+func (s *Service) annPool(ctx context.Context, scope readScope, q SectionQuery, spec EmbeddingSpec, scanCap int) (VectorPool, error) {
+	var out VectorPool
+	literal := vectorLiteral(q.QueryVector)
+	err := s.DB.WithWorkspace(ctx, scope.workspace, func(ctx context.Context, tx pgx.Tx) error {
+		info, ok, err := s.enter(ctx, tx, scope)
+		if err != nil || !ok {
+			return err
+		}
+		out.Release = info
+		if err := tx.QueryRow(ctx, `SELECT count(*) FROM knowledge_ann_embeddings WHERE model=$1 AND model_version=$2 AND dimension=$3`,
+			spec.Model, spec.Version, spec.Dim).Scan(&out.Embedded); err != nil {
+			return err
+		}
+		if out.Embedded == 0 {
+			return nil
+		}
+		out.Capped = out.Embedded > scanCap
+		rows, err := tx.Query(ctx, `SELECT content_digest FROM knowledge_ann_embeddings
+			WHERE model=$1 AND model_version=$2 AND dimension=$3
+			ORDER BY embedding <=> $4::vector LIMIT $5`, spec.Model, spec.Version, spec.Dim, literal, scanCap)
+		if err != nil {
+			return err
+		}
+		defer rows.Close()
+		var digests []string
+		for rows.Next() {
+			var d string
+			if err := rows.Scan(&d); err != nil {
+				return err
+			}
+			digests = append(digests, d)
+		}
+		if err := rows.Err(); err != nil {
+			return err
+		}
+		if len(digests) == 0 {
+			return nil
+		}
+		args := append(scope.args(), nonNil(q.Types), "", scanCap, []string{}, s.now(), q.Domain, []string{}, nonNil(q.URIs), "", "all", spec.Model, spec.Version, spec.Dim, digests)
+		if err := tx.QueryRow(ctx, readScopeSQL+`SELECT count(*) `+sectionFromSQL+paramTouch, args[:16]...).Scan(&out.Visible); err != nil {
+			return err
+		}
+		sec, err := tx.Query(ctx, readScopeSQL+`
+			SELECT ki.uri, ki.title, ki.description, ki.git_sha, ki.path, ki.item_type, ki.trust_tier, ki.stale, ki.warnings, ki.metadata, ki.last_reviewed_at,
+			       sec.ordinal, sec.section_id, sec.heading_path, sec.body, sec.body_digest, sec.byte_start, sec.byte_end, sec.legacy,
+			       (SELECT e.embedding FROM knowledge_embeddings e
+			         WHERE e.workspace_id = ki.workspace_id AND e.content_digest = sec.body_digest
+			           AND e.model = $17::text AND e.model_version = $18::text AND e.dimension = $19::int)
+			`+sectionFromSQL+paramTouch+embeddedExistsSQL+`
+			  AND sec.body_digest = ANY($20::text[])
+			ORDER BY ki.uri, sec.ordinal
+			LIMIT $9`, args...)
+		if err != nil {
+			return err
+		}
+		defer sec.Close()
+		for sec.Next() {
+			var h EmbeddedHit
+			var warnings, meta []byte
+			var reviewed *time.Time
+			if err := sec.Scan(&h.URI, &h.Title, &h.Description, &h.Revision, &h.Path, &h.ItemType, &h.TrustTier, &h.Stale, &warnings, &meta, &reviewed,
+				&h.Ordinal, &h.SectionID, &h.HeadingPath, &h.Text, &h.BodyDigest, &h.ByteStart, &h.ByteEnd, &h.Legacy, &h.Vector); err != nil {
+				return err
+			}
+			if !s.fillHit(&h.SectionHit, warnings, meta, reviewed) {
+				continue
+			}
+			out.Hits = append(out.Hits, h)
+		}
+		return sec.Err()
+	})
+	if err != nil {
+		return VectorPool{}, err
+	}
+	return out, nil
+}
+
+func vectorLiteral(v []float32) string {
+	var b strings.Builder
+	b.WriteByte('[')
+	for i, x := range v {
+		if i > 0 {
+			b.WriteByte(',')
+		}
+		b.WriteString(strconv.FormatFloat(float64(x), 'f', -1, 32))
+	}
+	b.WriteByte(']')
+	return b.String()
 }
 
 // pendingEmbeddings lists visible, unembedded section texts. Only text that is
@@ -183,6 +290,13 @@ func (s *Service) storeEmbeddings(ctx context.Context, workspace string, spec Em
 				VALUES ($1,$2,$3,$4,$5,$6,$7) ON CONFLICT DO NOTHING`,
 				workspace, r.Digest, spec.Model, spec.Version, spec.Dim, spec.DataPolicy, r.Vector); err != nil {
 				return err
+			}
+			if spec.Dim == ANNDimension {
+				if _, err := tx.Exec(ctx, `INSERT INTO knowledge_ann_embeddings (workspace_id, content_digest, model, model_version, dimension, data_policy, embedding)
+					VALUES ($1,$2,$3,$4,$5,$6,$7::vector) ON CONFLICT DO NOTHING`,
+					workspace, r.Digest, spec.Model, spec.Version, spec.Dim, spec.DataPolicy, vectorLiteral(r.Vector)); err != nil {
+					return err
+				}
 			}
 		}
 		return nil

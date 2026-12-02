@@ -1,0 +1,137 @@
+package workflows
+
+import (
+	"context"
+	"time"
+
+	"github.com/dipjyotimetia/agent-knowledge-factory/internal/index"
+	"github.com/dipjyotimetia/agent-knowledge-factory/internal/retrieval"
+	"github.com/dipjyotimetia/agent-knowledge-factory/internal/workspace"
+	"go.opentelemetry.io/otel"
+	"go.opentelemetry.io/otel/attribute"
+	"go.temporal.io/sdk/activity"
+	"go.temporal.io/sdk/temporal"
+	"go.temporal.io/sdk/workflow"
+)
+
+// ReembedInput is one workspace's backfill. The workflow history holds counts
+// and the model identity, never section text.
+type ReembedInput struct {
+	WorkspaceID string
+	BatchSize   int
+}
+
+// ReembedProgress is one batch. Done means nothing storable remains for the
+// current model version. A version change makes sections pending again.
+type ReembedProgress struct {
+	Stored    int
+	Withheld  int
+	Done      bool
+	Model     string
+	Version   string
+	Dimension int
+}
+
+// ReembedWorkspaceWorkflow embeds served sections in batches until the current
+// model version is caught up. Each batch is an activity, so a restart resumes
+// at the next batch and the provider is not called from workflow code.
+func ReembedWorkspaceWorkflow(ctx workflow.Context, in ReembedInput) error {
+	if in.WorkspaceID == "" {
+		return temporal.NewNonRetryableApplicationError("workspace is required", "invalid", nil)
+	}
+	ctx = workflow.WithActivityOptions(ctx, workflow.ActivityOptions{
+		StartToCloseTimeout: 10 * time.Minute,
+		HeartbeatTimeout:    time.Minute,
+		WaitForCancellation: true,
+		RetryPolicy:         activityRetry(),
+	})
+	var activities *ReembedActivities
+	for {
+		var progress ReembedProgress
+		if err := workflow.ExecuteActivity(ctx, activities.EmbedBatch, in).Get(ctx, &progress); err != nil {
+			return err
+		}
+		if progress.Done {
+			return nil
+		}
+		if workflow.GetInfo(ctx).GetContinueAsNewSuggested() {
+			return workflow.NewContinueAsNewError(ctx, ReembedWorkspaceWorkflow, in)
+		}
+	}
+}
+
+// ReembedActivities embeds one batch of served section text.
+type ReembedActivities struct {
+	Index *index.Service
+	// Engine carries the provider. Embedder nil means there is nothing to do.
+	Engine retrieval.Engine
+	// BoundWorkspace is the only workspace this process embeds. Empty skips
+	// the check, which is how unit tests exercise more than one workspace.
+	BoundWorkspace string
+	Batch          int
+}
+
+// EmbedBatch embeds one page and heartbeats so a slow provider does not look
+// like a dead activity. Text stays in the activity. A secret is withheld and
+// counted, not sent.
+func (a *ReembedActivities) EmbedBatch(ctx context.Context, in ReembedInput) (ReembedProgress, error) {
+	ctx, span := otel.Tracer("akf").Start(ctx, "embed-batch")
+	defer span.End()
+	span.SetAttributes(attribute.String("akf.workspace", a.BoundWorkspace))
+	stop := heartbeat(ctx)
+	defer stop()
+	if err := workspace.Allows(a.BoundWorkspace, in.WorkspaceID); err != nil {
+		return ReembedProgress{}, temporal.NewNonRetryableApplicationError(err.Error(), "workspace_refused", err)
+	}
+	spec := index.EmbeddingSpec{}
+	if a.Engine.Embedder != nil {
+		spec = a.Engine.Embedder.Spec()
+	}
+	progress := ReembedProgress{Model: spec.Model, Version: spec.Version, Dimension: spec.Dim, Done: true}
+	if a.Engine.Embedder == nil || a.Index == nil {
+		return progress, nil
+	}
+	limit := in.BatchSize
+	if limit <= 0 {
+		limit = a.Batch
+	}
+	if limit <= 0 {
+		limit = 32
+	}
+	src := retrieval.PublishedSource(a.Index, in.WorkspaceID)
+	stored, withheld, err := a.Engine.EmbedPending(ctx, src, limit)
+	if err != nil {
+		return ReembedProgress{}, err
+	}
+	progress.Stored = stored
+	progress.Withheld = withheld
+	progress.Done = stored == 0
+	span.SetAttributes(attribute.Int("akf.embedded", stored), attribute.Int("akf.withheld", withheld))
+	return progress, nil
+}
+
+func heartbeat(ctx context.Context) func() {
+	if !activity.IsActivity(ctx) {
+		return func() {}
+	}
+	hb, cancel := context.WithCancel(ctx)
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		ticker := time.NewTicker(10 * time.Second)
+		defer ticker.Stop()
+		activity.RecordHeartbeat(ctx, "start")
+		for {
+			select {
+			case <-hb.Done():
+				return
+			case <-ticker.C:
+				activity.RecordHeartbeat(ctx, "batch")
+			}
+		}
+	}()
+	return func() {
+		cancel()
+		<-done
+	}
+}

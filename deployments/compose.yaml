@@ -2,8 +2,10 @@
 # Temporal uses its own Postgres so its schema cannot collide with the
 # factory database. The factory database is Postgres 18.
 services:
+  # One Postgres 18 with pgvector. Each factory process below is bound to
+  # one workspace (AKF_WORKSPACE_ID). A second workspace is a second deployment.
   postgres:
-    image: postgres:18
+    image: pgvector/pgvector:pg18
     environment:
       POSTGRES_USER: akf
       POSTGRES_PASSWORD: akf
@@ -70,6 +72,7 @@ services:
       AKF_INSTALLER_DATABASE_URL: postgres://akf:akf@postgres:5432/akf?sslmode=disable
       AKF_DATABASE_URL: postgres://akf_app:akf@postgres:5432/akf?sslmode=disable
       AKF_HTTP_ADDR: ":8080"
+      AKF_WORKSPACE_ID: banking-demo
       AKF_DEV: "1"
       AKF_CONFIG: /workspace/examples/banking/config.yaml
       TEMPORAL_ADDRESS: temporal:7233
@@ -100,6 +103,7 @@ services:
       AKF_INSTALLER_DATABASE_URL: postgres://akf:akf@postgres:5432/akf?sslmode=disable
       AKF_DATABASE_URL: postgres://akf_app:akf@postgres:5432/akf?sslmode=disable
       AKF_HTTP_ADDR: ":8081"
+      AKF_WORKSPACE_ID: banking-demo
       AKF_DEV: "1"
       AKF_CONFIG: /workspace/examples/banking/config.yaml
       TEMPORAL_ADDRESS: temporal:7233
@@ -127,6 +131,7 @@ services:
     environment:
       AKF_DATABASE_URL: postgres://akf_app:akf@postgres:5432/akf?sslmode=disable
       AKF_DEV: "1"
+      AKF_WORKSPACE_ID: banking-demo
       AKF_CONFIG: /workspace/examples/banking/config.yaml
       TEMPORAL_ADDRESS: temporal:7233
       TEMPORAL_NAMESPACE: default

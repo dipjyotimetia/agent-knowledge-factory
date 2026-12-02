@@ -22,6 +22,7 @@ import (
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/retrieval"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/reviewview"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/storage/postgres"
+	"github.com/dipjyotimetia/agent-knowledge-factory/internal/workspace"
 )
 
 // ReadyCheck is the database ping used by /readyz.
@@ -85,6 +86,10 @@ type Server struct {
 	// Metrics is the KF-36 learning effectiveness report. It is read-only and
 	// bound to one workspace. Nil answers 503 metrics_unavailable.
 	Metrics *learningmetrics.Service
+	// BoundWorkspace is the only workspace this process serves. A credential
+	// for another workspace is refused. Empty means the process is not bound,
+	// which is how tests still prove database isolation across workspaces.
+	BoundWorkspace string
 }
 
 // New constructs the HTTP API.
@@ -166,13 +171,26 @@ func (s *Server) Handler() http.Handler {
 		guarded = http.TimeoutHandler(protected, s.requestTimeout, `{"code":"timeout"}`)
 	}
 	if s.authn != nil {
-		mux.Handle("/v1/", s.authn.Middleware(guarded))
+		mux.Handle("/v1/", s.authn.Middleware(s.onlyBoundWorkspace(guarded)))
 	} else {
 		mux.Handle("/v1/", http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 			writeCoded(w, http.StatusUnauthorized, "unauthenticated", "authentication required")
 		}))
 	}
 	return noteRoutes(mux)
+}
+
+func (s *Server) onlyBoundWorkspace(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		principal, ok := auth.FromContext(r.Context())
+		if ok {
+			if err := workspace.Allows(s.BoundWorkspace, principal.WorkspaceID); err != nil {
+				writeCoded(w, http.StatusForbidden, "workspace_refused", "this process serves a different workspace")
+				return
+			}
+		}
+		next.ServeHTTP(w, r)
+	})
 }
 
 func noteRoutes(next http.Handler) http.Handler {

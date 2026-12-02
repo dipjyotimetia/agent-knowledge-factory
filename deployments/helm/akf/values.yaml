@@ -1,0 +1,32 @@
+# One release serves one workspace. Install a second release, with its own
+# workspaceId, for a second workspace. The process refuses a credential that
+# names any other workspace.
+replicaCount: 1
+
+image:
+  repository: ghcr.io/example/agent-knowledge-factory
+  tag: dev
+  pullPolicy: IfNotPresent
+
+workspaceId: banking-demo
+
+service:
+  port: 8080
+
+# Credential references only. The chart does not contain secret values.
+# Point databaseUrl and the embedding key at a secret the cluster already holds.
+env:
+  databaseUrlSecret: akf-database
+  databaseUrlKey: url
+  # Empty disables the embedding provider. "openai" needs embeddings.credential_ref
+  # in the config file (env:NAME) and that name present in embeddingSecret.
+  embeddingSecret: ""
+  embeddingSecretKey: key
+
+# Optional OTLP collector. Empty disables export. Do not point this at
+# Langfuse or LangSmith; the process speaks OTLP only.
+otlpEndpoint: ""
+
+config:
+  # Mount an operator config whose workspace_id matches workspaceId.
+  existingConfigMap: ""

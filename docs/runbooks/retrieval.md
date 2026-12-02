@@ -22,7 +22,7 @@ Set `SEARCH_MODE` on every process. An unknown value stops the process.
 | unset, `lexical` | PostgreSQL full-text search over whole items. The default. Results are identical to earlier releases, plus additive fields. Candidates come from three index arms: the full-text index, a title trigram match, and identifier patterns on the body. Served filters run after that union, and the query over-fetches so a contract or lifecycle filter does not under-fill the limit. |
 | `hashed-token` (alias `hybrid`) | Full-text hits reordered by cosine over 64 hashed token buckets. It measures token overlap. It is not a semantic embedding. |
 | `sections` | Section ranking: heading and title weighting, exact symbol matches, a coverage threshold that lets a query find nothing, `task_kind` as a ranking hint. `knowledge.context` always uses section ranking whatever the mode. |
-| `vector` | `sections` fused with cosine over cached embeddings by reciprocal rank fusion. Opt-in, see below. |
+| `vector`, `hybrid-rrf` | Section ranking fused with cosine over cached embeddings by reciprocal rank fusion (k = 60). Opt-in. `hybrid` remains the hashed-token rerank. Lexical stays the default until a held-out gain. |
 
 Other variables: `SEARCH_SECTION_BYTES` (index-time section size, 256 to 16384, default 2048), `SEARCH_MIN_COVERAGE` (0 to 1, default 0.5), `SEARCH_VECTOR_STRICT=1`.
 
@@ -101,11 +101,11 @@ Migration 019 adds `knowledge_sections` and `knowledge_embeddings`. Sections are
 
 ## Optional vector path
 
-Off by default. It needs an operator-built `retrieval.Embedder` and a data-policy approval, and the shipped binaries wire neither: `SEARCH_MODE=vector` there answers with the documented fallback. The library contract is:
+Off by default. `embeddings.provider` wires a hashing provider or an OpenAI-compatible HTTP provider (OpenAI, Azure OpenAI, Ollama, vLLM) and requires `embeddings.data_policy`. With the provider unset, `SEARCH_MODE=vector` and `hybrid-rrf` answer with the documented fallback. The contract is:
 
 - `Embedder.Spec()` names model, version and dimension. `Config.VectorDataPolicy` is the operator's approval to send served section text and queries to that provider. Without it nothing is sent.
 - `Engine.EmbedPending(ctx, source, limit)` embeds served sections that have no cached vector, skips any section that looks like it holds a secret, and stores vectors in `knowledge_embeddings` keyed by `(workspace, content digest, model, model version)` with the dimension and the data policy. A new model version, a different dimension or a changed section never reads an old vector. The cache holds numbers, not text.
-- A query embeds only if it holds no secret-like value. Vector candidates are read by the same visibility statement as lexical ones, and fused with them (`1/(60+rank)`) only after both are filtered, so a withdrawn item cannot enter through either pool. The scan is bounded (`vector_scan_cap`, default 2000 embedded sections) and cosine is computed in Go, because no extension is required. At that scale pgvector is the better index and is a separate decision.
+- A query embeds only if it holds no secret-like value. Served section text is sent only after the same check, and a match is withheld rather than redacted onto the wire. Vector candidates are read by the same visibility statement as lexical ones, and fused with them (`1/(60+rank)`) only after both are filtered, so a withdrawn item cannot enter through either pool. Dimension 1536 uses the pgvector HNSW index (`knowledge_ann_embeddings`, migration 026). Every other dimension stays in `knowledge_embeddings` (`real[]`) and cosine is computed in Go over a bounded scan (`vector_scan_cap`, default 2000).
 - Unavailable (no provider, no approval, provider error, wrong dimension, nothing embedded for the current spec): by default the query is answered by section ranking, `mode` says `sections` and `warnings` has `vector-unavailable:<reason>`. With `SEARCH_VECTOR_STRICT=1` it is an error (503 `vector_unavailable`). A response never says `vector` unless the vector pool was used. `vector-index-incomplete` marks a partly embedded index.
 
 Do not enable it until a benchmark built from your own queries shows a held-out gain with no-answer and forbidden rates held.

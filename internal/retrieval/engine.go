@@ -124,7 +124,7 @@ func (e Engine) rank(ctx context.Context, src Source, query string, types []stri
 		out.warnings = append(out.warnings, "query-withheld")
 		return out, nil
 	}
-	if cfg.Mode != ModeVector {
+	if cfg.Mode != ModeVector && cfg.Mode != ModeHybridRRF {
 		return out, nil
 	}
 	fused, warnings, err := e.fuse(ctx, src, sq, query, session, lexical, task)
@@ -134,7 +134,7 @@ func (e Engine) rank(ctx context.Context, src Source, query string, types []stri
 	out.warnings = append(out.warnings, warnings...)
 	if fused != nil {
 		out.sections = fused
-		out.mode = ModeVector
+		out.mode = cfg.Mode
 	}
 	return out, nil
 }
