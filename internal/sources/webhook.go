@@ -116,7 +116,10 @@ func (w WebhookIngest) Accept(ctx context.Context, workspace, sourceID, timestam
 	if err := eventInScope(scope, event); err != nil {
 		return WebhookResult{}, err
 	}
-	sum := sha256.Sum256(body)
+	// The digest covers the signed timestamp as well as the body, so a
+	// legitimately repeated event (same body, fresh timestamp) is a new sync
+	// request while a replay of the same signed delivery stays a duplicate.
+	sum := sha256.Sum256(append([]byte(timestamp+"."), body...))
 	digest := hex.EncodeToString(sum[:])
 	var result WebhookResult
 	err = w.DB.WithWorkspace(ctx, workspace, func(ctx context.Context, tx pgx.Tx) error {

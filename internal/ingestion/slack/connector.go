@@ -142,9 +142,9 @@ func (c *Connector) call(ctx context.Context, method string, q url.Values) (enve
 		switch env.Error {
 		case "ratelimited":
 			return envelope{}, ingestion.ErrRateLimited
-		case "invalid_auth", "not_authed", "token_revoked", "account_inactive", "token_expired":
+		case "invalid_auth", "not_authed", "token_revoked", "account_inactive", "token_expired", "missing_scope", "no_permission":
 			return envelope{}, ingestion.ErrUnauthorized
-		case "channel_not_found", "not_in_channel", "is_archived", "missing_scope":
+		case "channel_not_found", "not_in_channel", "is_archived":
 			return envelope{}, ingestion.ErrNotFound
 		}
 		return envelope{}, fmt.Errorf("%w: provider error", ingestion.ErrUnavailable)

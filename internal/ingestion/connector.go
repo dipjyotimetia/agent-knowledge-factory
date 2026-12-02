@@ -104,8 +104,8 @@ func (b *CountBudget) Used() int { return b.used }
 
 // Sanitize applies the content policy to fetched bytes. Content that contains
 // a credential is rejected so it is never stored, hashed into a receipt or
-// sent to a model. Other sensitive patterns are redacted. NUL bytes and
-// invalid UTF-8 are rejected, and content is only ever treated as data.
+// sent to a model. NUL bytes and invalid UTF-8 are rejected, and content is
+// only ever treated as data.
 func Sanitize(raw []byte, max int) (clean []byte, originalDigest, digest string, err error) {
 	if max > 0 && len(raw) > max {
 		return nil, "", "", fmt.Errorf("%w: larger than %d bytes", ErrContentRejected, max)
@@ -117,8 +117,10 @@ func Sanitize(raw []byte, max int) (clean []byte, originalDigest, digest string,
 	if len(policy.ScanSecrets("content", text)) != 0 {
 		return nil, "", "", fmt.Errorf("%w: credential pattern", ErrContentRejected)
 	}
-	redacted := policy.Redact(text)
-	return []byte(redacted), DigestOf(raw), DigestOf([]byte(redacted)), nil
+	// Anything that matches a secret rule was rejected above, so the content
+	// is stored unchanged and both digests describe the same bytes.
+	d := DigestOf(raw)
+	return raw, d, d, nil
 }
 
 // DigestOf is the canonical content digest.

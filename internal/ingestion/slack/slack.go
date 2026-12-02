@@ -3,9 +3,6 @@ package slack
 
 import (
 	"context"
-	"net/http"
-	"net/url"
-	"strings"
 
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/curator"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/ingestion"
@@ -41,19 +38,4 @@ func FetchWith(ctx context.Context, opts Options, channel, ts string) (Message, 
 		return Message{}, err
 	}
 	return Message{Channel: channel, TS: m.TS, Revision: m.TS, Text: curator.Untrusted(m.Text)}, nil
-}
-
-// Fetch reads one message timestamp from an allowlisted Slack host. The
-// httpClient argument is ignored: every request uses the vetted transport.
-func Fetch(ctx context.Context, baseURL, token, channel, ts string, allowHosts []string, _ *http.Client) (Message, error) {
-	return FetchWith(ctx, Options{BaseURL: baseURL, Token: token, Hosts: allowHosts, AllowLoopback: loopbackBase(baseURL)}, channel, ts)
-}
-
-func loopbackBase(raw string) bool {
-	u, err := url.Parse(raw)
-	if err != nil {
-		return false
-	}
-	h := strings.ToLower(u.Hostname())
-	return h == "localhost" || h == "127.0.0.1" || h == "::1"
 }

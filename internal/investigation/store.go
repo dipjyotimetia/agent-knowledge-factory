@@ -88,11 +88,8 @@ func (s Store) Enqueue(ctx context.Context, gap string) (Input, error) {
 			return ErrTerminal
 		}
 		switch state {
-		case "new", "triaged", "investigating", "proposal-ready":
+		case "new", "triaged", "investigating":
 		default:
-			return ErrTerminal
-		}
-		if state == "proposal-ready" {
 			return ErrTerminal
 		}
 		id = uuid.NewString()

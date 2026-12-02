@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"regexp"
+	"unicode/utf8"
 
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/audit"
 	"github.com/google/uuid"
@@ -215,7 +216,11 @@ func RevokeTx(ctx context.Context, tx pgx.Tx, workspace string, req RevokeReques
 
 func purgeReason(reason string) string {
 	if len(reason) > 48 {
-		return reason[:48]
+		n := 48
+		for n > 0 && !utf8.RuneStart(reason[n]) {
+			n--
+		}
+		return reason[:n]
 	}
 	return reason
 }
