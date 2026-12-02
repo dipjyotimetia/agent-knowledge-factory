@@ -1,6 +1,8 @@
 # Successful procedure mining (KF-30)
 
-KF-27 learns from failures. KF-30 learns from runs that passed an independent objective check and turns a repeated successful pattern into a reviewable skill. It does not execute anything, grant any permission or publish anything. A human merges the pull request. Security properties are in [Procedure mining](../security.md#procedure-mining). Configuration is in the [operations guide](../operations-guide.md#procedure-mining-kf-30).
+KF-27 learns from failures. KF-30 learns from runs that passed an independent objective check and turns a repeated successful pattern into a reviewable skill. It does not execute anything, grant any permission or publish anything. A human merges the skill pull request. Security properties are in [Procedure mining](../security.md#procedure-mining). Configuration is in the [operations guide](../operations-guide.md#procedure-mining-kf-30).
+
+In-band human steering (a correction such as "no, do …" or "use this header" in a sanitised trace) is mined separately into a `create-skill` proposal that quotes the span. A secret span is dropped. A bare approval is not a skill. That proposal always needs a person. See [ADR 0009](../adr/0009-non-skill-auto-merge.md).
 
 ## Enable and disable
 

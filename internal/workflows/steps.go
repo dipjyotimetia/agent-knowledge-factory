@@ -15,6 +15,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/dipjyotimetia/agent-knowledge-factory/internal/audit"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/curator"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/domain"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/evaluations"
@@ -67,6 +68,9 @@ type Steps struct {
 	// Procedures identifies gaps made from mined procedures (KF-30), so their
 	// skills get the extra validation. Nil applies it to tagged skills only.
 	Procedures ProcedureSource
+	// AutoMerge is the workspace opt-in for non-skill memory. The zero value is
+	// off. Skills and scripts never use it.
+	AutoMerge publish.AutoMergePolicy
 	// Feedback is the KF-29 store. Nil keeps feedback out of curation entirely:
 	// nothing is offered, linked or captured.
 	Feedback *feedback.Store
@@ -248,8 +252,14 @@ func (s *Steps) finishPrepare(ctx context.Context, gapID, base string, files map
 	if err != nil {
 		return Prepared{}, err
 	}
+	prop = curator.Screen(files, prop, 0)
+	if prop.Decision == curator.DecisionRetire {
+		if err := curator.Validate(curator.Request{Files: files}, prop); err != nil {
+			prop = curator.Proposal{Decision: curator.DecisionInsufficient, Conflicts: []string{"retire-rejected"}}
+		}
+	}
 	prepared := Prepared{GapID: gapID, Decision: prop.Decision, Proposal: prop, Files: files, BaseSHA: base}
-	if prop.Decision != "update" && prop.Decision != "create-skill" {
+	if prop.Decision != "update" && prop.Decision != "create-skill" && prop.Decision != curator.DecisionRetire {
 		reason := prop.Decision
 		if len(prop.Conflicts) > 0 {
 			reason = strings.Join(prop.Conflicts, "; ")
@@ -364,6 +374,7 @@ func (s *Steps) Open(ctx context.Context, prepared Prepared) (Opened, error) {
 	if err != nil {
 		return Opened{}, err
 	}
+	s.considerAutoMerge(ctx, prepared, result.Number, result.HeadSHA, s.Publication != nil)
 	current, err := s.Gaps.Status(ctx, s.Workspace, prepared.GapID)
 	if err != nil {
 		return Opened{}, err
@@ -592,7 +603,18 @@ func (s *Steps) upsertProposal(ctx context.Context, prepared Prepared) error {
 				updated_at = now()
 		`, prepared.PropID, s.Workspace, prepared.GapID, revisions, paths, diff, edits, claims, conflicts,
 			prepared.Proposal.Risk, prepared.Decision, prepared.Proposal.Model, prepared.Proposal.InputTokens, prepared.Proposal.OutputTokens)
-		if err != nil || s.Feedback == nil {
+		if err != nil {
+			return err
+		}
+		if prepared.Decision == curator.DecisionRetire {
+			if _, err = audit.Append(ctx, tx, s.Workspace, audit.Event{
+				Actor: "curator", Action: "knowledge-retire-proposed", ObjectType: "proposal", ObjectID: prepared.PropID,
+				Details: map[string]any{"paths": len(paths), "signoff": curator.SignOffRequired(prepared.Proposal)},
+			}); err != nil {
+				return err
+			}
+		}
+		if s.Feedback == nil {
 			return err
 		}
 		// The links commit with the proposal or not at all. A retry of this
@@ -695,7 +717,84 @@ func (s *Steps) recordPullRequest(ctx context.Context, proposalID string, result
 }
 
 func actionable(decision string) bool {
-	return decision == "update" || decision == "create-skill"
+	return decision == "update" || decision == "create-skill" || decision == curator.DecisionRetire
+}
+
+// nonSkillMerger is the only forge method that may request auto-merge.
+// publish.Publisher does not include it, so a memory forge and every other
+// publisher cannot reach it.
+type nonSkillMerger interface {
+	RequestNonSkillAutoMerge(context.Context, publish.AutoMergeRequest) (publish.AutoMergeResult, error)
+}
+
+// considerAutoMerge runs after a pull request exists. evalPassed is true only
+// when the publication gate or the retrieval suite already accepted the tree.
+// A refusal is audited and does not fail the open.
+func (s *Steps) considerAutoMerge(ctx context.Context, prepared Prepared, number int, head string, evalPassed bool) {
+	if s == nil || !s.AutoMerge.Enabled || number <= 0 {
+		return
+	}
+	merger, ok := s.Publisher.(nonSkillMerger)
+	if !ok {
+		s.auditAutoMerge(ctx, prepared.PropID, publish.AutoMergeResult{Action: "refused", Reason: "forge", Number: number})
+		return
+	}
+	evidence := prepared.Decision == curator.DecisionRetire
+	for _, src := range prepared.Proposal.SourceRevisions {
+		if src.Digest != "" && src.Location != "" && src.Revision != "" {
+			evidence = true
+		}
+	}
+	if prepared.Decision == curator.DecisionUpdate && len(prepared.Proposal.SourceRevisions) == 0 {
+		evidence = false
+	}
+	res, err := merger.RequestNonSkillAutoMerge(ctx, publish.AutoMergeRequest{
+		Policy: s.AutoMerge, Number: number, HeadSHA: head, Decision: prepared.Decision,
+		EvalPassed: evalPassed, EvidencePinned: evidence, Contradictions: len(prepared.Proposal.Conflicts),
+	})
+	if err != nil {
+		res = publish.AutoMergeResult{Action: "refused", Reason: "forge", Number: number}
+	}
+	s.auditAutoMerge(ctx, prepared.PropID, res)
+}
+
+// considerStoredAutoMerge retries the non-skill gate for a pull request that
+// was opened before its checks were green. It reads the stored decision.
+func (s *Steps) considerStoredAutoMerge(ctx context.Context, proposalID string, number int, head string) {
+	if s == nil || s.DB == nil || proposalID == "" {
+		return
+	}
+	var decision string
+	var conflicts, sources int
+	err := s.DB.WithWorkspace(ctx, s.Workspace, func(ctx context.Context, tx pgx.Tx) error {
+		return tx.QueryRow(ctx, `
+			SELECT decision, coalesce(jsonb_array_length(conflicts), 0), coalesce(jsonb_array_length(source_revisions), 0)
+			FROM proposals WHERE workspace_id=$1 AND id=$2`, s.Workspace, proposalID).Scan(&decision, &conflicts, &sources)
+	})
+	if err != nil {
+		return
+	}
+	prop := curator.Proposal{Decision: decision}
+	for range conflicts {
+		prop.Conflicts = append(prop.Conflicts, "recorded")
+	}
+	for range sources {
+		prop.SourceRevisions = append(prop.SourceRevisions, curator.Source{Location: "stored", Revision: strings.Repeat("a", 40), Digest: "sha256"})
+	}
+	s.considerAutoMerge(ctx, Prepared{PropID: proposalID, Decision: decision, Proposal: prop}, number, head, s.Publication != nil)
+}
+
+func (s *Steps) auditAutoMerge(ctx context.Context, proposalID string, res publish.AutoMergeResult) {
+	if s == nil || s.DB == nil || s.Workspace == "" {
+		return
+	}
+	_ = s.DB.WithWorkspace(ctx, s.Workspace, func(ctx context.Context, tx pgx.Tx) error {
+		_, err := audit.Append(ctx, tx, s.Workspace, audit.Event{
+			Actor: "curator", Action: "non-skill-auto-merge-" + res.Action, ObjectType: "proposal", ObjectID: proposalID,
+			Details: map[string]any{"reason": res.Reason, "pr": res.Number, "files": res.Files, "bytes": res.Bytes},
+		})
+		return err
+	})
 }
 
 // scanPullRequest rejects a pull request whose title, body or file contents
@@ -749,7 +848,11 @@ func (s *Steps) reviewNote(ctx context.Context) string {
 
 func prBodyWith(prop curator.Proposal, diff, note string) string {
 	var b strings.Builder
-	b.WriteString("Curator proposal. A human must merge this. The curator cannot.\n\n")
+	b.WriteString("Curator proposal. A human must merge this. The curator cannot merge a skill, a script, or any change while non-skill auto-merge is off or a gate fails.\n")
+	if !curator.SignOffRequired(prop) {
+		b.WriteString("If this non-skill change auto-merges, revert it with a human pull request and then roll back publication if it was promoted. AKF_AUTO_MERGE_KILL=1 stops further auto-merge.\n")
+	}
+	b.WriteString("\n")
 	b.WriteString(note)
 	for _, claim := range prop.Claims {
 		fmt.Fprintf(&b, "- %s (evidence: %s)\n", claim.Claim, strings.Join(claim.EvidenceIDs, ", "))

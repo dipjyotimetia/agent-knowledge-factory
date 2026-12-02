@@ -10,7 +10,9 @@ changing behavior.
 - Do not weaken evidence, approval, workspace-isolation, or secret-redaction
   gates to make a test pass.
 - Task agents and the MCP surface have no Git write tools. The curator may open
-  a pull request and must not merge it.
+  a pull request. It must not merge a skill, a script, or any change while
+  non-skill auto-merge is off. Non-skill auto-merge is opt-in, default off, and
+  described in ADR 0009.
 - Do not put secrets, customer data, or production payloads in Git. Credential
   configuration stores a reference such as `env:GITHUB_APP_PRIVATE_KEY`, never
   the secret.

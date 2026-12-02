@@ -634,6 +634,27 @@ type fileHTTP struct {
 	RequestTimeout string `yaml:"request_timeout"`
 }
 
+// Publication is the workspace publication policy. Non-skill auto-merge is
+// off unless AutoMergeNonSkill is set. Zero limits use the documented caps.
+// AKF_AUTO_MERGE_KILL is not a field here: the process environment is the
+// only kill switch, and it cannot turn the policy on.
+type Publication struct {
+	AutoMergeNonSkill bool `yaml:"auto_merge_non_skill"`
+	AutoMergeMaxFiles int  `yaml:"auto_merge_max_files"`
+	AutoMergeMaxBytes int  `yaml:"auto_merge_max_bytes"`
+}
+
+// Validate rejects a blast-radius limit outside the hard cap.
+func (p Publication) Validate() error {
+	if p.AutoMergeMaxFiles < 0 || p.AutoMergeMaxFiles > 20 {
+		return fmt.Errorf("publication auto_merge_max_files must be from 0 to 20")
+	}
+	if p.AutoMergeMaxBytes < 0 || p.AutoMergeMaxBytes > 64<<10 {
+		return fmt.Errorf("publication auto_merge_max_bytes must be from 0 to 65536")
+	}
+	return nil
+}
+
 // Config is the resolved process configuration.
 type Config struct {
 	HTTPAddr             string
@@ -654,6 +675,7 @@ type Config struct {
 	Feedback             Feedback
 	DataAccess           DataAccess
 	Lifecycle            Lifecycle
+	Publication          Publication
 	ExecutionReplay      ExecutionReplay
 	Metrics              Metrics
 	Operator             Operator
@@ -679,6 +701,7 @@ type fileConfig struct {
 	Feedback             Feedback        `yaml:"feedback"`
 	DataAccess           DataAccess      `yaml:"data_access"`
 	Lifecycle            Lifecycle       `yaml:"lifecycle"`
+	Publication          Publication     `yaml:"publication"`
 	ExecutionReplay      ExecutionReplay `yaml:"execution_replay"`
 	Metrics              Metrics         `yaml:"metrics"`
 	Operator             Operator        `yaml:"operator"`
@@ -796,6 +819,7 @@ func Load(path string, lookup Lookup) (Config, error) {
 		Feedback:             file.Feedback,
 		DataAccess:           file.DataAccess,
 		Lifecycle:            file.Lifecycle,
+		Publication:          file.Publication,
 		ExecutionReplay:      file.ExecutionReplay,
 		Metrics:              file.Metrics,
 		MCP:                  file.MCP,
@@ -825,6 +849,9 @@ func Load(path string, lookup Lookup) (Config, error) {
 		return Config{}, err
 	}
 	if err := cfg.Curation.Validate(); err != nil {
+		return Config{}, err
+	}
+	if err := cfg.Publication.Validate(); err != nil {
 		return Config{}, err
 	}
 	seen := map[string]bool{}

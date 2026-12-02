@@ -159,6 +159,7 @@ func (a *InvestigationActivities) ensurePull(ctx context.Context, steps Steps, p
 	if err = steps.Publication.RecordMapping(ctx, prepared.PropID, prepared.BaseSHA, result); err != nil {
 		return err
 	}
+	steps.considerAutoMerge(ctx, prepared, result.Number, result.HeadSHA, true)
 	if err = a.Store.CompletePR(ctx, in); err != nil {
 		return err
 	}
@@ -403,6 +404,9 @@ func (a *InvestigationActivities) checkInvestigationReview(ctx context.Context, 
 	status, err := a.Steps.Publication.ReviewPR(ctx, review.ProposalID)
 	if err != nil {
 		return out, safeActivityError(err)
+	}
+	if status.MergeSHA == "" && status.State != "closed" && !reject && a.Steps.AutoMerge.Enabled {
+		a.Steps.considerStoredAutoMerge(ctx, review.ProposalID, status.Number, status.HeadSHA)
 	}
 	if status.MergeSHA != "" {
 		if err = a.captureMerged(ctx, in, review.ProposalID, status); err != nil {

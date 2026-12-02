@@ -729,6 +729,11 @@ func documents(bundle *okf.Bundle, loaded []*skills.Skill, now time.Time, pol da
 			rel = skill.Name
 		}
 		rel = filepath.ToSlash(rel)
+		status, approved := "stable", true
+		if skill.Metadata != nil && skill.Metadata["x-akf-status"] == "retired" {
+			// A retire tombstone stays in Git and leaves the approved set.
+			status, approved = "deprecated", false
+		}
 		docs = append(docs, Document{
 			URI:         prefix + "/" + rel,
 			ItemType:    "skill",
@@ -737,9 +742,9 @@ func documents(bundle *okf.Bundle, loaded []*skills.Skill, now time.Time, pol da
 			Description: skill.Description,
 			Body:        skill.Body,
 			Path:        rel + "/SKILL.md",
-			Status:      "stable",
+			Status:      status,
 			TrustTier:   "unverified",
-			Approved:    true,
+			Approved:    approved,
 			Headings:    "Procedure",
 			Metadata:    map[string]any{"license": skill.License, "metadata": skill.Metadata},
 		})
