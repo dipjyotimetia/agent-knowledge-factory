@@ -1,4 +1,5 @@
 -- Phase 6. pgvector ANN store. The statements match docs/sql/pgvector.sql.
+-- Number 028: 026 and 027 are the connector ACL and webhook migrations.
 -- Lexical search stays the default. The real[] cache is unchanged and still
 -- holds every dimension. This table is the HNSW index for dimension 1536.
 

@@ -1,6 +1,6 @@
 -- pgvector ANN store for knowledge section embeddings.
 --
--- Applied by migrations/026_pgvector.sql. CI uses the Postgres 18 pgvector
+-- Applied by migrations/028_pgvector.sql. CI uses the Postgres 18 pgvector
 -- image. Full-text search stays the default: SEARCH_MODE is unchanged by this
 -- script. The portable cache remains knowledge_embeddings.embedding (real[],
 -- any dimension from 1 to 4096). This table is the ANN index for the one

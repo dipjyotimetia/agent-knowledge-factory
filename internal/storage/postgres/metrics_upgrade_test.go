@@ -84,8 +84,14 @@ func Test36UpgradeFrom020AddsIndexesOnlyAndReportsLegacyAsLegacy(t *testing.T) {
 		t.Fatal(err)
 	}
 	after := tableSet(t, admin)
-	// Migration 026 adds the ANN table. 022 itself adds indexes only.
-	later := map[string]bool{"knowledge_ann_embeddings": true}
+	// 022 adds indexes only. Later migrations may add tables; those are named
+	// here so an unexpected table still fails this upgrade. The webhook tables
+	// are migration 027 on PR #72, which merges first. The ANN table is migration 028.
+	later := map[string]bool{
+		"source_webhook_receipts":  true,
+		"source_sync_requests":     true,
+		"knowledge_ann_embeddings": true,
+	}
 	for table := range after {
 		if !before[table] && !later[table] {
 			t.Errorf("migration 022 created table %s", table)

@@ -1,4 +1,4 @@
-# ADR 0010: Production embeddings, one process per workspace, and OTLP
+# ADR 0011: Production embeddings, one process per workspace, and OTLP
 
 **Status:** Accepted
 **Date:** 2026-12-02
@@ -11,7 +11,7 @@ ADR 0006 left a real embedding model and pgvector as a later decision, kept lexi
 ## Decision
 
 1. **Providers.** `internal/embeddings` is the provider interface the retrieval engine already calls. `openai` posts to an OpenAI-compatible `/embeddings` URL, so one client covers OpenAI, Azure OpenAI, and a loopback Ollama or vLLM. The base URL, model, dimensions and model version are configuration. `hash` stays in-process for tests. A provider is off until configured, and it refuses to run without `embeddings.data_policy`. Text that matches a secret rule is withheld and is not sent. The API key is `env:NAME` and is never stored in Git.
-2. **pgvector.** Migration 026 enables the extension and adds `knowledge_ann_embeddings`, a forced-RLS table with an HNSW index on `vector(1536)`. The `real[]` cache remains for every other dimension. Dimension 1536 is the OpenAI-compatible default. Neighbour reads for that dimension use the index and still apply the same visibility statement before a section is returned.
+2. **pgvector.** Migration 028 enables the extension and adds `knowledge_ann_embeddings`, a forced-RLS table with an HNSW index on `vector(1536)`. The `real[]` cache remains for every other dimension. Dimension 1536 is the OpenAI-compatible default. Neighbour reads for that dimension use the index and still apply the same visibility statement before a section is returned. Per-update evaluation phases are migration 029. Numbers 026 and 027 belong to the connector pull request that merges first.
 3. **Default search stays lexical.** `SEARCH_MODE=hybrid` is still the hashed-token rerank. `SEARCH_MODE=hybrid-rrf` (and `vector`) is reciprocal rank fusion of the lexical pool and the embedding pool. The held-out comparison is `evaluations.HeldOutGain`. A gain is required before an operator sets `hybrid-rrf`. The comparison does not change the default by itself.
 4. **Re-embed.** `ReembedWorkspaceWorkflow` embeds pending served sections in batches, heartbeats, and keys the cache by model version. A new version embeds again. Section text stays in the activity.
 5. **One process, one workspace.** `AKF_WORKSPACE_ID` binds factoryd, `kfactory serve` and the worker. A token for another workspace is rejected at config load. A request or activity that names another workspace is refused. Helm and Compose show one deployment per workspace.
@@ -20,6 +20,6 @@ ADR 0006 left a real embedding model and pgvector as a later decision, kept lexi
 
 ## Consequences
 
-- CI uses `pgvector/pgvector:pg18`. A database without the extension cannot apply migration 026.
+- CI uses `pgvector/pgvector:pg18`. A database without the extension cannot apply migration 028.
 - Lexical receipts are unchanged because the default mode is unchanged.
 - Hash embeddings are not evidence that hybrid-rrf should become the default.
