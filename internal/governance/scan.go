@@ -68,7 +68,7 @@ func (s Store) Scan(ctx context.Context) (ScanResult, error) {
 			  AND NOT knowledge_withdrawn(ki.workspace_id,ki.uri,ki.title,ki.description,ki.body,true)
 			  AND NOT EXISTS (SELECT 1 FROM knowledge_source_links l WHERE l.workspace_id=ki.workspace_id AND l.release_id=$4::uuid AND l.knowledge_uri=ki.uri
 			      AND NOT (l.link_state='active' AND source_access_allowed(l.workspace_id,l.source_id,l.location)))
-			ORDER BY ki.uri LIMIT $5`, s.Workspace, sha, now, releaseID, MaxScanItems+1)
+			ORDER BY ki.uri LIMIT $5`, s.Workspace, sha, now, releaseID, s.limit()+1)
 		if err != nil {
 			return err
 		}
@@ -79,7 +79,7 @@ func (s Store) Scan(ctx context.Context) (ScanResult, error) {
 			if err := rows.Scan(&uri, &path, &itemType, &conceptType, &body, &raw, &digest); err != nil {
 				return err
 			}
-			if len(items) >= MaxScanItems {
+			if len(items) >= s.limit() {
 				res.Truncated = true
 				break
 			}
@@ -153,7 +153,17 @@ func (s Store) Scan(ctx context.Context) (ScanResult, error) {
 			res.Tasks += tasks
 		}
 		sort.Strings(signatures)
-		resolved, err := s.resolveVanished(ctx, tx, releaseID, version, signatures)
+		// A truncated scan did not read every served item, so a conflict whose
+		// items were not all read may still be present. Only conflicts whose
+		// items were all read can be resolved as no longer present.
+		var scope []string
+		if res.Truncated {
+			scope = make([]string, 0, len(items))
+			for _, it := range items {
+				scope = append(scope, it.uri)
+			}
+		}
+		resolved, err := s.resolveVanished(ctx, tx, releaseID, version, signatures, scope)
 		if err != nil {
 			return err
 		}
@@ -239,10 +249,15 @@ func (s Store) upsertConflict(ctx context.Context, tx pgx.Tx, releaseID, version
 	return opened, tasks, nil
 }
 
-func (s Store) resolveVanished(ctx context.Context, tx pgx.Tx, releaseID, version string, present []string) (int, error) {
+// resolveVanished resolves open conflicts whose signature is not in present.
+// A nil scope means every served item was read. Otherwise only conflicts whose
+// items are all in scope are considered: the rest were not read and may still
+// be present.
+func (s Store) resolveVanished(ctx context.Context, tx pgx.Tx, releaseID, version string, present, scope []string) (int, error) {
 	rows, err := tx.Query(ctx, `UPDATE claim_conflicts SET status='resolved', resolved_at=now(), resolved_by=$4, resolved_reason='no-longer-present', resolved_release_id=$2::uuid
-		WHERE workspace_id=$1 AND status IN ('open','acknowledged') AND NOT (signature = ANY($3::text[])) RETURNING id::text, signature, knowledge_uris[1]`,
-		s.Workspace, releaseID, present, ActorScan)
+		WHERE workspace_id=$1 AND status IN ('open','acknowledged') AND NOT (signature = ANY($3::text[]))
+		AND ($5::text[] IS NULL OR knowledge_uris <@ $5::text[]) RETURNING id::text, signature, knowledge_uris[1]`,
+		s.Workspace, releaseID, present, ActorScan, scope)
 	if err != nil {
 		return 0, err
 	}

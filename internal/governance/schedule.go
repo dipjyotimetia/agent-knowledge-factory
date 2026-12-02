@@ -12,8 +12,12 @@ import (
 
 // ScheduleResult reports one Schedule. Counts only.
 type ScheduleResult struct {
-	ReleaseID   string
-	Items       int
+	ReleaseID string
+	Items     int
+	// Truncated is set when the release has more lifecycle items than one
+	// run reads. Tasks are then never closed as item-removed: an unread item
+	// is not a removed one.
+	Truncated   bool
 	TasksOpened int
 	TasksClosed int
 	ReviewDue   int
@@ -54,11 +58,12 @@ func (s Store) Schedule(ctx context.Context) (ScheduleResult, error) {
 		}
 		res.ReleaseID = releaseID
 		rows, err := tx.Query(ctx, `SELECT uri, metadata->'lifecycle' FROM knowledge_items WHERE workspace_id=$1 AND git_sha=$2 AND approved AND status='stable'
-			AND metadata ? 'lifecycle' ORDER BY uri LIMIT $3`, s.Workspace, sha, MaxScanItems)
+			AND metadata ? 'lifecycle' ORDER BY uri LIMIT $3`, s.Workspace, sha, s.limit()+1)
 		if err != nil {
 			return err
 		}
 		current := map[string]lifecycle.Stored{}
+		read := 0
 		for rows.Next() {
 			var uri string
 			var raw []byte
@@ -66,6 +71,11 @@ func (s Store) Schedule(ctx context.Context) (ScheduleResult, error) {
 				rows.Close()
 				return err
 			}
+			if read >= s.limit() {
+				res.Truncated = true
+				break
+			}
+			read++
 			var st lifecycle.Stored
 			if json.Unmarshal(raw, &st) == nil {
 				current[uri] = st
@@ -126,14 +136,14 @@ func (s Store) Schedule(ctx context.Context) (ScheduleResult, error) {
 				}
 			}
 		}
-		closed, err := s.closeTasks(ctx, tx, current, version, releaseID, lead)
+		closed, err := s.closeTasks(ctx, tx, current, res.Truncated, version, releaseID, lead)
 		res.TasksClosed = closed
 		return err
 	})
 	return res, err
 }
 
-func (s Store) closeTasks(ctx context.Context, tx pgx.Tx, current map[string]lifecycle.Stored, version, releaseID string, lead time.Duration) (int, error) {
+func (s Store) closeTasks(ctx context.Context, tx pgx.Tx, current map[string]lifecycle.Stored, truncated bool, version, releaseID string, lead time.Duration) (int, error) {
 	rows, err := tx.Query(ctx, `SELECT id::text, knowledge_uri, due_at FROM review_tasks WHERE workspace_id=$1 AND kind='review-due' AND state<>'closed' ORDER BY created_at, id LIMIT 1000`, s.Workspace)
 	if err != nil {
 		return 0, err
@@ -160,6 +170,8 @@ func (s Store) closeTasks(ctx context.Context, tx pgx.Tx, current map[string]lif
 		st, present := current[t.uri]
 		reason := ""
 		switch {
+		case !present && truncated:
+			// Not read in this run, so not known to be removed.
 		case !present:
 			reason = "item-removed"
 		default:
