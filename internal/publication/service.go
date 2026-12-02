@@ -108,22 +108,19 @@ func (s *Service) engine() retrieval.Engine {
 	e := s.Retrieval
 	if e.Config.Mode == "" {
 		e.Config = retrieval.DefaultConfig()
-		if s.Index != nil && s.Index.Hybrid {
-			e.Config.Mode = retrieval.ModeHashedToken
-		}
 	}
 	return e
 }
 
 // evaluator identifies the retrieval evaluation a receipt was produced by. The
-// default modes keep their earlier identifier, so an upgrade does not
-// invalidate receipts. A section or vector ranking, and the benchmark, are
+// default lexical mode keeps its earlier identifier (the removed hashed-token
+// mode was "hybrid=true"), so an upgrade does not invalidate receipts. A section or vector ranking, and the benchmark, are
 // bound by the digest of the whole ranking configuration.
 func (s *Service) evaluator() string {
 	cfg := s.engine().Config
 	base := ""
-	if (cfg.Mode == retrieval.ModeLexical || cfg.Mode == retrieval.ModeHashedToken) && s.RetrievalCasesPath == "" {
-		base = Digest(fmt.Appendf(nil, "retrieval-v2/top-3/hybrid=%t", cfg.Mode == retrieval.ModeHashedToken))
+	if cfg.Mode == retrieval.ModeLexical && s.RetrievalCasesPath == "" {
+		base = Digest([]byte("retrieval-v2/top-3/hybrid=false"))
 	} else {
 		base = Digest(fmt.Appendf(nil, "retrieval-v3/top-3/%s/bench=%t", cfg.Digest(), s.RetrievalCasesPath != ""))
 	}

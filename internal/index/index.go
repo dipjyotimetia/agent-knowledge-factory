@@ -39,9 +39,8 @@ var ErrUnavailable = errors.New("retrieval is unavailable")
 
 // Service indexes one workspace at a time.
 type Service struct {
-	DB     *postgres.DB
-	Now    func() time.Time
-	Hybrid bool
+	DB  *postgres.DB
+	Now func() time.Time
 	// DataAccess is the workspace's data-access policy (KF-32). The zero value
 	// is the default policy.
 	DataAccess dataaccess.Policy
@@ -491,9 +490,6 @@ func (s *Service) queryHits(ctx context.Context, scope readScope, rawQuery strin
 	}
 	if len(hits) > limit {
 		hits = hits[:limit]
-	}
-	if s.Hybrid {
-		hits = Rerank(raw, hits)
 	}
 	if log {
 		if err := s.logQuery(ctx, scope.workspace, logged, len(hits)); err != nil {

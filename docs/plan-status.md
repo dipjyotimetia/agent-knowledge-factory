@@ -31,7 +31,7 @@ Specs for this section are `specs/KF-11.md` through `specs/KF-21.md`.
 - Trace import accepts JSON and OpenTelemetry GenAI attributes, with secret and simple PII redaction.
 - The cadence pass scans the corpus for conflicting claim patterns.
 - Notion and Slack are read-only allowlisted adapters. `publish.Directory` is a second writer. GitHub still opens pull requests.
-- `SEARCH_MODE=hybrid` reranks full-text hits by hashed-token overlap (KF-34 names it `hashed-token`; it is not a semantic embedding). pgvector itself is `docs/sql/pgvector.sql`, is not installed in CI and is not needed by the KF-34 vector mode.
+- `SEARCH_MODE=hybrid` reranked full-text hits by hashed-token overlap (KF-34 named it `hashed-token`). It was removed for lack of held-out gain and now fails at startup. pgvector itself is `docs/sql/pgvector.sql`, is not installed in CI and is not needed by the KF-34 vector mode.
 - `GET /v1/review` is a read-only authenticated view. It does not merge.
 
 ## KF-26 experience ingestion

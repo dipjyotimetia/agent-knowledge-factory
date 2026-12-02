@@ -25,7 +25,7 @@ func everyPath(t *testing.T, r *rig, releaseID, sha, query string) map[string][]
 	ctx := context.Background()
 	svc := r.reader(retrieval.DefaultConfig())
 	out := map[string][]string{}
-	for _, mode := range []retrieval.Mode{retrieval.ModeLexical, retrieval.ModeHashedToken, retrieval.ModeSections} {
+	for _, mode := range []retrieval.Mode{retrieval.ModeLexical, retrieval.ModeSections} {
 		e := r.engine(mode)
 		for name, src := range map[string]retrieval.Source{
 			"published": retrieval.PublishedSource(svc, r.ws),
@@ -264,7 +264,7 @@ func Test34BStaleSessionFailsAndNeverReadsHistory(t *testing.T) {
 		}
 	}
 	nextID, _ := r.install(map[string]string{"new.md": page("Ledger new", owned, "The new ledger says retry once.")})
-	for _, mode := range []retrieval.Mode{retrieval.ModeLexical, retrieval.ModeHashedToken, retrieval.ModeSections} {
+	for _, mode := range []retrieval.Mode{retrieval.ModeLexical, retrieval.ModeSections} {
 		e := r.engine(mode)
 		if _, err := e.Search(ctx, src, retrieval.SearchRequest{Query: "ledger", ReleaseSessionID: releaseID}); !errors.Is(err, index.ErrRevisionChanged) {
 			t.Fatalf("%s search with a stale session: %v", mode, err)

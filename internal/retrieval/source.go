@@ -12,8 +12,7 @@ import (
 // the one candidate or release it was bound to. Neither accepts a workspace,
 // candidate or revision from a request.
 type Source interface {
-	// Items is the whole-item full-text search used by the lexical and
-	// hashed-token modes.
+	// Items is the whole-item full-text search used by the lexical mode.
 	Items(ctx context.Context, query string, f index.Filter, limit int, session string) ([]index.Hit, index.ReleaseInfo, error)
 	Sections(ctx context.Context, q index.SectionQuery, session string) (index.SectionPool, error)
 	Vectors(ctx context.Context, q index.SectionQuery, spec index.EmbeddingSpec, scanCap int, session string) (index.VectorPool, error)

@@ -10,12 +10,11 @@ func env(values map[string]string) func(string) string {
 	return func(k string) string { return values[k] }
 }
 
-// 34-F: SEARCH_MODE keeps its earlier meaning. Unset is full-text search, hybrid
-// is the hashed-token reranker under its honest name, and a typo is an error and
-// never a silently different ranking.
+// 34-F: SEARCH_MODE keeps its earlier meaning. Unset is full-text search, and a
+// typo or a removed mode is an error and never a silently different ranking.
 func Test34FSearchModeEnvironment(t *testing.T) {
-	for in, want := range map[string]Mode{"": ModeLexical, "lexical": ModeLexical, "hybrid": ModeHashedToken, "HYBRID": ModeHashedToken,
-		"hashed-token": ModeHashedToken, "sections": ModeSections, "vector": ModeVector, "hybrid-rrf": ModeHybridRRF} {
+	for in, want := range map[string]Mode{"": ModeLexical, "lexical": ModeLexical, "fts": ModeLexical,
+		"sections": ModeSections, "vector": ModeVector, "hybrid-rrf": ModeHybridRRF} {
 		cfg, err := FromEnv(env(map[string]string{"SEARCH_MODE": in}))
 		if err != nil || cfg.Mode != want {
 			t.Fatalf("SEARCH_MODE=%q: %q %v", in, cfg.Mode, err)
@@ -40,6 +39,14 @@ func Test34FSearchModeEnvironment(t *testing.T) {
 		mutate(&c)
 		if c.Validate() == nil {
 			t.Fatalf("%s: NaN was accepted", name)
+		}
+	}
+	// The hashed-token rerank was removed. Its names fail at startup, name the
+	// replacements and are never aliased to another ranking.
+	for _, removed := range []string{"hybrid", "HYBRID", "hashed-token"} {
+		_, err := FromEnv(env(map[string]string{"SEARCH_MODE": removed}))
+		if err == nil || !strings.Contains(err.Error(), "removed") || !strings.Contains(err.Error(), "sections") || !strings.Contains(err.Error(), "hybrid-rrf") {
+			t.Fatalf("SEARCH_MODE=%s: %v", removed, err)
 		}
 	}
 	cfg, err := FromEnv(env(map[string]string{"SEARCH_MODE": "vector", "SEARCH_VECTOR_STRICT": "1", "SEARCH_SECTION_BYTES": "1024", "SEARCH_MIN_COVERAGE": "0.6"}))

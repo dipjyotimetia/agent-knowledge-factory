@@ -39,11 +39,6 @@ const (
 	// ModeLexical is PostgreSQL full-text search over whole items. It is the
 	// default and the baseline every other mode is measured against.
 	ModeLexical Mode = "lexical"
-	// ModeHashedToken is full-text search whose top items are reordered by the
-	// cosine of 64-bucket hashed token counts. It measures token overlap. It
-	// is not a semantic embedding and does not recall by meaning. The legacy
-	// name SEARCH_MODE=hybrid selects it.
-	ModeHashedToken Mode = "hashed-token"
 	// ModeSections ranks sections of items: heading and title weighting, exact
 	// symbol matches and a coverage threshold that lets a query find nothing.
 	ModeSections Mode = "sections"
@@ -52,10 +47,8 @@ const (
 	// provider and an approved data policy. It never reports itself active
 	// when it is not.
 	ModeVector Mode = "vector"
-	// ModeHybridRRF is the same reciprocal rank fusion as ModeVector. The name
-	// is separate from SEARCH_MODE=hybrid, which remains the hashed-token
-	// rerank. Lexical search stays the default until a held-out comparison
-	// shows a gain.
+	// ModeHybridRRF is the same reciprocal rank fusion as ModeVector. Lexical
+	// search stays the default until a held-out comparison shows a gain.
 	ModeHybridRRF Mode = "hybrid-rrf"
 )
 
@@ -117,7 +110,7 @@ func DefaultConfig() Config {
 // within bounds.
 func (c Config) Validate() error {
 	switch c.Mode {
-	case ModeLexical, ModeHashedToken, ModeSections, ModeVector, ModeHybridRRF:
+	case ModeLexical, ModeSections, ModeVector, ModeHybridRRF:
 	default:
 		return fmt.Errorf("unknown search mode %q", c.Mode)
 	}
@@ -167,7 +160,7 @@ func (c Config) ID() string {
 // FromEnv reads SEARCH_MODE and the optional bounds. An unknown mode is an
 // error: a typo must not silently serve a different ranking.
 //
-//	SEARCH_MODE            lexical (default) | hashed-token | hybrid | sections | vector | hybrid-rrf
+//	SEARCH_MODE            lexical (default) | sections | vector | hybrid-rrf
 //	SEARCH_SECTION_BYTES   index-time section size
 //	SEARCH_MIN_COVERAGE    0..1
 //	SEARCH_VECTOR_STRICT   1 makes an unavailable vector path an error
@@ -176,7 +169,10 @@ func FromEnv(getenv func(string) string) (Config, error) {
 	switch raw := strings.ToLower(strings.TrimSpace(getenv("SEARCH_MODE"))); raw {
 	case "", "lexical", "fts":
 	case "hybrid", "hashed-token":
-		cfg.Mode = ModeHashedToken
+		// The hashed-token rerank was removed: it showed no held-out gain over
+		// lexical search. The old names are refused, never aliased to another
+		// ranking, so a deployment notices and chooses.
+		return Config{}, fmt.Errorf("SEARCH_MODE %q was removed (the hashed-token rerank); use lexical, sections or hybrid-rrf", raw)
 	case "sections":
 		cfg.Mode = ModeSections
 	case "vector":
@@ -211,7 +207,6 @@ func FromEnv(getenv func(string) string) (Config, error) {
 // service that serves both the published and the evaluation readers, so they
 // cannot disagree.
 func (c Config) Apply(svc *index.Service) {
-	svc.Hybrid = c.Mode == ModeHashedToken
 	svc.SectionBytes = c.SectionBytes
 }
 

@@ -11,8 +11,7 @@ import (
 
 // 34-F: the existing banking retrieval evaluation (examples/banking/tests/cases.json)
 // still passes under every ranking mode. No case that the full-text baseline
-// answers is lost by section ranking or by the hashed-token reranker, and no
-// mode adds a critical regression.
+// answers is lost by section ranking, and no mode adds a critical failure.
 func Test34FExistingRetrievalEvaluationIsNotRegressed(t *testing.T) {
 	cases, err := evaluations.Load(filepath.Join(repoRoot(t), "examples/banking/tests/cases.json"))
 	if err != nil {
@@ -53,7 +52,7 @@ func Test34FExistingRetrievalEvaluationIsNotRegressed(t *testing.T) {
 		t.Fatalf("the evaluation has %d documentation-gap cases, want 11", baseline.Passed+baseline.Failed)
 	}
 	t.Logf("lexical baseline: passed=%d failed=%d critical_failures=%d", baseline.Passed, baseline.Failed, baseline.CriticalFailures)
-	for _, mode := range []retrieval.Mode{retrieval.ModeHashedToken, retrieval.ModeSections} {
+	for _, mode := range []retrieval.Mode{retrieval.ModeSections} {
 		got := run(mode)
 		t.Logf("%s: passed=%d failed=%d critical_failures=%d", mode, got.Passed, got.Failed, got.CriticalFailures)
 		if got.Passed < baseline.Passed || got.CriticalFailures > baseline.CriticalFailures {
