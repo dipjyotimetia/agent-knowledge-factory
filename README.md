@@ -58,7 +58,7 @@ Two agents report stale movement-event deduplication guidance. The curator uses 
 
 - [Operations guide](docs/operations-guide.md) for environment variables, workspace setup, CLI commands, and HTTP endpoints.
 - [Security](docs/security.md) and the [GitHub App runbook](docs/runbooks/github-app.md) before configuring a live knowledge repository or credentials.
-- [Architecture decisions](docs/adr/), [evaluation](docs/evaluation.md), and [implementation status](docs/plan-status.md) for design context and coverage.
+- [Architecture decisions](docs/adr/), and [evaluation](docs/evaluation.md) for design context and coverage. The `specs/` directory holds the historical KF-01 to KF-38 implementation specs.
 - [Banking showcase runbook](docs/runbooks/banking-showcase.md) and the [V2 release checklist](docs/release-checklist-v2.md).
 
 Licensed under [Apache-2.0](LICENSE).

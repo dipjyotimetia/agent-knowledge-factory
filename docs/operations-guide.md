@@ -831,9 +831,8 @@ Shipped here: stdio MCP, the control API, Postgres full text, GitHub, Notion and
 
 OTLP export of traces and metrics is off until `OTEL_EXPORTER_OTLP_ENDPOINT` is set ([one process per workspace](runbooks/one-workspace.md)). Experience import still reads a JSON file named by `trace_ref`. Search stays full text unless `SEARCH_MODE` selects another mode (see [Retrieval](runbooks/retrieval.md)). Migration 028 applies `docs/sql/pgvector.sql` and CI uses the Postgres 18 pgvector image. Lexical search stays the default.
 
-Still deferred, from `docs/plan-status.md`:
+Still deferred:
 
-- Streamable HTTP MCP.
 - Kubernetes manifests.
 - A graph database, and a required pgvector install.
 - Model training.

@@ -46,8 +46,10 @@ demo-v2:
 db-init:
 	psql -d akf -v ON_ERROR_STOP=1 -c "DO \$$\$$ BEGIN CREATE ROLE akf_app LOGIN PASSWORD 'akf' NOSUPERUSER NOBYPASSRLS; EXCEPTION WHEN duplicate_object THEN NULL; END \$$\$$;"
 	psql -d akf -v ON_ERROR_STOP=1 -c "GRANT CONNECT ON DATABASE akf TO akf_app"
+	psql -d akf -v ON_ERROR_STOP=1 -c "GRANT USAGE ON SCHEMA public TO akf_app"
 	psql -d akf -v ON_ERROR_STOP=1 -c "DO \$$\$$ BEGIN CREATE ROLE akf_operator LOGIN PASSWORD 'akf' NOSUPERUSER NOBYPASSRLS; EXCEPTION WHEN duplicate_object THEN NULL; END \$$\$$;"
 	psql -d akf -v ON_ERROR_STOP=1 -c "GRANT CONNECT ON DATABASE akf TO akf_operator"
+	psql -d akf -v ON_ERROR_STOP=1 -c "GRANT USAGE ON SCHEMA public TO akf_operator"
 
 dev-up:
 	docker compose -f deployments/compose.yaml up -d postgres temporal-postgres temporal temporal-ui factoryd factory-worker

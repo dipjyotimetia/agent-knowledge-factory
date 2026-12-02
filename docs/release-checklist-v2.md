@@ -4,7 +4,7 @@ Status: pending the first tagged V2 release.
 
 This is the integrated release gate of V2 (`specs/V2-IMPLEMENTATION.md` section 10). It is a checklist for a person to complete before KF-38 is merged or V2 is called ready. Nothing here is signed off: a box is ticked by the release owner after looking at the evidence named beside it. It claims what the code and tests show, and nothing about environments nobody ran.
 
-Evidence for the run recorded in [Plan status](plan-status.md#kf-38-v2-integrated-banking-showcase-release-gate) was produced on a developer machine against PostgreSQL 18 in Docker and a local `temporal server start-dev`. It is not a production environment.
+Evidence for the run recorded in the [banking showcase runbook](runbooks/banking-showcase.md) was produced on a developer machine against PostgreSQL 18 in Docker and a local `temporal server start-dev`. It is not a production environment.
 
 ## 1. Pull requests and acceptance IDs
 
