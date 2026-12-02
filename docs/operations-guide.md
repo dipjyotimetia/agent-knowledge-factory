@@ -67,9 +67,9 @@ On `workspace.default_branch` (the field defaults to `main`; `AKF_DEFAULT_BRANCH
 - Require a pull request before merging.
 - Require a review from code owners.
 - Dismiss stale reviews when new commits are pushed.
-- Do not let the GitHub App bypass the ruleset.
-- Do not grant the app a workflow that merges, and do not grant Administration.
-- Leave auto-merge off for the app's pull requests if the repository enables auto-merge globally.
+- Do not let the GitHub App bypass the ruleset. GitHub cannot scope a bypass to non-skill paths, so a bypass is never the way to auto-merge.
+- Do not grant the app Administration.
+- Non-skill auto-merge is off unless `publication.auto_merge_non_skill` is set. The manual GitHub settings for that flag are in [ADR 0009](adr/0009-non-skill-auto-merge.md). `AKF_AUTO_MERGE_KILL=1` stops it. Skills and scripts always wait for a person.
 
 The factory opens the pull request with base set to that branch (`internal/publish/github.go`). A push webhook reconciles only `refs/heads/<that branch>`.
 
@@ -273,7 +273,8 @@ Process environment overrides the YAML file passed with `-config`, `--config`, o
 | `AKF_GITHUB_TIMEOUT` | HTTP timeout for GitHub App and API calls | `30s` | `30s` |
 | `AKF_PUBLICATION_MAX_ATTEMPTS` | Transient publication failures before `retry-exhausted` | `20` | `20` |
 | `AKF_RETENTION_BATCH` | Rows deleted per retention batch | `1000` | `1000` |
-| `AKF_REQUIRE_BRANCH_RULESET` | Worker refuses to start unless the knowledge-repo ruleset cannot be bypassed. `0` is accepted only with `AKF_DEV` | `1` | `1` |
+| `AKF_REQUIRE_BRANCH_RULESET` | Worker refuses to start unless the knowledge-repo ruleset cannot be bypassed. `0` is accepted only with `AKF_DEV`. With non-skill auto-merge on, the check also requires code owners, status checks and zero blanket approvals | `1` | `1` |
+| `AKF_AUTO_MERGE_KILL` | Forces non-skill auto-merge off and disables a pending GitHub auto-merge. It cannot turn the feature on | unset | unset |
 | `AKF_MIGRATE_ON_START` | factoryd applies migrations from the installer URL. `0` leaves that to `kfactory init` | `1` | `1` |
 | `AKF_ALLOW_OUT_OF_ORDER_MIGRATIONS` | `1` lets Migrate apply a file sorted before the highest applied version | off | unset |
 | `AKF_REQUIRE_LIVE` | Test-only. `1` fails a live Temporal test that would otherwise skip | unset | `1` in the CI temporal job |

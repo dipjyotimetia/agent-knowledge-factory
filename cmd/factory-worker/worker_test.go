@@ -104,7 +104,7 @@ func TestWorkerHelpers(t *testing.T) {
 	cancel()
 	pollInvestigations(ctx, log, workflows.AttemptStarter{})
 	pollPublications(ctx, log, nil)
-	enqueueReconciliation(ctx, log, nil)
+	enqueueReconciliation(ctx, log, nil, false)
 }
 
 func TestPublicationLogSkipsHeldAndCanceled(t *testing.T) {

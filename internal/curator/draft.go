@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/policy"
 )
@@ -27,14 +28,17 @@ type Draft struct {
 	AbstainReason    string           `json:"abstain_reason"`
 }
 
-// DraftOp is one create, replace or delete. Replace uses exact hunks.
+// DraftOp is one create, replace or retire. Replace uses exact hunks. Retire
+// names a reason. The server writes the tombstone. The model does not.
 type DraftOp struct {
-	Op         string      `json:"op"`
-	Path       string      `json:"path"`
-	OldDigest  string      `json:"old_digest"`
-	NewContent string      `json:"new_content"`
-	Hunks      []DraftHunk `json:"hunks"`
-	ClaimIDs   []string    `json:"claim_ids"`
+	Op           string      `json:"op"`
+	Path         string      `json:"path"`
+	OldDigest    string      `json:"old_digest"`
+	NewContent   string      `json:"new_content"`
+	Hunks        []DraftHunk `json:"hunks"`
+	ClaimIDs     []string    `json:"claim_ids"`
+	RetireReason string      `json:"retire_reason"`
+	SupersededBy string      `json:"superseded_by"`
 }
 
 // DraftHunk replaces one exact occurrence of Old.
@@ -72,9 +76,11 @@ type BuildEnv struct {
 	Model   string
 	// DataAccess configures contract validation (KF-32). Nil is the default.
 	DataAccess *DataAccessGate
+	// Clock stamps a retire decision. Nil uses the current UTC time.
+	Clock func() time.Time
 }
 
-var draftDecisions = map[string]bool{DecisionUpdate: true, DecisionCreateSkill: true, DecisionNoChange: true,
+var draftDecisions = map[string]bool{DecisionUpdate: true, DecisionCreateSkill: true, DecisionRetire: true, DecisionNoChange: true,
 	DecisionInsufficient: true, DecisionEscalate: true}
 
 // BuildDecision turns an untrusted draft into a grounded decision, or reports
@@ -110,6 +116,9 @@ func BuildDecision(ctx context.Context, env BuildEnv, d Draft) (ProposalDecision
 	}
 	out.ExperienceIDs, out.FeedbackIDs = d.ExperienceIDs, d.FeedbackIDs
 	out.EvaluationIntent = boundIntent(d.EvaluationIntent)
+	if d.Decision == DecisionRetire {
+		return buildRetireDecision(env, d, out)
+	}
 	if d.Decision != DecisionUpdate && d.Decision != DecisionCreateSkill {
 		if len(d.Operations) > 0 || len(d.Claims) > 0 {
 			return ProposalDecision{}, violate("unexpected-edits", "a decision without edits carries operations or claims")
@@ -181,7 +190,7 @@ func scanDraftText(d Draft) *Violation {
 	add(d.AffectedURIs...)
 	add(d.EvaluationIntent.Queries...)
 	for _, op := range d.Operations {
-		add(op.Path, op.NewContent)
+		add(op.Path, op.NewContent, op.RetireReason, op.SupersededBy)
 		for _, h := range op.Hunks {
 			add(h.Old, h.New)
 		}
@@ -348,7 +357,7 @@ func buildOperation(s *Session, op DraftOp) ([]Edit, Operation, *Violation) {
 		summary.Hunks = len(edits)
 		return edits, summary, nil
 	case "delete":
-		return nil, summary, violate("delete-unsupported", "deleting files is not supported by the publisher")
+		return nil, summary, violate("delete-unsupported", "deleting files is not supported; retire leaves a tombstone")
 	default:
 		return nil, summary, violate("operation-shape", "operation must be create or replace")
 	}
@@ -373,4 +382,46 @@ func checkSkillOps(edits []Edit, files map[string]string) *Violation {
 		return violate("operation-shape", "create-skill needs a SKILL.md")
 	}
 	return nil
+}
+
+func buildRetireDecision(env BuildEnv, d Draft, base ProposalDecision) (ProposalDecision, *Violation) {
+	if env.Session == nil {
+		return ProposalDecision{}, violate("retire-shape", "retire has no pinned tree")
+	}
+	if len(d.Operations) != 1 || d.Operations[0].Op != "retire" {
+		return ProposalDecision{}, violate("operation-shape", "retire needs exactly one retire operation")
+	}
+	op := d.Operations[0]
+	if v := env.Paths.CheckPath(op.Path); v != nil {
+		return ProposalDecision{}, v
+	}
+	query := ""
+	if len(base.EvaluationIntent.Queries) > 0 {
+		query = base.EvaluationIntent.Queries[0]
+	}
+	now := time.Now
+	if env.Clock != nil {
+		now = env.Clock
+	}
+	built, v := BuildRetire(env.Session.Base.Files, RetireSpec{
+		Path: op.Path, Reason: op.RetireReason, SupersededBy: op.SupersededBy,
+		LastVerified: now().UTC(), Query: query,
+	})
+	if v != nil {
+		return ProposalDecision{}, v
+	}
+	built.Method = "model"
+	built.Model = base.Model
+	built.PromptVersion = base.PromptVersion
+	built.BaseSHA = base.BaseSHA
+	built.BaseTreeDigest = base.BaseTreeDigest
+	built.Rationale = base.Rationale
+	built.Uncertainty = base.Uncertainty
+	built.ExperienceIDs = base.ExperienceIDs
+	built.FeedbackIDs = base.FeedbackIDs
+	built.EvaluationIntent = base.EvaluationIntent
+	if base.Risk == "high" || d.Risk == "high" {
+		built.Risk = "high"
+	}
+	return built, nil
 }

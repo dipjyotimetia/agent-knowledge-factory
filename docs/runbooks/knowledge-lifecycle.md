@@ -13,7 +13,7 @@ All fields are optional OKF extensions under the `x-akf-` namespace, so an OKF v
 | `x-akf-scope` | `workspace` (default) or a narrower `team:`, `project:`, `service:` or `user:` scope. A narrower scope is never served workspace-wide. Anything else is invalid and refused. |
 | `x-akf-valid-from`, `x-akf-valid-until` | RFC 3339 instant or `YYYY-MM-DD`. The item is served in `[valid-from, valid-until)`. `valid-until` must be later than `valid-from`. |
 | `x-akf-review-due` | When a person must have reviewed the item again. |
-| `x-akf-supersedes` | List of items this one replaces (id, path or `kb://` URI). Each must be in the tree and there must be no cycle. The older item's `status` is changed in Git by a reviewed pull request. Nothing edits it. |
+| `x-akf-supersedes` | List of items this one replaces (id, path or `kb://` URI). Each must be in the tree and there must be no cycle. The older item's `status` is changed in Git by a pull request. A curator `retire` decision is one way to do that: it writes a tombstone (`status: deprecated`, or `x-akf-status: retired` on a skill) with a reason and a last-verified stamp, and it does not delete the path. A skill retirement waits for a person. A non-skill retirement follows [ADR 0009](../adr/0009-non-skill-auto-merge.md) when that flag is on. Nothing deletes the file in place. |
 | `x-akf-criticality` | `critical` raises the stale policy for this item. It cannot lower it. |
 | `x-akf-id` | An explicit stable id. Two items with one id or one URI are refused. |
 | `x-akf-claims` | Up to 20 declared claims: `predicate`, `value`, `quote` (exact text in the item), optional `subject`, `scope`, `valid_from`, `valid_until`. |

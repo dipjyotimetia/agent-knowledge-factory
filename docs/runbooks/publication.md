@@ -67,3 +67,19 @@ Bootstrap requires each indexed concept to cite an available, pinned source
 classified as contract or policy. When the suite, source policy, or evaluator
 changes, the worker evaluates the current Git SHA against the new inputs and
 records a new receipt before treating it as current.
+
+## Non-skill auto-merge and revert
+
+`publication.auto_merge_non_skill` defaults to false. Skills and scripts are
+never included. The gates, the kill switch and the GitHub settings are in
+[ADR 0009](../adr/0009-non-skill-auto-merge.md).
+
+To stop further auto-merge, set `AKF_AUTO_MERGE_KILL=1` and restart the worker.
+The next review check disables a GitHub auto-merge that has not completed.
+
+To undo a change that already merged:
+
+1. Open a human pull request that reverts the squash commit. The App does not push that revert.
+2. If the tree was promoted, run `kfactory publication rollback` (or quarantine) from an operator workstation. The command reads the persisted hold and generation. It is not available on the HTTP API, MCP, or the worker.
+
+The audit actions are `non-skill-auto-merge-enabled`, `non-skill-auto-merge-disabled` and `non-skill-auto-merge-refused`. They record the reason code, the pull request number and counts. They do not record file text. A retire proposal records `knowledge-retire-proposed`.

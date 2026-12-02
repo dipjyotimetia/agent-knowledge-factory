@@ -204,7 +204,12 @@ func Test28DecisionSchemaAgreesWithTheGoType(t *testing.T) {
 		Operations: []curator.Operation{{Kind: "replace", Path: "a.md", Hunks: 1, Bytes: 1, ClaimIDs: []string{"c1"}}}}
 	abstain := curator.ProposalDecision{SchemaVersion: curator.SchemaVersion, Decision: curator.DecisionInsufficient, Method: "none", AbstainReason: curator.ReasonBudget,
 		Summary: "stopped", Risk: "low", Budget: curator.BudgetUse{ModelCalls: 4, Exhausted: "model-calls"}}
-	for name, d := range map[string]curator.ProposalDecision{"update": update, "abstention": abstain} {
+	retire := curator.ProposalDecision{SchemaVersion: curator.SchemaVersion, Decision: curator.DecisionRetire, Method: "retire", Summary: "retire notes/a.md (stale)", Risk: "medium",
+		BaseSHA: "sha", BaseTreeDigest: "tree", EvaluationIntent: curator.EvaluationIntent{Queries: []string{"payment limit"}},
+		Edits:      []curator.Edit{{Path: "notes/a.md", Old: "o", New: "n"}},
+		Claims:     []curator.Claim{{Claim: "Retire notes/a.md because stale.", EvidenceIDs: []string{"pinned-tree"}, ID: "retire", Subject: "notes/a.md", Predicate: "retired-because", Value: "stale", Scope: "workspace"}},
+		Operations: []curator.Operation{{Kind: "replace", Path: "notes/a.md", Bytes: 1, ClaimIDs: []string{"retire"}}}}
+	for name, d := range map[string]curator.ProposalDecision{"update": update, "abstention": abstain, "retire": retire} {
 		if err := schema.Validate(roundTrip(d)); err != nil {
 			t.Errorf("%s: %v", name, err)
 		}

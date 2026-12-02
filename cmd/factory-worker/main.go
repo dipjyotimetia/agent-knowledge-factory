@@ -101,7 +101,7 @@ func main() {
 		log.Error("github app", "err", err)
 		os.Exit(1)
 	}
-	if err := verifyForge(ctx, log, releases.Forge, os.Getenv); err != nil {
+	if err := verifyForge(ctx, log, releases.Forge, os.Getenv, cfg.Publication.AutoMergeNonSkill); err != nil {
 		log.Error("branch ruleset", "err", err)
 		telemetry.BranchRulesetProtected.Set(0)
 		os.Exit(1)
@@ -134,6 +134,12 @@ func main() {
 		os.Exit(1)
 	}
 	steps := workflows.Steps{
+		AutoMerge: publish.AutoMergePolicy{
+			Enabled:  cfg.Publication.AutoMergeNonSkill,
+			Killed:   envOn(os.Getenv("AKF_AUTO_MERGE_KILL")),
+			MaxFiles: cfg.Publication.AutoMergeMaxFiles,
+			MaxBytes: cfg.Publication.AutoMergeMaxBytes,
+		},
 		DataAccess:       contractPolicy,
 		Workspace:        cfg.Workspace.ID,
 		KnowledgeRoot:    cfg.Workspace.KnowledgeRoot,
@@ -210,7 +216,7 @@ func main() {
 		go pollInvestigations(workerCtx, log, starter)
 	}
 	log.Info("polling", "queue", queue, "rules", len(rules))
-	go enqueueReconciliation(workerCtx, log, releases)
+	go enqueueReconciliation(workerCtx, log, releases, cfg.Publication.AutoMergeNonSkill)
 
 	if err := w.Run(worker.InterruptCh()); err != nil {
 		log.Error("worker", "err", err)
@@ -440,7 +446,7 @@ func pollInvestigations(ctx context.Context, log *slog.Logger, starter workflows
 	}
 }
 
-func enqueueReconciliation(ctx context.Context, log *slog.Logger, service *publication.Service) {
+func enqueueReconciliation(ctx context.Context, log *slog.Logger, service *publication.Service, autoMerge bool) {
 	ticker := time.NewTicker(time.Minute)
 	defer ticker.Stop()
 	nextRules := time.Now().Add(6 * time.Hour)
@@ -460,7 +466,7 @@ func enqueueReconciliation(ctx context.Context, log *slog.Logger, service *publi
 			}
 			nextRules = time.Now().Add(6 * time.Hour)
 			check, cancelCheck := context.WithTimeout(ctx, 30*time.Second)
-			err = verifyForge(check, log, service.Forge, os.Getenv)
+			err = verifyForge(check, log, service.Forge, os.Getenv, autoMerge)
 			cancelCheck()
 			if err != nil {
 				log.Error("branch ruleset", "err", err)
@@ -474,7 +480,11 @@ func enqueueReconciliation(ctx context.Context, log *slog.Logger, service *publi
 
 // verifyForge refuses to run unless a ruleset on the default branch blocks the
 // App. AKF_REQUIRE_BRANCH_RULESET defaults to 1. 0 is accepted only with AKF_DEV.
-func verifyForge(ctx context.Context, log *slog.Logger, forge publish.Forge, getenv func(string) string) error {
+// When non-skill auto-merge is configured, the same check also requires code
+// owners on skills and scripts, required status checks, and zero blanket
+// approvals. The App must still be unable to bypass. The kill switch does not
+// relax the check.
+func verifyForge(ctx context.Context, log *slog.Logger, forge publish.Forge, getenv func(string) string, autoMerge bool) error {
 	if getenv == nil {
 		getenv = func(string) string { return "" }
 	}
@@ -493,7 +503,10 @@ func verifyForge(ctx context.Context, log *slog.Logger, forge publish.Forge, get
 	if !ok || gh == nil {
 		return errors.New("branch ruleset check requires the GitHub App forge")
 	}
-	return gh.VerifyNoBypass(ctx)
+	if autoMerge && envOn(getenv("AKF_AUTO_MERGE_KILL")) {
+		log.Warn("non-skill auto-merge kill switch is on")
+	}
+	return gh.VerifyPublicationRules(ctx, publish.RulesPolicy{AutoMergeNonSkill: autoMerge})
 }
 
 func envOn(value string) bool {

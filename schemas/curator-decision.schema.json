@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://github.com/dipjyotimetia/agent-knowledge-factory/schemas/curator-decision.schema.json",
   "title": "Curator decision",
-  "description": "The structured, evidence-backed result of one bounded curator investigation (KF-28). It holds a concise summary, never a prompt or hidden reasoning. Only update and create-skill carry operations and claims. Every claim cites exact evidence spans by snapshot, digest, byte range and quote hash.",
+  "description": "The structured, evidence-backed result of one bounded curator investigation (KF-28). It holds a concise summary, never a prompt or hidden reasoning. update, create-skill and retire carry operations and claims. Retire tombstones a file and does not delete it. Every normative claim cites exact evidence spans by snapshot, digest, byte range and quote hash.",
   "type": "object",
   "additionalProperties": false,
   "required": [
@@ -24,6 +24,7 @@
       "enum": [
         "update",
         "create-skill",
+        "retire",
         "no-change",
         "insufficient-evidence",
         "escalate"
@@ -35,6 +36,8 @@
         "model",
         "legacy-model",
         "procedure",
+        "steering",
+        "retire",
         "none"
       ]
     },
@@ -331,7 +334,8 @@
           "decision": {
             "enum": [
               "update",
-              "create-skill"
+              "create-skill",
+              "retire"
             ]
           }
         }

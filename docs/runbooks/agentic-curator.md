@@ -64,7 +64,7 @@ curation:
 
 The API key is `AKF_MODEL_API_KEY`. The key alone enables nothing. Both `enabled` and `allow_data_transfer` must be true before any content leaves the process. With the data policy off the attempt abstains with `data-policy` and sends nothing. The base URL must be HTTPS (loopback may use HTTP), redirects are not followed, and a prompt that matches a secret pattern is refused before it is sent.
 
-Only authoritative sources (`contract`, `policy`) and the workspace's own pinned knowledge are sent. Secondary evidence, anything that matches a secret pattern, raw traces and evaluation golden answers are not sent. All outside text is wrapped in a block whose delimiter carries the SHA-256 of its content, so it cannot close its own block. Prompt version: `akf-curator/1` (`curator.PromptVersion`). Any change to the system prompt or the action schema changes it, and it is stored on the decision.
+Only authoritative sources (`contract`, `policy`) and the workspace's own pinned knowledge are sent. Secondary evidence, anything that matches a secret pattern, raw traces and evaluation golden answers are not sent. All outside text is wrapped in a block whose delimiter carries the SHA-256 of its content, so it cannot close its own block. Prompt version: `akf-curator/2` (`curator.PromptVersion`). Any change to the system prompt or the action schema changes it, and it is stored on the decision. `retire` is a decision in this version. It tombstones a file. It does not delete it.
 
 ### Supported provider interface
 

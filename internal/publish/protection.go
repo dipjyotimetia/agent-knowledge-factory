@@ -11,12 +11,21 @@ import (
 	"strings"
 )
 
-// ErrUnprotected means the default branch ruleset is missing or the App can bypass it.
+// ErrUnprotected means the default branch ruleset is missing, the App can bypass
+// it, or auto-merge is enabled without the non-skill rules.
 var ErrUnprotected = errors.New("branch ruleset does not block the app")
 
+// RulesPolicy is what the worker asks the ruleset check to prove.
+// AutoMergeNonSkill adds the checks that make opt-in auto-merge safe.
+// It never grants the App a bypass.
+type RulesPolicy struct {
+	AutoMergeNonSkill bool
+}
+
 type branchRule struct {
-	Type      string `json:"type"`
-	RulesetID int64  `json:"ruleset_id"`
+	Type       string          `json:"type"`
+	RulesetID  int64           `json:"ruleset_id"`
+	Parameters json.RawMessage `json:"parameters"`
 }
 
 // VerifyNoBypass reads the rules that apply to the default branch and the
@@ -24,40 +33,46 @@ type branchRule struct {
 // force pushes, and the App's own view of each ruleset must report that it
 // can never bypass. Classic branch protection is not visible here.
 func (g *GitHub) VerifyNoBypass(ctx context.Context) error {
-	branch, err := g.branch()
+	return g.VerifyPublicationRules(ctx, RulesPolicy{})
+}
+
+// VerifyPublicationRules is VerifyNoBypass, plus the non-skill auto-merge
+// rules when that policy is on. The App must still be unable to bypass.
+// GitHub cannot scope a bypass to file paths, so a bypass is never accepted.
+func (g *GitHub) VerifyPublicationRules(ctx context.Context, policy RulesPolicy) error {
+	rules, err := g.branchRules(ctx)
 	if err != nil {
 		return err
 	}
-	raw, status, err := g.requestRaw(ctx, http.MethodGet, g.repoPath("/rules/branches/"+url.PathEscape(branch)), nil)
-	if err != nil {
-		return err
-	}
-	if status == http.StatusNotFound {
-		return fmt.Errorf("%w: branch rules not found", ErrUnprotected)
-	}
-	if status != http.StatusOK {
-		return fmt.Errorf("%w: branch rules status %d", ErrUnprotected, status)
-	}
-	var rules []branchRule
-	if err := json.Unmarshal(raw, &rules); err != nil {
-		return fmt.Errorf("%w: branch rules", ErrUnprotected)
-	}
-	have := map[string]bool{}
+	have := map[string]branchRule{}
 	ids := map[int64]struct{}{}
 	for _, rule := range rules {
-		have[rule.Type] = true
+		have[rule.Type] = rule
 		if rule.RulesetID != 0 {
 			ids[rule.RulesetID] = struct{}{}
 		}
 	}
 	var missing []string
 	for _, name := range []string{"pull_request", "non_fast_forward"} {
-		if !have[name] {
+		if _, ok := have[name]; !ok {
 			missing = append(missing, name)
+		}
+	}
+	if policy.AutoMergeNonSkill {
+		if _, ok := have["required_status_checks"]; !ok {
+			missing = append(missing, "required_status_checks")
 		}
 	}
 	if len(missing) > 0 {
 		return fmt.Errorf("%w: missing %s", ErrUnprotected, strings.Join(missing, ","))
+	}
+	if policy.AutoMergeNonSkill {
+		if err := checkPullRequestRule(have["pull_request"]); err != nil {
+			return err
+		}
+		if err := checkStatusRule(have["required_status_checks"]); err != nil {
+			return err
+		}
 	}
 	if len(ids) == 0 {
 		return fmt.Errorf("%w: no ruleset", ErrUnprotected)
@@ -87,6 +102,60 @@ func (g *GitHub) VerifyNoBypass(ctx context.Context) error {
 		if body.Bypass != "never" {
 			return fmt.Errorf("%w: ruleset %d bypass %s", ErrUnprotected, id, body.Bypass)
 		}
+	}
+	if policy.AutoMergeNonSkill {
+		return g.verifyCodeOwners(ctx)
+	}
+	return nil
+}
+
+func (g *GitHub) branchRules(ctx context.Context) ([]branchRule, error) {
+	branch, err := g.branch()
+	if err != nil {
+		return nil, err
+	}
+	raw, status, err := g.requestRaw(ctx, http.MethodGet, g.repoPath("/rules/branches/"+url.PathEscape(branch)), nil)
+	if err != nil {
+		return nil, err
+	}
+	if status == http.StatusNotFound {
+		return nil, fmt.Errorf("%w: branch rules not found", ErrUnprotected)
+	}
+	if status != http.StatusOK {
+		return nil, fmt.Errorf("%w: branch rules status %d", ErrUnprotected, status)
+	}
+	var rules []branchRule
+	if err := json.Unmarshal(raw, &rules); err != nil {
+		return nil, fmt.Errorf("%w: branch rules", ErrUnprotected)
+	}
+	return rules, nil
+}
+
+func checkPullRequestRule(rule branchRule) error {
+	var params struct {
+		Approvals int  `json:"required_approving_review_count"`
+		Owners    bool `json:"require_code_owner_review"`
+	}
+	if len(rule.Parameters) == 0 || json.Unmarshal(rule.Parameters, &params) != nil {
+		return fmt.Errorf("%w: pull request rule has no parameters", ErrUnprotected)
+	}
+	if !params.Owners {
+		return fmt.Errorf("%w: code owner review is not required", ErrUnprotected)
+	}
+	if params.Approvals != 0 {
+		return fmt.Errorf("%w: required approvals must be 0 so non-skill changes are not waiting on a blanket review", ErrUnprotected)
+	}
+	return nil
+}
+
+func checkStatusRule(rule branchRule) error {
+	var params struct {
+		Checks []struct {
+			Context string `json:"context"`
+		} `json:"required_status_checks"`
+	}
+	if len(rule.Parameters) == 0 || json.Unmarshal(rule.Parameters, &params) != nil || len(params.Checks) == 0 || strings.TrimSpace(params.Checks[0].Context) == "" {
+		return fmt.Errorf("%w: required status checks are empty", ErrUnprotected)
 	}
 	return nil
 }

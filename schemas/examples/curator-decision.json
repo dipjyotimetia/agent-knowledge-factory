@@ -60,6 +60,6 @@
   ],
   "target_knowledge_paths": ["runbooks/pallet-labelling.md"],
   "model": "fake-model",
-  "prompt_version": "akf-curator/1",
+  "prompt_version": "akf-curator/2",
   "budget": {"model_calls": 1, "source_fetches": 0, "tool_steps": 1, "tokens": 480, "evidence_bytes": 295}
 }

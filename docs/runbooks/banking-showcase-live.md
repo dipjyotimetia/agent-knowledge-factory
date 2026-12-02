@@ -4,7 +4,7 @@ This guide is separate from the default showcase on purpose. The default, `make 
 
 ## Rules that do not change
 
-- The curator opens a pull request and never merges it. A person merges in GitHub. There is no auto-merge, no merge token and no branch-protection bypass, here or anywhere.
+- The curator opens a pull request. This showcase leaves `publication.auto_merge_non_skill` off, so a person merges in GitHub. There is no merge token and no branch-protection bypass. Non-skill auto-merge, when an operator turns it on elsewhere, is [ADR 0009](../adr/0009-non-skill-auto-merge.md). Skills still need a person.
 - Use an **isolated knowledge repository** created for the trial, never `dipjyotimetia/distributed-systems` and never a repository with real content. The showcase fixtures describe a synthetic banking domain. Do not put customer data, production payloads or credentials in it.
 - Credentials are references. Configure `env:GITHUB_APP_PRIVATE_KEY` and similar. A literal secret fails config load.
 - The default `make demo-v2` refuses to start when any of these credentials is in its environment. Run the live trial from a separate shell and a separate database, never in the same environment as the deterministic run.

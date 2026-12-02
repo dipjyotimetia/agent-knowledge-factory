@@ -94,6 +94,14 @@ func DiscoverLearningWorkflow(ctx workflow.Context, in DiscoverInput) (DiscoverR
 		return out, err
 	}
 	out.Expired = expired.Expired
+	// human-steering is a new activity. Replays of histories that never
+	// scheduled it stay on the previous command sequence.
+	if workflow.GetVersion(ctx, "human-steering", workflow.DefaultVersion, 1) == 1 {
+		var mined int
+		if err := workflow.ExecuteActivity(ctx, activities.MineHumanSteering, in.WorkspaceID).Get(ctx, &mined); err != nil {
+			return out, err
+		}
+	}
 	if out.More && in.Scans+out.Scans < MaxDiscoverScansPerChain {
 		return out, workflow.NewContinueAsNewError(ctx, DiscoverLearningWorkflow,
 			DiscoverInput{WorkspaceID: in.WorkspaceID, Checkpoint: out.Checkpoint, Scans: in.Scans + out.Scans})
@@ -140,6 +148,16 @@ func (a *DiscoveryActivities) ExpireLearning(ctx context.Context, workspace stri
 	}
 	res, err := a.Service.Expire(ctx)
 	return res, discoveryError(err)
+}
+
+// MineHumanSteering files at most one skill proposal from sanitised human
+// steering. The skill always needs a person. A workspace mismatch is refused.
+func (a *DiscoveryActivities) MineHumanSteering(ctx context.Context, workspace string) (int, error) {
+	if err := a.check(workspace); err != nil {
+		return 0, err
+	}
+	n, err := a.Service.MineSteering(ctx)
+	return n, discoveryError(err)
 }
 
 // discoveryError hides driver and SQL text from workflow history. A

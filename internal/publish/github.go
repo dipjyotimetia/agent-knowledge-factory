@@ -179,8 +179,9 @@ func (g *GitHub) request(ctx context.Context, method, path string, body any) (ma
 
 // allowedCall is the GitHub write allowlist. GET may read the knowledge
 // repository and the installation repository list used to prove identity.
-// POST may create a tree, a commit, a pull request, or a curator ref.
-// PUT, PATCH and DELETE are refused, and so is any path that merges.
+// POST may create a tree, a commit, a pull request, or a curator ref, or
+// send the one non-skill auto-merge GraphQL mutation from automerge.go.
+// PUT, PATCH and DELETE are refused. Any REST path that merges is refused.
 func allowedCall(method, path string, body any) error {
 	if strings.Contains(path, "/merge") {
 		return errors.New("refusing to merge")
@@ -193,6 +194,9 @@ func allowedCall(method, path string, body any) error {
 		}
 		return fmt.Errorf("refusing github read %s", clean)
 	case http.MethodPost:
+		if clean == "/graphql" {
+			return allowAutoMergeGraphQL(body)
+		}
 		if !repoScoped(clean) {
 			return fmt.Errorf("refusing github POST %s", clean)
 		}

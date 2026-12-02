@@ -15,7 +15,7 @@ func TestVerifyForgeDevBypass(t *testing.T) {
 			return "0"
 		}
 		return ""
-	}); err == nil || !strings.Contains(err.Error(), "AKF_DEV") {
+	}, false); err == nil || !strings.Contains(err.Error(), "AKF_DEV") {
 		t.Fatalf("dev bypass without AKF_DEV: %v", err)
 	}
 	if err := verifyForge(ctx, log, nil, func(key string) string {
@@ -27,10 +27,10 @@ func TestVerifyForgeDevBypass(t *testing.T) {
 		default:
 			return ""
 		}
-	}); err != nil {
+	}, false); err != nil {
 		t.Fatal(err)
 	}
-	if err := verifyForge(ctx, log, nil, func(string) string { return "" }); err == nil || !strings.Contains(err.Error(), "GitHub") {
+	if err := verifyForge(ctx, log, nil, func(string) string { return "" }, false); err == nil || !strings.Contains(err.Error(), "GitHub") {
 		t.Fatalf("missing forge: %v", err)
 	}
 }

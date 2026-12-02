@@ -52,7 +52,8 @@ type Claim struct {
 	Ack         []string       `json:"ack,omitempty"`
 }
 
-// Proposal is a reviewable change. Decision update is the only decision with edits.
+// Proposal is a reviewable change. update, create-skill and retire carry edits.
+// Retire replaces a file with a tombstone. It does not delete the path.
 type Proposal struct {
 	Decision        string   `json:"decision"`
 	Edits           []Edit   `json:"edits"`
@@ -293,6 +294,9 @@ func Manual(req Request, edits []Edit, claims []Claim) (Proposal, error) {
 
 // Validate rejects edits that are not grounded in the cited evidence.
 func Validate(req Request, prop Proposal) error {
+	if prop.Decision == DecisionRetire {
+		return validateRetire(req, prop)
+	}
 	if prop.Decision != "update" && prop.Decision != "create-skill" {
 		if len(prop.Edits) > 0 {
 			return fmt.Errorf("decision %s must not include edits", prop.Decision)
@@ -363,6 +367,52 @@ func Validate(req Request, prop Proposal) error {
 		}
 	}
 	return nil
+}
+
+func validateRetire(req Request, prop Proposal) error {
+	if len(prop.Edits) != 1 {
+		return fmt.Errorf("retire needs one tombstone edit")
+	}
+	edit := prop.Edits[0]
+	have, ok := req.Files[edit.Path]
+	if !ok || have != edit.Old {
+		return fmt.Errorf("retire base does not match the pinned file")
+	}
+	if strings.TrimSpace(edit.New) == "" || edit.New == edit.Old {
+		return fmt.Errorf("retire must rewrite the file into a tombstone")
+	}
+	if strings.Contains(edit.New, "#!") {
+		return fmt.Errorf("tombstone contains a script")
+	}
+	if !strings.Contains(edit.New, "Last verified ") || !strings.Contains(edit.New, "Evaluation query:") {
+		return fmt.Errorf("tombstone has no last-verified stamp or evaluation query")
+	}
+	reason := retireReasonOf(edit.New)
+	if reason == "" {
+		return fmt.Errorf("tombstone has no retire reason")
+	}
+	if isSkillPath(edit.Path) {
+		if !strings.Contains(edit.New, "x-akf-status: retired") {
+			return fmt.Errorf("retired skill is not marked retired")
+		}
+		return nil
+	}
+	if !strings.Contains(edit.New, "status: deprecated") {
+		return fmt.Errorf("retired concept is not deprecated")
+	}
+	if reason == RetireSuperseded && !strings.Contains(edit.New, "superseded_by:") {
+		return fmt.Errorf("superseded retire has no replacement")
+	}
+	return nil
+}
+
+func retireReasonOf(body string) string {
+	for _, reason := range []string{RetireLowValue, RetireContradicted, RetireSuperseded, RetireStale} {
+		if strings.Contains(body, "x-akf-retire-reason: "+reason) || strings.Contains(body, "retired ("+reason+")") {
+			return reason
+		}
+	}
+	return ""
 }
 
 // Structured reports whether every claim carries evidence spans (spans-v1).

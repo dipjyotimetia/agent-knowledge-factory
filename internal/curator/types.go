@@ -10,11 +10,12 @@ import (
 	"strings"
 )
 
-// Decisions. The set is the pre-KF-28 enum. Only update and create-skill carry
-// operations.
+// Decisions. update, create-skill and retire carry operations. Retire
+// tombstones a file. It does not delete it.
 const (
 	DecisionUpdate       = "update"
 	DecisionCreateSkill  = "create-skill"
+	DecisionRetire       = "retire"
 	DecisionNoChange     = "no-change"
 	DecisionInsufficient = "insufficient-evidence"
 	DecisionEscalate     = "escalate"
@@ -25,7 +26,7 @@ const SchemaVersion = 2
 
 // PromptVersion names the prompt and output contract. It changes whenever the
 // prompt text or the strict action schema changes.
-const PromptVersion = "akf-curator/1"
+const PromptVersion = "akf-curator/2"
 
 // Abstain reason codes. They are stable, low cardinality and safe to log.
 const (
@@ -47,6 +48,8 @@ const (
 	ReasonNotKnowledge     = "not-a-knowledge-change"
 	ReasonNoCurator        = "no-curator-configured"
 	ReasonNoChange         = "already-correct"
+	ReasonDuplicate        = "already-represented"
+	ReasonLowValue         = "below-value-threshold"
 )
 
 // InvestigationContext carries identifiers only. Everything else is read
@@ -129,7 +132,7 @@ type ProposalDecision struct {
 
 // Actionable reports whether the decision carries edits.
 func (d ProposalDecision) Actionable() bool {
-	return d.Decision == DecisionUpdate || d.Decision == DecisionCreateSkill
+	return d.Decision == DecisionUpdate || d.Decision == DecisionCreateSkill || d.Decision == DecisionRetire
 }
 
 // Proposal converts the decision into the shared proposal shape that review,
