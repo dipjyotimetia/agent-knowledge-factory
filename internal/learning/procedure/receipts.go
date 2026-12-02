@@ -3,6 +3,7 @@ package procedure
 import (
 	"context"
 	"errors"
+	"strconv"
 	"time"
 
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/audit"
@@ -71,7 +72,28 @@ type SyncResult struct {
 func (s Store) SyncReceipts(ctx context.Context, now time.Time) (SyncResult, error) {
 	var res SyncResult
 	err := s.DB.WithWorkspace(ctx, s.Workspace, func(ctx context.Context, tx pgx.Tx) error {
-		rows, err := tx.Query(ctx, `SELECT pc.candidate_id::text, coalesce(g.canonical_gap_id, g.id)::text, coalesce(g.state,''), pc.signature,
+		// Keyset pages over every linked candidate, so none past the first page
+		// is starved of a receipt or a recurrence update.
+		cursorAt, cursorID := time.Unix(0, 0).UTC(), "00000000-0000-0000-0000-000000000000"
+		for {
+			n, nextAt, nextID, err := s.syncReceiptPage(ctx, tx, now, cursorAt, cursorID, &res)
+			if err != nil {
+				return err
+			}
+			if n < receiptPageSize {
+				return nil
+			}
+			cursorAt, cursorID = nextAt, nextID
+		}
+	})
+	return res, err
+}
+
+var receiptPageSize = 200
+
+func (s Store) syncReceiptPage(ctx context.Context, tx pgx.Tx, now, cursorAt time.Time, cursorID string, res *SyncResult) (int, time.Time, string, error) {
+	{
+		rows, err := tx.Query(ctx, `SELECT pc.candidate_id::text, l.created_at, coalesce(g.canonical_gap_id, g.id)::text, coalesce(g.state,''), pc.signature,
 				pc.support_runs, pc.counterexamples,
 				coalesce(p.id::text,''), coalesce(p.decision,''), coalesce(p.approval_status,''), coalesce(p.target_paths, '{}'),
 				coalesce((SELECT array_agg(DISTINCT e->>'digest') FROM jsonb_array_elements(coalesce(p.source_revisions,'[]'::jsonb)) e
@@ -81,11 +103,13 @@ func (s Store) SyncReceipts(ctx context.Context, now time.Time) (SyncResult, err
 			JOIN gap_reports g ON (g.workspace_id,g.id)=(l.workspace_id,l.gap_id)
 			LEFT JOIN LATERAL (SELECT * FROM proposals x WHERE x.workspace_id=l.workspace_id
 				AND x.gap_ids @> ARRAY[coalesce(g.canonical_gap_id, g.id)] ORDER BY x.updated_at DESC, x.id LIMIT 1) p ON true
-			WHERE l.workspace_id=$1 AND l.gap_id IS NOT NULL ORDER BY l.created_at, l.candidate_id LIMIT 200`, s.Workspace)
+			WHERE l.workspace_id=$1 AND l.gap_id IS NOT NULL AND (l.created_at, l.candidate_id) > ($2, $3::uuid)
+			ORDER BY l.created_at, l.candidate_id LIMIT `+strconv.Itoa(receiptPageSize), s.Workspace, cursorAt, cursorID)
 		if err != nil {
-			return err
+			return 0, cursorAt, cursorID, err
 		}
 		type item struct {
+			createdAt                           time.Time
 			candidate, gap, gapState, signature string
 			support, counter                    int
 			proposal, decision, approval        string
@@ -94,22 +118,22 @@ func (s Store) SyncReceipts(ctx context.Context, now time.Time) (SyncResult, err
 		var items []item
 		for rows.Next() {
 			var it item
-			if err := rows.Scan(&it.candidate, &it.gap, &it.gapState, &it.signature, &it.support, &it.counter,
+			if err := rows.Scan(&it.candidate, &it.createdAt, &it.gap, &it.gapState, &it.signature, &it.support, &it.counter,
 				&it.proposal, &it.decision, &it.approval, &it.paths, &it.digests); err != nil {
 				rows.Close()
-				return err
+				return 0, cursorAt, cursorID, err
 			}
 			items = append(items, it)
 		}
 		rows.Close()
 		if err := rows.Err(); err != nil {
-			return err
+			return 0, cursorAt, cursorID, err
 		}
 		for _, it := range items {
 			status := receiptStatus(it.gapState, it.decision, it.approval)
 			existing, err := loadReceipt(ctx, tx, s.Workspace, it.candidate)
 			if err != nil {
-				return err
+				return 0, cursorAt, cursorID, err
 			}
 			if existing != nil && existing.Status == ReceiptMerged && status != ReceiptMerged {
 				// A merge is final for the receipt. Later state never rewrites it.
@@ -118,7 +142,7 @@ func (s Store) SyncReceipts(ctx context.Context, now time.Time) (SyncResult, err
 			if existing != nil && existing.Status == status && existing.ProposalID == it.proposal && existing.SupportRuns == it.support &&
 				existing.Counterexamples == it.counter {
 				if err := s.recount(ctx, tx, it.candidate, it.signature); err != nil {
-					return err
+					return 0, cursorAt, cursorID, err
 				}
 				continue
 			}
@@ -133,7 +157,7 @@ func (s Store) SyncReceipts(ctx context.Context, now time.Time) (SyncResult, err
 					updated_at=$12`,
 				s.Workspace, receiptID(s.Workspace, it.candidate), it.candidate, it.gap, it.proposal, status, it.decision, it.paths,
 				it.support, it.counter, it.digests, now.UTC()); err != nil {
-				return err
+				return 0, cursorAt, cursorID, err
 			}
 			if existing == nil {
 				res.Created++
@@ -144,15 +168,18 @@ func (s Store) SyncReceipts(ctx context.Context, now time.Time) (SyncResult, err
 				Actor: receiptActor, Action: "procedure-synthesis-" + status, ObjectType: "learning_candidate", ObjectID: it.candidate,
 				Details: map[string]any{"decision": it.decision, "support_runs": it.support, "counterexamples": it.counter},
 			}); err != nil {
-				return err
+				return 0, cursorAt, cursorID, err
 			}
 			if err := s.recount(ctx, tx, it.candidate, it.signature); err != nil {
-				return err
+				return 0, cursorAt, cursorID, err
 			}
 		}
-		return nil
-	})
-	return res, err
+		if len(items) == 0 {
+			return 0, cursorAt, cursorID, nil
+		}
+		last := items[len(items)-1]
+		return len(items), last.createdAt, last.candidate, nil
+	}
 }
 
 // recount sets the recurrence of a merged receipt: counterexamples of the same

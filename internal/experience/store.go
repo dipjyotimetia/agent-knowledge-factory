@@ -514,21 +514,6 @@ func nonNil(in []string) []string {
 	return in
 }
 
-// RebuildRun recomputes one run summary from its stored events, for example
-// after a reducer version change. It writes nothing when no events remain.
-func (s Store) RebuildRun(ctx context.Context, workspace, runID string, now time.Time) error {
-	return s.DB.WithWorkspace(ctx, workspace, func(ctx context.Context, tx pgx.Tx) error {
-		var actor string
-		if err := tx.QueryRow(ctx, `SELECT actor_id FROM experience_run_summaries WHERE workspace_id=$1 AND run_id=$2`, workspace, runID).Scan(&actor); err != nil {
-			if errors.Is(err, pgx.ErrNoRows) {
-				return ErrNotFound
-			}
-			return err
-		}
-		return reduceRun(ctx, tx, workspace, actor, runID, now.UTC().Truncate(time.Microsecond))
-	})
-}
-
 // Cursor is an opaque position. Events use (received_at, id) and run summaries
 // use (created_at, run_id).
 type Cursor struct {
@@ -625,16 +610,24 @@ type LinkFilter struct {
 	RunID      string
 	URI        string
 	ReleaseSHA string
+	// ObservedUntil, when set, keeps only links observed at or before it.
+	ObservedUntil time.Time
 }
 
 // ListLinks returns observed knowledge links, newest first, at most 100.
 func (s Store) ListLinks(ctx context.Context, workspace string, f LinkFilter, limit int) ([]Link, error) {
 	var out []Link
+	var until *time.Time
+	if !f.ObservedUntil.IsZero() {
+		u := f.ObservedUntil.UTC()
+		until = &u
+	}
 	err := s.DB.WithWorkspace(ctx, workspace, func(ctx context.Context, tx pgx.Tx) error {
 		rows, err := tx.Query(ctx, `SELECT event_id::text, run_id, actor_id, link_kind, knowledge_uri, release_sha, provenance, observed_at
 			FROM experience_knowledge_links
 			WHERE workspace_id=$1 AND ($2='' OR run_id=$2) AND ($3='' OR knowledge_uri=$3) AND ($4='' OR release_sha=$4)
-			ORDER BY observed_at DESC, event_id, ordinal LIMIT $5`, workspace, f.RunID, f.URI, f.ReleaseSHA, clampLimit(limit))
+			  AND ($6::timestamptz IS NULL OR observed_at <= $6)
+			ORDER BY observed_at DESC, event_id, ordinal LIMIT $5`, workspace, f.RunID, f.URI, f.ReleaseSHA, clampLimit(limit), until)
 		if err != nil {
 			return err
 		}

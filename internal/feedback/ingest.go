@@ -38,7 +38,6 @@ func (s Store) IngestCorrections(ctx context.Context, workspace string, events [
 		return res, err
 	}
 	seen := map[string]bool{}
-	byRun := map[string][]experience.KnowledgeRef{}
 	for _, ev := range events {
 		if ev.Type != experience.TypeHumanCorrected || seen[ev.ID] {
 			continue
@@ -54,12 +53,11 @@ func (s Store) IngestCorrections(ctx context.Context, workspace string, events [
 			res.Withheld++
 			continue
 		}
-		refs, ok := byRun[ev.RunID]
-		if !ok {
-			if refs, err = s.runRefs(ctx, workspace, ev.RunID); err != nil {
-				return res, err
-			}
-			byRun[ev.RunID] = refs
+		// Refs are pinned to what the run had observed by the time of the
+		// event, so a later retrieval cannot change what this event maps to.
+		refs, err := s.runRefs(ctx, workspace, ev.RunID, ev.OccurredAt)
+		if err != nil {
+			return res, err
 		}
 		refs = mergeRefs(ev.Refs, refs)
 		if len(refs) == 0 {
@@ -92,6 +90,13 @@ func (s Store) IngestCorrections(ctx context.Context, workspace string, events [
 				ack, err = s.insert(ctx, tx, row)
 				return err
 			})
+			if errors.Is(err, ErrConflict) {
+				// The key exists with different content, for instance a link that
+				// arrived late. The event is already ingested, and one poison row
+				// must not stall the scan.
+				res.Duplicate++
+				continue
+			}
 			if err != nil {
 				return res, err
 			}
@@ -112,8 +117,8 @@ func (s Store) IngestCorrections(ctx context.Context, workspace string, events [
 // references when there are any, otherwise the retrieved ones, one per URI at
 // its latest release, sorted, at most MaxRefsPerEvent. A correction event does
 // not carry references itself.
-func (s Store) runRefs(ctx context.Context, workspace, run string) ([]experience.KnowledgeRef, error) {
-	links, err := experience.Store{DB: s.DB}.ListLinks(ctx, workspace, experience.LinkFilter{RunID: run}, 100)
+func (s Store) runRefs(ctx context.Context, workspace, run string, at time.Time) ([]experience.KnowledgeRef, error) {
+	links, err := experience.Store{DB: s.DB}.ListLinks(ctx, workspace, experience.LinkFilter{RunID: run, ObservedUntil: at}, 100)
 	if err != nil {
 		return nil, err
 	}
@@ -272,9 +277,6 @@ func (d Discovery) NextFacts(ctx context.Context, after StreamCursor, limit int)
 	})
 	return facts, next, err
 }
-
-// ErrNoDiscovery means the adapter is not wired.
-var ErrNoDiscovery = errors.New("feedback discovery is not configured")
 
 // IngestCheckpoint is the checkpoint name of the standalone ingestion cursor.
 const IngestCheckpoint = "feedback-ingest"

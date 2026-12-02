@@ -13,6 +13,7 @@ import (
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/gaps"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/storage/postgres"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/testutil"
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
@@ -82,7 +83,7 @@ func TestDedupeIdempotencySecretAndTransition(t *testing.T) {
 	if _, err := svc.Report(ctx, slack, "agent-a"); !errors.Is(err, gaps.ErrSecret) {
 		t.Fatalf("slack secret err = %v", err)
 	}
-	found, err := svc.AuditContains(ctx, "banking-demo", "AKIAIOSFODNN7EXAMPLE")
+	found, err := auditContains(ctx, app, "banking-demo", "AKIAIOSFODNN7EXAMPLE")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -255,9 +256,8 @@ func resetGaps(t *testing.T, ids ...string) {
 }
 
 // 29-C/29-F: the intake service stores feedback for the authenticated
-// principal and keeps the legacy entry point working with its documented
-// limits: unverified, owned by "unknown" and not de-duplicated without a key.
-func Test29GapsServiceFeedbackUsesThePrincipalAndKeepsTheLegacyEntryPoint(t *testing.T) {
+// principal.
+func Test29GapsServiceFeedbackUsesThePrincipal(t *testing.T) {
 	admin, app := testutil.OpenMigrated(t)
 	ctx := context.Background()
 	resetGaps(t, "feedback-intake", "feedback-intake-b")
@@ -280,28 +280,13 @@ func Test29GapsServiceFeedbackUsesThePrincipalAndKeepsTheLegacyEntryPoint(t *tes
 	if _, err := svc.FeedbackAs(ctx, fb, auth.Principal{WorkspaceID: "feedback-intake-b", Role: auth.RoleAgent, ActorID: "alice"}); !errors.Is(err, feedback.ErrNotFound) {
 		t.Fatalf("a credential of another workspace stored feedback: %v", err)
 	}
-	// Legacy entry point: no principal, no key.
-	legacy := fb
-	legacy.SourceEventID = ""
-	id1, err := svc.Feedback(ctx, legacy)
-	if err != nil {
-		t.Fatal(err)
-	}
-	id2, err := svc.Feedback(ctx, legacy)
-	if err != nil || id1 == id2 {
-		t.Fatalf("legacy submissions must not be de-duplicated: %s %s %v", id1, id2, err)
-	}
-	rec, err := feedback.Store{DB: app}.Get(ctx, "feedback-intake", id1)
-	if err != nil || rec.ActorID != "unknown" || rec.Class.Authority != feedback.AuthorityUnverified || rec.Channel != feedback.ChannelMCP {
-		t.Fatalf("legacy record: %+v %v", rec, err)
-	}
 	// A secret keeps both error identities and stores nothing.
 	secret := fb
 	secret.SourceEventID, secret.Observation = "k-2", "token is AKIAABCDEFGHIJKLMNOP"
 	if _, err := svc.FeedbackAs(ctx, secret, alice); !errors.Is(err, gaps.ErrSecret) || !errors.Is(err, feedback.ErrSecret) {
 		t.Fatalf("secret: %v", err)
 	}
-	if found, err := svc.AuditContains(ctx, "feedback-intake", "AKIAABCDEFGHIJKLMNOP"); err != nil || found {
+	if found, err := auditContains(ctx, app, "feedback-intake", "AKIAABCDEFGHIJKLMNOP"); err != nil || found {
 		t.Fatalf("the secret reached the audit chain: %v %v", found, err)
 	}
 	// The global queries are gone. There is no way to read or consume the
@@ -316,4 +301,14 @@ func Test29GapsServiceFeedbackUsesThePrincipalAndKeepsTheLegacyEntryPoint(t *tes
 	}); ok {
 		t.Fatal("ConsumeFeedback is back")
 	}
+}
+
+// auditContains reports whether any audit payload in the workspace contains
+// needle. It proves a secret was not stored.
+func auditContains(ctx context.Context, db *postgres.DB, workspaceID, needle string) (bool, error) {
+	var n int
+	err := db.WithWorkspace(ctx, workspaceID, func(ctx context.Context, tx pgx.Tx) error {
+		return tx.QueryRow(ctx, `SELECT count(*) FROM audit_events WHERE details::text LIKE '%' || $1 || '%'`, needle).Scan(&n)
+	})
+	return n > 0, err
 }

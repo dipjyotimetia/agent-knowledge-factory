@@ -50,6 +50,31 @@ var instructionRE = regexp.MustCompile(`(?i)(?:\bno[,:]?\s+do\b|\buse this [a-z0
 // Mine reads a bounded transcript. It returns false when no human instruction
 // survives the secret scan. An approval with no instruction is not a skill.
 func Mine(spans []Span) (Result, bool) {
+	all := MineAll(spans)
+	if len(all) == 0 {
+		return Result{Dropped: dropped(spans), NeedsHumanReview: true}, false
+	}
+	return all[0], true
+}
+
+// dropped counts the spans Mine would drop for a secret match.
+func dropped(spans []Span) int {
+	if len(spans) > maxSpans {
+		spans = spans[:maxSpans]
+	}
+	n := 0
+	for _, span := range spans {
+		text := clip(strings.TrimSpace(span.Text), maxText)
+		if text != "" && len(policy.ScanSecrets("span", text)) > 0 {
+			n++
+		}
+	}
+	return n
+}
+
+// MineAll returns every proposal the transcript supports, in span order, so a
+// caller can skip the ones it already filed and take the next.
+func MineAll(spans []Span) []Result {
 	if len(spans) > maxSpans {
 		spans = spans[:maxSpans]
 	}
@@ -67,6 +92,7 @@ func Mine(spans []Span) (Result, bool) {
 		}
 		kept = append(kept, span)
 	}
+	var results []Result
 	for _, span := range kept {
 		if !human(span) || !instructionRE.MatchString(span.Text) {
 			continue
@@ -85,9 +111,9 @@ func Mine(spans []Span) (Result, bool) {
 		if !curator.SignOffRequired(result.Proposal()) {
 			continue
 		}
-		return result, true
+		results = append(results, result)
 	}
-	return Result{Dropped: dropped, NeedsHumanReview: true}, false
+	return results
 }
 
 // Proposal is the curator proposal. It is a skill, so it cannot auto-merge.
@@ -127,7 +153,7 @@ func (r Result) Report(workspace string) domain.GapReport {
 }
 
 func human(span Span) bool {
-	return span.Role == "human" || span.Event == string("human.corrected") || span.Event == "human.corrected"
+	return span.Role == "human" || span.Event == "human.corrected"
 }
 
 func skillBody(name, spanID, quote string) string {

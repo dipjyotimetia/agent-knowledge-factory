@@ -6,6 +6,7 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/dipjyotimetia/agent-knowledge-factory/internal/auth"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/curator"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/domain"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/gaps"
@@ -50,11 +51,11 @@ func Test23InterleavedEvidenceAndExpiredLease(t *testing.T) {
 		if _, err := store.Enqueue(ctx, g.ID); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := gapStore.Feedback(ctx, domain.Feedback{WorkspaceID: ws, KnowledgeURI: "kb://fixture/" + item, Revision: "base",
+		if _, err := gapStore.FeedbackAs(ctx, domain.Feedback{WorkspaceID: ws, KnowledgeURI: "kb://fixture/" + item, Revision: "base",
 			// KF-29: only a classified durable correction reaches an attempt. The old
 			// text ("alpha") was offered to every attempt unread. It now classifies as
 			// unknown and waits for a person.
-			Observation: "The documented procedure for " + item + " is outdated and should be revised"}); err != nil {
+			Observation: "The documented procedure for " + item + " is outdated and should be revised"}, auth.Principal{WorkspaceID: ws, Role: auth.RoleAgent, ActorID: "fixture"}); err != nil {
 			t.Fatal(err)
 		}
 	}
