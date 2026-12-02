@@ -226,7 +226,7 @@ func main() {
 			os.Exit(1)
 		}
 		defer temporalClient.Close()
-		apiServer.Reviews = runtime.NewReviews(temporalClient, cfg, appDB, knowledge, os.Getenv)
+		apiServer.Reviews = runtime.NewReviews(temporalClient, cfg, appDB)
 	}
 
 	var remote *remoteMCP

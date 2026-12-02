@@ -25,27 +25,13 @@ import (
 )
 
 type reviews struct {
-	client      client.Client
-	attempts    investigation.Store
-	publication *publication.Service
-	reason      error
+	client   client.Client
+	attempts investigation.Store
 }
 
-// NewReviews signals the curator workflow and reconciles a push to the default branch.
-// A missing knowledge repository or database is returned by Reconcile instead of a silent success.
-func NewReviews(c client.Client, cfg config.Config, db *postgres.DB, knowledge *index.Service, lookup func(string) string) api.ReviewSignaler {
-	signaler := reviews{client: c, attempts: NewInvestigationStore(cfg, db)}
-	if db == nil || knowledge == nil {
-		signaler.reason = errors.New("reconcile requires the database")
-		return signaler
-	}
-	service, err := NewPublication(cfg, db, knowledge, lookup)
-	if err != nil {
-		signaler.reason = err
-		return signaler
-	}
-	signaler.publication = service
-	return signaler
+// NewReviews signals the curator workflow when a reviewer decides a gap.
+func NewReviews(c client.Client, cfg config.Config, db *postgres.DB) api.ReviewSignaler {
+	return reviews{client: c, attempts: NewInvestigationStore(cfg, db)}
 }
 
 func (r reviews) Signal(ctx context.Context, gapID string, signal workflows.ReviewSignal) error {
@@ -57,17 +43,6 @@ func (r reviews) Signal(ctx context.Context, gapID string, signal workflows.Revi
 		return err
 	}
 	return r.client.SignalWorkflow(ctx, investigation.WorkflowID(attempt), "", workflows.SignalAttemptReview, signal.Rejected)
-}
-
-func (r reviews) Reconcile(ctx context.Context) error {
-	if r.reason != nil {
-		return r.reason
-	}
-	if r.publication == nil {
-		return errors.New("reconcile is not configured")
-	}
-	_, err := r.publication.RequestRelease(ctx, publication.Request{Trigger: "reconcile"})
-	return err
 }
 
 // NewPublication wires intake and the worker to the same release configuration.

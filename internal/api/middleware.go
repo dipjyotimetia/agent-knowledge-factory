@@ -5,16 +5,38 @@ import (
 	"log/slog"
 	"net/http"
 	"regexp"
+	"sync"
 	"time"
 
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/metrics/telemetry"
+	"github.com/dipjyotimetia/agent-knowledge-factory/internal/otelx"
 	"github.com/google/uuid"
 )
 
 var requestIDPattern = regexp.MustCompile(`^[A-Za-z0-9._-]{8,64}$`)
 
+// routeInfo is shared by the request id, access log and route notes. A
+// timed-out handler can note its route after the outer handler returned, so
+// access is locked.
 type routeInfo struct {
+	mu      sync.Mutex
 	pattern string
+}
+
+func (i *routeInfo) get() string {
+	i.mu.Lock()
+	defer i.mu.Unlock()
+	return i.pattern
+}
+
+// set keeps the first registered route: a later "other" never replaces it.
+func (i *routeInfo) set(route string) {
+	i.mu.Lock()
+	defer i.mu.Unlock()
+	if route == telemetry.Other && i.pattern != "" {
+		return
+	}
+	i.pattern = route
 }
 
 type routeContextKey struct{}
@@ -24,6 +46,10 @@ type statusRecorder struct {
 	status int
 	bytes  int
 }
+
+// Unwrap lets http.NewResponseController reach the server's writer for
+// deadlines and flushing.
+func (r *statusRecorder) Unwrap() http.ResponseWriter { return r.ResponseWriter }
 
 func (r *statusRecorder) WriteHeader(status int) {
 	r.status = status
@@ -84,8 +110,8 @@ func accessLog(log *slog.Logger, next http.Handler) http.Handler {
 			rec.status = http.StatusOK
 		}
 		route := telemetry.HTTPRoute(r.Pattern)
-		if info, ok := r.Context().Value(routeContextKey{}).(*routeInfo); ok && info.pattern != "" {
-			route = info.pattern
+		if info, ok := r.Context().Value(routeContextKey{}).(*routeInfo); ok && info.get() != "" {
+			route = info.get()
 		}
 		id := w.Header().Get("X-Request-ID")
 		log.Info("http",
@@ -104,13 +130,12 @@ func accessLog(log *slog.Logger, next http.Handler) http.Handler {
 // noteRoute records the matched pattern. Handlers call it when the mux has
 // set r.Pattern, which is the pattern rather than the raw path.
 func noteRoute(r *http.Request) {
-	info, ok := r.Context().Value(routeContextKey{}).(*routeInfo)
-	if !ok || r.Pattern == "" {
+	if r.Pattern == "" {
 		return
 	}
 	route := telemetry.HTTPRoute(r.Pattern)
-	if route == telemetry.Other && info.pattern != "" {
-		return
+	otelx.SetRoute(r.Context(), route)
+	if info, ok := r.Context().Value(routeContextKey{}).(*routeInfo); ok {
+		info.set(route)
 	}
-	info.pattern = route
 }

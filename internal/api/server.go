@@ -20,7 +20,6 @@ import (
 	learningmetrics "github.com/dipjyotimetia/agent-knowledge-factory/internal/metrics/learning"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/publication"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/retrieval"
-	"github.com/dipjyotimetia/agent-knowledge-factory/internal/reviewview"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/sources"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/storage/postgres"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/workspace"
@@ -75,7 +74,6 @@ type Server struct {
 	GapIntake           *gaps.Service
 	StartGap            func(context.Context, string) error
 	DB                  Querier
-	Review              *reviewview.Reader
 	// Experience is the KF-26 ingestion service. Nil or disabled answers 503.
 	Experience *experience.Service
 	// Learning is the KF-27 candidate reader. Nil or disabled answers 503.
@@ -87,7 +85,6 @@ type Server struct {
 	// Nil answers 503 execution_replay_unavailable.
 	Replay         *replay.Store
 	requestTimeout time.Duration
-	testDelay      time.Duration
 	// Metrics is the KF-36 learning effectiveness report. It is read-only and
 	// bound to one workspace. Nil answers 503 metrics_unavailable.
 	Metrics *learningmetrics.Service
@@ -164,17 +161,13 @@ func (s *Server) Handler() http.Handler {
 	protected.HandleFunc("POST /v1/feedback/{id}/dismissal", s.dismissFeedback)
 	protected.HandleFunc("GET /v1/learning-candidates", s.listLearningCandidates)
 	protected.HandleFunc("GET /v1/learning-candidates/{id}", s.showLearningCandidate)
-	if s.testDelay > 0 {
-		protected.HandleFunc("GET /v1/test-delay", func(w http.ResponseWriter, r *http.Request) {
-			time.Sleep(s.testDelay)
-			w.WriteHeader(http.StatusNoContent)
-		})
-	}
 	// Protected routes deny by default: a server built without an
 	// authenticator serves no /v1 route rather than serving them open.
 	guarded := noteRoutes(protected)
 	if s.requestTimeout > 0 {
-		guarded = http.TimeoutHandler(protected, s.requestTimeout, `{"code":"timeout"}`)
+		// noteRoutes sits inside the timeout wrapper: TimeoutHandler hands the
+		// mux a request copy, so only a note taken there sees the pattern.
+		guarded = http.TimeoutHandler(guarded, s.requestTimeout, `{"code":"timeout"}`)
 	}
 	if s.authn != nil {
 		mux.Handle("/v1/", s.authn.Middleware(s.onlyBoundWorkspace(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

@@ -1,6 +1,9 @@
 package api
 
 import (
+	"context"
+	"io"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -9,7 +12,21 @@ import (
 
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/auth"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/config"
+	"github.com/dipjyotimetia/agent-knowledge-factory/internal/index"
+	"github.com/dipjyotimetia/agent-knowledge-factory/internal/metrics/telemetry"
 )
+
+// slowKnowledge blocks a search long enough to trip a short request timeout.
+type slowKnowledge struct{ delay time.Duration }
+
+func (k slowKnowledge) SearchRevision(context.Context, string, string, string, int, string) ([]index.Hit, error) {
+	time.Sleep(k.delay)
+	return nil, nil
+}
+
+func (slowKnowledge) Get(context.Context, string, string, string) (index.Item, error) {
+	return index.Item{}, nil
+}
 
 func TestRequestTimeoutReturnsJSON(t *testing.T) {
 	token := "timeout-token-0123456789abcdef"
@@ -18,13 +35,34 @@ func TestRequestTimeoutReturnsJSON(t *testing.T) {
 		t.Fatal(err)
 	}
 	srv := New(nil, nil, nil, authn)
+	srv.SetKnowledge(slowKnowledge{delay: 300 * time.Millisecond})
 	srv.requestTimeout = 20 * time.Millisecond
-	srv.testDelay = 300 * time.Millisecond
-	req := httptest.NewRequest(http.MethodGet, "/v1/test-delay", nil)
+	req := httptest.NewRequest(http.MethodGet, "/v1/search?q=x", nil)
 	req.Header.Set("Authorization", "Bearer "+token)
 	rec := httptest.NewRecorder()
 	srv.Handler().ServeHTTP(rec, req)
 	if rec.Code != http.StatusServiceUnavailable || !strings.Contains(rec.Body.String(), `"code":"timeout"`) {
 		t.Fatalf("status %d body %s", rec.Code, rec.Body)
+	}
+}
+
+// With a request timeout configured (the default), the metrics and access log
+// must still name the matched route, not "other".
+func TestRouteLabelSurvivesTheTimeoutWrapper(t *testing.T) {
+	token := "route-token-0123456789abcdefgh"
+	authn, err := auth.New([]config.Token{{Token: token, WorkspaceID: "ws", Role: "agent", ActorID: "agent-a"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv := New(nil, nil, nil, authn)
+	srv.SetRequestTimeout(5 * time.Second)
+	handler := Observe(slog.New(slog.NewTextHandler(io.Discard, nil)), srv.Handler())
+	req := httptest.NewRequest(http.MethodGet, "/v1/workspace", nil)
+	req.Header.Set("Authorization", "Bearer "+token)
+	class := func(code int) string { return telemetry.CodeClass(code) }
+	rec := httptest.NewRecorder()
+	handler.ServeHTTP(rec, req)
+	if got := telemetry.HTTPRequests.Value("GET /v1/workspace", "GET", class(rec.Code)); got < 1 {
+		t.Fatalf("route label lost under the timeout wrapper: status %d, labelled count %d", rec.Code, got)
 	}
 }

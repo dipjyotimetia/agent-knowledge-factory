@@ -21,12 +21,13 @@ var ErrNotFound = fmt.Errorf("gap not found")
 type Memory struct {
 	mu       sync.Mutex
 	gaps     map[string]domain.Gap
+	agents   map[string]string
 	feedback map[string]domain.Feedback
 }
 
 // NewMemory returns an empty store.
 func NewMemory() *Memory {
-	return &Memory{gaps: map[string]domain.Gap{}, feedback: map[string]domain.Feedback{}}
+	return &Memory{gaps: map[string]domain.Gap{}, agents: map[string]string{}, feedback: map[string]domain.Feedback{}}
 }
 
 // Report validates and stores a gap in state "new".
@@ -34,7 +35,7 @@ func (m *Memory) Report(ctx context.Context, report domain.GapReport, agentID st
 	return m.ReportAs(ctx, report, agentID, auth.Principal{})
 }
 
-func (m *Memory) ReportAs(_ context.Context, report domain.GapReport, _ string, _ auth.Principal) (domain.Gap, error) {
+func (m *Memory) ReportAs(_ context.Context, report domain.GapReport, agentID string, principal auth.Principal) (domain.Gap, error) {
 	if err := domain.ValidateReport(report); err != nil {
 		return domain.Gap{}, err
 	}
@@ -50,6 +51,10 @@ func (m *Memory) ReportAs(_ context.Context, report domain.GapReport, _ string, 
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.gaps[gap.ID] = gap
+	if domain.ValidActorID(principal.ActorID) {
+		agentID = "actor:" + principal.ActorID
+	}
+	m.agents[gap.ID] = agentID
 	return gap, nil
 }
 
@@ -59,6 +64,18 @@ func (m *Memory) Status(_ context.Context, workspaceID, id string) (domain.Gap, 
 	defer m.mu.Unlock()
 	gap, ok := m.gaps[id]
 	if !ok || gap.Report.WorkspaceID != workspaceID {
+		return domain.Gap{}, ErrNotFound
+	}
+	return gap, nil
+}
+
+// StatusForAgent returns a gap only when workspaceID matches and agentID filed
+// it. Another agent's gap is indistinguishable from a missing gap.
+func (m *Memory) StatusForAgent(_ context.Context, workspaceID, id, agentID string) (domain.Gap, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	gap, ok := m.gaps[id]
+	if !ok || gap.Report.WorkspaceID != workspaceID || agentID == "" || m.agents[id] != agentID {
 		return domain.Gap{}, ErrNotFound
 	}
 	return gap, nil
