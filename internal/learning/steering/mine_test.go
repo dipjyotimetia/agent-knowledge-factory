@@ -20,8 +20,17 @@ func fixtureTranscript() []Span {
 	}
 }
 
+// mineFirst is the first proposal MineAll returns.
+func mineFirst(spans []Span) (Result, bool) {
+	all := MineAll(spans)
+	if len(all) == 0 {
+		return Result{}, false
+	}
+	return all[0], true
+}
+
 func TestMineQuotesTheHumanSpanAndDropsTheSecret(t *testing.T) {
-	got, ok := Mine(fixtureTranscript())
+	got, ok := mineFirst(fixtureTranscript())
 	if !ok {
 		t.Fatal("no proposal")
 	}
@@ -57,21 +66,20 @@ func TestMineQuotesTheHumanSpanAndDropsTheSecret(t *testing.T) {
 	if strings.Contains(report.Observed, "ghp_") || strings.Contains(report.Suggested.New, "ghp_") {
 		t.Fatal("gap carries the secret")
 	}
-	again, ok := Mine(fixtureTranscript())
+	again, ok := mineFirst(fixtureTranscript())
 	if !ok || again.Report("ws-1").ClientEventID != report.ClientEventID {
 		t.Fatal("the same transcript did not stay idempotent")
 	}
 }
 
 func TestMineIgnoresBareApprovalAndSecretsOnly(t *testing.T) {
-	if _, ok := Mine([]Span{{ID: "h", Role: "human", Text: "lgtm"}}); ok {
+	if _, ok := mineFirst([]Span{{ID: "h", Role: "human", Text: "lgtm"}}); ok {
 		t.Fatal("a bare approval became a skill")
 	}
-	got, ok := Mine([]Span{{ID: "h", Role: "human", Event: "human.corrected", Text: "use this header ghp_abcdefghijklmnopqrstuvwxyz now"}})
-	if ok || got.Dropped != 1 {
-		t.Fatalf("secret span produced %+v ok=%v", got, ok)
+	if got := MineAll([]Span{{ID: "h", Role: "human", Event: "human.corrected", Text: "use this header ghp_abcdefghijklmnopqrstuvwxyz now"}}); len(got) != 0 {
+		t.Fatalf("secret span produced %+v", got)
 	}
-	if _, ok := Mine([]Span{{ID: "a", Role: "agent", Text: "use this header"}}); ok {
+	if _, ok := mineFirst([]Span{{ID: "a", Role: "agent", Text: "use this header"}}); ok {
 		t.Fatal("an agent turn was treated as human steering")
 	}
 }

@@ -47,33 +47,10 @@ type Result struct {
 
 var instructionRE = regexp.MustCompile(`(?i)(?:\bno[,:]?\s+do\b|\buse this [a-z0-9][a-z0-9 _-]{0,40}\b|\binstead[,:]?\s+(?:use|do|write|set)\b)`)
 
-// Mine reads a bounded transcript. It returns false when no human instruction
-// survives the secret scan. An approval with no instruction is not a skill.
-func Mine(spans []Span) (Result, bool) {
-	all := MineAll(spans)
-	if len(all) == 0 {
-		return Result{Dropped: dropped(spans), NeedsHumanReview: true}, false
-	}
-	return all[0], true
-}
-
-// dropped counts the spans Mine would drop for a secret match.
-func dropped(spans []Span) int {
-	if len(spans) > maxSpans {
-		spans = spans[:maxSpans]
-	}
-	n := 0
-	for _, span := range spans {
-		text := clip(strings.TrimSpace(span.Text), maxText)
-		if text != "" && len(policy.ScanSecrets("span", text)) > 0 {
-			n++
-		}
-	}
-	return n
-}
-
-// MineAll returns every proposal the transcript supports, in span order, so a
-// caller can skip the ones it already filed and take the next.
+// MineAll reads a bounded transcript and returns every proposal it supports, in
+// span order, so a caller can skip the ones it already filed and take the next.
+// A span that matches a secret rule is dropped, and an approval with no
+// instruction is not a skill.
 func MineAll(spans []Span) []Result {
 	if len(spans) > maxSpans {
 		spans = spans[:maxSpans]
