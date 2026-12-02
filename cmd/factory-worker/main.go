@@ -99,7 +99,7 @@ func main() {
 		log.Error("database role", "err", err)
 		os.Exit(1)
 	}
-	knowledge, ranking, err := retrieval.NewIndex(db, os.Getenv)
+	knowledge, ranking, err := rankedIndex(db)
 	if err != nil {
 		log.Error("search configuration", "err", err)
 		os.Exit(1)
@@ -354,9 +354,8 @@ func firstNonEmpty(values ...string) string {
 
 // rankedIndex builds the index with the ranking configuration of the
 // environment, the same one factoryd and the release gate use.
-func rankedIndex(db *postgres.DB) (*index.Service, error) {
-	svc, _, err := retrieval.NewIndex(db, os.Getenv)
-	return svc, err
+func rankedIndex(db *postgres.DB) (*index.Service, retrieval.Config, error) {
+	return retrieval.NewIndex(db, os.Getenv)
 }
 
 func ensureCurationSchedule(ctx context.Context, c client.Client, queue, workspace string) error {

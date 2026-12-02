@@ -49,11 +49,11 @@ func TestWorkerHelpers(t *testing.T) {
 	}
 	_ = feedback.Discovery{}
 
-	if _, err := rankedIndex(nil); err != nil {
+	if _, _, err := rankedIndex(nil); err != nil {
 		t.Fatal(err)
 	}
 	t.Setenv("SEARCH_MODE", "not-a-mode")
-	if _, err := rankedIndex(nil); err == nil {
+	if _, _, err := rankedIndex(nil); err == nil {
 		t.Fatal("bad search mode")
 	}
 	t.Setenv("SEARCH_MODE", "")
