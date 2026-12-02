@@ -5,6 +5,7 @@ package notion_test
 import (
 	"context"
 	"os"
+	"strings"
 	"testing"
 	"time"
 
@@ -25,13 +26,30 @@ func TestSandboxNotionReadsAPage(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 	defer cancel()
 	found, err := conn.Discover(ctx, ingestion.Scope{}, "", 1)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(found.Changes) == 0 {
-		t.Fatal("notion read returned no page")
+	var ref ingestion.ImmutableSourceRef
+	for _, ch := range found.Changes {
+		if ch.Kind == ingestion.ChangeUpsert && ch.Version != "" {
+			ref = ingestion.ImmutableSourceRef{SourceID: ch.SourceID, Location: ch.Location, Version: ch.Version}
+			break
+		}
+	}
+	if ref.Location == "" {
+		t.Fatal("notion discover returned no page to fetch")
+	}
+	snap, err := conn.Fetch(ctx, ref)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if snap.Version != ref.Version || strings.TrimSpace(string(snap.Content)) == "" {
+		t.Fatalf("notion fetch returned an empty body for %s@%s (%d bytes)", ref.Location, ref.Version, len(snap.Content))
+	}
+	if strings.Contains(string(snap.Content), token) {
+		t.Fatal("the notion token was copied into the page body")
 	}
 }

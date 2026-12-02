@@ -19,9 +19,14 @@ import (
 // the process, not after every source has been fetched.
 func Test28DFetchBudgetIsCheckedBeforeAnyRequest(t *testing.T) {
 	var hits atomic.Int32
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		hits.Add(1)
-		_, _ = w.Write([]byte(`{"id":"p","last_edited_time":"2026-11-01T00:00:00Z","properties":{},"plain_text":"x"}`))
+		w.Header().Set("Content-Type", "application/json")
+		if strings.HasSuffix(r.URL.Path, "/children") {
+			_, _ = w.Write([]byte(`{"object":"list","results":[{"object":"block","id":"blk","type":"paragraph","has_children":false,"paragraph":{"rich_text":[{"type":"text","plain_text":"x"}]}}],"has_more":false,"next_cursor":null,"type":"block","block":{}}`))
+			return
+		}
+		_, _ = w.Write([]byte(`{"object":"page","id":"p","last_edited_time":"2026-11-01T00:00:00Z","archived":false,"in_trash":false,"parent":{"type":"workspace","workspace":true},"properties":{"title":{"type":"title","title":[{"plain_text":"p"}]}}}`))
 	}))
 	defer srv.Close()
 	host := strings.TrimPrefix(srv.URL, "http://")
@@ -36,9 +41,9 @@ func Test28DFetchBudgetIsCheckedBeforeAnyRequest(t *testing.T) {
 	if hits.Load() != 0 {
 		t.Fatalf("%d requests left the process before the budget check", hits.Load())
 	}
-	cfg.Curation.MaxSourceFetches = 3
+	cfg.Curation.MaxSourceFetches = 6
 	got, err := workflows.EvidenceFromConfig(context.Background(), cfg, nil)
-	if err != nil || len(got) != 3 || hits.Load() != 3 {
+	if err != nil || len(got) != 3 || hits.Load() != 6 {
 		t.Fatalf("within budget: %d items, %d hits, %v", len(got), hits.Load(), err)
 	}
 }

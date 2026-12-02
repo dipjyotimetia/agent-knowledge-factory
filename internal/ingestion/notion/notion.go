@@ -44,11 +44,19 @@ func FetchWith(ctx context.Context, opts Options, pageID string) (Page, error) {
 	if err != nil {
 		return Page{}, err
 	}
-	title := pageID
-	if len(p.Properties.Title.Title) > 0 {
-		title = p.Properties.Title.Title[0].PlainText
+	body, err := c.pageBody(ctx, pageID)
+	if err != nil {
+		return Page{}, err
 	}
-	return Page{ID: p.ID, Title: title, Revision: p.Edited, Body: curator.Untrusted(p.PlainText)}, nil
+	title := p.title
+	if title == "" {
+		title = pageID
+	}
+	id := p.ID
+	if id == "" {
+		id = pageID
+	}
+	return Page{ID: id, Title: title, Revision: p.Edited, Body: curator.Untrusted(body)}, nil
 }
 
 // Fetch reads pageID from an allowlisted Notion host. The httpClient argument
