@@ -63,6 +63,7 @@ func (s *Steps) vetProposal(ctx context.Context, prepared Prepared, files map[st
 		return err
 	}
 	if s.CasesPath == "" || s.Index == nil {
+		_ = s.recordEval(ctx, prepared.PropID, "update", evaluations.Report{Results: []evaluations.Result{{ID: "suite", Passed: true, Detail: "not-configured"}}})
 		return nil
 	}
 	cases, err := evaluations.Load(s.CasesPath)
@@ -84,6 +85,9 @@ func (s *Steps) vetProposal(ctx context.Context, prepared Prepared, files map[st
 		return err
 	}
 	if err := s.recordEval(ctx, prepared.PropID, "after", after); err != nil {
+		return err
+	}
+	if err := s.recordEval(ctx, prepared.PropID, "update", after); err != nil {
 		return err
 	}
 	if regressed(before, after) {
@@ -282,10 +286,17 @@ func (s *Steps) commitCandidate(ctx context.Context, sha, root, proposalID strin
 				return before, after, err
 			}
 		}
+		if err := s.recordEval(ctx, proposalID, "publish", after); err != nil {
+			_ = s.Index.DropStage(ctx, s.Workspace, sha)
+			return before, after, err
+		}
 		if decisions.CriticalRegressions > 0 || regressed(before, after) {
 			_ = s.Index.DropStage(ctx, s.Workspace, sha)
 			return before, after, ErrCriticalRegression
 		}
+	} else if err := s.recordEval(ctx, proposalID, "publish", evaluations.Report{Results: []evaluations.Result{{ID: "suite", Passed: true, Detail: "not-configured"}}}); err != nil {
+		_ = s.Index.DropStage(ctx, s.Workspace, sha)
+		return before, after, err
 	}
 	return before, after, s.Index.Promote(ctx, s.Workspace, sha)
 }

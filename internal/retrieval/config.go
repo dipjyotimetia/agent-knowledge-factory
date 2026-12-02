@@ -52,6 +52,11 @@ const (
 	// provider and an approved data policy. It never reports itself active
 	// when it is not.
 	ModeVector Mode = "vector"
+	// ModeHybridRRF is the same reciprocal rank fusion as ModeVector. The name
+	// is separate from SEARCH_MODE=hybrid, which remains the hashed-token
+	// rerank. Lexical search stays the default until a held-out comparison
+	// shows a gain.
+	ModeHybridRRF Mode = "hybrid-rrf"
 )
 
 // Weights combine the features of a section. They are part of the ranking
@@ -112,7 +117,7 @@ func DefaultConfig() Config {
 // within bounds.
 func (c Config) Validate() error {
 	switch c.Mode {
-	case ModeLexical, ModeHashedToken, ModeSections, ModeVector:
+	case ModeLexical, ModeHashedToken, ModeSections, ModeVector, ModeHybridRRF:
 	default:
 		return fmt.Errorf("unknown search mode %q", c.Mode)
 	}
@@ -160,7 +165,7 @@ func (c Config) ID() string {
 // FromEnv reads SEARCH_MODE and the optional bounds. An unknown mode is an
 // error: a typo must not silently serve a different ranking.
 //
-//	SEARCH_MODE            lexical (default) | hashed-token | hybrid | sections | vector
+//	SEARCH_MODE            lexical (default) | hashed-token | hybrid | sections | vector | hybrid-rrf
 //	SEARCH_SECTION_BYTES   index-time section size
 //	SEARCH_MIN_COVERAGE    0..1
 //	SEARCH_VECTOR_STRICT   1 makes an unavailable vector path an error
@@ -174,6 +179,8 @@ func FromEnv(getenv func(string) string) (Config, error) {
 		cfg.Mode = ModeSections
 	case "vector":
 		cfg.Mode = ModeVector
+	case "hybrid-rrf":
+		cfg.Mode = ModeHybridRRF
 	default:
 		return Config{}, fmt.Errorf("unknown SEARCH_MODE %q", raw)
 	}

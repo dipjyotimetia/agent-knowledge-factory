@@ -58,6 +58,9 @@ type SectionQuery struct {
 	// "caveats" (caveat sections of the URIs) or "all" (every visible section).
 	Mode string
 	URIs []string
+	// QueryVector is set by the vector fusion path. When its length is
+	// ANNDimension the nearest neighbours are read from the pgvector index.
+	QueryVector []float32
 }
 
 // SectionHit is one section of one served item, with the lexical features the

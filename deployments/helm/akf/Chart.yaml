@@ -1,0 +1,6 @@
+apiVersion: v2
+name: akf
+description: One Agent Knowledge Factory process for one workspace.
+type: application
+version: 0.1.0
+appVersion: "0.1.0"

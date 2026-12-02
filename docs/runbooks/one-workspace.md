@@ -1,0 +1,25 @@
+# One process per workspace
+
+Each factoryd, `kfactory serve` and factory-worker process serves exactly one workspace.
+
+Set `workspace.workspace_id` in the config file, or override it with `AKF_WORKSPACE_ID`. The two must agree with every bearer token and every MCP principal. A token for another workspace is rejected when the process loads its config. A request that authenticates as another workspace is refused with `403 workspace_refused` and is not read. A worker activity whose input names another workspace is not run.
+
+A second workspace is a second deployment that points at the same database and a different id. Row-level security still isolates the rows. The process binding is the additional guard.
+
+## Compose
+
+`deployments/compose.yaml` runs Postgres 18 with pgvector and sets `AKF_WORKSPACE_ID=banking-demo` on factoryd, the MCP process and the worker. Copy the services and change the id, the ports and the config file for another workspace.
+
+## Helm
+
+`deployments/helm/akf` is one Deployment. `workspaceId` becomes `AKF_WORKSPACE_ID`. Install it again under another release name for another workspace. The chart does not contain secret values: the database URL and an optional embedding key come from secrets that already exist, and the embedding config stores `env:NAME` only.
+
+## Embeddings
+
+Leave `embeddings.provider` empty to keep lexical search and to call no provider. `hash` is local. `openai` is an OpenAI-compatible HTTP endpoint (OpenAI, Azure OpenAI, Ollama on loopback, vLLM). Set `base_url`, `model`, `dimensions`, `model_version`, `credential_ref: env:NAME` and `data_policy`. The worker then schedules `ReembedWorkspaceWorkflow`, which embeds served sections in batches and tracks the model version. Text that matches a secret rule is not sent.
+
+`SEARCH_MODE` stays lexical until you have a held-out gain. `hybrid-rrf` is the reciprocal-rank fusion of lexical search and the embedding pool. `hybrid` is still the hashed-token rerank.
+
+## Traces
+
+Set `OTEL_EXPORTER_OTLP_ENDPOINT` to an OTLP HTTP collector. The process exports traces and metrics. A span's `akf.request_id` is the `X-Request-ID`. Queries and knowledge text are not span attributes. Do not send the export to Langfuse or LangSmith.

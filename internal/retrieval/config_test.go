@@ -14,7 +14,7 @@ func env(values map[string]string) func(string) string {
 // never a silently different ranking.
 func Test34FSearchModeEnvironment(t *testing.T) {
 	for in, want := range map[string]Mode{"": ModeLexical, "lexical": ModeLexical, "hybrid": ModeHashedToken, "HYBRID": ModeHashedToken,
-		"hashed-token": ModeHashedToken, "sections": ModeSections, "vector": ModeVector} {
+		"hashed-token": ModeHashedToken, "sections": ModeSections, "vector": ModeVector, "hybrid-rrf": ModeHybridRRF} {
 		cfg, err := FromEnv(env(map[string]string{"SEARCH_MODE": in}))
 		if err != nil || cfg.Mode != want {
 			t.Fatalf("SEARCH_MODE=%q: %q %v", in, cfg.Mode, err)

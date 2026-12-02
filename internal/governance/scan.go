@@ -110,6 +110,12 @@ func (s Store) Scan(ctx context.Context) (ScanResult, error) {
 	}
 	res.Claims = len(all)
 	conflicts, summary := claims.Detect(all)
+	if s.Vectorizer != nil {
+		extra := claims.Similar(ctx, all, s.Vectorizer, s.SimilarMin)
+		conflicts = append(conflicts, extra...)
+		summary.Conflicts += len(extra)
+		sort.Slice(conflicts, func(i, j int) bool { return conflicts[i].Signature < conflicts[j].Signature })
+	}
 	res.Summary = summary
 	version := s.Policy.Version()
 	err = s.DB.WithWorkspace(ctx, s.Workspace, func(ctx context.Context, tx pgx.Tx) error {

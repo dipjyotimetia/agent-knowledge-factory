@@ -19,6 +19,7 @@ import (
 
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/auth"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/config"
+	"github.com/dipjyotimetia/agent-knowledge-factory/internal/workspace"
 	"github.com/google/uuid"
 	sdkauth "github.com/modelcontextprotocol/go-sdk/auth"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
@@ -78,6 +79,10 @@ type RemoteOptions struct {
 	// and embedders that need a deadline shorter than the 1s configuration
 	// minimum.
 	Timeout time.Duration
+	// BoundWorkspace is the only workspace this process serves. Empty leaves
+	// the credential's workspace in force, which is how the isolation tests
+	// cover more than one workspace on one server.
+	BoundWorkspace string
 }
 
 // Remote is the network-facing MCP endpoint. Every request is authenticated
@@ -91,16 +96,17 @@ type Remote struct {
 	now      func() time.Time
 	sdk      http.Handler
 
-	hosts     map[string]struct{}
-	origins   map[string]struct{}
-	proxies   []netip.Prefix
-	scheme    string
-	limit     *limiter
-	inflight  *gate
-	maxBytes  int64
-	timeout   time.Duration
-	metaURL   string
-	oauthMode bool
+	hosts          map[string]struct{}
+	origins        map[string]struct{}
+	proxies        []netip.Prefix
+	scheme         string
+	limit          *limiter
+	inflight       *gate
+	maxBytes       int64
+	timeout        time.Duration
+	metaURL        string
+	oauthMode      bool
+	boundWorkspace string
 
 	mu       sync.Mutex
 	outcomes map[string]int64
@@ -127,7 +133,8 @@ func NewRemoteHandler(opts RemoteOptions) (*Remote, error) {
 		cfg: cfg, dev: opts.Dev, verifier: opts.Verifier, ready: opts.Ready, log: loggerOr(opts.Logger), now: opts.Now,
 		scheme: public.Scheme, maxBytes: cfg.MaxBytes(), timeout: cfg.Timeout(), oauthMode: cfg.Auth.Mode == config.MCPAuthOAuth,
 		hosts: map[string]struct{}{}, origins: map[string]struct{}{}, outcomes: map[string]int64{},
-		metaURL: strings.TrimRight(cfg.PublicURL, "/") + "/.well-known/oauth-protected-resource" + config.MCPResourcePath,
+		metaURL:        strings.TrimRight(cfg.PublicURL, "/") + "/.well-known/oauth-protected-resource" + config.MCPResourcePath,
+		boundWorkspace: opts.BoundWorkspace,
 	}
 	if r.now == nil {
 		r.now = time.Now
@@ -360,6 +367,10 @@ func (r *Remote) authenticate(w *recorder, req *http.Request, st *reqState) (aut
 	}
 	if verified.Principal.WorkspaceID == "" || verified.Principal.Role != auth.RoleAgent {
 		r.deny(w, st, http.StatusForbidden, "forbidden", "forbidden", "this credential may not use the MCP surface")
+		return auth.Verified{}, false
+	}
+	if err := workspace.Allows(r.boundWorkspace, verified.Principal.WorkspaceID); err != nil {
+		r.deny(w, st, http.StatusForbidden, "workspace_refused", "workspace_refused", "this process serves a different workspace")
 		return auth.Verified{}, false
 	}
 	if len(verified.Scopes) == 0 {

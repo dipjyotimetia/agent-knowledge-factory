@@ -66,6 +66,11 @@ type Store struct {
 	// Proposer is the optional bounded model that proposes claim tuples. Nil
 	// disables it. Its output is a lead and never carries rank.
 	Proposer claims.Proposer
+	// Vectorizer is the optional embedding pass over claim statements. Nil
+	// disables it. A similar pair is escalated and is not a correction.
+	Vectorizer claims.Vectorizer
+	// SimilarMin is the cosine threshold. Zero uses the default.
+	SimilarMin float64
 	// BeforeCommit and AfterLoad are test hooks. AfterLoad runs between a
 	// scan's read and its write, BeforeCommit before the write commits.
 	BeforeCommit func() error

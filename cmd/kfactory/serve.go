@@ -13,8 +13,10 @@ import (
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/api"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/auth"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/config"
+	"github.com/dipjyotimetia/agent-knowledge-factory/internal/embeddings"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/experience"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/gaps"
+	"github.com/dipjyotimetia/agent-knowledge-factory/internal/otelx"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/retrieval"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/runtime"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/sources"
@@ -38,6 +40,11 @@ func newServe() *cobra.Command {
 			}
 			ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 			defer stop()
+			stopOTEL, err := otelx.Start(ctx, "kfactory")
+			if err != nil {
+				return err
+			}
+			defer func() { _ = stopOTEL(context.Background()) }()
 			db, err := postgres.Open(ctx, cfg.DatabaseURL)
 			if err != nil {
 				return err
@@ -48,12 +55,17 @@ func newServe() *cobra.Command {
 				return err
 			}
 			srv := api.New(nil, db, db, authn)
+			srv.BoundWorkspace = cfg.Workspace.ID
 			knowledge, ranking, err := retrieval.NewIndex(db, os.Getenv)
 			if err != nil {
 				return err
 			}
+			engine, err := embeddings.Build(cfg.Embeddings, ranking, os.Getenv)
+			if err != nil {
+				return err
+			}
 			srv.SetKnowledge(knowledge.Published())
-			srv.SetRetrieval(retrieval.NewPublic(knowledge, retrieval.Engine{Config: ranking}))
+			srv.SetRetrieval(retrieval.NewPublic(knowledge, engine))
 			srv.GapIntake = gaps.NewService(db)
 			srv.Gaps = srv.GapIntake
 			if cfg.Workspace.ID != "" && os.Getenv("AKF_PAUSE_INTAKE") != "1" {
@@ -77,7 +89,7 @@ func newServe() *cobra.Command {
 				defer temporalClient.Close()
 				srv.Reviews = runtime.NewReviews(temporalClient, cfg, db, knowledge, os.Getenv)
 			}
-			httpServer := &http.Server{Addr: cfg.HTTPAddr, Handler: srv.Handler(), ReadHeaderTimeout: 5 * time.Second}
+			httpServer := &http.Server{Addr: cfg.HTTPAddr, Handler: otelx.Middleware(srv.Handler()), ReadHeaderTimeout: 5 * time.Second}
 			go func() {
 				<-ctx.Done()
 				shutdown, cancel := context.WithTimeout(context.Background(), 5*time.Second)

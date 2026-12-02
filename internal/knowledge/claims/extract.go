@@ -165,29 +165,39 @@ func Extract(it Item, pol lifecycle.Policy) ([]KnowledgeClaim, Stats) {
 		}
 		out = setDomain(out, it.Contract.Domain)
 	}
-	for _, p := range pol.Patterns {
-		if p.Domain != "" && p.Domain != it.Meta.Domain {
-			continue
-		}
-		re := p.Regexp()
-		if re == nil {
-			continue
-		}
-		entity := it.Meta.Entity
-		if entity == "" {
-			entity = p.Subject
-		}
-		for _, m := range re.FindAllStringSubmatchIndex(it.Body, 64) {
-			if len(m) < 4 || m[2] < 0 {
+	walk := func(patterns []lifecycle.ClaimPattern) {
+		for _, p := range patterns {
+			if p.Domain != "" && p.Domain != it.Meta.Domain {
 				continue
 			}
+			re := p.Regexp()
+			if re == nil {
+				continue
+			}
+			entity := it.Meta.Entity
 			if entity == "" {
-				st.Unscoped++
-				continue
+				entity = p.Subject
 			}
-			value := normalize(it.Body[m[2]:m[3]], p.Normalize)
-			add(base(p.Predicate, entity, value, scope, OriginPattern, []string{span(it.ContentDigest, m[2], m[3])}))
+			for _, m := range re.FindAllStringSubmatchIndex(it.Body, 64) {
+				if len(m) < 4 || m[2] < 0 {
+					continue
+				}
+				if entity == "" {
+					st.Unscoped++
+					continue
+				}
+				value := strings.Trim(normalize(it.Body[m[2]:m[3]], p.Normalize), " .,;")
+				// "must not" is the never-rule, not a must-rule.
+				if p.Predicate == "must" && strings.HasPrefix(value, "not ") {
+					continue
+				}
+				add(base(p.Predicate, entity, value, scope, OriginPattern, []string{span(it.ContentDigest, m[2], m[3])}))
+			}
 		}
+	}
+	walk(pol.Patterns)
+	if pol.Structured {
+		walk(builtinPatterns())
 	}
 	for _, d := range it.Meta.Claims {
 		start := strings.Index(it.Body, d.Quote)
@@ -242,6 +252,14 @@ func ExtractModel(ctx context.Context, it Item, pol lifecycle.Policy, prop Propo
 		if r.Predicate != "*" && !allowed[r.Predicate] {
 			allowed[r.Predicate] = true
 			names = append(names, r.Predicate)
+		}
+	}
+	if pol.Structured {
+		for _, p := range builtinPatterns() {
+			if !allowed[p.Predicate] {
+				allowed[p.Predicate] = true
+				names = append(names, p.Predicate)
+			}
 		}
 	}
 	sort.Strings(names)

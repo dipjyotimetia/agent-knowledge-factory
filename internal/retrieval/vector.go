@@ -100,6 +100,7 @@ func (e Engine) fuse(ctx context.Context, src Source, sq index.SectionQuery, que
 	if len(vecs) != 1 || len(vecs[0]) != spec.Dim {
 		return unavailable(reasonMisconfigured)
 	}
+	sq.QueryVector = vecs[0]
 	vp, err := src.Vectors(ctx, sq, spec, cfg.VectorScanCap, session)
 	if err != nil {
 		return nil, nil, err

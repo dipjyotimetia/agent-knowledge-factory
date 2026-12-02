@@ -112,7 +112,7 @@ With `TEMPORAL_ADDRESS` set, scenarios A and E are run again with their investig
 
 ## Continuous integration
 
-The `showcase` job of `.github/workflows/ci.yml` runs `make demo-v2` against a `postgres:18` service and a Temporal service, then uploads `demo-report.json` and `demo-report.md` as the `banking-showcase-report` artifact whatever the outcome. `make test` (the `test` job) runs the same scenarios without a live server, so a regression shows in both. The job needs no secret. It reuses the `make test` and `make demo-v2` commands rather than adding its own infrastructure.
+The `showcase` job of `.github/workflows/ci.yml` runs `make demo-v2` against a Postgres 18 pgvector service (`pgvector/pgvector:pg18`) and a Temporal service, then uploads `demo-report.json` and `demo-report.md` as the `banking-showcase-report` artifact whatever the outcome. `make test` (the `test` job) runs the same scenarios without a live server, so a regression shows in both. The job needs no secret. It reuses the `make test` and `make demo-v2` commands rather than adding its own infrastructure.
 
 ## Limitations
 

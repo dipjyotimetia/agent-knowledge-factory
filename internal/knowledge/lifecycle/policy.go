@@ -80,6 +80,10 @@ type Policy struct {
 	OrdinaryMaxOverdue time.Duration
 	Patterns           []ClaimPattern
 	Authority          []AuthorityRule
+	// Structured turns on the built-in claim shapes (numeric limits, status
+	// and enum values, owners, versions, must and never). Configured patterns
+	// still run either way.
+	Structured bool
 }
 
 // Lead returns the review lead time.
@@ -175,8 +179,9 @@ func (p Policy) Version() string {
 		M   time.Duration
 		P   []ClaimPattern
 		A   []AuthorityRule
+		S   bool
 		Ver int
-	}{p.Configured, p.DefaultOwner, owners, p.Lead(), types, p.CriticalGrace, p.maxOverdue(), pats, rules, 1})
+	}{p.Configured, p.DefaultOwner, owners, p.Lead(), types, p.CriticalGrace, p.maxOverdue(), pats, rules, p.Structured, 1})
 	sum := sha256.Sum256(raw)
 	return hex.EncodeToString(sum[:8])
 }

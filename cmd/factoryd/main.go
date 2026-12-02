@@ -16,6 +16,7 @@ import (
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/api"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/auth"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/config"
+	"github.com/dipjyotimetia/agent-knowledge-factory/internal/embeddings"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/evaluations/replay"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/experience"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/feedback"
@@ -26,6 +27,7 @@ import (
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/mcpserver"
 	learningmetrics "github.com/dipjyotimetia/agent-knowledge-factory/internal/metrics/learning"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/metrics/telemetry"
+	"github.com/dipjyotimetia/agent-knowledge-factory/internal/otelx"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/publication"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/retrieval"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/runtime"
@@ -119,6 +121,12 @@ func main() {
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
+	stopOTEL, err := otelx.Start(ctx, "factoryd")
+	if err != nil {
+		log.Error("opentelemetry", "err", err)
+		os.Exit(1)
+	}
+	defer func() { _ = stopOTEL(context.Background()) }()
 
 	appDB, err := openDatabases(ctx, cfg, log)
 	if err != nil {
@@ -156,12 +164,18 @@ func main() {
 			log.Error("search configuration", "err", err)
 			os.Exit(1)
 		}
-		// Agent-facing surfaces hold only the public capability. The embedder is
-		// left unset: no provider ships, so vector mode answers with its
-		// documented fallback unless an operator builds one in.
-		published = retrieval.NewPublic(knowledge, retrieval.Engine{Config: ranking})
+		// Lexical search stays the default. A configured provider is attached
+		// here and is not called unless the mode fuses vectors and a data
+		// policy is set.
+		engine, err := embeddings.Build(cfg.Embeddings, ranking, os.Getenv)
+		if err != nil {
+			log.Error("embeddings", "err", err)
+			os.Exit(1)
+		}
+		published = retrieval.NewPublic(knowledge, engine)
 	}
 	apiServer := api.New(log, ready, reader, authn)
+	apiServer.BoundWorkspace = cfg.Workspace.ID
 	apiServer.SetRequestTimeout(cfg.HTTP.RequestTimeout)
 	if knowledge != nil {
 		apiServer.SetKnowledge(knowledge.Published())
@@ -234,7 +248,7 @@ func main() {
 		}
 	}
 	apiServer.SetMCPStatus(remote.Status)
-	handler := api.Observe(log, remote.Mount(apiServer.Handler()))
+	handler := otelx.Middleware(api.Observe(log, remote.Mount(apiServer.Handler())))
 	tlsCert, tlsKey := "", ""
 	if remote != nil {
 		tlsCert, tlsKey = remote.TLSCert, remote.TLSKey

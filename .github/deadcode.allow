@@ -26,6 +26,7 @@ internal/demo/showcase/report.go Recorder.Finish
 internal/demo/showcase/report.go Recorder.Safety
 internal/demo/showcase/report.go Recorder.Spec
 internal/demo/showcase/report.go SortChecks
+internal/evaluations/benchmark.go HeldOutGain
 internal/evaluations/eval.go CuratorPrompt
 internal/evaluations/replay/check.go CheckIDs
 internal/evaluations/replay/sandbox.go NewSandbox

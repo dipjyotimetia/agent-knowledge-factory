@@ -24,6 +24,7 @@ import (
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/publish"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/storage/postgres"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/traces"
+	"github.com/dipjyotimetia/agent-knowledge-factory/internal/workspace"
 	"github.com/jackc/pgx/v5"
 	"go.temporal.io/sdk/activity"
 	"go.temporal.io/sdk/temporal"
@@ -38,7 +39,9 @@ type InvestigationActivities struct {
 	PauseIntake bool
 	// Agentic enables the bounded curator for attempts (KF-28). Without it an
 	// attempt uses the deterministic rules and the legacy advisor only.
-	Agentic *Agentic
+	// BoundWorkspace refuses an activity whose input names another workspace.
+	BoundWorkspace string
+	Agentic        *Agentic
 }
 
 func (a *InvestigationActivities) PrepareInvestigation(ctx context.Context, in investigation.Input) (bool, error) {
@@ -206,6 +209,9 @@ func (a *InvestigationActivities) attemptSteps(in investigation.Input) Steps {
 }
 
 func (a *InvestigationActivities) executeStep(ctx context.Context, in investigation.Input, kind string, run func(context.Context, investigation.Lease) error) error {
+	if err := workspace.Allows(a.BoundWorkspace, in.WorkspaceID); err != nil {
+		return temporal.NewNonRetryableApplicationError(err.Error(), "workspace_refused", err)
+	}
 	result := "error"
 	defer func() { telemetry.InvestigationSteps.Inc(kind, result) }()
 	raw, err := json.Marshal(in)
