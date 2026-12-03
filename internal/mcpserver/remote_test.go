@@ -588,7 +588,7 @@ func Test37D_DuplicatesAreIdempotent(t *testing.T) {
 	counts := func(res *mcp.CallToolResult) map[string]any {
 		return res.StructuredContent.(map[string]any)["counts"].(map[string]any)
 	}
-	if counts(one)["accepted"] != float64(2) || counts(two)["duplicate"] != float64(2) {
+	if counts(one)["accepted"] != json.Number("2") || counts(two)["duplicate"] != json.Number("2") {
 		t.Fatalf("counts one=%v two=%v", counts(one), counts(two))
 	}
 	rcpt := func(res *mcp.CallToolResult) string {
@@ -600,7 +600,7 @@ func Test37D_DuplicatesAreIdempotent(t *testing.T) {
 	// Another actor's identical event ID is a different event.
 	other := r.connect(r.token("agent-a2"))
 	third, err := callTool(t, other, "experience.submit_events", batch)
-	if err != nil || third.IsError || counts(third)["accepted"] != float64(2) {
+	if err != nil || third.IsError || counts(third)["accepted"] != json.Number("2") {
 		t.Fatalf("a second actor's events were treated as duplicates: %v", third)
 	}
 	for _, p := range r.events.principal {
