@@ -2,6 +2,7 @@ package workflows
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -10,6 +11,11 @@ import (
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/knowledge/skills"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/publish"
 )
+
+// errInvalidProcedureSkill marks a proposal whose skill breaks the KF-30 rules.
+// Only this error turns a proposal into insufficient evidence; a database or
+// filesystem error is returned as is so the activity retries.
+var errInvalidProcedureSkill = errors.New("invalid procedure skill")
 
 // vetProcedureSkills applies the mined-skill rules (KF-30) to every skill that
 // declares itself mined, and to every skill a procedure gap creates. A skill an
@@ -43,7 +49,7 @@ func (s *Steps) vetProcedureSkills(ctx context.Context, prepared Prepared, loade
 		}
 		for _, d := range skills.ValidateProcedure(skill) {
 			if d.Severity == skills.SeverityError {
-				return fmt.Errorf("proposed procedure skill %s is not valid: %s", skill.Name, d.Message)
+				return fmt.Errorf("%w: proposed procedure skill %s is not valid: %s", errInvalidProcedureSkill, skill.Name, d.Message)
 			}
 		}
 	}
@@ -98,7 +104,7 @@ func (s *Steps) vetProposedSkills(ctx context.Context, prepared Prepared) error 
 	for dir := range dirs {
 		skill, err := skills.Load(filepath.Join(root, filepath.FromSlash(dir)))
 		if err != nil {
-			return fmt.Errorf("proposed skill %s cannot be loaded: %w", dir, err)
+			return fmt.Errorf("%w: proposed skill %s cannot be loaded: %w", errInvalidProcedureSkill, dir, err)
 		}
 		loaded = append(loaded, skill)
 	}

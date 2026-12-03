@@ -65,12 +65,23 @@ func TestStoredAutoMergePinsTheEvaluatedHeadAndStoredSources(t *testing.T) {
 	if len(forge.got) != 2 || forge.got[1].EvidencePinned {
 		t.Fatalf("a source without a digest counted as pinned: %+v", forge.got)
 	}
-	// No recorded head, or a pull request other than the recorded one, is
-	// refused before the forge is asked.
+	// No recorded head reaches the forge with an empty head, which the forge
+	// refuses as head-unpinned (disarming an armed pull request). A pull
+	// request other than the recorded one is refused before the forge is asked.
 	steps.considerStoredAutoMerge(ctx, insert("", 3, pinned), 3)
+	if len(forge.got) != 3 || forge.got[2].HeadSHA != "" {
+		t.Fatalf("an unrecorded head was not sent unpinned: %+v", forge.got)
+	}
 	steps.considerStoredAutoMerge(ctx, insert("evaluated-head", 4, pinned), 5)
-	if len(forge.got) != 2 {
-		t.Fatalf("an unpinned head reached the forge: %+v", forge.got)
+	if len(forge.got) != 3 {
+		t.Fatalf("another pull request reached the forge: %+v", forge.got)
+	}
+	// With the opt-in off, a proposal that never armed auto-merge does not
+	// reach the forge at all.
+	steps.AutoMerge.Enabled = false
+	steps.considerStoredAutoMerge(ctx, insert("evaluated-head", 6, pinned), 6)
+	if len(forge.got) != 3 {
+		t.Fatalf("an unarmed proposal reached the forge with the opt-in off: %+v", forge.got)
 	}
 	var refused int
 	if err := admin.WithWorkspace(ctx, ws, func(ctx context.Context, tx pgx.Tx) error {
@@ -78,7 +89,7 @@ func TestStoredAutoMergePinsTheEvaluatedHeadAndStoredSources(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if refused != 2 {
+	if refused != 1 {
 		t.Fatalf("stale-head refusals audited = %d", refused)
 	}
 }

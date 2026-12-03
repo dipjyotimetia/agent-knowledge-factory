@@ -176,9 +176,13 @@ func (s *Steps) finishPrepare(ctx context.Context, gapID, base string, files map
 	}
 	prepared := Prepared{GapID: gapID, Decision: prop.Decision, Proposal: prop, Files: files, BaseSHA: base}
 	if prop.Decision == "update" || prop.Decision == "create-skill" {
-		if err := s.vetProposedSkills(ctx, prepared); err != nil {
+		err := s.vetProposedSkills(ctx, prepared)
+		switch {
+		case errors.Is(err, errInvalidProcedureSkill):
 			prop = curator.Proposal{Decision: curator.DecisionInsufficient, Conflicts: []string{"invalid-procedure-skill: " + err.Error()}}
 			prepared = Prepared{GapID: gapID, Decision: prop.Decision, Proposal: prop, Files: files, BaseSHA: base}
+		case err != nil:
+			return Prepared{}, err
 		}
 	}
 	if prop.Decision != "update" && prop.Decision != "create-skill" && prop.Decision != curator.DecisionRetire {
@@ -394,10 +398,15 @@ func (s *Steps) considerAutoMerge(ctx context.Context, prepared Prepared, number
 // was opened before its checks were green. It reads the stored decision, the
 // stored source revisions and the head the pull request had when it was
 // evaluated and opened. The forge refuses with stale-head when the pull request
-// has moved since, so a commit pushed after the evaluation is never
-// auto-merged. A pull request without a recorded head is not considered.
+// has moved since, and disarms it if it was armed, so a commit pushed after the
+// evaluation is never auto-merged.
 func (s *Steps) considerStoredAutoMerge(ctx context.Context, proposalID string, number int) {
 	if s == nil || s.DB == nil || proposalID == "" {
+		return
+	}
+	// With the opt-in off only a pull request this proposal armed needs the
+	// forge (to disarm it); anything else would audit a refusal every check.
+	if !s.AutoMerge.Enabled && !s.autoMergeArmed(ctx, proposalID) {
 		return
 	}
 	var decision, head string
@@ -412,10 +421,12 @@ func (s *Steps) considerStoredAutoMerge(ctx context.Context, proposalID string, 
 	if err != nil {
 		return
 	}
-	if head == "" || storedNumber != number {
+	if storedNumber != number {
 		s.auditAutoMerge(ctx, proposalID, publish.AutoMergeResult{Action: "refused", Reason: "stale-head", Number: number})
 		return
 	}
+	// An empty stored head still reaches the forge, which refuses it as
+	// head-unpinned and disarms the pull request if it was armed.
 	prop := curator.Proposal{Decision: decision}
 	for range conflicts {
 		prop.Conflicts = append(prop.Conflicts, "recorded")

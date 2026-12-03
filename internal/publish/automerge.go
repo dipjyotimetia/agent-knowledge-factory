@@ -153,12 +153,20 @@ func (g *GitHub) RequestNonSkillAutoMerge(ctx context.Context, req AutoMergeRequ
 	}
 	// Every gate below is evaluated at the head the caller reviewed, and the
 	// mutation pins it. Without a head there is nothing to pin.
-	if req.HeadSHA == "" {
-		out.Reason = "head-unpinned"
-		return out, nil
-	}
-	if pr.Head != req.HeadSHA {
+	// A pull request armed earlier is disarmed when the head it was evaluated
+	// at is unknown or has moved: GitHub checks expectedHeadOid only when
+	// auto-merge is enabled, and keeps it armed after a later push.
+	if req.HeadSHA == "" || pr.Head != req.HeadSHA {
 		out.Reason = "stale-head"
+		if req.HeadSHA == "" {
+			out.Reason = "head-unpinned"
+		}
+		if pr.AutoMerge {
+			if err := g.graph(ctx, disableAutoMergeQuery, map[string]string{"pullRequestId": pr.NodeID}); err != nil {
+				return out, err
+			}
+			out.Action = "disabled"
+		}
 		return out, nil
 	}
 	files, nbytes, err := g.pullFiles(ctx, req.Number, pr.Head, req.Policy)

@@ -179,6 +179,11 @@ func (c *Control) switchTx(ctx context.Context, tx pgx.Tx, st workspaceState, pl
 	}
 	if c.svc.EnforceSources {
 		if err := c.svc.linkRelease(ctx, tx, plan.releaseID, candidateKey(plan.candidateID)); err != nil {
+			// Only a source decision refuses the target. A database error is
+			// returned as is, so a quarantine retries instead of failing closed.
+			if !errors.Is(err, ErrRejected) {
+				return 0, err
+			}
 			return 0, &TargetError{Code: "source-revoked", Cause: err}
 		}
 	}

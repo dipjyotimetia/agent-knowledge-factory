@@ -159,6 +159,22 @@ func TestRequestNonSkillAutoMergeGates(t *testing.T) {
 	if err != nil || got.Action != "disabled" || !strings.Contains(sawGraph, "disablePullRequestAutoMerge") {
 		t.Fatalf("opt-out of an armed PR = %+v %v graph=%s", got, err, sawGraph)
 	}
+
+	// A push after arming moves the head: an armed pull request is disarmed
+	// rather than left to merge a tree no gate saw. So is one whose evaluated
+	// head is unknown.
+	sawGraph = ""
+	moved := base
+	moved.HeadSHA = strings.Repeat("b", 40)
+	got, err = gh.RequestNonSkillAutoMerge(context.Background(), moved)
+	if err != nil || got.Action != "disabled" || got.Reason != "stale-head" || !strings.Contains(sawGraph, "disablePullRequestAutoMerge") {
+		t.Fatalf("moved head of an armed PR = %+v %v graph=%s", got, err, sawGraph)
+	}
+	sawGraph = ""
+	got, err = gh.RequestNonSkillAutoMerge(context.Background(), unpinned)
+	if err != nil || got.Action != "disabled" || got.Reason != "head-unpinned" || !strings.Contains(sawGraph, "disablePullRequestAutoMerge") {
+		t.Fatalf("unpinned armed PR = %+v %v graph=%s", got, err, sawGraph)
+	}
 	armed = nil
 
 	sawGraph = ""

@@ -2,6 +2,7 @@ package workflows
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -124,5 +125,25 @@ func Test30DPrepareVetsTheProposedSkillTree(t *testing.T) {
 				t.Fatalf("err = %v, fails = %v", err, c.fails)
 			}
 		})
+	}
+}
+
+type failingProcedures struct{ fakeProcedures }
+
+func (failingProcedures) IsProcedureGap(context.Context, string) (bool, error) {
+	return false, errors.New("statement timeout")
+}
+
+// A database error while vetting is not a verdict on the proposal: it must be
+// returned for the activity to retry, never turned into insufficient evidence.
+func Test30DPrepareVetRetriesATransientError(t *testing.T) {
+	prepared := Prepared{GapID: "g1", Proposal: curator.Proposal{Edits: []curator.Edit{{Path: "skills/bare-skill/SKILL.md", New: bareSkill}}}}
+	err := (&Steps{Procedures: failingProcedures{}}).vetProposedSkills(context.Background(), prepared)
+	if err == nil || errors.Is(err, errInvalidProcedureSkill) {
+		t.Fatalf("a transient error was classified as an invalid skill: %v", err)
+	}
+	err = (&Steps{Procedures: fakeProcedures{true}}).vetProposedSkills(context.Background(), prepared)
+	if !errors.Is(err, errInvalidProcedureSkill) {
+		t.Fatalf("an invalid mined skill was not classified: %v", err)
 	}
 }

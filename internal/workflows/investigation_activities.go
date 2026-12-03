@@ -373,7 +373,9 @@ func (a *InvestigationActivities) checkInvestigationReview(ctx context.Context, 
 	if err != nil {
 		return out, safeActivityError(err)
 	}
-	if status.MergeSHA == "" && status.State != "closed" && !reject && a.Steps.AutoMerge.Enabled {
+	// Called with the opt-in off as well, so a pull request armed before an
+	// operator turned non-skill auto-merge off is disarmed.
+	if status.MergeSHA == "" && status.State != "closed" && !reject {
 		a.Steps.considerStoredAutoMerge(ctx, review.ProposalID, status.Number)
 	}
 	if status.MergeSHA != "" {
