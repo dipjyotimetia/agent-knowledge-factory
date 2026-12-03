@@ -6,24 +6,28 @@ Agent Knowledge Factory helps coding and testing agents retrieve approved knowle
 
 ```mermaid
 flowchart LR
-    Agent["Coding or testing agent"] -->|stdio MCP| API["factoryd<br/>HTTP API and optional MCP"]
-    Operator["Operator"] -->|Bearer-authenticated HTTP| API
-    Operator --> CLI["kfactory CLI"]
-    CLI -->|Start curation| Temporal["Temporal"]
-    CLI -->|Workspace operations| DB[("PostgreSQL 18<br/>Workspace state and search index")]
-    API -->|Start or signal curation| Temporal
-    API -->|Store gaps and retrieve knowledge| DB
-    Temporal -->|Dispatch workflow and activity tasks| Worker["factory-worker<br/>Curation, validation and indexing"]
-    Worker -->|Read allowlisted evidence| Sources["GitHub, Notion and Slack sources"]
-    Worker -->|Open gated PR and read default-branch head| Git["GitHub knowledge repository<br/>Approved Git history"]
+    Agent["Coding or testing agent<br/>(MCP client or Go SDK)"] -->|"stdio MCP, Streamable HTTP MCP (OAuth 2.1), HTTP API"| API["factoryd<br/>HTTP API, stdio and HTTP MCP"]
+    Operator["Operator"] --> CLI["kfactory CLI"]
+    CLI -->|"Operator role: hold, rollback, resume, quarantine"| DB[("PostgreSQL 18 with RLS<br/>Workspace state and published index")]
+    CLI -->|Start curation| Temporal["Temporal<br/>Workflows and schedules"]
+    API -->|"App role: gaps, retrieval, experience, feedback"| DB
+    API -->|Start or signal| Temporal
+    Temporal -->|Dispatch tasks| Worker["factory-worker<br/>Investigate, sync, discover, gate, publish"]
+    Worker -->|Sync allowlisted sources| Sources["GitHub, Notion, Slack<br/>and SharePoint"]
+    Sources -->|Signed source webhooks| API
+    Worker -.->|"Bounded curator calls (opt-in)"| Providers["OpenAI-compatible model<br/>and embedding APIs"]
+    API -.->|"Query embeddings (opt-in)"| Providers
+    Worker -->|Open gated PR, read default-branch head| Git["GitHub knowledge repository<br/>Approved Git history"]
     Reviewer["Human reviewer"] -->|Review and merge| Git
     Git -->|Signed PR and push webhooks| API
-    Worker -->|Stage and promote revisions| DB
+    Worker -->|Stage, run the release gate, promote| DB
 ```
+
+Each process serves one workspace. Agents read only the active release of their workspace, so changes in open pull requests stay out of search. The worker turns agent-reported gaps, repeated failures found in experience events, and human feedback into investigations. The curator grounds every edit in a pinned evidence span or abstains, and a person merges the pull request in GitHub. Skills are never auto-merged. Auto-merge of other knowledge is opt-in and off by default ([ADR 0009](docs/adr/0009-non-skill-auto-merge.md)). Publication re-reads the merged tree, runs the release gate and promotes it. Publication control (hold, rollback, resume, quarantine) is available only to an operator on the local CLI. Dashed edges are opt-in.
 
 An unstamped binary reports version `dev`. A release tag stamps that tag into the binaries and the container image. See [upgrade notes](docs/upgrade-review-fixes.md).
 
-Git holds the approved OKF concepts, Agent Skills, and data-access pages. PostgreSQL holds operational state and a rebuildable search index. Default retrieval reads the workspace's published revision, so changes in open pull requests stay out of agent search results. The banking repository, `dipjyotimetia/distributed-systems`, is a read-only evidence source.
+Git holds the approved OKF concepts, Agent Skills, and data-access pages. PostgreSQL holds operational state and a rebuildable search index. Neither a graph database nor a model reranker is used: relationships are explicit rows, and a ranking change needs a held-out gain first ([ADR 0002](docs/adr/0002-knowledge-storage.md), [ADR 0006](docs/adr/0006-retrieval-sections-and-vector.md)). The banking repository, `dipjyotimetia/distributed-systems`, is a read-only evidence source.
 
 See the [architecture guide](docs/architecture.md) for the knowledge lifecycle, publication gates, and interactive Archify diagram.
 

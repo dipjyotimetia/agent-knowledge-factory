@@ -765,7 +765,7 @@ Workflows: `.github/workflows/ci.yml`, `.github/workflows/security.yml`, `.githu
 | `sandbox` | `sandbox.yml` | Daily at 17:00 UTC and `workflow_dispatch`. Runs only when `RUN_GITHUB_SANDBOX` is `true`. |
 | `govulncheck` | `security.yml` | `govulncheck ./...`. |
 
-The sandbox workflow opens one pinned curator pull request with the GitHub App, reads it, and closes it. `SANDBOX_ADMIN_TOKEN` closes the pull request and deletes the curator branch. The App token is not used for that delete. Notion and Slack tests only read. Turn it on with `RUN_GITHUB_SANDBOX=true`, secrets `GITHUB_APP_ID`, `GITHUB_APP_INSTALLATION_ID`, `GITHUB_APP_PRIVATE_KEY`, `SANDBOX_ADMIN_TOKEN`, `SANDBOX_NOTION_TOKEN`, `SANDBOX_SLACK_TOKEN`, and variables `SANDBOX_OWNER`, `SANDBOX_REPO`, `SANDBOX_BRANCH`, `SANDBOX_NOTION_PAGE`, `SANDBOX_SLACK_CHANNEL`.
+The sandbox workflow opens one pinned curator pull request with the GitHub App, reads it, and closes it. `SANDBOX_ADMIN_TOKEN` closes the pull request and deletes the curator branch. The App token is not used for that delete. Notion, Slack and SharePoint tests only read. Turn it on with `RUN_GITHUB_SANDBOX=true`, secrets `SANDBOX_GITHUB_APP_ID`, `SANDBOX_GITHUB_APP_INSTALLATION_ID`, `SANDBOX_GITHUB_APP_PRIVATE_KEY` (GitHub reserves the `GITHUB_` prefix for secret names; the workflow maps them to the `GITHUB_APP_*` variables the factory reads), `SANDBOX_ADMIN_TOKEN`, `SANDBOX_NOTION_TOKEN`, `SANDBOX_SLACK_TOKEN`, optionally `SANDBOX_SHAREPOINT_TENANT_ID`, `SANDBOX_SHAREPOINT_CLIENT_ID`, `SANDBOX_SHAREPOINT_CLIENT_SECRET` and `SANDBOX_SHAREPOINT_SITE_ID` (the SharePoint test skips without them), and variables `SANDBOX_OWNER`, `SANDBOX_REPO`, `SANDBOX_BRANCH`, `SANDBOX_NOTION_PAGE`, `SANDBOX_SLACK_CHANNEL`.
 
 Release runs on tags `v*`. It builds `dist/factoryd`, `dist/factory-worker`, and `dist/kfactory` with `CGO_ENABLED=0`, writes `go version -m` output beside each binary, and signs each blob:
 
@@ -843,10 +843,10 @@ Still deferred:
 
 Knowledge is the reviewed Git tree: OKF concepts, Agent Skills, and data-access pages. Search returns that published revision only. An open pull request is not in the default index.
 
-Evidence is a pinned, allowlisted snapshot. GitHub files, a Notion page, or a Slack message can be evidence. Notion and Slack bodies are wrapped as untrusted text and stored as `secondary`, so they cannot by themselves ground a claim. The page that tells an agent where to query movement events is `examples/banking/fixture-knowledge/events/movement-query.md`. It names the source and says not to copy rows. Fast-changing rows stay in the source system.
+Evidence is a pinned, allowlisted snapshot. GitHub files, a Notion page, a Slack message or a SharePoint document can be evidence. Notion, Slack and SharePoint bodies are wrapped as untrusted text and stored as `secondary`, so they cannot by themselves ground a claim. The page that tells an agent where to query movement events is `examples/banking/fixture-knowledge/events/movement-query.md`. It names the source and says not to copy rows. Fast-changing rows stay in the source system.
 
 `trace_ref` is a workspace-, run- and actor-scoped ID from a trusted local trace import. The canonical investigation adds sanitized human turns to curator feedback if the link still passes validation. See the [trace upgrade and import runbook](runbooks/trace-upgrade.md).
 
 `CURATION_INTERVAL` defaults to 24h. `SEARCH_MODE` defaults to full text; `sections`, `vector` and `hybrid-rrf` are the KF-34 modes. The hashed-token rerank (`hybrid`, `hashed-token`) was removed. `docs/sql/pgvector.sql` is not applied by `migrations/` and the vector mode does not need it.
 
-Rollback does not revert Git. The sandbox CI job does not perform a live GitHub call. Live Notion, Slack, and pgvector are opt-in.
+Rollback does not revert Git. Only the opt-in sandbox workflow (`RUN_GITHUB_SANDBOX=true`) makes live GitHub, Notion, Slack or SharePoint calls; no other CI job does. pgvector is opt-in.

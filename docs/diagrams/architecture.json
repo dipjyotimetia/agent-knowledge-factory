@@ -10,71 +10,79 @@
       "url": "git@github.com:dipjyotimetia/agent-knowledge-factory.git",
       "link_mode": "local-only",
 
-      "revision": "2fedf62796d261cedfc9c9bbf036e1f61690ee61"
+      "revision": "0d80ca939b9190c96ef7b3bfff9091ff31dbca54"
     }
   },
   "components": [
     {
-      "id": "agent", "type": "external", "label": "Task agent", "sublabel": "Retrieve knowledge and report gaps",
-      "pos": [40, 80], "size": [204, 72],
-      "sources": [{"path": "internal/mcpserver/server.go", "line": 42, "end_line": 72}]
+      "id": "agent", "type": "external", "label": "Task agent", "sublabel": "Retrieve knowledge, report gaps and experience",
+      "pos": [40, 80], "size": [220, 72],
+      "sources": [{"path": "internal/mcpserver/server.go", "line": 82, "end_line": 130}, {"path": "sdk/go/akf/doc.go", "line": 1, "end_line": 30}]
     },
     {
-      "id": "api", "type": "backend", "label": "factoryd", "sublabel": "HTTP API and optional stdio MCP",
-      "pos": [350, 80], "size": [194, 72],
-      "sources": [{"path": "cmd/factoryd/main.go", "line": 87, "end_line": 149}, {"path": "internal/api/webhook.go", "line": 45, "end_line": 120}]
+      "id": "api", "type": "backend", "label": "factoryd", "sublabel": "HTTP API, stdio and HTTP MCP",
+      "pos": [360, 80], "size": [204, 72],
+      "sources": [{"path": "cmd/factoryd/main.go", "line": 228, "end_line": 296}, {"path": "internal/api/server.go", "line": 98, "end_line": 170}, {"path": "internal/mcpserver/remote.go", "line": 117, "end_line": 193}]
     },
     {
-      "id": "cli", "type": "external", "label": "kfactory CLI", "sublabel": "Operator commands",
-      "pos": [610, 247], "size": [164, 72],
-      "sources": [{"path": "cmd/kfactory/main.go", "line": 24, "end_line": 30}, {"path": "cmd/kfactory/curate.go", "line": 14, "end_line": 27}, {"path": "cmd/kfactory/gaps.go", "line": 101, "end_line": 136}]
+      "id": "cli", "type": "external", "label": "kfactory CLI", "sublabel": "Operator commands and publication control",
+      "pos": [40, 247], "size": [220, 72],
+      "sources": [{"path": "cmd/kfactory/main.go", "line": 25, "end_line": 33}, {"path": "cmd/kfactory/publication.go", "line": 38, "end_line": 130}, {"path": "internal/publication/control_ops.go", "line": 315, "end_line": 330}]
     },
     {
-      "id": "temporal", "type": "messagebus", "label": "Temporal", "sublabel": "Durable workflows and schedule",
-      "pos": [610, 80], "size": [164, 72],
-      "sources": [{"path": "internal/workflows/workflow.go", "line": 22, "end_line": 63}, {"path": "cmd/factory-worker/main.go", "line": 136, "end_line": 160}]
+      "id": "temporal", "type": "messagebus", "label": "Temporal", "sublabel": "Durable workflows and schedules",
+      "pos": [660, 80], "size": [180, 72],
+      "sources": [{"path": "internal/workflows/investigate.go", "line": 49, "end_line": 160}, {"path": "cmd/factory-worker/main.go", "line": 356, "end_line": 395}]
     },
     {
-      "id": "worker", "type": "backend", "label": "factory-worker", "sublabel": "Curate, validate, stage and promote",
-      "pos": [890, 80], "size": [204, 72],
-      "sources": [{"path": "cmd/factory-worker/main.go", "line": 79, "end_line": 122}, {"path": "internal/workflows/steps.go", "line": 228, "end_line": 343}, {"path": "internal/workflows/gate.go", "line": 146, "end_line": 225}]
+      "id": "worker", "type": "backend", "label": "factory-worker", "sublabel": "Investigate, sync, discover, gate and publish",
+      "pos": [940, 80], "size": [220, 72],
+      "sources": [{"path": "cmd/factory-worker/main.go", "line": 130, "end_line": 240}, {"path": "cmd/factory-worker/main.go", "line": 317, "end_line": 327}, {"path": "internal/workflows/sources.go", "line": 59, "end_line": 92}, {"path": "internal/workflows/discovery.go", "line": 68, "end_line": 117}, {"path": "internal/publication/service.go", "line": 540, "end_line": 560}]
     },
     {
-      "id": "evidence", "type": "external", "label": "Evidence sources", "sublabel": "GitHub, Notion and Slack reads",
-      "pos": [1010, 247], "size": [204, 72],
-      "sources": [{"path": "internal/workflows/evidence.go", "line": 25, "end_line": 101}]
+      "id": "evidence", "type": "external", "label": "Evidence sources", "sublabel": "GitHub, Notion, Slack and SharePoint",
+      "pos": [940, 247], "size": [220, 72],
+      "sources": [{"path": "internal/ingestion/connector.go", "line": 27, "end_line": 79}, {"path": "internal/sources/registry.go", "line": 30, "end_line": 62}, {"path": "internal/api/source_webhook.go", "line": 12, "end_line": 44}]
+    },
+    {
+      "id": "providers", "type": "external", "label": "Model and embedding APIs", "sublabel": "Opt-in, OpenAI-compatible",
+      "pos": [660, 414], "size": [220, 72],
+      "sources": [{"path": "cmd/factory-worker/main.go", "line": 271, "end_line": 300}, {"path": "internal/model/openai.go", "line": 83, "end_line": 100}, {"path": "internal/embeddings/openai.go", "line": 60, "end_line": 95}, {"path": "cmd/factoryd/main.go", "line": 170, "end_line": 175}]
     },
     {
       "id": "knowledge", "type": "external", "label": "GitHub knowledge repo", "sublabel": "Approved Git history",
-      "pos": [1250, 80], "size": [212, 72],
-      "sources": [{"path": "internal/publish/github.go", "line": 37, "end_line": 92}, {"path": "internal/publish/github.go", "line": 213, "end_line": 228}, {"path": "docs/runbooks/github-app.md", "line": 1, "end_line": 24}]
+      "pos": [1280, 80], "size": [212, 72],
+      "sources": [{"path": "internal/publish/github.go", "line": 46, "end_line": 98}, {"path": "docs/runbooks/github-app.md", "line": 1, "end_line": 27}]
     },
     {
       "id": "reviewer", "type": "external", "label": "Human reviewer", "sublabel": "Reviews and merges in GitHub",
-      "pos": [1250, 247], "size": [212, 72],
-      "sources": [{"path": "docs/runbooks/github-app.md", "line": 1, "end_line": 24}, {"path": "internal/workflows/workflow.go", "line": 40, "end_line": 54}]
+      "pos": [1280, 247], "size": [212, 72],
+      "sources": [{"path": "docs/runbooks/github-app.md", "line": 1, "end_line": 27}, {"path": "internal/api/review.go", "line": 1, "end_line": 40}]
     },
     {
-      "id": "postgres", "type": "database", "label": "PostgreSQL 18", "sublabel": "Workspace state and published index",
-      "pos": [350, 247], "size": [194, 72],
-      "sources": [{"path": "deployments/compose.yaml", "line": 4, "end_line": 20}, {"path": "internal/storage/postgres/db.go", "line": 64, "end_line": 84}, {"path": "internal/index/index.go", "line": 121, "end_line": 167}]
+      "id": "postgres", "type": "database", "label": "PostgreSQL 18", "sublabel": "RLS workspace state and published index",
+      "pos": [360, 247], "size": [204, 72],
+      "sources": [{"path": "deployments/compose.yaml", "line": 7, "end_line": 23}, {"path": "internal/storage/postgres/db.go", "line": 129, "end_line": 160}, {"path": "internal/index/index.go", "line": 121, "end_line": 167}]
     }
   ],
   "connections": [
-    {"id": "agent-mcp", "from": "agent", "to": "api", "label": "stdio MCP", "variant": "emphasis"},
+    {"id": "agent-mcp", "from": "agent", "to": "api", "label": "MCP (stdio or OAuth HTTP), API", "variant": "emphasis"},
     {"id": "api-workflows", "from": "api", "to": "temporal", "label": "Start / signal", "variant": "emphasis"},
-    {"id": "cli-workflows", "from": "cli", "to": "temporal", "label": "Start curation"},
+    {"id": "api-state", "from": "api", "to": "postgres", "label": "App role: gaps, retrieval, experience"},
+    {"id": "cli-control", "from": "cli", "to": "postgres", "label": "Operator role: hold, rollback, quarantine", "variant": "security"},
     {"id": "temporal-worker", "from": "temporal", "to": "worker", "label": "Dispatch tasks", "variant": "emphasis"},
-    {"id": "worker-evidence", "from": "worker", "to": "evidence", "label": "Allowlisted reads"},
+    {"id": "worker-evidence", "from": "worker", "to": "evidence", "label": "Sync allowlisted sources"},
+    {"id": "evidence-webhook", "from": "evidence", "to": "api", "label": "Signed source webhooks", "variant": "security"},
+    {"id": "worker-model", "from": "worker", "to": "providers", "label": "Bounded curator calls"},
+    {"id": "api-embed", "from": "api", "to": "providers", "label": "Query embeddings"},
     {"id": "worker-knowledge", "from": "worker", "to": "knowledge", "label": "Open gated PR / read head", "variant": "emphasis"},
     {"id": "human-review", "from": "reviewer", "to": "knowledge", "label": "Review and merge"},
     {"id": "knowledge-webhook", "from": "knowledge", "to": "api", "label": "Signed webhooks", "variant": "security", "fromSide": "top", "toSide": "top"},
-    {"id": "api-state", "from": "api", "to": "postgres", "label": "Gaps / retrieval"},
-    {"id": "worker-index", "from": "worker", "to": "postgres", "label": "Stage; promote on pass", "fromSide": "bottom", "toSide": "bottom"}
+    {"id": "worker-index", "from": "worker", "to": "postgres", "label": "Stage, gate, promote", "fromSide": "bottom", "toSide": "bottom"}
   ],
   "cards": [
-    {"dot": "cyan", "title": "Review and reconciliation", "items": ["Review signals carry a claimed merge SHA and Publish checks it against the default-branch head.", "A default-branch push or the worker's minute tick can trigger reconciliation."]},
-    {"dot": "emerald", "title": "Search visibility", "items": ["Open pull requests stay out of default retrieval.", "PostgreSQL serves the promoted revision. Configured critical regressions block candidate promotion."]},
-    {"dot": "rose", "title": "Evidence and curation", "items": ["GitHub evidence is pinned to a commit. Notion and Slack provide secondary evidence.", "The curator tries deterministic rules first and can use a configured model after abstention."]}
+    {"dot": "cyan", "title": "Review and publication", "items": ["Only a human merge publishes a skill. Non-skill auto-merge is opt-in, off by default and pinned to the evaluated head.", "Publication re-reads the merged tree, runs the release gate and promotes under the persisted hold and generation."]},
+    {"dot": "emerald", "title": "Search visibility", "items": ["Open pull requests stay out of retrieval. Reads serve only the active release of the caller's workspace.", "Lexical search is the default. Sections and vector fusion are opt-in and need a held-out gain."]},
+    {"dot": "rose", "title": "Learning loop", "items": ["Gaps come from agents, from repeated failures in experience events and from human feedback.", "The curator grounds every added or removed sentence in a pinned evidence span, or abstains."]}
   ]
 }
