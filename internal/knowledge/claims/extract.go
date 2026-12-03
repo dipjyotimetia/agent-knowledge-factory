@@ -364,9 +364,3 @@ func span(digest string, start, end int) string {
 	}
 	return fmt.Sprintf("%s:%d-%d", d, start, end)
 }
-
-// BodyDigest is the content digest of an item body for local scans.
-func BodyDigest(body string) string {
-	sum := sha256.Sum256([]byte(body))
-	return hex.EncodeToString(sum[:])
-}

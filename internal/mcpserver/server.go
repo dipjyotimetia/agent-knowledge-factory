@@ -46,7 +46,10 @@ type Retrieval interface {
 // Reporter accepts gap reports for one workspace.
 type Reporter interface {
 	ReportAs(ctx context.Context, report domain.GapReport, agentID string, principal auth.Principal) (domain.Gap, error)
-	Status(ctx context.Context, workspaceID, id string) (domain.Gap, error)
+	// StatusForAgent reads one gap the agent filed (or that its report was
+	// merged into). Another agent's gap is indistinguishable from a missing one.
+	// There is deliberately no unscoped Status on this surface.
+	StatusForAgent(ctx context.Context, workspaceID, id, agentID string) (domain.Gap, error)
 	FeedbackAs(ctx context.Context, fb domain.Feedback, principal auth.Principal) (feedback.Ack, error)
 }
 
@@ -529,7 +532,12 @@ func (h *handlers) status(ctx context.Context, req *mcp.CallToolRequest, in stat
 	if h.gaps == nil {
 		return nil, domain.Gap{}, errors.New("gap intake is not configured")
 	}
-	gap, err := h.gaps.Status(ctx, who.Principal.WorkspaceID, in.GapID)
+	// The same identity ReportAs stores, so an agent reads only its own gaps.
+	agentID := h.agent()
+	if domain.ValidActorID(who.Principal.ActorID) {
+		agentID = "actor:" + who.Principal.ActorID
+	}
+	gap, err := h.gaps.StatusForAgent(ctx, who.Principal.WorkspaceID, in.GapID, agentID)
 	if errors.Is(err, gaps.ErrNotFound) {
 		return nil, domain.Gap{}, fmt.Errorf("gap not found")
 	}

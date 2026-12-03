@@ -6,12 +6,59 @@ on:
 
 permissions:
   contents: read
-  id-token: write
-  packages: write
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
 
 jobs:
-  binaries:
+  # A release is cut only from a commit on main that passes vet and the full
+  # test suite. Signing and image push run after this gate, and only the
+  # publishing job holds the id-token and packages permissions.
+  verify:
     runs-on: ubuntu-latest
+    timeout-minutes: 30
+    services:
+      postgres:
+        image: pgvector/pgvector:pg18
+        env:
+          POSTGRES_USER: akf
+          POSTGRES_PASSWORD: akf
+          POSTGRES_DB: akf
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U akf -d akf"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 20
+    env:
+      AKF_TEST_ADMIN_DSN: postgres://akf:akf@127.0.0.1:5432/akf?sslmode=disable
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+      - name: tag is on main
+        run: |
+          git fetch --no-tags origin main
+          git merge-base --is-ancestor "$GITHUB_SHA" origin/main
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: "1.27.4"
+          cache: true
+      - name: vet
+        run: go vet ./...
+      - name: test
+        run: go test -race -count=1 -p 1 ./...
+
+  binaries:
+    needs: verify
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      id-token: write
+      packages: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0

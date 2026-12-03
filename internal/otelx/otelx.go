@@ -9,9 +9,11 @@ import (
 	"os"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/buildinfo"
+	"github.com/dipjyotimetia/agent-knowledge-factory/internal/metrics/telemetry"
 	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/exporters/otlp/otlpmetric/otlpmetrichttp"
@@ -64,21 +66,27 @@ func Start(ctx context.Context, service string) (func(context.Context) error, er
 
 // Middleware records one span and one request counter per HTTP call. The
 // span's request id is the X-Request-ID the API already assigned. The query
-// string is not an attribute.
+// string is not an attribute. The route label is a registered pattern or
+// "other", never the raw path: handlers report the matched pattern with
+// SetRoute, because the mux sets it on a request copy this outermost handler
+// never sees.
 func Middleware(next http.Handler) http.Handler {
 	if next == nil {
 		return http.HandlerFunc(func(http.ResponseWriter, *http.Request) {})
 	}
 	counter, _ := otel.Meter("akf").Int64Counter("akf.http.requests")
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		route := r.Pattern
-		if route == "" {
-			route = r.URL.Path
-		}
-		ctx, span := otel.Tracer("akf").Start(r.Context(), route)
+		holder := &routeHolder{}
+		ctx, span := otel.Tracer("akf").Start(context.WithValue(r.Context(), routeKey{}, holder), "HTTP "+r.Method)
 		defer span.End()
 		rec := &statusResponse{ResponseWriter: w, status: http.StatusOK}
 		next.ServeHTTP(rec, r.WithContext(ctx))
+		route := holder.get()
+		if route == telemetry.Other {
+			span.SetName(r.Method + " " + route)
+		} else {
+			span.SetName(route) // a registered pattern already starts with the method
+		}
 		id := rec.Header().Get("X-Request-ID")
 		span.SetAttributes(
 			attribute.String("http.route", route),
@@ -92,6 +100,32 @@ func Middleware(next http.Handler) http.Handler {
 			))
 		}
 	})
+}
+
+type routeKey struct{}
+
+type routeHolder struct {
+	mu    sync.Mutex
+	route string
+}
+
+func (h *routeHolder) get() string {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return telemetry.HTTPRoute(h.route)
+}
+
+// SetRoute records the matched route pattern for the request whose context
+// came from Middleware. Only a pattern registered with telemetry.HTTPRoute is
+// kept, so the label set stays bounded. Outside Middleware it does nothing.
+func SetRoute(ctx context.Context, pattern string) {
+	holder, ok := ctx.Value(routeKey{}).(*routeHolder)
+	if !ok || telemetry.HTTPRoute(pattern) == telemetry.Other {
+		return
+	}
+	holder.mu.Lock()
+	holder.route = pattern
+	holder.mu.Unlock()
 }
 
 func statusClass(code int) string {
@@ -110,3 +144,7 @@ func (s *statusResponse) WriteHeader(code int) {
 	s.status = code
 	s.ResponseWriter.WriteHeader(code)
 }
+
+// Unwrap lets http.NewResponseController reach the server's writer for
+// deadlines and flushing.
+func (s *statusResponse) Unwrap() http.ResponseWriter { return s.ResponseWriter }

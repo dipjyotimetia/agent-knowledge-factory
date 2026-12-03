@@ -37,8 +37,9 @@ type InvestigationActivities struct {
 	Reminder    time.Duration
 	ParkAfter   time.Duration
 	PauseIntake bool
-	// Agentic enables the bounded curator for attempts (KF-28). Without it an
-	// attempt uses the deterministic rules and the legacy advisor only.
+	// Agentic is the bounded curator for attempts (KF-28). The prepare step
+	// refuses to run without it. A nil Provider leaves the configured
+	// deterministic extractors as the only proposal source.
 	// BoundWorkspace refuses an activity whose input names another workspace.
 	BoundWorkspace string
 	Agentic        *Agentic
@@ -62,9 +63,6 @@ func (a *InvestigationActivities) PrepareInvestigation(ctx context.Context, in i
 		}
 		steps := a.attemptSteps(in)
 		steps.Evidence = evidence
-		if steps.Advisor != nil && steps.Agentic == nil {
-			steps.Advisor = reservedModel{store: a.Store, in: in, next: steps.Advisor, limit: steps.MaxModelCalls}
-		}
 		prepared, err := steps.Prepare(ctx, in.GapID)
 		if err != nil {
 			return err
@@ -124,10 +122,14 @@ func (a *InvestigationActivities) ensurePull(ctx context.Context, steps Steps, p
 	if err != nil {
 		return err
 	}
+	note, err := steps.reviewNote(ctx)
+	if err != nil {
+		return err
+	}
 	full := maps.Clone(prepared.Files)
 	maps.Copy(full, edits)
 	req := publish.Request{ExpectedBase: prepared.BaseSHA, TreeDigest: publish.TreeDigest(full), Branch: "curator/" + in.AttemptID,
-		Files: edits, Title: "Knowledge: " + prepared.Proposal.Claims[0].Claim, Body: prBodyWith(prepared.Proposal, diff, steps.reviewNote(ctx))}
+		Files: edits, Title: "Knowledge: " + prepared.Proposal.Claims[0].Claim, Body: prBodyWith(prepared.Proposal, diff, note)}
 	if err := scanPullRequest(req.Title, req.Body, req.Files); err != nil {
 		return err
 	}
@@ -289,46 +291,6 @@ func investigationRetryDelay(attempt int32) time.Duration {
 	return delay
 }
 
-type reservedModel struct {
-	store investigation.Store
-	in    investigation.Input
-	next  curator.Modeler
-	limit int
-}
-
-func (m reservedModel) Propose(ctx context.Context, req curator.Request) (curator.Proposal, error) {
-	raw, err := json.Marshal(struct {
-		Summary, Observed, Expected string
-		Evidence                    []curator.Evidence
-		Feedback                    []string
-	}{
-		req.Summary, req.Observed, req.Expected, req.Evidence, req.Feedback})
-	if err != nil {
-		return curator.Proposal{}, err
-	}
-	digest := publication.Digest(raw)
-	if result, ok, err := m.store.ModelResult(ctx, m.in, digest); ok || err != nil {
-		return result, err
-	}
-	if err = m.store.ReserveModel(ctx, m.in, digest, m.limit); err != nil {
-		return curator.Proposal{}, err
-	}
-	prop, err := m.next.Propose(ctx, req)
-	if err != nil {
-		return prop, err
-	}
-	prop.SourceRevisions = nil
-	for _, ev := range req.Evidence {
-		if ev.Classification == "contract" || ev.Classification == "policy" {
-			prop.SourceRevisions = append(prop.SourceRevisions, curator.Source{Location: ev.Location, Revision: ev.Revision, Digest: ev.Digest})
-		}
-	}
-	if err := curator.Validate(req, prop); err != nil {
-		return curator.Proposal{}, publication.ErrRejected
-	}
-	return prop, m.store.CompleteModel(ctx, m.in, digest, prop)
-}
-
 func safeActivityError(err error) error {
 	if err == nil || errors.Is(err, context.Canceled) {
 		return err
@@ -411,8 +373,10 @@ func (a *InvestigationActivities) checkInvestigationReview(ctx context.Context, 
 	if err != nil {
 		return out, safeActivityError(err)
 	}
-	if status.MergeSHA == "" && status.State != "closed" && !reject && a.Steps.AutoMerge.Enabled {
-		a.Steps.considerStoredAutoMerge(ctx, review.ProposalID, status.Number, status.HeadSHA)
+	// Called with the opt-in off as well, so a pull request armed before an
+	// operator turned non-skill auto-merge off is disarmed.
+	if status.MergeSHA == "" && status.State != "closed" && !reject {
+		a.Steps.considerStoredAutoMerge(ctx, review.ProposalID, status.Number)
 	}
 	if status.MergeSHA != "" {
 		if err = a.captureMerged(ctx, in, review.ProposalID, status); err != nil {

@@ -26,7 +26,7 @@ func TestFetchPinsARecordedMessage(t *testing.T) {
 	}))
 	defer srv.Close()
 	host := strings.TrimPrefix(strings.TrimPrefix(srv.URL, "https://"), "http://")
-	msg, err := slack.Fetch(context.Background(), srv.URL, "token", "C1", "1700000000.000100", []string{host}, srv.Client())
+	msg, err := slack.FetchWith(context.Background(), slack.Options{BaseURL: srv.URL, Token: "token", Hosts: []string{host}, AllowLoopback: true}, "C1", "1700000000.000100")
 	if err != nil {
 		t.Fatal(err)
 	}

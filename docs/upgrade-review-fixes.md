@@ -16,7 +16,7 @@ These notes describe the review-fixes branch. Git remains the source of truth fo
 - Migrations take an advisory lock, store a checksum, and refuse a file that sorts before the newest applied migration unless `AKF_ALLOW_OUT_OF_ORDER_MIGRATIONS=1`.
 - GitHub calls time out after 30 seconds. A missing gap is 404. Any other gap read error is 500. An unmapped pull request is 404 `unmapped_pull_request`. An identity mismatch is 403.
 - A publication operation is claimed at most `AKF_PUBLICATION_MAX_ATTEMPTS` times (default 20) and then rejected with reason `retry-exhausted`. The wait doubles from 15 seconds up to 15 minutes.
-- V1 workflow names stay in `internal/workflows/legacy_v1.go` so an in-flight history can replay. New investigations use `InvestigateGapWorkflowV2`.
+- The V1 curation workflows (`TriageGapWorkflow`, `DrainOpenWorkflow`) were removed; the worker had already stopped registering them. Every investigation runs `InvestigateGapWorkflowV2`. A V1 history still open on a server cannot replay: drain it or import it with `kfactory curate --import-legacy` before upgrading (see the [investigation upgrade runbook](runbooks/investigation-upgrade.md)).
 - The worker metrics port serves `/healthz` and `/readyz`. `/readyz` pings the database and Temporal and does not return the error. An unstamped binary reports version `dev`.
 
 ## Migrations

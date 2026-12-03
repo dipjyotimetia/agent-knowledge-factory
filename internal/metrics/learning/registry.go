@@ -152,13 +152,14 @@ var registry = []Definition{
 	},
 	{
 		ID: CriticalRegressions, Name: "Critical regressions", Unit: unitCount, Evidence: EvidenceOperationalRecord,
-		Formula: "sum of critical regressions recorded in candidate evaluation receipts; promoted releases are reported separately (target: zero)",
+		Formula: "sum over candidate evaluation receipts of critical cases that passed in the receipt's baseline and fail in its candidate, matched by case id; promoted releases are reported separately (target: zero)",
 		Cohort:  "distinct candidate publication receipts created in [from, to) at or before as_of; promoted means a release was installed from that receipt",
 		Sources: []string{"publication_receipts", "knowledge_releases", "execution_receipts"},
-		Filters: []string{}, Owner: "KF-22", Version: 1,
+		Filters: []string{}, Owner: "KF-22", Version: 2,
 		Caveats: []string{
 			"A count of recorded findings, not a rate. Zero over a non-empty set of receipts means none was recorded in them.",
 			"Retrieval regressions and replay regressions are counted on their own and never added together.",
+			"A critical case that already failed at baseline is not a regression and is not counted. A receipt without a baseline report has none.",
 		},
 	},
 	{

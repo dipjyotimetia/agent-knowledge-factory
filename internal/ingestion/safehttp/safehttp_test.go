@@ -135,6 +135,7 @@ func Test31DResolvedAddressesAreVetted(t *testing.T) {
 		"8.8.8.8": false, "93.184.216.34": false, "10.0.0.1": true, "172.16.0.1": true, "192.168.1.1": true, "169.254.169.254": true,
 		"100.64.0.1": true, "127.0.0.1": true, "0.0.0.0": true, "224.0.0.1": true, "::1": true, "fe80::1": true, "fc00::1": true, "2001:4860:4860::8888": false,
 		"::ffff:127.0.0.1": true,
+		"0.1.2.3":          true, "2002:7f00:1::1": true, "2001:0:4136:e378:8000:63bf:3fff:fdd2": true, "64:ff9b:1::1": true, "fec0::1": true,
 	} {
 		if got := safehttp.Blocked(netip.MustParseAddr(ip), false); got != want {
 			t.Errorf("Blocked(%s) = %t, want %t", ip, got, want)

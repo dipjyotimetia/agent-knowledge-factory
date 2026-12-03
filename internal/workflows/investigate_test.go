@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/curator"
+	"github.com/dipjyotimetia/agent-knowledge-factory/internal/investigation"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/publication"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/publish"
 	"github.com/stretchr/testify/mock"
@@ -138,17 +139,14 @@ func TestOpenRejectsProviderTokenBeforePullRequest(t *testing.T) {
 			Edits:    []curator.Edit{{Path: "guide.md", Old: "clean text", New: "clean text " + token}},
 		},
 	}
-	var suite testsuite.WorkflowTestSuite
-	env := suite.NewTestActivityEnvironment()
-	env.RegisterActivity(steps.Open)
-	_, err := env.ExecuteActivity(steps.Open, prepared)
-	if err == nil || !strings.Contains(err.Error(), publication.ErrRejected.Error()) || !strings.Contains(err.Error(), "github-app-token") {
+	err := (&InvestigationActivities{}).ensurePull(context.Background(), *steps, prepared, investigation.Input{GapID: "gap-1", AttemptID: "prop-1"})
+	if err == nil || !errors.Is(err, publication.ErrRejected) || !strings.Contains(err.Error(), "github-app-token") {
 		t.Fatalf("err = %v", err)
 	}
 	if strings.Contains(err.Error(), token) {
 		t.Fatal("rejection included the token")
 	}
-	if _, ferr := repo.BranchFiles(context.Background(), "curator/gap-1"); ferr == nil {
+	if _, ferr := repo.BranchFiles(context.Background(), "curator/prop-1"); ferr == nil {
 		t.Fatal("fixture forge holds a pull request")
 	}
 }

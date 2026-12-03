@@ -108,22 +108,19 @@ func (s *Service) engine() retrieval.Engine {
 	e := s.Retrieval
 	if e.Config.Mode == "" {
 		e.Config = retrieval.DefaultConfig()
-		if s.Index != nil && s.Index.Hybrid {
-			e.Config.Mode = retrieval.ModeHashedToken
-		}
 	}
 	return e
 }
 
 // evaluator identifies the retrieval evaluation a receipt was produced by. The
-// default modes keep their earlier identifier, so an upgrade does not
-// invalidate receipts. A section or vector ranking, and the benchmark, are
+// default lexical mode keeps its earlier identifier (the removed hashed-token
+// mode was "hybrid=true"), so an upgrade does not invalidate receipts. A section or vector ranking, and the benchmark, are
 // bound by the digest of the whole ranking configuration.
 func (s *Service) evaluator() string {
 	cfg := s.engine().Config
 	base := ""
-	if (cfg.Mode == retrieval.ModeLexical || cfg.Mode == retrieval.ModeHashedToken) && s.RetrievalCasesPath == "" {
-		base = Digest(fmt.Appendf(nil, "retrieval-v2/top-3/hybrid=%t", cfg.Mode == retrieval.ModeHashedToken))
+	if cfg.Mode == retrieval.ModeLexical && s.RetrievalCasesPath == "" {
+		base = Digest([]byte("retrieval-v2/top-3/hybrid=false"))
 	} else {
 		base = Digest(fmt.Appendf(nil, "retrieval-v3/top-3/%s/bench=%t", cfg.Digest(), s.RetrievalCasesPath != ""))
 	}
@@ -340,7 +337,7 @@ func (s *Service) evaluate(ctx context.Context, op operation, proposal string, b
 			return reject(reason)
 		}
 	}
-	if ((base.ReleaseID == "" || sha == base.SHA) && receipt.After.CriticalRegressions > 0) || regressed(receipt.Before, receipt.After) {
+	if ((base.ReleaseID == "" || sha == base.SHA) && receipt.After.CriticalFailures > 0) || regressed(receipt.Before, receipt.After) {
 		return reject("critical-retrieval")
 	}
 	// The execution replay is a separate phase after retrieval: the same
@@ -393,7 +390,7 @@ func (s *Service) recordPublishEval(ctx context.Context, _, sha string, report e
 		_, err := tx.Exec(ctx, `INSERT INTO evaluation_runs (
 			id, workspace_id, proposal_id, phase, knowledge_sha, passed, failed, critical_regressions, results
 		) VALUES ($1,$2,NULL,'publish',$3,$4,$5,$6,$7)`,
-			uuid.NewString(), s.Workspace, sha, report.Passed, report.Failed, report.CriticalRegressions, raw)
+			uuid.NewString(), s.Workspace, sha, report.Passed, report.Failed, report.CriticalFailures, raw)
 		return err
 	})
 }
@@ -742,6 +739,20 @@ func (s *Service) checkLifecycle(ctx context.Context, bundle *okf.Bundle, root s
 	loaded, err := skills.LoadTree(root)
 	if err != nil {
 		return "invalid-bundle", nil
+	}
+	// A skill that declares itself mined (KF-30) must also pass the procedure
+	// rules, whoever proposed it: no scripts or tool grants, use conditions,
+	// owner, review date, sources and the required sections. This is the one
+	// gate every candidate release passes, curator pull request or human merge.
+	for _, sk := range loaded {
+		if !skills.IsProcedureSkill(sk) {
+			continue
+		}
+		for _, d := range skills.ValidateProcedure(sk) {
+			if d.Severity == skills.SeverityError {
+				return "invalid-procedure-skill", nil
+			}
+		}
 	}
 	dirs := make([]string, 0, len(loaded))
 	for _, sk := range loaded {

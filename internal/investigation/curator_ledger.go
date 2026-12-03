@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"time"
+	"unicode/utf8"
 
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/audit"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/curator"
@@ -157,11 +158,16 @@ func (l CuratorLedger) Settle(ctx context.Context, ic curator.InvestigationConte
 	return st, err
 }
 
+// clipText truncates to at most n bytes on a rune boundary, so the result is
+// always valid UTF-8 and cannot fail a text column insert.
 func clipText(s string, n int) string {
-	if len(s) > n {
-		return s[:n]
+	if len(s) <= n {
+		return s
 	}
-	return s
+	for n > 0 && !utf8.RuneStart(s[n]) {
+		n--
+	}
+	return s[:n]
 }
 
 // Append records one action. It is idempotent on (step, kind, try).

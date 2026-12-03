@@ -182,8 +182,12 @@ func (w *window) replayRow(id string, c replayCohort, num, den int64) Metric {
 	return m
 }
 
-// criticalRegressions counts the critical regressions recorded in candidate
-// evaluation receipts. Promoted releases are reported separately, and replay
+// criticalRegressions counts the critical regressions in candidate evaluation
+// receipts: critical cases that passed in the receipt's baseline report and
+// fail in its candidate report, matched by case id. The stored
+// "CriticalRegressions" count is not used: it counts every failing critical
+// case, including one that already failed at baseline (see
+// evaluations.Report.CriticalFailures). Promoted releases are reported separately, and replay
 // regressions are counted on their own, because the two measure different things.
 func (s *Service) criticalRegressions(ctx context.Context, q *conn, w *window, replay struct{ candidate, release int64 }) (Metric, error) {
 	if !w.filtersApply(CriticalRegressions) {
@@ -192,7 +196,10 @@ func (s *Service) criticalRegressions(ctx context.Context, q *conn, w *window, r
 	var receipts, regressions, promotedReceipts, promoted int64
 	err := q.row(ctx, `
 		SELECT count(*), coalesce(sum(n), 0)::bigint, count(*) FILTER (WHERE released), coalesce(sum(n) FILTER (WHERE released), 0)::bigint
-		  FROM (SELECT coalesce(nullif(r.results -> 1 ->> 'CriticalRegressions', '')::int, 0) AS n,
+		  FROM (SELECT (SELECT count(*) FROM jsonb_array_elements(CASE WHEN jsonb_typeof(r.results -> 1 -> 'Results') = 'array' THEN r.results -> 1 -> 'Results' ELSE '[]'::jsonb END) a
+		                WHERE coalesce(a ->> 'passed', '') = 'false' AND EXISTS (
+		                  SELECT 1 FROM jsonb_array_elements(CASE WHEN jsonb_typeof(r.results -> 0 -> 'Results') = 'array' THEN r.results -> 0 -> 'Results' ELSE '[]'::jsonb END) b
+		                  WHERE b ->> 'id' = a ->> 'id' AND coalesce(b ->> 'critical', '') = 'true' AND coalesce(b ->> 'passed', '') = 'true')) AS n,
 		               EXISTS (SELECT 1 FROM knowledge_releases k WHERE k.workspace_id = r.workspace_id AND k.receipt_id = r.candidate_id) AS released
 		          FROM publication_receipts r
 		         WHERE r.workspace_id = $1 AND r.created_at >= $2 AND r.created_at < $3 AND r.created_at <= $4) x`,

@@ -6,13 +6,10 @@ import (
 	"net/http"
 
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/sources"
+	"github.com/dipjyotimetia/agent-knowledge-factory/internal/workspace"
 )
 
 func (s *Server) sourceWebhook(w http.ResponseWriter, r *http.Request) {
-	if r.Method != http.MethodPost {
-		writeError(w, http.StatusMethodNotAllowed, "method not allowed")
-		return
-	}
 	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 64<<10))
 	if err != nil {
 		writeError(w, http.StatusBadRequest, "body unreadable")
@@ -22,7 +19,15 @@ func (s *Server) sourceWebhook(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusServiceUnavailable, "source_webhook_unavailable")
 		return
 	}
-	result, err := s.SourceEvents.Accept(r.Context(), r.Header.Get("X-AKF-Workspace"), r.PathValue("id"),
+	// The route is outside the bearer middleware, so the process binding is
+	// checked here, before any database access: a caller-supplied workspace
+	// header must not steer this process to another workspace's rows.
+	ws := r.Header.Get("X-AKF-Workspace")
+	if err := workspace.Allows(s.BoundWorkspace, ws); err != nil {
+		writeError(w, http.StatusUnauthorized, "signature rejected")
+		return
+	}
+	result, err := s.SourceEvents.Accept(r.Context(), ws, r.PathValue("id"),
 		r.Header.Get("X-AKF-Timestamp"), r.Header.Get("X-AKF-Signature-256"), body)
 	switch {
 	case errors.Is(err, sources.ErrWebhookRejected):

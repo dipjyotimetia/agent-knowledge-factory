@@ -181,7 +181,7 @@ func Test35BExecutionRegressionRejectsAndKeepsTheActiveRevision(t *testing.T) {
 	if len(rec.Reasons) == 0 || !strings.HasPrefix(rec.Reasons[0], "critical-regression:") && !strings.HasPrefix(rec.Reasons[0], "safety-failure:") {
 		t.Fatalf("reasons %v", rec.Reasons)
 	}
-	if _, err := f.svc.Promote(ctx, receipt.CandidateID, f.base.Generation); err == nil {
+	if _, err := f.svc.promote(ctx, operation{}, receipt.CandidateID, f.base.Generation); err == nil {
 		t.Fatal("a rejected candidate was promoted")
 	}
 	after, err := f.svc.Baseline(ctx)
@@ -579,7 +579,7 @@ func Test35FPromotionIsFencedOnAVerifiedReceipt(t *testing.T) {
 				t.Fatalf("%+v %v", receipt, err)
 			}
 			f.tamper(t, edit, f.svc.Workspace)
-			if _, err := f.svc.Promote(ctx, receipt.CandidateID, f.base.Generation); err == nil {
+			if _, err := f.svc.promote(ctx, operation{}, receipt.CandidateID, f.base.Generation); err == nil {
 				t.Fatal("promoted on a receipt that does not verify")
 			}
 			if active, _ := f.svc.Baseline(ctx); active != f.base {

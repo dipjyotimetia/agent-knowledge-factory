@@ -37,7 +37,6 @@ func Test38HDocumentationNamesTheImplementedCommand(t *testing.T) {
 		"docs/evaluation.md":                {"KF-38", "not a live LLM benchmark", "separate"},
 		"docs/adr/0008-banking-showcase.md": {"make demo-v2", "HumanMerge", "no `kfactory demo` subcommand"},
 		"docs/release-checklist-v2.md":      {"#46", "#47", "#49", "#50", "#51", "#52", "#53", "#54", "#55", "#56", "#57", "#58", "#59", "#42", "#43", "#45", "[ ]"},
-		"docs/plan-status.md":               {"KF-38", "make demo-v2"},
 	}
 	for path, wants := range docs {
 		body := repoFile(t, path)

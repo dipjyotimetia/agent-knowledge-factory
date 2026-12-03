@@ -51,7 +51,6 @@ func (f *controlFixture) operatorService(t *testing.T, forge publish.Forge) *Ser
 	ops.hooks = testHooks{}
 	ops.DB, ops.Forge = db, forge
 	ops.Index = index.New(db)
-	ops.Index.Hybrid = f.svc.Index.Hybrid
 	return &ops
 }
 
@@ -73,7 +72,6 @@ func (f *controlFixture) restart(t *testing.T) *Service {
 	next.hooks = testHooks{}
 	next.DB = db
 	next.Index = index.New(db)
-	next.Index.Hybrid = f.svc.Index.Hybrid
 	f.svc = &next
 	return f.svc
 }
@@ -301,7 +299,7 @@ func Test25BPausedPromotionLosesToHoldAndRollback(t *testing.T) {
 				t.Fatal(err)
 			}
 			f.svc.hooks = testHooks{}
-			if _, err := f.svc.Promote(ctx, receipt.CandidateID, current.Generation); !errors.Is(err, ErrStale) {
+			if _, err := f.svc.promote(ctx, operation{}, receipt.CandidateID, current.Generation); !errors.Is(err, ErrStale) {
 				t.Fatalf("stale candidate: %v", err)
 			}
 			if final := f.baseline(t); final.SHA != wantSHA {
@@ -340,7 +338,7 @@ func Test25BConcurrentPromotionsAndHoldSerialise(t *testing.T) {
 	for i, id := range candidates {
 		wg.Go(func() {
 			<-start
-			_, results[i] = f.svc.Promote(ctx, id, f.base.Generation)
+			_, results[i] = f.svc.promote(ctx, operation{}, id, f.base.Generation)
 		})
 	}
 	var holdErr error

@@ -95,7 +95,7 @@ func TestFetchRendersPaginatedNestedBlocks(t *testing.T) {
 			t.Fatalf("fetched a child page: %s", p)
 		}
 	}
-	page, err := notion.Fetch(context.Background(), srv.URL, "token", "page-1", []string{host}, nil)
+	page, err := notion.FetchWith(context.Background(), notion.Options{BaseURL: srv.URL, Token: "token", Hosts: []string{host}, AllowLoopback: true}, "page-1")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -103,7 +103,7 @@ func TestFetchRendersPaginatedNestedBlocks(t *testing.T) {
 		!strings.Contains(page.Body, "Do not copy rows.") || !strings.Contains(page.Body, "UNTRUSTED SOURCE DATA") {
 		t.Fatalf("page = %+v", page)
 	}
-	if _, err := notion.Fetch(context.Background(), srv.URL, "token", "page-1", []string{"example.invalid"}, nil); err == nil {
+	if _, err := notion.FetchWith(context.Background(), notion.Options{BaseURL: srv.URL, Token: "token", Hosts: []string{"example.invalid"}, AllowLoopback: true}, "page-1"); err == nil {
 		t.Fatal("expected a host outside the allowlist to fail")
 	}
 }

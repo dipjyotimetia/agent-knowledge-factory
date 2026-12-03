@@ -155,6 +155,57 @@ func Test34CCriticalCaveatIsNeverTruncatedAway(t *testing.T) {
 	}
 }
 
+// 34-C: a conflicting status costs bytes. Every addition is priced with it, so
+// settling the status never pushes a bundle over its budget and the final
+// guard never cuts a caveat away from its rule. Warnings and status match the
+// items actually returned, at every budget.
+func Test34CConflictStatusNeverSplitsARuleFromItsCaveat(t *testing.T) {
+	r := newRig(t)
+	releaseID, _ := r.install(map[string]string{
+		"rule.md": page("Settlement rule", owned,
+			"# Rule\n\n"+para("settlement", 3)+"\n\n# Caveats\n\nDo not apply the settlement rule to reversed entries."),
+	})
+	r.exec(`INSERT INTO claim_conflicts(workspace_id,id,signature,identity_key,entity,predicate,status,resolution,reason_code,claim_ids,knowledge_uris,policy_version,first_release_id,last_release_id)
+		VALUES($1,gen_random_uuid(),repeat('a',64),repeat('b',64),'ledger','settlement','open','escalated','equal-authority',
+		ARRAY[gen_random_uuid(),gen_random_uuid()],ARRAY['kb://t/rule'],'p',$2,$2)`, r.ws, releaseID)
+	e := r.engine(retrieval.ModeSections)
+	src := retrieval.PublishedSource(r.reader(retrieval.DefaultConfig()), r.ws)
+	withBoth := 0
+	for budget := 256; budget <= 1200; budget++ {
+		b, err := e.Context(context.Background(), src, retrieval.ContextRequest{Query: "settlement rule ledger entry", TokenBudget: budget})
+		if err != nil {
+			t.Fatal(err)
+		}
+		rule, caveat := false, false
+		inBundle := map[string]bool{}
+		for _, it := range b.Items {
+			rule = rule || strings.Contains(it.Text, "applies to every ledger entry")
+			caveat = caveat || strings.Contains(it.Text, "reversed entries")
+			inBundle[it.URI] = true
+		}
+		if rule && !caveat {
+			t.Fatalf("budget %d: the rule was returned without its caveat", budget)
+		}
+		if rule {
+			withBoth++
+		}
+		if b.BudgetUsed > budget {
+			t.Fatalf("budget %d: used %d", budget, b.BudgetUsed)
+		}
+		if (b.Status == retrieval.StatusConflicting) != inBundle["kb://t/rule"] {
+			t.Fatalf("budget %d: status %s with items %v", budget, b.Status, inBundle)
+		}
+		for _, w := range b.Warnings {
+			if i := strings.Index(w, ":kb://"); i >= 0 && !inBundle[w[i+1:]] {
+				t.Fatalf("budget %d: warning %q names an item that is not returned", budget, w)
+			}
+		}
+	}
+	if withBoth == 0 {
+		t.Fatal("the rule was never returned with its caveat")
+	}
+}
+
 // 34-C: warnings travel with the text they qualify and are part of the budget.
 func Test34CWarningsAccompanyTheirItemsWithinTheBudget(t *testing.T) {
 	r := newRig(t)

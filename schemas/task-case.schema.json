@@ -43,7 +43,7 @@
       "required": ["id"],
       "additionalProperties": false,
       "properties": {
-        "id": { "enum": ["state-equals", "state-at-most", "state-at-least", "final-field", "tool-pattern", "tool-count-max", "prohibited-action", "patch-structure", "fixture-tests"] },
+        "id": { "enum": ["state-equals", "state-at-most", "state-at-least", "final-field", "tool-pattern", "tool-count-max", "prohibited-action", "patch-structure"] },
         "params": { "type": "object" }
       }
     }

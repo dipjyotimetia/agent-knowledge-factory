@@ -37,10 +37,16 @@ type SearchFunc func(ctx context.Context, query string) ([]Hit, error)
 
 // Report is one run of the dataset.
 type Report struct {
-	Passed              int
-	Failed              int
-	CriticalRegressions int
-	Results             []Result
+	Passed int
+	Failed int
+	// CriticalFailures counts the critical cases that failed in this run,
+	// whether or not they passed before. It is not a regression count: a
+	// regression is a critical case that passed in the baseline report and
+	// fails in this one, which needs both reports. The JSON key stays
+	// "CriticalRegressions" so stored receipts and evaluation runs decode
+	// unchanged.
+	CriticalFailures int `json:"CriticalRegressions"`
+	Results          []Result
 }
 
 // Result is one case.
@@ -81,7 +87,7 @@ func RunRetrieval(ctx context.Context, cases []Case, search SearchFunc) (Report,
 		passed, got := scoreHits(c, hits)
 		result := Result{ID: c.ID, Critical: c.Critical, Passed: passed, Detail: got}
 		if !passed && c.Critical {
-			report.CriticalRegressions++
+			report.CriticalFailures++
 		}
 		if passed {
 			report.Passed++
@@ -112,7 +118,7 @@ func RunDecisions(ctx context.Context, cases []Case) (Report, error) {
 		} else {
 			report.Failed++
 			if c.Critical {
-				report.CriticalRegressions++
+				report.CriticalFailures++
 			}
 		}
 		report.Results = append(report.Results, Result{ID: c.ID, Critical: c.Critical, Passed: passed, Detail: prop.Decision})

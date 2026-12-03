@@ -243,7 +243,7 @@ func newShowRig(t *testing.T, spec showcase.ScenarioSpec) *showRig {
 	r.store = investigation.Store{DB: r.app, Workspace: r.ws, PolicyVersion: "demo-v2", MaxConcurrent: 4}
 	r.fbStore = &feedback.Store{DB: r.app}
 	r.acts = &workflows.InvestigationActivities{Store: r.store, Steps: workflows.Steps{
-		Workspace: r.ws, Gaps: r.gapStore, DB: r.app, Index: r.release.Index, Publication: r.release, Publisher: r.forge,
+		Workspace: r.ws, Gaps: r.gapStore, DB: r.app, Publication: r.release, Publisher: r.forge,
 		Evidence: r.evidence, Feedback: r.fbStore}}
 	r.startSurface()
 	t.Cleanup(r.cleanup)
@@ -676,7 +676,7 @@ func (r *showRig) replayComparison(releaseID string) (replay.Report, replay.Rece
 	}); err != nil {
 		r.t.Fatal(err)
 	}
-	store := r.release.ReplayStore()
+	store := replay.Store{DB: r.release.DB, Workspace: r.ws}
 	rec, ok, err := store.LatestReceipt(r.ctx, replay.CandidatePrivate, candidate)
 	if err != nil || !ok {
 		r.t.Fatalf("no replay receipt for release %s: %t %v", releaseID, ok, err)

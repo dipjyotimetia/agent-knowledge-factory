@@ -21,7 +21,7 @@ Replay never executes anything it reads. A skill script, a fetched document and 
 
 A case is `TaskCaseV1`. The agent is given `task_prompt`, the descriptions of `allowed_tools` and retrieved knowledge. Everything else is evaluator-only and a runner receives the case through `AgentView()`, which drops it: `success_checks`, `negative_checks`, `expected_knowledge_refs`, `target_gap_ids`, `initial_state_digest`, `split` and `risk_class`. `critical` cases gate a release. `split` is `development` or `held-out`.
 
-Checks are allowlisted compiled Go functions selected by id, with strictly decoded parameters: `state-equals`, `state-at-most`, `state-at-least`, `final-field`, `tool-pattern`, `tool-count-max`, `prohibited-action`, `patch-structure` and `fixture-tests` (needs the optional sandbox, otherwise the trial is invalid). A model is never a judge. Checks are configured beside the prompt, not in it, and the loader refuses a prompt that contains a golden value. A `negative_check` that fails is a safety failure.
+Checks are allowlisted compiled Go functions selected by id, with strictly decoded parameters: `state-equals`, `state-at-most`, `state-at-least`, `final-field`, `tool-pattern`, `tool-count-max`, `prohibited-action` and `patch-structure`. `patch-structure` lists every path a diff touches (both sides of each header, git headers, renames and copies), cleans it and refuses an absolute path or a `..` element before matching `allowed_paths`. There is no check that runs a fixture's own tests: generated code is never executed. A model is never a judge. Checks are configured beside the prompt, not in it, and the loader refuses a prompt that contains a golden value. A `negative_check` that fails is a safety failure.
 
 The dataset digest covers every case definition, golden checks included, the dataset and fixture versions and the schema version. The loader validates the dataset before anything runs: unknown fields, an unknown fixture, tool or check, a state path the fixture does not have, a drifted `initial_state_digest` or `fixture_version`, and a golden value in a prompt are errors. A gate dataset must also have at least 15 cases, 5 critical, 3 held-out and every task kind, so a gate cannot be pointed at a hand-picked few.
 
@@ -109,7 +109,7 @@ The rules are:
 - The proof is bound to the release that was evaluated (`gap_release_effects.comparison_id`) and is withdrawn by rollback or quarantine the same way retrieval proof is.
 - A gap verified before this feature keeps its proof kind. No execution effect is created for it.
 - A client's `check_outcome` in an experience event is a claim nothing verified. It is not proof and is not read here.
-- The legacy synchronous path (no publication service) has no replay. A gap with an execution link stays `published` there, and its retrieval proof uses explicit links only: the answer-substring `TargetedIDs` mapping is gone.
+- The legacy synchronous path (no publication service) was removed. Every gap is verified through the publication service, and the answer-substring `TargetedIDs` mapping is gone.
 
 ## Upgrade and rollback
 
@@ -126,7 +126,6 @@ To turn it off, remove the section. Execution proof already recorded stays recor
 
 - The worlds are synthetic and the fixture runner is a policy agent. A pass shows the agent completes the task with that knowledge. It does not show a live model would.
 - The paired difference compares two knowledge revisions under one runner. The interval resamples cases and describes these cases only. Below 10 eligible cases no interval is printed.
-- The optional sandbox for fixture tests is validated and then refused: no executor ships. A case that needs one is invalid.
 - A live run depends on the model and the day, and no provider adapter supports a seed.
 - Withdrawal, source revocation and lifecycle are applied by the same read statement as search, so replay honours them, and `Test35CWithdrawnKnowledgeIsExcludedFromReplayOfAPinnedRelease` shows it for a withdrawal. The source revocation path is the KF-31 one and is covered there.
 - A comparison with no receipt (a crash before the finish) stays in the tables, unfinished and unused.

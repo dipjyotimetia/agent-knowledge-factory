@@ -8,25 +8,24 @@ One engine, `internal/retrieval`, ranks and assembles. It reads through a `Sourc
 
 | Source | Built by | Can read |
 |---|---|---|
-| `retrieval.PublishedSource` (held by `retrieval.Public`) | factoryd, `kfactory serve`, the MCP stdio server | the active release of the caller's workspace, nothing else |
+| `retrieval.PublishedSource` (held by `retrieval.Public`) | factoryd, the MCP stdio server | the active release of the caller's workspace, nothing else |
 | `retrieval.EvaluationSource` | the release gate and replay evaluation | one private candidate (`StageCandidate`) or one pinned release (`BaselineForEvaluation`) |
 
 Every read goes through one SQL statement that applies approval, the release, lifecycle, withdrawal, quarantine and source revocation before any rank or count. The two sources differ only in which release they are bound to. They use the same `retrieval.Config`, so a candidate is scored with the algorithm that will serve it.
 
 ## Ranking modes
 
-Set `SEARCH_MODE` on every process. An unknown value stops the process.
+Set `SEARCH_MODE` on every process. An unknown value stops the process. `hashed-token` and its alias `hybrid` were removed (no held-out gain over lexical; see the benchmark below as last measured) and now stop the process with an error that names `sections` and `hybrid-rrf`.
 
 | `SEARCH_MODE` | Behaviour |
 |---|---|
 | unset, `lexical` | PostgreSQL full-text search over whole items. The default. Results are identical to earlier releases, plus additive fields. Candidates come from three index arms: the full-text index, a title trigram match, and identifier patterns on the body. Served filters run after that union, and the query over-fetches so a contract or lifecycle filter does not under-fill the limit. |
-| `hashed-token` (alias `hybrid`) | Full-text hits reordered by cosine over 64 hashed token buckets. It measures token overlap. It is not a semantic embedding. |
 | `sections` | Section ranking: heading and title weighting, exact symbol matches, a coverage threshold that lets a query find nothing, `task_kind` as a ranking hint. `knowledge.context` always uses section ranking whatever the mode. |
-| `vector`, `hybrid-rrf` | Section ranking fused with cosine over cached embeddings by reciprocal rank fusion (k = 60). Opt-in. `hybrid` remains the hashed-token rerank. Lexical stays the default until a held-out gain. |
+| `vector`, `hybrid-rrf` | Section ranking fused with cosine over cached embeddings by reciprocal rank fusion (k = 60). Opt-in. Lexical stays the default until a held-out gain. |
 
 Other variables: `SEARCH_SECTION_BYTES` (index-time section size, 256 to 16384, default 2048), `SEARCH_MIN_COVERAGE` (0 to 1, default 0.5), `SEARCH_VECTOR_STRICT=1`.
 
-`retrieval.Config.ID()` is a log-safe identifier of the ranking (`kf34-sections-v1/<mode>/<digest12>`). The whole configuration, including weights, is in `Config.Digest()`. The release gate binds it into the evaluator digest of a receipt, except for the default `lexical` and `hashed-token` modes, which keep their earlier identifier so an upgrade does not invalidate receipts.
+`retrieval.Config.ID()` is a log-safe identifier of the ranking (`kf34-sections-v1/<mode>/<digest12>`). The whole configuration, including weights, is in `Config.Digest()`. The release gate binds it into the evaluator digest of a receipt, except for the default `lexical` mode, which keeps its earlier identifier so an upgrade does not invalidate receipts.
 
 ### How a section is ranked
 
@@ -82,14 +81,12 @@ Measured on 2026-11-30 on an arm64 laptop against a local PostgreSQL, k = 5, ind
 |---|---|---|---|---|---|---|---|---|---|---|
 | lexical (baseline) | all | 31 + 8 | 0.609 | 0.726 | 0.726 | 0.716 | 0.722 | 2 of 8 | 0 | 3.6 / 8.6 ms |
 | lexical | held-out | 15 + 4 | 0.613 | 0.767 | 0.767 | 0.746 | 0.750 | 1 of 4 | 0 | 4.2 / 8.6 ms |
-| hashed-token | all | 31 + 8 | 0.609 | 0.726 | 0.669 | 0.674 | 0.722 | 2 of 8 | 0 | 3.4 / 7.6 ms |
-| hashed-token | held-out | 15 + 4 | 0.613 | 0.767 | 0.683 | 0.689 | 0.750 | 1 of 4 | 0 | 3.7 / 7.9 ms |
 | sections | all | 31 + 8 | 0.730 | 0.984 | 0.984 | 0.976 | 0.944 | 0 of 8 | 0 | 6.5 / 26.8 ms |
 | sections | held-out | 15 + 4 | 0.763 | 0.967 | 1.000 | 0.976 | 0.917 | 0 of 4 | 0 | 6.2 / 26.8 ms |
 
-Acceptance rule (held-out, against the lexical baseline): critical recall@5 and MRR do not decrease, nothing forbidden is returned. Sections pass it (0.917 against 0.750, and 1.000 against 0.767). The existing evaluation `examples/banking/tests/cases.json` passes 9 of 11 under lexical and hashed-token and 10 of 11 under sections, with no case lost. Latency is measured, not a target: the section path costs roughly twice the lexical path at the median on this corpus. Latency never gates a release.
+Acceptance rule (held-out, against the lexical baseline): critical recall@5 and MRR do not decrease, nothing forbidden is returned. Sections pass it (0.917 against 0.750, and 1.000 against 0.767). The existing evaluation `examples/banking/tests/cases.json` passes 9 of 11 under lexical and 10 of 11 under sections, with no case lost. Latency is measured, not a target: the section path costs roughly twice the lexical path at the median on this corpus. Latency never gates a release.
 
-Limits of these numbers: the corpus and the labels were written by the same hand, and the corpus descriptions paraphrase the page text, which helps any method that reads descriptions. 39 queries over 21 pages say which mode is better on this fixture, not how a mode performs on your knowledge. Replace the dataset with labelled queries from your own workspace before drawing a conclusion. The hashed-token mode is no better than lexical here on recall and lower on MRR. The vector row of the test double (`Test34DBenchmarkIncludesTheTestOnlyVectorMode`) uses a fixed-vocabulary embedder written for the test. It checks fusion, filtering and fallback and says nothing about any real model: with it the no-answer false positives rise to 4 of 8, which is why `vector_min_cosine` has to be calibrated per model on the no-answer cases.
+Limits of these numbers: the corpus and the labels were written by the same hand, and the corpus descriptions paraphrase the page text, which helps any method that reads descriptions. 39 queries over 21 pages say which mode is better on this fixture, not how a mode performs on your knowledge. Replace the dataset with labelled queries from your own workspace before drawing a conclusion. The removed hashed-token rerank measured no better than lexical on recall and lower on MRR (held-out MRR 0.683 against 0.767), which is why it was removed. The vector row of the test double (`Test34DBenchmarkIncludesTheTestOnlyVectorMode`) uses a fixed-vocabulary embedder written for the test. It checks fusion, filtering and fallback and says nothing about any real model: with it the no-answer false positives rise to 4 of 8, which is why `vector_min_cosine` has to be calibrated per model on the no-answer cases.
 
 ### The release gate
 
@@ -97,7 +94,7 @@ Set `curation.retrieval_cases` to a dataset in the same format. The gate then st
 
 ## Section index and upgrade
 
-Migration 019 adds `knowledge_sections` and `knowledge_embeddings`. Sections are written with the item by every index path (fixture, candidate staging, promotion keeps them because they hang off the item row) and removed with it. An item indexed before the migration has no section rows. Section reads treat it as one bounded legacy section (the first 1500 characters) and label it `sections-not-indexed`. The next publication of the workspace writes real sections. Rollback of the migration: stop using `SEARCH_MODE` values other than `lexical` and `hashed-token`, and drop the two tables. No earlier table changed except an added unique key on `(workspace_id, id)` of `knowledge_items`.
+Migration 019 adds `knowledge_sections` and `knowledge_embeddings`. Sections are written with the item by every index path (fixture, candidate staging, promotion keeps them because they hang off the item row) and removed with it. An item indexed before the migration has no section rows. Section reads treat it as one bounded legacy section (the first 1500 characters) and label it `sections-not-indexed`. The next publication of the workspace writes real sections. Rollback of the migration: stop using `SEARCH_MODE` values other than `lexical`, and drop the two tables. No earlier table changed except an added unique key on `(workspace_id, id)` of `knowledge_items`.
 
 ## Optional vector path
 
@@ -105,7 +102,7 @@ Off by default. `embeddings.provider` wires a hashing provider or an OpenAI-comp
 
 - `Embedder.Spec()` names model, version and dimension. `Config.VectorDataPolicy` is the operator's approval to send served section text and queries to that provider. Without it nothing is sent.
 - `Engine.EmbedPending(ctx, source, limit)` embeds served sections that have no cached vector, skips any section that looks like it holds a secret, and stores vectors in `knowledge_embeddings` keyed by `(workspace, content digest, model, model version)` with the dimension and the data policy. A new model version, a different dimension or a changed section never reads an old vector. The cache holds numbers, not text.
-- A query embeds only if it holds no secret-like value. Served section text is sent only after the same check, and a match is withheld rather than redacted onto the wire. Vector candidates are read by the same visibility statement as lexical ones, and fused with them (`1/(60+rank)`) only after both are filtered, so a withdrawn item cannot enter through either pool. Dimension 1536 uses the pgvector HNSW index (`knowledge_ann_embeddings`, migration 028). Every other dimension stays in `knowledge_embeddings` (`real[]`) and cosine is computed in Go over a bounded scan (`vector_scan_cap`, default 2000).
+- A query embeds only if it holds no secret-like value. Served section text is sent only after the same check, and a match is withheld rather than redacted onto the wire. Vector candidates are read by the same visibility statement as lexical ones, and fused with them (`1/(60+rank)`) only after both are filtered, so a withdrawn item cannot enter through either pool. Dimension 1536 uses the pgvector HNSW index (`knowledge_ann_embeddings`, migration 028). The index scan is restricted to the workspace and the embedding spec and runs with `hnsw.ef_search` raised to the scan cap (at most 1000) and `hnsw.iterative_scan = relaxed_order` for that transaction only (each set in a savepoint, so an older pgvector without the setting still answers). `Embedded` counts visible embedded sections, as the exact scan does. When the ANN read finds no visible section the exact `real[]` scan answers. The lexical and the vector pool must come from the same release, or the query fails with `revision_changed` (HTTP 409) rather than fusing two releases. Every read also holds a share lock on the workspace pointer until it commits, and refuses a row whose revision is not the release it was checked against. Every other dimension stays in `knowledge_embeddings` (`real[]`) and cosine is computed in Go over a bounded scan (`vector_scan_cap`, default 2000).
 - Unavailable (no provider, no approval, provider error, wrong dimension, nothing embedded for the current spec): by default the query is answered by section ranking, `mode` says `sections` and `warnings` has `vector-unavailable:<reason>`. With `SEARCH_VECTOR_STRICT=1` it is an error (503 `vector_unavailable`). A response never says `vector` unless the vector pool was used. `vector-index-incomplete` marks a partly embedded index.
 
 Do not enable it until a benchmark built from your own queries shows a held-out gain with no-answer and forbidden rates held.

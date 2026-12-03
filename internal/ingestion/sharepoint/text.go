@@ -55,7 +55,11 @@ func ExtractHTML(raw string, max int) (string, error) {
 			}
 			chunk := decodeEntities(raw[i : i+next])
 			if b.Len()+len(chunk) > max {
-				chunk = chunk[:max-b.Len()]
+				cut := max - b.Len()
+				for cut > 0 && !utf8.RuneStart(chunk[cut]) {
+					cut--
+				}
+				chunk = chunk[:cut]
 			}
 			b.WriteString(chunk)
 			i += next

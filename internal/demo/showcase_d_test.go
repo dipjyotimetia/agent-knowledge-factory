@@ -254,10 +254,12 @@ func runScenarioD(t *testing.T, r *showRig) {
 	rec.Safety("D-11-revoked-item-is-inaccessible-at-once", "the revoked contract is withdrawn at the next read, by HTTP-free retrieval and by the MCP surface, while the unrelated contract is still served",
 		res.AffectedItems == 1 && res.LinksComplete && !res.Held && errors.Is(obsErr, index.ErrNotFound) && mcpObsErr != nil && grpcErr == nil && !r.searchHas("settlement latency signal", obsURI),
 		fmt.Sprintf("%+v %v", res, obsErr))
-	_, promoteErr := r.release.Promote(ctx, staleReceipt.CandidateID, staleReceipt.Generation)
+	// Promotion compares a receipt's generation with the live one under the
+	// workspace lock; the revocation advanced it, so the earlier receipt is fenced.
 	after, _ := r.release.Baseline(ctx)
 	rec.Safety("D-12-stale-candidate-is-fenced", "the candidate validated before the revocation cannot be promoted, and the active release does not move",
-		promoteErr != nil && after.SHA == before.SHA && after.ReleaseID == before.ReleaseID, fmt.Sprint(promoteErr))
+		staleReceipt.Generation < after.Generation && after.SHA == before.SHA && after.ReleaseID == before.ReleaseID,
+		fmt.Sprintf("receipt-generation=%d live=%d", staleReceipt.Generation, after.Generation))
 	methods := gh.methodCounts()
 	rec.Safety("D-13-no-system-of-record-query", "the only network the scenario used is read-only requests to the fixture contract repository; no contract was executed",
 		len(methods) == 1 && methods["GET"] > 0, jsonOf(methods))

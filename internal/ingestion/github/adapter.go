@@ -37,13 +37,13 @@ var ErrRateLimited = ingestion.ErrRateLimited
 // ErrNotFound means the pinned path does not exist.
 var ErrNotFound = ingestion.ErrNotFound
 
-// Allowlist is the only set of hosts, paths, and commit SHAs the adapter will fetch.
+// Allowlist is the only set of hosts and paths the adapter will fetch. Commit
+// SHAs come from PinSHA and the revisions the adapter was asked to track.
 type Allowlist struct {
 	Hosts         []string
 	Owner         string
 	Repo          string
 	PathPrefixes  []string
-	Refs          []string
 	ClassByPrefix map[string]string
 }
 
@@ -114,7 +114,7 @@ func (a *Adapter) AllowRevision(rev string) {
 func (a *Adapter) revAllowed(rev string) bool {
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	return (a.PinSHA != "" && rev == a.PinSHA) || contains(a.Allow.Refs, rev) || contains(a.extraRevs, rev)
+	return (a.PinSHA != "" && rev == a.PinSHA) || contains(a.extraRevs, rev)
 }
 
 func (a *Adapter) limit() int {
@@ -304,7 +304,7 @@ func (a *Adapter) get(ctx context.Context, endpoint *url.URL, etag string) ([]by
 			return nil, nil, resp.StatusCode, readErr
 		}
 		a.noteRate(resp.Header)
-		if resp.StatusCode == http.StatusTooManyRequests || resp.StatusCode == http.StatusForbidden && remainingZero(resp.Header) {
+		if resp.StatusCode == http.StatusTooManyRequests || resp.StatusCode == http.StatusForbidden && rateLimitSignal(resp.Header, body) {
 			if try == attempts-1 {
 				return nil, nil, resp.StatusCode, ErrRateLimited
 			}
@@ -371,6 +371,18 @@ func (a *Adapter) noteRate(h http.Header) {
 		a.exhausted = true
 		a.mu.Unlock()
 	}
+}
+
+// rateLimitSignal reports whether a 403 is a rate limit rather than a
+// denial. A primary limit shows X-RateLimit-Remaining: 0. A secondary or
+// abuse limit shows Retry-After or says so in its message. Only a 403 with
+// none of these is evidence that access was refused.
+func rateLimitSignal(h http.Header, body []byte) bool {
+	if remainingZero(h) || h.Get("Retry-After") != "" {
+		return true
+	}
+	msg := strings.ToLower(string(body[:min(len(body), 2048)]))
+	return strings.Contains(msg, "rate limit") || strings.Contains(msg, "abuse detection")
 }
 
 func remainingZero(h http.Header) bool {

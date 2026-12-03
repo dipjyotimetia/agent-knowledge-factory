@@ -2,6 +2,8 @@ package claims_test
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"strings"
 	"testing"
 	"time"
@@ -22,11 +24,16 @@ func policy(t *testing.T, rules ...lifecycle.AuthorityRule) lifecycle.Policy {
 	return p
 }
 
+func bodyDigest(body string) string {
+	sum := sha256.Sum256([]byte(body))
+	return hex.EncodeToString(sum[:])
+}
+
 func item(uri, entity, body string, scope string, sources ...claims.SourceRef) claims.Item {
 	if scope == "" {
 		scope = lifecycle.ScopeWorkspace
 	}
-	return claims.Item{URI: uri, Body: body, ContentDigest: claims.BodyDigest(body), Sources: sources,
+	return claims.Item{URI: uri, Body: body, ContentDigest: bodyDigest(body), Sources: sources,
 		Meta: lifecycle.Metadata{URI: uri, Entity: entity, Domain: "payments", Scope: scope}}
 }
 

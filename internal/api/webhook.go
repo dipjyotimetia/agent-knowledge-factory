@@ -35,7 +35,6 @@ func SignatureOK(secret string, body []byte, header string) bool {
 // ReviewSignaler delivers a review or head-change signal to the curator workflow.
 type ReviewSignaler interface {
 	Signal(ctx context.Context, gapID string, signal domain.ReviewSignal) error
-	Reconcile(ctx context.Context) error
 }
 
 func (s *Server) githubWebhook(w http.ResponseWriter, r *http.Request) {
@@ -114,21 +113,6 @@ func (s *Server) enqueueWebhook(w http.ResponseWriter, r *http.Request, delivery
 	if request.Trigger == "" {
 		writeJSON(w, http.StatusOK, map[string]string{"status": "ignored"})
 		return
-	}
-	if request.Trigger == "pr-merge" && !event.PullRequest.Merged {
-		if legacy, ok := s.Reviews.(interface {
-			SignalLegacyClose(context.Context, int, string) (bool, error)
-		}); ok {
-			handled, err := legacy.SignalLegacyClose(r.Context(), request.PRNumber, event.PullRequest.Head.Ref)
-			if err != nil {
-				writeError(w, http.StatusServiceUnavailable, "legacy review delivery unavailable")
-				return
-			}
-			if handled {
-				writeJSON(w, http.StatusAccepted, map[string]string{"status": "legacy-review-signaled"})
-				return
-			}
-		}
 	}
 	id, err := s.Publication.RequestRelease(r.Context(), request)
 	if errors.Is(err, publication.ErrUnmapped) {

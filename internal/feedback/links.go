@@ -68,10 +68,18 @@ func (s Store) LinkProposalTx(ctx context.Context, tx pgx.Tx, ws string, in Link
 	for _, id := range in.Cited {
 		cited[id] = true
 	}
-	ids := dedupSorted(append(append([]string(nil), in.Offered...), in.Cited...))
-	if len(ids) > 50 {
-		ids = ids[:50]
+	// The cap applies to offered items only, so a cited feedback is never
+	// dropped for sorting after the cut.
+	ids := dedupSorted(in.Cited)
+	for _, id := range dedupSorted(in.Offered) {
+		if len(ids) >= 50 {
+			break
+		}
+		if !cited[id] {
+			ids = append(ids, id)
+		}
 	}
+	sort.Strings(ids)
 	if len(ids) == 0 {
 		return res, nil
 	}

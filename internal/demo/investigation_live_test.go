@@ -196,8 +196,8 @@ func Test23RestartDuringBankingReviewAndReplay(t *testing.T) {
 	if claimErrors[0] != nil || claimErrors[1] != nil || attempts[0].AttemptID != attempts[1].AttemptID {
 		t.Fatalf("duplicate claims: %+v %+v", attempts, claimErrors)
 	}
-	activities := &workflows.InvestigationActivities{Store: store, Starter: starter, Steps: workflows.Steps{
-		Workspace: ws, Gaps: gapStore, DB: app, Index: ix, Publication: release, Publisher: forge,
+	activities := &workflows.InvestigationActivities{Store: store, Starter: starter, Agentic: &workflows.Agentic{}, Steps: workflows.Steps{
+		Workspace: ws, Gaps: gapStore, DB: app, Publication: release, Publisher: forge,
 		Rules: []curator.Rule{curator.BankingDedupeRule()}, Evidence: evidence}}
 	newWorker := func() worker.Worker {
 		w := worker.New(c, starter.Queue, worker.Options{})

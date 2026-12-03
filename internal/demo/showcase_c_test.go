@@ -175,13 +175,15 @@ func (r *showRig) dlqDraft(baseSHA string, policy curator.Evidence) map[string]a
 	if !strings.Contains(page, oldText) {
 		r.t.Fatal("fixture drifted: the dead-letter page changed")
 	}
-	newText := oldText + "\n\n# Caveats\n\nDo not replay records older than seven days. Consumers have already compensated for them."
+	// Every added sentence is a whole sentence of the policy: a span that stops
+	// inside a sentence does not ground it.
+	newText := oldText + "\n\n# Caveats\n\nDo not replay records older than seven days. Consumers have already compensated for them, and a replay would apply the movement twice."
 	return map[string]any{
 		"decision": "update", "base_sha": baseSHA, "base_tree_digest": publish.TreeDigest(r.tree),
 		"operations": []any{map[string]any{"op": "replace", "path": dlqPath, "old_digest": curator.DigestOf(page), "claim_ids": []string{"c1"},
 			"hunks": []any{map[string]any{"old": oldText, "new": newText}}}},
 		"claims": []any{map[string]any{"id": "c1", "subject": "dead-letter replay", "predicate": "must not replay records older than", "value": "seven days", "scope": "workspace",
-			"evidence_spans": []any{map[string]any{"snapshot_id": policy.ID, "digest": policy.Digest, "quote": "Do not replay records older than seven days. Consumers have already compensated for them"}}}},
+			"evidence_spans": []any{map[string]any{"snapshot_id": policy.ID, "digest": policy.Digest, "quote": "Do not replay records older than seven days. Consumers have already compensated for them, and a replay would apply the movement twice."}}}},
 		"rationale": "The authoritative replay policy states the compensation window.", "uncertainty": "none", "risk": "low",
 		"evaluation_intent": map[string]any{"case_ids": []string{"dlq-replay-window"}},
 	}

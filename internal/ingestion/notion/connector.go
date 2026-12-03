@@ -11,6 +11,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/ingestion"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/ingestion/safehttp"
@@ -139,11 +140,42 @@ func (c *Connector) change(id, version string, kind ingestion.ChangeKind, detail
 	return ingestion.Change{SourceID: c.cfg.SourceID, Location: c.location(id), Version: version, Kind: kind, ObservedAt: c.now(), Detail: detail, ContentID: version}
 }
 
-func (c *Connector) pageChange(p page, id string) ingestion.Change {
+func (c *Connector) pageChange(ctx context.Context, p page, id string) (ingestion.Change, error) {
 	if p.Archived || p.InTrash {
-		return c.change(id, p.Edited, ingestion.ChangeDelete, "archived")
+		return c.change(id, p.Edited, ingestion.ChangeDelete, "archived"), nil
 	}
-	return c.change(id, p.Edited, ingestion.ChangeUpsert, "")
+	version, err := c.upsertVersion(ctx, id, p.Edited)
+	if err != nil {
+		return ingestion.Change{}, err
+	}
+	return c.change(id, version, ingestion.ChangeUpsert, ""), nil
+}
+
+// hotWindow is how recent an edit must be for its minute-resolution
+// last_edited_time to still be able to hide a second edit.
+const hotWindow = 2 * time.Minute
+
+// upsertVersion is last_edited_time, extended with a short body digest while
+// the page is hot. Notion reports edits at minute resolution, so two edits in
+// one minute share a time. A digest suffix keeps them apart. Older pages keep
+// the plain time because no further edit can land in their minute.
+func (c *Connector) upsertVersion(ctx context.Context, id, edited string) (string, error) {
+	when, err := time.Parse(time.RFC3339, edited)
+	if err != nil || c.now().Sub(when) >= hotWindow {
+		return edited, nil
+	}
+	body, err := c.pageBody(ctx, id)
+	if err != nil {
+		if errors.Is(err, ingestion.ErrNotFound) || errors.Is(err, ingestion.ErrContentRejected) {
+			return edited, nil
+		}
+		return "", err
+	}
+	_, _, digest, err := ingestion.Sanitize([]byte(body), c.cfg.MaxBytes)
+	if err != nil {
+		return edited, nil
+	}
+	return edited + "#" + strings.TrimPrefix(digest, "sha256:")[:12], nil
 }
 
 // Discover implements ingestion.SourceConnector. Cursor forms: "" starts a
@@ -177,7 +209,11 @@ func (c *Connector) Discover(ctx context.Context, _ ingestion.Scope, cursor inge
 		if err := json.Unmarshal(resp.Body, &p); err != nil {
 			return ingestion.ChangePage{}, fmt.Errorf("%w: page", ingestion.ErrUnavailable)
 		}
-		out.Changes = append(out.Changes, c.pageChange(p, root))
+		ch, err := c.pageChange(ctx, p, root)
+		if err != nil {
+			return ingestion.ChangePage{}, err
+		}
+		out.Changes = append(out.Changes, ch)
 	}
 	q := url.Values{"page_size": {strconv.Itoa(limit)}}
 	if child != "" {
@@ -205,11 +241,16 @@ func (c *Connector) Discover(ctx context.Context, _ ingestion.Scope, cursor inge
 		if k.Type != "child_page" || !pageIDPattern.MatchString(k.ID) {
 			continue
 		}
-		kind, detail := ingestion.ChangeUpsert, ""
+		kind, detail, version := ingestion.ChangeUpsert, "", k.Edited
 		if k.Archived || k.InTrash {
 			kind, detail = ingestion.ChangeDelete, "archived"
+		} else {
+			var err error
+			if version, err = c.upsertVersion(ctx, k.ID, k.Edited); err != nil {
+				return ingestion.ChangePage{}, err
+			}
 		}
-		out.Changes = append(out.Changes, c.change(k.ID, k.Edited, kind, detail))
+		out.Changes = append(out.Changes, c.change(k.ID, version, kind, detail))
 	}
 	switch {
 	case kids.HasMore && kids.Next != "":
@@ -234,7 +275,11 @@ func (c *Connector) discoverPinned(ctx context.Context, cursor ingestion.Cursor)
 		if err := json.Unmarshal(resp.Body, &p); err != nil {
 			return ingestion.ChangePage{}, fmt.Errorf("%w: page", ingestion.ErrUnavailable)
 		}
-		out.Changes = append(out.Changes, c.pageChange(p, id))
+		ch, err := c.pageChange(ctx, p, id)
+		if err != nil {
+			return ingestion.ChangePage{}, err
+		}
+		out.Changes = append(out.Changes, ch)
 	}
 	return out, nil
 }
@@ -320,7 +365,8 @@ func (c *Connector) Fetch(ctx context.Context, ref ingestion.ImmutableSourceRef)
 	if p.Archived || p.InTrash {
 		return ingestion.Snapshot{}, ingestion.ErrNotFound
 	}
-	if p.Edited != ref.Version {
+	edited, wantDigest, _ := strings.Cut(ref.Version, "#")
+	if p.Edited != edited {
 		return ingestion.Snapshot{}, ingestion.ErrVersionMoved
 	}
 	body, err := c.pageBody(ctx, id)
@@ -331,12 +377,16 @@ func (c *Connector) Fetch(ctx context.Context, ref ingestion.ImmutableSourceRef)
 	if err != nil {
 		return ingestion.Snapshot{}, err
 	}
+	if wantDigest != "" && !strings.HasPrefix(strings.TrimPrefix(digest, "sha256:"), wantDigest) {
+		// A second edit landed in the same minute as the one that was listed.
+		return ingestion.Snapshot{}, ingestion.ErrVersionMoved
+	}
 	title := p.title
 	if title == "" {
 		title = id
 	}
 	return ingestion.Snapshot{
-		SourceID: c.cfg.SourceID, Location: ref.Location, Version: p.Edited, Content: clean, Digest: digest, OriginalDigest: original,
+		SourceID: c.cfg.SourceID, Location: ref.Location, Version: ref.Version, Content: clean, Digest: digest, OriginalDigest: original,
 		Metadata: map[string]string{"title": safeTitle(title)}, Classification: c.cfg.Classification,
 		Permission: ingestion.PermissionState{Status: ingestion.PermissionGranted, Proof: ingestion.ProofNone, CheckedAt: c.now(), Code: "ok"},
 		FetchedAt:  c.now(),
@@ -390,7 +440,11 @@ func (c *Connector) Permissions(ctx context.Context, ref ingestion.SourceRef) (i
 
 func safeTitle(s string) string {
 	if len(s) > 200 {
-		s = s[:200]
+		n := 200
+		for n > 0 && !utf8.RuneStart(s[n]) {
+			n--
+		}
+		s = s[:n]
 	}
 	return strings.Map(func(r rune) rune {
 		if r < 0x20 || r == 0x7f {

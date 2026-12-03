@@ -127,7 +127,7 @@ func (e Engine) rank(ctx context.Context, src Source, query string, types []stri
 	if cfg.Mode != ModeVector && cfg.Mode != ModeHybridRRF {
 		return out, nil
 	}
-	fused, warnings, err := e.fuse(ctx, src, sq, query, session, lexical, task)
+	fused, warnings, err := e.fuse(ctx, src, sq, query, session, pool.Release, lexical)
 	if err != nil {
 		return ranking{}, err
 	}
@@ -170,9 +170,8 @@ func clipSnippet(text string) string {
 	return string(runes[:280])
 }
 
-// Search answers knowledge.search. In ModeLexical and ModeHashedToken the
-// results are exactly those of the whole-item search, with ranks and release
-// fields added. ModeSections and ModeVector return the best section of each
+// Search answers knowledge.search. In ModeLexical the results are exactly
+// those of the whole-item search, with ranks and release fields added. ModeSections and ModeVector return the best section of each
 // item.
 func (e Engine) Search(ctx context.Context, src Source, req SearchRequest) (SearchResponse, error) {
 	req, err := req.Validate()
@@ -181,7 +180,7 @@ func (e Engine) Search(ctx context.Context, src Source, req SearchRequest) (Sear
 	}
 	cfg := e.config()
 	resp := SearchResponse{PolicyVersion: src.PolicyVersion(), RankingVersion: RankingVersion, Mode: string(cfg.Mode), Results: []index.Hit{}}
-	if cfg.Mode == ModeLexical || cfg.Mode == ModeHashedToken {
+	if cfg.Mode == ModeLexical {
 		hits, rel, err := src.Items(ctx, req.Query, index.Filter{Type: req.Type, Domain: req.Domain}, req.Limit, req.ReleaseSessionID)
 		if err != nil {
 			return SearchResponse{}, err

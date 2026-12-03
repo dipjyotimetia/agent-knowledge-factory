@@ -149,6 +149,27 @@ func TestSymlinkEscapeIsNotRead(t *testing.T) {
 	}
 }
 
+// Frontmatter whose closing delimiter is the last line, with no newline, is
+// closed. Headings need horizontal space after the marks and are not read from
+// fenced code.
+func TestFrontmatterAtEOFAndHeadingEdges(t *testing.T) {
+	now := time.Date(2026, 11, 23, 0, 0, 0, 0, time.UTC)
+	c, diags, ok := okf.ParseConcept("a.md", []byte("---\ntype: concept\ntitle: A\n---"), now)
+	for _, d := range diags {
+		if d.Severity == okf.SeverityError {
+			t.Fatalf("diagnostic: %v", d)
+		}
+	}
+	if !ok || c.Title != "A" {
+		t.Fatalf("concept not read: %+v %v", c, ok)
+	}
+	body := "---\ntype: concept\ntitle: B\n---\n#\nfoo\n\n# Real\n\n```sh\n# shell comment\n~~~\n# still code\n```\n"
+	c, _, ok = okf.ParseConcept("b.md", []byte(body), now)
+	if !ok || strings.Join(c.Headings, "|") != "Real" {
+		t.Fatalf("headings = %q", c.Headings)
+	}
+}
+
 func concept(t *testing.T, bundle *okf.Bundle, id string) okf.Concept {
 	t.Helper()
 	for _, c := range bundle.Concepts {

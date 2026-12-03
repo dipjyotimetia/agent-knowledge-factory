@@ -48,7 +48,7 @@ With the test database configured, run the learning-cycle integration test.
 go test ./internal/demo -run '^TestBankingLearningCycle$' -count=1
 ```
 
-Two agents report stale movement-event deduplication guidance. The curator uses a recorded Avro contract to propose changing the key from `movementId` to `eventId`. The test simulates a human merge, confirms search sees the correction only after publication, checks targeted retrieval improvement, and restores the original fixture revision. The test uses PostgreSQL and runs with recorded evidence, an in-memory publisher, and Temporal's test environment.
+Two agents report stale movement-event deduplication guidance, and the second report is linked as a duplicate. `InvestigateGapWorkflowV2` runs the bounded curator, which grounds its edit in a recorded Avro contract and proposes changing the key from `movementId` to `eventId`. The test simulates a human merge, confirms search sees the correction only after the publication service publishes it, checks targeted retrieval improvement with no critical regression, and then uses an operator rollback to restore the original revision. The test uses PostgreSQL and runs with recorded evidence, an in-memory publisher, and Temporal's test environment.
 
 ### V2 showcase
 
@@ -58,7 +58,7 @@ Two agents report stale movement-event deduplication guidance. The curator uses 
 
 - [Operations guide](docs/operations-guide.md) for environment variables, workspace setup, CLI commands, and HTTP endpoints.
 - [Security](docs/security.md) and the [GitHub App runbook](docs/runbooks/github-app.md) before configuring a live knowledge repository or credentials.
-- [Architecture decisions](docs/adr/), [evaluation](docs/evaluation.md), and [implementation status](docs/plan-status.md) for design context and coverage.
+- [Architecture decisions](docs/adr/), and [evaluation](docs/evaluation.md) for design context and coverage. The `specs/` directory holds the historical KF-01 to KF-38 implementation specs.
 - [Banking showcase runbook](docs/runbooks/banking-showcase.md) and the [V2 release checklist](docs/release-checklist-v2.md).
 
 Licensed under [Apache-2.0](LICENSE).

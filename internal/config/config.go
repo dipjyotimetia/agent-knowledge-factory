@@ -18,7 +18,9 @@ import (
 )
 
 // Token binds a bearer credential to one workspace and one role.
-// Token material is supplied either inline for tests or through TokenEnv.
+// Token material is supplied through TokenEnv. An inline Token is accepted
+// only in dev mode (AKF_DEV) and by tests that build a Token directly; Load
+// rejects it otherwise so a secret never sits in a tracked config file.
 type Token struct {
 	Token       string `yaml:"token"`
 	TokenEnv    string `yaml:"token_env"`
@@ -1035,6 +1037,12 @@ func resolveTokens(in []Token, lookup Lookup, dev bool, warnings *[]string) ([]T
 	out := make([]Token, 0, len(in))
 	for _, token := range in {
 		resolved := token
+		if !dev && token.Token != "" && token.TokenEnv == "" {
+			// A literal credential would live in a YAML file that is usually
+			// tracked in Git. Outside dev, material comes only from the
+			// environment.
+			return nil, fmt.Errorf("token for %s/%s is set inline; use token_env, inline tokens are for AKF_DEV=1 only", token.WorkspaceID, token.Role)
+		}
 		if token.TokenEnv != "" {
 			resolved.Token = lookup(token.TokenEnv)
 			if resolved.Token == "" {

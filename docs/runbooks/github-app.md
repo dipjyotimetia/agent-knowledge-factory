@@ -24,7 +24,7 @@ GitHub signs the raw body of `POST /v1/github/webhook` with `GITHUB_WEBHOOK_SECR
 
 The knowledge repository is `workspace.knowledge_owner` / `workspace.knowledge_repo`. `GITHUB_KNOWLEDGE_OWNER` and `GITHUB_KNOWLEDGE_REPO` override those fields when the process loads config. The publisher does not read a second copy of the repository name.
 
-A live GitHub App run is opt-in. Set the repository variable `RUN_GITHUB_SANDBOX` to `true` and the secrets `GITHUB_APP_ID`, `GITHUB_APP_INSTALLATION_ID`, `GITHUB_APP_PRIVATE_KEY`, and `GITHUB_WEBHOOK_SECRET`. CI only checks that those values are present. It does not call GitHub with them.
+A live GitHub App run is opt-in. Set the repository variable `RUN_GITHUB_SANDBOX` to `true` and the secrets `SANDBOX_GITHUB_APP_ID`, `SANDBOX_GITHUB_APP_INSTALLATION_ID`, `SANDBOX_GITHUB_APP_PRIVATE_KEY`, and `SANDBOX_ADMIN_TOKEN`, plus the variables `SANDBOX_OWNER`, `SANDBOX_REPO` and `SANDBOX_BRANCH`. GitHub reserves secret names that start with `GITHUB_`, so `.github/workflows/sandbox.yml` maps the `SANDBOX_GITHUB_APP_*` secrets to the `GITHUB_APP_*` variables the factory reads. The scheduled job opens a pinned pull request in that sandbox repository and runs the read-only connector checks. The knowledge repository also needs human CODEOWNERS and branch protection that the app cannot bypass.
 
 ## Banking source app or token (read only)
 

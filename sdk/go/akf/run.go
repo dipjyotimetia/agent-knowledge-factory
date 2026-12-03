@@ -33,6 +33,9 @@ type Run struct {
 	id   string
 	opts RunOptions
 
+	// flushMu serializes Flush: two overlapping flushes would send the same
+	// batch and then both trim it, dropping events that were never sent.
+	flushMu    sync.Mutex
 	mu         sync.Mutex
 	seq        int64
 	gaps       int
@@ -286,8 +289,10 @@ func (r *Run) ReportGap(ctx context.Context, report GapReport) (*Gap, error) {
 
 // Flush submits the recorded events. Events are kept until the service accepts
 // them, so a failed Flush can be repeated. A rejected event is dropped and
-// reported in an *EventsRejectedError.
+// reported in an *EventsRejectedError. Flush is safe for concurrent use.
 func (r *Run) Flush(ctx context.Context) error {
+	r.flushMu.Lock()
+	defer r.flushMu.Unlock()
 	for {
 		r.mu.Lock()
 		n := min(len(r.pending), MaxEventsPerBatch)

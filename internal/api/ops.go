@@ -190,6 +190,10 @@ func (s *Server) listEvaluations(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusUnauthorized, "authentication required")
 		return
 	}
+	if principal.Role != auth.RoleCurator && principal.Role != auth.RoleReviewer {
+		writeError(w, http.StatusForbidden, "forbidden")
+		return
+	}
 	reader := s.reviewReader()
 	if reader == nil {
 		writeError(w, http.StatusServiceUnavailable, "database is not configured")
@@ -215,9 +219,6 @@ func writeReleaseError(w http.ResponseWriter, err error) {
 }
 
 func (s *Server) reviewReader() *reviewview.Reader {
-	if s.Review != nil {
-		return s.Review
-	}
 	if s.DB == nil {
 		return nil
 	}

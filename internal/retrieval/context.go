@@ -69,10 +69,10 @@ func (e Engine) Context(ctx context.Context, src Source, req ContextRequest) (Co
 		b.Warnings = appendUnique(b.Warnings, w)
 	}
 	a := &assembler{bundle: b, budget: req.TokenBudget, conflicts: r.conflicts, seen: map[string]bool{}, perItem: map[string]int{},
-		caveated: map[string]bool{}, paths: map[string]string{}}
-	// Counters are priced at their widest, so the final values can only be
-	// smaller than what every addition was checked against.
-	a.bundle.BudgetUsed, a.bundle.OmittedCount = req.TokenBudget, 9999
+		caveated: map[string]bool{}, paths: map[string]string{}, base: append([]string(nil), b.Warnings...)}
+	// Counters and the status are priced at their widest, so the final values
+	// can only be smaller than what every addition was checked against.
+	a.bundle.BudgetUsed, a.bundle.OmittedCount, a.bundle.Status = req.TokenBudget, 9999, widestStatus
 	a.used = jsonTokens(a.bundle)
 	candidates := order(r.sections)
 	if len(candidates) > maxCandidates {
@@ -167,7 +167,17 @@ type assembler struct {
 	caveated  map[string]bool // items whose caveat sections were considered
 	paths     map[string]string
 	shingles  []map[string]bool
+	// sets holds the size of each set consider added, in order, so the final
+	// budget guard removes a section together with its caveats.
+	sets []int
+	// base is the bundle's warnings before any item was added.
+	base []string
 }
+
+// widestStatus is the longest status a bundle with items can end with. Every
+// addition is priced with it, so finish setting the real status never pushes
+// a bundle that fitted over its budget.
+const widestStatus = StatusConflicting
 
 func appendUnique(list []string, v string) []string {
 	for _, x := range list {
@@ -242,6 +252,7 @@ func (a *assembler) consider(h index.SectionHit, reason string, caveats []index.
 		return
 	}
 	a.bundle, a.used = next, cost
+	a.sets = append(a.sets, len(set))
 	for i, s := range set {
 		a.entries = append(a.entries, entry{item: next.Items[len(next.Items)-len(set)+i], cite: next.Citations[len(next.Citations)-len(set)+i]})
 		a.seen[s.URI+"#"+s.SectionID] = true
@@ -413,21 +424,20 @@ func resolveLink(prefix, dir, target string) (string, bool) {
 func (a *assembler) finish(policyVersion string) {
 	b := &a.bundle
 	b.PolicyVersion = policyVersion
-	for _, it := range b.Items {
-		for _, w := range it.Warnings {
-			if w == "open-conflict" {
-				b.Status = StatusConflicting
-			}
-		}
-	}
+	a.settle()
 	// The serialised size is checked against the budget as a whole. This is a
-	// guard: every addition was already priced as it was made.
+	// guard: every addition was already priced as it was made, with the
+	// widest status. It removes whole sets, so a caveat never leaves without
+	// the section it qualifies, and recomputes the warnings and status.
 	b.BudgetUsed, b.OmittedCount = a.budget, 9999
-	for len(b.Items) > 0 && jsonTokens(*b) > a.budget {
-		last := len(b.Items) - 1
-		b.Items = b.Items[:last]
-		b.Citations = b.Citations[:last]
+	for len(a.sets) > 0 && jsonTokens(*b) > a.budget {
+		n := a.sets[len(a.sets)-1]
+		a.sets = a.sets[:len(a.sets)-1]
+		keep := len(b.Items) - n
+		b.Items = b.Items[:keep]
+		b.Citations = b.Citations[:keep]
 		a.omitted++
+		a.settle()
 	}
 	if len(b.Items) == 0 {
 		b.Status = StatusNoAnswer
@@ -451,4 +461,20 @@ func (a *assembler) finish(policyVersion string) {
 		n = m
 	}
 	b.BudgetUsed = n
+}
+
+// settle derives the status and the item warnings from the items the bundle
+// holds now.
+func (a *assembler) settle() {
+	b := &a.bundle
+	b.Status = StatusOK
+	b.Warnings = append([]string{}, a.base...)
+	for _, it := range b.Items {
+		for _, w := range it.Warnings {
+			if w == "open-conflict" {
+				b.Status = StatusConflicting
+			}
+			b.Warnings = appendUnique(b.Warnings, w+":"+it.URI)
+		}
+	}
 }

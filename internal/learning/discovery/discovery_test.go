@@ -718,6 +718,10 @@ func Test27ERetentionRemovesIdleCandidatesButKeepsLinkedReceipts(t *testing.T) {
 	if n := len(r.list(t, discovery.ListFilter{})); n != 2 {
 		t.Fatalf("candidates = %d", n)
 	}
+	// The fixture clock is fixed in the past, while retention compares with the
+	// database clock. Mark the candidates as just touched so the first pass
+	// tests recency rather than the age of the fixture date.
+	r.exec(t, `UPDATE learning_candidates SET updated_at = now() WHERE workspace_id=$1`, r.ws)
 	if err := r.app.EnforceRetention(context.Background(), r.ws); err != nil {
 		t.Fatal(err)
 	}

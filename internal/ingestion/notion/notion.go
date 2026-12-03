@@ -3,9 +3,6 @@ package notion
 
 import (
 	"context"
-	"net/http"
-	"net/url"
-	"strings"
 
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/curator"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/ingestion"
@@ -57,20 +54,4 @@ func FetchWith(ctx context.Context, opts Options, pageID string) (Page, error) {
 		id = pageID
 	}
 	return Page{ID: id, Title: title, Revision: p.Edited, Body: curator.Untrusted(body)}, nil
-}
-
-// Fetch reads pageID from an allowlisted Notion host. The httpClient argument
-// is ignored: every request uses the vetted transport. Loopback is accepted
-// only when the base URL itself is loopback, which only a local fixture uses.
-func Fetch(ctx context.Context, baseURL, token, pageID string, allowHosts []string, _ *http.Client) (Page, error) {
-	return FetchWith(ctx, Options{BaseURL: baseURL, Token: token, Hosts: allowHosts, AllowLoopback: loopbackBase(baseURL)}, pageID)
-}
-
-func loopbackBase(raw string) bool {
-	u, err := url.Parse(raw)
-	if err != nil {
-		return false
-	}
-	h := strings.ToLower(u.Hostname())
-	return h == "localhost" || h == "127.0.0.1" || h == "::1"
 }

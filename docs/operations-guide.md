@@ -10,7 +10,7 @@ Git is the source of truth for approved knowledge. Postgres holds operational st
 |---|---|---|
 | `factoryd` | `cmd/factoryd` | HTTP control API. With `-mcp`, the same process also serves MCP on stdio. |
 | `factory-worker` | `cmd/factory-worker` | Temporal worker on a workspace-scoped task queue. Dispatches attempts and processes durable release requests. |
-| `kfactory` | `cmd/kfactory` | Operator CLI, including `serve`, `curate`, `audit verify`, and `publication` (hold, rollback, resume, quarantine). |
+| `kfactory` | `cmd/kfactory` | Operator CLI, including `curate`, `audit verify`, and `publication` (hold, rollback, resume, quarantine). |
 
 MCP and `kfactory gaps report` store gaps and enqueue canonical investigation attempts. The worker opens PRs for human review in GitHub. Signed GitHub events, manual merge hints, periodic reconciliation and `kfactory index` enqueue release operations. See the [architecture guide](architecture.md), [publication runbook](runbooks/publication.md) and [investigation upgrade runbook](runbooks/investigation-upgrade.md).
 
@@ -251,7 +251,7 @@ Process environment overrides the YAML file passed with `-config`, `--config`, o
 | `TEMPORAL_ADDRESS` | Frontend host:port | empty, and curation is not started | `localhost:7233` |
 | `TEMPORAL_NAMESPACE` | Temporal namespace | `default` | `default` |
 | `TEMPORAL_TASK_QUEUE` | Prefix for the V2 workspace queue | `knowledge-curator` | `knowledge-curator` |
-| `AKF_PAUSE_INTAKE` | Pause new investigation enqueue and dispatch during migration | unset | `1` during import |
+| `AKF_PAUSE_INTAKE` | Pause new investigation enqueue and dispatch during migration. The worker pauses the curation drain schedule with the note `AKF_PAUSE_INTAKE` and unpauses it when the flag is cleared. Retention and re-embedding schedules keep running | unset | `1` during import |
 | `AKF_METRICS_ADDR` | Address of the optional scrape endpoint of `factoryd` and `factory-worker` (`GET /metrics`, process counters, KF-36). Off when empty. A non-loopback address needs `AKF_METRICS_TOKEN` | unset | `127.0.0.1:9100` |
 | `AKF_METRICS_TOKEN` | Bearer token the scrape endpoint requires. Required for a non-loopback `AKF_METRICS_ADDR` | unset | a random secret |
 | `TEMPORAL_API_KEY` | Temporal Cloud API key | empty | a Cloud API key |
@@ -259,7 +259,7 @@ Process environment overrides the YAML file passed with `-config`, `--config`, o
 | `TEMPORAL_TLS_KEY` | Client private key file | empty | `/secrets/temporal-client.key` |
 | `TEMPORAL_TLS_CA` | CA bundle file | empty | `/secrets/temporal-ca.pem` |
 | `TEMPORAL_TLS_SERVER_NAME` | TLS server name | empty | the frontend hostname |
-| `SEARCH_MODE` | Ranking mode on every process: `lexical`, `hashed-token` (alias `hybrid`), `sections` or `vector`. An unknown value stops the process. See [Retrieval](runbooks/retrieval.md) | `lexical` | `sections` |
+| `SEARCH_MODE` | Ranking mode on every process: `lexical`, `sections`, `vector` or `hybrid-rrf`. An unknown value stops the process, and so do the removed `hashed-token` and `hybrid`. See [Retrieval](runbooks/retrieval.md) | `lexical` | `sections` |
 | `SEARCH_SECTION_BYTES` | Largest section of an item indexed from now on, 256 to 16384 | `2048` | `1024` |
 | `SEARCH_MIN_COVERAGE` | Share of a query's words a section must match to be returned (0 to 1) | `0.5` | `0.6` |
 | `SEARCH_VECTOR_STRICT` | `1` makes an unavailable vector path a 503 `vector_unavailable` instead of a labelled fallback | unset | `1` |
@@ -294,7 +294,7 @@ File: path in `AKF_CONFIG`. Sample: `examples/banking/config.yaml`.
 | `installer_database_url` | Installer DSN if `AKF_INSTALLER_DATABASE_URL` is empty | empty |
 | `operator.actor_id` | Stable non-secret ID recorded as the actor of every control action. Must not equal any token `actor_id`, `stdio.actor_id` or a platform identity (`publication`, `publication-worker`, `migration`, `system`, `detector`) | empty |
 | `operator.database_url` | Operator DSN if `AKF_OPERATOR_DATABASE_URL` is empty. Prefer the environment variable | empty |
-| `tokens[].token` | Inline bearer token. Prefer `token_env` outside tests | skipped when empty |
+| `tokens[].token` | Inline bearer token. Accepted only when `AKF_DEV` is on; otherwise config load fails (a secret must not sit in a tracked file). Use `token_env` | skipped when empty |
 | `tokens[].token_env` | Environment variable that holds the token | empty |
 | `tokens[].workspace_id` | Workspace the token can access | required to match the caller |
 | `tokens[].role` | `agent`, `curator`, or `reviewer` | any other role fails config load |
@@ -435,12 +435,12 @@ go run ./cmd/kfactory gaps report \
 already queued or running investigation. The Temporal UI is at
 `http://127.0.0.1:8088`.
 
-A full learning cycle without a live GitHub repository is `make test`, which includes `go test ./internal/demo`. That test uses the in-memory forge and the Temporal test suite. `TestLiveTemporalLoop` runs only when `TEMPORAL_ADDRESS` is set. CI sets it. Locally:
+A full learning cycle without a live GitHub repository is `make test`, which includes `go test ./internal/demo`. That test uses the in-memory forge and the Temporal test suite. The `Live` tests, such as `Test28DLiveAgenticAttemptSurvivesACrashAndReplays` and `Test25LiveRollbackSurvivesWorkerRestartAndResume`, run only when `TEMPORAL_ADDRESS` is set. CI sets it. Locally:
 
 ```bash
 export TEMPORAL_ADDRESS=localhost:7233
 export AKF_TEST_ADMIN_DSN="postgres://akf:akf@127.0.0.1:5432/akf?sslmode=disable"
-go test -race -count=1 -p 1 -run 'TestLiveTemporalLoop|Test23RestartDuringBankingReviewAndReplay' ./internal/demo/
+go test -race -count=1 -p 1 -run 'Live|Test23RestartDuringBankingReviewAndReplay' ./internal/demo/
 ```
 
 ### MCP client
@@ -485,9 +485,9 @@ Tools (`internal/mcpserver/server.go`):
 | `knowledge.search` | `query`, optional `type` (`concept`, `skill` or `data-access`), optional `limit`, optional `domain`, `task_kind`, `release_session_id` (KF-34), optional `workspace_id` | Published search with the release and rank fields. `workspace_id` must match the process config when it is sent. |
 | `knowledge.context` | `query`, optional `types`, `domain`, `task_kind`, `token_budget`, `release_session_id`, `workspace_id` | KF-34 cited, budgeted section text for the active release, as untrusted data. `status` is `ok`, `no_answer` or `conflicting`. No revision or candidate argument exists. |
 | `knowledge.get` | `uri`, optional `revision`, optional `workspace_id` | One approved item. Empty `revision` is the published SHA. |
-| `knowledge.report_gap` | a gap report object | Stores the gap. Does not change knowledge. Starts `TriageGapWorkflow` when Temporal is configured. |
+| `knowledge.report_gap` | a gap report object | Stores the gap. Does not change knowledge. Queues an investigation attempt (`InvestigateGapWorkflowV2`) for the canonical gap when Temporal is configured. |
 | `knowledge.submit_feedback` | `knowledge_uri` (a `kb://` URI), `revision` (a published release), `observation` (at most 4 KiB), optional `agent_run_id`, optional `source_event_id` (idempotency key), optional hints `kind`, `scope`, `scope_id`, `valid_until`, optional `workspace_id` | Stores an observation, never evidence. The reply is only your own acknowledgement (`id`, `status`, `duplicate`). The actor and role are the process binding, and a field that names either is refused. See [Human feedback](#human-feedback-kf-29). |
-| `knowledge.get_gap_status` | `gap_id`, optional `workspace_id` | Returns the gap record and `state`. |
+| `knowledge.get_gap_status` | `gap_id`, optional `workspace_id` | Returns the gap record and `state`, only for a gap this credential's actor filed. Another actor's gap answers `gap not found`, as over HTTP. |
 
 Resource template: `kb://{authority}/{+path}`, name `knowledge`, MIME type `text/markdown`. The banking lifecycle URI is `kb://banking/events/movement-lifecycle`.
 
@@ -539,7 +539,6 @@ Config and workspace flags are `--config` and `--workspace` on every command tha
 | `kfactory eval link --gap <id> --case <case-id> --dataset <file>` | Record the explicit link that lets an execution case prove a gap. Immutable, audited, operator only. |
 | `kfactory eval show <comparison-id>` | Receipt and summary of a recorded comparison. Metadata only. |
 | `kfactory metrics learning --from <time> --to <time> [--task-kind <kind>] [--release <sha>] [--breakdown task_kind\|release] --format json\|markdown` | KF-36 learning effectiveness report for the window `[from,to)` in UTC, at most 90 days, default the last 30. Needs `operator.actor_id`. Audited. Prints nothing and fails if the database cannot answer. See [Learning metrics](runbooks/learning-metrics.md). |
-| `kfactory serve --config <file>` | HTTP API. Enqueues signed webhook events using the workspace database. |
 | `kfactory experience import --format native\|otel-json\|trace-json --file <path> [--run-id <id>]` | Operator import of experience events under the configured operator and run owners. Prints counts and reason codes. |
 | `kfactory experience stats` | Event, run, outcome-coverage and receipt counters for the workspace. |
 | `kfactory learning list [--status eligible] [--kind <kind>] [--cursor <c>] [--limit 100]` | Candidate metadata, 100 per page. `--status eligible` is the quota backlog. |
@@ -592,7 +591,8 @@ Bearer token: `Authorization: Bearer <token>`. The token's workspace is the only
 | `GET /v1/gaps/{id}` | bearer | One gap. |
 | `POST /v1/gaps/{id}/approval` | bearer | A reviewer or curator may signal rejection or enqueue a merge hint. The merge hint returns HTTP 202 and an operation ID. The worker checks the exact PR through the forge. |
 | `GET /v1/proposals` | bearer | Latest 50 proposals: id, decision, approval status, pull request URL. |
-| `GET /v1/evaluations` | bearer | Latest 50 evaluation runs: id, phase, passed, failed, critical regressions. |
+| `GET /v1/evaluations` | bearer, curator or reviewer | Latest 50 evaluation runs: id, phase, passed, failed, critical regressions. Agents get 403. |
+| `GET /v1/review` | bearer, curator or reviewer | Read-only view of gaps, proposals, evaluations and evidence metadata for the workspace. Agents get 403: it spans other agents' gaps. |
 | `POST /v1/experience/events` | bearer, agent with actor ID | Batch of up to 100 events and 1 MiB. Per-event receipts. See [Experience ingestion](runbooks/experience-ingestion.md). Disabled answers 503. |
 | `GET /v1/experience/runs`, `GET /v1/experience/runs/{run_id}` | bearer, agent (own) or curator | Run summaries with a cursor. Another actor's run is 404. |
 | `GET /v1/experience/stats` | bearer, curator | Counters. No IDs or payloads. |
@@ -715,7 +715,7 @@ Items may carry optional `x-akf-*` fields: `owner`, `domain`, `entity`, `scope`,
 The ranking, the section index, `knowledge.context`, release sessions, the benchmark and its measured results are in [Retrieval and context assembly](runbooks/retrieval.md). Day-2 points:
 
 - **Set `SEARCH_MODE` identically on `factoryd`, `factory-worker` and `kfactory`.** The release gate scores the candidate and the baseline with the worker's mode, and `factoryd` serves with its own. A mismatch makes the gate measure a ranking that does not serve. All binaries build their index with `retrieval.NewIndex`.
-- **Upgrade:** migration 019 is additive. Until a workspace publishes again, its items are read as one labelled legacy section each (`sections-not-indexed`). Switching `SEARCH_MODE` takes effect on the next process start and needs no reindex for `lexical` or `hashed-token`.
+- **Upgrade:** migration 019 is additive. Until a workspace publishes again, its items are read as one labelled legacy section each (`sections-not-indexed`). Switching `SEARCH_MODE` takes effect on the next process start and needs no reindex for `lexical`.
 - **Run the benchmark** after changing a mode, a weight or the corpus: `go test ./internal/retrieval -run '^Test34DBenchmarkReport$' -count=1 -v`. Put your own labelled queries in `curation.retrieval_cases` to make the release gate use them.
 - **Clients:** an agent should send back `release_session_id`. On 409 `revision_changed` it restarts from a fresh call. It must not retry the old identifier.
 - **Retention:** `knowledge_embeddings` holds numbers keyed by content digest. A workspace that no longer wants them deletes the rows (the runtime role may). Nothing writes them unless an operator wires an embedder and approves a data policy.
@@ -760,7 +760,7 @@ Workflows: `.github/workflows/ci.yml`, `.github/workflows/security.yml`, `.githu
 | `secrets` | `ci.yml` | gitleaks 8.30.0 `detect --redact --exit-code 1` on the full history. No allowlist file. |
 | `sast` | `ci.yml` | gosec v2.30.0, `-fmt text -quiet ./...`. |
 | `sbom` | `ci.yml` | `anchore/sbom-action` SPDX JSON, uploaded as an artifact. |
-| `temporal` | `ci.yml` | Postgres 18 plus Temporal auto-setup 1.29.1 with `DB=postgres12`. Waits until port 7233 accepts a connection, then `go test -run 'TestLiveTemporalLoop|Test23RestartDuringBankingReviewAndReplay' ./internal/demo/`. |
+| `temporal` | `ci.yml` | Postgres 18 plus Temporal auto-setup 1.29.1 with `DB=postgres12`. Waits until port 7233 accepts a connection, then `go test -run 'Live|Test23RestartDuringBankingReviewAndReplay' ./internal/demo/`. |
 | `showcase` | `ci.yml` | Postgres 18 plus Temporal auto-setup. `make demo-v2`: the six synthetic showcase scenarios and a live re-run of A and E, failing on a failed or skipped scenario or test, then archives `demo-report.json` and `demo-report.md` as the `banking-showcase-report` artifact. No secret. |
 | `sandbox` | `sandbox.yml` | Daily at 17:00 UTC and `workflow_dispatch`. Runs only when `RUN_GITHUB_SANDBOX` is `true`. |
 | `govulncheck` | `security.yml` | `govulncheck ./...`. |
@@ -831,9 +831,8 @@ Shipped here: stdio MCP, the control API, Postgres full text, GitHub, Notion and
 
 OTLP export of traces and metrics is off until `OTEL_EXPORTER_OTLP_ENDPOINT` is set ([one process per workspace](runbooks/one-workspace.md)). Experience import still reads a JSON file named by `trace_ref`. Search stays full text unless `SEARCH_MODE` selects another mode (see [Retrieval](runbooks/retrieval.md)). Migration 028 applies `docs/sql/pgvector.sql` and CI uses the Postgres 18 pgvector image. Lexical search stays the default.
 
-Still deferred, from `docs/plan-status.md`:
+Still deferred:
 
-- Streamable HTTP MCP.
 - Kubernetes manifests.
 - A graph database, and a required pgvector install.
 - Model training.
@@ -848,6 +847,6 @@ Evidence is a pinned, allowlisted snapshot. GitHub files, a Notion page, or a Sl
 
 `trace_ref` is a workspace-, run- and actor-scoped ID from a trusted local trace import. The canonical investigation adds sanitized human turns to curator feedback if the link still passes validation. See the [trace upgrade and import runbook](runbooks/trace-upgrade.md).
 
-`CURATION_INTERVAL` defaults to 24h. `SEARCH_MODE` defaults to full text; `hybrid` (`hashed-token`) reranks those hits locally by token overlap, and `sections` and `vector` are the KF-34 modes. `docs/sql/pgvector.sql` is not applied by `migrations/` and the vector mode does not need it.
+`CURATION_INTERVAL` defaults to 24h. `SEARCH_MODE` defaults to full text; `sections`, `vector` and `hybrid-rrf` are the KF-34 modes. The hashed-token rerank (`hybrid`, `hashed-token`) was removed. `docs/sql/pgvector.sql` is not applied by `migrations/` and the vector mode does not need it.
 
 Rollback does not revert Git. The sandbox CI job does not perform a live GitHub call. Live Notion, Slack, and pgvector are opt-in.

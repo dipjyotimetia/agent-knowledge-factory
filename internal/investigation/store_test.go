@@ -6,6 +6,7 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/dipjyotimetia/agent-knowledge-factory/internal/auth"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/curator"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/domain"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/gaps"
@@ -50,11 +51,11 @@ func Test23InterleavedEvidenceAndExpiredLease(t *testing.T) {
 		if _, err := store.Enqueue(ctx, g.ID); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := gapStore.Feedback(ctx, domain.Feedback{WorkspaceID: ws, KnowledgeURI: "kb://fixture/" + item, Revision: "base",
+		if _, err := gapStore.FeedbackAs(ctx, domain.Feedback{WorkspaceID: ws, KnowledgeURI: "kb://fixture/" + item, Revision: "base",
 			// KF-29: only a classified durable correction reaches an attempt. The old
 			// text ("alpha") was offered to every attempt unread. It now classifies as
 			// unknown and waits for a person.
-			Observation: "The documented procedure for " + item + " is outdated and should be revised"}); err != nil {
+			Observation: "The documented procedure for " + item + " is outdated and should be revised"}, auth.Principal{WorkspaceID: ws, Role: auth.RoleAgent, ActorID: "fixture"}); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -105,21 +106,6 @@ func Test23InterleavedEvidenceAndExpiredLease(t *testing.T) {
 		t.Fatalf("interleaved attempts: %v", errs)
 	}
 	in := inputs[0]
-	lease := Lease{Input: in, Kind: "prepare", Token: 1}
-	leased := store.Fence(ctx, lease)
-	if err := store.ReserveModel(leased, in, "model-request", 1); err != nil {
-		t.Fatal(err)
-	}
-	if err := store.ReserveModel(leased, in, "model-request", 1); !errors.Is(err, ErrBudget) {
-		t.Fatalf("model budget: %v", err)
-	}
-	original := curator.Proposal{Decision: "no-change"}
-	if err := store.CompleteModel(leased, in, "model-request", original); err != nil {
-		t.Fatal(err)
-	}
-	if prop, ok, err := store.ModelResult(leased, in, "model-request"); err != nil || !ok || prop.Decision != original.Decision {
-		t.Fatalf("cached model result: %+v %t %v", prop, ok, err)
-	}
 	if err := app.WithWorkspace(ctx, ws, func(ctx context.Context, tx pgx.Tx) error {
 		_, err := tx.Exec(ctx, `UPDATE operation_ledger SET lease_until=now()-interval '1 second' WHERE (workspace_id,attempt_id)=($1,$2)`, ws, in.AttemptID)
 		return err

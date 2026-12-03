@@ -22,17 +22,11 @@ import (
 )
 
 type memReviews struct {
-	signals    int
-	reconciles int
+	signals int
 }
 
 func (m *memReviews) Signal(context.Context, string, domain.ReviewSignal) error {
 	m.signals++
-	return nil
-}
-
-func (m *memReviews) Reconcile(context.Context) error {
-	m.reconciles++
 	return nil
 }
 
@@ -166,17 +160,6 @@ func Test22WebhookAtomicallyEnqueuesExactDelivery(t *testing.T) {
 	}
 }
 
-type legacyCloseReviews struct {
-	memReviews
-	number int
-	branch string
-}
-
-func (m *legacyCloseReviews) SignalLegacyClose(_ context.Context, number int, branch string) (bool, error) {
-	m.number, m.branch = number, branch
-	return true, nil
-}
-
 func TestWebhookReplayIsKeyedOnPayloadDigest(t *testing.T) {
 	ctx := context.Background()
 	admin, app := testutil.OpenMigrated(t)
@@ -229,24 +212,6 @@ func TestWebhookReplayIsKeyedOnPayloadDigest(t *testing.T) {
 		return nil
 	}); err != nil {
 		t.Fatal(err)
-	}
-}
-
-func TestPublicationWebhookDeliversLegacyClose(t *testing.T) {
-	srv := api.New(nil, nil, nil, nil)
-	srv.WebhookSecret = "fixture-secret"
-	srv.Publication = &publication.Service{Identity: publish.Identity{Repository: "fixture/knowledge", Installation: "42", Branch: "main"}}
-	reviews := &legacyCloseReviews{}
-	srv.Reviews = reviews
-	body := []byte(`{"repository":{"full_name":"fixture/knowledge"},"installation":{"id":42},"number":7,"action":"closed","pull_request":{"merged":false,"base":{"ref":"main"},"head":{"ref":"curator/fixture"}}}`)
-	req := httptest.NewRequest(http.MethodPost, "/v1/github/webhook", bytes.NewReader(body))
-	req.Header.Set("X-Hub-Signature-256", api.Sign(srv.WebhookSecret, body))
-	req.Header.Set("X-GitHub-Delivery", "legacy-close")
-	req.Header.Set("X-GitHub-Event", "pull_request")
-	rec := httptest.NewRecorder()
-	srv.Handler().ServeHTTP(rec, req)
-	if rec.Code != http.StatusAccepted || reviews.number != 7 || reviews.branch != "curator/fixture" {
-		t.Fatalf("legacy close %d %+v", rec.Code, reviews)
 	}
 }
 

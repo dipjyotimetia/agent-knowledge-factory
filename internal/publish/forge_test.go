@@ -182,6 +182,7 @@ func TestPinnedPullRecoversOnlyAnIdenticalRequest(t *testing.T) {
 func TestAllowedGitHubCalls(t *testing.T) {
 	curator := "refs/heads/curator/aabbccdd-aabb-aabb-aabb-aabbccddeeff"
 	repo := "/repos/acme/knowledge"
+	headOID := strings.Repeat("a", 40)
 	cases := []struct {
 		name    string
 		method  string
@@ -196,9 +197,12 @@ func TestAllowedGitHubCalls(t *testing.T) {
 		{"put merge", http.MethodPut, repo + "/pulls/1/merge", nil, false},
 		{"post merge", http.MethodPost, repo + "/pulls/1/merge", nil, false},
 		{"merge pull request mutation", http.MethodPost, "/graphql", map[string]any{"query": "mutation { mergePullRequest(input:{}) { clientMutationId } }"}, false},
-		{"auto merge with extra variable", http.MethodPost, "/graphql", graphBody{Query: enableAutoMergeQuery, Variables: map[string]string{"pullRequestId": "PR_kwDO1234", "mergeMethod": "MERGE"}}, false},
-		{"enable non-skill auto merge", http.MethodPost, "/graphql", graphBody{Query: enableAutoMergeQuery, Variables: map[string]string{"pullRequestId": "PR_kwDO1234"}}, true},
+		{"auto merge with extra variable", http.MethodPost, "/graphql", graphBody{Query: enableAutoMergeQuery, Variables: map[string]string{"pullRequestId": "PR_kwDO1234", "expectedHeadOid": headOID, "mergeMethod": "MERGE"}}, false},
+		{"enable non-skill auto merge", http.MethodPost, "/graphql", graphBody{Query: enableAutoMergeQuery, Variables: map[string]string{"pullRequestId": "PR_kwDO1234", "expectedHeadOid": headOID}}, true},
+		{"enable auto merge without a pinned head", http.MethodPost, "/graphql", graphBody{Query: enableAutoMergeQuery, Variables: map[string]string{"pullRequestId": "PR_kwDO1234"}}, false},
+		{"enable auto merge with a malformed head", http.MethodPost, "/graphql", graphBody{Query: enableAutoMergeQuery, Variables: map[string]string{"pullRequestId": "PR_kwDO1234", "expectedHeadOid": "main"}}, false},
 		{"disable non-skill auto merge", http.MethodPost, "/graphql", graphBody{Query: disableAutoMergeQuery, Variables: map[string]string{"pullRequestId": "PR_kwDO1234"}}, true},
+		{"disable auto merge with extra variable", http.MethodPost, "/graphql", graphBody{Query: disableAutoMergeQuery, Variables: map[string]string{"pullRequestId": "PR_kwDO1234", "expectedHeadOid": headOID}}, false},
 		{"delete", http.MethodDelete, repo + "/git/refs/heads/curator/x", nil, false},
 		{"get tree", http.MethodGet, repo + "/git/trees/abc", nil, true},
 		{"post pulls", http.MethodPost, repo + "/pulls", map[string]string{"title": "t"}, true},

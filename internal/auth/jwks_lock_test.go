@@ -1,0 +1,85 @@
+package auth
+
+import (
+	"context"
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
+	"encoding/base64"
+	"encoding/json"
+	"errors"
+	"net/http"
+	"net/http/httptest"
+	"sync/atomic"
+	"testing"
+	"time"
+)
+
+// A fetch triggered by an unknown kid must not block verification of tokens
+// whose key is cached and fresh.
+func TestKeySetFetchDoesNotBlockCachedKeys(t *testing.T) {
+	priv, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pad := func(b []byte) string {
+		out := make([]byte, 32)
+		copy(out[32-len(b):], b)
+		return base64.RawURLEncoding.EncodeToString(out)
+	}
+	body, _ := json.Marshal(map[string]any{"keys": []map[string]string{{
+		"kty": "EC", "crv": "P-256", "kid": "k1", "alg": "ES256", "use": "sig",
+		"x": pad(priv.X.Bytes()), "y": pad(priv.Y.Bytes()),
+	}}})
+	var calls atomic.Int32
+	release := make(chan struct{})
+	inFlight := make(chan struct{})
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		if calls.Add(1) > 1 {
+			close(inFlight)
+			<-release // the second fetch hangs until the test lets it go
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write(body)
+	}))
+	t.Cleanup(srv.Close)
+	t.Cleanup(func() {
+		select {
+		case <-release:
+		default:
+			close(release)
+		}
+	})
+
+	set := newKeySet(srv.URL, srv.Client(), time.Now, time.Hour, 0, 2*time.Hour)
+	if _, _, err := set.lookup(context.Background(), "k1"); err != nil {
+		t.Fatal(err)
+	}
+	unknown := make(chan error, 1)
+	go func() {
+		_, _, err := set.lookup(context.Background(), "k2")
+		unknown <- err
+	}()
+	select {
+	case <-inFlight:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the unknown kid never triggered a fetch")
+	}
+	cached := make(chan error, 1)
+	go func() {
+		_, _, err := set.lookup(context.Background(), "k1")
+		cached <- err
+	}()
+	select {
+	case err := <-cached:
+		if err != nil {
+			t.Fatalf("cached key lookup: %v", err)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("a cached, fresh key waited for another token's JWKS fetch")
+	}
+	close(release)
+	if err := <-unknown; !errors.Is(err, errUnknownKey) {
+		t.Fatalf("unknown kid: %v", err)
+	}
+}

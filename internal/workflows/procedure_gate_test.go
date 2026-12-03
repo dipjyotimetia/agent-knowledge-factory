@@ -2,6 +2,7 @@ package workflows
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -91,5 +92,58 @@ func Test30EReviewBodyCarriesTheProcedureNoteOnlyForMinedSkills(t *testing.T) {
 		if !strings.Contains(with, want) {
 			t.Errorf("review body lacks %q", want)
 		}
+	}
+}
+
+// 30-D on the V2 path: Prepare rebuilds the proposed skill directories from the
+// proposal and the base tree, so a procedure gap that creates a bare skill, or
+// any proposal that leaves a mined-tagged skill broken, is refused before a
+// proposal is stored. An ordinary skill edit passes.
+func Test30DPrepareVetsTheProposedSkillTree(t *testing.T) {
+	tagged := strings.Replace(bareSkill, "description: A short skill.", "description: A short skill.\ntags: [procedure-mining]", 1)
+	cases := []struct {
+		name     string
+		steps    Steps
+		prepared Prepared
+		fails    bool
+	}{
+		{"procedure gap creating a bare skill", Steps{Procedures: fakeProcedures{true}},
+			Prepared{GapID: "g1", Proposal: curator.Proposal{Edits: []curator.Edit{{Path: "skills/bare-skill/SKILL.md", New: bareSkill}}}}, true},
+		{"ordinary gap creating a bare skill", Steps{Procedures: fakeProcedures{false}},
+			Prepared{GapID: "g1", Proposal: curator.Proposal{Edits: []curator.Edit{{Path: "skills/bare-skill/SKILL.md", New: bareSkill}}}}, false},
+		{"edit that leaves a mined skill broken", Steps{},
+			Prepared{GapID: "g2", Files: map[string]string{"skills/bare-skill/SKILL.md": tagged},
+				Proposal: curator.Proposal{Edits: []curator.Edit{{Path: "skills/bare-skill/SKILL.md", Old: "# Bare", New: "# Bare skill"}}}}, true},
+		{"edit outside skills", Steps{Procedures: fakeProcedures{true}},
+			Prepared{GapID: "g3", Files: map[string]string{"docs/a.md": "x"},
+				Proposal: curator.Proposal{Edits: []curator.Edit{{Path: "docs/a.md", Old: "x", New: "y"}}}}, false},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			err := c.steps.vetProposedSkills(context.Background(), c.prepared)
+			if (err != nil) != c.fails {
+				t.Fatalf("err = %v, fails = %v", err, c.fails)
+			}
+		})
+	}
+}
+
+type failingProcedures struct{ fakeProcedures }
+
+func (failingProcedures) IsProcedureGap(context.Context, string) (bool, error) {
+	return false, errors.New("statement timeout")
+}
+
+// A database error while vetting is not a verdict on the proposal: it must be
+// returned for the activity to retry, never turned into insufficient evidence.
+func Test30DPrepareVetRetriesATransientError(t *testing.T) {
+	prepared := Prepared{GapID: "g1", Proposal: curator.Proposal{Edits: []curator.Edit{{Path: "skills/bare-skill/SKILL.md", New: bareSkill}}}}
+	err := (&Steps{Procedures: failingProcedures{}}).vetProposedSkills(context.Background(), prepared)
+	if err == nil || errors.Is(err, errInvalidProcedureSkill) {
+		t.Fatalf("a transient error was classified as an invalid skill: %v", err)
+	}
+	err = (&Steps{Procedures: fakeProcedures{true}}).vetProposedSkills(context.Background(), prepared)
+	if !errors.Is(err, errInvalidProcedureSkill) {
+		t.Fatalf("an invalid mined skill was not classified: %v", err)
 	}
 }

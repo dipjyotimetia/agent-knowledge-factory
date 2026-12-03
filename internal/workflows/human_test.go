@@ -5,8 +5,8 @@ import (
 	"testing"
 
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/auth"
-	"github.com/dipjyotimetia/agent-knowledge-factory/internal/curator"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/feedback"
+	"github.com/dipjyotimetia/agent-knowledge-factory/internal/investigation"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/publish"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/storage/postgres"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/testutil"
@@ -44,8 +44,15 @@ func newHumanRig(t *testing.T) *humanRig {
 		steps: &Steps{Workspace: ws, DB: app, Publisher: repo, Feedback: store}}
 }
 
+// openedPR is a proposal whose pull request is open on the fixture forge.
+type openedPR struct {
+	PropID string
+	Number int
+	Edits  map[string]string
+}
+
 // open persists a proposal row and opens its pull request on the fixture forge.
-func (r *humanRig) open() (Opened, string) {
+func (r *humanRig) open() (openedPR, string) {
 	r.t.Helper()
 	id := uuid.NewString()
 	if err := r.admin.WithWorkspace(context.Background(), r.ws, func(ctx context.Context, tx pgx.Tx) error {
@@ -54,12 +61,30 @@ func (r *humanRig) open() (Opened, string) {
 	}); err != nil {
 		r.t.Fatal(err)
 	}
-	prop := curator.Proposal{Decision: "update", Edits: []curator.Edit{{Path: skill, Old: "deduplicate by `movementId`", New: "deduplicate by `eventId`"}}}
 	res, err := r.repo.CreatePullRequest(context.Background(), publish.Request{ExpectedBase: r.base, Branch: "curator/" + id, Files: map[string]string{skill: after}})
 	if err != nil {
 		r.t.Fatal(err)
 	}
-	return Opened{Prepared: Prepared{PropID: id, Proposal: prop, BaseSHA: r.base, Files: map[string]string{skill: after}}, Number: res.Number, HeadSHA: res.HeadSHA, Branch: res.Branch}, id
+	return openedPR{PropID: id, Number: res.Number, Edits: map[string]string{skill: after}}, id
+}
+
+// captureMerged does what the investigation's review check does once the forge
+// reports a merge: it records the human edits against the approved head, then
+// marks the cited feedback merged.
+func (r *humanRig) captureMerged(ctx context.Context, opened openedPR, mergeSHA string) error {
+	pr, err := r.repo.PullRequest(ctx, opened.Number)
+	if err != nil {
+		return err
+	}
+	if _, err := captureReview(ctx, r.store, r.repo, r.ws, opened.PropID, opened.Edits,
+		reviewedPR{Number: opened.Number, BaseSHA: r.base, HeadSHA: pr.HeadSHA, MergeSHA: mergeSHA}, nil); err != nil {
+		return err
+	}
+	return r.activities().disposeFeedback(ctx, investigation.Input{WorkspaceID: r.ws}, opened.PropID, feedback.DispositionMerged)
+}
+
+func (r *humanRig) activities() *InvestigationActivities {
+	return &InvestigationActivities{Steps: *r.steps}
 }
 
 func (r *humanRig) count(query string, args ...any) int {
@@ -98,16 +123,15 @@ func Test29DHumanEditIsCapturedOnceAndMarksFeedbackMerged(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// An unverified merge claim records nothing.
-	if err := r.steps.captureMerged(ctx, opened, ReviewSignal{Merged: true, MergeSHA: "not-the-head"}); err != nil {
+	// No merge records nothing.
+	if err := r.captureMerged(ctx, opened, ""); err != nil {
 		t.Fatal(err)
 	}
 	if n := r.count(`SELECT count(*) FROM review_corrections WHERE workspace_id=$1`, r.ws); n != 0 {
-		t.Fatalf("an unverified merge captured %d changes", n)
+		t.Fatalf("an unmerged proposal captured %d changes", n)
 	}
-	signal := ReviewSignal{Merged: true, MergeSHA: merged}
 	for range 2 {
-		if err := r.steps.captureMerged(ctx, opened, signal); err != nil {
+		if err := r.captureMerged(ctx, opened, merged); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -136,7 +160,7 @@ func Test29DUnchangedMergeStartsNoFollowUp(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := r.steps.captureMerged(ctx, opened, ReviewSignal{Merged: true, MergeSHA: merged}); err != nil {
+	if err := r.captureMerged(ctx, opened, merged); err != nil {
 		t.Fatal(err)
 	}
 	if n := r.count(`SELECT (SELECT count(*) FROM review_corrections WHERE workspace_id=$1)+(SELECT count(*) FROM feedback WHERE workspace_id=$1)+(SELECT count(*) FROM gap_reports WHERE workspace_id=$1)`, r.ws); n != 0 {
@@ -160,7 +184,7 @@ func Test29ERejectedProposalReleasesFeedback(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if err := r.steps.disposeFeedback(ctx, proposal, feedback.DispositionRejected); err != nil {
+	if err := r.activities().disposeFeedback(ctx, investigation.Input{WorkspaceID: r.ws}, proposal, feedback.DispositionRejected); err != nil {
 		t.Fatal(err)
 	}
 	rec, err := r.store.Get(ctx, r.ws, ack.ID)

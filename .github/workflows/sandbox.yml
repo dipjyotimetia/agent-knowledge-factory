@@ -12,17 +12,21 @@ jobs:
   sandbox:
     if: vars.RUN_GITHUB_SANDBOX == 'true'
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version: "1.27.4"
           cache: true
+      # GitHub reserves secret names that start with GITHUB_, so the App
+      # credentials are stored as SANDBOX_GITHUB_APP_* and mapped to the
+      # variable names the factory reads.
       - name: pinned pull request and read-only connectors
         env:
-          GITHUB_APP_ID: ${{ secrets.GITHUB_APP_ID }}
-          GITHUB_APP_INSTALLATION_ID: ${{ secrets.GITHUB_APP_INSTALLATION_ID }}
-          GITHUB_APP_PRIVATE_KEY: ${{ secrets.GITHUB_APP_PRIVATE_KEY }}
+          GITHUB_APP_ID: ${{ secrets.SANDBOX_GITHUB_APP_ID }}
+          GITHUB_APP_INSTALLATION_ID: ${{ secrets.SANDBOX_GITHUB_APP_INSTALLATION_ID }}
+          GITHUB_APP_PRIVATE_KEY: ${{ secrets.SANDBOX_GITHUB_APP_PRIVATE_KEY }}
           SANDBOX_ADMIN_TOKEN: ${{ secrets.SANDBOX_ADMIN_TOKEN }}
           SANDBOX_OWNER: ${{ vars.SANDBOX_OWNER }}
           SANDBOX_REPO: ${{ vars.SANDBOX_REPO }}

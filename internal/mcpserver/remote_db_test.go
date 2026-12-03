@@ -284,7 +284,7 @@ func Test37D_DuplicateReportAndEventsOnRealDatabase(t *testing.T) {
 	counts := func(res *mcp.CallToolResult) map[string]any {
 		return res.StructuredContent.(map[string]any)["counts"].(map[string]any)
 	}
-	if counts(e1)["accepted"] != float64(2) || counts(e2)["duplicate"] != float64(2) {
+	if counts(e1)["accepted"] != json.Number("2") || counts(e2)["duplicate"] != json.Number("2") {
 		t.Fatalf("counts %v then %v", counts(e1), counts(e2))
 	}
 	receipts := func(res *mcp.CallToolResult) []string {
@@ -330,7 +330,7 @@ func Test37D_DuplicateReportAndEventsOnRealDatabase(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if res.IsError || counts(res)["accepted"] != float64(0) {
+	if res.IsError || counts(res)["accepted"] != json.Number("0") {
 		t.Fatalf("a second actor wrote to another actor's run: %v", res.StructuredContent)
 	}
 	if n, _ := stored(d.wsA); n != 2 {
@@ -342,7 +342,7 @@ func Test37D_DuplicateReportAndEventsOnRealDatabase(t *testing.T) {
 	}
 	// A batch-level failure is a stable code with no input text.
 	bad, err := callTool(t, a, "experience.submit_events", map[string]any{"events": []any{map[string]any{"schema_version": 1, "client_event_id": "x"}}})
-	if err != nil || bad.IsError || counts(bad)["rejected"] != float64(1) {
+	if err != nil || bad.IsError || counts(bad)["rejected"] != json.Number("1") {
 		t.Fatalf("rejected event: %v %v", err, bad)
 	}
 }

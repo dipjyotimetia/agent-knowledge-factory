@@ -62,3 +62,11 @@ func TestRequestIDRouteAndErrorBody(t *testing.T) {
 		t.Fatal("raw path became a route label")
 	}
 }
+
+func TestStatusRecorderUnwrapsForResponseController(t *testing.T) {
+	inner := httptest.NewRecorder()
+	rec := &statusRecorder{ResponseWriter: inner}
+	if err := http.NewResponseController(rec).Flush(); err != nil || !inner.Flushed {
+		t.Fatalf("flush through the recorder: err %v flushed %v", err, inner.Flushed)
+	}
+}

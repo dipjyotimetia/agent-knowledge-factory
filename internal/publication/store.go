@@ -316,10 +316,6 @@ func (s *Service) saveReceipt(ctx context.Context, op operation, proposal string
 	})
 }
 
-func (s *Service) Promote(ctx context.Context, candidateID string, expectedGeneration int64) (string, error) {
-	return s.promote(ctx, operation{}, candidateID, expectedGeneration)
-}
-
 func (s *Service) promote(ctx context.Context, claim operation, candidateID string, expectedGeneration int64) (string, error) {
 	var receipt Receipt
 	var op operation
