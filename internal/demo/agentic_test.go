@@ -579,7 +579,7 @@ func Test28FPublicationGatesStillStopAModelProposal(t *testing.T) {
 	// The added sentence is a whole sentence of the contract README, so the
 	// curator's grounding accepts it and only the bundle gate can stop it.
 	const sentence = "`movement-lifecycle-v1` has no in-repo consumer—external consumers must deduplicate by `eventId`."
-	broken := "---\ntitle: Broken\n\n# Dedupe\n\n" + sentence + "\n"
+	broken := "---\ntitle: \"Broken\n---\n\n# Dedupe\n\n" + sentence + "\n"
 	draft := f.proposeDraft()
 	draft["operations"] = []any{map[string]any{"op": "create", "path": "events/broken.md", "new_content": broken, "claim_ids": []string{"c1"}}}
 	draft["claims"].([]any)[0].(map[string]any)["evidence_spans"] = []any{map[string]any{"snapshot_id": readme.ID, "digest": readme.Digest,

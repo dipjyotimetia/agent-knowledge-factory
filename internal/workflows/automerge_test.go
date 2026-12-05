@@ -94,6 +94,61 @@ func TestStoredAutoMergePinsTheEvaluatedHeadAndStoredSources(t *testing.T) {
 	}
 }
 
+// Auto-merge reads the persisted withdrawals and open quarantines, and the
+// stored retry forwards the proposal's risk and acknowledgement list.
+func TestAutoMergeBlocksWithdrawnAndQuarantinedPathsAndForwardsRisk(t *testing.T) {
+	admin, app := testutil.OpenMigrated(t)
+	ctx := context.Background()
+	ws := "automerge-block-" + uuid.NewString()
+	if err := admin.CreateWorkspace(ctx, postgres.Workspace{ID: ws, DisplayName: ws, KnowledgeRepo: "fixture/knowledge"}); err != nil {
+		t.Fatal(err)
+	}
+	steps := &Steps{Workspace: ws, DB: app}
+	if steps.withdrawnOrQuarantined(ctx)("events/a.md") {
+		t.Fatal("a clean workspace blocked a path")
+	}
+	exec := func(query string, args ...any) {
+		t.Helper()
+		if err := admin.WithWorkspace(ctx, ws, func(ctx context.Context, tx pgx.Tx) error {
+			_, err := tx.Exec(ctx, query, args...)
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	exec(`INSERT INTO knowledge_withdrawals(workspace_id,id,knowledge_uri,reason_code,withdrawn_by,generation_after)
+		VALUES($1,$2,'kb://bundle/events/a','incident','ops',0)`, ws, uuid.NewString())
+	blocked := steps.withdrawnOrQuarantined(ctx)
+	if !blocked("events/a.md") || blocked("events/b.md") {
+		t.Fatal("a withdrawn URI did not block exactly its path")
+	}
+	exec(`INSERT INTO release_quarantines(workspace_id,id,git_sha,reason_code,opened_by,opened_generation,invalid_digests)
+		VALUES($1,$2,$3,'invalid-content','ops',0,'{"events/c.md":"abc"}'::jsonb)`, ws, uuid.NewString(), strings.Repeat("b", 40))
+	blocked = steps.withdrawnOrQuarantined(ctx)
+	if !blocked("events/c.md") || blocked("events/b.md") {
+		t.Fatal("a quarantined path was not blocked")
+	}
+	exec(`INSERT INTO release_quarantines(workspace_id,id,git_sha,reason_code,opened_by,opened_generation)
+		VALUES($1,$2,$3,'invalid-content','ops',0)`, ws, uuid.NewString(), strings.Repeat("c", 40))
+	if !steps.withdrawnOrQuarantined(ctx)("events/b.md") {
+		t.Fatal("a quarantine with unidentified content did not block everything")
+	}
+	if !(&Steps{Workspace: ws, DB: failingDB{errors.New("down")}}).withdrawnOrQuarantined(ctx)("events/b.md") {
+		t.Fatal("a failed read did not block")
+	}
+
+	// The stored retry forwards risk and acknowledgements.
+	id := uuid.NewString()
+	exec(`INSERT INTO proposals(id,workspace_id,gap_ids,risk_level,approval_status,decision,head_sha,git_pr_number,source_revisions,claim_evidence_map)
+		VALUES($1,$2,ARRAY[$3]::uuid[],'medium','open','update','h',1,'[]'::jsonb,'[{"id":"c","claim":"x","ack":["Needs a person."]}]'::jsonb)`, id, ws, uuid.NewString())
+	forge := &mergeRecorder{Memory: publish.NewMemory("base", map[string]string{"guide.md": "text\n"})}
+	steps = &Steps{Workspace: ws, DB: app, Publisher: forge, Publication: &publication.Service{}, AutoMerge: publish.AutoMergePolicy{Enabled: true}}
+	steps.considerStoredAutoMerge(ctx, id, 1)
+	if len(forge.got) != 1 || forge.got[0].Risk != "medium" || !forge.got[0].NeedsConfirmation || forge.got[0].Blocked == nil {
+		t.Fatalf("stored retry asked %+v", forge.got)
+	}
+}
+
 // failingDB fails every workspace transaction with err.
 type failingDB struct{ err error }
 
