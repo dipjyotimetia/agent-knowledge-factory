@@ -122,13 +122,12 @@ func (k *keySet) refresh(ctx context.Context, now time.Time) {
 	if throttled {
 		return
 	}
-	keys, err := k.fetch(ctx)
+	// The fetch is detached from the caller (it keeps its own timeout), so a
+	// cancelled request cannot abort it unrecorded and defeat the throttle.
+	keys, err := k.fetch(context.WithoutCancel(ctx))
 	k.mu.Lock()
 	defer k.mu.Unlock()
 	if err != nil {
-		if ctx.Err() != nil {
-			return
-		}
 		k.lastAttempt, k.lastFailed = now, true
 		return
 	}

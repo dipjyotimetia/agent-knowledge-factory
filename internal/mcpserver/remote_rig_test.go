@@ -57,6 +57,8 @@ type store struct {
 	err    error
 	// cancelled is signalled when a blocked read sees its context end.
 	cancelled chan struct{}
+	// probe, when set, runs at the start of every read with the call's context.
+	probe func(ctx context.Context, ws string)
 }
 
 func newStore() *store {
@@ -70,7 +72,11 @@ func (s *store) touch(ctx context.Context, ws string) error {
 	s.mu.Lock()
 	s.reads = append(s.reads, ws)
 	block, inside, err := s.block, s.inside, s.err
+	probe := s.probe
 	s.mu.Unlock()
+	if probe != nil {
+		probe(ctx, ws)
+	}
 	if err != nil {
 		return err
 	}
@@ -265,6 +271,7 @@ func baseConfig(iss *fakeissuer.Issuer) config.MCPHTTP {
 				{Subject: "agent-a", WorkspaceID: wsA, ActorID: "actor-a", Role: "agent"},
 				{Subject: "agent-a2", WorkspaceID: wsA, ActorID: "actor-a2", Role: "agent"},
 				{Subject: "agent-b", WorkspaceID: wsB, ActorID: "actor-b", Role: "agent"},
+				{Subject: "tagged-a", WorkspaceID: wsA, ActorID: "tagged-a", Role: "agent", AuthzTags: []string{"group:finance"}},
 				{Subject: "reader-a", WorkspaceID: wsA, ActorID: "reader-a", Role: "agent", Scopes: []string{config.ScopeKnowledgeRead}},
 			},
 		},
