@@ -322,7 +322,16 @@ func (s *Syncer) checkPermission(ctx context.Context, src config.Source, conn Co
 	case ingestion.PermissionDenied:
 		res.Outcome, res.Code = "revoked", "provider-denied"
 		err := s.DB.WithWorkspace(ctx, s.Workspace, func(ctx context.Context, tx pgx.Tx) error {
-			_, err := RevokeTx(ctx, tx, s.Workspace, RevokeRequest{SourceID: src.ID, Kind: KindSourceDenied, Reason: "provider-denied", Actor: "source-sync", Purge: true})
+			// One 404 or 403 can be a transient provider answer, so the first
+			// denial only stops serving. Bodies are purged when the denial
+			// is observed again by a later sync.
+			var state, reason string
+			err := tx.QueryRow(ctx, `SELECT state, coalesce(reason_code,'') FROM source_access_state WHERE workspace_id=$1 AND source_id=$2`, s.Workspace, src.ID).Scan(&state, &reason)
+			if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+				return err
+			}
+			confirmed := err == nil && state == "deny" && reason == "provider-denied"
+			_, err = RevokeTx(ctx, tx, s.Workspace, RevokeRequest{SourceID: src.ID, Kind: KindSourceDenied, Reason: "provider-denied", Actor: "source-sync", Purge: confirmed})
 			return err
 		})
 		if err != nil {

@@ -4,11 +4,10 @@ package notion
 import (
 	"context"
 
-	"github.com/dipjyotimetia/agent-knowledge-factory/internal/curator"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/ingestion"
 )
 
-// Page is a pinned snapshot. Body is wrapped as untrusted evidence.
+// Page is a pinned snapshot. Body is the sanitised page text, byte for byte what sync stores.
 type Page struct {
 	ID       string
 	Title    string
@@ -53,5 +52,10 @@ func FetchWith(ctx context.Context, opts Options, pageID string) (Page, error) {
 	if id == "" {
 		id = pageID
 	}
-	return Page{ID: id, Title: title, Revision: p.Edited, Body: curator.Untrusted(body)}, nil
+	// Same bytes as the sync path. The prompt wraps the body as untrusted.
+	clean, _, _, err := ingestion.Sanitize([]byte(body), opts.MaxBytes)
+	if err != nil {
+		return Page{}, err
+	}
+	return Page{ID: id, Title: title, Revision: p.Edited, Body: string(clean)}, nil
 }

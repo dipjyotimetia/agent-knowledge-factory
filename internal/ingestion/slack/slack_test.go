@@ -30,7 +30,22 @@ func TestFetchPinsARecordedMessage(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if msg.Revision != "1700000000.000100" || !strings.Contains(msg.Text, "eventId") || !strings.Contains(msg.Text, "UNTRUSTED SOURCE DATA") {
+	if msg.Revision != "1700000000.000100" || !strings.Contains(msg.Text, "eventId") || msg.Text != "Use eventId in the header" {
+		t.Fatalf("message = %+v", msg)
+	}
+}
+
+func TestFetchWithUsesTheEditedVersionAndRawBody(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte(`{"ok":true,"messages":[{"type":"message","user":"U1","text":"v2 text","ts":"1700000000.000100","edited":{"ts":"1700000500.000200"}}]}`))
+	}))
+	defer srv.Close()
+	host := strings.TrimPrefix(strings.TrimPrefix(srv.URL, "https://"), "http://")
+	msg, err := slack.FetchWith(context.Background(), slack.Options{BaseURL: srv.URL, Token: "token", Hosts: []string{host}, AllowLoopback: true}, "C1", "1700000000.000100")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if msg.Revision != "1700000500.000200" || msg.TS != "1700000000.000100" || msg.Text != "v2 text" {
 		t.Fatalf("message = %+v", msg)
 	}
 }
@@ -182,6 +197,28 @@ func TestReplySecretIsRejected(t *testing.T) {
 	}
 	if err != nil && strings.Contains(err.Error(), "s3cr3tvalue") {
 		t.Fatal("the secret was copied into the error")
+	}
+}
+
+func TestPermissionsDenyExternallySharedChannels(t *testing.T) {
+	for name, tc := range map[string]struct {
+		body string
+		want ingestion.PermissionStatus
+		code string
+	}{
+		"internal":        {`{"ok":true,"channel":{"id":"C1","is_private":false,"is_ext_shared":false}}`, ingestion.PermissionGranted, "reachable"},
+		"private":         {`{"ok":true,"channel":{"id":"C1","is_private":true}}`, ingestion.PermissionGranted, "reachable"},
+		"slack connect":   {`{"ok":true,"channel":{"id":"C1","is_shared":true,"is_ext_shared":true}}`, ingestion.PermissionDenied, "externally-shared"},
+		"pending connect": {`{"ok":true,"channel":{"id":"C1","is_pending_ext_shared":true}}`, ingestion.PermissionDenied, "externally-shared"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { _, _ = w.Write([]byte(tc.body)) }))
+			defer srv.Close()
+			state, err := testSlack(t, srv, nil).Permissions(context.Background(), ingestion.SourceRef{})
+			if err != nil || state.Status != tc.want || state.Code != tc.code {
+				t.Fatalf("state = %+v, err = %v", state, err)
+			}
+		})
 	}
 }
 
