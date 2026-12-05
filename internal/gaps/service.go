@@ -517,3 +517,35 @@ func (s *Service) Linked(ctx context.Context, workspaceID, id string) (domain.Ga
 	})
 	return canonical, related, err
 }
+
+// ErrUnknownGap means the gap id does not name a gap of this workspace.
+var ErrUnknownGap = errors.New("gap not found")
+
+// LinkRetrievalCase records the explicit operator link that lets a retrieval
+// benchmark case prove a gap. The caller has checked the case against the
+// benchmark. A link is never changed or removed. It reports whether the link
+// was new.
+func (s *Service) LinkRetrievalCase(ctx context.Context, workspace, gapID, caseID, actor string) (bool, error) {
+	if parsed, err := uuid.Parse(gapID); err != nil || parsed.String() != gapID || caseID == "" || actor == "" {
+		return false, ErrUnknownGap
+	}
+	var created bool
+	err := s.DB.WithWorkspace(ctx, workspace, func(ctx context.Context, tx pgx.Tx) error {
+		tag, err := tx.Exec(ctx, `INSERT INTO gap_retrieval_cases(workspace_id,gap_id,case_id) VALUES ($1,$2,$3)
+            ON CONFLICT DO NOTHING`, workspace, gapID, caseID)
+		if err != nil {
+			return err
+		}
+		if created = tag.RowsAffected() == 1; !created {
+			return nil
+		}
+		_, err = audit.Append(ctx, tx, workspace, audit.Event{Actor: actor, Action: "gap-retrieval-case-linked", ObjectType: "gap", ObjectID: gapID,
+			Details: map[string]any{"case_id": caseID}})
+		return err
+	})
+	var pg *pgconn.PgError
+	if errors.As(err, &pg) && pg.Code == "23503" {
+		return false, ErrUnknownGap
+	}
+	return created, err
+}

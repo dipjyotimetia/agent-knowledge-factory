@@ -8,7 +8,9 @@ import (
 
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/config"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/domain"
+	"github.com/dipjyotimetia/agent-knowledge-factory/internal/evaluations"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/evaluations/replay"
+	"github.com/dipjyotimetia/agent-knowledge-factory/internal/gaps"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/publication"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/runtime"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/storage/postgres"
@@ -27,7 +29,7 @@ type replayFlags struct {
 	seed, evaluationID, format, out                             string
 	repetitions                                                 int
 	threshold                                                   float64
-	live, empty                                                 bool
+	live, empty, retrieval                                      bool
 	gap, caseID                                                 string
 }
 
@@ -243,6 +245,9 @@ a link is never changed or removed.`,
 				return err
 			}
 			defer db.Close()
+			if f.retrieval {
+				return linkRetrieval(cmd, cfg, db, f)
+			}
 			dataset := f.dataset
 			if dataset == "" {
 				dataset = cfg.ExecutionReplay.Dataset
@@ -262,9 +267,38 @@ a link is never changed or removed.`,
 	cmd.Flags().StringVar(&f.gap, "gap", "", "gap id")
 	cmd.Flags().StringVar(&f.caseID, "case", "", "case id of the dataset")
 	cmd.Flags().StringVar(&f.dataset, "dataset", "", "execution dataset (default execution_replay.dataset)")
+	cmd.Flags().BoolVar(&f.retrieval, "retrieval", false, "link a case of the configured retrieval benchmark (curation.retrieval_cases) instead of an execution case")
 	_ = cmd.MarkFlagRequired("gap")
 	_ = cmd.MarkFlagRequired("case")
 	return cmd
+}
+
+// linkRetrieval records the operator link between a gap and a case of the
+// configured retrieval benchmark. The case must exist there, so a typo cannot
+// create a link that no gate can ever evaluate.
+func linkRetrieval(cmd *cobra.Command, cfg config.Config, db *postgres.DB, f replayFlags) error {
+	if cfg.Curation.RetrievalCasesPath == "" {
+		return errors.New("curation.retrieval_cases is not configured")
+	}
+	bench, err := evaluations.LoadBenchmark(cfg.Curation.RetrievalCasesPath)
+	if err != nil {
+		return fmt.Errorf("retrieval benchmark: %w", err)
+	}
+	known := false
+	for _, c := range bench.Cases {
+		known = known || c.ID == f.caseID
+	}
+	if !known {
+		return fmt.Errorf("case %q is not in the retrieval benchmark", f.caseID)
+	}
+	created, err := gaps.NewService(db).LinkRetrievalCase(cmd.Context(), cfg.Workspace.ID, f.gap, f.caseID, cfg.Operator.ActorID)
+	if errors.Is(err, gaps.ErrUnknownGap) {
+		return errors.New("the gap was not found in this workspace")
+	}
+	if err != nil {
+		return err
+	}
+	return printJSON(cmd.OutOrStdout(), map[string]any{"gap_id": f.gap, "case_id": f.caseID, "retrieval": true, "created": created})
 }
 
 func newEvalShow() *cobra.Command {
