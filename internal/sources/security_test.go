@@ -335,6 +335,34 @@ func Test31FCredentialNeverPersisted(t *testing.T) {
 	}
 }
 
+// A first provider denial stops serving but keeps the evidence. Only a denial
+// that a later sync observes again purges the retained bodies.
+func TestFirstProviderDenialRevokesWithoutPurge(t *testing.T) {
+	r := newRig(t)
+	f := newFakeSlack(t)
+	f.add(slackMessage{TS: "1700000001.000100", Text: "keep me"})
+	s := r.syncer([]config.Source{trackedSlack(f, "chat")})
+	mustSync(t, s, "chat")
+	f.infoError = "channel_not_found"
+	res, err := s.SyncSource(context.Background(), "chat", "test")
+	if err != nil || res.Outcome != "revoked" {
+		t.Fatalf("first denial: %+v %v", res, err)
+	}
+	if got := r.snapshots("slack://C1/1700000001.000100"); len(got) != 1 || got[0].Content != "keep me" || got[0].Purged {
+		t.Fatalf("first denial purged: %+v", got)
+	}
+	if n := r.count(`SELECT count(*) FROM source_access_state WHERE workspace_id=$1 AND state='deny' AND reason_code='provider-denied'`); n != 1 {
+		t.Fatalf("source not denied: %d", n)
+	}
+	res, err = s.SyncSource(context.Background(), "chat", "test")
+	if err != nil || res.Outcome != "revoked" {
+		t.Fatalf("second denial: %+v %v", res, err)
+	}
+	if got := r.snapshots("slack://C1/1700000001.000100"); len(got) != 1 || got[0].Content != "" || !got[0].Purged {
+		t.Fatalf("persistent denial did not purge: %+v", got)
+	}
+}
+
 // 31-F: a confirmed deletion purges retained bodies, keeps a receipt and
 // leaves an audit trail whose hash chain verifies.
 func Test31FDeletionPurgeAndAuditProof(t *testing.T) {

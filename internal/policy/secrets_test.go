@@ -37,6 +37,9 @@ func TestProviderTokenRules(t *testing.T) {
 		{"stripe-key", "key " + repeat("sk_live_", 16), "key " + repeat("sk_live_", 15)},
 		{"bearer-header", "Authorization: Bearer " + strings.Repeat("a", 16), "Authorization: Bearer " + strings.Repeat("a", 15)},
 		{"notion-token", "tok " + repeat("ntn_", 40), "tok " + repeat("ntn_", 39)},
+		{"gcp-service-account-key", `{"type": "service_account", "private_key": "-----BEGIN PRIVATE KEY-----\nMIIE`, `{"type": "service_account", "private_key": "redacted"}`},
+		{"azure-storage-key", "AccountName=acct;AccountKey=" + strings.Repeat("a", 86) + "==;EndpointSuffix=core.windows.net", "AccountKey=" + strings.Repeat("a", 12)},
+		{"atlassian-token", "token " + repeat("ATATT", 60), "token " + repeat("ATATT", 20)},
 	}
 	for _, tc := range cases {
 		t.Run(tc.rule, func(t *testing.T) {

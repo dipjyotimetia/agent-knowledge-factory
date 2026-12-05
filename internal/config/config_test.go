@@ -522,6 +522,19 @@ func Test31CSourceConfigValidation(t *testing.T) {
 	}
 }
 
+func TestSharePointRequiresTrackedMode(t *testing.T) {
+	sp := Source{ID: "sp", Provider: "sharepoint", TenantID: "11111111-1111-1111-1111-111111111111", ClientID: "22222222-2222-2222-2222-222222222222",
+		SiteHost: "contoso.sharepoint.com", SitePath: "/sites/kb", CredentialRef: "env:SP_SECRET"}
+	err := sp.Validate()
+	if err == nil || !strings.Contains(err.Error(), "tracked") {
+		t.Fatalf("pinned sharepoint validated: %v", err)
+	}
+	sp.Mode = "tracked"
+	if err := sp.Validate(); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestFeedbackConfigIsBounded(t *testing.T) {
 	if err := (Feedback{ModelClassifier: true, ModelMaxCalls: FeedbackMaxModelCalls}).Validate(); err != nil {
 		t.Fatal(err)

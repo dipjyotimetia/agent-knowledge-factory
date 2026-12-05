@@ -100,7 +100,7 @@ func TestFetchRendersPaginatedNestedBlocks(t *testing.T) {
 		t.Fatal(err)
 	}
 	if page.Revision != "2026-11-01T00:00:00.000Z" || page.Title != "Movement notes" ||
-		!strings.Contains(page.Body, "Do not copy rows.") || !strings.Contains(page.Body, "UNTRUSTED SOURCE DATA") {
+		!strings.Contains(page.Body, "Do not copy rows.") || strings.Contains(page.Body, "UNTRUSTED SOURCE DATA") {
 		t.Fatalf("page = %+v", page)
 	}
 	if _, err := notion.FetchWith(context.Background(), notion.Options{BaseURL: srv.URL, Token: "token", Hosts: []string{"example.invalid"}, AllowLoopback: true}, "page-1"); err == nil {

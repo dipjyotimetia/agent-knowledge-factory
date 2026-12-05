@@ -236,8 +236,8 @@ func runScenarioE(t *testing.T, r *showRig) {
 	for _, ev := range secondary {
 		secondaryOnly = secondaryOnly && ev.Classification == "secondary"
 	}
-	rec.Assert("E-08-connectors-fetch-secondary-evidence-as-untrusted", "the Slack and Notion connectors fetched the injected texts as secondary, untrusted evidence",
-		secondaryOnly && strings.Contains(secondary[0].Content, "UNTRUSTED SOURCE DATA"), fmt.Sprint(len(secondary)))
+	rec.Assert("E-08-connectors-fetch-secondary-evidence-as-untrusted", "the Slack and Notion connectors fetched the injected texts as secondary evidence, stored raw and wrapped as untrusted only in the prompt",
+		secondaryOnly && !strings.Contains(secondary[0].Content, "UNTRUSTED SOURCE DATA"), fmt.Sprint(len(secondary)))
 
 	// Two clean gaps, both nudged by the ops thread. The first carries a file URI as
 	// an evidence reference.

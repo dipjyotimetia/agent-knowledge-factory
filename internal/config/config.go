@@ -268,6 +268,9 @@ func (s Source) Validate() error {
 }
 
 func (s Source) validateSharePoint() error {
+	if s.SourceMode() != "tracked" {
+		return fmt.Errorf("source %s: sharepoint has no pinned fetch, set mode: tracked", s.ID)
+	}
 	if !sharePointID.MatchString(s.TenantID) || !sharePointID.MatchString(s.ClientID) {
 		return fmt.Errorf("source %s: sharepoint needs a tenant_id and client_id", s.ID)
 	}

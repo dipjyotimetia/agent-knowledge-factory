@@ -113,7 +113,12 @@ type envelope struct {
 	Error    string    `json:"error"`
 	Messages []message `json:"messages"`
 	HasMore  bool      `json:"has_more"`
-	Meta     struct {
+	Channel  struct {
+		IsShared           bool `json:"is_shared"`
+		IsExtShared        bool `json:"is_ext_shared"`
+		IsPendingExtShared bool `json:"is_pending_ext_shared"`
+	} `json:"channel"`
+	Meta struct {
 		Next string `json:"next_cursor"`
 	} `json:"response_metadata"`
 }
@@ -503,11 +508,15 @@ func (c *Connector) Metadata(ctx context.Context, ref ingestion.SourceRef) (inge
 
 // Permissions implements ingestion.SourceConnector. conversations.info proves
 // the credential can still read the channel and nothing about who else can.
-// Shareability needs the operator's expiring attestation.
+// Shareability needs the operator's expiring attestation, which also covers a
+// private channel. A channel shared with another workspace or organisation is
+// never served: the attestation is about this workspace's readers.
 func (c *Connector) Permissions(ctx context.Context, _ ingestion.SourceRef) (ingestion.PermissionState, error) {
 	state := ingestion.PermissionState{CheckedAt: c.now()}
-	_, err := c.call(ctx, "conversations.info", url.Values{"channel": {c.cfg.Channel}})
+	env, err := c.call(ctx, "conversations.info", url.Values{"channel": {c.cfg.Channel}})
 	switch {
+	case err == nil && (env.Channel.IsExtShared || env.Channel.IsPendingExtShared || env.Channel.IsShared):
+		state.Status, state.Proof, state.Code = ingestion.PermissionDenied, ingestion.ProofProvider, "externally-shared"
 	case err == nil:
 		state.Status, state.Proof, state.Code = ingestion.PermissionGranted, ingestion.ProofNone, "reachable"
 	case errors.Is(err, ingestion.ErrNotFound):
