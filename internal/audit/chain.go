@@ -63,12 +63,14 @@ func Append(ctx context.Context, tx pgx.Tx, workspaceID string, event Event) (st
 	return hash, nil
 }
 
-// Verify reports whether every non-empty hash matches the previous row.
+// Verify reports whether every hash matches the previous row. Rows written
+// before hashing existed have an empty hash and precede the first hashed row;
+// an empty hash after the first hashed row is a broken chain.
 func Verify(ctx context.Context, tx pgx.Tx, workspaceID string) error {
 	rows, err := tx.Query(ctx, `
 		SELECT id, actor, action, object_type, object_id, object_revision, details, prev_hash, event_hash
 		FROM audit_events
-		WHERE workspace_id = $1 AND event_hash <> ''
+		WHERE workspace_id = $1
 		ORDER BY chain_seq, id
 	`, workspaceID)
 	if err != nil {
@@ -82,7 +84,10 @@ func Verify(ctx context.Context, tx pgx.Tx, workspaceID string) error {
 		if err := rows.Scan(&id, &actor, &action, &objectType, &objectID, &revision, &details, &prior, &hash); err != nil {
 			return err
 		}
-		if prior != prev {
+		if hash == "" && prev == "" {
+			continue
+		}
+		if hash == "" || prior != prev {
 			return ErrBrokenChain
 		}
 		canon, err := canonicalJSON(json.RawMessage(details))

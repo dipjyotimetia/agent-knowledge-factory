@@ -551,16 +551,18 @@ func (s *Service) Process(ctx context.Context) (bool, error) {
 		return true, nil
 	}
 	state, reason, result := "queued", "transient-error", "retry"
-	transient := true
+	transient, stale := true, false
 	switch {
 	case errors.Is(err, ErrHeld):
 		state, reason, result, transient = "held", "rollout-hold", "held", false
 	case errors.Is(err, ErrRejected), errors.Is(err, ErrIdentity), errors.Is(err, publish.ErrUnsafeTree):
 		state, reason, result, transient = "rejected", "publication-check-failed", "rejected", false
 	case errors.Is(err, ErrStale), errors.Is(err, publish.ErrStaleBase):
-		reason, result, transient = "baseline-or-head-advanced", "stale", false
+		reason, result, transient, stale = "baseline-or-head-advanced", "stale", false, true
 	}
-	if transient && op.attempts >= s.maxAttempts() {
+	// Stale reclaims count toward exhaustion too, or an operation could be
+	// requeued and reclaimed forever.
+	if (transient || stale) && op.attempts >= s.maxAttempts() {
 		state, reason, result, transient = "rejected", "retry-exhausted", "rejected", false
 	}
 	telemetry.PublicationOperations.Inc(op.trigger, result)

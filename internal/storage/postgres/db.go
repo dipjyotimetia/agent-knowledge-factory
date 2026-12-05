@@ -272,8 +272,12 @@ func (db *DB) GrantAppRole(ctx context.Context, role string) error {
 			workspaces, source_connections, source_snapshots, knowledge_items,
 			knowledge_search_index, agent_runs, gap_reports, gap_events,
 			evidence_links, proposals, validation_runs, evaluation_cases,
-			evaluation_runs, audit_events, feedback, webhook_deliveries, query_logs
+			evaluation_runs, feedback, webhook_deliveries, query_logs
 		TO akf_app`,
+		// The audit log is append-only for the runtime role. REVOKE covers a
+		// database granted by an earlier release.
+		"REVOKE UPDATE, DELETE ON audit_events FROM akf_app",
+		"GRANT SELECT, INSERT ON audit_events TO akf_app",
 		"GRANT SELECT, INSERT, UPDATE ON publication_operations TO akf_app",
 		"GRANT SELECT, INSERT, DELETE ON publication_candidates TO akf_app",
 		"GRANT SELECT, INSERT ON publication_receipts, knowledge_releases, proposal_merge_links, gap_retrieval_cases TO akf_app",
