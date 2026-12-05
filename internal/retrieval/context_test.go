@@ -429,3 +429,30 @@ func Test34CCitationsAreCompatibleWithExperienceReferences(t *testing.T) {
 		}
 	}
 }
+
+// 34-C: with more candidates than the caveat read covers, the cut keeps the best
+// ranked items, so a top item whose URI sorts last still arrives with its caveat.
+func Test34CCaveatSurvivesManyCandidatesForALateSortingTopItem(t *testing.T) {
+	r := newRig(t)
+	files := map[string]string{
+		"zz-top.md": page("Settlement rule ledger entry", owned+"x-akf-review-due: \"2027-06-01\"\n",
+			"# Rule\n\n"+para("settlement", 3)+"\n\n# Caveats\n\nNever use this for reversals."),
+	}
+	for i := 0; i < 60; i++ {
+		files[fmt.Sprintf("a%02d.md", i)] = page(fmt.Sprintf("Note %02d", i), owned, "# Note\n\nThe settlement rule is mentioned here once.\n")
+	}
+	r.install(files)
+	src := retrieval.PublishedSource(r.reader(retrieval.DefaultConfig()), r.ws)
+	b, err := r.engine(retrieval.ModeSections).Context(context.Background(), src, retrieval.ContextRequest{Query: "settlement rule ledger entry", TokenBudget: 8000})
+	if err != nil {
+		t.Fatal(err)
+	}
+	rule, caveat := false, false
+	for _, it := range b.Items {
+		rule = rule || strings.Contains(it.Text, "applies to every ledger entry")
+		caveat = caveat || strings.Contains(it.Text, "reversals")
+	}
+	if !rule || !caveat {
+		t.Fatalf("rule=%v caveat=%v items=%d", rule, caveat, len(b.Items))
+	}
+}

@@ -134,7 +134,7 @@ func (e Engine) caveats(ctx context.Context, src Source, r ranking, candidates [
 			uris = append(uris, c.hit.URI)
 		}
 	}
-	sort.Strings(uris)
+	// candidates are in rank order; keep it so the cut drops the worst items.
 	if len(uris) > 50 {
 		uris = uris[:50]
 	}

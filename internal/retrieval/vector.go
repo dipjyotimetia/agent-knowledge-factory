@@ -166,17 +166,29 @@ func (e Engine) fuse(ctx context.Context, src Source, sq index.SectionQuery, que
 // run without an approved data policy. It returns how many vectors were stored
 // and how many sections were withheld.
 func (e Engine) EmbedPending(ctx context.Context, src Source, limit int) (stored, withheld int, err error) {
+	stored, withheld, _, err = e.EmbedPendingAfter(ctx, src, "", limit)
+	return stored, withheld, err
+}
+
+// EmbedPendingAfter is EmbedPending over the sections whose digest sorts after
+// the cursor. It returns the digest of the last section it read, or "" when
+// there was none, so a caller can page past withheld sections, which stay
+// pending, instead of reading the same page forever.
+func (e Engine) EmbedPendingAfter(ctx context.Context, src Source, after string, limit int) (stored, withheld int, last string, err error) {
 	spec, reason := e.spec()
 	switch reason {
 	case "":
 	case reasonNotApproved:
-		return 0, 0, ErrNotApproved
+		return 0, 0, "", ErrNotApproved
 	default:
-		return 0, 0, &VectorError{Reason: reason}
+		return 0, 0, "", &VectorError{Reason: reason}
 	}
-	pending, err := src.Pending(ctx, spec, limit)
+	pending, err := src.Pending(ctx, spec, after, limit)
 	if err != nil {
-		return 0, 0, err
+		return 0, 0, "", err
+	}
+	if len(pending) > 0 {
+		last = pending[len(pending)-1].Digest
 	}
 	var texts []string
 	var digests []string
@@ -189,24 +201,24 @@ func (e Engine) EmbedPending(ctx context.Context, src Source, limit int) (stored
 		digests = append(digests, p.Digest)
 	}
 	if len(texts) == 0 {
-		return 0, withheld, nil
+		return 0, withheld, last, nil
 	}
 	vecs, err := e.Embedder.Embed(ctx, texts)
 	if err != nil {
-		return 0, withheld, &VectorError{Reason: reasonProvider}
+		return 0, withheld, last, &VectorError{Reason: reasonProvider}
 	}
 	if len(vecs) != len(texts) {
-		return 0, withheld, &VectorError{Reason: reasonMisconfigured}
+		return 0, withheld, last, &VectorError{Reason: reasonMisconfigured}
 	}
 	rows := make([]index.EmbeddingRow, len(vecs))
 	for i, v := range vecs {
 		if len(v) != spec.Dim {
-			return 0, withheld, &VectorError{Reason: reasonMisconfigured}
+			return 0, withheld, last, &VectorError{Reason: reasonMisconfigured}
 		}
 		rows[i] = index.EmbeddingRow{Digest: digests[i], Vector: v}
 	}
 	if err := src.Store(ctx, spec, rows); err != nil {
-		return 0, withheld, err
+		return 0, withheld, last, err
 	}
-	return len(rows), withheld, nil
+	return len(rows), withheld, last, nil
 }

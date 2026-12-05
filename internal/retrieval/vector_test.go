@@ -420,3 +420,54 @@ func Test34DBenchmarkIncludesTheTestOnlyVectorMode(t *testing.T) {
 		t.Fatalf("the vector path exposed forbidden items")
 	}
 }
+
+// A withheld section stays pending. Paging by digest cursor reaches every
+// storable section behind it and ends, instead of re-reading the same page.
+func TestEmbedPendingAfterPagesPastWithheldSections(t *testing.T) {
+	r := newRig(t)
+	r.install(vectorTree())
+	src := retrieval.PublishedSource(r.reader(retrieval.DefaultConfig()), r.ws)
+	e := vectorEngine(newFake(), "policy-v1", false)
+	ctx := context.Background()
+	stored, withheld, after := 0, 0, ""
+	for i := 0; i < 20; i++ {
+		s, w, last, err := e.EmbedPendingAfter(ctx, src, after, 1)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if last == "" {
+			break
+		}
+		stored, withheld, after = stored+s, withheld+w, last
+	}
+	if stored != 4 || withheld != 1 {
+		t.Fatalf("stored=%d withheld=%d, want 4 and 1", stored, withheld)
+	}
+	if _, _, last, err := e.EmbedPendingAfter(ctx, src, after, 1); err != nil || last != "" {
+		t.Fatalf("queue did not end: %q %v", last, err)
+	}
+}
+
+// The exact scan keeps the sections nearest the query when the scan cap cuts
+// the pool, not the first ones by URI.
+func TestExactVectorScanOrdersByDistance(t *testing.T) {
+	r := newRig(t)
+	r.install(vectorTree())
+	src := retrieval.PublishedSource(r.reader(retrieval.DefaultConfig()), r.ws)
+	f := newFake()
+	e := vectorEngine(f, "policy-v1", false)
+	ctx := context.Background()
+	if _, _, err := e.EmbedPending(ctx, src, 100); err != nil {
+		t.Fatal(err)
+	}
+	q, err := f.Embed(ctx, []string{"ceiling for consumer transfers per day"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	spec := f.Spec()
+	spec.DataPolicy = "policy-v1"
+	pool, err := src.Vectors(ctx, index.SectionQuery{Pool: 10, QueryVector: q[0]}, spec, 1, "")
+	if err != nil || len(pool.Hits) != 1 || pool.Hits[0].URI != "kb://t/limits" {
+		t.Fatalf("%+v %v", pool.Hits, err)
+	}
+}
