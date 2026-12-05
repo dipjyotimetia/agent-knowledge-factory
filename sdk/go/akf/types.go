@@ -40,6 +40,9 @@ type Hit struct {
 type Item struct {
 	Hit
 	Body string `json:"body"`
+	// UntrustedContent and Notice mark the body as data, not instructions.
+	UntrustedContent bool   `json:"untrusted_content,omitempty"`
+	Notice           string `json:"notice,omitempty"`
 }
 
 // SearchRequest asks for approved knowledge. Only Query is required.
@@ -66,6 +69,9 @@ type SearchResponse struct {
 	Mode             string   `json:"mode,omitempty"`
 	Warnings         []string `json:"warnings,omitempty"`
 	Results          []Hit    `json:"results"`
+	// UntrustedContent and Notice mark Results as data, not instructions.
+	UntrustedContent bool   `json:"untrusted_content,omitempty"`
+	Notice           string `json:"notice,omitempty"`
 }
 
 // ContextRequest asks for cited, budgeted text.

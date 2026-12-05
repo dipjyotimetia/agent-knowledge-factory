@@ -41,7 +41,10 @@ func (s *Server) search(w http.ResponseWriter, r *http.Request) {
 			s.writeRetrievalError(w, "search", err)
 			return
 		}
-		writeJSON(w, http.StatusOK, resp)
+		writeJSON(w, http.StatusOK, struct {
+			retrieval.SearchResponse
+			untrusted
+		}{resp, marked})
 		return
 	}
 	hits, err := s.knowledge.SearchRevision(r.Context(), principal.WorkspaceID, r.URL.Query().Get("q"), r.URL.Query().Get("type"), limit, r.URL.Query().Get("revision"))
@@ -62,8 +65,20 @@ func (s *Server) search(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "internal error")
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"results": hits})
+	writeJSON(w, http.StatusOK, struct {
+		Results []index.Hit `json:"results"`
+		untrusted
+	}{hits, marked})
 }
+
+// untrusted marks returned knowledge text as data, not instructions, as the
+// context bundle and the MCP tools do.
+type untrusted struct {
+	UntrustedContent bool   `json:"untrusted_content"`
+	Notice           string `json:"notice"`
+}
+
+var marked = untrusted{UntrustedContent: true, Notice: retrieval.ContextNotice}
 
 func (s *Server) getKnowledge(w http.ResponseWriter, r *http.Request) {
 	principal, ok := s.principal(w, r)
@@ -88,7 +103,10 @@ func (s *Server) getKnowledge(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "internal error")
 		return
 	}
-	writeJSON(w, http.StatusOK, item)
+	writeJSON(w, http.StatusOK, struct {
+		index.Item
+		untrusted
+	}{item, marked})
 }
 
 const maxContextBody = 16 << 10
