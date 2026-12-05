@@ -29,3 +29,44 @@ changing behavior.
 - Git is the source of truth for approved knowledge. PostgreSQL is operational
   state and a rebuildable search index. Do not treat an open pull request as
   published knowledge.
+
+## Where things are
+
+`docs/codebase-map.md` gives one line per package. Start there instead of
+searching the tree. Entry points are `cmd/factoryd` (HTTP API and MCP),
+`cmd/factory-worker` (Temporal worker; workflows and activities are registered
+in its `main.go`) and `cmd/kfactory` (operator CLI).
+
+Directories with their own `CLAUDE.md` of local rules: `internal/workflows`,
+`internal/publication`, `internal/curator`, `internal/ingestion`,
+`internal/mcpserver`, `migrations`, `examples/banking`. Read the one for the
+directory you are changing.
+
+## Commands
+
+Test only the package you changed while you work. Run the full suite once at
+the end.
+
+- Pure packages, no database: `go test -count=1 ./internal/<pkg>/...`
+  (for example `internal/policy`, `internal/domain`, `internal/knowledge/...`,
+  `internal/curator`). These take seconds.
+- Packages that import `internal/testutil` need PostgreSQL. Without it they
+  **fail**, they do not skip. Set up the database as in
+  `docs/runbooks/local-development.md` (`make db-init`, `AKF_TEST_ADMIN_DSN`,
+  `AKF_TEST_APP_DSN`) before you run them. To list them:
+  `grep -rl 'testutil\.' --include=*_test.go . | xargs -n1 dirname | sort -u`.
+- Live Temporal tests skip unless `TEMPORAL_ADDRESS` is set.
+- Before a pull request, run `make check` (golangci-lint, vet, then
+  `go test -race -count=1 -p 1 ./...`). Packages share one database, so keep `-p 1`.
+
+## Gotchas CI enforces
+
+- `deadcode`: CI diffs unreachable functions against `.github/deadcode.allow`.
+  If you add or remove an exported function that only tests or an eval reach,
+  update that file in the same change.
+- `gosec`, `gitleaks` and `helm lint` also run. Do not add `#nosec` or a
+  gitleaks allow entry to get past a finding without saying why in the PR.
+- Text from knowledge, sources or traces that reaches a model or an agent is
+  untrusted. The curator wraps it with `curator.Untrusted`. MCP and HTTP
+  search/get results carry `untrusted_content` and `Notice`. Keep both
+  transports and `sdk/go/akf` in agreement.

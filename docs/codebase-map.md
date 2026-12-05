@@ -1,0 +1,104 @@
+# Codebase map
+
+One line per package, so an agent or a new contributor can find the right place
+without searching the tree. The lines come from each package's doc comment
+(`go list -f '{{.ImportPath}}: {{.Doc}}' ./...`). When you add, rename or
+remove a package, update this file. A `*` marks a directory with its own
+`CLAUDE.md`.
+
+## Binaries
+
+| Path | Role |
+|---|---|
+| `cmd/factoryd` | HTTP control API, stdio MCP and Streamable HTTP MCP. |
+| `cmd/factory-worker` | Temporal worker. Registers every workflow and activity in `main.go`. |
+| `cmd/kfactory` | Operator CLI. The only home of publication control (hold, rollback, resume, quarantine). |
+
+## Agent and operator surfaces
+
+| Path | Role |
+|---|---|
+| `internal/api` | HTTP control API. Search and get results are marked untrusted. |
+| `internal/mcpserver` * | MCP tools for approved knowledge, gap reports and feedback. Read-only for Git. |
+| `internal/auth` | Bearer token to one workspace and one role. |
+| `internal/workspace` | Binds a process to one workspace. |
+| `internal/config` | Process configuration. |
+| `sdk/go/akf` | Go client for the agent surface. |
+| `sdk/go/akfsource` | Read-only contract a source connector implements. |
+
+## Curation pipeline
+
+| Path | Role |
+|---|---|
+| `internal/workflows` * | Temporal workflows: gap to investigation to PR, source sync, discovery, re-embed. |
+| `internal/investigation` | Durable investigation queue and operation leases. |
+| `internal/curator` * | Turns pinned evidence into a minimal, grounded knowledge edit, or abstains. |
+| `internal/model` | Optional chat-completions adapter. |
+| `internal/publish` | Opens a pull request. Never merges. |
+| `internal/runtime` | Connects the control API to Temporal and the publisher. |
+
+## Publication and knowledge
+
+| Path | Role |
+|---|---|
+| `internal/publication` * | Validates and installs complete Git releases. Hold, rollback, quarantine control. |
+| `internal/index` | Rebuildable Postgres full-text index from a Git tree. |
+| `internal/retrieval` | The one retrieval engine behind search, context and evaluation gates. |
+| `internal/embeddings` | Pluggable embedding provider. |
+| `internal/governance` | Lifecycle on the database side: claim and conflict scan, review and expiry, withdrawal. |
+| `internal/knowledge/okf` | Reads and validates an OKF v0.3 bundle. |
+| `internal/knowledge/skills` | Reads Agent Skills directories (scripts are data, never run). |
+| `internal/knowledge/sections` | Splits approved Markdown into stable, citable sections. |
+| `internal/knowledge/frontmatter` | YAML frontmatter of a Markdown file. |
+| `internal/knowledge/claims` | Typed claims and the explicit conflict rule. |
+| `internal/knowledge/lifecycle` | Pure lifecycle metadata, authority policy and serving window. |
+| `internal/knowledge/dataaccess` | Structured data-access contracts. |
+| `internal/domain` | Pure types and invariants. |
+
+## Evidence sources
+
+| Path | Role |
+|---|---|
+| `internal/ingestion` * | Provider-neutral connector contract. |
+| `internal/ingestion/safehttp` | The only outbound HTTP path of the connectors. |
+| `internal/ingestion/{github,notion,slack,sharepoint}` | Allowlisted connectors. |
+| `internal/sources` | Source registry and the single permission state. |
+| `internal/traces` | Imports sanitized agent traces. |
+
+## Learning and evaluation
+
+| Path | Role |
+|---|---|
+| `internal/gaps` | Gap reports. |
+| `internal/experience` | Experience event ingestion and the run reducer. |
+| `internal/feedback` | Human feedback classification. |
+| `internal/learning` | Ranked learning hypotheses from sanitized experience. |
+| `internal/learning/{discovery,procedure,steering}` | Candidate detector, procedure mining, steering mining. |
+| `internal/evaluations` | Scores knowledge against golden cases. |
+| `internal/evaluations/replay` | Execution replay and comparative evaluation. |
+| `internal/metrics/learning` | Learning effectiveness report. |
+| `internal/reviewview` | Proposal and evaluation summaries. |
+
+## Platform
+
+| Path | Role |
+|---|---|
+| `internal/storage/postgres` | Operational state, RLS and the migration runner. |
+| `migrations` * | Embedded SQL schema, applied in order and checksummed. |
+| `internal/audit` | Hash-chained, append-only audit records. |
+| `internal/policy` | Input gates that need no database (secret redaction). |
+| `internal/otelx`, `internal/metrics/telemetry` | OTLP export and Prometheus counters. |
+| `internal/buildinfo` | Release version. |
+| `internal/testutil` | Test Postgres, Temporal and a fake OAuth issuer. |
+
+## Fixtures, demo and docs
+
+| Path | Role |
+|---|---|
+| `examples/banking` * | Banking fixture knowledge, corpora and recorded evidence. Synthetic data only. |
+| `examples/sdk` | Minimal agent built on the SDK. |
+| `internal/demo` | Banking learning-cycle and V2 showcase tests (`make demo-v2`). |
+| `schemas` | JSON schemas and examples. |
+| `specs` | Historical KF-01 to KF-38 implementation specs. Background only, not current behavior. |
+| `docs/adr`, `docs/runbooks` | Design decisions and operating procedures. |
+| `deployments` | Compose file and Helm chart. |

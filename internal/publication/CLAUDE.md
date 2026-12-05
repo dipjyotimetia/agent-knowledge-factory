@@ -1,0 +1,21 @@
+# internal/publication
+
+Validates a merged Git tree, runs the release gate and moves the published
+pointer. Also holds operator publication control: hold, resume, rollback,
+quarantine and clearing (`control*.go`, `quarantine.go`).
+
+- Control needs the `akf_operator` database role (`ErrOperatorRole`) and is
+  reachable only from `cmd/kfactory`. Do not call it from `internal/api`,
+  `internal/mcpserver`, `internal/workflows` or the worker.
+- Every path that moves the published pointer reads the persisted hold and
+  checks the expected generation (`ErrGeneration`). Do not add one that skips
+  either.
+- A rollback target must be an ancestor of the current head (`IsAncestor` in
+  `control_ops.go`). Do not relax the checks behind `ErrRollbackTarget`.
+- An open pull request is never published knowledge. Publication starts from
+  the default-branch head.
+- Control actions are written to the append-only audit log (`internal/audit`).
+
+Test: `go test -count=1 ./internal/publication/` (needs PostgreSQL with the
+`akf_app` and `akf_operator` roles; `make db-init`). See
+`docs/runbooks/publication.md` and `docs/runbooks/rollback.md`.
