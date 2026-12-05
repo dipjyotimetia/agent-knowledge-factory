@@ -47,7 +47,7 @@ The same rows are in [operations guide section 7](operations-guide.md#7-environm
 
 ## Manual steps before production
 
-- [ ] Put a ruleset on the knowledge repository default branch: pull request required, at least one approval, a code owner, dismiss stale reviews, block force pushes, and allow deletion. The GitHub App must not be able to bypass it. Classic branch protection is not enough for the worker check.
+- [ ] Put a ruleset and `CODEOWNERS` on the knowledge repository default branch exactly as the [GitHub App runbook](runbooks/github-app.md) says. The GitHub App must not be able to bypass the ruleset. Classic branch protection is not enough for the worker check.
 - [ ] Install the GitHub App only on the knowledge repository, with contents write, pull requests write, and metadata read.
 - [ ] Give the API role `NOSUPERUSER NOBYPASSRLS`. Set `AKF_INSTALLER_DATABASE_URL` to a separate migration role.
 - [ ] If `knowledge_items` is large, create the migration 024 indexes `CONCURRENTLY` before upgrading.

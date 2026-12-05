@@ -27,10 +27,12 @@ GitHub cannot limit a ruleset bypass to a set of paths. A bypass that let the Ap
 
 5. **Every gate has to pass, and the forge re-reads the pull request.** The caller’s path list is not trusted. Auto-merge is requested only when all of these hold:
    - the decision is `update` or `retire`, never `create-skill`;
-   - no changed path is under `skills/`, `scripts/`, a script extension, or a shebang;
+   - every changed path is a markdown note (`.md`) outside `skills/` and outside dot directories such as `.github/`; anything else (CODEOWNERS, CI config, source, a Makefile, a Dockerfile, a script of any extension) needs a person, as does a shebang or an agent-instruction file such as `AGENTS.md`;
+   - the proposal risk is `low`, and no sentence is listed for reviewer confirmation (the `acknowledge` list);
+   - no changed path is a withdrawn knowledge URI or a path of an open quarantine (an open quarantine with unidentified content blocks every path), read from the persisted state, and the check fails closed;
    - the changed files stay within the blast-radius cap (default 5 files and 16 KiB of fetched file bytes, hard cap 20 files and 64 KiB);
    - the evaluation gate already accepted the tree (it did not regress);
-   - evidence is pinned (a retire cites the pinned tree; an update cites source revisions with a digest);
+   - evidence is pinned (an update cites source revisions with a digest; a retire cites only the pinned tree, so a model's retire never auto-merges);
    - the proposal records no contradictions;
    - the secret scan of the fetched file bytes is clean;
    - the pull request does not delete or rename a file (a rename deletes its previous path);
@@ -48,6 +50,9 @@ GitHub cannot limit a ruleset bypass to a set of paths. A bypass that let the Ap
 |---|---|
 | Compromised worker enables auto-merge on a skill or a script | The allowlisted method refuses before any GraphQL call. CODEOWNERS still requires a human if a request were forged outside this process. The App cannot bypass the ruleset. |
 | Compromised worker calls the merge API or a different mutation | `allowedCall` refuses every REST merge path and every GraphQL document other than the two fixed mutations. |
+| A model-written claim, a freshness stamp, or a retire merges without a person | Auto-merge refuses when risk is not `low`, when any sentence needs reviewer confirmation, or for a retire (no source evidence). The grounding gate also treats `verified`, `generated`, `stale_after` and `status` frontmatter lines as claims that need a cited quote, and a key-shaped line outside the frontmatter is prose. |
+| Auto-merge of a withdrawn or quarantined item | `admit` refuses a pull request that touches a withdrawn URI or a quarantined path. Withdrawals are still lifted only by a remediation release at promotion. |
+| A pull request is armed, then more commits are pushed | GitHub keeps auto-merge armed after a push, and `expectedHeadOid` is checked only at enable time. The forge disarms on a later head mismatch, but between pushes the ruleset and required checks are the only guard. Restrict who can push to `curator/*` branches (branch rule or ruleset) to the App. |
 | Auto-merge while a gate is red | The method re-fetches the diff, the check runs and the ruleset. Pending, failed, or missing checks do not enable auto-merge. |
 | A ruleset change grants the App a bypass | Startup and each enable attempt refuse when `current_user_can_bypass` is not `never`. |
 | A blanket CODEOWNERS rule makes non-skill changes look unreviewed while skills are also unreviewed, or the reverse | Startup refuses auto-merge unless skills and scripts have an owner and a plain page does not. |
@@ -78,7 +83,7 @@ Leave these unset until `publication.auto_merge_non_skill` is set. The worker re
 
 5. App permissions stay Contents (read and write), Pull requests (read and write), Metadata (read). Do not grant Administration.
 
-With the flag off, the previous ruleset is enough: pull request required, force pushes blocked, App bypass `never`.
+With the flag off, the ruleset must still require a pull request, block force pushes, keep App bypass `never`, and require a human review: either at least one approving review or code-owner review. A pull request rule with neither is refused at startup.
 
 ## Consequences
 

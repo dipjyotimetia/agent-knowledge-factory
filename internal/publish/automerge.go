@@ -110,6 +110,14 @@ type AutoMergeRequest struct {
 	EvalPassed     bool
 	EvidencePinned bool
 	Contradictions int
+	// Risk is the proposal's risk level. Only "low" may auto-merge.
+	Risk string
+	// NeedsConfirmation is true when any sentence of the proposal is listed
+	// for reviewer acknowledgement, so it is not machine-verified.
+	NeedsConfirmation bool
+	// Blocked reports whether a changed path is a withdrawn knowledge item or
+	// a quarantined path. It must be set: the forge refuses without it.
+	Blocked func(path string) bool
 }
 
 // AutoMergeResult is an audit record. It holds counts and a reason code, never
@@ -226,6 +234,20 @@ func admit(req AutoMergeRequest, files map[string]string, nbytes int) (string, b
 	}
 	if curator.SignOffRequired(prop) {
 		return "skill-signoff", false
+	}
+	if req.Blocked == nil {
+		return "withdrawal-unchecked", false
+	}
+	for itemPath := range files {
+		if req.Blocked(itemPath) {
+			return "withdrawn-or-quarantined", false
+		}
+	}
+	if req.Risk != "low" {
+		return "risk", false
+	}
+	if req.NeedsConfirmation {
+		return "acknowledge", false
 	}
 	if len(files) == 0 || len(files) > req.Policy.fileCap() || nbytes > req.Policy.byteCap() {
 		return "blast-radius", false

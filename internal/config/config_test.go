@@ -214,6 +214,34 @@ func TestWorkspaceRepositoryAndBranch(t *testing.T) {
 	}
 }
 
+func TestLoadRejectsUnknownYAMLKey(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "config.yaml")
+	if err := os.WriteFile(path, []byte("workspace:\n  workspace_id: banking-demo\n  dispaly_name: x\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Load(path, func(string) string { return "" }); err == nil || !strings.Contains(err.Error(), "dispaly_name") {
+		t.Fatalf("expected unknown key error, got %v", err)
+	}
+	empty := filepath.Join(t.TempDir(), "empty.yaml")
+	if err := os.WriteFile(empty, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Load(empty, func(k string) string {
+		if k == "AKF_WORKSPACE_ID" {
+			return "banking-demo"
+		}
+		return ""
+	}); err != nil {
+		t.Fatalf("empty file: %v", err)
+	}
+}
+
+func TestBankingExampleConfigParses(t *testing.T) {
+	if _, err := Load("../../examples/banking/config.yaml", func(string) string { return "" }); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestLoadRejectsUnknownRole(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "config.yaml")
@@ -491,6 +519,19 @@ func Test31CSourceConfigValidation(t *testing.T) {
 	}
 	if _, err := Load(path, func(string) string { return "" }); err == nil {
 		t.Fatal("duplicate source ids loaded")
+	}
+}
+
+func TestSharePointRequiresTrackedMode(t *testing.T) {
+	sp := Source{ID: "sp", Provider: "sharepoint", TenantID: "11111111-1111-1111-1111-111111111111", ClientID: "22222222-2222-2222-2222-222222222222",
+		SiteHost: "contoso.sharepoint.com", SitePath: "/sites/kb", CredentialRef: "env:SP_SECRET"}
+	err := sp.Validate()
+	if err == nil || !strings.Contains(err.Error(), "tracked") {
+		t.Fatalf("pinned sharepoint validated: %v", err)
+	}
+	sp.Mode = "tracked"
+	if err := sp.Validate(); err != nil {
+		t.Fatal(err)
 	}
 }
 

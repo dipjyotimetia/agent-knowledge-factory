@@ -86,3 +86,46 @@ func publicationRow(t *testing.T, app *postgres.DB, ws string) (state string, at
 	}
 	return state, attempts, available, reason
 }
+
+type staleForge struct{ *publish.Memory }
+
+func (staleForge) Resolve(context.Context) (publish.Identity, string, error) {
+	return publish.Identity{}, "", publish.ErrStaleBase
+}
+
+func TestStaleReclaimsCountTowardExhaustion(t *testing.T) {
+	admin, app := testutil.OpenMigrated(t)
+	ctx := context.Background()
+	ws := "stale-" + strings.ReplaceAll(uuid.NewString(), "-", "")[:12]
+	base := publish.NewMemory(strings.Repeat("a", 40), map[string]string{"index.md": "x"})
+	identity, _, err := base.Resolve(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := admin.CreateWorkspace(ctx, postgres.Workspace{ID: ws, DisplayName: ws, KnowledgeRepo: identity.Repository}); err != nil {
+		t.Fatal(err)
+	}
+	svc := &Service{DB: app, Forge: staleForge{Memory: base}, Workspace: ws, Identity: identity, MaxAttempts: 2}
+	if _, err := svc.RequestRelease(ctx, Request{Trigger: "push", DeliveryID: "stale-1"}); err != nil {
+		t.Fatal(err)
+	}
+	for attempt := 1; attempt <= 2; attempt++ {
+		if ok, _ := svc.Process(ctx); !ok {
+			t.Fatalf("attempt %d was not claimed", attempt)
+		}
+		state, _, _, reason := publicationRow(t, app, ws)
+		want, wantReason := "queued", "baseline-or-head-advanced"
+		if attempt == 2 {
+			want, wantReason = "rejected", "retry-exhausted"
+		}
+		if state != want || reason != wantReason {
+			t.Fatalf("attempt %d state=%s reason=%s", attempt, state, reason)
+		}
+		if err := app.WithWorkspace(ctx, ws, func(ctx context.Context, tx pgx.Tx) error {
+			_, err := tx.Exec(ctx, `UPDATE publication_operations SET available_at=now()-interval '1 second' WHERE workspace_id=$1`, ws)
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+}

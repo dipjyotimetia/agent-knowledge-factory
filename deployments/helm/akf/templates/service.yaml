@@ -1,0 +1,15 @@
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ .Release.Name }}-factoryd
+  labels:
+    {{- include "akf.labels" . | nindent 4 }}
+spec:
+  selector:
+    app.kubernetes.io/name: akf
+    app.kubernetes.io/instance: {{ .Release.Name }}
+    app.kubernetes.io/component: factoryd
+  ports:
+    - name: http
+      port: {{ .Values.service.port }}
+      targetPort: http

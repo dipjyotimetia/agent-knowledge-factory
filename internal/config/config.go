@@ -3,7 +3,10 @@
 package config
 
 import (
+	"bytes"
+	"errors"
 	"fmt"
+	"io"
 	"os"
 	"regexp"
 	"strconv"
@@ -265,6 +268,9 @@ func (s Source) Validate() error {
 }
 
 func (s Source) validateSharePoint() error {
+	if s.SourceMode() != "tracked" {
+		return fmt.Errorf("source %s: sharepoint has no pinned fetch, set mode: tracked", s.ID)
+	}
 	if !sharePointID.MatchString(s.TenantID) || !sharePointID.MatchString(s.ClientID) {
 		return fmt.Errorf("source %s: sharepoint needs a tenant_id and client_id", s.ID)
 	}
@@ -876,7 +882,10 @@ func Load(path string, lookup Lookup) (Config, error) {
 		if err != nil {
 			return Config{}, fmt.Errorf("read config: %w", err)
 		}
-		if err := yaml.Unmarshal(raw, &file); err != nil {
+		// Unknown keys fail so a misspelled setting is not silently ignored.
+		dec := yaml.NewDecoder(bytes.NewReader(raw))
+		dec.KnownFields(true)
+		if err := dec.Decode(&file); err != nil && !errors.Is(err, io.EOF) {
 			return Config{}, fmt.Errorf("parse config: %w", err)
 		}
 	}

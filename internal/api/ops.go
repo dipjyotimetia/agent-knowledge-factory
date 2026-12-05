@@ -125,6 +125,11 @@ func (s *Server) decideGap(w http.ResponseWriter, r *http.Request) {
 	signal := domain.ReviewSignal{Reason: body.Reason}
 	switch body.Action {
 	case "reject":
+		// The curator proposes; only a reviewer may reject.
+		if principal.Role != auth.RoleReviewer {
+			writeError(w, http.StatusForbidden, "reviewer role required to reject")
+			return
+		}
 		signal.Rejected = true
 	case "merged":
 		signal.Merged = true

@@ -73,6 +73,18 @@ func (c *Control) prepareTarget(ctx context.Context, sha string, generation int6
 	if digest := publish.TreeDigest(files); digest != plan.treeDigest {
 		return plan, &TargetError{Code: "tree-mismatch"}
 	}
+	// A rollback target must still be part of the default branch's history.
+	head, err := c.svc.head(ctx)
+	if err != nil {
+		return plan, &TargetError{Code: "unverifiable", Cause: err}
+	}
+	ancestor, err := c.svc.Forge.IsAncestor(ctx, sha, head)
+	if err != nil {
+		return plan, &TargetError{Code: "unverifiable", Cause: err}
+	}
+	if !ancestor {
+		return plan, &TargetError{Code: "history-diverged"}
+	}
 	base := Baseline{SHA: sha, ReleaseID: plan.releaseID, Generation: generation}
 	receipt, err := c.svc.evaluate(ctx, operation{retain: true, trigger: "rollback", pending: pending}, "", base, sha, files)
 	if errors.Is(err, ErrRejected) {

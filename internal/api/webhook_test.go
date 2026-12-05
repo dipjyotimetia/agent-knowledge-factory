@@ -34,6 +34,7 @@ func TestApprovalRequiresReviewerOrCurator(t *testing.T) {
 	authn, err := auth.New([]config.Token{
 		{Token: "agent-token", WorkspaceID: "banking-demo", Role: "agent"},
 		{Token: "review-token", WorkspaceID: "banking-demo", Role: "reviewer"},
+		{Token: "curator-token", WorkspaceID: "banking-demo", Role: "curator"},
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -55,6 +56,21 @@ func TestApprovalRequiresReviewerOrCurator(t *testing.T) {
 	srv.Handler().ServeHTTP(rec, reviewer)
 	if rec.Code != http.StatusOK || reviews.signals != 1 {
 		t.Fatalf("reviewer status %d signals %d body %s", rec.Code, reviews.signals, rec.Body.String())
+	}
+	// A curator proposes; it may not reject a gap, but may signal a merge.
+	curator := httptest.NewRequest(http.MethodPost, "/v1/gaps/gap-1/approval", bytes.NewReader(body))
+	curator.Header.Set("Authorization", "Bearer curator-token")
+	rec = httptest.NewRecorder()
+	srv.Handler().ServeHTTP(rec, curator)
+	if rec.Code != http.StatusForbidden || reviews.signals != 1 {
+		t.Fatalf("curator reject status %d signals %d", rec.Code, reviews.signals)
+	}
+	merged := httptest.NewRequest(http.MethodPost, "/v1/gaps/gap-1/approval", bytes.NewReader([]byte(`{"action":"merged","merge_sha":"abc"}`)))
+	merged.Header.Set("Authorization", "Bearer curator-token")
+	rec = httptest.NewRecorder()
+	srv.Handler().ServeHTTP(rec, merged)
+	if rec.Code != http.StatusOK || reviews.signals != 2 {
+		t.Fatalf("curator merged status %d signals %d", rec.Code, reviews.signals)
 	}
 }
 

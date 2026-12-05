@@ -713,10 +713,17 @@ func Test37D_RateLimitPerActor(t *testing.T) {
 	if resp := send(a); resp.StatusCode != 429 {
 		t.Fatalf("refill was larger than the rate: %d", resp.StatusCode)
 	}
-	// A repeated "method" key cannot hide a call from the quota.
-	hidden := `{"jsonrpc":"2.0","id":1,"method":"ping","method":"tools/call","params":{"name":"knowledge.search","arguments":{"query":"x"}}}`
-	if resp, _ := r.do(r.req(http.MethodPost, a, hidden)); resp.StatusCode != 429 {
-		t.Fatalf("a duplicated method key bypassed the quota: %d", resp.StatusCode)
+	// A repeated or case-variant routing key is refused: the quota parser and
+	// the SDK must never read different methods out of one body.
+	for _, body := range []string{
+		`{"jsonrpc":"2.0","id":1,"method":"ping","method":"tools/call","params":{"name":"knowledge.search","arguments":{"query":"x"}}}`,
+		`{"jsonrpc":"2.0","id":1,"method":"tools/call","Method":"ping","params":{"name":"knowledge.search","arguments":{"query":"x"}}}`,
+		`{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"knowledge.search","Name":"x"}}`,
+		`{"jsonrpc":"2.0","id":1,"ID":2,"method":"tools/call","params":{"name":"knowledge.search"}}`,
+	} {
+		if resp, _ := r.do(r.req(http.MethodPost, a, body)); resp.StatusCode != http.StatusBadRequest {
+			t.Fatalf("ambiguous body %s = %d, want 400", body, resp.StatusCode)
+		}
 	}
 }
 

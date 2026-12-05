@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/evaluations"
+	"github.com/dipjyotimetia/agent-knowledge-factory/internal/index"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/retrieval"
 )
 
@@ -144,5 +145,54 @@ func Test34DGateScoresBothSidesWithTheConfiguredRanking(t *testing.T) {
 	}
 	if receipt, err := svc.EvaluateCandidate(ctx, "", base.SHA, same); err != nil || receipt.Outcome != "passed" {
 		t.Fatalf("an unchanged tree: %+v %v", receipt, err)
+	}
+}
+
+type specEmbedder struct{ spec index.EmbeddingSpec }
+
+func (s specEmbedder) Spec() index.EmbeddingSpec { return s.spec }
+func (specEmbedder) Embed(context.Context, []string) ([][]float32, error) {
+	return nil, errors.New("not used")
+}
+
+// A vector ranking is bound to the embedding space: another model, version or
+// dimension is another evaluator.
+func TestEvaluatorDigestBindsTheEmbeddingModel(t *testing.T) {
+	svc, _, _ := publicationFixture(t)
+	cfg := retrieval.DefaultConfig()
+	cfg.Mode = retrieval.ModeVector
+	digest := func(model, version string, dim int) string {
+		svc.Retrieval = retrieval.Engine{Config: cfg, Embedder: specEmbedder{index.EmbeddingSpec{Model: model, Version: version, Dim: dim}}}
+		return svc.evaluator()
+	}
+	base := digest("m1", "v1", 8)
+	if base != digest("m1", "v1", 8) {
+		t.Fatal("the digest is not stable")
+	}
+	for name, other := range map[string]string{"model": digest("m2", "v1", 8), "version": digest("m1", "v2", 8), "dimension": digest("m1", "v1", 16)} {
+		if other == base {
+			t.Fatalf("the evaluator digest ignores the embedding %s", name)
+		}
+	}
+}
+
+// The gate compares arms only when both ranked in the same mode and the
+// vector path did not degrade on one side alone.
+func TestGateArmNotesModeAndVectorDegradation(t *testing.T) {
+	a := arm{modes: map[string]bool{}}
+	a.note(retrieval.SearchResponse{Mode: "vector"})
+	if a.degraded || len(a.modes) != 1 {
+		t.Fatalf("%+v", a)
+	}
+	a.note(retrieval.SearchResponse{Mode: "sections", Warnings: []string{"vector-unavailable:no-embeddings"}})
+	if !a.degraded || len(a.modes) != 2 {
+		t.Fatalf("%+v", a)
+	}
+	b := arm{modes: map[string]bool{}}
+	// New candidate sections are embedded only after promotion, so an
+	// incomplete index must not block the gate.
+	b.note(retrieval.SearchResponse{Mode: "vector", Warnings: []string{"vector-index-incomplete"}})
+	if b.degraded {
+		t.Fatalf("%+v", b)
 	}
 }

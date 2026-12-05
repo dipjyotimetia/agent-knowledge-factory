@@ -19,6 +19,9 @@ import (
 type ReembedInput struct {
 	WorkspaceID string
 	BatchSize   int
+	// Cursor is the last section digest a batch read. Withheld sections stay
+	// pending, so the next batch starts after it.
+	Cursor string
 }
 
 // ReembedProgress is one batch. Done means nothing storable remains for the
@@ -27,6 +30,7 @@ type ReembedProgress struct {
 	Stored    int
 	Withheld  int
 	Done      bool
+	Cursor    string
 	Model     string
 	Version   string
 	Dimension int
@@ -54,6 +58,7 @@ func ReembedWorkspaceWorkflow(ctx workflow.Context, in ReembedInput) error {
 		if progress.Done {
 			return nil
 		}
+		in.Cursor = progress.Cursor
 		if workflow.GetInfo(ctx).GetContinueAsNewSuggested() {
 			return workflow.NewContinueAsNewError(ctx, ReembedWorkspaceWorkflow, in)
 		}
@@ -99,13 +104,16 @@ func (a *ReembedActivities) EmbedBatch(ctx context.Context, in ReembedInput) (Re
 		limit = 32
 	}
 	src := retrieval.PublishedSource(a.Index, in.WorkspaceID)
-	stored, withheld, err := a.Engine.EmbedPending(ctx, src, limit)
+	stored, withheld, last, err := a.Engine.EmbedPendingAfter(ctx, src, in.Cursor, limit)
 	if err != nil {
 		return ReembedProgress{}, err
 	}
 	progress.Stored = stored
 	progress.Withheld = withheld
-	progress.Done = stored == 0
+	// Done when no section is left after the cursor. Withheld ones are
+	// counted and skipped, not retried, so they cannot starve the queue.
+	progress.Done = last == ""
+	progress.Cursor = last
 	span.SetAttributes(attribute.Int("akf.embedded", stored), attribute.Int("akf.withheld", withheld))
 	return progress, nil
 }

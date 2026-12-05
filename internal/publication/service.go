@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -122,7 +123,17 @@ func (s *Service) evaluator() string {
 	if cfg.Mode == retrieval.ModeLexical && s.RetrievalCasesPath == "" {
 		base = Digest([]byte("retrieval-v2/top-3/hybrid=false"))
 	} else {
-		base = Digest(fmt.Appendf(nil, "retrieval-v3/top-3/%s/bench=%t", cfg.Digest(), s.RetrievalCasesPath != ""))
+		// A vector ranking also depends on the embedding space, which the
+		// configuration does not name.
+		embedder := ""
+		if cfg.Mode == retrieval.ModeVector || cfg.Mode == retrieval.ModeHybridRRF {
+			embedder = "/embedder=none"
+			if e := s.engine().Embedder; e != nil {
+				spec := e.Spec()
+				embedder = fmt.Sprintf("/embedder=%s:%s:%d", spec.Model, spec.Version, spec.Dim)
+			}
+		}
+		base = Digest(fmt.Appendf(nil, "retrieval-v3/top-3/%s/bench=%t%s", cfg.Digest(), s.RetrievalCasesPath != "", embedder))
 	}
 	if !s.Execution.Enabled {
 		return base
@@ -425,13 +436,14 @@ func (s *Service) score(ctx context.Context, reader index.EvaluationReader, case
 // forbidden is returned. A non-empty reason is a rejection.
 func (s *Service) benchmarkGate(ctx context.Context, b evaluations.Benchmark, base *index.EvaluationReader, candidate index.EvaluationReader) (string, error) {
 	engine := s.engine()
-	run := func(r index.EvaluationReader) (evaluations.BenchmarkReport, error) {
+	run := func(r index.EvaluationReader, a *arm) (evaluations.BenchmarkReport, error) {
 		src := retrieval.EvaluationSource(r)
 		return evaluations.RunBenchmark(ctx, b, string(engine.Config.Mode), func(ctx context.Context, c evaluations.BenchmarkCase) (evaluations.Observation, error) {
 			res, err := engine.Search(ctx, src, retrieval.SearchRequest{Query: c.Query, Type: c.Type, Domain: c.Domain, Limit: b.K})
 			if err != nil {
 				return evaluations.Observation{}, err
 			}
+			a.note(res)
 			var obs evaluations.Observation
 			for _, h := range res.Results {
 				obs.URIs = append(obs.URIs, h.URI)
@@ -440,7 +452,8 @@ func (s *Service) benchmarkGate(ctx context.Context, b evaluations.Benchmark, ba
 			return obs, nil
 		})
 	}
-	after, err := run(candidate)
+	cand, prior := arm{modes: map[string]bool{}}, arm{modes: map[string]bool{}}
+	after, err := run(candidate, &cand)
 	if err != nil {
 		return "", err
 	}
@@ -450,14 +463,36 @@ func (s *Service) benchmarkGate(ctx context.Context, b evaluations.Benchmark, ba
 		}
 		return "", nil
 	}
-	before, err := run(*base)
+	before, err := run(*base, &prior)
 	if err != nil {
 		return "", err
+	}
+	// Arms that ranked in different modes, or a candidate whose vector path
+	// was unavailable where the baseline's was not, are not comparable. An
+	// incomplete candidate index is expected: only the active release is
+	// embedded, so new sections have no vectors until after promotion.
+	if !maps.Equal(cand.modes, prior.modes) || (cand.degraded && !prior.degraded) {
+		return "evaluation-suite", nil
 	}
 	if len(evaluations.CompareBenchmark(before, after)) > 0 {
 		return "critical-retrieval", nil
 	}
 	return "", nil
+}
+
+// arm records how one side of the benchmark was answered.
+type arm struct {
+	modes    map[string]bool // the response modes seen
+	degraded bool            // a vector-unavailable warning
+}
+
+func (a *arm) note(res retrieval.SearchResponse) {
+	a.modes[res.Mode] = true
+	for _, w := range res.Warnings {
+		if strings.HasPrefix(w, "vector-unavailable") {
+			a.degraded = true
+		}
+	}
 }
 
 func regressed(before, after evaluations.Report) bool {
@@ -551,16 +586,18 @@ func (s *Service) Process(ctx context.Context) (bool, error) {
 		return true, nil
 	}
 	state, reason, result := "queued", "transient-error", "retry"
-	transient := true
+	transient, stale := true, false
 	switch {
 	case errors.Is(err, ErrHeld):
 		state, reason, result, transient = "held", "rollout-hold", "held", false
 	case errors.Is(err, ErrRejected), errors.Is(err, ErrIdentity), errors.Is(err, publish.ErrUnsafeTree):
 		state, reason, result, transient = "rejected", "publication-check-failed", "rejected", false
 	case errors.Is(err, ErrStale), errors.Is(err, publish.ErrStaleBase):
-		reason, result, transient = "baseline-or-head-advanced", "stale", false
+		reason, result, transient, stale = "baseline-or-head-advanced", "stale", false, true
 	}
-	if transient && op.attempts >= s.maxAttempts() {
+	// Stale reclaims count toward exhaustion too, or an operation could be
+	// requeued and reclaimed forever.
+	if (transient || stale) && op.attempts >= s.maxAttempts() {
 		state, reason, result, transient = "rejected", "retry-exhausted", "rejected", false
 	}
 	telemetry.PublicationOperations.Inc(op.trigger, result)

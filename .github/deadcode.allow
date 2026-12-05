@@ -1,4 +1,5 @@
 internal/curator/budget.go DefaultBudget
+internal/curator/curator.go Untrusted
 internal/curator/memledger.go MemoryLedger.Actions
 internal/curator/memledger.go MemoryLedger.Append
 internal/curator/memledger.go MemoryLedger.Begin

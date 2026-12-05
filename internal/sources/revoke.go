@@ -93,7 +93,7 @@ func RevokeTx(ctx context.Context, tx pgx.Tx, workspace string, req RevokeReques
 	if req.Location == "" {
 		var current string
 		err := tx.QueryRow(ctx, `SELECT state FROM source_access_state WHERE workspace_id=$1 AND source_id=$2`, workspace, req.SourceID).Scan(&current)
-		if err == nil && current == "deny" && req.Kind != KindSourceRemoved && req.Kind != KindShareabilityWithdrawn && req.Kind != KindOperator {
+		if err == nil && current == "deny" && req.Kind != KindSourceRemoved && req.Kind != KindShareabilityWithdrawn && req.Kind != KindOperator && !req.Purge {
 			res.NoChange, res.GenerationAfter = true, generation
 			return res, nil
 		}

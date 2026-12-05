@@ -194,6 +194,15 @@ func (s *Steps) finishPrepare(ctx context.Context, gapID, base string, files map
 		if err != nil {
 			return Prepared{}, err
 		}
+		if transientAbstain(prop.Conflicts) {
+			// The provider or the budget stopped this attempt, not the evidence.
+			// The stop stays in the gap history, and the gap returns to triaged
+			// so a later attempt can be enqueued for it.
+			next, err = s.Gaps.Transition(ctx, s.Workspace, gapID, domain.StateTriaged, "curator", "transient abstention, requeueable")
+			if err != nil {
+				return Prepared{}, err
+			}
+		}
 		prepared.State = next.State
 		return prepared, nil
 	}
@@ -213,6 +222,19 @@ func (s *Steps) finishPrepare(ctx context.Context, gapID, base string, files map
 	}
 	prepared.State = current.State
 	return prepared, nil
+}
+
+// transientAbstain reports whether the curator stopped for a reason that says
+// nothing about the evidence: the model was unavailable or a budget ran out.
+func transientAbstain(conflicts []string) bool {
+	for _, c := range conflicts {
+		for _, reason := range []string{curator.ReasonModelUnavailable, curator.ReasonBudget} {
+			if c == reason || strings.HasPrefix(c, reason+":") {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 func (s *Steps) upsertProposal(ctx context.Context, prepared Prepared) error {
@@ -376,9 +398,10 @@ func (s *Steps) considerAutoMerge(ctx context.Context, prepared Prepared, number
 		return
 	}
 	// Evidence is pinned when every recorded source names its location,
-	// revision and digest. An update needs at least one; a retirement may cite
-	// none.
-	evidence := prepared.Decision == curator.DecisionRetire || len(prepared.Proposal.SourceRevisions) > 0
+	// revision and digest, and there is at least one.
+	// A retirement cites only the pinned tree, which is not a source, so it
+	// never counts as pinned evidence: a model's retire needs a person.
+	evidence := len(prepared.Proposal.SourceRevisions) > 0
 	for _, src := range prepared.Proposal.SourceRevisions {
 		if src.Digest == "" || src.Location == "" || src.Revision == "" {
 			evidence = false
@@ -387,6 +410,8 @@ func (s *Steps) considerAutoMerge(ctx context.Context, prepared Prepared, number
 	res, err := merger.RequestNonSkillAutoMerge(ctx, publish.AutoMergeRequest{
 		Policy: s.AutoMerge, Number: number, HeadSHA: head, Decision: prepared.Decision,
 		EvalPassed: evalPassed, EvidencePinned: evidence, Contradictions: len(prepared.Proposal.Conflicts),
+		Risk: prepared.Proposal.Risk, NeedsConfirmation: len(curator.AckSentences(prepared.Proposal.Claims)) > 0,
+		Blocked: s.withdrawnOrQuarantined(ctx),
 	})
 	if err != nil {
 		res = publish.AutoMergeResult{Action: "refused", Reason: "forge", Number: number}
@@ -409,14 +434,15 @@ func (s *Steps) considerStoredAutoMerge(ctx context.Context, proposalID string, 
 	if !s.AutoMerge.Enabled && !s.autoMergeArmed(ctx, proposalID) {
 		return
 	}
-	var decision, head string
+	var decision, head, risk string
 	var storedNumber, conflicts int
-	var sources []byte
+	var sources, claimMap []byte
 	err := s.DB.WithWorkspace(ctx, s.Workspace, func(ctx context.Context, tx pgx.Tx) error {
 		return tx.QueryRow(ctx, `
 			SELECT decision, coalesce(head_sha, ''), coalesce(git_pr_number, 0), coalesce(jsonb_array_length(conflicts), 0),
-			       coalesce(source_revisions, '[]'::jsonb)
-			FROM proposals WHERE workspace_id=$1 AND id=$2`, s.Workspace, proposalID).Scan(&decision, &head, &storedNumber, &conflicts, &sources)
+			       coalesce(source_revisions, '[]'::jsonb),
+			       risk_level, coalesce(claim_evidence_map, '[]'::jsonb)
+			FROM proposals WHERE workspace_id=$1 AND id=$2`, s.Workspace, proposalID).Scan(&decision, &head, &storedNumber, &conflicts, &sources, &risk, &claimMap)
 	})
 	if err != nil {
 		return
@@ -427,7 +453,11 @@ func (s *Steps) considerStoredAutoMerge(ctx context.Context, proposalID string, 
 	}
 	// An empty stored head still reaches the forge, which refuses it as
 	// head-unpinned and disarms the pull request if it was armed.
-	prop := curator.Proposal{Decision: decision}
+	prop := curator.Proposal{Decision: decision, Risk: risk}
+	// Claims that cannot be read are treated as needing confirmation.
+	if err := json.Unmarshal(claimMap, &prop.Claims); err != nil {
+		prop.Claims = []curator.Claim{{Ack: []string{"unreadable claim record"}}}
+	}
 	for range conflicts {
 		prop.Conflicts = append(prop.Conflicts, "recorded")
 	}
@@ -435,6 +465,75 @@ func (s *Steps) considerStoredAutoMerge(ctx context.Context, proposalID string, 
 		prop.SourceRevisions = nil
 	}
 	s.considerAutoMerge(ctx, Prepared{PropID: proposalID, Decision: decision, Proposal: prop}, number, head, s.Publication != nil)
+}
+
+// withdrawnOrQuarantined reads the persisted withdrawals and quarantines and
+// returns a predicate over repository paths. A path is blocked when an active
+// withdrawal names its knowledge URI, when an open quarantine lists it as
+// invalid content, or when an open quarantine could not identify its invalid
+// content. A failed read blocks every path.
+func (s *Steps) withdrawnOrQuarantined(ctx context.Context) func(string) bool {
+	if s == nil || s.DB == nil || s.Workspace == "" {
+		return func(string) bool { return true }
+	}
+	var uris, quarantined []string
+	denyAll := false
+	err := s.DB.WithWorkspace(ctx, s.Workspace, func(ctx context.Context, tx pgx.Tx) error {
+		rows, err := tx.Query(ctx, `SELECT knowledge_uri FROM knowledge_withdrawals WHERE workspace_id=$1 AND active`, s.Workspace)
+		if err != nil {
+			return err
+		}
+		for rows.Next() {
+			var uri string
+			if err := rows.Scan(&uri); err != nil {
+				rows.Close()
+				return err
+			}
+			uris = append(uris, uri)
+		}
+		rows.Close()
+		if err := rows.Err(); err != nil {
+			return err
+		}
+		rows, err = tx.Query(ctx, `SELECT coalesce(k, '') FROM release_quarantines q
+			LEFT JOIN LATERAL jsonb_object_keys(q.invalid_digests) AS k ON true
+			WHERE q.workspace_id=$1 AND q.cleared_at IS NULL`, s.Workspace)
+		if err != nil {
+			return err
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var p string
+			if err := rows.Scan(&p); err != nil {
+				return err
+			}
+			if p == "" {
+				denyAll = true
+			}
+			quarantined = append(quarantined, p)
+		}
+		return rows.Err()
+	})
+	if err != nil {
+		return func(string) bool { return true }
+	}
+	return func(p string) bool {
+		if denyAll {
+			return true
+		}
+		stem := strings.TrimSuffix(p, ".md")
+		for _, uri := range uris {
+			if uri == stem || strings.HasSuffix(uri, "/"+stem) {
+				return true
+			}
+		}
+		for _, q := range quarantined {
+			if q == p {
+				return true
+			}
+		}
+		return false
+	}
 }
 
 // autoMergeArmed reports whether the audit log shows auto-merge enabled for

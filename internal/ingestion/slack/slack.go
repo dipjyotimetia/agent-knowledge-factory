@@ -4,11 +4,10 @@ package slack
 import (
 	"context"
 
-	"github.com/dipjyotimetia/agent-knowledge-factory/internal/curator"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/ingestion"
 )
 
-// Message is a pinned snapshot. Text is wrapped as untrusted evidence.
+// Message is a pinned snapshot. Text is the sanitised message body.
 type Message struct {
 	Channel  string
 	TS       string
@@ -37,5 +36,12 @@ func FetchWith(ctx context.Context, opts Options, channel, ts string) (Message, 
 	if err != nil {
 		return Message{}, err
 	}
-	return Message{Channel: channel, TS: m.TS, Revision: m.TS, Text: curator.Untrusted(m.Text)}, nil
+	// Same bytes and version as the sync path, so the unique key
+	// (location, revision) never maps to two digests. The prompt wraps the
+	// text as untrusted when it is shown to a model.
+	clean, _, _, err := ingestion.Sanitize([]byte(m.Text), opts.MaxBytes)
+	if err != nil {
+		return Message{}, err
+	}
+	return Message{Channel: channel, TS: m.TS, Revision: m.Version(), Text: string(clean)}, nil
 }

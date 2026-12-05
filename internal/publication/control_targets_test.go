@@ -19,6 +19,12 @@ type treeFailForge struct {
 	fail bool
 }
 
+// divergedForge reports that no commit is an ancestor of the head, as after a
+// force-push of the default branch.
+type divergedForge struct{ *publish.Memory }
+
+func (divergedForge) IsAncestor(context.Context, string, string) (bool, error) { return false, nil }
+
 func (g *treeFailForge) Tree(ctx context.Context, sha string) (map[string]string, error) {
 	if g.fail || g.mu[sha] {
 		return nil, errors.New("forge unavailable")
@@ -89,6 +95,10 @@ func Test25CRollbackTargetSelection(t *testing.T) {
 			f.useForge(&treeFailForge{Memory: f.forge, mu: map[string]bool{a.SHA: true}})
 			return a.SHA
 		}, "unverifiable"},
+		{"history diverged from the default branch", func(t *testing.T, f *controlFixture, a, _ Baseline) string {
+			f.useForge(divergedForge{Memory: f.forge})
+			return a.SHA
+		}, "history-diverged"},
 		{"source authority revoked since install", func(t *testing.T, f *controlFixture, a, _ Baseline) string {
 			f.ops.Sources = func(context.Context) (EvidenceSet, error) { return EvidenceSet{}, nil }
 			return a.SHA

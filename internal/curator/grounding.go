@@ -252,7 +252,7 @@ func GroundEdits(env GroundEnv, edits []Edit, claims []Claim) *Violation {
 			referenced[id] = true
 			mine = append(mine, c)
 		}
-		if v := supportEdit(edit, mine, quotes, whole, ackUsed, lim); v != nil {
+		if v := supportEdit(edit, env.Files[edit.Path], mine, quotes, whole, ackUsed, lim); v != nil {
 			return v
 		}
 		for _, c := range mine {
@@ -440,19 +440,25 @@ func checkEdits(env GroundEnv, lim Limits, edits []Edit) *Violation {
 }
 
 var (
-	listMarkerRE = regexp.MustCompile(`^(?:[-*+]\s+|\d{1,3}[.)]\s+|>\s*)+`)
-	headingRE    = regexp.MustCompile(`^#{1,6}\s+\S`)
-	frontKeyRE   = regexp.MustCompile(`^([a-z][a-z0-9_-]*):(?:\s|$)`)
-	tableRuleRE  = regexp.MustCompile(`^\|?[\s:|-]+\|?$`)
-	emailRE      = regexp.MustCompile(`[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}`)
+	listMarkerRE    = regexp.MustCompile(`^(?:[-*+]\s+|\d{1,3}[.)]\s+|>\s*)+`)
+	headingRE       = regexp.MustCompile(`^#{1,6}\s+\S`)
+	frontKeyRE      = regexp.MustCompile(`^([a-z][a-z0-9_-]*):(?:\s|$)`)
+	generatedLineRE = regexp.MustCompile(`^generated: \{by: '[a-z:-]+', at: "[0-9TZ:+-]+"\}$`)
+	tableRuleRE     = regexp.MustCompile(`^\|?[\s:|-]+\|?$`)
+	emailRE         = regexp.MustCompile(`[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}`)
 )
 
 // structural keys carry no normative statement. title, name and description
-// are bounded and still pass the unsafe-content scan.
+// are bounded and still pass the unsafe-content scan. status, verified,
+// generated and stale_after are not here: they assert freshness or lifecycle
+// state, so the curator may write them only when a cited quote carries them.
+// The exceptions are the two exact lines the data-access page renderer
+// writes: `status: stable` and its generated stamp.
+// A key-shaped line is exempt only inside the file's YAML frontmatter.
 var structuralKeys = map[string]bool{
-	"type": true, "title": true, "name": true, "description": true, "status": true, "tags": true,
-	"okf_version": true, "license": true, "stale_after": true, "resource": true, "sources": true,
-	"id": true, "author": true, "last_modified": true, "generated": true, "verified": true,
+	"type": true, "title": true, "name": true, "description": true, "tags": true,
+	"okf_version": true, "license": true, "resource": true, "sources": true,
+	"id": true, "author": true, "last_modified": true,
 	// owner and review_by are the accountable person and the review date of a
 	// mined skill (KF-30). Like the keys above they hold bounded metadata.
 	"owner": true, "review_by": true,
@@ -525,17 +531,37 @@ func splitSentences(text string) []string {
 	return out
 }
 
-func isStructural(s string) bool {
+func isStructural(s string, front map[string]bool) bool {
 	if s == "---" || strings.HasPrefix(s, "```") || tableRuleRE.MatchString(s) {
 		return true
 	}
 	if headingRE.MatchString(s) {
 		return len(s) <= 160
 	}
-	if m := frontKeyRE.FindStringSubmatch(s); m != nil && structuralKeys[m[1]] {
+	if m := frontKeyRE.FindStringSubmatch(s); m != nil && front[s] && (structuralKeys[m[1]] || generatedLineRE.MatchString(s) || s == "status: stable") {
 		return len(s) <= 400
 	}
 	return false
+}
+
+// frontSentences returns the sentences of a hunk that lies wholly inside the
+// frontmatter block of the file it is applied to, at offset start. Only the
+// part of the hunk inside the block counts, so key-shaped lines in the body
+// are prose.
+func frontSentences(doc, hunk string, start int) map[string]bool {
+	out := map[string]bool{}
+	fm, _, ok := splitFront(doc)
+	end := 4 + len(fm) + 4
+	if !ok || start < 0 || start >= end {
+		return out
+	}
+	if start+len(hunk) > end {
+		hunk = hunk[:end-start]
+	}
+	for _, s := range splitSentences(hunk) {
+		out[s] = true
+	}
+	return out
 }
 
 func multisetDiff(a, b []string) []string {
@@ -582,7 +608,7 @@ func tokenSkeleton(s string) string {
 // supported only when a proven token swap rewrites it or a supported added
 // sentence keeps all of its text: a claim about something else does not
 // authorise deleting a statement.
-func supportEdit(edit Edit, claims []Claim, quotes, whole map[string][]string, ackUsed map[string]bool, lim Limits) *Violation {
+func supportEdit(edit Edit, base string, claims []Claim, quotes, whole map[string][]string, ackUsed map[string]bool, lim Limits) *Violation {
 	var allQuotes, wholeQuoted []string
 	for _, c := range claims {
 		allQuotes = append(allQuotes, quotes[c.ID]...)
@@ -601,11 +627,17 @@ func supportEdit(edit Edit, claims []Claim, quotes, whole map[string][]string, a
 	removed := multisetDiff(splitSentences(oldText), splitSentences(newText))
 	replaced := make([]bool, len(removed))
 	var kept []string
+	newFront, oldFront := frontSentences(edit.New, edit.New, 0), map[string]bool{}
+	if edit.Old != "" {
+		start := strings.Index(base, edit.Old)
+		newFront = frontSentences(strings.Replace(base, edit.Old, edit.New, 1), edit.New, start)
+		oldFront = frontSentences(base, edit.Old, start)
+	}
 	for _, sentence := range added {
 		if len(sentence) > lim.MaxSentenceBytes {
 			return violate(CodeUnsupported, "a sentence is longer than %d bytes", lim.MaxSentenceBytes)
 		}
-		if isStructural(sentence) {
+		if isStructural(sentence, newFront) {
 			continue
 		}
 		if i := tokenSwap(sentence, removed, replaced, claims, allQuotes); i >= 0 {
@@ -619,11 +651,28 @@ func supportEdit(edit Edit, claims []Claim, quotes, whole map[string][]string, a
 		return violate(CodeUnsupported, "a new sentence is not tied to a cited quote")
 	}
 	for i, sentence := range removed {
-		if !replaced[i] && !isStructural(sentence) && !extended(sentence, kept) {
+		if !replaced[i] && !isStructural(sentence, oldFront) && !extended(sentence, kept) {
 			return violate(CodeUnsupported, "a removed sentence has no grounded replacement")
 		}
 	}
+	// The generated stamp anchors which verifications are current. An
+	// ungrounded rewrite may move it forward, never back.
+	for _, gone := range removed {
+		if !generatedLineRE.MatchString(gone) {
+			continue
+		}
+		for _, add := range added {
+			if generatedLineRE.MatchString(add) && generatedAt(add) < generatedAt(gone) {
+				return violate(CodeUnsupported, "the generated stamp moves backwards")
+			}
+		}
+	}
 	return nil
+}
+
+func generatedAt(line string) string {
+	_, at, _ := strings.Cut(line, `at: "`)
+	return strings.TrimSuffix(at, `"}`)
 }
 
 // extended reports whether a supported added sentence keeps every word of a

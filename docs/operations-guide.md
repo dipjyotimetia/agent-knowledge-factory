@@ -52,24 +52,9 @@ go run ./cmd/kfactory validate examples/banking/fixture-knowledge
 
 `workspace.knowledge_root` identifies a local fixture when needed. The V2 worker reads complete trees by immutable commit from GitHub.
 
-### CODEOWNERS
+### CODEOWNERS and ruleset
 
-Put humans in `CODEOWNERS` on the knowledge repository. Do not add the GitHub App.
-
-```
-* @your-org/knowledge-reviewers
-```
-
-### Ruleset
-
-On `workspace.default_branch` (the field defaults to `main`; `AKF_DEFAULT_BRANCH` overrides it):
-
-- Require a pull request before merging.
-- Require a review from code owners.
-- Dismiss stale reviews when new commits are pushed.
-- Do not let the GitHub App bypass the ruleset. GitHub cannot scope a bypass to non-skill paths, so a bypass is never the way to auto-merge.
-- Do not grant the app Administration.
-- Non-skill auto-merge is off unless `publication.auto_merge_non_skill` is set. The manual GitHub settings for that flag are in [ADR 0009](adr/0009-non-skill-auto-merge.md). `AKF_AUTO_MERGE_KILL=1` stops it. Skills and scripts always wait for a person.
+The CODEOWNERS file and the default-branch ruleset for the knowledge repository are specified once, in the [GitHub App runbook](runbooks/github-app.md). Do not add the GitHub App to `CODEOWNERS` and do not let it bypass the ruleset. Non-skill auto-merge is off unless `publication.auto_merge_non_skill` is set, and `AKF_AUTO_MERGE_KILL=1` stops it.
 
 The factory opens the pull request with base set to that branch (`internal/publish/github.go`). A push webhook reconciles only `refs/heads/<that branch>`.
 
@@ -228,6 +213,17 @@ Process environment overrides the YAML file passed with `-config`, `--config`, o
 | `AKF_CONFIG` | YAML config path | empty, flags still work | `examples/banking/config.yaml` |
 | `AKF_HTTP_ADDR` | HTTP listen address | `:8080`, or `http_addr` in YAML | `:8080` |
 | `AKF_DEV` | Load `dev_tokens` from YAML | off | `1` only on a laptop |
+| `AKF_WORKSPACE_ID` | The one workspace this process serves. Must equal `workspace.workspace_id` when both are set ([one process per workspace](runbooks/one-workspace.md)) | `workspace.workspace_id` | `banking-demo` |
+| `AKF_LOG_FORMAT` | `json` writes JSON logs to stderr from factoryd and factory-worker. Anything else is text | `text` | `json` |
+| `OTEL_EXPORTER_OTLP_ENDPOINT` | OTLP/HTTP collector for traces and metrics. Empty disables export. Standard `OTEL_*` variables apply | unset | `http://otel-collector:4318` |
+| `CURATION_INTERVAL` | Go duration of the worker's curation drain schedule | `24h` | `6h` |
+| `AKF_EMBEDDINGS_PROVIDER` | Embeddings provider, `hash` (deterministic, local) or `openai` (OpenAI-compatible). Overrides `embeddings.provider`. Empty disables embeddings | empty | `openai` |
+| `AKF_EMBEDDINGS_BASE_URL`, `AKF_EMBEDDINGS_MODEL`, `AKF_EMBEDDINGS_MODEL_VERSION` | Endpoint, model id and the version that keys cached vectors. Override the `embeddings.*` fields of the same name | model version `v1` | `text-embedding-3-small` |
+| `AKF_EMBEDDINGS_DIMENSIONS`, `AKF_EMBEDDINGS_BATCH_SIZE` | Vector size (1 to 4096; `hash` defaults to 64) and texts per request (1 to 64) | batch `16` | `1536` |
+| `AKF_EMBEDDINGS_CREDENTIAL_REF` | `env:NAME` reference to the variable that holds the provider key. The key itself is never in config. Overrides `embeddings.credential_ref` | empty | `env:AKF_EMBEDDINGS_API_KEY` |
+| `AKF_EMBEDDINGS_AUTH_HEADER`, `AKF_EMBEDDINGS_API_VERSION` | `authorization` or `api-key` header style, and an optional API version (Azure) | `authorization` | `api-key` |
+| `AKF_EMBEDDINGS_DATA_POLICY` | Required label for the data policy that allows text to leave the process. Without it a provider is refused | empty | `internal-approved` |
+| `AKF_EMBEDDINGS_TIMEOUT`, `AKF_EMBEDDINGS_INTERVAL` | Request timeout (1s to 2m) and how often the re-embed workflow runs (at least 1m) | `30s`, `1h` | `30s` |
 | `AKF_DATABASE_URL` | API role DSN | `database_url` in YAML | `postgres://akf_app:akf@127.0.0.1:5432/akf?sslmode=disable` |
 | `AKF_INSTALLER_DATABASE_URL` | Migration and `init` DSN | `installer_database_url` in YAML | `postgres:///akf?host=/var/run/postgresql&sslmode=disable` |
 | `AKF_OPERATOR_ID` | Stable actor ID of the local publication operator. Overrides `operator.actor_id` | empty, and control commands refuse to run | `ops-alice` |
@@ -278,6 +274,8 @@ Process environment overrides the YAML file passed with `-config`, `--config`, o
 | `AKF_MIGRATE_ON_START` | factoryd applies migrations from the installer URL. `0` leaves that to `kfactory init` | `1` | `1` |
 | `AKF_ALLOW_OUT_OF_ORDER_MIGRATIONS` | `1` lets Migrate apply a file sorted before the highest applied version | off | unset |
 | `AKF_REQUIRE_LIVE` | Test-only. `1` fails a live Temporal test that would otherwise skip | unset | `1` in the CI temporal job |
+
+The Helm chart exposes the embedding key as `AKF_EMBEDDINGS_API_KEY` (from `env.embeddingSecret`). Point the config at it with `embeddings.credential_ref: env:AKF_EMBEDDINGS_API_KEY`; any other `env:NAME` works if the secret provides that name.
 
 `RUN_GITHUB_SANDBOX` is a GitHub Actions repository variable, not a process environment variable. See section 10.
 
@@ -589,7 +587,7 @@ Bearer token: `Authorization: Bearer <token>`. The token's workspace is the only
 | `GET /v1/knowledge?uri=&revision=` | bearer | One item. |
 | `GET /v1/gaps` | bearer | `{"gaps":[...]}`. |
 | `GET /v1/gaps/{id}` | bearer | One gap. |
-| `POST /v1/gaps/{id}/approval` | bearer | A reviewer or curator may signal rejection or enqueue a merge hint. The merge hint returns HTTP 202 and an operation ID. The worker checks the exact PR through the forge. |
+| `POST /v1/gaps/{id}/approval` | bearer | A reviewer may signal rejection. A reviewer or curator may enqueue a merge hint. The merge hint returns HTTP 202 and an operation ID. The worker checks the exact PR through the forge. |
 | `GET /v1/proposals` | bearer | Latest 50 proposals: id, decision, approval status, pull request URL. |
 | `GET /v1/evaluations` | bearer, curator or reviewer | Latest 50 evaluation runs: id, phase, passed, failed, critical regressions. Agents get 403. |
 | `GET /v1/review` | bearer, curator or reviewer | Read-only view of gaps, proposals, evaluations and evidence metadata for the workspace. Agents get 403: it spans other agents' gaps. |
@@ -827,17 +825,18 @@ The same form is used for `factory-worker` and `kfactory`. The job has `id-token
 
 ## 13. Known limitations and deferred work
 
-Shipped here: stdio MCP, the control API, Postgres full text, GitHub, Notion and Slack read-only sources with incremental sync, drift candidates and revocation (KF-31), structured data-access contracts (KF-32), knowledge lifecycle, claim authority and withdrawal (KF-33), configured deterministic extractors plus an optional bounded model investigation (OpenAI-compatible), pull requests without merge, evaluation gates, hash-chained audit, retention, export, Temporal Cloud API-key or mTLS dialing, and KF-11 through KF-21 (`specs/`).
+Shipped here: a Helm chart (`deployments/helm/akf`: factoryd, factory-worker, a Service, a ConfigMap and a pre-install migration job), stdio MCP, the control API, Postgres full text, GitHub, Notion and Slack read-only sources with incremental sync, drift candidates and revocation (KF-31), structured data-access contracts (KF-32), knowledge lifecycle, claim authority and withdrawal (KF-33), configured deterministic extractors plus an optional bounded model investigation (OpenAI-compatible), pull requests without merge, evaluation gates, hash-chained audit, retention, export, Temporal Cloud API-key or mTLS dialing, and KF-11 through KF-21 (`specs/`).
 
-OTLP export of traces and metrics is off until `OTEL_EXPORTER_OTLP_ENDPOINT` is set ([one process per workspace](runbooks/one-workspace.md)). Experience import still reads a JSON file named by `trace_ref`. Search stays full text unless `SEARCH_MODE` selects another mode (see [Retrieval](runbooks/retrieval.md)). Migration 028 applies `docs/sql/pgvector.sql` and CI uses the Postgres 18 pgvector image. Lexical search stays the default.
+OTLP export of traces and metrics is off until `OTEL_EXPORTER_OTLP_ENDPOINT` is set ([one process per workspace](runbooks/one-workspace.md)). Experience import still reads a JSON file named by `trace_ref`. Search stays full text unless `SEARCH_MODE` selects another mode (see [Retrieval](runbooks/retrieval.md)). pgvector is required: migration 028 runs `CREATE EXTENSION vector` and creates `knowledge_ann_embeddings`, so the database must offer the extension (Compose and CI use the `pgvector/pgvector:pg18` image). Lexical search stays the default, and the vector path only answers when an embeddings provider is configured.
 
 Still deferred:
 
-- Kubernetes manifests.
-- A graph database, and a required pgvector install.
+- A graph database.
 - Model training.
 - Billing.
 - Task-level proof that a mined skill improves later runs. Procedure mining records `effectiveness: unmeasured` until replay evaluation (KF-35), and the learning metrics (KF-36) report observations and controlled replay, not causal attribution.
+
+Backup and restore: see the [backup and restore runbook](runbooks/backup-restore.md).
 
 ## 14. Context versus knowledge
 
@@ -847,6 +846,6 @@ Evidence is a pinned, allowlisted snapshot. GitHub files, a Notion page, a Slack
 
 `trace_ref` is a workspace-, run- and actor-scoped ID from a trusted local trace import. The canonical investigation adds sanitized human turns to curator feedback if the link still passes validation. See the [trace upgrade and import runbook](runbooks/trace-upgrade.md).
 
-`CURATION_INTERVAL` defaults to 24h. `SEARCH_MODE` defaults to full text; `sections`, `vector` and `hybrid-rrf` are the KF-34 modes. The hashed-token rerank (`hybrid`, `hashed-token`) was removed. `docs/sql/pgvector.sql` is not applied by `migrations/` and the vector mode does not need it.
+`CURATION_INTERVAL` defaults to 24h. `SEARCH_MODE` defaults to full text; `sections`, `vector` and `hybrid-rrf` are the KF-34 modes. The hashed-token rerank (`hybrid`, `hashed-token`) was removed. Migration 028 installs pgvector (see [ADR 0011](adr/0011-production-embeddings-and-process-binding.md)); `docs/sql/pgvector.sql` holds the same statements for reference.
 
-Rollback does not revert Git. Only the opt-in sandbox workflow (`RUN_GITHUB_SANDBOX=true`) makes live GitHub, Notion, Slack or SharePoint calls; no other CI job does. pgvector is opt-in.
+Rollback does not revert Git. Only the opt-in sandbox workflow (`RUN_GITHUB_SANDBOX=true`) makes live GitHub, Notion, Slack or SharePoint calls; no other CI job does.

@@ -12,7 +12,7 @@ A second workspace is a second deployment that points at the same database and a
 
 ## Helm
 
-`deployments/helm/akf` is one Deployment. `workspaceId` becomes `AKF_WORKSPACE_ID`. Install it again under another release name for another workspace. The chart does not contain secret values: the database URL and an optional embedding key come from secrets that already exist, and the embedding config stores `env:NAME` only.
+`deployments/helm/akf` installs one workspace: a `factoryd` Deployment and Service, a `factory-worker` Deployment, a ConfigMap, and a pre-install and pre-upgrade Job that runs `kfactory init` with the installer database URL. `factoryd` runs with `AKF_MIGRATE_ON_START=0`, so only the Job holds the installer role. `workspaceId` becomes `AKF_WORKSPACE_ID`. Install it again under another release name for another workspace. The chart does not contain secret values: the runtime and installer database URLs, an optional embedding key (`AKF_EMBEDDINGS_API_KEY`) and an optional `env.extraSecret` (tokens, GitHub App values) come from secrets that already exist, and the embedding config stores `env:NAME` only.
 
 ## Embeddings
 

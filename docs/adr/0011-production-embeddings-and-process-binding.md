@@ -16,7 +16,7 @@ ADR 0006 left a real embedding model and pgvector as a later decision, kept lexi
 4. **Re-embed.** `ReembedWorkspaceWorkflow` embeds pending served sections in batches, heartbeats, and keys the cache by model version. A new version embeds again. Section text stays in the activity.
 5. **One process, one workspace.** `AKF_WORKSPACE_ID` binds factoryd and the worker. (`kfactory serve` was removed: factoryd is the only HTTP entrypoint.) A token for another workspace is rejected at config load. A request or activity that names another workspace is refused. Helm and Compose show one deployment per workspace.
 6. **OTLP only.** Traces and metrics export when `OTEL_EXPORTER_OTLP_ENDPOINT` is set. Spans carry the request id and the route. They do not carry queries, knowledge text or credentials. Langfuse and LangSmith are not integrated.
-7. **Per-update evals.** A knowledge update and a publish record an evaluation run (`update` or `publish`) even when no case file is configured (`not-configured`). When cases exist, the existing critical-regression gate still runs and its result is recorded.
+7. **Per-update evals.** A knowledge update and a publish record an evaluation run (`update` or `publish`). A configured evaluation suite with at least one critical documentation-gap case is required: publication rejects a missing, unreadable or malformed suite, or one with no critical case, and there is no non-blocking `not-configured` mode (`internal/publication/service.go`). The critical-regression gate runs and its result is recorded.
 
 ## Consequences
 

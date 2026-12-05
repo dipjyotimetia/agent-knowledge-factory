@@ -545,24 +545,71 @@ func inspect(body []byte) (callInfo, error) {
 	if len(trimmed) == 0 || trimmed[0] != '{' {
 		return callInfo{}, errors.New("not a single message")
 	}
-	var msg struct {
-		Method string `json:"method"`
-		Params struct {
-			Name string `json:"name"`
-		} `json:"params"`
-	}
-	if err := json.Unmarshal(trimmed, &msg); err != nil {
+	// encoding/json matches keys case-insensitively and keeps the last
+	// duplicate; the SDK is case-sensitive. A body where the two could differ
+	// for a key that decides routing or quota is refused, not parsed twice.
+	top, err := strictObject(trimmed, "method", "params", "id")
+	if err != nil {
 		return callInfo{}, err
 	}
-	info := callInfo{method: boundedLabel(msg.Method), counted: !cheapMethods[msg.Method]}
-	// A repeated "method" key would let this parser and the SDK disagree.
-	if bytes.Count(trimmed, []byte(`"method"`)) > 1 {
-		info.counted = true
+	var method, tool string
+	if raw, ok := top["method"]; ok {
+		if err := json.Unmarshal(raw, &method); err != nil {
+			return callInfo{}, err
+		}
 	}
-	if msg.Method == "tools/call" {
-		info.tool = boundedLabel(msg.Params.Name)
+	info := callInfo{method: boundedLabel(method), counted: !cheapMethods[method]}
+	if method == "tools/call" {
+		params, err := strictObject(top["params"], "name")
+		if err != nil {
+			return callInfo{}, err
+		}
+		if raw, ok := params["name"]; ok {
+			if err := json.Unmarshal(raw, &tool); err != nil {
+				return callInfo{}, err
+			}
+		}
+		info.tool = boundedLabel(tool)
 	}
 	return info, nil
+}
+
+// strictObject decodes one JSON object and refuses it when a guarded key
+// appears more than once or in a case variant ("Method"). It returns the
+// members by exact key.
+func strictObject(raw []byte, guarded ...string) (map[string]json.RawMessage, error) {
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	if tok, err := dec.Token(); err != nil || tok != json.Delim('{') {
+		return nil, errors.New("not an object")
+	}
+	members := map[string]json.RawMessage{}
+	seen := map[string]int{}
+	for dec.More() {
+		tok, err := dec.Token()
+		if err != nil {
+			return nil, err
+		}
+		key, _ := tok.(string)
+		var val json.RawMessage
+		if err := dec.Decode(&val); err != nil {
+			return nil, err
+		}
+		for _, g := range guarded {
+			if strings.EqualFold(key, g) {
+				if seen[g]++; seen[g] > 1 || key != g {
+					return nil, errors.New("duplicate or case-variant key")
+				}
+			}
+		}
+		members[key] = val
+	}
+	if _, err := dec.Token(); err != nil {
+		return nil, err
+	}
+	if dec.More() {
+		return nil, errors.New("trailing data")
+	}
+	return members, nil
 }
 
 func boundedLabel(s string) string {

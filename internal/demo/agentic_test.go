@@ -483,8 +483,9 @@ func Test28DAgenticBudgetExhaustionIsVisible(t *testing.T) {
 	if model.callCount() != 2 {
 		t.Fatalf("provider calls = %d, cap is 2", model.callCount())
 	}
+	// A budget stop says nothing about the evidence: the gap is requeueable.
 	current, err := f.gapStore.Status(ctx, f.ws, f.gap.ID)
-	if err != nil || current.State != domain.StateInsufficientEvidence {
+	if err != nil || current.State != domain.StateTriaged {
 		t.Fatalf("gap %+v %v", current, err)
 	}
 	events, err := f.gapStore.Events(ctx, f.ws, f.gap.ID)
@@ -579,7 +580,7 @@ func Test28FPublicationGatesStillStopAModelProposal(t *testing.T) {
 	// The added sentence is a whole sentence of the contract README, so the
 	// curator's grounding accepts it and only the bundle gate can stop it.
 	const sentence = "`movement-lifecycle-v1` has no in-repo consumer—external consumers must deduplicate by `eventId`."
-	broken := "---\ntitle: Broken\n\n# Dedupe\n\n" + sentence + "\n"
+	broken := "---\ntitle: \"Broken\n---\n\n# Dedupe\n\n" + sentence + "\n"
 	draft := f.proposeDraft()
 	draft["operations"] = []any{map[string]any{"op": "create", "path": "events/broken.md", "new_content": broken, "claim_ids": []string{"c1"}}}
 	draft["claims"].([]any)[0].(map[string]any)["evidence_spans"] = []any{map[string]any{"snapshot_id": readme.ID, "digest": readme.Digest,

@@ -82,6 +82,14 @@ func newInit() *cobra.Command {
 			if err := db.Migrate(ctx, migrations.Files); err != nil {
 				return err
 			}
+			// factoryd does the same on start when it migrates with a separate
+			// installer role. A deployment that sets AKF_MIGRATE_ON_START=0
+			// relies on init for the runtime grants.
+			if cfg.InstallerDatabaseURL != "" {
+				if err := db.GrantAppRole(ctx, "akf_app"); err != nil {
+					return err
+				}
+			}
 			display := cfg.Workspace.DisplayName
 			if display == "" {
 				display = id

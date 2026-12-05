@@ -16,7 +16,7 @@ type Source interface {
 	Items(ctx context.Context, query string, f index.Filter, limit int, session string) ([]index.Hit, index.ReleaseInfo, error)
 	Sections(ctx context.Context, q index.SectionQuery, session string) (index.SectionPool, error)
 	Vectors(ctx context.Context, q index.SectionQuery, spec index.EmbeddingSpec, scanCap int, session string) (index.VectorPool, error)
-	Pending(ctx context.Context, spec index.EmbeddingSpec, limit int) ([]index.PendingSection, error)
+	Pending(ctx context.Context, spec index.EmbeddingSpec, after string, limit int) ([]index.PendingSection, error)
 	Store(ctx context.Context, spec index.EmbeddingSpec, rows []index.EmbeddingRow) error
 	PolicyVersion() string
 	// Record notes a section query in the workspace query log. Evaluation
@@ -54,8 +54,8 @@ func (p publishedSource) Vectors(ctx context.Context, q index.SectionQuery, spec
 	return p.reader.VectorPool(ctx, p.workspace, session, q, spec, scanCap)
 }
 
-func (p publishedSource) Pending(ctx context.Context, spec index.EmbeddingSpec, limit int) ([]index.PendingSection, error) {
-	return p.reader.PendingEmbeddings(ctx, p.workspace, spec, limit)
+func (p publishedSource) Pending(ctx context.Context, spec index.EmbeddingSpec, after string, limit int) ([]index.PendingSection, error) {
+	return p.reader.PendingEmbeddings(ctx, p.workspace, spec, after, limit)
 }
 
 func (p publishedSource) Store(ctx context.Context, spec index.EmbeddingSpec, rows []index.EmbeddingRow) error {
@@ -98,8 +98,8 @@ func (e evaluationSource) Vectors(ctx context.Context, q index.SectionQuery, spe
 	return e.reader.VectorPool(ctx, q, spec, scanCap)
 }
 
-func (e evaluationSource) Pending(ctx context.Context, spec index.EmbeddingSpec, limit int) ([]index.PendingSection, error) {
-	return e.reader.PendingEmbeddings(ctx, spec, limit)
+func (e evaluationSource) Pending(ctx context.Context, spec index.EmbeddingSpec, after string, limit int) ([]index.PendingSection, error) {
+	return e.reader.PendingEmbeddings(ctx, spec, after, limit)
 }
 
 func (e evaluationSource) Store(ctx context.Context, spec index.EmbeddingSpec, rows []index.EmbeddingRow) error {

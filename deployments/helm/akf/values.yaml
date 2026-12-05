@@ -13,20 +13,47 @@ workspaceId: banking-demo
 service:
   port: 8080
 
+# text or json. Sets AKF_LOG_FORMAT.
+logFormat: text
+
+resources:
+  requests:
+    cpu: 100m
+    memory: 128Mi
+  limits:
+    memory: 512Mi
+
 # Credential references only. The chart does not contain secret values.
-# Point databaseUrl and the embedding key at a secret the cluster already holds.
+# Point each name at a secret the cluster already holds.
 env:
+  # Runtime role (akf_app). factoryd and the worker use it.
   databaseUrlSecret: akf-database
   databaseUrlKey: url
-  # Empty disables the embedding provider. "openai" needs embeddings.credential_ref
-  # in the config file (env:NAME) and that name present in embeddingSecret.
+  # Installer role. Only the pre-install and pre-upgrade migration job uses it.
+  installerDatabaseUrlSecret: akf-database-installer
+  installerDatabaseUrlKey: url
+  # Empty disables the embedding provider. "openai" needs
+  # embeddings.credential_ref: env:AKF_EMBEDDINGS_API_KEY in the config file and
+  # that key present in embeddingSecret.
   embeddingSecret: ""
   embeddingSecretKey: key
+  # Optional secret loaded as environment variables into factoryd and the
+  # worker, for example AKF_AGENT_TOKEN, GITHUB_APP_ID, GITHUB_APP_INSTALLATION_ID
+  # and GITHUB_APP_PRIVATE_KEY.
+  extraSecret: ""
 
 # Optional OTLP collector. Empty disables export. Do not point this at
 # Langfuse or LangSmith; the process speaks OTLP only.
 otlpEndpoint: ""
 
+worker:
+  enabled: true
+  temporalAddress: temporal:7233
+  temporalNamespace: default
+
 config:
-  # Mount an operator config whose workspace_id matches workspaceId.
+  # Mount an operator config whose workspace_id matches workspaceId. When empty
+  # the chart writes a ConfigMap holding only the workspace id plus config.extra.
   existingConfigMap: ""
+  # Extra top-level config keys, for example tokens with token_env.
+  extra: {}
