@@ -16,6 +16,9 @@ import (
 
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/curator"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/policy"
+	"go.opentelemetry.io/otel"
+	"go.opentelemetry.io/otel/attribute"
+	"go.opentelemetry.io/otel/metric"
 )
 
 var _ curator.Completer = (*OpenAI)(nil)
@@ -149,9 +152,30 @@ func (o *OpenAI) Complete(ctx context.Context, req Request) (Response, error) {
 	if len(decoded.Choices) == 0 {
 		return Response{}, errors.New("model returned no choices")
 	}
+	o.recordUsage(ctx, decoded.Usage.PromptTokens, decoded.Usage.CompletionTokens)
 	return Response{
 		Text:         decoded.Choices[0].Message.Content,
 		InputTokens:  decoded.Usage.PromptTokens,
 		OutputTokens: decoded.Usage.CompletionTokens,
 	}, nil
+}
+
+// tokenUsage follows the OpenTelemetry gen_ai.client.token.usage convention.
+// Attributes carry the token type and the configured model id, never content.
+var tokenUsage, _ = otel.Meter("akf").Int64Histogram("gen_ai.client.token.usage",
+	metric.WithUnit("{token}"), metric.WithDescription("Input and output tokens used by model calls."))
+
+func (o *OpenAI) recordUsage(ctx context.Context, input, output int) {
+	if tokenUsage == nil {
+		return
+	}
+	for kind, n := range map[string]int{"input": input, "output": output} {
+		if n <= 0 {
+			continue
+		}
+		tokenUsage.Record(ctx, int64(n), metric.WithAttributes(
+			attribute.String("gen_ai.token.type", kind),
+			attribute.String("gen_ai.request.model", o.Name()),
+		))
+	}
 }

@@ -3,7 +3,10 @@
 package config
 
 import (
+	"bytes"
+	"errors"
 	"fmt"
+	"io"
 	"os"
 	"regexp"
 	"strconv"
@@ -876,7 +879,10 @@ func Load(path string, lookup Lookup) (Config, error) {
 		if err != nil {
 			return Config{}, fmt.Errorf("read config: %w", err)
 		}
-		if err := yaml.Unmarshal(raw, &file); err != nil {
+		// Unknown keys fail so a misspelled setting is not silently ignored.
+		dec := yaml.NewDecoder(bytes.NewReader(raw))
+		dec.KnownFields(true)
+		if err := dec.Decode(&file); err != nil && !errors.Is(err, io.EOF) {
 			return Config{}, fmt.Errorf("parse config: %w", err)
 		}
 	}

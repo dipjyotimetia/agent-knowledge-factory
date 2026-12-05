@@ -1,0 +1,47 @@
+# Migrations and grants run once per install or upgrade, with the installer
+# role. factoryd and the worker never hold that role.
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: {{ .Release.Name }}-migrate
+  labels:
+    {{- include "akf.labels" . | nindent 4 }}
+  annotations:
+    helm.sh/hook: pre-install,pre-upgrade
+    helm.sh/hook-weight: "0"
+    helm.sh/hook-delete-policy: before-hook-creation,hook-succeeded
+spec:
+  backoffLimit: 2
+  template:
+    metadata:
+      labels:
+        {{- include "akf.labels" . | nindent 8 }}
+        app.kubernetes.io/component: migrate
+    spec:
+      restartPolicy: Never
+      securityContext:
+        {{- include "akf.podSecurityContext" . | nindent 8 }}
+      containers:
+        - name: migrate
+          image: {{ include "akf.image" . | quote }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          command: ["/kfactory", "init"]
+          env:
+            {{- include "akf.commonEnv" . | nindent 12 }}
+            - name: AKF_INSTALLER_DATABASE_URL
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.env.installerDatabaseUrlSecret }}
+                  key: {{ .Values.env.installerDatabaseUrlKey }}
+          resources:
+            {{- toYaml .Values.resources | nindent 12 }}
+          securityContext:
+            {{- include "akf.containerSecurityContext" . | nindent 12 }}
+          volumeMounts:
+            - name: config
+              mountPath: /config
+              readOnly: true
+      volumes:
+        - name: config
+          configMap:
+            name: {{ include "akf.configMapName" . }}

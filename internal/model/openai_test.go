@@ -7,6 +7,9 @@ import (
 	"testing"
 
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/model"
+	"go.opentelemetry.io/otel"
+	sdkmetric "go.opentelemetry.io/otel/sdk/metric"
+	"go.opentelemetry.io/otel/sdk/metric/metricdata"
 )
 
 func TestOpenAIAdapterParsesUsage(t *testing.T) {
@@ -30,5 +33,40 @@ func TestOpenAIAdapterParsesUsage(t *testing.T) {
 	}
 	if sawAuth != "Bearer test-key" {
 		t.Fatalf("auth = %s", sawAuth)
+	}
+}
+
+func TestOpenAIRecordsTokenUsageMetric(t *testing.T) {
+	reader := sdkmetric.NewManualReader()
+	otel.SetMeterProvider(sdkmetric.NewMeterProvider(sdkmetric.WithReader(reader)))
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte(`{"choices":[{"message":{"content":"hello"}}],"usage":{"prompt_tokens":11,"completion_tokens":4}}`))
+	}))
+	t.Cleanup(srv.Close)
+	provider := &model.OpenAI{BaseURL: srv.URL, APIKey: "test-key", Model: "fake-model", HTTP: srv.Client()}
+	if _, err := provider.Complete(context.Background(), model.Request{System: "s", User: "u"}); err != nil {
+		t.Fatal(err)
+	}
+	var rm metricdata.ResourceMetrics
+	if err := reader.Collect(context.Background(), &rm); err != nil {
+		t.Fatal(err)
+	}
+	sums := map[string]int64{}
+	for _, sm := range rm.ScopeMetrics {
+		for _, m := range sm.Metrics {
+			if m.Name != "gen_ai.client.token.usage" {
+				continue
+			}
+			for _, dp := range m.Data.(metricdata.Histogram[int64]).DataPoints {
+				kind, _ := dp.Attributes.Value("gen_ai.token.type")
+				if got, _ := dp.Attributes.Value("gen_ai.request.model"); got.AsString() != "fake-model" {
+					t.Fatalf("model attribute = %v", got)
+				}
+				sums[kind.AsString()] = dp.Sum
+			}
+		}
+	}
+	if sums["input"] != 11 || sums["output"] != 4 {
+		t.Fatalf("usage = %v", sums)
 	}
 }

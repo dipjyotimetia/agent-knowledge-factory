@@ -8,7 +8,7 @@ Evidence for the run recorded in the [banking showcase runbook](runbooks/banking
 
 ## 1. Pull requests and acceptance IDs
 
-All 16 earlier specs and their pull requests. The merge column is for a person: tick it only after confirming in the forge that a human merged the pull request. At the time this was written pull request #59 (KF-36) was still open, and the KF-38 branch had not been pushed. Do not tick a row whose pull request is open.
+All 16 earlier specs and their pull requests. The merge column is for a person: tick it only after confirming in the forge that a human merged the pull request. Pull request #59 (KF-36) and the KF-38 showcase (#60) have since been merged on `main`. Do not tick a row whose pull request is open.
 
 | Spec | Pull request | Merged by a human (confirm in the forge) | Acceptance IDs and the tests that carry them |
 |---|---|---|---|
