@@ -108,6 +108,15 @@ func (s *Service) vectorPool(ctx context.Context, scope readScope, q SectionQuer
 			return err
 		}
 		out.Capped = out.Embedded > scanCap
+		// With a query vector of the stored dimension the scan keeps the nearest
+		// sections, not the first by URI. pgvector reads the stored real[].
+		order, qargs := `ki.uri, sec.ordinal`, args()
+		if len(q.QueryVector) == spec.Dim {
+			order = `(SELECT e.embedding::vector FROM knowledge_embeddings e
+			         WHERE e.workspace_id = ki.workspace_id AND e.content_digest = sec.body_digest
+			           AND e.model = $17::text AND e.model_version = $18::text AND e.dimension = $19::int) <=> $20::vector, ki.uri, sec.ordinal`
+			qargs = append(qargs, vectorLiteral(q.QueryVector))
+		}
 		rows, err := tx.Query(ctx, readScopeSQL+`
 			SELECT ki.uri, ki.title, ki.description, ki.git_sha, ki.path, ki.item_type, ki.trust_tier, ki.stale, ki.warnings, ki.metadata, ki.last_reviewed_at,
 			       sec.ordinal, sec.section_id, sec.heading_path, sec.body, sec.body_digest, sec.byte_start, sec.byte_end, sec.legacy,
@@ -115,8 +124,8 @@ func (s *Service) vectorPool(ctx context.Context, scope readScope, q SectionQuer
 			         WHERE e.workspace_id = ki.workspace_id AND e.content_digest = sec.body_digest
 			           AND e.model = $17::text AND e.model_version = $18::text AND e.dimension = $19::int)
 			`+sectionFromSQL+paramTouch+embeddedExistsSQL+`
-			ORDER BY ki.uri, sec.ordinal
-			LIMIT $9`, args()...)
+			ORDER BY `+order+`
+			LIMIT $9`, qargs...)
 		if err != nil {
 			return err
 		}
@@ -276,7 +285,7 @@ func vectorLiteral(v []float32) string {
 
 // pendingEmbeddings lists visible, unembedded section texts. Only text that is
 // served today is ever offered to an embedding provider.
-func (s *Service) pendingEmbeddings(ctx context.Context, scope readScope, spec EmbeddingSpec, limit int) ([]PendingSection, error) {
+func (s *Service) pendingEmbeddings(ctx context.Context, scope readScope, spec EmbeddingSpec, after string, limit int) ([]PendingSection, error) {
 	if !spec.Valid() {
 		return nil, errors.New("invalid embedding spec")
 	}
@@ -293,12 +302,13 @@ func (s *Service) pendingEmbeddings(ctx context.Context, scope readScope, spec E
 			SELECT DISTINCT ON (sec.body_digest) sec.body_digest, sec.body
 			`+sectionFromSQL+paramTouch+`
 			  AND NOT sec.legacy
+			  AND sec.body_digest > $20::text
 			  AND NOT EXISTS (SELECT 1 FROM knowledge_embeddings e
 			      WHERE e.workspace_id = ki.workspace_id AND e.content_digest = sec.body_digest
 			        AND e.model = $17::text AND e.model_version = $18::text AND e.dimension = $19::int)
 			ORDER BY sec.body_digest
 			LIMIT $9`,
-			append(scope.args(), []string{}, "", limit, []string{}, s.now(), "", []string{}, []string{}, "", "all", spec.Model, spec.Version, spec.Dim)...)
+			append(scope.args(), []string{}, "", limit, []string{}, s.now(), "", []string{}, []string{}, "", "all", spec.Model, spec.Version, spec.Dim, after)...)
 		if err != nil {
 			return err
 		}
@@ -357,13 +367,13 @@ func (r EvaluationReader) VectorPool(ctx context.Context, q SectionQuery, spec E
 
 // PendingEmbeddings lists served section texts at the active release that have
 // no cached vector for spec.
-func (r PublishedReader) PendingEmbeddings(ctx context.Context, workspace string, spec EmbeddingSpec, limit int) ([]PendingSection, error) {
-	return r.service.pendingEmbeddings(ctx, readScope{workspace: workspace, kind: "published", fixture: r.service.fixture}, spec, limit)
+func (r PublishedReader) PendingEmbeddings(ctx context.Context, workspace string, spec EmbeddingSpec, after string, limit int) ([]PendingSection, error) {
+	return r.service.pendingEmbeddings(ctx, readScope{workspace: workspace, kind: "published", fixture: r.service.fixture}, spec, after, limit)
 }
 
 // PendingEmbeddings lists served section texts of the bound candidate or baseline.
-func (r EvaluationReader) PendingEmbeddings(ctx context.Context, spec EmbeddingSpec, limit int) ([]PendingSection, error) {
-	return r.service.pendingEmbeddings(ctx, r.scope, spec, limit)
+func (r EvaluationReader) PendingEmbeddings(ctx context.Context, spec EmbeddingSpec, after string, limit int) ([]PendingSection, error) {
+	return r.service.pendingEmbeddings(ctx, r.scope, spec, after, limit)
 }
 
 // StoreEmbeddings caches vectors for the workspace of the bound scope.
