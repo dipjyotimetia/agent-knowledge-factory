@@ -194,6 +194,15 @@ func (s *Steps) finishPrepare(ctx context.Context, gapID, base string, files map
 		if err != nil {
 			return Prepared{}, err
 		}
+		if transientAbstain(prop.Conflicts) {
+			// The provider or the budget stopped this attempt, not the evidence.
+			// The stop stays in the gap history, and the gap returns to triaged
+			// so a later attempt can be enqueued for it.
+			next, err = s.Gaps.Transition(ctx, s.Workspace, gapID, domain.StateTriaged, "curator", "transient abstention, requeueable")
+			if err != nil {
+				return Prepared{}, err
+			}
+		}
 		prepared.State = next.State
 		return prepared, nil
 	}
@@ -213,6 +222,19 @@ func (s *Steps) finishPrepare(ctx context.Context, gapID, base string, files map
 	}
 	prepared.State = current.State
 	return prepared, nil
+}
+
+// transientAbstain reports whether the curator stopped for a reason that says
+// nothing about the evidence: the model was unavailable or a budget ran out.
+func transientAbstain(conflicts []string) bool {
+	for _, c := range conflicts {
+		for _, reason := range []string{curator.ReasonModelUnavailable, curator.ReasonBudget} {
+			if c == reason || strings.HasPrefix(c, reason+":") {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 func (s *Steps) upsertProposal(ctx context.Context, prepared Prepared) error {

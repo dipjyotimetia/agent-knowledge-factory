@@ -121,7 +121,7 @@ func (s Store) Starts(ctx context.Context) ([]Input, error) {
 		}
 		if !held && base != "" {
 			var active int
-			if err := tx.QueryRow(ctx, `SELECT count(*) FROM investigation_attempts WHERE workspace_id=$1 AND state IN ('running','review')`, s.Workspace).Scan(&active); err != nil {
+			if err := tx.QueryRow(ctx, `SELECT count(*) FROM investigation_attempts WHERE workspace_id=$1 AND state='running'`, s.Workspace).Scan(&active); err != nil {
 				return err
 			}
 			if _, err := tx.Exec(ctx, `UPDATE investigation_attempts SET state=CASE WHEN legacy_review THEN 'review' ELSE 'running' END,
@@ -294,7 +294,7 @@ func (s Store) Resume(ctx context.Context, id string) (Input, error) {
 			maxConcurrent = 4
 		}
 		var active int
-		if err := tx.QueryRow(ctx, `SELECT count(*) FROM investigation_attempts WHERE workspace_id=$1 AND state IN ('running','review')`, s.Workspace).Scan(&active); err != nil {
+		if err := tx.QueryRow(ctx, `SELECT count(*) FROM investigation_attempts WHERE workspace_id=$1 AND state='running'`, s.Workspace).Scan(&active); err != nil {
 			return err
 		}
 		if active >= maxConcurrent {

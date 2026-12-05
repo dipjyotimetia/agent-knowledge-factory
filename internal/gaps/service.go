@@ -28,9 +28,18 @@ var ErrSecret = errors.New("gap report contained a secret and was rejected")
 // ErrConflict means the state transition is not allowed.
 var ErrConflict = errors.New("gap state transition is not allowed")
 
+// ErrDailyLimit means the reporter filed too many new gaps in the last 24 hours.
+var ErrDailyLimit = errors.New("daily limit of new gap reports reached")
+
+// DefaultMaxNewPerDay is the per-reporter cap on new, non-duplicate gaps.
+const DefaultMaxNewPerDay = 50
+
 // Service is the durable gap store.
 type Service struct {
 	DB *postgres.DB
+	// MaxNewPerDay caps the new gaps one reporter may file in 24 hours. Zero
+	// means DefaultMaxNewPerDay.
+	MaxNewPerDay int
 }
 
 // NewService returns the Postgres-backed gap store.
@@ -149,6 +158,20 @@ func (s *Service) report(ctx context.Context, report domain.GapReport, agentID s
 			gap.State = domain.StateDuplicate
 			gap.CanonicalID = canonical.ID
 			reason = "linked to existing investigation " + canonical.ID
+		} else {
+			// A duplicate starts no curation. Only a new gap counts.
+			limit := s.MaxNewPerDay
+			if limit <= 0 {
+				limit = DefaultMaxNewPerDay
+			}
+			var recent int
+			if err := tx.QueryRow(ctx, `SELECT count(*) FROM gap_reports WHERE workspace_id=$1 AND agent_id=$2
+                AND canonical_gap_id IS NULL AND created_at > now() - interval '24 hours'`, report.WorkspaceID, agentID).Scan(&recent); err != nil {
+				return err
+			}
+			if recent >= limit {
+				return ErrDailyLimit
+			}
 		}
 		if err := insertGap(ctx, tx, gap, agentID, principal, recurrenceOf); err != nil {
 			return err

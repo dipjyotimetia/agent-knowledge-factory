@@ -93,7 +93,7 @@ func (p promptContext) user() string {
 		b.WriteString(UntrustedBlock("agent-suggested-edit-a-hint-not-evidence", string(raw)))
 	}
 	if len(s.Gap.KnowledgeRefs) > 0 {
-		b.WriteString("knowledge refs: " + strings.Join(truncateStrings(s.Gap.KnowledgeRefs, 10, 200), ", ") + "\n")
+		b.WriteString(UntrustedBlock("gap-knowledge-refs", strings.Join(truncateStrings(s.Gap.KnowledgeRefs, 10, 200), ", ")))
 	}
 	fmt.Fprintf(&b, "\nPINNED RELEASE\nbase_release: %s\nbase_sha: %s\nbase_tree_digest: %s\n", s.IC.BaseReleaseID, s.Base.SHA, s.Base.TreeDigest)
 	b.WriteString("\nALLOWED SOURCES (descriptors only, read content with read_evidence)\n")

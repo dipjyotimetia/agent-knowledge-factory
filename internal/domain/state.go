@@ -27,6 +27,9 @@ var transitions = map[string]map[string]bool{
 	StateAwaitingReview: {StateAccepted: true, StateRejected: true, StateFailed: true, StateProposalReady: true},
 	StateAccepted:       {StatePublished: true, StateRejected: true, StateAwaitingReview: true},
 	StatePublished:      {StateVerified: true, StateFailed: true},
+	// A transient abstention (model unavailable, budget exhausted) or an
+	// operator triage reopens a gap closed for lack of evidence.
+	StateInsufficientEvidence: {StateTriaged: true},
 }
 
 // CanTransition reports whether a gap may move from one state to another.
