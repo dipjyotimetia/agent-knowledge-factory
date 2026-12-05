@@ -53,6 +53,9 @@ func (s *Server) reportGap(w http.ResponseWriter, r *http.Request) {
 	case errors.Is(err, gaps.ErrSecret):
 		writeCoded(w, http.StatusBadRequest, "secret_detected", "gap report contained a secret and was rejected")
 		return
+	case errors.Is(err, gaps.ErrDailyLimit):
+		writeCoded(w, http.StatusTooManyRequests, "daily_limit", "daily limit of new gap reports reached")
+		return
 	case err != nil:
 		writeError(w, http.StatusInternalServerError, "gap could not be recorded")
 		return

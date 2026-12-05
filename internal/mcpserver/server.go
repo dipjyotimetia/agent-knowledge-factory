@@ -458,6 +458,8 @@ func (h *handlers) reportError(err error) error {
 	switch {
 	case errors.Is(err, gaps.ErrSecret):
 		return errors.New("gap rejected: secret_detected")
+	case errors.Is(err, gaps.ErrDailyLimit):
+		return errors.New("gap rejected: daily_limit")
 	case errors.Is(err, traces.ErrNotFound), errors.Is(err, domain.ErrInvalidTraceRef):
 		return errors.New("gap rejected: trace_not_found")
 	case errors.Is(err, context.Canceled), errors.Is(err, context.DeadlineExceeded):

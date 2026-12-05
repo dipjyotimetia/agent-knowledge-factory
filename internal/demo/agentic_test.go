@@ -483,8 +483,9 @@ func Test28DAgenticBudgetExhaustionIsVisible(t *testing.T) {
 	if model.callCount() != 2 {
 		t.Fatalf("provider calls = %d, cap is 2", model.callCount())
 	}
+	// A budget stop says nothing about the evidence: the gap is requeueable.
 	current, err := f.gapStore.Status(ctx, f.ws, f.gap.ID)
-	if err != nil || current.State != domain.StateInsufficientEvidence {
+	if err != nil || current.State != domain.StateTriaged {
 		t.Fatalf("gap %+v %v", current, err)
 	}
 	events, err := f.gapStore.Events(ctx, f.ws, f.gap.ID)

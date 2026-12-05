@@ -257,6 +257,43 @@ func Test35ELinkCommandRecordsAnExplicitLinkOnly(t *testing.T) {
 	}
 }
 
+// The retrieval link command records the link the verification gate reads,
+// and only for a case of the configured benchmark.
+func TestLinkRetrievalCommandValidatesCaseAgainstBenchmark(t *testing.T) {
+	bench, err := filepath.Abs(filepath.Join("..", "..", "examples", "banking", "tests", "retrieval-cases.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	h := newReplayHarness(t, "operator:\n  actor_id: ops-alice\ncuration:\n  retrieval_cases: "+bench+"\n")
+	gap := uuid.NewString()
+	if err := h.admin.WithWorkspace(context.Background(), h.ws, func(ctx context.Context, tx pgx.Tx) error {
+		_, err := tx.Exec(ctx, `INSERT INTO gap_reports(id,workspace_id,agent_id,task_kind,category,summary,observed,expected,client_event_id,state,dedupe_signature,failure_signature)
+			VALUES($1::uuid,$2,'a','t','stale-instruction','s','o','e',$1::text,'published',$1::text,$1::text)`, gap, h.ws)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	out, err := h.run("link", "--config", h.config, "--retrieval", "--gap", gap, "--case", "id-eventid")
+	if err != nil || !strings.Contains(out, `"created":true`) {
+		t.Fatalf("%v %s", err, out)
+	}
+	if out, err = h.run("link", "--config", h.config, "--retrieval", "--gap", gap, "--case", "id-eventid"); err != nil || !strings.Contains(out, `"created":false`) {
+		t.Fatalf("a repeated link: %v %s", err, out)
+	}
+	if _, err = h.run("link", "--config", h.config, "--retrieval", "--gap", gap, "--case", "no-such-case"); err == nil || !strings.Contains(err.Error(), "not in the retrieval benchmark") {
+		t.Fatalf("an unknown case: %v", err)
+	}
+	if _, err = h.run("link", "--config", h.config, "--retrieval", "--gap", uuid.NewString(), "--case", "id-eventid"); err == nil || !strings.Contains(err.Error(), "gap was not found") {
+		t.Fatalf("an unknown gap: %v", err)
+	}
+	var n int
+	if err := h.app.WithWorkspace(context.Background(), h.ws, func(ctx context.Context, tx pgx.Tx) error {
+		return tx.QueryRow(ctx, `SELECT count(*) FROM gap_retrieval_cases WHERE workspace_id=$1 AND gap_id=$2::uuid AND case_id='id-eventid'`, h.ws, gap).Scan(&n)
+	}); err != nil || n != 1 {
+		t.Fatalf("links %d %v", n, err)
+	}
+}
+
 // 35-G: show prints metadata only.
 func Test35GShowCommandPrintsMetadataOnly(t *testing.T) {
 	h := newReplayHarness(t, "operator:\n  actor_id: ops-alice\n")

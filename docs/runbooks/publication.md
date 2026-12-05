@@ -50,7 +50,14 @@ Investigate history divergence in Git before requesting another release.
 
 Only an explicit entry in `gap_retrieval_cases` may establish targeted
 retrieval proof. Link the workspace, gap and case ID before the applicable
-release. An exact published PR without retrieval proof remains published.
+release, as the operator:
+
+```sh
+kfactory eval link --config CONFIG --retrieval --gap GAP_ID --case CASE_ID
+```
+
+The case must exist in the benchmark at `curation.retrieval_cases`. The link is
+append-only and audited. The curator never creates it. An exact published PR without retrieval proof remains published.
 Existing verified gaps carry `legacy-unverified` provenance.
 
 For a revised PR, the gate checks the current immutable head. A change outside
