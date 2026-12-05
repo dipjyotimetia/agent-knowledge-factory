@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -474,5 +475,61 @@ func Test37A_StdioAndRemoteParity(t *testing.T) {
 	want := normalise(callTool(t, stdio, "knowledge.get", map[string]any{"uri": uri}))
 	if !strings.HasPrefix(want, "OK ") {
 		t.Fatalf("stdio baseline failed: %s", want)
+	}
+}
+
+// A tag-narrowed MCP principal presents its authz tags to workspace
+// transactions exactly as the HTTP API does; an untagged one presents none.
+func TestRemoteMCPPresentsPrincipalAuthzTags(t *testing.T) {
+	_, app := testutil.OpenMigrated(t)
+	r := newRig(t, nil)
+	var mu sync.Mutex
+	var seen []string
+	r.store.probe = func(ctx context.Context, ws string) {
+		var got string
+		err := app.WithWorkspace(ctx, ws, func(ctx context.Context, tx pgx.Tx) error {
+			return tx.QueryRow(ctx, `SELECT current_setting('akf.authz_tags', true)`).Scan(&got)
+		})
+		if err != nil {
+			got = "error: " + err.Error()
+		}
+		mu.Lock()
+		seen = append(seen, got)
+		mu.Unlock()
+	}
+	for sub, want := range map[string]string{"tagged-a": "group:finance", "agent-a": ""} {
+		mu.Lock()
+		seen = nil
+		mu.Unlock()
+		s := r.connect(r.token(sub))
+		if res, err := callTool(t, s, "knowledge.get", map[string]any{"uri": "kb://bank/a/one"}); err != nil || res.IsError {
+			t.Fatalf("%s get: %v %v", sub, err, res)
+		}
+		mu.Lock()
+		ok := len(seen) == 1 && seen[0] == want
+		got := append([]string(nil), seen...)
+		mu.Unlock()
+		if !ok {
+			t.Fatalf("%s: workspace transaction saw authz tags %q, want %q", sub, got, want)
+		}
+	}
+}
+
+// Search and get results are marked untrusted, as the context bundle is.
+func TestRemoteMCPMarksSearchAndGetUntrusted(t *testing.T) {
+	r := newRig(t, nil)
+	s := r.connect(r.token("agent-a"))
+	for tool, args := range map[string]map[string]any{
+		"knowledge.search": {"query": "alpha", "revision": "sha-a"},
+		"knowledge.get":    {"uri": "kb://bank/a/one"},
+	} {
+		res, err := callTool(t, s, tool, args)
+		if err != nil || res.IsError {
+			t.Fatalf("%s: %v %v", tool, err, res)
+		}
+		text := toolText(t, res)
+		if !strings.Contains(text, `"untrusted_content":true`) || !strings.Contains(text, retrieval.ContextNotice) {
+			t.Fatalf("%s result is not marked untrusted: %s", tool, text)
+		}
 	}
 }

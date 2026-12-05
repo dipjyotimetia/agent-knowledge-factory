@@ -83,3 +83,25 @@ func TestKeySetFetchDoesNotBlockCachedKeys(t *testing.T) {
 		t.Fatalf("unknown kid: %v", err)
 	}
 }
+
+// A request whose context is already cancelled must still record its attempt,
+// so cancelled requests cannot be used to defeat the refresh throttle.
+func TestKeySetCancelledRequestStillThrottles(t *testing.T) {
+	var calls atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		calls.Add(1)
+		http.Error(w, "down", http.StatusInternalServerError)
+	}))
+	t.Cleanup(srv.Close)
+	set := newKeySet(srv.URL, srv.Client(), time.Now, time.Hour, time.Hour, 2*time.Hour)
+	cancelled, cancel := context.WithCancel(context.Background())
+	cancel()
+	for range 3 {
+		if _, _, err := set.lookup(cancelled, "k1"); !errors.Is(err, errJWKSUnavailable) {
+			t.Fatalf("lookup: %v", err)
+		}
+	}
+	if n := calls.Load(); n != 1 {
+		t.Fatalf("key set fetched %d times within the refresh interval, want 1", n)
+	}
+}

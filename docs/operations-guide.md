@@ -589,7 +589,7 @@ Bearer token: `Authorization: Bearer <token>`. The token's workspace is the only
 | `GET /v1/knowledge?uri=&revision=` | bearer | One item. |
 | `GET /v1/gaps` | bearer | `{"gaps":[...]}`. |
 | `GET /v1/gaps/{id}` | bearer | One gap. |
-| `POST /v1/gaps/{id}/approval` | bearer | A reviewer or curator may signal rejection or enqueue a merge hint. The merge hint returns HTTP 202 and an operation ID. The worker checks the exact PR through the forge. |
+| `POST /v1/gaps/{id}/approval` | bearer | A reviewer may signal rejection. A reviewer or curator may enqueue a merge hint. The merge hint returns HTTP 202 and an operation ID. The worker checks the exact PR through the forge. |
 | `GET /v1/proposals` | bearer | Latest 50 proposals: id, decision, approval status, pull request URL. |
 | `GET /v1/evaluations` | bearer, curator or reviewer | Latest 50 evaluation runs: id, phase, passed, failed, critical regressions. Agents get 403. |
 | `GET /v1/review` | bearer, curator or reviewer | Read-only view of gaps, proposals, evaluations and evidence metadata for the workspace. Agents get 403: it spans other agents' gaps. |
