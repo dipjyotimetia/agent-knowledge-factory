@@ -163,6 +163,11 @@ func TestSignOffKeepsScripts(t *testing.T) {
 	if !SignOffRequired(script) {
 		t.Fatal("a shebang was treated as ordinary memory")
 	}
+	for _, p := range []string{".github/CODEOWNERS", ".github/workflows/ci.yml", ".github/pull_request_template.md", "CODEOWNERS", "Makefile", "Dockerfile", "cmd/main.go", "web/app.ts", "notes/run.sh", "notes/data.json", "notes/noext", "AGENTS.md"} {
+		if !SignOffRequired(Proposal{Decision: DecisionUpdate, TargetPaths: []string{p}}) {
+			t.Fatalf("%s was auto-mergeable", p)
+		}
+	}
 	nested := Proposal{Decision: DecisionUpdate, TargetPaths: []string{"skills/payment-retry/references/topic.md"}}
 	if !SignOffRequired(nested) {
 		t.Fatal("a path under skills was auto-mergeable")

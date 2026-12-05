@@ -66,6 +66,11 @@ func (g *GitHub) VerifyPublicationRules(ctx context.Context, policy RulesPolicy)
 	if len(missing) > 0 {
 		return fmt.Errorf("%w: missing %s", ErrUnprotected, strings.Join(missing, ","))
 	}
+	if !policy.AutoMergeNonSkill {
+		if err := checkHumanReviewRule(have["pull_request"]); err != nil {
+			return err
+		}
+	}
 	if policy.AutoMergeNonSkill {
 		if err := checkPullRequestRule(have["pull_request"]); err != nil {
 			return err
@@ -144,6 +149,23 @@ func checkPullRequestRule(rule branchRule) error {
 	}
 	if params.Approvals != 0 {
 		return fmt.Errorf("%w: required approvals must be 0 so non-skill changes are not waiting on a blanket review", ErrUnprotected)
+	}
+	return nil
+}
+
+// checkHumanReviewRule is the pull request rule with auto-merge off: a person
+// must approve every change, either as a counted approval or as a code owner.
+// A pull request rule that requires neither lets any status-green PR merge.
+func checkHumanReviewRule(rule branchRule) error {
+	var params struct {
+		Approvals int  `json:"required_approving_review_count"`
+		Owners    bool `json:"require_code_owner_review"`
+	}
+	if len(rule.Parameters) == 0 || json.Unmarshal(rule.Parameters, &params) != nil {
+		return fmt.Errorf("%w: pull request rule has no parameters", ErrUnprotected)
+	}
+	if params.Approvals < 1 && !params.Owners {
+		return fmt.Errorf("%w: the pull request rule requires no approving review", ErrUnprotected)
 	}
 	return nil
 }

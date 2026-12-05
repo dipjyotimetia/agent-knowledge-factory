@@ -13,10 +13,37 @@ import (
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/curator"
 )
 
+func TestAdmitRefusesUnconfirmedRiskyBlockedAndNonNoteChanges(t *testing.T) {
+	policy := AutoMergePolicy{Enabled: true, MaxFiles: 5, MaxBytes: 1024}
+	note := map[string]string{"events/note.md": "The limit is 10.\n"}
+	base := AutoMergeRequest{Policy: policy, Decision: curator.DecisionUpdate, EvalPassed: true, EvidencePinned: true, Risk: "low", Blocked: func(string) bool { return false }}
+	if reason, ok := admit(base, note, 20); !ok {
+		t.Fatalf("baseline refused: %s", reason)
+	}
+	for name, mutate := range map[string]func(*AutoMergeRequest){
+		"acknowledge":      func(r *AutoMergeRequest) { r.NeedsConfirmation = true },
+		"risk":             func(r *AutoMergeRequest) { r.Risk = "medium" },
+		"risk-empty":       func(r *AutoMergeRequest) { r.Risk = "" },
+		"withdrawn":        func(r *AutoMergeRequest) { r.Blocked = func(p string) bool { return p == "events/note.md" } },
+		"withdrawal-check": func(r *AutoMergeRequest) { r.Blocked = nil },
+	} {
+		req := base
+		mutate(&req)
+		if reason, ok := admit(req, note, 20); ok || reason == "" {
+			t.Fatalf("%s was admitted", name)
+		}
+	}
+	for _, p := range []string{".github/CODEOWNERS", ".github/workflows/ci.yml", "CODEOWNERS", "Makefile", "Dockerfile", "main.go", "web/app.ts"} {
+		if reason, ok := admit(base, map[string]string{p: "x\n"}, 2); ok || reason != "skill-signoff" {
+			t.Fatalf("%s = %s %v", p, reason, ok)
+		}
+	}
+}
+
 func TestAdmitRefusesSkillsAndOpenGates(t *testing.T) {
 	policy := AutoMergePolicy{Enabled: true, MaxFiles: 5, MaxBytes: 1024}
 	note := map[string]string{"events/note.md": "The limit is 10.\n"}
-	req := AutoMergeRequest{Policy: policy, Decision: curator.DecisionUpdate, EvalPassed: true, EvidencePinned: true}
+	req := AutoMergeRequest{Policy: policy, Decision: curator.DecisionUpdate, EvalPassed: true, EvidencePinned: true, Risk: "low", Blocked: func(string) bool { return false }}
 	if reason, ok := admit(req, note, len(note["events/note.md"])); !ok || reason != "" {
 		t.Fatalf("note = %s %v", reason, ok)
 	}
@@ -115,7 +142,7 @@ func TestRequestNonSkillAutoMergeGates(t *testing.T) {
 	t.Cleanup(srv.Close)
 	gh := &GitHub{BaseURL: srv.URL, Owner: "acme", Repo: "knowledge", Token: "token", HTTP: srv.Client()}
 	policy := AutoMergePolicy{Enabled: true, MaxFiles: 5, MaxBytes: 4096}
-	base := AutoMergeRequest{Policy: policy, Number: 7, HeadSHA: sha, Decision: curator.DecisionUpdate, EvalPassed: true, EvidencePinned: true}
+	base := AutoMergeRequest{Policy: policy, Number: 7, HeadSHA: sha, Decision: curator.DecisionUpdate, EvalPassed: true, EvidencePinned: true, Risk: "low", Blocked: func(string) bool { return false }}
 
 	off := base
 	off.Policy.Enabled = false
