@@ -107,7 +107,7 @@ func main() {
 	configPath := flag.String("config", os.Getenv("AKF_CONFIG"), "path to a YAML config file")
 	mcpMode := flag.Bool("mcp", false, "also serve the knowledge MCP server on stdio")
 	flag.Parse()
-	log := slog.New(slog.NewTextHandler(os.Stderr, nil))
+	log := slog.New(logHandler(os.Getenv("AKF_LOG_FORMAT")))
 	cfg, err := config.Load(*configPath, os.Getenv)
 	if err != nil {
 		log.Error("config", "err", err)
@@ -350,4 +350,12 @@ func serveHTTP(ctx context.Context, log *slog.Logger, addr string, handler http.
 	}
 	// ListenAndServe returns as soon as Shutdown starts; wait for it to finish.
 	<-shutdownDone
+}
+
+// logHandler returns a JSON handler when format is "json" and text otherwise.
+func logHandler(format string) slog.Handler {
+	if format == "json" {
+		return slog.NewJSONHandler(os.Stderr, nil)
+	}
+	return slog.NewTextHandler(os.Stderr, nil)
 }

@@ -1,0 +1,64 @@
+{{- if .Values.worker.enabled }}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ .Release.Name }}-worker
+  labels:
+    {{- include "akf.labels" . | nindent 4 }}
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: akf
+      app.kubernetes.io/instance: {{ .Release.Name }}
+      app.kubernetes.io/component: worker
+  template:
+    metadata:
+      labels:
+        {{- include "akf.labels" . | nindent 8 }}
+        app.kubernetes.io/component: worker
+    spec:
+      securityContext:
+        {{- include "akf.podSecurityContext" . | nindent 8 }}
+      containers:
+        - name: factory-worker
+          image: {{ include "akf.image" . | quote }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          command: ["/factory-worker"]
+          env:
+            {{- include "akf.commonEnv" . | nindent 12 }}
+            - name: AKF_DATABASE_URL
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.env.databaseUrlSecret }}
+                  key: {{ .Values.env.databaseUrlKey }}
+            - name: TEMPORAL_ADDRESS
+              value: {{ .Values.worker.temporalAddress | quote }}
+            - name: TEMPORAL_NAMESPACE
+              value: {{ .Values.worker.temporalNamespace | quote }}
+            {{- if .Values.otlpEndpoint }}
+            - name: OTEL_SERVICE_NAME
+              value: factory-worker
+            {{- end }}
+          {{- if .Values.env.extraSecret }}
+          envFrom:
+            - secretRef:
+                name: {{ .Values.env.extraSecret }}
+          {{- end }}
+          resources:
+            {{- toYaml .Values.resources | nindent 12 }}
+          securityContext:
+            {{- include "akf.containerSecurityContext" . | nindent 12 }}
+          volumeMounts:
+            - name: config
+              mountPath: /config
+              readOnly: true
+            - name: tmp
+              mountPath: /tmp
+      volumes:
+        - name: config
+          configMap:
+            name: {{ include "akf.configMapName" . }}
+        - name: tmp
+          emptyDir: {}
+{{- end }}

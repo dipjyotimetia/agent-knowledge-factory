@@ -9,8 +9,9 @@ Curation waits on human review. The wait has to survive process restarts, and a 
 
 ## Decision
 
-- The curator workflow is a Temporal workflow (`go.temporal.io/sdk` v1.51.0).
+- The curator workflow is a Temporal workflow (`go.temporal.io/sdk` v1.52.0).
 - Model calls, GitHub calls, and database writes are activities.
+- Publication is not an activity. It runs in lease-fenced worker loops (`pollPublications` in `cmd/factory-worker/main.go`) that claim durable operations from Postgres.
 - The workflow version is recorded with Temporal's `GetVersion` gate so the approval wait can evolve.
 - A synchronous runner may call the same activity methods in tests and in the local demo. It is not a second policy implementation.
 - Publication runs only after an activity observes the merge commit on the knowledge repository's default branch. The curator client has no merge method.

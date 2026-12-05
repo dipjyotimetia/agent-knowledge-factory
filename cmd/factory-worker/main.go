@@ -41,7 +41,7 @@ import (
 )
 
 func main() {
-	log := slog.New(slog.NewTextHandler(os.Stderr, nil))
+	log := slog.New(logHandler(os.Getenv("AKF_LOG_FORMAT")))
 	log.Info("factory-worker", "version", buildinfo.Version)
 	if len(os.Args) > 1 && os.Args[1] == "--check" {
 		return
@@ -558,4 +558,12 @@ func pollPublications(ctx context.Context, log *slog.Logger, service *publicatio
 			notePublication(log, err)
 		}
 	}
+}
+
+// logHandler returns a JSON handler when format is "json" and text otherwise.
+func logHandler(format string) slog.Handler {
+	if format == "json" {
+		return slog.NewJSONHandler(os.Stderr, nil)
+	}
+	return slog.NewTextHandler(os.Stderr, nil)
 }

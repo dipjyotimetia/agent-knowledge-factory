@@ -3,60 +3,70 @@ kind: Deployment
 metadata:
   name: {{ .Release.Name }}-factoryd
   labels:
-    app.kubernetes.io/name: akf
-    app.kubernetes.io/instance: {{ .Release.Name }}
-    akf.workspace: {{ .Values.workspaceId | quote }}
+    {{- include "akf.labels" . | nindent 4 }}
 spec:
   replicas: {{ .Values.replicaCount }}
   selector:
     matchLabels:
       app.kubernetes.io/name: akf
       app.kubernetes.io/instance: {{ .Release.Name }}
+      app.kubernetes.io/component: factoryd
   template:
     metadata:
       labels:
-        app.kubernetes.io/name: akf
-        app.kubernetes.io/instance: {{ .Release.Name }}
-        akf.workspace: {{ .Values.workspaceId | quote }}
+        {{- include "akf.labels" . | nindent 8 }}
+        app.kubernetes.io/component: factoryd
     spec:
+      securityContext:
+        {{- include "akf.podSecurityContext" . | nindent 8 }}
       containers:
         - name: factoryd
-          image: "{{ .Values.image.repository }}:{{ .Values.image.tag }}"
+          image: {{ include "akf.image" . | quote }}
           imagePullPolicy: {{ .Values.image.pullPolicy }}
-          args: ["-config", "/config/config.yaml"]
+          command: ["/factoryd"]
           ports:
             - name: http
               containerPort: 8080
           env:
-            - name: AKF_WORKSPACE_ID
-              value: {{ .Values.workspaceId | quote }}
+            {{- include "akf.commonEnv" . | nindent 12 }}
+            # The pre-install and pre-upgrade job owns migrations.
+            - name: AKF_MIGRATE_ON_START
+              value: "0"
             - name: AKF_DATABASE_URL
               valueFrom:
                 secretKeyRef:
                   name: {{ .Values.env.databaseUrlSecret }}
                   key: {{ .Values.env.databaseUrlKey }}
             {{- if .Values.otlpEndpoint }}
-            - name: OTEL_EXPORTER_OTLP_ENDPOINT
-              value: {{ .Values.otlpEndpoint | quote }}
             - name: OTEL_SERVICE_NAME
               value: factoryd
             {{- end }}
-            {{- if .Values.env.embeddingSecret }}
-            - name: AKF_EMBEDDING_API_KEY
-              valueFrom:
-                secretKeyRef:
-                  name: {{ .Values.env.embeddingSecret }}
-                  key: {{ .Values.env.embeddingSecretKey }}
-            {{- end }}
+          {{- if .Values.env.extraSecret }}
+          envFrom:
+            - secretRef:
+                name: {{ .Values.env.extraSecret }}
+          {{- end }}
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: http
           readinessProbe:
             httpGet:
               path: /readyz
               port: http
+          resources:
+            {{- toYaml .Values.resources | nindent 12 }}
+          securityContext:
+            {{- include "akf.containerSecurityContext" . | nindent 12 }}
           volumeMounts:
             - name: config
               mountPath: /config
               readOnly: true
+            - name: tmp
+              mountPath: /tmp
       volumes:
         - name: config
           configMap:
-            name: {{ .Values.config.existingConfigMap | default (printf "%s-config" .Release.Name) }}
+            name: {{ include "akf.configMapName" . }}
+        - name: tmp
+          emptyDir: {}
