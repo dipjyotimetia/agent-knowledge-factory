@@ -189,8 +189,10 @@ func TestGateArmNotesModeAndVectorDegradation(t *testing.T) {
 		t.Fatalf("%+v", a)
 	}
 	b := arm{modes: map[string]bool{}}
+	// New candidate sections are embedded only after promotion, so an
+	// incomplete index must not block the gate.
 	b.note(retrieval.SearchResponse{Mode: "vector", Warnings: []string{"vector-index-incomplete"}})
-	if !b.degraded {
+	if b.degraded {
 		t.Fatalf("%+v", b)
 	}
 }

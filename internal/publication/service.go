@@ -468,7 +468,9 @@ func (s *Service) benchmarkGate(ctx context.Context, b evaluations.Benchmark, ba
 		return "", err
 	}
 	// Arms that ranked in different modes, or a candidate whose vector path
-	// degraded where the baseline's did not, are not comparable.
+	// was unavailable where the baseline's was not, are not comparable. An
+	// incomplete candidate index is expected: only the active release is
+	// embedded, so new sections have no vectors until after promotion.
 	if !maps.Equal(cand.modes, prior.modes) || (cand.degraded && !prior.degraded) {
 		return "evaluation-suite", nil
 	}
@@ -481,13 +483,13 @@ func (s *Service) benchmarkGate(ctx context.Context, b evaluations.Benchmark, ba
 // arm records how one side of the benchmark was answered.
 type arm struct {
 	modes    map[string]bool // the response modes seen
-	degraded bool            // a vector-unavailable or vector-index-incomplete warning
+	degraded bool            // a vector-unavailable warning
 }
 
 func (a *arm) note(res retrieval.SearchResponse) {
 	a.modes[res.Mode] = true
 	for _, w := range res.Warnings {
-		if strings.HasPrefix(w, "vector-unavailable") || w == "vector-index-incomplete" {
+		if strings.HasPrefix(w, "vector-unavailable") {
 			a.degraded = true
 		}
 	}
