@@ -44,3 +44,18 @@ func TestGroundEditsKeyShapedLinesNeedFrontmatterAndSafeKeys(t *testing.T) {
 		}
 	}
 }
+
+// The generated stamp may move forward without a quote, never back: an older
+// stamp would make stale verifications look current.
+func TestGroundEditsGeneratedStampMovesOnlyForward(t *testing.T) {
+	const old = "generated: {by: 'agent:extractor', at: \"2026-06-01T00:00:00Z\"}\n"
+	const file = "---\ntitle: Movement\n" + old + "---\n\nSome existing text here.\n"
+	later := "generated: {by: 'agent:extractor', at: \"2026-07-01T00:00:00Z\"}\n"
+	if v := groundFile(t, file, old, later); v != nil {
+		t.Fatalf("a forward stamp was refused: %v", v)
+	}
+	earlier := "generated: {by: 'agent:extractor', at: \"2025-01-01T00:00:00Z\"}\n"
+	if v := groundFile(t, file, old, earlier); v == nil || v.Code != curator.CodeUnsupported {
+		t.Fatalf("a backward stamp was accepted: %v", v)
+	}
+}

@@ -655,7 +655,24 @@ func supportEdit(edit Edit, base string, claims []Claim, quotes, whole map[strin
 			return violate(CodeUnsupported, "a removed sentence has no grounded replacement")
 		}
 	}
+	// The generated stamp anchors which verifications are current. An
+	// ungrounded rewrite may move it forward, never back.
+	for _, gone := range removed {
+		if !generatedLineRE.MatchString(gone) {
+			continue
+		}
+		for _, add := range added {
+			if generatedLineRE.MatchString(add) && generatedAt(add) < generatedAt(gone) {
+				return violate(CodeUnsupported, "the generated stamp moves backwards")
+			}
+		}
+	}
 	return nil
+}
+
+func generatedAt(line string) string {
+	_, at, _ := strings.Cut(line, `at: "`)
+	return strings.TrimSuffix(at, `"}`)
 }
 
 // extended reports whether a supported added sentence keeps every word of a
