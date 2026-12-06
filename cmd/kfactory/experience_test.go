@@ -94,8 +94,8 @@ traces:
 	if out, err = run("import", "--config", config(true), "--format", "otel-json", "--file", write("otel.json", otel)); err != nil || !strings.Contains(out, `"accepted":2`) {
 		t.Fatalf("otel import = %q %v", out, err)
 	}
-	if out, err = run("import", "--config", config(true), "--format", "trace-json", "--run-id", "run-cli", "--file", write("trace.json", `{"turns":[{"role":"user","text":"hello"}]}`)); err != nil || !strings.Contains(out, `"accepted":1`) {
-		t.Fatalf("trace import = %q %v", out, err)
+	if _, err = run("import", "--config", config(true), "--format", "trace-json", "--file", file); err == nil {
+		t.Fatal("the removed trace-json format was accepted")
 	}
 	if _, err = run("import", "--config", config(true), "--format", "csv", "--file", file); err == nil {
 		t.Fatal("unknown format accepted")
@@ -114,10 +114,10 @@ traces:
 			return err
 		}
 		return tx.QueryRow(ctx, `SELECT count(*) FROM audit_events WHERE workspace_id=$1 AND action='experience-import' AND actor='operator'`, workspace).Scan(&imports)
-	}); err != nil || failure != 1 || imports < 4 {
+	}); err != nil || failure != 1 || imports < 3 {
 		t.Fatalf("persisted state: failure=%d audited imports=%d %v", failure, imports, err)
 	}
-	if stats, err := run("stats", "--config", config(true)); err != nil || !strings.Contains(stats, `"events":5`) {
+	if stats, err := run("stats", "--config", config(true)); err != nil || !strings.Contains(stats, `"events":4`) {
 		t.Fatalf("stats = %q %v", stats, err)
 	}
 }

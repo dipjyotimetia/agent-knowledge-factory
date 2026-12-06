@@ -12,7 +12,7 @@
 //	raw batch  -> DecodeBatch  -> DecodeEvent (strict, versioned, sanitised)
 //	           -> Store.Commit (one transaction: dedup, ownership, rate limit,
 //	              append events/links/receipts, reduce touched runs)
-//	adapters (FromOTelJSON, FromTranscript) emit Envelope values that enter
+//	the FromOTelJSON adapter emits Envelope values that enter
 //	the same pipeline, so there is one validation path.
 //
 // Downstream consumers read through Store.ListEvents (cursor ordered by

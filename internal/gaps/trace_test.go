@@ -126,7 +126,7 @@ func Test24TraceScopeExpiryAndRetention(t *testing.T) {
 		t.Fatalf("deleted trace: %v", err)
 	}
 	report.TraceRef = nil
-	if _, err := svc.Report(ctx, report, "legacy"); err != nil {
-		t.Fatalf("trace-free legacy caller: %v", err)
+	if _, err := svc.Report(ctx, report, "fixture"); err != nil {
+		t.Fatalf("trace-free caller: %v", err)
 	}
 }

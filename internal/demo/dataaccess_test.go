@@ -250,7 +250,7 @@ func Test32FDeterministicDescriptorFlowThroughTheAttemptPath(t *testing.T) {
 		t.Fatalf("branch content: %v %v", err, names)
 	}
 	if _, ok := branch["events/data-access.md"]; ok {
-		t.Fatal("the legacy fixed path was written")
+		t.Fatal("the shared fixed path was written")
 	}
 	if _, err = f.forge.HumanMerge(1); err != nil {
 		t.Fatal(err)

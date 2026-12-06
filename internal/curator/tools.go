@@ -461,7 +461,7 @@ func NewKnowledgeIndex(base BaseView) *KnowledgeIndex {
 		switch {
 		case strings.HasSuffix(p, "/SKILL.md"):
 			kind = "skill"
-		case meta["type"] == "DataAccess" || meta["type"] == "data-access":
+		case meta["type"] == "DataAccess":
 			kind = "data-access"
 		}
 		title := meta["title"]

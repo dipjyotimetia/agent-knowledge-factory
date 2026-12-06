@@ -99,7 +99,6 @@ func standardTree() map[string]string {
 		"data-access/payments/movement-events.md": page("movement-events", "payments", "kafka", "kafka.consume", "topic-read", "movement.lifecycle.v2", "", "stable", day(-10), day(80)),
 		"data-access/ledger/ledger-entry.md":      page("ledger-entry", "ledger", "grpc", "grpc.call", "grpc-read", "ledger-service", "acme.ledger.v1.Ledger/GetEntry", "stable", day(-10), day(80)),
 		"data-access/payments/transfer-status.md": page("transfer-status", "payments", "temporal", "temporal.query", "workflow-query", "transfer-workflow", "get_transfer_status", "stable", day(-10), day(80)),
-		"notes/legacy-query.md":                   "---\ntype: DataAccess\ntitle: Legacy advisory query guide\nstatus: stable\n---\n\n# Legacy\n\nRead the warehouse table for ledger lookups.\n",
 		"notes/plain.md":                          "---\ntype: Note\ntitle: Plain note about movement and ledger lookups\nstatus: stable\n---\n\nMovement and ledger lookups are described elsewhere.\n",
 	}
 }
@@ -211,31 +210,6 @@ func Test32DGetReturnsActiveRevisionProvenanceAndTypedMetadata(t *testing.T) {
 	}
 }
 
-// 32-C: a legacy DataAccess page keeps being found, but as advice. It has no
-// typed contract and says so.
-func Test32CLegacyPageIsAdvisoryAndNotAValidatedContract(t *testing.T) {
-	ctx := context.Background()
-	svc, _ := daFixture(t, "da-c", standardTree())
-	item, err := svc.Get(ctx, "da-c", "kb://da/notes/legacy-query", "")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if item.ItemType != "data-access" || item.DataAccess != nil {
-		t.Fatalf("a legacy page was presented as a structured contract: %+v", item)
-	}
-	found := false
-	for _, w := range item.Warnings {
-		found = found || w == "legacy-unstructured"
-	}
-	if !found {
-		t.Fatalf("warnings = %v", item.Warnings)
-	}
-	hits, err := svc.Search(ctx, "da-c", "legacy advisory query guide", "data-access", 5)
-	if err != nil || len(hits) == 0 || hits[0].URI != "kb://da/notes/legacy-query" || hits[0].DataAccess != nil {
-		t.Fatalf("hits = %+v %v", hits, err)
-	}
-}
-
 // 32-D: a contract of another workspace is not readable and not searchable,
 // and a workspace's own contract is not visible from the other.
 func Test32DContractsAreWorkspaceIsolated(t *testing.T) {
@@ -341,8 +315,8 @@ func Test32DOverdueReviewIsServedWithAWarning(t *testing.T) {
 	}
 }
 
-// 32-B and 32-C: an invalid or incomplete contract can neither be indexed nor
-// staged, so it can never become a candidate or a published item.
+// 32-B and 32-C: an invalid, incomplete or missing contract can neither be
+// indexed nor staged, so it can never become a candidate or a published item.
 func Test32BInvalidContractIsNotIndexed(t *testing.T) {
 	ctx := context.Background()
 	admin, app := testutil.OpenMigrated(t)
@@ -353,6 +327,8 @@ func Test32BInvalidContractIsNotIndexed(t *testing.T) {
 		"credential":   strings.Replace(good, "payments-read-policy", "env:KAFKA_PASSWORD", 1),
 		"unknown tool": strings.Replace(good, "kafka.consume", "kafka.firehose", 1),
 		"no provider":  strings.Replace(good, "  provider: kafka\n", "", 1),
+		"no contract":  "---\ntype: DataAccess\ntitle: Advisory query guide\nstatus: stable\n---\n\n# Guide\n\nRead the warehouse table for ledger lookups.\n",
+		"alias type":   strings.Replace(good, "type: DataAccess", "type: data-access", 1),
 	}
 	root := writeTree(t, map[string]string{"data-access/ok.md": good})
 	mustWorkspace(t, admin, postgres.Workspace{ID: "da-bad", DisplayName: "bad", KnowledgeRepo: "k", KnowledgeRoot: root})
@@ -424,7 +400,7 @@ func Test32ERetrievalCallsNothingAndStoresNoSecretsOrRows(t *testing.T) {
 			metas = append(metas, m)
 		}
 		return rows.Err()
-	}); err != nil || len(metas) != 4 {
+	}); err != nil || len(metas) != 3 {
 		t.Fatalf("metadata rows = %d err=%v", len(metas), err)
 	}
 	for _, m := range metas {
@@ -436,9 +412,9 @@ func Test32ERetrievalCallsNothingAndStoresNoSecretsOrRows(t *testing.T) {
 	}
 }
 
-// 32-C: the banking fixture page was migrated to structured metadata and stays
+// 32-C: the banking fixture page carries structured metadata and stays
 // retrievable by the question the evaluation suite asks and by its body.
-func Test32CBankingFixtureMigratedKeepsRetrievalCompatible(t *testing.T) {
+func Test32CBankingFixtureKeepsRetrievalCompatible(t *testing.T) {
 	ctx := context.Background()
 	admin, app := testutil.OpenMigrated(t)
 	reset(t, "da-banking")

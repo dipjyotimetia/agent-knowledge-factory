@@ -112,7 +112,6 @@ const (
 	ChannelExperience Channel = "experience"
 	ChannelPRDiff     Channel = "pr-diff"
 	ChannelReviewer   Channel = "reviewer"
-	ChannelLegacy     Channel = "legacy"
 )
 
 // Classifier names who made a classification.
@@ -208,7 +207,6 @@ type Record struct {
 	ReceivedAt     time.Time      `json:"received_at"`
 	ExpiresAt      *time.Time     `json:"expires_at,omitempty"`
 	Screen         string         `json:"screen"`
-	Legacy         bool           `json:"legacy,omitempty"`
 	ContentRemoved bool           `json:"content_removed,omitempty"`
 	Observation    string         `json:"observation,omitempty"`
 	Class          Classification `json:"classification"`

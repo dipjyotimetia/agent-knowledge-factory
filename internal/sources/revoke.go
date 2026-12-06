@@ -58,11 +58,9 @@ type RevokeResult struct {
 //     the shared decision function reads. A single-object revocation marks the
 //     object's links revoked, permanently, for every release that has them.
 //  2. It counts the items of the active release that cite the source. If the
-//     active release has no manifest it first tries to build one from the
-//     index the release was installed with, which succeeds only when every
-//     cited resource resolves to a registered source. If it still cannot
-//     identify the affected items, it holds the workspace and disables
-//     retrieval rather than guessing.
+//     active release has no manifest it cannot identify the affected items,
+//     so it holds the workspace and disables retrieval rather than guessing.
+//     It never builds a manifest after the fact.
 //  3. It increments the publication generation, which fences every staged
 //     promotion that was validated before the revocation.
 //  4. It purges retained snapshot bodies when asked, and rejects the
@@ -106,8 +104,8 @@ func RevokeTx(ctx context.Context, tx pgx.Tx, workspace string, req RevokeReques
 	} else {
 		// Links that exist now are revoked for good. The object is remembered
 		// as revoked, and BuildLinksTx revokes links created later for any
-		// release installed before this event, so a legacy release that is
-		// linked after the fact cannot bring the old content back.
+		// release installed before this event, so links written after the
+		// fact cannot bring the old content back.
 		if _, err := tx.Exec(ctx, `UPDATE knowledge_source_links SET link_state='revoked', revoked_at=clock_timestamp(), revocation_id=$4
 			WHERE workspace_id=$1 AND source_id=$2 AND location=$3 AND link_state='active'`, workspace, req.SourceID, req.Location, eventID); err != nil {
 			return res, err
@@ -130,13 +128,6 @@ func RevokeTx(ctx context.Context, tx pgx.Tx, workspace string, req RevokeReques
 		complete, err := HasManifestTx(ctx, tx, workspace, releaseID)
 		if err != nil {
 			return res, err
-		}
-		if !complete {
-			built, err := BuildLinksTx(ctx, tx, workspace, releaseID, sha, ManifestBackfilled)
-			if err != nil {
-				return res, err
-			}
-			complete = built.Complete
 		}
 		res.LinksComplete = complete
 		if complete {
