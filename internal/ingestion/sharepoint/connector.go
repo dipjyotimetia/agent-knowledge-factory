@@ -432,7 +432,12 @@ func (c *Connector) snapshot(ctx context.Context, ref ingestion.ImmutableSourceR
 	if err != nil {
 		return ingestion.Snapshot{}, err
 	}
-	perm := ingestion.PermissionState{Status: ingestion.PermissionGranted, Proof: ingestion.ProofProvider, CheckedAt: c.now(), Code: "ok", AuthzTags: []string{}}
+	// A site page has no item permission list on the Graph v1.0 sitePage
+	// resource this connector reads, so its ACL cannot be mapped. It is
+	// stored as acl:unknown, which no caller can present: a page is hidden
+	// unless the operator sets acl: workspace-open. It is never treated as
+	// visible to the whole workspace.
+	perm := ingestion.PermissionState{Status: ingestion.PermissionGranted, Proof: ingestion.ProofProvider, CheckedAt: c.now(), Code: "ok", AuthzTags: []string{akfsource.TagACLUnknown}}
 	if drive != "" {
 		tags, err := c.itemTags(ctx, drive, item)
 		if err != nil {
@@ -459,7 +464,8 @@ func (c *Connector) Metadata(ctx context.Context, ref ingestion.SourceRef) (inge
 }
 
 // Permissions reads Graph permissions for a drive item. A site page has no
-// item ACL in this connector and stays untagged. Unknown is not an allow.
+// item ACL in this connector and is tagged acl:unknown, the same as its
+// snapshot. Unknown is not an allow.
 func (c *Connector) Permissions(ctx context.Context, ref ingestion.SourceRef) (ingestion.PermissionState, error) {
 	state := ingestion.PermissionState{CheckedAt: c.now(), AuthzTags: []string{}}
 	if ref.Location != "" {
@@ -482,6 +488,8 @@ func (c *Connector) Permissions(ctx context.Context, ref ingestion.SourceRef) (i
 			return state, nil
 		}
 		state.AuthzTags = tags
+	} else if strings.Contains(ref.Location, "/pages/") {
+		state.AuthzTags = []string{akfsource.TagACLUnknown}
 	}
 	return state, nil
 }

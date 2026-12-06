@@ -103,11 +103,13 @@ type Source struct {
 	SitePath string   `yaml:"site_path,omitempty" json:",omitempty"`
 	DriveIDs []string `yaml:"drive_ids,omitempty" json:",omitempty"`
 	Auth     string   `yaml:"auth,omitempty" json:",omitempty"`
-	// ACL is "workspace" (default) or "mapped". Mapped enforces authz_tags:
-	// a tagged object is visible only to a caller whose tags overlap, and a
-	// caller with no tags does not see it. Empty tags still do not hide the
-	// object. Unset means workspace, which is today's decision.
+	// ACL is "workspace" (default), "mapped" or "workspace-open". See
+	// source_acl.go. A tagged object is visible only to a caller whose tags
+	// overlap unless the operator sets workspace-open.
 	ACL string `yaml:"acl,omitempty" json:",omitempty"`
+	// DefaultAuthzTags restrict every object of a GitHub, Notion or Slack
+	// source to callers that present an overlapping tag. See source_acl.go.
+	DefaultAuthzTags []string `yaml:"default_authz_tags,omitempty" json:",omitempty"`
 }
 
 // Source limits. They bound a single sync run and cannot be raised by config.
@@ -253,10 +255,8 @@ func (s Source) Validate() error {
 	if s.WorkspaceShareable && (s.Provider == "notion" || s.Provider == "slack") && s.ShareableUntil == "" {
 		return fmt.Errorf("source %s: %s has no permission API, so workspace_shareable needs an expiring attestation (shareable_until)", s.ID, s.Provider)
 	}
-	switch s.ACL {
-	case "", "workspace", "mapped":
-	default:
-		return fmt.Errorf("source %s: acl must be workspace or mapped", s.ID)
+	if err := s.validateACL(); err != nil {
+		return err
 	}
 	if s.WebhookSecretRef != "" {
 		if _, err := akfsource.ParseSecretRef(s.WebhookSecretRef); err != nil {
@@ -301,16 +301,6 @@ func (s Source) validateSharePoint() error {
 		}
 	}
 	return nil
-}
-
-// ACLEnforced reports whether item tags restrict callers. SharePoint maps
-// permissions by default. An explicit acl: workspace leaves the workspace
-// decision unchanged.
-func (s Source) ACLEnforced() bool {
-	if s.ACL == "workspace" {
-		return false
-	}
-	return s.ACL == "mapped" || (s.ACL == "" && s.Provider == "sharepoint")
 }
 
 // Extractor is an explicit deterministic contract extractor. It is data, so a

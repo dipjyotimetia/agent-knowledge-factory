@@ -81,14 +81,14 @@ func denyReason(ctx context.Context, tx pgx.Tx, workspace string, ref Ref) strin
 	case expired:
 		return "expired"
 	}
-	var enforced bool
+	var open bool
 	var tagged int
-	err = tx.QueryRow(ctx, `SELECT c.acl_enforced, coalesce((SELECT cardinality(o.authz_tags) FROM source_objects o
+	err = tx.QueryRow(ctx, `SELECT c.acl_untagged_open AND NOT c.acl_enforced, coalesce((SELECT cardinality(o.authz_tags) FROM source_objects o
 		WHERE o.workspace_id=c.workspace_id AND o.source_id=c.source_id AND o.location=$3), 0)
-		FROM source_connections c WHERE c.workspace_id=$1 AND c.source_id=$2`, workspace, ref.SourceID, ref.Location).Scan(&enforced, &tagged)
+		FROM source_connections c WHERE c.workspace_id=$1 AND c.source_id=$2`, workspace, ref.SourceID, ref.Location).Scan(&open, &tagged)
 	if err == nil && tagged > 0 {
 		caller, _ := currentTags(ctx, tx)
-		if enforced || caller != "" {
+		if !open || caller != "" {
 			return "tag-mismatch"
 		}
 	}
