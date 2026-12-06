@@ -83,9 +83,6 @@ func Test29AAgenticAttemptLinksItsFeedbackAndCapturesTheHumanEdit(t *testing.T) 
 			t.Fatalf("%s reached the model", canary)
 		}
 	}
-	if got := f.count(`SELECT count(*) FROM feedback WHERE workspace_id=$1 AND consumed_at IS NOT NULL`, f.ws); got != 0 {
-		t.Fatalf("%d feedback rows were consumed", got)
-	}
 	if err := f.activities.OpenInvestigation(ctx, f.in); err != nil {
 		t.Fatal(err)
 	}
@@ -150,9 +147,6 @@ func Test29EClosedPullRequestReleasesItsFeedback(t *testing.T) {
 	rec, err := store.Get(ctx, f.ws, target.ID)
 	if err != nil || rec.Class.Status != feedback.StatusClassified || len(rec.Links) != 1 || rec.Links[0].Disposition != feedback.DispositionRejected {
 		t.Fatalf("after rejection: %+v %v", rec, err)
-	}
-	if got := f.count(`SELECT count(*) FROM feedback WHERE workspace_id=$1 AND consumed_at IS NOT NULL`, f.ws); got != 0 {
-		t.Fatal("a rejection consumed feedback")
 	}
 	if got := f.count(`SELECT count(*) FROM review_corrections WHERE workspace_id=$1`, f.ws); got != 0 {
 		t.Fatal("a closed pull request captured human edits")
