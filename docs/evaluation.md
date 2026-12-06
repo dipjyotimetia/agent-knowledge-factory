@@ -45,7 +45,7 @@ A retrieval case that moves from fail to pass says a page came back. It never st
 
 **Splits.** A scenario's linked case is explicitly linked to the gap by a reviewer, and is the case that proves it. A held-out case is never shown to the curator and is never linked. Held-out here means not used to write the change through the factory. The cases, fixtures and pages were written together, so a held-out improvement shows that the harness separates a stale release from a reviewed one, not that an agent generalises. One held-out prompt was edited once during authoring so retrieval reaches its page; the case failed on the baseline before and after the edit.
 
-**Result of the reference run.** The table is read from `demo-report.json` of a run on this branch (PostgreSQL 18 in Docker, Temporal dev server, fixture runner, one repetition). Re-run to reproduce: the stable digest of two runs is equal (`Test38GRerunIsDeterministic`).
+**Result of the reference run.** The table is read from `demo-report.json` of a run on this branch (recorded on PostgreSQL 18 in Docker before the move to 19 in [ADR 0022](adr/0022-postgresql-19-and-ann-recall.md), Temporal dev server, fixture runner, one repetition). Re-run to reproduce: the stable digest of two runs is equal (`Test38GRerunIsDeterministic`).
 
 | Scenario | Execution passes, baseline to candidate (of 19) | Linked case | Held-out case | Retrieval case | Gap |
 |---|---|---|---|---|---|

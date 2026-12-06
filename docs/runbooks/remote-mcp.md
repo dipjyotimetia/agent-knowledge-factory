@@ -104,7 +104,7 @@ err = c.WithRun(ctx, akf.RunOptions{TaskKind: "payment-limits"}, func(ctx contex
 ```
 
 - Typed `Search`, `Get`, `Context`, `ReportGap`, `SubmitFeedback`, `GapStatus`, `SubmitEvents`, and `WithRun`. Errors are `*akf.Error` with a stable `Code`; use `errors.Is` with `ErrRevisionChanged`, `ErrRateLimited`, `ErrForbidden`, `ErrUnauthenticated`, `ErrNotFound`, `ErrUnavailable`.
-- Retries (default 2, honouring `Retry-After`) apply only to idempotent requests: reads, `ReportGap` (the client fixes `ClientEventID` before the first attempt), `SubmitEvents` (every event has a `ClientEventID`), and `SubmitFeedback` only with a `SourceEventID`. Legacy feedback without one is sent once.
+- Retries (default 2, honouring `Retry-After`) apply only to idempotent requests: reads, `ReportGap` (the client fixes `ClientEventID` before the first attempt), `SubmitEvents` (every event has a `ClientEventID`), and `SubmitFeedback` only with a `SourceEventID`. Feedback without one is sent once, because a replay would be a new observation.
 - The client never changes revision for you: a `Run` pins its release and returns `ErrRevisionChanged` until you call `AcknowledgeRevisionChange`.
 - The token is never stored, logged or sent anywhere but the base URL's host. Redirects are refused. `http://` is accepted only for loopback.
 - A runnable sample with synthetic data and a mock transport is `go run ./examples/sdk`.

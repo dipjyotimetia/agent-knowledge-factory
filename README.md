@@ -60,13 +60,15 @@ Two agents report stale movement-event deduplication guidance, and the second re
 
 ## Documentation
 
+The [documentation index](docs/README.md) lists every guide and runbook by area.
+
 - [Codebase map](docs/codebase-map.md) for one line per package, and [AGENTS.md](AGENTS.md) for contributor and agent rules.
 - [Operations guide](docs/operations-guide.md) for environment variables, workspace setup, CLI commands, and HTTP endpoints.
 - [Bulk import runbook](docs/runbooks/bulk-import.md) to seed a knowledge checkout from existing Markdown, HTML, text, docx and PDF files as draft concepts (`kfactory import`), for review in one pull request.
 - [OpenAPI 3.1 spec](schemas/openapi.yaml) for every `/v1` route, its auth scheme, request and response shapes and the single error shape (`code`, `message`, `request_id`).
 - [Release notifications](docs/runbooks/release-notifications.md) (signed webhooks when a release publishes) and the [review SLA](docs/runbooks/review-sla.md) (escalation of a pull request waiting for review). Both are off unless configured.
 - [Security](docs/security.md) and the [GitHub App runbook](docs/runbooks/github-app.md) before configuring a live knowledge repository or credentials.
-- [Architecture decisions](docs/adr/), and [evaluation](docs/evaluation.md) for design context and coverage.
+- [Architecture decisions](docs/adr/README.md), and [evaluation](docs/evaluation.md) for design context and coverage.
 - [Banking showcase runbook](docs/runbooks/banking-showcase.md) and the [release checklist](docs/release-checklist.md).
 
 Licensed under [Apache-2.0](LICENSE).

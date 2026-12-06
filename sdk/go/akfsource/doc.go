@@ -13,8 +13,10 @@
 // [Allowlist] is the host and path scope the shared transport enforces.
 // [NormalizeTags] turns provider principals into workspace-relative tags.
 // Empty tags do not hide an object. A caller that presents tags sees a tagged
-// object only when the sets overlap. A source that enforces ACLs hides a
-// tagged object from a caller who presents none.
+// object only when the sets overlap. A tagged object is hidden from a caller
+// who presents no tags, in every ACL mode. A source that enforces ACLs
+// (mapped) stores an object with no usable principal as [TagACLUnknown], so
+// no caller sees it.
 //
 // [EvidencePin] is the identity a snapshot must carry before it is stored:
 // source, location, version (or etag) and content digest.

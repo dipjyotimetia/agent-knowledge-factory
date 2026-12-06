@@ -1,0 +1,32 @@
+# Architecture decision records
+
+Each record states one decision, its context and its consequences. A record is
+not rewritten when a later change overrides it. A later record amends or
+supersedes it, or an `Update` section at the end says what no longer applies.
+Read the update sections before you rely on a migration number or an upgrade
+step: migrations 001 to 038 were squashed into the eight baseline files under
+`migrations/`. Numbers without a file were not used.
+
+| ADR | Decision | Amended by |
+|---|---|---|
+| [0001](0001-scope.md) | Scope and source-of-truth boundary | |
+| [0002](0002-knowledge-storage.md) | Knowledge storage: Git for approved knowledge, PostgreSQL for state and index | 0011, 0022 |
+| [0003](0003-security-boundary.md) | Security boundary | 0009 |
+| [0004](0004-search.md) | Search | 0006 |
+| [0005](0005-orchestration.md) | Orchestration | |
+| [0006](0006-retrieval-sections-and-vector.md) | Section retrieval, context assembly and the optional vector path | 0011, 0018 |
+| [0007](0007-streamable-http-mcp.md) | Remote MCP over Streamable HTTP and the agent SDK | |
+| [0008](0008-banking-showcase.md) | The banking showcase is a test-owned, synthetic release gate | |
+| [0009](0009-non-skill-auto-merge.md) | Non-skill memory may auto-merge; skills stay human-signed | |
+| [0010](0010-connector-sdk.md) | Connector SDK and source ACL tags | 0014 |
+| [0011](0011-production-embeddings-and-process-binding.md) | Production embeddings, one process per workspace, and OTLP | 0018, 0022 |
+| [0012](0012-audit-integrity.md) | Keyed, versioned audit chain with external checkpoints | |
+| [0013](0013-control-api-identity.md) | Control API identity, route policy and per-actor limits | |
+| [0014](0014-tagged-objects-restricted-by-default.md) | Tagged source objects are restricted by default | |
+| [0016](0016-retention-pruning-legal-hold-erasure.md) | Release pruning, per-class retention, legal hold and erasure | |
+| [0018](0018-snapshot-reads-and-stored-match-vectors.md) | Snapshot reads, stored match vectors and the text-search configuration | 0022 |
+| [0021](0021-bulk-import.md) | Bulk import is an offline operator converter that writes drafts | |
+| [0022](0022-postgresql-19-and-ann-recall.md) | PostgreSQL 19, the short-pool fallback and the ANN cut | |
+
+To add a record, take the next free number, copy the headings of a recent
+record (Status, Date, Context, Decision, Consequences) and add a row here.

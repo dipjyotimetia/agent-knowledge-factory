@@ -79,9 +79,11 @@ remove a package, update this file. A `*` marks a directory with its own
 | `internal/feedback` | Human feedback classification. |
 | `internal/learning` | Ranked learning hypotheses from sanitized experience. |
 | `internal/learning/{discovery,procedure,steering}` | Candidate detector, procedure mining, steering mining. |
+| `internal/learning/learningtest` | Deterministic experience fixtures for the learning detectors (tests only). |
 | `internal/evaluations` | Scores knowledge against golden cases. |
 | `internal/evaluations/replay` | Execution replay and comparative evaluation. |
 | `internal/metrics/learning` | Learning effectiveness report. |
+| `internal/metrics/learning/metricstest` | Loads the synthetic learning-metrics fixture into a workspace (tests only). |
 | `internal/reviewview` | Proposal and evaluation summaries. |
 
 ## Platform
@@ -94,7 +96,8 @@ remove a package, update this file. A `*` marks a directory with its own
 | `internal/policy` | Input gates that need no database (secret redaction). |
 | `internal/otelx`, `internal/metrics/telemetry` | OTLP export and Prometheus counters. |
 | `internal/buildinfo` | Release version. |
-| `internal/testutil` | Test Postgres, Temporal and a fake OAuth issuer. |
+| `internal/testutil` | Test Postgres (installer, app and operator DSNs) and the Temporal test helper. |
+| `internal/testutil/fakeissuer` | In-process OAuth issuer for tests: serves a JWKS and signs access tokens. |
 
 ## Fixtures, demo and docs
 
@@ -103,6 +106,8 @@ remove a package, update this file. A `*` marks a directory with its own
 | `examples/banking` * | Banking fixture knowledge, corpora and recorded evidence. Synthetic data only. |
 | `examples/sdk` | Minimal agent built on the SDK. |
 | `internal/demo` | Banking learning-cycle and showcase tests (`make demo-v2`). |
+| `internal/demo/showcase` | Data side of the banking showcase: scenario manifest, run report and safety guard. |
+| `internal/demo/cmd/democheck` | Checks the showcase report that `make demo-v2` writes. |
 | `schemas` | JSON schemas and examples, and `openapi.yaml` for the `/v1` HTTP API. |
 | `docs/adr`, `docs/runbooks` | Design decisions and operating procedures. |
 | `deployments` | Compose file, Helm chart and Prometheus alert rules (`deployments/monitoring`). |

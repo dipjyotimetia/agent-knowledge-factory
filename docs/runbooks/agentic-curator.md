@@ -8,7 +8,7 @@ The curator turns a gap and pinned evidence into a reviewable, claim-level propo
 2. **Extract (optional, deterministic).** Configured extractors (`curation.rules`, `curation.extractors`) run first. They need no model. An extractor result is validated by the existing legacy validator and is final when it proposes or escalates.
 3. **Investigate (optional, model).** If extractors abstain and the model is enabled, a loop of at most `max_model_calls` provider calls chooses typed actions. Each reply must be one JSON object `{"action": name, "args": {...}}`. Unknown fields, prose, code fences and trailing data are rejected.
 4. **Validate.** `propose_patch` is rebuilt by the server. Every quote is located in the stored snapshot, hashed and checked against the snapshot digest. Every added sentence must be tied to a verified authoritative quote, a proven token swap or an explicit reviewer acknowledgement. Failures are named codes. A repairable failure gives the model one of three strikes. An unsafe one ends the attempt.
-5. **Decide.** The result is `update`, `create-skill`, `no-change`, `insufficient-evidence` or `escalate`. Only the first two carry edits. The proposal then takes the unchanged path: candidate evaluation, OKF and skill validation, PR, human merge, publication, which re-verifies the spans.
+5. **Decide.** The result is `update`, `create-skill`, `retire`, `no-change`, `insufficient-evidence` or `escalate`. Only the first three carry edits (`retire` writes a tombstone and deletes nothing). The proposal then takes the unchanged path: candidate evaluation, OKF and skill validation, PR, human merge, publication, which re-verifies the spans.
 
 ## Actions
 

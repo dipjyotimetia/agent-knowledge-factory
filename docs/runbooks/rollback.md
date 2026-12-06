@@ -52,8 +52,9 @@ has been revoked since install rejects the target.
 
 If rollback is refused, the pointer is unchanged and the workspace stays held.
 The refusal code tells you why: `unknown-release`, `quarantined`, `invalid-receipt`,
-`tree-mismatch`, `unverifiable` (forge unreachable, retry), `already-active`, or
-`revalidation-<gate>`. Choose an older release and run `status` first.
+`tree-mismatch`, `history-diverged` (the target is no longer an ancestor of the
+default branch), `unverifiable` (forge unreachable, retry), `already-active`,
+`pruned`, `withdrawn`, `source-revoked`, or `revalidation-<gate>`. Choose an older release and run `status` first.
 
 After a successful rollback the workspace stays held at the new generation.
 Pushes to the default branch, reconciliation and a worker restart cannot move

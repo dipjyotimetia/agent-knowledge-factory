@@ -12,7 +12,7 @@ Git is the source of truth for approved knowledge. Postgres holds operational st
 | `factory-worker` | `cmd/factory-worker` | Temporal worker on a workspace-scoped task queue. Dispatches attempts and processes durable release requests. |
 | `kfactory` | `cmd/kfactory` | Operator CLI, including `curate`, `audit verify`, and `publication` (hold, rollback, resume, quarantine). |
 
-MCP and `kfactory gaps report` store gaps and enqueue canonical investigation attempts. The worker opens PRs for human review in GitHub. Signed GitHub events, manual merge hints, periodic reconciliation and `kfactory index` enqueue release operations. See the [architecture guide](architecture.md), [publication runbook](runbooks/publication.md) and [investigation recovery runbook](runbooks/investigation-recovery.md).
+MCP, `POST /v1/gaps` and `kfactory gaps report` store gaps and enqueue canonical investigation attempts. The worker opens PRs for human review in GitHub. Signed GitHub events, manual merge hints, periodic reconciliation and `kfactory index` enqueue release operations. See the [architecture guide](architecture.md), [publication runbook](runbooks/publication.md) and [investigation recovery runbook](runbooks/investigation-recovery.md).
 
 ## 2. Prerequisites
 
@@ -98,7 +98,7 @@ CREATE ROLE akf_app LOGIN PASSWORD 'akf' NOSUPERUSER NOBYPASSRLS;
 GRANT CONNECT ON DATABASE akf TO akf_app;
 ```
 
-The password `akf` is a local default. Do not reuse it outside Compose. `make db-init` creates the same role against a local `akf` database.
+The password `akf` is a local default. Do not reuse it outside Compose. `make db-init` creates the same `akf_app` role and a local `akf_operator` login (same password, local only) against a local `akf` database.
 
 Publication control (KF-25) needs a second role, `akf_operator`. It is a member of `akf_app`, so it can do everything the runtime can, and it is the only role that may lift a publication hold, write quarantines, or record rollback, resume and quarantine events. The runtime role is never a member of it. The baseline migration creates the role without a login if it is missing. Give it a login and a secret password in your own secret manager:
 
@@ -308,6 +308,8 @@ Process environment overrides the YAML file passed with `-config`, `--config`, o
 | `SEARCH_MODE` | Ranking mode on every process: `lexical`, `sections`, `vector` or `hybrid-rrf`. An unknown value stops the process. See [Retrieval](runbooks/retrieval.md) | `lexical` | `sections` |
 | `SEARCH_SECTION_BYTES` | Largest section of an item indexed from now on, 256 to 16384 | `2048` | `1024` |
 | `SEARCH_MIN_COVERAGE` | Share of a query's words a section must match to be returned (0 to 1) | `0.5` | `0.6` |
+| `SEARCH_TEXT_SEARCH_CONFIG` | PostgreSQL text-search configuration (`retrieval.text_search_config`). Must be a `pg_catalog` configuration on the allowlist | `english` | `simple` |
+| `SEARCH_FRESHNESS_WEIGHT`, `SEARCH_AUTHORITY_WEIGHT` | Section-ranking weights, 0 to 10. See [Retrieval](runbooks/retrieval.md) | `0` | `0.5` |
 | `SEARCH_VECTOR_STRICT` | `1` makes an unavailable vector path a 503 `vector_unavailable` instead of a labelled fallback | unset | `1` |
 | `AKF_TEST_ADMIN_DSN` | Installer DSN for `make test` only | local socket `postgres:///akf?host=/var/run/postgresql&sslmode=disable` | the CI Postgres 19 URL |
 | `AKF_TEST_APP_DSN` | API-role DSN for tests | `postgres://akf_app:akf@127.0.0.1:5432/akf?sslmode=disable` | set only if the test role differs |
@@ -375,11 +377,14 @@ File: path in `AKF_CONFIG`. Sample: `examples/banking/config.yaml`.
 | `workspace.default_branch` | Protected branch | `main` |
 | `workspace.retention_days` | Passed to `kfactory init` and stored on the workspace | database column default is 30 |
 | `sources[].id` | Stable source id (`^[a-z0-9][a-z0-9_.-]{0,62}$`). A source without one is not registered and is never authority | |
-| `sources[].provider` | `github` (or empty), `notion` or `slack` | `github` |
+| `sources[].provider` | `github` (or empty), `notion`, `slack` or `sharepoint` | `github` |
 | `sources[].mode` | `pinned` or `tracked` | `pinned` |
 | `sources[].owner`, `repo` | GitHub repository | |
 | `sources[].pin_sha`, `tracked_ref` | GitHub: exactly one, matching `mode` | |
-| `sources[].credential_ref` | `env:NAME` reads that variable. Any other form fails config load | |
+| `sources[].credential_ref` | `env:NAME` reads that variable. `oauth:NAME` reads `AKF_OAUTH_NAME`. Any other form fails config load | |
+| `sources[].tenant_id`, `client_id`, `site_id` (or `site_host` and `site_path`), `drive_ids`, `auth` | SharePoint only, with `mode: tracked`. `auth` is `client_secret` or `certificate` | |
+| `sources[].acl`, `default_authz_tags` | `workspace` or `mapped` (the SharePoint default). A tagged object is visible only to a caller whose tags overlap. See [ADR 0014](adr/0014-tagged-objects-restricted-by-default.md) | `workspace` |
+| `sources[].webhook_secret_ref` | `env:NAME` of the HMAC secret for `POST /v1/sources/{id}/events` | |
 | `sources[].allow_hosts`, `base_url` | Allowed `host[:port]` values and the endpoint. https only, no credentials in the URL. Loopback needs `AKF_DEV` | |
 | `sources[].allow_paths`, `paths`, `channel` | GitHub path prefixes and fetched files, Notion root page ids, Slack channel and pinned message timestamps | |
 | `sources[].classification` | Prefix to `contract`, `policy` or `secondary`. The empty key is the provider default | `secondary` |
@@ -461,6 +466,13 @@ File: path in `AKF_CONFIG`. Sample: `examples/banking/config.yaml`.
 | `review.reviewers`, `review.team_reviewers` | GitHub logins and team slugs requested at escalation (15 in total). Need `escalate_after`. | none |
 | `notifications.webhooks[]` | `name` (lowercase id), `url` (https), `secret` (`env:NAME`). Signed release notifications. See [Release notifications](runbooks/release-notifications.md). | off |
 | `notifications.interval`, `notifications.max_attempts` | Delivery poll interval (`1s` to `1h`) and failed attempts before a delivery is marked failed (1 to 50). Backoff doubles from 30 s to 1 h. | `15s`, `10` |
+| `database.max_conns`, `database.statement_timeout`, `http.read_timeout`, `http.request_timeout` | File equivalents of `AKF_DB_MAX_CONNS`, `AKF_DB_STATEMENT_TIMEOUT`, `AKF_HTTP_READ_TIMEOUT` and `AKF_HTTP_REQUEST_TIMEOUT`. The environment wins | as the variables |
+| `tokens[].authz_tags`, `expires_at`, `not_before` | Source ACL tags of the token's caller, and its validity window | none |
+| `identity.oidc.*` | `enabled`, `issuer`, `audience`, `jwks_url`, `algorithms`, `clock_skew`, `group_claims`, `principals[]`, `group_roles[]`, `group_tags[]`. OIDC bearer tokens on `/v1`. See [Control API identity](runbooks/control-api-identity.md) | off |
+| `identity.rate_limit.*` | `enabled`, `requests_per_minute`, `max_concurrent`: the per-actor quota shared by `/v1` and remote MCP | see the runbook |
+| `publication.auto_merge_non_skill`, `auto_merge_max_files`, `auto_merge_max_bytes` | Opt-in auto-merge of non-skill knowledge, bounded to 0 to 20 files and 0 to 65536 bytes. Skills never auto-merge. See [ADR 0009](adr/0009-non-skill-auto-merge.md) | `false` |
+| `retention.classes`, `keep_releases`, `release_pruning`, `embedding_purge` | Per-class retention windows, release pruning and embedding purge. See [Retention](runbooks/retention.md) | see the runbook |
+| `audit.hmac_key_ref`, `hmac_key_id`, `verify_key_refs` | Keyed audit chain: `env:NAME` of the HMAC key, its id, and older keys kept for verification. `AKF_AUDIT_HMAC_KEY_REF` and `AKF_AUDIT_HMAC_KEY_ID` override the first two. See [Audit](runbooks/audit.md) | unkeyed SHA-256 |
 
 Banking sample budgets and cases: `examples/banking/config.yaml` sets `cases: examples/banking/tests/cases.json`.
 
@@ -522,6 +534,7 @@ Or from a built binary, with the HTTP port moved if 8080 is taken:
 
 ```bash
 AKF_HTTP_ADDR=:8081 AKF_DEV=1 AKF_CONFIG=examples/banking/config.yaml \
+  AKF_DATABASE_URL=postgres://akf_app:akf@127.0.0.1:5432/akf?sslmode=disable \
   TEMPORAL_ADDRESS=localhost:7233 \
   ./bin/factoryd -mcp -config examples/banking/config.yaml
 ```
@@ -551,8 +564,8 @@ Tools (`internal/mcpserver/server.go`):
 |---|---|---|
 | `knowledge.search` | `query`, optional `type` (`concept`, `skill` or `data-access`), optional `limit`, optional `domain`, `task_kind`, `release_session_id` (KF-34), optional `workspace_id` | Published search with the release and rank fields. `workspace_id` must match the process config when it is sent. |
 | `knowledge.context` | `query`, optional `types`, `domain`, `task_kind`, `token_budget`, `release_session_id`, `workspace_id` | KF-34 cited, budgeted section text for the active release, as untrusted data. `status` is `ok`, `no_answer` or `conflicting`. No revision or candidate argument exists. |
-| `knowledge.get` | `uri`, optional `revision`, optional `workspace_id` | One approved item. Empty `revision` is the published SHA. |
-| `knowledge.report_gap` | a gap report object | Stores the gap. Does not change knowledge. Queues an investigation attempt (`InvestigateGapWorkflow`) for the canonical gap when Temporal is configured. |
+| `knowledge.get` | `uri`, optional `revision`, optional `workspace_id` | One approved item from the active release. A `revision`, when set, must equal the active release SHA, otherwise the item is not found. |
+| `knowledge.report_gap` | a gap report object | Stores the gap. Does not change knowledge. Queues an investigation attempt for the canonical gap in the durable queue, unless `AKF_PAUSE_INTAKE=1`. The worker dispatches it to Temporal (`InvestigateGapWorkflow`). |
 | `knowledge.submit_feedback` | `knowledge_uri` (a `kb://` URI), `revision` (a published release), `observation` (at most 4 KiB), optional `agent_run_id`, optional `source_event_id` (idempotency key), optional hints `kind`, `scope`, `scope_id`, `valid_until`, optional `workspace_id` | Stores an observation, never evidence. The reply is only your own acknowledgement (`id`, `status`, `duplicate`). The actor and role are the process binding, and a field that names either is refused. See [Human feedback](#human-feedback-kf-29). |
 | `knowledge.get_gap_status` | `gap_id`, optional `workspace_id` | Returns the gap record and `state`, only for a gap this credential's actor filed. Another actor's gap answers `gap not found`, as over HTTP. |
 
@@ -588,7 +601,7 @@ parked or stuck investigation.
 
 ### CLI
 
-Config and workspace flags are `--config` and `--workspace` on every command that needs them. An empty `--config` uses `AKF_CONFIG`. An empty `--workspace` uses `workspace.workspace_id`.
+Config and workspace flags are `--config` and `--workspace` on every command that needs them. An empty `--config` uses `AKF_CONFIG`. An empty `--workspace` uses `workspace.workspace_id`. `experience import`, `experience stats` and `traces import` take only `--config` and always use `workspace.workspace_id`.
 
 | Command | Purpose |
 |---|---|
@@ -601,13 +614,13 @@ Config and workspace flags are `--config` and `--workspace` on every command tha
 | `kfactory gaps show <id>` | One gap and linked submissions. |
 | `kfactory gaps triage <id> --reason <text>` | Move a `new` gap to `triaged`. |
 | `kfactory gaps report --file <json> --agent cli` | Store a report and enqueue its canonical attempt. |
-| `kfactory curate --gap <id>` | Enqueue an investigation or return its current attempt ID. |
+| `kfactory curate --gap <id>` | Enqueue an investigation or return its current attempt ID. `--resume <attempt-id>` resumes a parked attempt instead. See [Investigation recovery](runbooks/investigation-recovery.md). |
 | `kfactory eval --cases <file>` | Score cases against the published index. Defaults to `curation.cases`. |
 | `kfactory eval replay --baseline <release> --candidate <candidate-id\|release> --dataset <file> --runner fixture\|model --repetitions <n>` | KF-35 operator replay. Replays the dataset against a pinned baseline and a candidate or release, records the trials and a receipt, and prints the report (`--format json\|markdown`, `--out`). `--empty-baseline` compares against no knowledge. `--evaluation-id` makes it idempotent and resumable. `--runner model` is live and needs `--live`, `--repetitions` and `--pass-threshold`. Needs `operator.actor_id`. See [Execution replay](runbooks/execution-replay.md). |
 | `kfactory eval link --gap <id> --case <case-id> --dataset <file>` | Record the explicit link that lets an execution case prove a gap. Immutable, audited, operator only. |
 | `kfactory eval show <comparison-id>` | Receipt and summary of a recorded comparison. Metadata only. |
 | `kfactory metrics learning --from <time> --to <time> [--task-kind <kind>] [--release <sha>] [--breakdown task_kind\|release] --format json\|markdown` | KF-36 learning effectiveness report for the window `[from,to)` in UTC, at most 90 days, default the last 30. Needs `operator.actor_id`. Audited. Prints nothing and fails if the database cannot answer. See [Learning metrics](runbooks/learning-metrics.md). |
-| `kfactory experience import --format native\|otel-json --file <path> [--run-id <id>]` | Operator import of experience events under the configured operator and run owners. Prints counts and reason codes. |
+| `kfactory experience import --format native\|otel-json --file <path>` | Operator import of experience events under the configured operator and run owners. Prints counts and reason codes. |
 | `kfactory experience stats` | Event, run, outcome-coverage and receipt counters for the workspace. |
 | `kfactory learning list [--status eligible] [--kind <kind>] [--cursor <c>] [--limit 100]` | Candidate metadata, 100 per page. `--status eligible` is the quota backlog. |
 | `kfactory learning show <id>` | One candidate and its evidencing event IDs. |
@@ -626,7 +639,12 @@ Config and workspace flags are `--config` and `--workspace` on every command tha
 | `kfactory feedback ingest [--pages 10]` | Store correction text from experience events as feedback. Idempotent per event, and discovery does the same work when it is on. |
 | `kfactory retain --workspace <id>` | Delete old query logs, source snapshots and expired experience content. Keeps audit rows. |
 | `kfactory export --workspace <id>` | Write gap metadata JSON to stdout. Snapshot bodies are omitted. Refuses the payload if it looks like a secret. |
-| `kfactory audit verify --workspace <id>` | Check the hash chain. Prints `audit chain ok`. |
+| `kfactory audit verify --workspace <id> [--checkpoint <file>]` | Check the hash chain, and against stored checkpoints when given. Prints `audit chain ok`. |
+| `kfactory audit checkpoint --workspace <id>` | Print a JSON checkpoint of the chain head (signed when `audit.hmac_key_ref` is set) for write-once storage. See [Audit](runbooks/audit.md). |
+| `kfactory legal-hold status\|set\|clear [--reason <code>] [--yes]` | Show, set or clear the workspace legal hold that suspends retention and pruning. See [Retention](runbooks/retention.md). |
+| `kfactory erasure erase\|export\|apply ...` | Operator erasure of a source object or term, export of the salted-digest ledger, and re-apply after a restore. See [Erasure](runbooks/erasure.md). |
+| `kfactory import <dir-or-file>... --out <checkout>` | Offline bulk import into draft OKF concepts. See [Bulk import](runbooks/bulk-import.md). |
+| `kfactory traces import --file <path> --run-id <id>` | Import a sanitized local trace. See [Traces](runbooks/traces.md). |
 | `kfactory publication status` | Mode, generation, hold reason and actor, active and head SHA, open quarantines, pending operation IDs and proof counts. No content. |
 | `kfactory publication hold --reason <code> --yes` | Stop every promotion. Idempotent. `--expected-generation` is optional here. |
 | `kfactory publication rollback --sha <sha> --reason <code> --expected-generation <n> --yes` | Hold, revalidate a previously installed release under current policy, and serve it. Stays held. `--quarantine-previous` also quarantines the release rolled back from. |
@@ -647,7 +665,7 @@ Bearer token: `Authorization: Bearer <token>`. The token's workspace is the only
 
 The machine-readable contract is [`schemas/openapi.yaml`](../schemas/openapi.yaml) (OpenAPI 3.1). It lists every route below, the auth schemes and the request and response shapes, and references the JSON schemas in `schemas/` where they exist. `internal/api/openapi_test.go` fails when a route is registered without a spec entry or the spec lists a route the server does not serve.
 
-Every error has one shape:
+Every error has one shape, except the 503 from the `/v1` handler deadline, whose body is exactly `{"code":"timeout"}`:
 
 ```json
 {"code": "not_found", "message": "gap not found", "request_id": "3f2c..."}
@@ -662,13 +680,14 @@ Every error has one shape:
 | `POST /v1/github/webhook` | HMAC, not bearer | See section 4. |
 | `GET /v1/workspace` | bearer | Workspace row, including `knowledge_repo` and `published_sha`. |
 | `GET /v1/search?q=&type=&limit=` | bearer | Published search. `q` is required, at most 200 characters. A secret-shaped query is stored as `[redacted]` and returns no hits. |
-| `GET /v1/search?q=&type=&limit=&domain=&task_kind=&release_session_id=` | bearer | The response carries `release_sha`, `release_id`, `release_session_id`, `policy_version`, `ranking_version`, `mode` and `warnings`, and each result a `rank` (and `section_id` in section modes). An unknown `type`, `domain`, `task_kind` or session format is 400 `invalid_request`. A session whose release is no longer active is 409 `revision_changed`. Search always reads the active release; to read a pinned revision use `GET /v1/knowledge`. |
+| `GET /v1/search?q=&type=&limit=&domain=&task_kind=&release_session_id=` | bearer | The response carries `release_sha`, `release_id`, `release_session_id`, `policy_version`, `ranking_version`, `mode` and `warnings`, and each result a `rank` (and `section_id` in section modes). An unknown `type`, `domain`, `task_kind` or session format is 400 `invalid_request`. A session whose release is no longer active is 409 `revision_changed`. Search always reads the active release. A `revision` parameter is refused with 400 `invalid_request`; send `release_session_id` to keep one release across calls. 503 when retrieval is not configured. Results carry `untrusted_content: true` and a `notice`. |
 | `POST /v1/context` | bearer | KF-34 bounded context bundle. Body: `query`, optional `types`, `domain`, `task_kind`, `token_budget` (256 to 8000, default 2000) and `release_session_id`, at most 16 KiB, unknown fields refused. Returns cited section text for the active release. 503 until retrieval is configured. See [Retrieval](runbooks/retrieval.md). |
 | `GET /v1/knowledge?uri=&revision=` | bearer | One item. |
-| `GET /v1/gaps` | bearer | `{"gaps":[...]}`. |
+| `GET /v1/gaps` | bearer | `{"gaps":[...]}`. An agent sees only the gaps its own actor filed. `trace_ref` is never returned. |
+| `POST /v1/gaps` | bearer, agent or curator | Gap intake over HTTP, the same report shape as `knowledge.report_gap`. 503 when intake is not configured. |
 | `GET /v1/gaps/{id}` | bearer | One gap. |
 | `POST /v1/gaps/{id}/approval` | bearer | A reviewer may signal rejection. A reviewer or curator may enqueue a merge hint. The merge hint returns HTTP 202 and an operation ID. The worker checks the exact PR through the forge. |
-| `GET /v1/proposals` | bearer | Latest 50 proposals: id, decision, approval status, pull request URL. |
+| `GET /v1/proposals` | bearer, curator or reviewer (agents get 403) | Latest 50 proposals: id, decision, approval status, pull request URL. |
 | `GET /v1/evaluations` | bearer, curator or reviewer | Latest 50 evaluation runs: id, phase, passed, failed, critical regressions. Agents get 403. |
 | `GET /v1/review` | bearer, curator or reviewer | Read-only view of gaps, proposals, evaluations and evidence metadata for the workspace. Agents get 403: it spans other agents' gaps. |
 | `POST /v1/experience/events` | bearer, agent with actor ID | Batch of up to 100 events and 1 MiB. Per-event receipts. See [Experience ingestion](runbooks/experience-ingestion.md). Disabled answers 503. |
@@ -695,11 +714,11 @@ same ID. Review exact PR mappings and receipt outcomes using the
 
 ### Audit chain
 
-Each audit row stores `prev_hash`, `event_hash`, and `chain_seq` (defined in `migrations/001_foundation.sql`). Every row is hashed. `kfactory audit verify` recomputes the hashes in chain order (`internal/audit/chain.go`). A deleted or rewritten row fails the command. Retention does not delete `audit_events`.
+Each audit row stores `prev_hash`, `event_hash`, and `chain_seq` (defined in `migrations/001_foundation.sql`). Every row is hashed. `kfactory audit verify` recomputes the hashes in chain order (`internal/audit/chain.go`). A rewritten row, or a row deleted before the head, fails the command. Deleting the newest rows is detected only against a stored checkpoint: write `kfactory audit checkpoint` output (signed when `audit.hmac_key_ref` is set) to write-once storage, then run `kfactory audit verify --checkpoint <file>`. See [audit](runbooks/audit.md). Retention does not delete `audit_events`.
 
 ### Retention and export
 
-`workspace.retention_days` is stored by `kfactory init`. The worker and `kfactory retain` delete `query_logs` and `source_snapshots` older than that many days, and the evidence links that pointed at those snapshots. They do not delete audit rows. The `retention:` config block overrides the window per data class, prunes the index rows of old superseded releases and purges unreferenced embeddings. A workspace legal hold (`kfactory legal-hold set`) suspends all of it. See [retention](runbooks/retention.md) and, for data-subject and takedown requests, [erasure](runbooks/erasure.md).
+`workspace.retention_days` is stored by `kfactory init`. The worker and `kfactory retain` delete `query_logs` and `source_snapshots` older than that many days, and the evidence links that pointed at those snapshots. They do not delete audit rows. The `retention:` config block overrides the window per data class, prunes the index rows of old superseded releases and purges unreferenced embeddings. A workspace legal hold (`kfactory legal-hold set`, `status`, `clear`) suspends all of it. See [retention](runbooks/retention.md) and, for data-subject and takedown requests, [erasure](runbooks/erasure.md).
 
 ```bash
 kfactory retain --workspace banking-demo
@@ -754,7 +773,7 @@ Off by default. It learns from success: when several distinct runs of one task p
 
 Feedback is what people say about published knowledge: an agent's `knowledge.submit_feedback`, a correction in an experience event, or an edit a reviewer made to a pull request. It is an observation. It is not evidence, a credential or a source of authority, and it never changes knowledge. Only the curator's evidence validators and a human merge do that. The design is in [architecture](architecture.md#human-feedback) and the controls are in [security](security.md#human-feedback).
 
-**What is stored.** Each row of `feedback` is immutable: `id`, `workspace_id`, `actor_id`, `actor_role`, `channel` (`mcp`, `http`, `experience`, `pr-diff`), `agent_run_id`, `knowledge_uri`, `revision` (the observed release), `source_event_id`, `created_at` (the receive time), a bounded sanitised `observation`, `screen` and `expires_at`. Actor, role and channel are set by the server. `feedback_classifications` is append-only and `feedback_current` is its latest row per feedback. A classification has a `kind`, a `scope` and `scope_id`, `valid_from` and `valid_until`, an `authority`, a `confidence_reason` (a stable code, not a probability), a `status` (`new`, `classified`, `linked`, `dismissed`, `expired`) and the classifier and its version. `proposal_feedback_links` has one row per proposal and feedback with a disposition. `review_corrections` holds the semantic diff of human PR edits.
+**What is stored.** Each row of `feedback` is immutable: `id`, `workspace_id`, `actor_id`, `actor_role`, `channel` (`mcp`, `http`, `experience`, `pr-diff`, `reviewer`), `agent_run_id`, `knowledge_uri`, `revision` (the observed release), `source_event_id`, `created_at` (the receive time), a bounded sanitised `observation`, `screen` and `expires_at`. Actor, role and channel are set by the server. `feedback_classifications` is append-only and `feedback_current` is its latest row per feedback. A classification has a `kind`, a `scope` and `scope_id`, `valid_from` and `valid_until`, an `authority`, a `confidence_reason` (a stable code, not a probability), a `status` (`new`, `classified`, `linked`, `dismissed`, `expired`) and the classifier and its version. `proposal_feedback_links` has one row per proposal and feedback with a disposition. `review_corrections` holds the semantic diff of human PR edits.
 
 **How it is classified.** The deterministic rules (`deterministic-1`) decide first. Text counts as a durable correction (`domain-correction`, `procedure-correction`, `data-access-correction`, workspace scope) only when it holds a correction cue such as "is outdated" or "should be". A task note ("for this task only"), a personal preference ("I prefer"), a temporary exception ("for now", "workaround") and a pull request edit (`review-comment`) are never learnable. Anything unclear is `unknown` with status `new`, which means queued for a person. Client hints (`kind`, `scope`, `scope_id`, `valid_until`) can only narrow. An expiry hint turns a statement into a temporary exception, and a temporary exception without an expiry cannot be used. Team scope is recorded and is not offered to the workspace until a reviewer widens it with the reason `workspace-shareable`. The optional model classifier (`feedback.model_classifier`) is off by default, sees only clean sanitised text the rules left unknown, answers a schema-checked enum and cannot name an authority.
 
@@ -833,24 +852,25 @@ Workflows: `.github/workflows/ci.yml`, `.github/workflows/security.yml`, `.githu
 
 | Job | Workflow | What it does |
 |---|---|---|
-| `test` | `ci.yml` | Postgres 19 service. golangci-lint v2.15.0, `go vet`, `go test -race -count=1 -p 1 ./...`. `AKF_TEST_ADMIN_DSN` is `postgres://akf:akf@127.0.0.1:5432/akf?sslmode=disable`. |
-| `secrets` | `ci.yml` | gitleaks 8.30.0 `detect --redact --exit-code 1` on the full history. No allowlist file. |
+| `test` | `ci.yml` | `pgvector/pgvector:pg19` service. golangci-lint v2.15.0, `go vet`, `deadcode` v0.53.0 diffed against `.github/deadcode.allow`, `go test -race -count=1 -p 1 ./...`. `AKF_TEST_ADMIN_DSN` is `postgres://akf:akf@127.0.0.1:5432/akf?sslmode=disable`. |
+| `secrets` | `ci.yml` | gitleaks 8.30.0 `detect --redact --verbose --exit-code 1` on the full history. `.gitleaks.toml` allowlists only the local sample token `dev-agent-banking` in this guide. |
+| `helm` | `ci.yml` | `helm lint` and `helm template` of `deployments/helm/akf`. |
 | `sast` | `ci.yml` | gosec v2.30.0, `-fmt text -quiet ./...`. |
 | `sbom` | `ci.yml` | `anchore/sbom-action` SPDX JSON, uploaded as an artifact. |
-| `temporal` | `ci.yml` | Postgres 19 plus Temporal auto-setup 1.29.1 with `DB=postgres12`. Waits until port 7233 accepts a connection, then `go test -run 'Live|Test23RestartDuringBankingReviewAndReplay' ./internal/demo/`. |
+| `temporal` | `ci.yml` | Postgres 19 plus Temporal auto-setup 1.29.1 with `DB=postgres12`. Temporal shares the job's Postgres. Waits until port 7233 accepts a connection, then `go test -race -count=1 -p 1 -timeout 30m -run 'Live|Test23RestartDuringBankingReviewAndReplay' ./internal/demo/` with `AKF_REQUIRE_LIVE=1`, which fails the job if a live test skips. |
 | `showcase` | `ci.yml` | Postgres 19 plus Temporal auto-setup. `make demo-v2`: the six synthetic showcase scenarios and a live re-run of A and E, failing on a failed or skipped scenario or test, then archives `demo-report.json` and `demo-report.md` as the `banking-showcase-report` artifact. No secret. |
 | `sandbox` | `sandbox.yml` | Daily at 17:00 UTC and `workflow_dispatch`. Runs only when `RUN_GITHUB_SANDBOX` is `true`. |
-| `govulncheck` | `security.yml` | `govulncheck ./...`. |
+| `govulncheck` | `security.yml` | govulncheck v1.10.0, `govulncheck ./...`. |
 
 The sandbox workflow opens one pinned curator pull request with the GitHub App, reads it, and closes it. `SANDBOX_ADMIN_TOKEN` closes the pull request and deletes the curator branch. The App token is not used for that delete. Notion, Slack and SharePoint tests only read. Turn it on with `RUN_GITHUB_SANDBOX=true`, secrets `SANDBOX_GITHUB_APP_ID`, `SANDBOX_GITHUB_APP_INSTALLATION_ID`, `SANDBOX_GITHUB_APP_PRIVATE_KEY` (GitHub reserves the `GITHUB_` prefix for secret names; the workflow maps them to the `GITHUB_APP_*` variables the factory reads), `SANDBOX_ADMIN_TOKEN`, `SANDBOX_NOTION_TOKEN`, `SANDBOX_SLACK_TOKEN`, optionally `SANDBOX_SHAREPOINT_TENANT_ID`, `SANDBOX_SHAREPOINT_CLIENT_ID`, `SANDBOX_SHAREPOINT_CLIENT_SECRET` and `SANDBOX_SHAREPOINT_SITE_ID` (the SharePoint test skips without them), and variables `SANDBOX_OWNER`, `SANDBOX_REPO`, `SANDBOX_BRANCH`, `SANDBOX_NOTION_PAGE`, `SANDBOX_SLACK_CHANNEL`.
 
-Release runs on tags `v*`. It builds `dist/factoryd`, `dist/factory-worker`, and `dist/kfactory` with `CGO_ENABLED=0`, writes `go version -m` output beside each binary, and signs each blob:
+Release runs on tags `v*`. A `verify` job first requires the tag to be an ancestor of `origin/main`, then runs `go vet` and `go test -race -count=1 -p 1 ./...` against `pgvector/pgvector:pg19`. The `binaries` job then builds `dist/factoryd`, `dist/factory-worker`, and `dist/kfactory` with `CGO_ENABLED=0`, writes `go version -m` output beside each binary, and signs each blob:
 
 ```bash
 cosign sign-blob --yes --bundle dist/factoryd.bundle dist/factoryd
 ```
 
-The same form is used for `factory-worker` and `kfactory`. The job has `id-token: write` for keyless signing. Artifacts upload as `factory-binaries`, including the `.bundle` files. The CI SBOM is the SPDX artifact from the `sbom` job, not a file the release job attaches.
+The same form is used for `factory-worker` and `kfactory`. The job has `id-token: write` for keyless signing. Artifacts upload as `factory-binaries`, including the `.bundle` files. The same job builds `deployments/Dockerfile`, pushes `ghcr.io/<repository>:<tag>` with provenance and an SBOM, and signs the image digest with `cosign sign`. The CI SBOM is the SPDX artifact from the `sbom` job, not a file the release job attaches.
 
 ## 11. Security checklist
 
@@ -862,11 +882,11 @@ The same form is used for `factory-worker` and `kfactory`. The job has `id-token
 - `GITHUB_APP_PRIVATE_KEY` and `GITHUB_WEBHOOK_SECRET` are secret-manager values. The webhook URL is `/v1/github/webhook`.
 - `GITHUB_READONLY_TOKEN` cannot write, and the source allowlist stays on `allow_hosts` and `allow_paths`.
 - Skill scripts are not executed. The sample `scripts/noop.sh` stays an inventory entry.
-- Search does not return draft, deprecated, or superseded documents, and it does not return a SHA other than `published_sha` unless `knowledge.get` is asked for a revision.
+- Search does not return draft, deprecated, or superseded documents, and it reads only the active release (`published_sha`). A `revision` that is not the active SHA is not found, and HTTP search refuses `revision` with 400.
 - `experience.enabled` is false until agent tokens have stable `actor_id` values. `allow_correction_text` stays false unless the privacy guide has been reviewed for the workspace.
 - A secret-shaped search query is redacted. `kfactory export` refuses a secret-shaped payload.
 - `kfactory audit verify` succeeds after deploys and after rollback.
-- Release tags are the cosign-signed blobs from the `v*` workflow. Verify the `.bundle` before you run a downloaded binary.
+- Release tags are the cosign-signed blobs from the `v*` workflow. Verify the `.bundle` before you run a downloaded binary, and the cosign signature of the container image before you deploy it.
 
 ### Manual steps before production
 
@@ -918,7 +938,7 @@ These are settings outside this repository that the code checks or depends on. D
 
 Shipped here: a Helm chart (`deployments/helm/akf`: factoryd, factory-worker, a Service, a ConfigMap and a pre-install migration job, with optional PDBs, a factoryd HPA, a metrics Service, ServiceMonitor and PrometheusRule), stdio MCP, the control API, Postgres full text, GitHub, Notion and Slack read-only sources with incremental sync, drift candidates and revocation (KF-31), structured data-access contracts (KF-32), knowledge lifecycle, claim authority and withdrawal (KF-33), configured deterministic extractors plus an optional bounded model investigation (OpenAI-compatible), pull requests without merge, evaluation gates, hash-chained audit, retention, export, and Temporal Cloud API-key or mTLS dialing.
 
-OTLP export of traces and metrics is off until `OTEL_EXPORTER_OTLP_ENDPOINT` is set ([one process per workspace](runbooks/one-workspace.md)). Experience import still reads a JSON file named by `trace_ref`. Search stays full text unless `SEARCH_MODE` selects another mode (see [Retrieval](runbooks/retrieval.md)). pgvector is required: the baseline migration runs `CREATE EXTENSION vector` and creates `knowledge_ann_embeddings`, so the database must offer the extension (Compose and CI use the `pgvector/pgvector:pg19` image). Lexical search stays the default, and the vector path only answers when an embeddings provider is configured.
+OTLP export of traces and metrics is off until `OTEL_EXPORTER_OTLP_ENDPOINT` is set ([one process per workspace](runbooks/one-workspace.md)). Experience import reads a local OTLP/JSON file given with `--file`; there is no collector. Search stays full text unless `SEARCH_MODE` selects another mode (see [Retrieval](runbooks/retrieval.md)). pgvector is required: the baseline migration runs `CREATE EXTENSION vector` and creates `knowledge_ann_embeddings`, so the database must offer the extension (Compose and CI use the `pgvector/pgvector:pg19` image). Lexical search stays the default, and the vector path only answers when an embeddings provider is configured.
 
 Still deferred:
 

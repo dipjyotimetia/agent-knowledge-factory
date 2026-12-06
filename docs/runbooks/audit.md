@@ -80,8 +80,9 @@ integrity then rests entirely on the write-once store.
 ## Workspace teardown
 
 The runtime and operator roles cannot update or delete audit rows. A
-superuser deletes a workspace's `audit_events` rows and then the workspace
-(`audit_chain_genesis` cascades). Take a final checkpoint and export first if
+superuser deletes a workspace's `audit_events` rows and then the workspace:
+the `audit_events_guard` trigger allows DELETE only for a superuser, and the
+foreign key does not cascade. Take a final checkpoint and export first if
 the records must be retained.
 
 ## Read attribution
