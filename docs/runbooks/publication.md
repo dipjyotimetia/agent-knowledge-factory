@@ -90,3 +90,28 @@ To undo a change that already merged:
 2. If the tree was promoted, run `kfactory publication rollback` (or quarantine) from an operator workstation. The command reads the persisted hold and generation. It is not available on the HTTP API, MCP, or the worker.
 
 The audit actions are `non-skill-auto-merge-enabled`, `non-skill-auto-merge-disabled` and `non-skill-auto-merge-refused`. They record the reason code, the pull request number and counts. They do not record file text. A retire proposal records `knowledge-retire-proposed`.
+
+## Large knowledge repositories
+
+The worker reads a knowledge tree with one tree listing and one tarball
+download of the exact commit, then checks every file against its Git blob ID.
+A 50,000-file corpus is a handful of API calls instead of one call per file.
+If the tarball fails, the worker reads blobs with `AKF_FORGE_BLOB_CONCURRENCY`
+parallel calls and the same checks. See
+[Security: forge tree reads](../security.md#forge-tree-reads).
+
+Caps (`AKF_FORGE_MAX_TREE_NODES`, `AKF_FORGE_MAX_TREE_BYTES`,
+`AKF_FORGE_MAX_FILE_BYTES`) reject a larger tree as `publication-check-failed`
+(`ErrUnsafeTree`). Defaults are 50,000 nodes, 512 MiB and 1 MiB per file.
+
+Memory: a verified tree is held as one in-memory map of path to contents. A
+release can hold the head tree, the active base tree and, for a pull request,
+its base tree; identical Git trees are read once per run. Budget roughly
+3 x `AKF_FORGE_MAX_TREE_BYTES` plus the index build for the worker, or lower
+the cap. Streaming publication off the full map is not done yet.
+
+GitHub rate limits: GETs retry on 5xx and network errors with exponential
+backoff and jitter, and wait for `Retry-After` or `x-ratelimit-reset` on a 403
+or 429 up to `AKF_GITHUB_MAX_RETRY_WAIT`. A longer wait fails the attempt and
+the durable publication operation retries on its own schedule
+(`AKF_PUBLICATION_MAX_ATTEMPTS`).

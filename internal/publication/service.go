@@ -580,7 +580,8 @@ func (s *Service) Process(ctx context.Context) (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	err = s.process(ctx, op)
+	// One run reads head, base and PR base trees; download each Git tree once.
+	err = s.process(publish.WithTreeCache(ctx), op)
 	if err == nil {
 		telemetry.PublicationOperations.Inc(op.trigger, "promoted")
 		return true, nil

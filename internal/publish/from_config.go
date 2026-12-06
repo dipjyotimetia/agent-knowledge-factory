@@ -18,6 +18,10 @@ func GitHubFromConfig(cfg config.Config, lookup func(string) string) (*GitHub, e
 	if cfg.Workspace.KnowledgeOwner == "" || cfg.Workspace.KnowledgeRepo == "" {
 		return nil, fmt.Errorf("set workspace.knowledge_owner and workspace.knowledge_repo")
 	}
+	limits, err := config.LoadForge(lookup)
+	if err != nil {
+		return nil, err
+	}
 	httpClient := &http.Client{Timeout: GitHubTimeout()}
 	client := &GitHub{
 		BaseURL:      firstNonEmpty(lookup("GITHUB_API_URL"), "https://api.github.com"),
@@ -26,6 +30,7 @@ func GitHubFromConfig(cfg config.Config, lookup func(string) string) (*GitHub, e
 		Branch:       cfg.Workspace.DefaultBranch,
 		Installation: lookup("GITHUB_APP_INSTALLATION_ID"),
 		HTTP:         httpClient,
+		Limits:       limits,
 	}
 	if lookup("GITHUB_APP_ID") != "" {
 		client.Tokens = NewAppToken(AppCredentials{

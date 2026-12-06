@@ -274,3 +274,31 @@ The showcase proves safety properties on synthetic material. It is not a securit
 - **No fetch, no execution.** A file URI in `evidence_refs` is stored and never fetched (`E-17`). Skills and fetched documents are bytes. Typed data-access contracts are never executed: the only network the data scenario uses is read-only requests to the fixture contract repository.
 - **Report hygiene.** The report holds counts, digests, revisions and random UUIDs of rows the run then deletes. It holds no credential, source text, raw trace or customer data. `Report.Verify` fails if it holds the sentinel, the test API token or the webhook secret.
 - **Known gap.** `evidence_refs` are not validated for a scheme. They are inert, but a stored `file://` string reaches a reviewer's screen.
+
+## Forge tree reads
+
+Publication indexes only bytes it has checked against Git object IDs.
+
+- The tree listing comes from the recursive tree API, or subtree by subtree
+  when GitHub truncates it. Every path, mode, depth, node and size rule is
+  applied to the listing before any content is read: `SafeTreePath`, regular
+  files `100644`/`100755` only, no symlinks or submodules, no case-insensitive
+  duplicates, depth at most 20, and the `AKF_FORGE_MAX_*` caps.
+- Bytes come from the tarball of the exact commit SHA
+  (`GET /repos/{o}/{r}/tarball/{sha}`), streamed through the same client with
+  a compressed and an uncompressed size cap. Redirects are followed only to the
+  API host or its codeload host over the same scheme. Each file is accepted
+  only when SHA-1 of `blob <len>\0` + content equals the listed blob ID.
+- The archive is untrusted. A symlink, hard link, device or FIFO, a path
+  outside the single archive root or failing `SafeTreePath`, a duplicate or
+  case-colliding path, any entry not in the listing, or a global commit
+  comment for another commit rejects the tree with `ErrUnsafeTree`. A file
+  whose bytes or size differ (for example `export-subst`) or that is missing
+  (`export-ignore`) is not accepted; it is read from the blob API and checked
+  again. A transport or framing failure falls back to blob reads.
+- Only GitHub GETs are retried. Tree, commit, ref, pull request and GraphQL
+  POSTs are sent once; pull request creation stays exactly-once because a lost
+  write is recovered by listing the branch's pull requests and reusing the
+  pinned curator ref.
+- A publication run caches verified trees by Git tree ID in its own context.
+  The cache never outlives the run and returns copies.

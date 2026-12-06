@@ -8,13 +8,19 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"net/url"
 	"path"
 	"regexp"
 	"sort"
 	"strings"
+	"sync"
 	"unicode/utf8"
+
+	"golang.org/x/sync/errgroup"
+
+	"github.com/dipjyotimetia/agent-knowledge-factory/internal/config"
 )
 
 var ErrStaleBase = errors.New("forge default head advanced")
@@ -214,14 +220,26 @@ func (g *GitHub) treeEntries(ctx context.Context, ref, query string) ([]treeEntr
 	return tree.Tree, *tree.Truncated, nil
 }
 
-func (g *GitHub) completeTree(ctx context.Context, ref string) (map[string]string, error) {
+// listedBlob is one file of a verified tree listing.
+type listedBlob struct {
+	path string
+	sha  string
+	size int
+}
+
+// listTree reads the tree listing and applies every path, mode, depth, node
+// and size rule before any content is read. It walks subtrees one by one when
+// the recursive listing is truncated. dirs holds every directory path.
+func (g *GitHub) listTree(ctx context.Context, ref string, limits config.Forge) ([]listedBlob, map[string]bool, error) {
 	entries, truncated, err := g.treeEntries(ctx, ref, "?recursive=1")
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	files := map[string]string{}
+	var blobs []listedBlob
+	dirs := map[string]bool{}
 	seen := map[string]bool{}
-	total, nodes := 0, 0
+	var total int64
+	nodes := 0
 	var walk func([]treeEntry, string, int) error
 	walk = func(list []treeEntry, prefix string, depth int) error {
 		if depth > 20 {
@@ -231,11 +249,12 @@ func (g *GitHub) completeTree(ctx context.Context, ref string) (map[string]strin
 			nodes++
 			name := prefix + entry.Path
 			key := strings.ToLower(name)
-			if nodes > 4000 || strings.Count(name, "/") > 20 || !SafeTreePath(name) || seen[key] || !validSHA(entry.SHA) || (truncated && strings.Contains(entry.Path, "/")) {
+			if nodes > limits.MaxTreeNodes || strings.Count(name, "/") > 20 || !SafeTreePath(name) || seen[key] || !validSHA(entry.SHA) || (truncated && strings.Contains(entry.Path, "/")) {
 				return ErrUnsafeTree
 			}
 			seen[key] = true
 			if entry.Type == "tree" && entry.Mode == "040000" {
+				dirs[name] = true
 				if truncated {
 					children, partial, err := g.treeEntries(ctx, entry.SHA, "")
 					if err != nil {
@@ -250,23 +269,14 @@ func (g *GitHub) completeTree(ctx context.Context, ref string) (map[string]strin
 				}
 				continue
 			}
-			if entry.Type != "blob" || (entry.Mode != "100644" && entry.Mode != "100755") || entry.Size == nil || *entry.Size < 0 || *entry.Size > 1<<20 {
+			if entry.Type != "blob" || (entry.Mode != "100644" && entry.Mode != "100755") || entry.Size == nil || *entry.Size < 0 || *entry.Size > limits.MaxFileBytes {
 				return ErrUnsafeTree
 			}
-			total += *entry.Size
-			if total > 24<<20 {
+			total += int64(*entry.Size)
+			if total > limits.MaxTreeBytes {
 				return ErrUnsafeTree
 			}
-			body, err := g.blob(ctx, entry.SHA)
-			if err != nil {
-				return err
-			}
-			hash := sha1.New() // #nosec G401 -- Recompute the Git blob ID before comparing with the forge response.
-			_, _ = fmt.Fprintf(hash, "blob %d\x00%s", len(body), body)
-			if len(body) != *entry.Size || hex.EncodeToString(hash.Sum(nil)) != entry.SHA {
-				return ErrUnsafeTree
-			}
-			files[name] = body
+			blobs = append(blobs, listedBlob{path: name, sha: entry.SHA, size: *entry.Size})
 		}
 		return nil
 	}
@@ -274,16 +284,95 @@ func (g *GitHub) completeTree(ctx context.Context, ref string) (map[string]strin
 		var partial bool
 		entries, partial, err = g.treeEntries(ctx, ref, "")
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		if partial {
-			return nil, ErrUnsafeTree
+			return nil, nil, ErrUnsafeTree
 		}
 	}
 	if err := walk(entries, "", 0); err != nil {
+		return nil, nil, err
+	}
+	// A recursive listing names a directory's children by full path. Every
+	// file's parent must itself be a listed directory.
+	for _, blob := range blobs {
+		if dir := path.Dir(blob.path); dir != "." && !dirs[dir] {
+			return nil, nil, ErrUnsafeTree
+		}
+	}
+	return blobs, dirs, nil
+}
+
+// completeTree reads every file of the tree ref. When commit is the exact
+// commit whose tree is ref, the bytes come from one tarball download; every
+// file is still checked against its Git blob ID from the listing. Files the
+// tarball lacks, or the whole tree when the tarball cannot be read, are
+// fetched blob by blob with bounded concurrency and checked the same way.
+func (g *GitHub) completeTree(ctx context.Context, ref, commit string) (map[string]string, error) {
+	limits := g.limits()
+	blobs, dirs, err := g.listTree(ctx, ref, limits)
+	if err != nil {
 		return nil, err
 	}
+	files := make(map[string]string, len(blobs))
+	if commit != "" && !limits.DisableTarball && len(blobs) > 0 {
+		if err := g.tarballFiles(ctx, commit, blobs, dirs, files, limits); err != nil {
+			if errors.Is(err, ErrUnsafeTree) || ctx.Err() != nil {
+				return nil, err
+			}
+			// Transport failure: keep what was verified, fetch the rest.
+		}
+	}
+	missing := make([]listedBlob, 0)
+	for _, blob := range blobs {
+		if _, ok := files[blob.path]; !ok {
+			missing = append(missing, blob)
+		}
+	}
+	if err := g.fetchBlobs(ctx, missing, files, limits.BlobConcurrency); err != nil {
+		return nil, err
+	}
+	if len(files) != len(blobs) {
+		return nil, ErrUnsafeTree
+	}
 	return files, nil
+}
+
+// fetchBlobs reads blobs with the blob API, at most concurrency at a time.
+func (g *GitHub) fetchBlobs(ctx context.Context, blobs []listedBlob, files map[string]string, concurrency int) error {
+	if len(blobs) == 0 {
+		return nil
+	}
+	group, gctx := errgroup.WithContext(ctx)
+	group.SetLimit(max(concurrency, 1))
+	var mu sync.Mutex
+	for _, blob := range blobs {
+		group.Go(func() error {
+			body, err := g.blob(gctx, blob.sha)
+			if err != nil {
+				return err
+			}
+			if !blobMatches(body, blob.sha, blob.size) {
+				return ErrUnsafeTree
+			}
+			mu.Lock()
+			files[blob.path] = body
+			mu.Unlock()
+			return nil
+		})
+	}
+	return group.Wait()
+}
+
+// blobMatches recomputes the Git blob ID: SHA-1 of "blob <len>\x00" + content.
+func blobMatches(body, sha string, size int) bool {
+	if len(body) != size {
+		return false
+	}
+	hash := sha1.New() // #nosec G401 -- Recompute the Git blob ID before comparing with the forge listing.
+	_, _ = fmt.Fprintf(hash, "blob %d\x00", len(body))
+	_, _ = io.WriteString(hash, body)
+	return hex.EncodeToString(hash.Sum(nil)) == sha
 }
 
 func (m *Memory) Resolve(context.Context) (Identity, string, error) {
