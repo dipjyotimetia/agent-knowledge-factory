@@ -45,7 +45,7 @@ func EvidenceSnapshotTx(ctx context.Context, tx pgx.Tx, workspace string, in Evi
 			return "", err
 		}
 	}
-	identity := "legacy"
+	identity := "unregistered"
 	if connection != nil {
 		identity = "proven"
 	}

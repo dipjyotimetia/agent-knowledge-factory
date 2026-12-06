@@ -12,7 +12,6 @@ import (
 	"time"
 
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/experience"
-	"github.com/dipjyotimetia/agent-knowledge-factory/internal/traces"
 )
 
 func fixture(t *testing.T, name string) []byte {
@@ -218,29 +217,6 @@ func Test26AOTelRejectsMalformed(t *testing.T) {
 	envelopes, report, err := experience.FromOTelJSON([]byte(bad))
 	if err != nil || report.UnsupportedSpans != 2 || len(envelopes) != 3 {
 		t.Fatalf("err=%v report=%+v events=%d", err, report, len(envelopes))
-	}
-}
-
-// Test26ATranscriptAdapterKeepsNoText: the legacy trace document is reduced to
-// a turn count. No completion is invented.
-func Test26ATranscriptAdapterKeepsNoText(t *testing.T) {
-	doc, err := traces.ImportJSON([]byte(`{"turns":[{"role":"user","text":"private question about account 12345"},{"role":"assistant","text":"answer"}]}`))
-	if err != nil {
-		t.Fatal(err)
-	}
-	envelopes := experience.FromTranscript("run-legacy", doc, fixedNow)
-	out, _ := json.Marshal(envelopes)
-	if strings.Contains(string(out), "private") || strings.Contains(string(out), "answer") {
-		t.Fatalf("transcript text copied: %s", out)
-	}
-	rawEvent, _ := json.Marshal(envelopes[0])
-	d, rej := experience.DecodeEvent(rawEvent, fixedNow, experience.DefaultLimits())
-	if rej != nil || len(envelopes) != 1 || *d.Event.Attributes.TurnCount != 2 {
-		t.Fatalf("rej=%v events=%d", rej, len(envelopes))
-	}
-	s := experience.Reduce("ws", "a", "run-legacy", stored([]experience.Event{d.Event}, fixedNow), fixedNow)
-	if s.Status != "in_progress" || s.Outcome != experience.OutcomeUnknown || s.Complete {
-		t.Fatalf("summary invented a result: %+v", s)
 	}
 }
 

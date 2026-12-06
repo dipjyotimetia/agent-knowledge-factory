@@ -14,6 +14,5 @@
 // conformant and no companion file is needed. The title, description,
 // status, sources and trust events keep their OKF meaning. The contract's
 // "sources" list names the ids of the concept's own OKF sources entries.
-// A DataAccess page without the key is a legacy advisory page: it is served
-// as before and is never presented as a validated structured contract.
+// A DataAccess page without the key is invalid and is refused.
 package dataaccess

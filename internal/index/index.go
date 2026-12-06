@@ -33,9 +33,8 @@ var ErrInvalidQuery = errors.New("invalid search query")
 var ErrNotFound = errors.New("knowledge item not found")
 
 // ErrUnavailable means retrieval is disabled for the workspace. This happens
-// after a quarantine of the active release with no safe release to serve, and
-// for legacy pointers that have no verified release. It is distinct from an
-// empty result so a caller cannot mistake it for "no knowledge".
+// after a quarantine of the active release with no safe release to serve. It
+// is distinct from an empty result so a caller cannot mistake it for "no knowledge".
 var ErrUnavailable = errors.New("retrieval is unavailable")
 
 // Service indexes one workspace at a time.
@@ -130,13 +129,12 @@ type Hit struct {
 	// from section retrieval. The section's text is the Snippet.
 	SectionID   string `json:"section_id,omitempty"`
 	HeadingPath string `json:"heading_path,omitempty"`
-	// Lifecycle is the item's lifecycle metadata (KF-33). It is absent for a
-	// legacy item that carries none. These are the author's statements and the
+	// Lifecycle is the item's lifecycle metadata (KF-33). It is absent for an
+	// item that carries none. These are the author's statements and the
 	// policy version they were checked under, never authority.
 	Lifecycle *LifecycleView `json:"lifecycle,omitempty"`
-	// DataAccess is the typed, validated contract of a structured data-access
-	// page (KF-32). It is absent for every other item and for a legacy
-	// advisory data-access page. It describes access: it holds no rows and
+	// DataAccess is the typed, validated contract of a data-access page
+	// (KF-32). It is absent for every other item. It describes access: it holds no rows and
 	// grants no permission.
 	DataAccess *dataaccess.View `json:"data_access,omitempty"`
 }
@@ -557,7 +555,7 @@ type ReadLog struct {
 	URIs      []string
 }
 
-// maxLoggedURIs bounds item_uris (migration 031 checks the same bound).
+// maxLoggedURIs bounds item_uris (the schema checks the same bound).
 const maxLoggedURIs = 64
 
 func hitURIs(hits []Hit) []string {
@@ -686,13 +684,10 @@ func documents(bundle *okf.Bundle, loaded []*skills.Skill, now time.Time, pol da
 		headings := strings.Join(concept.Headings, "\n")
 		if dataaccess.IsDataAccess(concept) {
 			itemType = "data-access"
-			if contract, has, findings := dataaccess.CheckConcept(concept, nil, pol); !has {
-				// A legacy page stays searchable as advice. It is never
-				// presented as a validated contract.
-				warnings = appendUnique(warnings, "legacy-unstructured")
-			} else if len(dataaccess.Errors(findings)) > 0 {
-				// loadDocs refuses such a bundle. This keeps a contract that
-				// was not validated out of the approved set regardless.
+			if contract, has, findings := dataaccess.CheckConcept(concept, nil, pol); !has || len(dataaccess.Errors(findings)) > 0 {
+				// loadDocs refuses such a bundle, including a page with no
+				// contract. This keeps a contract that was not validated out
+				// of the approved set regardless.
 				approved = false
 				warnings = appendUnique(warnings, "invalid-contract")
 			} else {

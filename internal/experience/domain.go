@@ -77,9 +77,8 @@ type Source string
 
 // Event sources.
 const (
-	SourceNative    Source = "native"
-	SourceOTelJSON  Source = "otel-json"
-	SourceTraceJSON Source = "trace-json"
+	SourceNative   Source = "native"
+	SourceOTelJSON Source = "otel-json"
 )
 
 // KnowledgeRef is an observed reference to knowledge at a release. It is

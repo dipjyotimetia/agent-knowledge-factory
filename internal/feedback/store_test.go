@@ -47,7 +47,7 @@ func Test29ASubmitIsIdempotentPerActorAndKey(t *testing.T) {
 	}
 	a, b := r.submit("agent-a", uri, durable), r.submit("agent-a", uri, durable)
 	if a.ID == b.ID {
-		t.Fatal("legacy submissions without a key must not be de-duplicated")
+		t.Fatal("submissions without a key must not be de-duplicated")
 	}
 	if n := r.count(`SELECT count(*) FROM feedback WHERE workspace_id=$1`, r.ws); n != 4 {
 		t.Fatalf("rows = %d", n)
@@ -82,9 +82,6 @@ func Test29ARelevantFeedbackIsScopedAndNothingIsConsumed(t *testing.T) {
 		if r.get(id).Class.Status == feedback.StatusDismissed {
 			t.Fatalf("%s was consumed or dismissed by a read", id)
 		}
-	}
-	if n := r.count(`SELECT count(*) FROM feedback WHERE workspace_id=$1 AND consumed_at IS NOT NULL`, r.ws); n != 0 {
-		t.Fatalf("%d rows were marked consumed: there is no global consumed marker for new processing", n)
 	}
 	if got := ids(r.relevant([]string{"kb://fixture/unrelated"}, nil)); len(got) != 1 || got[0] != fu.ID {
 		t.Fatalf("unrelated feedback is no longer available: %v", got)

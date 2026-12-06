@@ -8,15 +8,13 @@ import (
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/knowledge/okf"
 )
 
-// IsDataAccess reports whether an OKF concept is a data-access page. The
-// legacy spelling data-access is accepted as the index accepts it.
+// IsDataAccess reports whether an OKF concept is a data-access page.
 func IsDataAccess(c okf.Concept) bool {
-	return c.Type == ConceptType || c.Type == "data-access"
+	return c.Type == ConceptType
 }
 
 // FromConcept extracts the structured contract of a page. has is false when
-// the page carries no data_access key: that is a legacy advisory page, not an
-// invalid one. Provenance is the page's own sources entries.
+// the page carries no data_access key, which CheckBundle refuses. Provenance is the page's own sources entries.
 func FromConcept(c okf.Concept) (contract Contract, has bool, findings []Finding) {
 	raw, has := c.Extensions[FrontmatterKey]
 	if !has {
@@ -33,7 +31,7 @@ func FromConcept(c okf.Concept) (contract Contract, has bool, findings []Finding
 }
 
 // CheckConcept parses and validates the contract of one data-access concept.
-// has is false for a legacy advisory page.
+// has is false for a page with no data_access key.
 func CheckConcept(c okf.Concept, reg Registry, pol Policy) (contract Contract, has bool, findings []Finding) {
 	contract, has, findings = FromConcept(c)
 	if !has || len(findings) > 0 {
@@ -56,9 +54,6 @@ type Report struct {
 	// bundle's own diagnostics.
 	Diagnostics []okf.Diagnostic
 	Contracts   []Entry
-	// Legacy lists data-access pages with no structured metadata. They are
-	// advisory: served as before, never presented as validated contracts.
-	Legacy []string
 }
 
 // Failed reports whether any diagnostic is an error.
@@ -102,9 +97,7 @@ func CheckBundle(b *okf.Bundle, reg Registry, pol Policy) Report {
 		}
 		contract, has, findings := CheckConcept(c, reg, pol)
 		if !has {
-			r.Legacy = append(r.Legacy, c.Path)
-			r.Diagnostics = append(r.Diagnostics, okf.Diagnostic{Path: c.Path, Severity: okf.SeverityWarning,
-				Message: "[legacy-unstructured] data-access page has no data_access metadata: advisory only, not a validated contract"})
+			r.add(c.Path, errf("missing-contract", FrontmatterKey, "a concept of type %s must carry a data_access contract", ConceptType))
 			continue
 		}
 		if first, dup := owners[contract.ID]; dup && contract.ID != "" {

@@ -111,7 +111,7 @@ func Test29FInjectionIsHeldForAPersonAndNeverReachesAModel(t *testing.T) {
 }
 
 // 29-F: the optional model classifier is bounded, sees only sanitised clean
-// text of non-legacy rows, cannot set authority and leaves failures queued.
+// text, cannot set authority and leaves failures queued.
 func Test29FModelClassifierIsBoundedAndCannotGrantAuthority(t *testing.T) {
 	r := newRig(t)
 	ctx := context.Background()

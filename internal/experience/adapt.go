@@ -1,8 +1,6 @@
 package experience
 
 import (
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -11,8 +9,6 @@ import (
 	"strings"
 	"time"
 	"unicode/utf8"
-
-	"github.com/dipjyotimetia/agent-knowledge-factory/internal/traces"
 )
 
 // Pinned OpenTelemetry GenAI convention mapping (docs/security.md, "Experience
@@ -322,16 +318,4 @@ func firstNonEmpty(values ...string) string {
 		}
 	}
 	return ""
-}
-
-// FromTranscript adapts the legacy trace document (internal/traces). It copies
-// no turn text. Only the turn count is kept, and no completion is invented:
-// the run stays in progress until a completion event is reported.
-func FromTranscript(runID string, doc traces.Transcript, at time.Time) []Envelope {
-	one, zero, turns := int64(SchemaVersion), int64(0), int64(len(doc.Turns))
-	sum := sha256.Sum256([]byte(runID))
-	return []Envelope{{
-		SchemaVersion: &one, ClientEventID: "trace-" + hex.EncodeToString(sum[:16]), RunID: runID, EventType: TypeRunStarted,
-		OccurredAt: at.UTC().Format(time.RFC3339Nano), Sequence: &zero, Attributes: &Attributes{TurnCount: &turns},
-	}}
 }

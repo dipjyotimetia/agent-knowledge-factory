@@ -66,8 +66,7 @@ type ClassifyResult struct {
 }
 
 // ClassifyPending asks the model about queued unknown feedback, within the
-// call budget, and appends what it says. A migrated legacy row is never sent: it
-// predates redaction. A provider error leaves the item queued for the next
+// call budget, and appends what it says. A provider error leaves the item queued for the next
 // pass. The output is clamped to the rules: it cannot raise authority, and a
 // temporary exception it suggests still waits for an expiry.
 func (s Store) ClassifyPending(ctx context.Context, workspace string, m ModelClassifier, policy ModelPolicy) (ClassifyResult, error) {
@@ -87,7 +86,7 @@ func (s Store) ClassifyPending(ctx context.Context, workspace string, m ModelCla
 	err := s.DB.WithWorkspace(ctx, workspace, func(ctx context.Context, tx pgx.Tx) error {
 		rows, err := tx.Query(ctx, `SELECT f.id::text, f.knowledge_uri, f.observation, coalesce(f.agent_run_id,''), f.actor_id FROM feedback f
 			JOIN feedback_current c ON (c.workspace_id,c.feedback_id)=(f.workspace_id,f.id)
-			WHERE f.workspace_id=$1 AND f.screen='clean' AND f.content_removed_at IS NULL AND NOT f.legacy AND f.channel <> 'pr-diff'
+			WHERE f.workspace_id=$1 AND f.screen='clean' AND f.content_removed_at IS NULL AND f.channel <> 'pr-diff'
 			  AND c.status='new' AND c.kind='unknown' AND c.classifier='deterministic' AND c.confidence_reason='no-cue'
 			ORDER BY f.created_at, f.id LIMIT $2`, workspace, budget)
 		if err != nil {

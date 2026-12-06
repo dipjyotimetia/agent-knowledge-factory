@@ -10,7 +10,7 @@ import (
 )
 
 const recordColumns = `f.id::text, f.knowledge_uri, f.revision, coalesce(f.agent_run_id,''), f.actor_id, f.actor_role, f.channel, f.source_event_id,
-	f.created_at, f.expires_at, f.screen, f.legacy, f.content_removed_at IS NOT NULL, f.observation,
+	f.created_at, f.expires_at, f.screen, f.content_removed_at IS NOT NULL, f.observation,
 	c.seq, c.kind, c.scope, c.scope_id, c.valid_from, c.valid_until, c.authority, c.confidence_reason, c.status, c.classifier,
 	c.classifier_version, coalesce(c.decided_by,''), c.reason_code, c.note, coalesce(c.policy_owner,''), c.evidence_digest, c.created_at`
 
@@ -18,7 +18,7 @@ func scanRecord(row pgx.Row) (Record, error) {
 	var r Record
 	var channel, kind, scope, authority, status, classifier string
 	err := row.Scan(&r.ID, &r.KnowledgeURI, &r.Revision, &r.RunID, &r.ActorID, &r.ActorRole, &channel, &r.SourceEventID,
-		&r.ReceivedAt, &r.ExpiresAt, &r.Screen, &r.Legacy, &r.ContentRemoved, &r.Observation,
+		&r.ReceivedAt, &r.ExpiresAt, &r.Screen, &r.ContentRemoved, &r.Observation,
 		&r.Class.Seq, &kind, &scope, &r.Class.ScopeID, &r.Class.ValidFrom, &r.Class.ValidUntil, &authority, &r.Class.Reason, &status, &classifier,
 		&r.Class.Version, &r.Class.DecidedBy, &r.Class.ReasonCode, &r.Class.Note, &r.Class.PolicyOwner, &r.Class.EvidenceDigest, &r.Class.CreatedAt)
 	if err != nil {
@@ -87,8 +87,8 @@ func linksOf(ctx context.Context, tx pgx.Tx, workspace, id string) ([]LinkView, 
 }
 
 // Acknowledge returns the only thing a submitting agent may read: its own
-// acknowledgement. Another actor's feedback, a legacy row whose owner is
-// unknown and another workspace's feedback are all ErrNotFound.
+// acknowledgement. Another actor's feedback, a row whose owner is unknown and
+// another workspace's feedback are all ErrNotFound.
 func (s Store) Acknowledge(ctx context.Context, workspace, actor, id string) (Ack, error) {
 	if err := s.ready(); err != nil {
 		return Ack{}, err
@@ -128,7 +128,7 @@ func (f Filter) Valid() bool {
 	return (f.Kind == "" || f.Kind.Valid()) && (f.Scope == "" || f.Scope.Valid()) && (f.Status == "" || f.Status.Valid()) &&
 		(f.Authority == "" || f.Authority.Valid()) && len(f.URI) <= 500 && len(f.RunID) <= 128 &&
 		(f.Channel == "" || f.Channel == ChannelMCP || f.Channel == ChannelHTTP || f.Channel == ChannelExperience || f.Channel == ChannelPRDiff ||
-			f.Channel == ChannelReviewer || f.Channel == ChannelLegacy) &&
+			f.Channel == ChannelReviewer) &&
 		(f.Disposition == "" || f.Disposition == DispositionConsidered || f.Disposition == DispositionCited || f.Disposition == DispositionMerged ||
 			f.Disposition == DispositionRejected || f.Disposition == DispositionSuperseded || f.Disposition == DispositionDuplicate)
 }

@@ -190,7 +190,7 @@ func TestSpecExamplePageIsValid(t *testing.T) {
 }
 
 // 32-A: two different valid contracts coexist, each at a path derived from
-// its own identity, and neither collides with the other or with the legacy
+// its own identity, and neither collides with the other or with one shared
 // fixed path.
 func Test32A_TwoContractsCoexistWithDistinctIdentity(t *testing.T) {
 	r := dataaccess.CheckBundle(bundleOf(t, map[string]string{
@@ -209,7 +209,7 @@ func Test32A_TwoContractsCoexistWithDistinctIdentity(t *testing.T) {
 		}
 		seen[path] = e.Contract.ID
 		if path == "events/data-access.md" {
-			t.Fatal("the legacy fixed path is still derived")
+			t.Fatal("the shared fixed path is still derived")
 		}
 	}
 	if got := dataaccess.PagePath(r.Contracts[0].Contract); got != "data-access/ledger/ledger-entry-lookup.md" {
@@ -563,14 +563,15 @@ func TestReviewDatesAndStaleness(t *testing.T) {
 	})
 }
 
-func TestLegacyPageIsAdvisoryNotAContract(t *testing.T) {
-	legacy := "---\ntype: DataAccess\ntitle: Where to query\nstatus: stable\n---\n\n# Query\n\nRead the outbox.\n"
-	r := dataaccess.CheckBundle(load(t, "events/movement-query.md", legacy), registry(), policy())
-	if r.Failed() {
-		t.Fatalf("a legacy page must stay conformant: %v", r.Diagnostics)
+func TestDataAccessPageWithoutContractIsRefused(t *testing.T) {
+	bare := "---\ntype: DataAccess\ntitle: Where to query\nstatus: stable\n---\n\n# Query\n\nRead the outbox.\n"
+	r := dataaccess.CheckBundle(load(t, "events/movement-query.md", bare), registry(), policy())
+	if !r.Failed() || !codes(r)["missing-contract"] || len(r.Contracts) != 0 {
+		t.Fatalf("a DataAccess page without a contract was accepted: %+v", r)
 	}
-	if len(r.Contracts) != 0 || len(r.Legacy) != 1 {
-		t.Fatalf("legacy page was treated as a contract: %+v", r)
+	alias := mutate(t, kafkaPage, "type: DataAccess", "type: data-access")
+	if ra := dataaccess.CheckBundle(load(t, "x.md", alias), registry(), policy()); !codes(ra)["wrong-type"] {
+		t.Fatalf("the data-access spelling is not a DataAccess page: %v", ra.Diagnostics)
 	}
 	wrong := mutate(t, kafkaPage, "type: DataAccess", "type: Concept")
 	if rr := dataaccess.CheckBundle(load(t, "x.md", wrong), registry(), policy()); !codes(rr)["wrong-type"] {
