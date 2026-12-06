@@ -103,9 +103,8 @@ type Source struct {
 	SitePath string   `yaml:"site_path,omitempty" json:",omitempty"`
 	DriveIDs []string `yaml:"drive_ids,omitempty" json:",omitempty"`
 	Auth     string   `yaml:"auth,omitempty" json:",omitempty"`
-	// ACL is "workspace" (default), "mapped" or "workspace-open". See
-	// source_acl.go. A tagged object is visible only to a caller whose tags
-	// overlap unless the operator sets workspace-open.
+	// ACL is "workspace" (default) or "mapped". See source_acl.go. A tagged
+	// object is visible only to a caller whose tags overlap.
 	ACL string `yaml:"acl,omitempty" json:",omitempty"`
 	// DefaultAuthzTags restrict every object of a GitHub, Notion or Slack
 	// source to callers that present an overlapping tag. See source_acl.go.

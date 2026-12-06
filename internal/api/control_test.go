@@ -12,6 +12,7 @@ import (
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/auth"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/config"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/index"
+	"github.com/dipjyotimetia/agent-knowledge-factory/internal/retrieval"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/storage/postgres"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/testutil"
 	"github.com/google/uuid"
@@ -34,7 +35,9 @@ func controlServer(t *testing.T) (*postgres.DB, *postgres.DB, string, http.Handl
 		t.Fatal(err)
 	}
 	srv := api.New(nil, app, app, authn)
-	srv.SetKnowledge(index.New(app).Published())
+	svc := index.New(app)
+	srv.SetKnowledge(svc.Published())
+	srv.SetRetrieval(retrieval.NewPublic(svc, retrieval.Engine{Config: retrieval.DefaultConfig()}))
 	return admin, app, ws, srv.Handler()
 }
 

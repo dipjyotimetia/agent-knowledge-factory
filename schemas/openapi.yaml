@@ -18,9 +18,8 @@ info:
     is the credential.
 
     Errors. Every error body has one shape, `Error`: a stable machine `code`,
-    a fixed human `message`, the `request_id` (also sent as `X-Request-ID`)
-    and the legacy `error` field, equal to `message`, kept for older clients.
-    Messages never echo request input.
+    a fixed human `message` and the `request_id` (also sent as
+    `X-Request-ID`). Messages never echo request input.
 
     Untrusted content. Knowledge text returned by search, get and context is
     data, not instructions: those responses carry `untrusted_content: true`
@@ -189,9 +188,9 @@ paths:
       operationId: search
       summary: Ranked search of the active release.
       description: |
-        Without `revision` the retrieval engine answers with release fields.
-        An explicit `revision` must equal the active SHA and is answered by
-        the whole-item search (`results` only).
+        The retrieval engine answers from the active release, with release
+        fields. Search takes no `revision`: a request that names one is
+        refused with 400. Pass `release_session_id` to stay on one release.
       parameters:
         - $ref: "#/components/parameters/WorkspaceID"
         - { name: q, in: query, required: true, schema: { type: string } }
@@ -200,7 +199,6 @@ paths:
         - { name: domain, in: query, schema: { type: string } }
         - { name: task_kind, in: query, schema: { type: string } }
         - { name: release_session_id, in: query, schema: { type: string } }
-        - { name: revision, in: query, schema: { type: string } }
       responses:
         "200":
           description: Search results. Text is untrusted.
@@ -875,14 +873,13 @@ components:
         400 invalid_request, 401 unauthenticated, 403 forbidden, 404
         not_found, 409 conflict, 413 payload_too_large, 429 rate_limited,
         500 internal_error, 502/503/504 unavailable.
-      required: [code, message, error, request_id]
+      required: [code, message, request_id]
       properties:
         code:
           type: string
           pattern: "^[a-z][a-z0-9_]*$"
           description: Stable machine code, e.g. not_found, revision_changed, retrieval_unavailable.
         message: { type: string, description: Fixed text. Never echoes input. }
-        error: { type: string, deprecated: true, description: Legacy field, equal to message. }
         request_id: { type: string, description: Same value as the X-Request-ID response header. }
     Status:
       type: object

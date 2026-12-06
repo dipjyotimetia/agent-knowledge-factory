@@ -38,10 +38,9 @@ type WorkspaceReader interface {
 	GetWorkspace(ctx context.Context, id string) (postgres.Workspace, error)
 }
 
-// Knowledge is the published-search surface. It is optional so health tests
-// can construct a server without a database.
+// Knowledge reads one approved item for GET /v1/knowledge. It is optional so
+// health tests can construct a server without a database.
 type Knowledge interface {
-	SearchRevision(ctx context.Context, workspaceID, query, itemType string, limit int, revision string) ([]index.Hit, error)
 	Get(ctx context.Context, workspaceID, uri, revision string) (index.Item, error)
 }
 
@@ -116,8 +115,7 @@ func (s *Server) SetKnowledge(k Knowledge) {
 }
 
 // SetRetrieval attaches ranked search and context assembly. Call it before
-// Handler. Without it the search route keeps its earlier behaviour and the
-// context route answers 503.
+// Handler. Without it the search and context routes answer 503.
 func (s *Server) SetRetrieval(r Retrieval) {
 	s.retrieval = r
 }
@@ -269,9 +267,8 @@ func writeJSON(w http.ResponseWriter, status int, body any) {
 	_ = json.NewEncoder(w).Encode(body)
 }
 
-// writeError writes the one error shape of the API: code, message,
-// request_id and the legacy error field (equal to message) that clients older
-// than the coded shape read. The code is derived from the status, so every
+// writeError writes the one error shape of the API: code, message and
+// request_id. The code is derived from the status, so every
 // caller answers with a stable machine code without naming one.
 func writeError(w http.ResponseWriter, status int, message string) {
 	writeCoded(w, status, codeForStatus(status), message)

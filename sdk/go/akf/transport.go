@@ -94,19 +94,16 @@ func failureFrom(status int, header http.Header, body []byte) *Error {
 	var parsed struct {
 		Code      string `json:"code"`
 		Message   string `json:"message"`
-		Error     string `json:"error"`
 		RequestID string `json:"request_id"`
 	}
 	_ = json.Unmarshal(body, &parsed)
 	e := &Error{Status: status, Code: parsed.Code, Message: parsed.Message, RequestID: parsed.RequestID}
-	if e.Message == "" {
-		e.Message = parsed.Error
-	}
 	if e.Code == "" {
 		e.Code = codeFromStatus(status)
 	}
 	if e.RequestID == "" {
-		// A legacy {"error"} body carries no request_id; the header does.
+		// A non-JSON body (from a proxy, say) carries no request_id; the
+		// header may.
 		e.RequestID = header.Get("X-Request-ID")
 	}
 	if len(e.RequestID) > 128 {

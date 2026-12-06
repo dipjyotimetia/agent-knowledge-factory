@@ -41,7 +41,7 @@ func Test33DMCPDoesNotServeAWithdrawnItem(t *testing.T) {
 	if err := knowledge.Reindex(ctx, ws, "mcp-lc-sha", root); err != nil {
 		t.Fatal(err)
 	}
-	server := mcpserver.New(mcpserver.Deps{WorkspaceID: ws, AgentID: "qe", Reader: knowledge.Published(), Gaps: gaps.NewMemory()})
+	server := mcpserver.New(mcpserver.Deps{WorkspaceID: ws, AgentID: "qe", Reader: knowledge.Published(), Retrieval: publicRetrieval(knowledge), Gaps: gaps.NewMemory()})
 	left, right := mcp.NewInMemoryTransports()
 	ss, err := server.Connect(ctx, left, nil)
 	if err != nil {

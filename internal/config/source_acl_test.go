@@ -18,10 +18,8 @@ func TestSourceACLModes(t *testing.T) {
 		{aclSource("github", ""), false, false},
 		{aclSource("github", "workspace"), false, false},
 		{aclSource("github", "mapped"), true, false},
-		{aclSource("github", "workspace-open"), false, true},
 		{aclSource("sharepoint", ""), true, false},
 		{aclSource("sharepoint", "workspace"), false, false},
-		{aclSource("sharepoint", "workspace-open"), false, true},
 	}
 	for _, c := range cases {
 		if got := c.src.ACLEnforced(); got != c.enforced {
@@ -40,7 +38,7 @@ func TestSourceACLValidation(t *testing.T) {
 	bad := map[string]Source{
 		"unknown mode":         aclSource("github", "open"),
 		"sharepoint defaults":  aclSource("sharepoint", "", "group:finance"),
-		"open with defaults":   aclSource("notion", "workspace-open", "group:finance"),
+		"removed open mode":    aclSource("notion", "workspace-open"),
 		"fail-closed tag":      aclSource("slack", "", "acl:unknown"),
 		"display name":         aclSource("github", "", "Finance Team"),
 		"too many tags":        aclSource("github", "", strings.Split(strings.Repeat("group:x,", 33), ",")[:33]...),

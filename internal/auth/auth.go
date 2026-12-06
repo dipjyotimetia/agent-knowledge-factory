@@ -174,8 +174,8 @@ func (c RequestAuthenticator) reject(err error) {
 	}
 }
 
-// unauthenticated answers 401 in the V2 error shape. The legacy "error" field
-// is kept for clients that read it. The message never echoes the credential.
+// unauthenticated answers 401 in the coded error shape. The message never
+// echoes the credential.
 func unauthenticated(w http.ResponseWriter) {
 	w.Header().Set("WWW-Authenticate", "Bearer")
 	writeAuthError(w, http.StatusUnauthorized, "unauthenticated", "authentication required")
@@ -196,7 +196,7 @@ func writeAuthError(w http.ResponseWriter, status int, code, message string) {
 		id = uuid.NewString()
 	}
 	_ = json.NewEncoder(w).Encode(map[string]string{
-		"code": code, "message": message, "error": message, "request_id": id,
+		"code": code, "message": message, "request_id": id,
 	})
 }
 

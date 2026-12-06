@@ -33,7 +33,6 @@ import (
 
 // Reader is the published knowledge index.
 type Reader interface {
-	SearchRevision(ctx context.Context, workspaceID, query, itemType string, limit int, revision string) ([]index.Hit, error)
 	Get(ctx context.Context, workspaceID, uri, revision string) (index.Item, error)
 }
 
@@ -69,8 +68,8 @@ type Deps struct {
 	AgentID     string
 	ActorID     string
 	Reader      Reader
-	// Retrieval serves ranked search and context assembly. Nil keeps the
-	// earlier search over Reader and leaves knowledge.context unconfigured.
+	// Retrieval serves ranked search and context assembly. It is required:
+	// New panics without it.
 	Retrieval Retrieval
 	Gaps      Reporter
 	// Start begins curation for the canonical gap. Nil skips orchestration.
@@ -80,8 +79,10 @@ type Deps struct {
 }
 
 // New builds the stdio MCP server. The workspace and actor are fixed for the
-// process: stdio is a trusted local principal set by configuration.
+// process: stdio is a trusted local principal set by configuration. It panics
+// when deps.Retrieval is nil: search and context have no other implementation.
 func New(deps Deps) *mcp.Server {
+	requireRetrieval(deps.Retrieval)
 	h := &handlers{
 		log: loggerOr(deps.Logger), reader: deps.Reader, retrieval: deps.Retrieval, gaps: deps.Gaps,
 		fixed: &auth.Verified{
@@ -91,6 +92,14 @@ func New(deps Deps) *mcp.Server {
 		agentID: deps.AgentID, start: deps.Start, startWorkspace: deps.WorkspaceID,
 	}
 	return h.build(nil)
+}
+
+// requireRetrieval stops construction of a server that could not answer
+// knowledge.search or knowledge.context.
+func requireRetrieval(r Retrieval) {
+	if r == nil {
+		panic("mcpserver: Retrieval is required")
+	}
 }
 
 func loggerOr(l *slog.Logger) *slog.Logger {
@@ -270,7 +279,6 @@ func sameWorkspace(v auth.Verified, supplied string) error {
 
 type searchIn struct {
 	Query       string `json:"query" jsonschema:"text to search"`
-	Revision    string `json:"revision,omitempty" jsonschema:"must match the active revision when set"`
 	Type        string `json:"type,omitempty" jsonschema:"concept, skill or data-access"`
 	Limit       int    `json:"limit,omitempty" jsonschema:"maximum results, 1 to 20, default 10"`
 	Domain      string `json:"domain,omitempty" jsonschema:"restrict to items of this lifecycle domain"`
@@ -279,8 +287,8 @@ type searchIn struct {
 	WorkspaceID string `json:"workspace_id,omitempty" jsonschema:"must match the configured workspace when set"`
 }
 
-// searchOut keeps the earlier results field and adds the release the answer came
-// from. Rank orders results and is not a confidence.
+// searchOut is the ranked results and the release the answer came from. Rank
+// orders results and is not a confidence.
 type searchOut struct {
 	ReleaseSHA       string      `json:"release_sha,omitempty"`
 	ReleaseID        string      `json:"release_id,omitempty"`
@@ -312,30 +320,15 @@ func (h *handlers) search(ctx context.Context, req *mcp.CallToolRequest, in sear
 		return nil, searchOut{}, err
 	}
 	workspace := who.Principal.WorkspaceID
-	if h.retrieval != nil && in.Revision == "" {
-		resp, err := h.retrieval.Search(ctx, workspace, retrieval.SearchRequest{
-			Query: in.Query, Type: in.Type, Limit: in.Limit, Domain: in.Domain, TaskKind: in.TaskKind, ReleaseSessionID: in.SessionID,
-		})
-		if err != nil {
-			return nil, searchOut{}, h.retrievalError(err)
-		}
-		return nil, searchOut{ReleaseSHA: resp.ReleaseSHA, ReleaseID: resp.ReleaseID, ReleaseSessionID: resp.ReleaseSessionID,
-			PolicyVersion: resp.PolicyVersion, RankingVersion: resp.RankingVersion, Mode: resp.Mode, Warnings: resp.Warnings, Results: resp.Results,
-			UntrustedContent: true, Notice: retrieval.ContextNotice}, nil
-	}
-	if h.reader == nil {
-		return nil, searchOut{}, errors.New("search is not configured")
-	}
-	if in.Domain != "" || in.TaskKind != "" || in.SessionID != "" {
-		// A filter that cannot be applied is an error. It is never ignored,
-		// because ignoring it would widen what the caller asked for.
-		return nil, searchOut{}, errors.New("domain, task_kind and release_session_id are not supported with revision")
-	}
-	hits, err := h.reader.SearchRevision(ctx, workspace, in.Query, in.Type, in.Limit, in.Revision)
+	resp, err := h.retrieval.Search(ctx, workspace, retrieval.SearchRequest{
+		Query: in.Query, Type: in.Type, Limit: in.Limit, Domain: in.Domain, TaskKind: in.TaskKind, ReleaseSessionID: in.SessionID,
+	})
 	if err != nil {
 		return nil, searchOut{}, h.retrievalError(err)
 	}
-	return nil, searchOut{Results: hits, UntrustedContent: true, Notice: retrieval.ContextNotice}, nil
+	return nil, searchOut{ReleaseSHA: resp.ReleaseSHA, ReleaseID: resp.ReleaseID, ReleaseSessionID: resp.ReleaseSessionID,
+		PolicyVersion: resp.PolicyVersion, RankingVersion: resp.RankingVersion, Mode: resp.Mode, Warnings: resp.Warnings, Results: resp.Results,
+		UntrustedContent: true, Notice: retrieval.ContextNotice}, nil
 }
 
 type contextIn struct {
@@ -355,9 +348,6 @@ func (h *handlers) context(ctx context.Context, req *mcp.CallToolRequest, in con
 	}
 	if err := sameWorkspace(who, in.WorkspaceID); err != nil {
 		return nil, retrieval.ContextBundle{}, err
-	}
-	if h.retrieval == nil {
-		return nil, retrieval.ContextBundle{}, errors.New("context is not configured")
 	}
 	bundle, err := h.retrieval.Context(ctx, who.Principal.WorkspaceID, retrieval.ContextRequest{
 		Query: in.Query, Types: in.Types, Domain: in.Domain, TaskKind: in.TaskKind, TokenBudget: in.TokenBudget, ReleaseSessionID: in.SessionID,
