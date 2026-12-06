@@ -774,6 +774,7 @@ type Config struct {
 	Operator             Operator
 	MCP                  MCP
 	Identity             Identity
+	Retention            Retention
 	Warnings             []string
 }
 
@@ -802,6 +803,7 @@ type fileConfig struct {
 	Operator             Operator        `yaml:"operator"`
 	MCP                  MCP             `yaml:"mcp"`
 	Identity             Identity        `yaml:"identity"`
+	Retention            Retention       `yaml:"retention"`
 }
 
 // Lookup reads an environment variable. Tests replace it.
@@ -928,6 +930,7 @@ func Load(path string, lookup Lookup) (Config, error) {
 		Embeddings:           embedCfg,
 		MCP:                  file.MCP,
 		Identity:             file.Identity,
+		Retention:            file.Retention,
 	}
 	if err := cfg.MCP.HTTP.Validate(cfg.Dev, cfg.Workspace.ID); err != nil {
 		return Config{}, err
@@ -960,6 +963,9 @@ func Load(path string, lookup Lookup) (Config, error) {
 		return Config{}, err
 	}
 	if err := cfg.Publication.Validate(); err != nil {
+		return Config{}, err
+	}
+	if err := cfg.Retention.Validate(); err != nil {
 		return Config{}, err
 	}
 	seen := map[string]bool{}

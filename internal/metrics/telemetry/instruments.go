@@ -45,7 +45,7 @@ var (
 		Label{"table", retentionTables})
 	// RetentionRuns counts retention passes.
 	RetentionRuns = Default.NewCounter("akf_retention_runs_total", "Workspace retention passes by result.",
-		Label{"result", []string{"ok", "error"}})
+		Label{"result", []string{"ok", "error", "legal-hold"}})
 	// HTTPRequests counts API requests by route, method and status class.
 	HTTPRequests = Default.NewCounter("akf_http_requests_total", "HTTP requests by route, method and status class.",
 		Label{"route", httpRoutes}, Label{"method", httpMethods}, Label{"code_class", codeClasses})
@@ -57,7 +57,7 @@ var (
 		Label{"trigger", publicationTriggers}, Label{"result", publicationResults})
 	// InvestigationSteps counts investigation activity steps.
 	InvestigationSteps = Default.NewCounter("akf_investigation_steps_total", "Investigation steps by kind and result.",
-		Label{"kind", investigationKinds}, Label{"result", []string{"ok", "error"}})
+		Label{"kind", investigationKinds}, Label{"result", []string{"ok", "error", "legal-hold"}})
 	// GitHubRequests counts GitHub API calls.
 	GitHubRequests = Default.NewCounter("akf_github_requests_total", "GitHub API calls by method and result.",
 		Label{"method", httpMethods}, Label{"result", []string{"ok", "error", "refused"}})
@@ -117,4 +117,6 @@ var retentionTables = []string{
 	"experience_events", "experience_run_summaries", "ingestion_receipts", "query_logs",
 	"evidence_links", "source_snapshots", "source_sync_runs", "source_changes",
 	"knowledge_claims", "feedback", "learning_candidates", "webhook_deliveries",
+	"publication_operations", "source_webhook_receipts", "source_sync_requests",
+	"knowledge_source_links", "knowledge_embeddings", "knowledge_ann_embeddings",
 }

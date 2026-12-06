@@ -3,6 +3,7 @@ package postgres
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/audit"
@@ -13,22 +14,31 @@ import (
 
 // RetentionOptions bounds one retention pass. BatchSize defaults to 1000.
 // Heartbeat runs after each batch and must be safe to call with no activity.
+// Policy overrides DB.Retention for this pass when set.
 type RetentionOptions struct {
 	BatchSize int
 	Heartbeat func()
+	Policy    *RetentionPolicy
 }
 
-// EnforceRetention deletes sanitized operational rows older than the workspace
-// retention window. Audit events are kept. The workspace row is locked only
-// long enough to read the published SHA and the retention window. Each delete
-// then runs in its own batch transaction.
+// ErrLegalHold is returned by an operation that a workspace legal hold
+// suspends, such as erasure. Retention itself returns nil under a hold.
+var ErrLegalHold = errors.New("the workspace is under a legal hold")
+
+// EnforceRetention deletes sanitized operational rows older than their class
+// retention window (RetentionPolicy, falling back to the workspace
+// retention_days). Audit events, receipts and the rows a gate or receipt
+// relies on are kept. A workspace under a legal hold is skipped entirely.
+// The workspace row is locked only long enough to read the published SHA,
+// the window and the holds. Each delete then runs in its own batch
+// transaction.
 func (db *DB) EnforceRetention(ctx context.Context, workspaceID string, option ...RetentionOptions) (err error) {
 	var opts RetentionOptions
 	if len(option) > 0 {
 		opts = option[0]
 	}
+	result := "ok"
 	defer func() {
-		result := "ok"
 		if err != nil {
 			result = "error"
 		}
@@ -37,13 +47,29 @@ func (db *DB) EnforceRetention(ctx context.Context, workspaceID string, option .
 	if opts.BatchSize <= 0 {
 		opts.BatchSize = 1000
 	}
+	policy := db.Retention
+	if opts.Policy != nil {
+		policy = *opts.Policy
+	}
+	if err = policy.Validate(); err != nil {
+		return err
+	}
 	var active string
 	var days int
+	var legalHold, publicationHold bool
 	if err = db.WithWorkspace(ctx, workspaceID, func(ctx context.Context, tx pgx.Tx) error {
-		return tx.QueryRow(ctx, `SELECT published_sha,retention_days FROM workspaces WHERE id=$1 FOR NO KEY UPDATE`, workspaceID).Scan(&active, &days)
+		return tx.QueryRow(ctx, `SELECT published_sha,retention_days,legal_hold,publication_hold FROM workspaces WHERE id=$1 FOR NO KEY UPDATE`, workspaceID).
+			Scan(&active, &days, &legalHold, &publicationHold)
 	}); err != nil {
 		return err
 	}
+	if legalHold {
+		// A legal hold suspends every retention delete, including the
+		// expiry-based ones. The hold itself is audited, not each pass.
+		result = "legal-hold"
+		return nil
+	}
+	d := func(class string) int { return policy.Days(class, days) }
 	if err = db.deleteCandidates(ctx, workspaceID, active, opts); err != nil {
 		return err
 	}
@@ -51,35 +77,66 @@ func (db *DB) EnforceRetention(ctx context.Context, workspaceID string, option .
 		table, query string
 		args         []any
 	}{
-		{"trace_records", `DELETE FROM trace_records WHERE ctid IN (SELECT ctid FROM trace_records WHERE workspace_id=$1 AND expires_at<=clock_timestamp() LIMIT $2)`, []any{workspaceID}},
-		{"curator_payloads", `DELETE FROM curator_payloads WHERE ctid IN (SELECT ctid FROM curator_payloads WHERE workspace_id=$1 AND expires_at<=clock_timestamp() LIMIT $2)`, []any{workspaceID}},
-		{"query_logs", `DELETE FROM query_logs WHERE ctid IN (SELECT ctid FROM query_logs WHERE workspace_id=$1 AND created_at < now() - make_interval(days => $2) LIMIT $3)`, []any{workspaceID, days}},
-		{"evidence_links", `DELETE FROM evidence_links WHERE ctid IN (SELECT ctid FROM evidence_links WHERE snapshot_id IN (SELECT id FROM source_snapshots WHERE workspace_id=$1 AND observed_at < now() - make_interval(days => $2)) LIMIT $3)`, []any{workspaceID, days}},
-		{"source_sync_runs", `DELETE FROM source_sync_runs WHERE ctid IN (SELECT ctid FROM source_sync_runs WHERE workspace_id=$1 AND started_at < now() - make_interval(days => $2) LIMIT $3)`, []any{workspaceID, days}},
-		{"source_changes", `DELETE FROM source_changes WHERE ctid IN (SELECT ctid FROM source_changes WHERE workspace_id=$1 AND recorded_at < now() - make_interval(days => $2) LIMIT $3)`, []any{workspaceID, days * 4}},
-		{"knowledge_claims", `DELETE FROM knowledge_claims c WHERE c.ctid IN (SELECT c.ctid FROM knowledge_claims c WHERE c.workspace_id=$1 AND c.created_at < now() - make_interval(days => $2) AND NOT EXISTS (SELECT 1 FROM workspaces w WHERE w.id=c.workspace_id AND w.active_release_id=c.release_id) LIMIT $3)`, []any{workspaceID, days}},
-		{"webhook_deliveries", `DELETE FROM webhook_deliveries d WHERE d.ctid IN (SELECT d.ctid FROM webhook_deliveries d WHERE d.workspace_id=$1 AND d.received_at < now() - interval '30 days' AND NOT EXISTS (SELECT 1 FROM publication_operations o WHERE (o.workspace_id, o.delivery_id)=(d.workspace_id, d.delivery_id)) LIMIT $2)`, []any{workspaceID}},
+		{"trace_records", `DELETE FROM trace_records WHERE ctid IN (SELECT ctid FROM trace_records WHERE workspace_id=$1
+			AND (expires_at<=clock_timestamp() OR ($2>0 AND created_at < now() - make_interval(days => $2))) LIMIT $3)`, []any{workspaceID, policy.override(ClassTraces)}},
+		{"curator_payloads", `DELETE FROM curator_payloads p WHERE p.ctid IN (SELECT p.ctid FROM curator_payloads p WHERE p.workspace_id=$1
+			AND (p.expires_at<=clock_timestamp() OR ($2>0 AND EXISTS (SELECT 1 FROM curator_actions a
+				WHERE (a.workspace_id,a.attempt_id,a.seq)=(p.workspace_id,p.attempt_id,p.seq) AND a.created_at < now() - make_interval(days => $2)))) LIMIT $3)`,
+			[]any{workspaceID, policy.override(ClassCuratorPayloads)}},
+		{"query_logs", `DELETE FROM query_logs WHERE ctid IN (SELECT ctid FROM query_logs WHERE workspace_id=$1 AND created_at < now() - make_interval(days => $2) LIMIT $3)`, []any{workspaceID, d(ClassQueryLogs)}},
+		{"evidence_links", `DELETE FROM evidence_links WHERE ctid IN (SELECT ctid FROM evidence_links WHERE snapshot_id IN (SELECT id FROM source_snapshots WHERE workspace_id=$1 AND observed_at < now() - make_interval(days => $2)) LIMIT $3)`, []any{workspaceID, d(ClassSnapshots)}},
+		{"source_sync_runs", `DELETE FROM source_sync_runs WHERE ctid IN (SELECT ctid FROM source_sync_runs WHERE workspace_id=$1 AND started_at < now() - make_interval(days => $2) LIMIT $3)`, []any{workspaceID, d(ClassSourceSyncRuns)}},
+		{"source_changes", `DELETE FROM source_changes WHERE ctid IN (SELECT ctid FROM source_changes WHERE workspace_id=$1 AND recorded_at < now() - make_interval(days => $2) LIMIT $3)`, []any{workspaceID, d(ClassSourceChanges)}},
+		{"knowledge_claims", `DELETE FROM knowledge_claims c WHERE c.ctid IN (SELECT c.ctid FROM knowledge_claims c WHERE c.workspace_id=$1 AND c.created_at < now() - make_interval(days => $2) AND NOT EXISTS (SELECT 1 FROM workspaces w WHERE w.id=c.workspace_id AND w.active_release_id=c.release_id) LIMIT $3)`, []any{workspaceID, d(ClassClaims)}},
+		// Finished publication operations are an unbounded queue history. One
+		// with a receipt or a candidate is kept: the receipt is the evidence a
+		// release was gated, and it references the operation.
+		{"publication_operations", `DELETE FROM publication_operations o WHERE o.ctid IN (SELECT o.ctid FROM publication_operations o WHERE o.workspace_id=$1
+			AND o.state IN ('rejected','promoted','superseded') AND o.created_at < now() - make_interval(days => $2)
+			AND NOT EXISTS (SELECT 1 FROM publication_receipts r WHERE (r.workspace_id,r.operation_id)=(o.workspace_id,o.id))
+			AND NOT EXISTS (SELECT 1 FROM publication_candidates c WHERE (c.workspace_id,c.operation_id)=(o.workspace_id,o.id)) LIMIT $3)`, []any{workspaceID, d(ClassOperations)}},
+		{"webhook_deliveries", `DELETE FROM webhook_deliveries d WHERE d.ctid IN (SELECT d.ctid FROM webhook_deliveries d WHERE d.workspace_id=$1 AND d.received_at < now() - make_interval(days => $2) AND NOT EXISTS (SELECT 1 FROM publication_operations o WHERE (o.workspace_id, o.delivery_id)=(d.workspace_id, d.delivery_id)) LIMIT $3)`, []any{workspaceID, d(ClassWebhookDeliveries)}},
+		// A source webhook receipt only deduplicates provider retries, which
+		// arrive within hours. A done sync request has been consumed.
+		{"source_webhook_receipts", `DELETE FROM source_webhook_receipts WHERE ctid IN (SELECT ctid FROM source_webhook_receipts WHERE workspace_id=$1 AND received_at < now() - make_interval(days => $2) LIMIT $3)`, []any{workspaceID, d(ClassWebhookReceipts)}},
+		{"source_sync_requests", `DELETE FROM source_sync_requests WHERE ctid IN (SELECT ctid FROM source_sync_requests WHERE workspace_id=$1 AND state='done' AND created_at < now() - make_interval(days => $2) LIMIT $3)`, []any{workspaceID, d(ClassSyncRequests)}},
 	}
 	for _, statement := range statements {
 		if _, err = db.deleteInBatches(ctx, workspaceID, statement.table, statement.query, opts, statement.args...); err != nil {
 			return err
 		}
 	}
-	if err = db.scrubSnapshots(ctx, workspaceID, days, opts); err != nil {
+	snapshotDays := d(ClassSnapshots)
+	if err = db.scrubSnapshots(ctx, workspaceID, snapshotDays, opts); err != nil {
 		return err
 	}
 	if _, err = db.deleteInBatches(ctx, workspaceID, "source_snapshots", `DELETE FROM source_snapshots p WHERE p.ctid IN (
 		SELECT p.ctid FROM source_snapshots p WHERE workspace_id=$1 AND observed_at < now() - make_interval(days => $2)
-		AND NOT EXISTS (SELECT 1 FROM attempt_evidence e WHERE (e.workspace_id,e.snapshot_id)=(p.workspace_id,p.id)) LIMIT $3)`, opts, workspaceID, days); err != nil {
+		AND NOT EXISTS (SELECT 1 FROM attempt_evidence e WHERE (e.workspace_id,e.snapshot_id)=(p.workspace_id,p.id)) LIMIT $3)`, opts, workspaceID, snapshotDays); err != nil {
 		return err
 	}
-	if err = enforceExperienceRetention(ctx, db, workspaceID, opts); err != nil {
+	if err = enforceExperienceRetention(ctx, db, workspaceID, policy.override(ClassExperience), opts); err != nil {
 		return err
 	}
-	if err = enforceLearningRetention(ctx, db, workspaceID, days, opts); err != nil {
+	if err = enforceLearningRetention(ctx, db, workspaceID, d(ClassLearning), opts); err != nil {
 		return err
 	}
-	return enforceFeedbackRetention(ctx, db, workspaceID, days, opts)
+	if err = enforceFeedbackRetention(ctx, db, workspaceID, d(ClassFeedback), policy.override(ClassFeedback), opts); err != nil {
+		return err
+	}
+	if !policy.DisableReleasePruning && !publicationHold {
+		// A held workspace is in an incident: every installed release stays a
+		// rollback candidate until the operator resumes.
+		if err = db.pruneReleases(ctx, workspaceID, policy.keep(), opts); err != nil {
+			return err
+		}
+	}
+	if !policy.DisableEmbeddingPurge {
+		if err = db.purgeEmbeddings(ctx, workspaceID, opts); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func (db *DB) beat(opts RetentionOptions) {
@@ -169,11 +226,20 @@ func (db *DB) scrubSnapshots(ctx context.Context, workspaceID string, days int, 
 
 // enforceExperienceRetention deletes expired sanitised experience content, its
 // knowledge links (by cascade) and run summaries. Content-free receipts are kept
-// until their own, longer expiry. The audit record carries counts only.
-func enforceExperienceRetention(ctx context.Context, db *DB, workspaceID string, opts RetentionOptions) error {
+// until their own, longer expiry. A class override shortens content retention
+// only. The audit record carries counts only.
+func enforceExperienceRetention(ctx context.Context, db *DB, workspaceID string, override int, opts RetentionOptions) error {
 	var removed [3]int64
+	created := map[string]string{"experience_events": "received_at", "experience_run_summaries": "created_at"}
 	for i, table := range []string{"experience_events", "experience_run_summaries", "ingestion_receipts"} {
-		n, err := db.deleteInBatches(ctx, workspaceID, table, `DELETE FROM `+table+` WHERE ctid IN (SELECT ctid FROM `+table+` WHERE workspace_id=$1 AND expires_at<=clock_timestamp() LIMIT $2)`, opts, workspaceID)
+		query := `DELETE FROM ` + table + ` WHERE ctid IN (SELECT ctid FROM ` + table + ` WHERE workspace_id=$1 AND expires_at<=clock_timestamp() LIMIT $2)`
+		args := []any{workspaceID}
+		if column, ok := created[table]; ok && override > 0 {
+			query = `DELETE FROM ` + table + ` WHERE ctid IN (SELECT ctid FROM ` + table + ` WHERE workspace_id=$1
+				AND (expires_at<=clock_timestamp() OR ` + column + ` < now() - make_interval(days => $2)) LIMIT $3)`
+			args = append(args, override)
+		}
+		n, err := db.deleteInBatches(ctx, workspaceID, table, query, opts, args...)
 		if err != nil {
 			return err
 		}
@@ -191,18 +257,21 @@ func enforceExperienceRetention(ctx context.Context, db *DB, workspaceID string,
 	})
 }
 
-// enforceFeedbackRetention removes the text of feedback past its expiry and keeps
-// the row as a content-free receipt (ids, digest, timestamps, classification
-// history). A receipt with no proposal link is deleted after a further
-// retention period, which also deletes its classification rows. Nothing here
-// resurrects or fabricates text. The audit record carries counts only.
-func enforceFeedbackRetention(ctx context.Context, db *DB, workspaceID string, days int, opts RetentionOptions) error {
+// enforceFeedbackRetention removes the text of feedback past its expiry (or
+// past the class override, whichever is first) and keeps the row as a
+// content-free receipt (ids, digest, timestamps, classification history). A
+// receipt with no proposal link is deleted after a further retention period,
+// which also deletes its classification rows. Nothing here resurrects or
+// fabricates text. The audit record carries counts only.
+func enforceFeedbackRetention(ctx context.Context, db *DB, workspaceID string, days, override int, opts RetentionOptions) error {
 	var scrubbed int64
 	for {
 		var n int64
 		err := db.WithWorkspace(ctx, workspaceID, func(ctx context.Context, tx pgx.Tx) error {
 			tag, err := tx.Exec(ctx, `UPDATE feedback SET observation='', content_removed_at=clock_timestamp() WHERE ctid IN (
-				SELECT ctid FROM feedback WHERE workspace_id=$1 AND content_removed_at IS NULL AND expires_at IS NOT NULL AND expires_at<=clock_timestamp() LIMIT $2)`, workspaceID, opts.BatchSize)
+				SELECT ctid FROM feedback WHERE workspace_id=$1 AND content_removed_at IS NULL
+				AND ((expires_at IS NOT NULL AND expires_at<=clock_timestamp()) OR ($3>0 AND created_at < now() - make_interval(days => $3))) LIMIT $2)`,
+				workspaceID, opts.BatchSize, override)
 			if err != nil {
 				return err
 			}

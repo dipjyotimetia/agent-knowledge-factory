@@ -627,7 +627,7 @@ Each audit row stores `prev_hash`, `event_hash`, and `chain_seq` (`migrations/00
 
 ### Retention and export
 
-`workspace.retention_days` is stored by `kfactory init`. The worker and `kfactory retain` delete `query_logs` and `source_snapshots` older than that many days, and the evidence links that pointed at those snapshots. They do not delete audit rows or knowledge items.
+`workspace.retention_days` is stored by `kfactory init`. The worker and `kfactory retain` delete `query_logs` and `source_snapshots` older than that many days, and the evidence links that pointed at those snapshots. They do not delete audit rows. The `retention:` config block overrides the window per data class, prunes the index rows of old superseded releases and purges unreferenced embeddings. A workspace legal hold (`kfactory legal-hold set`) suspends all of it. See [retention](runbooks/retention.md) and, for data-subject and takedown requests, [erasure](runbooks/erasure.md).
 
 ```bash
 kfactory retain --workspace banking-demo

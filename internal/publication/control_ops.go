@@ -44,15 +44,15 @@ func (c *Control) prepareTarget(ctx context.Context, sha string, generation int6
 		}
 	}
 	var outcome string
-	var quarantined, sameRepository bool
+	var quarantined, sameRepository, pruned bool
 	err := c.svc.DB.WithWorkspace(ctx, c.svc.Workspace, func(ctx context.Context, tx pgx.Tx) error {
 		return tx.QueryRow(ctx, `SELECT l.id::text,l.tree_digest,l.installed_at,r.outcome,
             EXISTS(SELECT 1 FROM release_quarantines q WHERE q.workspace_id=l.workspace_id AND q.git_sha=l.git_sha AND q.cleared_at IS NULL),
-            lower(l.repository)=lower($3)
+            lower(l.repository)=lower($3), l.pruned_at IS NOT NULL
             FROM knowledge_releases l JOIN publication_receipts r ON (r.workspace_id,r.candidate_id)=(l.workspace_id,l.receipt_id)
             WHERE l.workspace_id=$1 AND l.git_sha=$2
-            ORDER BY (r.outcome='passed') DESC,l.installed_at DESC LIMIT 1`, c.svc.Workspace, sha, c.svc.Identity.Repository).
-			Scan(&plan.releaseID, &plan.treeDigest, &plan.installed, &outcome, &quarantined, &sameRepository)
+            ORDER BY (r.outcome='passed') DESC,(l.pruned_at IS NULL) DESC,l.installed_at DESC LIMIT 1`, c.svc.Workspace, sha, c.svc.Identity.Repository).
+			Scan(&plan.releaseID, &plan.treeDigest, &plan.installed, &outcome, &quarantined, &sameRepository, &pruned)
 	})
 	switch {
 	case errors.Is(err, pgx.ErrNoRows):
@@ -63,6 +63,8 @@ func (c *Control) prepareTarget(ctx context.Context, sha string, generation int6
 		return plan, &TargetError{Code: "unknown-release"}
 	case quarantined:
 		return plan, &TargetError{Code: "quarantined"}
+	case pruned:
+		return plan, &TargetError{Code: prunedCode}
 	case outcome != "passed":
 		return plan, &TargetError{Code: "invalid-receipt"}
 	}
@@ -144,7 +146,7 @@ func (c *Control) findSafe(ctx context.Context, exclude []string, generation int
 		rows, err := tx.Query(ctx, `SELECT l.git_sha FROM knowledge_releases l
             JOIN publication_receipts r ON (r.workspace_id,r.candidate_id)=(l.workspace_id,l.receipt_id)
             WHERE l.workspace_id=$1 AND r.outcome='passed' AND l.git_sha<>ALL($2::text[]) AND lower(l.repository)=lower($3)
-            AND l.git_sha ~ '^[a-f0-9]{40}$'
+            AND l.git_sha ~ '^[a-f0-9]{40}$' AND l.pruned_at IS NULL
             AND NOT EXISTS (SELECT 1 FROM release_quarantines q WHERE q.workspace_id=l.workspace_id AND q.git_sha=l.git_sha AND q.cleared_at IS NULL)
             GROUP BY l.git_sha ORDER BY bool_or(l.id::text=$4) DESC,max(l.installed_at) DESC LIMIT 5`,
 			c.svc.Workspace, exclude, c.svc.Identity.Repository, lastSafe)
@@ -188,6 +190,13 @@ func (c *Control) switchTx(ctx context.Context, tx pgx.Tx, st workspaceState, pl
 	}
 	if !staged {
 		return 0, ErrStale
+	}
+	// Retention takes the workspace row lock before it prunes, so a prune that
+	// committed after prepareTarget is seen here.
+	if pruned, err := releasePrunedTx(ctx, tx, c.svc.Workspace, plan.releaseID); err != nil {
+		return 0, err
+	} else if pruned {
+		return 0, &TargetError{Code: prunedCode}
 	}
 	if c.svc.EnforceSources {
 		if err := c.svc.linkRelease(ctx, tx, plan.releaseID, candidateKey(plan.candidateID)); err != nil {

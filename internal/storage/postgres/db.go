@@ -30,6 +30,10 @@ type DB struct {
 	pool             *pgxpool.Pool
 	Installer        bool
 	StatementTimeout time.Duration
+	// Retention is the per-class retention policy EnforceRetention applies
+	// when its options carry none. The zero value is the historical behavior
+	// plus release pruning and the embedding purge at their defaults.
+	Retention RetentionPolicy
 }
 
 // Options configures a pool.
@@ -339,6 +343,9 @@ func (db *DB) GrantAppRole(ctx context.Context, role string) error {
 		return err
 	}
 	if err := grantExecutionReplay(ctx, db); err != nil {
+		return err
+	}
+	if err := grantRetention(ctx, db); err != nil {
 		return err
 	}
 	return grantOperator(ctx, db)

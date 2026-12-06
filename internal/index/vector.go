@@ -385,3 +385,21 @@ func (r EvaluationReader) StoreEmbeddings(ctx context.Context, spec EmbeddingSpe
 func (r PublishedReader) StoreEmbeddings(ctx context.Context, workspace string, spec EmbeddingSpec, rows []EmbeddingRow) error {
 	return r.service.storeEmbeddings(ctx, workspace, spec, rows)
 }
+
+// DeleteEmbeddingsTx removes the cached vectors (real[] and pgvector) of the
+// given section digests in the caller's transaction, for every model. Erasure
+// uses it. It returns the number of rows removed across both tables.
+func DeleteEmbeddingsTx(ctx context.Context, tx pgx.Tx, workspace string, digests []string) (int64, error) {
+	if len(digests) == 0 {
+		return 0, nil
+	}
+	var total int64
+	for _, table := range []string{"knowledge_embeddings", "knowledge_ann_embeddings"} {
+		tag, err := tx.Exec(ctx, `DELETE FROM `+table+` WHERE workspace_id=$1 AND content_digest = ANY($2::text[])`, workspace, digests)
+		if err != nil {
+			return total, err
+		}
+		total += tag.RowsAffected()
+	}
+	return total, nil
+}

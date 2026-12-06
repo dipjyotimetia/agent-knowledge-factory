@@ -181,6 +181,8 @@ func friendly(err error) error {
 		return nil
 	case errors.Is(err, publication.ErrGeneration):
 		return errors.New("the publication generation changed: run `kfactory publication status` and retry with the current generation")
+	case errors.As(err, &target) && target.Code == "pruned":
+		return errors.New("rollback target refused (pruned): retention deleted that release's index. Choose a retained release from `kfactory publication status`, or publish a revert commit. The workspace stays held; the active pointer is unchanged")
 	case errors.As(err, &target):
 		return fmt.Errorf("rollback target refused (%s). The workspace stays held; the active pointer is unchanged", target.Code)
 	case errors.Is(err, publication.ErrOperatorRole):

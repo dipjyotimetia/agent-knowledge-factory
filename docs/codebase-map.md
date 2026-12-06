@@ -47,6 +47,7 @@ remove a package, update this file. A `*` marks a directory with its own
 | `internal/retrieval` | The one retrieval engine behind search, context and evaluation gates. |
 | `internal/embeddings` | Pluggable embedding provider. |
 | `internal/governance` | Lifecycle on the database side: claim and conflict scan, review and expiry, withdrawal. |
+| `internal/erasure` | Operator-only erasure of a source object or term, its salted-digest ledger and re-apply after restore. |
 | `internal/knowledge/okf` | Reads and validates an OKF v0.3 bundle. |
 | `internal/knowledge/skills` | Reads Agent Skills directories (scripts are data, never run). |
 | `internal/knowledge/sections` | Splits approved Markdown into stable, citable sections. |
