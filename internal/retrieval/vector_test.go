@@ -332,9 +332,8 @@ func Test34EVectorPathHonoursWithdrawalBeforeFusion(t *testing.T) {
 	}
 }
 
-// 34-E, updated by phase 6: the real[] cache still needs no extension.
-// Migration 028 is the one script that creates pgvector. Every earlier
-// migration stays free of it, and a migrated database has the extension.
+// 34-E: the baseline migration is the one script that creates pgvector, and
+// a migrated database has the extension.
 func Test34EOnlyPgvectorMigrationCreatesTheExtension(t *testing.T) {
 	create := regexp.MustCompile(`(?i)create\s+extension[^;]*vector`)
 	entries, err := fs.ReadDir(migrations.Files, ".")
@@ -357,7 +356,7 @@ func Test34EOnlyPgvectorMigrationCreatesTheExtension(t *testing.T) {
 			creators = append(creators, entry.Name())
 		}
 	}
-	if len(creators) != 1 || creators[0] != "028_pgvector.sql" {
+	if len(creators) != 1 || creators[0] != "001_baseline.sql" {
 		t.Fatalf("vector extension created by %v", creators)
 	}
 	r := newRig(t)

@@ -162,8 +162,7 @@ func Test34EANNIsNotStarvedByOtherWorkspaces(t *testing.T) {
 
 // ADR 0022: an ANN read that returns fewer visible sections than the exact
 // scan would falls back to the exact scan. Here one section's vector is only in
-// the real[] cache, as a vector cached before migration 028 was, so the HNSW
-// index cannot return it.
+// the real[] cache, so the HNSW index cannot return it.
 func TestANNShortPoolFallsBackToExactScan(t *testing.T) {
 	r := newRig(t)
 	r.install(vectorTree())

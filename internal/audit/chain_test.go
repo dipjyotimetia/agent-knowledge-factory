@@ -82,7 +82,7 @@ func TestAuditEventsAreImmutableAndGapsBreakChain(t *testing.T) {
 			t.Fatalf("app role ran %q on the audit log", stmt)
 		}
 	}
-	// A row without a hash after a hashed row is a gap, not legacy data.
+	// A row without a hash after a hashed row breaks the chain.
 	if _, err := pool.Exec(ctx, `INSERT INTO audit_events(id, workspace_id, actor, request_id, action, object_type, object_id, chain_seq)
 		VALUES (gen_random_uuid(), $1, 'a', 'r', 'x', 't', '2', 2)`, ws); err != nil {
 		t.Fatal(err)

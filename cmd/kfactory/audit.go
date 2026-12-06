@@ -61,7 +61,7 @@ func newAuditVerify() *cobra.Command {
 				return err
 			}
 			out := cmd.OutOrStdout()
-			fmt.Fprintf(out, "audit chain ok: %d rows (%d legacy, %d keyed), head chain_seq %d\n", rep.Rows, rep.LegacyRows, rep.KeyedRows, rep.HeadSeq)
+			fmt.Fprintf(out, "audit chain ok: %d rows (%d keyed), head chain_seq %d\n", rep.Rows, rep.KeyedRows, rep.HeadSeq)
 			if len(checkpoints) > 0 {
 				fmt.Fprintf(out, "%d checkpoint(s) match\n", len(checkpoints))
 			} else {

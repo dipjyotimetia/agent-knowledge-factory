@@ -9,7 +9,6 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
-	"os"
 	"strings"
 	"time"
 
@@ -187,12 +186,10 @@ func (db *DB) Migrate(ctx context.Context, files fs.FS) error {
 	if err := execSimple(ctx, conn.Conn(), `
 		CREATE TABLE IF NOT EXISTS schema_migrations (
 			version TEXT PRIMARY KEY,
-			applied_at TIMESTAMPTZ NOT NULL DEFAULT now()
+			applied_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+			checksum TEXT NOT NULL
 		)`); err != nil {
 		return fmt.Errorf("schema_migrations: %w", err)
-	}
-	if err := execSimple(ctx, conn.Conn(), `ALTER TABLE schema_migrations ADD COLUMN IF NOT EXISTS checksum text`); err != nil {
-		return fmt.Errorf("schema_migrations checksum: %w", err)
 	}
 	entries, err := fs.ReadDir(files, ".")
 	if err != nil {
@@ -219,7 +216,7 @@ func (db *DB) Migrate(ctx context.Context, files fs.FS) error {
 		}
 		digest := sha256.Sum256(body)
 		sum := hex.EncodeToString(digest[:])
-		var stored *string
+		var stored string
 		err = conn.QueryRow(ctx, `SELECT checksum FROM schema_migrations WHERE version = $1`, name).Scan(&stored)
 		if errors.Is(err, pgx.ErrNoRows) {
 			pending = append(pending, pendingMigration{name: name, body: body, sum: sum})
@@ -228,20 +225,15 @@ func (db *DB) Migrate(ctx context.Context, files fs.FS) error {
 		if err != nil {
 			return fmt.Errorf("migration status %s: %w", name, err)
 		}
-		if stored == nil || *stored == "" {
-			if _, err := conn.Exec(ctx, `UPDATE schema_migrations SET checksum = $2 WHERE version = $1`, name, sum); err != nil {
-				return fmt.Errorf("backfill checksum %s: %w", name, err)
-			}
-		} else if *stored != sum {
+		if stored != sum {
 			return fmt.Errorf("migration %s changed after it was applied", name)
 		}
 		if name > highest {
 			highest = name
 		}
 	}
-	allowOutOfOrder := os.Getenv("AKF_ALLOW_OUT_OF_ORDER_MIGRATIONS") == "1"
 	for _, migration := range pending {
-		if highest != "" && migration.name < highest && !allowOutOfOrder {
+		if highest != "" && migration.name < highest {
 			return fmt.Errorf("out-of-order migration %s", migration.name)
 		}
 		script := "BEGIN;\n" + string(migration.body) + "\nINSERT INTO schema_migrations (version, checksum) VALUES ('" + migration.name + "', '" + migration.sum + "');\nCOMMIT;\n"
@@ -278,12 +270,8 @@ func (db *DB) GrantAppRole(ctx context.Context, role string) error {
 			evidence_links, proposals, validation_runs, evaluation_cases,
 			evaluation_runs, feedback, webhook_deliveries, query_logs
 		TO akf_app`,
-		// The audit log is append-only for the runtime role. REVOKE covers a
-		// database granted by an earlier release.
-		"REVOKE UPDATE, DELETE ON audit_events FROM akf_app",
+		// The audit log is append-only for the runtime role: no UPDATE or DELETE.
 		"GRANT SELECT, INSERT ON audit_events TO akf_app",
-		// Written once by migration 031; Verify reads it.
-		"GRANT SELECT ON audit_chain_genesis TO akf_app",
 		"GRANT SELECT, INSERT, UPDATE ON publication_operations TO akf_app",
 		"GRANT SELECT, INSERT, DELETE ON publication_candidates TO akf_app",
 		"GRANT SELECT, INSERT ON publication_receipts, knowledge_releases, proposal_merge_links, gap_retrieval_cases TO akf_app",
@@ -326,7 +314,7 @@ func (db *DB) GrantAppRole(ctx context.Context, role string) error {
 		// FOR KEY SHARE. The status check permits only its existing value.
 		"GRANT UPDATE (status) ON trace_records TO akf_app",
 		"REVOKE ALL ON schema_migrations FROM akf_app",
-		// Release notification outbox (037). Promotion inserts; the worker's
+		// Release notification outbox. Promotion inserts; the worker's
 		// delivery loop fans out, records delivery state and prunes old rows.
 		"GRANT SELECT, INSERT, DELETE ON release_notifications TO akf_app",
 		"GRANT SELECT, INSERT, UPDATE, DELETE ON release_notification_deliveries TO akf_app",

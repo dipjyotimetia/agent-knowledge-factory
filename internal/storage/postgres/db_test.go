@@ -3,6 +3,7 @@ package postgres_test
 import (
 	"context"
 	"errors"
+	"net/url"
 	"os"
 	"strings"
 	"testing"
@@ -194,4 +195,14 @@ func resetWorkspaces(t *testing.T, adminDSN string) {
 			t.Fatal(err)
 		}
 	}
+}
+
+func withDatabaseName(t *testing.T, dsn, name string) string {
+	t.Helper()
+	uri, err := url.Parse(dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	uri.Path = "/" + name
+	return uri.String()
 }
