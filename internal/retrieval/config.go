@@ -60,6 +60,13 @@ type Weights struct {
 	Identifier float64 `json:"identifier"`
 	Coverage   float64 `json:"coverage"`
 	TaskKind   float64 `json:"task_kind"`
+	// Freshness weighs how recently a human verified the item
+	// (1/(1+days/90), 0 with no recorded review). Authority weighs its trust
+	// tier (human-reviewed 1, machine-confirmed 0.5, otherwise 0). Both
+	// default to 0, which leaves the ranking and Config.Digest exactly as
+	// they were: omitempty keeps a zero weight out of the digest.
+	Freshness float64 `json:"freshness,omitempty"`
+	Authority float64 `json:"authority,omitempty"`
 }
 
 // Config is the ranking configuration. One value serves a candidate and its
@@ -90,6 +97,13 @@ type Config struct {
 	// VectorDataPolicy is the operator's approval to send section text and
 	// queries to the configured provider. Empty means not approved.
 	VectorDataPolicy string `json:"vector_data_policy"`
+	// TextSearchConfig is the workspace's PostgreSQL text-search
+	// configuration (retrieval.text_search_config), one of the configurations
+	// PostgreSQL installs. Empty means "english", the configuration every
+	// earlier release was indexed with; "english" is stored as empty so the
+	// digest does not change. Changing it needs a reindex: the next
+	// publication rebuilds the release (docs/runbooks/retrieval.md).
+	TextSearchConfig string `json:"text_search_config,omitempty"`
 }
 
 // DefaultConfig is the default: full-text search, unchanged.
@@ -126,10 +140,16 @@ func (c Config) Validate() error {
 		return fmt.Errorf("min coverage must be 0..1")
 	}
 	w := c.Weights
-	for _, v := range []float64{w.Lexical, w.Title, w.Identifier, w.Coverage, w.TaskKind} {
+	for _, v := range []float64{w.Lexical, w.Title, w.Identifier, w.Coverage, w.TaskKind, w.Freshness, w.Authority} {
 		if !(v >= 0 && v <= 10) {
 			return fmt.Errorf("weights must be 0..10")
 		}
+	}
+	if c.TextSearchConfig == index.DefaultTextSearchConfig {
+		return fmt.Errorf("text search config %q must be written as empty", c.TextSearchConfig)
+	}
+	if err := index.ValidateTextSearchConfig(c.TextSearchConfig); err != nil {
+		return err
 	}
 	if c.RRFK < 1 || c.RRFK > 1000 {
 		return fmt.Errorf("rrf k must be 1..1000")
@@ -164,6 +184,9 @@ func (c Config) ID() string {
 //	SEARCH_SECTION_BYTES   index-time section size
 //	SEARCH_MIN_COVERAGE    0..1
 //	SEARCH_VECTOR_STRICT   1 makes an unavailable vector path an error
+//	SEARCH_TEXT_SEARCH_CONFIG  retrieval.text_search_config (default english)
+//	SEARCH_FRESHNESS_WEIGHT    0..10, default 0
+//	SEARCH_AUTHORITY_WEIGHT    0..10, default 0
 func FromEnv(getenv func(string) string) (Config, error) {
 	cfg := DefaultConfig()
 	switch raw := strings.ToLower(strings.TrimSpace(getenv("SEARCH_MODE"))); raw {
@@ -197,6 +220,21 @@ func FromEnv(getenv func(string) string) (Config, error) {
 		cfg.MinCoverage = f
 	}
 	cfg.VectorStrict = getenv("SEARCH_VECTOR_STRICT") == "1"
+	if raw := strings.ToLower(strings.TrimSpace(getenv("SEARCH_TEXT_SEARCH_CONFIG"))); raw != "" && raw != index.DefaultTextSearchConfig {
+		cfg.TextSearchConfig = raw
+	}
+	for _, w := range []struct {
+		name string
+		dst  *float64
+	}{{"SEARCH_FRESHNESS_WEIGHT", &cfg.Weights.Freshness}, {"SEARCH_AUTHORITY_WEIGHT", &cfg.Weights.Authority}} {
+		if raw := strings.TrimSpace(getenv(w.name)); raw != "" {
+			f, err := strconv.ParseFloat(raw, 64)
+			if err != nil {
+				return Config{}, fmt.Errorf("%s: %w", w.name, err)
+			}
+			*w.dst = f
+		}
+	}
 	if err := cfg.Validate(); err != nil {
 		return Config{}, err
 	}
@@ -208,6 +246,7 @@ func FromEnv(getenv func(string) string) (Config, error) {
 // cannot disagree.
 func (c Config) Apply(svc *index.Service) {
 	svc.SectionBytes = c.SectionBytes
+	svc.TextSearchConfig = c.TextSearchConfig
 }
 
 // NewIndex builds the index service every process uses, with the ranking

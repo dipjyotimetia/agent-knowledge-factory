@@ -50,12 +50,29 @@ type Service struct {
 	// SectionBytes bounds one indexed section's text (KF-34). Zero is the
 	// default. It applies to items indexed after it is set.
 	SectionBytes int
-	fixture      bool
+	// TextSearchConfig is the PostgreSQL text-search configuration of the
+	// workspace (retrieval.text_search_config). Empty is "english". Stored
+	// vectors are built with it at index time and queries are parsed with it,
+	// so a change needs a reindex: the next publication rebuilds the active
+	// release with the new configuration (docs/runbooks/retrieval.md).
+	TextSearchConfig string
+	fixture          bool
+	// counts caches vector-read section counts (warnings only). Nil disables it.
+	counts *countCache
+	hooks  serviceHooks
+}
+
+// serviceHooks are test seams. They are nil outside tests.
+type serviceHooks struct {
+	// afterEnter runs inside a section read, after its release check.
+	afterEnter func()
+	// beforeStageCommit runs inside candidate staging, after the bulk insert.
+	beforeStageCommit func()
 }
 
 // New returns a search service.
 func New(db *postgres.DB) *Service {
-	return &Service{DB: db, Now: time.Now}
+	return &Service{DB: db, Now: time.Now, counts: newCountCache()}
 }
 
 // NewFixture permits direct pointer writes for isolated local fixtures.
@@ -245,6 +262,9 @@ func (s *Service) DropStage(ctx context.Context, workspaceID, sha string) error 
 
 func (s *Service) dropStage(ctx context.Context, workspaceID, sha string) error {
 	return s.DB.WithWorkspace(ctx, workspaceID, func(ctx context.Context, tx pgx.Tx) error {
+		if err := lockStage(ctx, tx, workspaceID, sha); err != nil {
+			return err
+		}
 		var published string
 		if err := tx.QueryRow(ctx, `SELECT published_sha FROM workspaces WHERE id = $1 FOR NO KEY UPDATE`, workspaceID).Scan(&published); err != nil {
 			return err
@@ -362,12 +382,17 @@ func (s *Service) insertDocs(ctx context.Context, tx pgx.Tx, workspaceID, sha st
 				INSERT INTO knowledge_search_index (
 					knowledge_item_id, workspace_id, document, approved, git_sha, status, superseded_by
 				)
-				SELECT id, workspace_id, search_vector, approved, git_sha, status, superseded_by
+				SELECT id, workspace_id,
+				       setweight(to_tsvector($2::regconfig, coalesce(title, '')), 'A')
+				       || setweight(to_tsvector($2::regconfig, coalesce(description, '')), 'B')
+				       || setweight(to_tsvector($2::regconfig, coalesce(headings, '')), 'B')
+				       || setweight(to_tsvector($2::regconfig, coalesce(body, '')), 'D'),
+				       approved, git_sha, status, superseded_by
 				FROM knowledge_items WHERE id = $1
-			`, id); err != nil {
+			`, id, s.tsConfig()); err != nil {
 			return fmt.Errorf("search index %s: %w", doc.URI, err)
 		}
-		if err := insertSections(ctx, tx, workspaceID, id, doc.Body, s.SectionBytes); err != nil {
+		if err := insertSections(ctx, tx, workspaceID, id, doc, s.SectionBytes, s.tsConfig()); err != nil {
 			return fmt.Errorf("sections %s: %w", doc.URI, err)
 		}
 	}
@@ -405,7 +430,7 @@ func (s *Service) queryHits(ctx context.Context, scope readScope, rawQuery strin
 	}
 	var hits []Hit
 	var release ReleaseInfo
-	err := s.DB.WithWorkspace(ctx, scope.workspace, func(ctx context.Context, tx pgx.Tx) error {
+	err := s.DB.WithWorkspaceRead(ctx, scope.workspace, func(ctx context.Context, tx pgx.Tx) error {
 		info, ok, err := s.enter(ctx, tx, scope)
 		if err != nil {
 			return err
@@ -425,7 +450,7 @@ func (s *Service) queryHits(ctx context.Context, scope readScope, rawQuery strin
 			, cand AS (
 			  SELECT ki.id FROM knowledge_search_index si
 			  JOIN knowledge_items ki ON (ki.workspace_id,ki.id)=(si.workspace_id,si.knowledge_item_id)
-			  WHERE si.workspace_id=$1 AND si.document @@ websearch_to_tsquery('english',$8)
+			  WHERE si.workspace_id=$1 AND si.document @@ (SELECT websearch_to_tsquery(get_current_ts_config(),$8))
 			  UNION
 			  SELECT ki.id FROM knowledge_items ki
 			  WHERE ki.workspace_id=$1 AND ki.title % $8
@@ -445,7 +470,7 @@ func (s *Service) queryHits(ctx context.Context, scope readScope, rawQuery strin
 			  AND ($2 <> 'published' OR coalesce(si.superseded_by, '') = '')`+sourceWithdrawnSQL+dataAccessServedSQL+lifecycleServedSQL(11)+`
 			  AND ($7 = '' OR ki.item_type = $7)
 			  AND ($12::text = '' OR coalesce(ki.metadata->'lifecycle'->>'domain', ki.metadata->'data_access'->>'domain', '') = $12::text)
-			ORDER BY ts_rank(si.document, websearch_to_tsquery('english', $8)) DESC,
+			ORDER BY ts_rank(si.document, (SELECT websearch_to_tsquery(get_current_ts_config(), $8))) DESC,
 			         similarity(ki.title, $8) DESC,
 			         ki.uri
 			LIMIT $9
@@ -534,7 +559,7 @@ func (s *Service) logQuery(ctx context.Context, workspaceID, redacted string, co
 
 func (s *Service) get(ctx context.Context, scope readScope, uri string) (Item, error) {
 	var item Item
-	err := s.DB.WithWorkspace(ctx, scope.workspace, func(ctx context.Context, tx pgx.Tx) error {
+	err := s.DB.WithWorkspaceRead(ctx, scope.workspace, func(ctx context.Context, tx pgx.Tx) error {
 		if err := requireAvailable(ctx, tx, scope); err != nil {
 			return err
 		}

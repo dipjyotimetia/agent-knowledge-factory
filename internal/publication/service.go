@@ -120,7 +120,9 @@ func (s *Service) engine() retrieval.Engine {
 func (s *Service) evaluator() string {
 	cfg := s.engine().Config
 	base := ""
-	if cfg.Mode == retrieval.ModeLexical && s.RetrievalCasesPath == "" {
+	// A non-default text-search configuration changes what lexical search
+	// matches, so it is bound by the configuration digest like any ranking.
+	if cfg.Mode == retrieval.ModeLexical && s.RetrievalCasesPath == "" && cfg.TextSearchConfig == "" {
 		base = Digest([]byte("retrieval-v2/top-3/hybrid=false"))
 	} else {
 		// A vector ranking also depends on the embedding space, which the

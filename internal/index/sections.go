@@ -111,22 +111,36 @@ const caveatHeadings = `(caveat|limitation|warning|exception|known issue|do not|
 // published, pinned baseline, private candidate and fixture. Withdrawal,
 // quarantine, source revocation, expiry and the data-access window are applied
 // here, before ranking and before any count.
+//
+// The match vectors are read from the section row (migration 034), built at
+// index time with the workspace's text-search configuration. A row written
+// before 034 that the upgrade could not backfill falls back to the generated
+// english vector plus the item title and description, which is exactly what
+// this statement computed for every row before. A legacy item (indexed before
+// sections existed) reads its item vector as one bounded section.
+//
+// Under FORCE ROW LEVEL SECURITY the full-text and trigram operators are not
+// leakproof, so PostgreSQL does not use a GIN index for them on the app role:
+// this statement reads the release's sections, and the stored vectors are what
+// keep that read cheap (ADR 0018).
 var sectionFromSQL = `
 	FROM knowledge_items ki
 	JOIN knowledge_search_index si ON (ki.workspace_id,ki.id) = (si.workspace_id,si.knowledge_item_id)
 	JOIN scope ON scope.sha = si.git_sha AND ki.git_sha = scope.sha
 	CROSS JOIN LATERAL (
-		SELECT s.ordinal, s.section_id, s.heading_path, s.body, s.body_digest, s.byte_start, s.byte_end, s.document, false AS legacy
+		SELECT s.ordinal, s.section_id, s.heading_path, s.body, s.body_digest, s.byte_start, s.byte_end, false AS legacy,
+		       coalesce(s.search_section, s.document) AS sdoc,
+		       coalesce(s.search_document, s.document || setweight(to_tsvector('english', ki.title), 'A') || setweight(to_tsvector('english', ki.description), 'B')) AS mdoc
 		FROM knowledge_sections s WHERE s.workspace_id = ki.workspace_id AND s.knowledge_item_id = ki.id
 		UNION ALL
-		SELECT 0, 's0-' || left(d.digest, 12), '', left(ki.body, 1500), d.digest, 0, octet_length(left(ki.body, 1500)), ki.search_vector, true
+		SELECT 0, 's0-' || left(d.digest, 12), '', left(ki.body, 1500), d.digest, 0, octet_length(left(ki.body, 1500)), true,
+		       si.document, si.document || setweight(to_tsvector(get_current_ts_config(), ki.title), 'A') || setweight(to_tsvector(get_current_ts_config(), ki.description), 'B')
 		FROM (SELECT encode(sha256(convert_to(left(ki.body, 1500), 'UTF8')), 'hex') AS digest) d
 		WHERE ki.body <> '' AND NOT EXISTS (
 			SELECT 1 FROM knowledge_sections s WHERE s.workspace_id = ki.workspace_id AND s.knowledge_item_id = ki.id)
 	) sec
 	CROSS JOIN LATERAL (
-		SELECT sec.document || setweight(to_tsvector('english', ki.title), 'A') || setweight(to_tsvector('english', ki.description), 'B') AS mdoc,
-		       to_tsquery('english', $8) AS tsq,
+		SELECT (SELECT to_tsquery(get_current_ts_config(), $8)) AS tsq,
 		       (SELECT count(*) FROM unnest($10::text[]) AS ident
 		         WHERE ident <> '' AND position(lower(ident) in lower(sec.body || ' ' || sec.heading_path || ' ' || ki.title)) > 0) AS idents
 	) m
@@ -139,7 +153,7 @@ var sectionFromSQL = `
 	  AND ($12::text = '' OR coalesce(ki.metadata->'lifecycle'->>'domain', ki.metadata->'data_access'->>'domain', '') = $12::text)
 	  AND (cardinality($14::text[]) = 0 OR ki.uri = ANY($14::text[]))
 	  AND (CASE $16::text
-	        WHEN 'match' THEN (m.mdoc @@ m.tsq OR ki.title % $15 OR EXISTS (
+	        WHEN 'match' THEN (sec.mdoc @@ m.tsq OR ki.title % $15 OR EXISTS (
 	          SELECT 1 FROM unnest($10::text[]) AS ident
 	          WHERE ident <> '' AND (sec.body ILIKE '%' || ident || '%' OR sec.heading_path ILIKE '%' || ident || '%' OR ki.title ILIKE '%' || ident || '%')))
 	        WHEN 'all' THEN true
@@ -149,14 +163,14 @@ var sectionFromSQL = `
 var sectionPoolSQL = `
 	SELECT p.uri, p.title, p.description, p.git_sha, p.path, p.item_type, p.trust_tier, p.stale, p.warnings, p.metadata, p.last_reviewed_at,
 	       p.ordinal, p.section_id, p.heading_path, p.body, p.body_digest, p.byte_start, p.byte_end, p.legacy, p.lex, p.tsim, p.idents,
-	       (SELECT count(*) FROM unnest($13::text[]) AS t WHERE numnode(to_tsquery('english', t)) > 0)::int,
-	       (SELECT count(*) FROM unnest($13::text[]) AS t WHERE numnode(to_tsquery('english', t)) > 0 AND p.mdoc @@ to_tsquery('english', t))::int,
-	       (SELECT count(*) FROM unnest($13::text[]) AS t WHERE numnode(to_tsquery('english', t)) > 0 AND p.sdoc @@ to_tsquery('english', t))::int
+	       (SELECT count(*) FROM unnest($13::text[]) AS t WHERE numnode(to_tsquery(get_current_ts_config(), t)) > 0)::int,
+	       (SELECT count(*) FROM unnest($13::text[]) AS t WHERE numnode(to_tsquery(get_current_ts_config(), t)) > 0 AND p.mdoc @@ to_tsquery(get_current_ts_config(), t))::int,
+	       (SELECT count(*) FROM unnest($13::text[]) AS t WHERE numnode(to_tsquery(get_current_ts_config(), t)) > 0 AND p.sdoc @@ to_tsquery(get_current_ts_config(), t))::int
 	FROM (
 		SELECT ki.uri, ki.title, ki.description, ki.git_sha, ki.path, ki.item_type, ki.trust_tier, ki.stale, ki.warnings, ki.metadata, ki.last_reviewed_at,
 		       sec.ordinal, sec.section_id, sec.heading_path, sec.body, sec.body_digest, sec.byte_start, sec.byte_end, sec.legacy,
-		       m.mdoc, sec.document AS sdoc,
-		       coalesce(ts_rank_cd('{0.1,0.2,0.4,1.0}'::float4[], m.mdoc, m.tsq, 32), 0)::float8 AS lex,
+		       sec.mdoc, sec.sdoc,
+		       coalesce(ts_rank_cd('{0.1,0.2,0.4,1.0}'::float4[], sec.mdoc, m.tsq, 32), 0)::float8 AS lex,
 		       similarity(ki.title, $15::text)::float8 AS tsim,
 		       m.idents::int AS idents
 ` + sectionFromSQL + `
@@ -183,7 +197,7 @@ func (s *Service) sectionPool(ctx context.Context, scope readScope, q SectionQue
 		q.Pool = 100
 	}
 	types, uris, terms, idents := nonNil(q.Types), nonNil(q.URIs), nonNil(q.Terms), nonNil(q.Idents)
-	err := s.DB.WithWorkspace(ctx, scope.workspace, func(ctx context.Context, tx pgx.Tx) error {
+	err := s.DB.WithWorkspaceRead(ctx, scope.workspace, func(ctx context.Context, tx pgx.Tx) error {
 		info, ok, err := s.enter(ctx, tx, scope)
 		if err != nil {
 			return err
@@ -192,6 +206,9 @@ func (s *Service) sectionPool(ctx context.Context, scope readScope, q SectionQue
 			return nil
 		}
 		pool.Release = info
+		if s.hooks.afterEnter != nil {
+			s.hooks.afterEnter()
+		}
 		if q.Probe {
 			return nil
 		}
@@ -288,15 +305,22 @@ func (s *Service) enter(ctx context.Context, tx pgx.Tx, scope readScope) (Releas
 	if err := requireAvailable(ctx, tx, scope); err != nil {
 		return ReleaseInfo{}, false, err
 	}
+	// The text-search configuration is set for the read's transaction, so the
+	// query is parsed with the configuration the stored vectors were built
+	// with. set_config refuses a name that is not an installed pg_ts_config.
+	if _, err := tx.Exec(ctx, `SELECT set_config('default_text_search_config', $1, true)`, s.tsConfig()); err != nil {
+		return ReleaseInfo{}, false, err
+	}
 	if scope.kind == "published" {
-		// The pointer row is share-locked until the read commits. Every later
-		// statement of the read evaluates the scope again with a new snapshot
-		// (READ COMMITTED), and the lock is what keeps promote, switch and
-		// rollback from moving the pointer between this check and those
-		// statements. Without it a pinned read could return another release's
-		// rows under this release's session (KF-34).
+		// Every read runs in one REPEATABLE READ transaction
+		// (postgres.WithWorkspaceRead), so this check and every later
+		// statement of the read see the same snapshot: the same pointer and
+		// the rows of that pointer. A promote, switch or rollback that commits
+		// during the read is not seen by it, and the read answers wholly from
+		// the release it checked. No lock is taken, so a read never waits for
+		// a writer and a writer never waits for reads (KF-34; ADR 0018).
 		var current string
-		if err := tx.QueryRow(ctx, `SELECT published_sha FROM workspaces WHERE id=$1 FOR SHARE`, scope.workspace).Scan(&current); err != nil {
+		if err := tx.QueryRow(ctx, `SELECT published_sha FROM workspaces WHERE id=$1`, scope.workspace).Scan(&current); err != nil {
 			if errors.Is(err, pgx.ErrNoRows) {
 				return ReleaseInfo{}, false, ErrNotFound
 			}
@@ -369,17 +393,23 @@ func (r PublishedReader) LogQuery(ctx context.Context, workspace, query string, 
 }
 
 // insertSections writes the sections of one item. They are derived from the
-// body that was just written, so a rebuild reproduces them.
-func insertSections(ctx context.Context, tx pgx.Tx, workspace string, itemID any, body string, maxBytes int) error {
-	secs := sections.Split(body, maxBytes)
+// body that was just written, so a rebuild reproduces them. The stored match
+// vectors are built here with the workspace's text-search configuration: the
+// section vector (heading A, body C) and the match vector, which adds the
+// item title (A) and description (B), as section search reads them.
+func insertSections(ctx context.Context, tx pgx.Tx, workspace string, itemID any, doc Document, maxBytes int, tsConfig string) error {
+	secs := sections.Split(doc.Body, maxBytes)
 	if len(secs) == 0 {
 		return nil
 	}
 	batch := &pgx.Batch{}
 	for _, sec := range secs {
-		batch.Queue(`INSERT INTO knowledge_sections (workspace_id, knowledge_item_id, ordinal, section_id, heading_path, body, body_digest, byte_start, byte_end)
-			VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)`,
-			workspace, itemID, sec.Ordinal, sec.ID, sec.HeadingPath, sec.Text, sec.Digest, sec.Start, sec.End)
+		batch.Queue(`INSERT INTO knowledge_sections (workspace_id, knowledge_item_id, ordinal, section_id, heading_path, body, body_digest, byte_start, byte_end,
+				search_config, search_section, search_document)
+			SELECT $1,$2,$3,$4,$5,$6,$7,$8,$9, $10, v.sdoc,
+			       v.sdoc || setweight(to_tsvector($10::regconfig, $11::text), 'A') || setweight(to_tsvector($10::regconfig, $12::text), 'B')
+			FROM (SELECT setweight(to_tsvector($10::regconfig, $5::text), 'A') || setweight(to_tsvector($10::regconfig, $6::text), 'C') AS sdoc) v`,
+			workspace, itemID, sec.Ordinal, sec.ID, sec.HeadingPath, sec.Text, sec.Digest, sec.Start, sec.End, tsConfig, doc.Title, doc.Description)
 	}
 	results := tx.SendBatch(ctx, batch)
 	for range secs {

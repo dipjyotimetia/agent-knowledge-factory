@@ -3,7 +3,6 @@ package retrieval
 import (
 	"context"
 	"errors"
-	"math"
 	"sort"
 
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/index"
@@ -35,22 +34,6 @@ const (
 // ErrNotApproved is returned when embedding is attempted without an approved
 // data policy.
 var ErrNotApproved = errors.New("embedding data policy is not approved")
-
-func cosine(a, b []float32) float64 {
-	if len(a) != len(b) || len(a) == 0 {
-		return 0
-	}
-	var dot, na, nb float64
-	for i := range a {
-		dot += float64(a[i]) * float64(b[i])
-		na += float64(a[i]) * float64(a[i])
-		nb += float64(b[i]) * float64(b[i])
-	}
-	if na == 0 || nb == 0 {
-		return 0
-	}
-	return dot / (math.Sqrt(na) * math.Sqrt(nb))
-}
 
 func (e Engine) spec() (index.EmbeddingSpec, string) {
 	cfg := e.config()
@@ -126,7 +109,9 @@ func (e Engine) fuse(ctx context.Context, src Source, sq index.SectionQuery, que
 	}
 	vector := make([]section, 0, len(vp.Hits))
 	for _, h := range vp.Hits {
-		cos := cosine(vecs[0], h.Vector)
+		// The cosine was computed in SQL, in float64, from the cached vector
+		// of a section that already passed the visibility statement.
+		cos := h.Cosine
 		if cos < cfg.VectorMinCosine {
 			continue
 		}
