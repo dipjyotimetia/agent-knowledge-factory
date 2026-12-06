@@ -91,12 +91,6 @@ func denyReason(ctx context.Context, tx pgx.Tx, workspace string, ref Ref) strin
 	return "deleted"
 }
 
-func currentTags(ctx context.Context, tx pgx.Tx) (string, error) {
-	var tags string
-	err := tx.QueryRow(ctx, `SELECT coalesce(current_setting('akf.authz_tags', true), '')`).Scan(&tags)
-	return tags, err
-}
-
 // State is a source's stored access row, for operators.
 type State struct {
 	SourceID    string
