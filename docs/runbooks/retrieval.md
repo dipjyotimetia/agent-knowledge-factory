@@ -15,7 +15,7 @@ Every read goes through one SQL statement that applies approval, the release, li
 
 ## Ranking modes
 
-Set `SEARCH_MODE` on every process. An unknown value stops the process with an error that names the accepted modes.
+Set `SEARCH_MODE` on every process. An unknown value stops the process with `unknown SEARCH_MODE "<value>"`. Accepted values are `lexical` (or `fts`), `sections`, `vector` and `hybrid-rrf`.
 
 | `SEARCH_MODE` | Behaviour |
 |---|---|
@@ -54,7 +54,7 @@ A non-default configuration is part of `Config.Digest()` and of the release-gate
 
 Input is `query`, `type`, `limit`, `domain`, `task_kind` (`answer`, `procedure`, `data-access`: a ranking hint that never filters) and `release_session_id`. The output holds `results`, `release_sha`, `release_id`, `release_session_id`, `policy_version` (the lifecycle policy version), `ranking_version`, `mode` and `warnings`. Each result has a `rank` and, in section modes, `section_id` and `heading_path`, and its `snippet` is the matched section. `type` and `domain` filters are validated: an unknown value is an error, never a wider search. The query is at most 200 characters and `limit` is 1 to 20 (default 10).
 
-`GET /v1/search` takes the same parameters. Search has no `revision` parameter: it always reads the active release. To read one item at a pinned revision use `knowledge.get` or `GET /v1/knowledge`.
+`GET /v1/search` takes the same parameters. Search has no `revision` parameter: it always reads the active release. `knowledge.get` and `GET /v1/knowledge` accept a `revision`, which must equal the active release's SHA; there is no historical read.
 
 ## `knowledge.context` and `POST /v1/context`
 
@@ -102,7 +102,7 @@ Measured on 2026-11-30 on an arm64 laptop against a local PostgreSQL, k = 5, ind
 
 Acceptance rule (held-out, against the lexical baseline): critical recall@5 and MRR do not decrease, nothing forbidden is returned. Sections pass it (0.917 against 0.750, and 1.000 against 0.767). The existing evaluation `examples/banking/tests/cases.json` passes 9 of 11 under lexical and 10 of 11 under sections, with no case lost. Latency is measured, not a target: the section path costs roughly twice the lexical path at the median on this corpus. Latency never gates a release.
 
-Limits of these numbers: the corpus and the labels were written by the same hand, and the corpus descriptions paraphrase the page text, which helps any method that reads descriptions. 39 queries over 21 pages say which mode is better on this fixture, not how a mode performs on your knowledge. Replace the dataset with labelled queries from your own workspace before drawing a conclusion. The vector row of the test double (`Test34DBenchmarkIncludesTheTestOnlyVectorMode`) uses a fixed-vocabulary embedder written for the test. It checks fusion, filtering and fallback and says nothing about any real model: with it the no-answer false positives rise to 4 of 8, which is why `vector_min_cosine` has to be calibrated per model on the no-answer cases.
+Limits of these numbers: the corpus and the labels were written by the same hand, and the corpus descriptions paraphrase the page text, which helps any method that reads descriptions. 39 queries over 21 pages say which mode is better on this fixture, not how a mode performs on your knowledge. Replace the dataset with labelled queries from your own workspace before drawing a conclusion. The vector row of the test double (`Test34DBenchmarkIncludesTheTestOnlyVectorMode`) uses a fixed-vocabulary embedder written for the test. It checks fusion, filtering and fallback and says nothing about any real model: with it the no-answer false positives rise to 4 of 8, which is why the vector similarity floor (`vector_min_cosine`, fixed at 0.2 in `retrieval.DefaultConfig`) would need calibrating per model on the no-answer cases. It is not operator-configurable today.
 
 ### The release gate
 

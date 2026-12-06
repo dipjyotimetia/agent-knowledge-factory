@@ -31,13 +31,13 @@ make dev-down
 
 `make dev-up` starts Postgres 19, Temporal 1.29.1 (on its own Postgres 19), the Temporal UI on port 8088, `factoryd` on port 8080, and `factory-worker`. Published ports are bound to `127.0.0.1`. Compose sets `TEMPORAL_ADDRESS=temporal:7233` on `factoryd` and the worker.
 
-`factoryd` serves the HTTP API. `factoryd -mcp` serves that same HTTP API and the MCP server on stdio in one process. Compose keeps those as two services so a detached HTTP process does not take stdin:
+`factoryd` serves the HTTP API. `factoryd -mcp` serves that same HTTP API and the MCP server on stdio in one process. It needs `AKF_DATABASE_URL` and `workspace.workspace_id`, and exits without them, because search and context read the published index. Compose keeps those as two services so a detached HTTP process does not take stdin:
 
 ```bash
 docker compose -f deployments/compose.yaml run --rm -i --service-ports factoryd-mcp
 ```
 
-`factoryd-mcp` listens on port 8081. Set `OTEL_EXPORTER_OTLP_ENDPOINT` to export traces and metrics over OTLP/HTTP (`internal/otelx`); it is off when unset. Experience import still reads an OTLP JSON file named by `trace_ref`. It does not start a collector.
+`factoryd-mcp` listens on port 8081. Set `OTEL_EXPORTER_OTLP_ENDPOINT` to export traces and metrics over OTLP/HTTP (`internal/otelx`); it is off when unset. `kfactory experience import --format otel-json --file <path>` reads a local OTLP/JSON trace export. It does not start a collector.
 
 Development tokens in `examples/banking/config.yaml` are loaded only when `AKF_DEV=1`, which Compose sets. Do not set `AKF_DEV` in a shared environment.
 

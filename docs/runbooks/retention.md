@@ -92,8 +92,8 @@ The release row, its receipt and control history stay.
 A pruned release is refused as a rollback target (`rollback target refused
 (pruned)`) and as a replay target. See [rollback](rollback.md).
 
-Set `release_pruning: false` to keep every release's index (the pre-033
-behavior).
+Set `release_pruning: false` to keep the index rows of every
+superseded release.
 
 ## Embedding purge
 

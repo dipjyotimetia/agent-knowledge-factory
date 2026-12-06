@@ -22,7 +22,7 @@ kfactory metrics learning --from 2026-11-01T00:00:00Z --to 2026-12-01T00:00:00Z 
 | `release` | An exact recorded run revision (a lower-case commit SHA of 7 to 64 digits, or `unknown`). It also keeps only replay comparisons of that release. Attribution is by the revision each run recorded, never by the active pointer. |
 | `breakdown` | `task_kind` or `release`. Splits the run-based metrics. A group with a denominator below `metrics.suppress_breakdown_below` is suppressed and counted. |
 
-Errors use the standard shape `{"code","message","request_id"}`: `400` with `invalid_range`, `range_too_large` or `invalid_filter`; `401`; `403 forbidden` for an agent credential or a workspace mismatch; `404` for a credential of another workspace; `503 metrics_unavailable` when the store cannot answer. A report is never partial and never a set of zeros: if a figure cannot be measured it is null with a reason, and if nothing can be measured the request fails.
+Errors use the standard shape `{"code","message","request_id"}`: `400` with `invalid_range`, `range_too_large` or `invalid_filter`; `401`; `403 forbidden` for an agent credential or a mismatched `workspace_id`; `403 workspace_refused` for a credential of another workspace; `503 metrics_unavailable` when the store cannot answer. A report is never partial and never a set of zeros: if a figure cannot be measured it is null with a reason, and if nothing can be measured the request fails.
 
 ## Reading a row
 
