@@ -62,6 +62,8 @@ Two agents report stale movement-event deduplication guidance, and the second re
 
 - [Codebase map](docs/codebase-map.md) for one line per package, and [AGENTS.md](AGENTS.md) for contributor and agent rules.
 - [Operations guide](docs/operations-guide.md) for environment variables, workspace setup, CLI commands, and HTTP endpoints.
+- [OpenAPI 3.1 spec](schemas/openapi.yaml) for every `/v1` route, its auth scheme, request and response shapes and the single error shape (`code`, `message`, `request_id`).
+- [Release notifications](docs/runbooks/release-notifications.md) (signed webhooks when a release publishes) and the [review SLA](docs/runbooks/review-sla.md) (escalation of a pull request waiting for review). Both are off unless configured.
 - [Security](docs/security.md) and the [GitHub App runbook](docs/runbooks/github-app.md) before configuring a live knowledge repository or credentials.
 - [Architecture decisions](docs/adr/), and [evaluation](docs/evaluation.md) for design context and coverage. The `specs/` directory holds the historical KF-01 to KF-38 implementation specs.
 - [Banking showcase runbook](docs/runbooks/banking-showcase.md) and the [V2 release checklist](docs/release-checklist-v2.md).

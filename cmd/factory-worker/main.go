@@ -226,8 +226,12 @@ func main() {
 		log.Error("sources", "err", err)
 		os.Exit(1)
 	}
-	w.RegisterActivity(&workflows.InvestigationActivities{Store: attempts, Steps: steps, Starter: starter, Reminder: reminder, ParkAfter: park, PauseIntake: os.Getenv("AKF_PAUSE_INTAKE") == "1", Agentic: agentic, BoundWorkspace: cfg.Workspace.ID})
+	w.RegisterActivity(&workflows.InvestigationActivities{Store: attempts, Steps: steps, Starter: starter, Reminder: reminder, ParkAfter: park, PauseIntake: os.Getenv("AKF_PAUSE_INTAKE") == "1", Agentic: agentic, BoundWorkspace: cfg.Workspace.ID, Escalation: reviewEscalation(cfg)})
 	go pollPublications(workerCtx, log, releases)
+	if err := startNotifications(workerCtx, log, cfg, db); err != nil {
+		log.Error("notifications", "err", err)
+		os.Exit(1)
+	}
 	if os.Getenv("AKF_PAUSE_INTAKE") != "1" {
 		go pollInvestigations(workerCtx, log, starter)
 	}

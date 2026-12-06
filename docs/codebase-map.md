@@ -35,6 +35,7 @@ remove a package, update this file. A `*` marks a directory with its own
 | `internal/curator` * | Turns pinned evidence into a minimal, grounded knowledge edit, or abstains. |
 | `internal/model` | Optional chat-completions adapter. |
 | `internal/publish` | Opens a pull request. Never merges. |
+| `internal/notify` | Signed release notification webhooks from the promotion outbox. Off unless configured. |
 | `internal/runtime` | Connects the control API to Temporal and the publisher. |
 
 ## Publication and knowledge
@@ -98,7 +99,7 @@ remove a package, update this file. A `*` marks a directory with its own
 | `examples/banking` * | Banking fixture knowledge, corpora and recorded evidence. Synthetic data only. |
 | `examples/sdk` | Minimal agent built on the SDK. |
 | `internal/demo` | Banking learning-cycle and V2 showcase tests (`make demo-v2`). |
-| `schemas` | JSON schemas and examples. |
+| `schemas` | JSON schemas and examples, and `openapi.yaml` for the `/v1` HTTP API. |
 | `specs` | Historical KF-01 to KF-38 implementation specs. Background only, not current behavior. |
 | `docs/adr`, `docs/runbooks` | Design decisions and operating procedures. |
 | `deployments` | Compose file and Helm chart. |

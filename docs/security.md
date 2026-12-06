@@ -241,6 +241,25 @@ KF-30 learns reusable procedures from runs that passed an independent objective 
 - **Isolation and retention.** The three procedure tables carry `workspace_id` with forced row-level security and `USING` and `WITH CHECK` policies. Run links expire with workspace retention, and the candidate counts and the receipt stay. Cross-workspace reads answer not found.
 - **Known limits.** Support depends on client-supplied check references that nothing verifies. The pattern does not capture arguments, so two runs with the same tools and different inputs look alike. A skill's order is not proven by a source and is flagged for the reviewer. The success lower bound is an uncertainty figure for small counts, not a probability that the skill will work. Whether a published skill helps is not measured here.
 
+## Review SLA escalation
+
+Off by default (`review.escalate_after` unset). See [the runbook](runbooks/review-sla.md).
+
+- **Escalation asks, it never decides.** When a curator pull request has been in review past the deadline, the worker writes a `review-sla-escalated` audit event and, if `review.reviewers` or `review.team_reviewers` are set, requests those reviewers on that pull request. It never approves, closes, merges, comments with content or changes the attempt or gap state. Merge authority is unchanged.
+- **One forge write, allowlisted.** The GitHub client's request allowlist gains exactly `POST /repos/{owner}/{repo}/pulls/{n}/requested_reviewers`. The forge method first re-reads the pull request and refuses one that is not open or not on a `curator/` branch. It is a separate `publish.ReviewerRequester` interface, so `Publisher` and `Forge` are unchanged and task agents and MCP still have no Git write tool.
+- **Once per deadline.** The workflow carries the review clock it escalated for across continue-as-new, and the activity checks the audit log for an earlier escalation of the same attempt and clock, so a retry or restart does not repeat it. The change is behind `workflow.GetVersion("review-sla-escalation")` and is reached only from a new activity result field, so recorded histories replay unchanged.
+
+## Release notifications (outbound webhooks)
+
+Off unless `notifications.webhooks` lists a subscriber. See [the runbook](runbooks/release-notifications.md).
+
+- **What is sent.** `{event, notification_id, workspace_id, release_sha, generation, published_at}`. No knowledge text, title, URI, actor, source or gap identifier. A notification is a hint to re-read: Git and the published pointer stay the source of truth, and a consumer must not treat a webhook as proof of publication.
+- **Written with the release.** The outbox row is inserted in the promotion transaction, after the published pointer moves, so a notification exists exactly when a release was promoted and never for a rolled-back attempt. Operator rollback and quarantine do not notify.
+- **Signed.** `X-AKF-Signature-256: sha256=<hex HMAC-SHA256(secret, timestamp + "." + body)>` with `X-AKF-Timestamp` (Unix seconds) and `X-AKF-Delivery` (the notification id, stable across retries for idempotency). The secret is an `env:NAME` reference resolved at worker start; a missing value stops the worker. It is never stored, logged or sent. Receivers should reject a timestamp more than five minutes old and compare signatures in constant time.
+- **Hardened transport.** Deliveries go through `internal/ingestion/safehttp`: https only, only the hosts of the configured URLs, every resolved address must be public (loopback, private, link-local and metadata addresses are refused at connect time, so DNS rebinding cannot reach them), no proxy environment, no redirects at all, a 10 s timeout and a 64 KiB response cap. Delivery errors are recorded as short codes (`status`, `timeout`, `transport`, `refused`) and never include the URL, a header or the body.
+- **Isolation and state.** `release_notifications` and `release_notification_deliveries` carry `workspace_id` with forced row-level security. Delivery state is keyed by the subscriber's configured name, never its URL. Rows older than 30 days are pruned.
+- **Known limits.** Delivery is at least once: a crash between sending and recording repeats a delivery, so receivers must dedupe on `X-AKF-Delivery`. Order across releases is not guaranteed. A subscriber added later receives only notifications from the last seven days.
+
 ## MCP
 
 Stdio MCP is a trusted local process bound to the workspace and `stdio.actor_id` in its config. `knowledge.context` takes no revision or candidate and `knowledge.search` accepts only the active revision. Stdio gains no experience tool. The control API uses bearer tokens on `/v1/*` and, since KF-37, serves no protected route at all when it is built without an authenticator (deny by default, 401 `unauthenticated`).

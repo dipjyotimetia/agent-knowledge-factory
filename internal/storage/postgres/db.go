@@ -320,6 +320,10 @@ func (db *DB) GrantAppRole(ctx context.Context, role string) error {
 		// FOR KEY SHARE. The status check permits only its existing value.
 		"GRANT UPDATE (status) ON trace_records TO akf_app",
 		"REVOKE ALL ON schema_migrations FROM akf_app",
+		// Release notification outbox (037). Promotion inserts; the worker's
+		// delivery loop fans out, records delivery state and prunes old rows.
+		"GRANT SELECT, INSERT, DELETE ON release_notifications TO akf_app",
+		"GRANT SELECT, INSERT, UPDATE, DELETE ON release_notification_deliveries TO akf_app",
 	}
 	for _, statement := range statements {
 		if _, err := db.pool.Exec(ctx, statement); err != nil {
