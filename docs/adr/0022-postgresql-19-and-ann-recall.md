@@ -32,4 +32,4 @@
 
 ## Update (2026-12)
 
-The product had not been deployed, so migrations 001 to 038 were squashed into one baseline, `migrations/001_baseline.sql`, that creates the current schema on an empty database. Decision 2 (the ANN backfill, migration 038) and the "Upgrading a database" consequence no longer apply: a fresh database writes 1536-dimension vectors to `knowledge_ann_embeddings` from the start. Decisions 1, 3, 4 and 5 stand.
+The product had not been deployed, so migrations 001 to 038 were squashed into a baseline that creates the current schema on an empty database, now split by subsystem into `migrations/001_foundation.sql` to `migrations/008_row_level_security.sql`. Decision 2 (the ANN backfill, migration 038) and the "Upgrading a database" consequence no longer apply: a fresh database writes 1536-dimension vectors to `knowledge_ann_embeddings` from the start. Decisions 1, 3, 4 and 5 stand.

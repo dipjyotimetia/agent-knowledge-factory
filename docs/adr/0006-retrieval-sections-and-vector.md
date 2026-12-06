@@ -28,4 +28,4 @@ Full-text search over whole items returns a page, not the passage that answers. 
 
 ## Update (2026-12)
 
-The product had not been deployed, so migrations 001 to 038 were squashed into one baseline, `migrations/001_baseline.sql`, that creates the current schema on an empty database. Every item gets its sections at index time, so the note about items indexed before migration 019 no longer applies. The hashed-token mode and its `hybrid` alias are gone from the code, and those names fail as unknown modes, not with a special error.
+The product had not been deployed, so migrations 001 to 038 were squashed into a baseline that creates the current schema on an empty database, now split by subsystem into `migrations/001_foundation.sql` to `migrations/008_row_level_security.sql`. Every item gets its sections at index time, so the note about items indexed before migration 019 no longer applies. The hashed-token mode and its `hybrid` alias are gone from the code, and those names fail as unknown modes, not with a special error.
