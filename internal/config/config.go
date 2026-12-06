@@ -34,6 +34,10 @@ type Token struct {
 	// objects on a source that does not enforce ACLs stay visible, and tagged
 	// objects on a source that does enforce them stay hidden.
 	AuthzTags []string `yaml:"authz_tags,omitempty"`
+	// ExpiresAt and NotBefore optionally bound when the token is accepted
+	// (RFC 3339). See identity.go.
+	ExpiresAt string `yaml:"expires_at,omitempty"`
+	NotBefore string `yaml:"not_before,omitempty"`
 }
 
 // Workspace is the configured knowledge boundary.
@@ -779,6 +783,7 @@ type Config struct {
 	Embeddings           Embeddings
 	Operator             Operator
 	MCP                  MCP
+	Identity             Identity
 	Warnings             []string
 }
 
@@ -806,6 +811,7 @@ type fileConfig struct {
 	Embeddings           Embeddings      `yaml:"embeddings"`
 	Operator             Operator        `yaml:"operator"`
 	MCP                  MCP             `yaml:"mcp"`
+	Identity             Identity        `yaml:"identity"`
 }
 
 // Lookup reads an environment variable. Tests replace it.
@@ -931,8 +937,12 @@ func Load(path string, lookup Lookup) (Config, error) {
 		Metrics:              file.Metrics,
 		Embeddings:           embedCfg,
 		MCP:                  file.MCP,
+		Identity:             file.Identity,
 	}
 	if err := cfg.MCP.HTTP.Validate(cfg.Dev, cfg.Workspace.ID); err != nil {
+		return Config{}, err
+	}
+	if err := cfg.Identity.Validate(cfg.Dev, cfg.Workspace.ID); err != nil {
 		return Config{}, err
 	}
 	if err := cfg.Feedback.Validate(); err != nil {
@@ -1013,6 +1023,9 @@ func Load(path string, lookup Lookup) (Config, error) {
 	if err := sameWorkspace(workspace.ID, tokens); err != nil {
 		return Config{}, err
 	}
+	if err := cfg.Identity.checkGroupActorNamespace(tokens); err != nil {
+		return Config{}, err
+	}
 	cfg.Tokens = tokens
 	cfg.Warnings = warnings
 	cfg.Operator = Operator{
@@ -1075,6 +1088,9 @@ func resolveTokens(in []Token, lookup Lookup, dev bool, warnings *[]string) ([]T
 		}
 		if err := akfsource.ValidateCallerTags(resolved.AuthzTags); err != nil {
 			return nil, fmt.Errorf("token for %s/%s: %w", resolved.WorkspaceID, resolved.Role, err)
+		}
+		if err := checkTokenWindow(resolved, dev, warnings); err != nil {
+			return nil, err
 		}
 		out = append(out, resolved)
 	}
@@ -1164,5 +1180,5 @@ func (c Config) validateOperator() error {
 			return fmt.Errorf("operator actor id must differ from every mcp principal actor id")
 		}
 	}
-	return nil
+	return c.Identity.checkOperator(id)
 }

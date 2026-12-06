@@ -25,6 +25,15 @@ type OAuthConfig struct {
 	Algorithms []string
 	ClockSkew  time.Duration
 	Principals []config.MCPPrincipal
+	// GroupClaims names the claims read as IdP groups. Empty reads none.
+	GroupClaims []string
+	// GroupTags adds authz tags for each mapped group. An unmapped group
+	// grants nothing; a claim value is never used as a tag directly.
+	GroupTags map[string][]string
+	// GroupRoles admits a subject absent from Principals when its groups map
+	// to exactly one role. It needs GroupWorkspace.
+	GroupRoles     map[string]string
+	GroupWorkspace string
 	// AllowInsecureHTTP permits an http key set URL. It is for tests and
 	// AKF_DEV=1 only.
 	AllowInsecureHTTP bool
@@ -57,8 +66,8 @@ func NewOAuthVerifier(cfg OAuthConfig) (*OAuthVerifier, error) {
 	if err := requireHTTPS(cfg.JWKSURL, cfg.AllowInsecureHTTP); err != nil {
 		return nil, errors.New("oauth jwks url must be https")
 	}
-	if len(cfg.Principals) == 0 {
-		return nil, errors.New("oauth verifier needs a principal allowlist")
+	if len(cfg.Principals) == 0 && (len(cfg.GroupRoles) == 0 || cfg.GroupWorkspace == "") {
+		return nil, errors.New("oauth verifier needs a principal allowlist or group roles")
 	}
 	algs := cfg.Algorithms
 	if len(algs) == 0 {
@@ -134,16 +143,23 @@ func (v *OAuthVerifier) VerifyBearer(ctx context.Context, raw string) (Verified,
 	if client == "" {
 		client = claimString(claims, "azp")
 	}
+	groups := claimGroups(claims, v.cfg.GroupClaims)
 	mapped, ok := v.lookupPrincipal(subject, client)
 	if !ok {
-		return Verified{}, invalid("unmapped")
+		if mapped, err = v.groupPrincipal(subject, groups); err != nil {
+			return Verified{}, err
+		}
+	}
+	tags, ok := v.mergeTags(mapped.AuthzTags, groups)
+	if !ok {
+		return Verified{}, invalid("too_many_tags")
 	}
 	exp, err := claims.GetExpirationTime()
 	if err != nil || exp == nil {
 		return Verified{}, invalid("expired")
 	}
 	return Verified{
-		Principal: Principal{WorkspaceID: mapped.WorkspaceID, Role: mapped.Role, ActorID: mapped.ActorID, AuthzTags: append([]string(nil), mapped.AuthzTags...)},
+		Principal: Principal{WorkspaceID: mapped.WorkspaceID, Role: mapped.Role, ActorID: mapped.ActorID, AuthzTags: tags},
 		Scopes:    grant(tokenScopes(claims), mapped.Scopes),
 		Subject:   subject,
 		Expires:   exp.Time,

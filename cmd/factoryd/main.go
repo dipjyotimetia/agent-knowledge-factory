@@ -177,6 +177,10 @@ func main() {
 	apiServer := api.New(log, ready, reader, authn)
 	apiServer.BoundWorkspace = cfg.Workspace.ID
 	apiServer.SetRequestTimeout(cfg.HTTP.RequestTimeout)
+	if err := configureIdentity(ctx, log, cfg, apiServer); err != nil {
+		log.Error("identity", "err", err)
+		os.Exit(1)
+	}
 	if knowledge != nil {
 		apiServer.SetKnowledge(knowledge.Published())
 		apiServer.SetRetrieval(published)

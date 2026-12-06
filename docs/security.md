@@ -6,7 +6,8 @@ Read ADR 0003 before enabling a real organization.
 
 | Use | Where it lives | What it must not do |
 |---|---|---|
-| API bearer token | `AKF_*_TOKEN` environment variables | Cross a workspace boundary |
+| API bearer token | `AKF_*_TOKEN` environment variables, with an optional `expires_at` | Cross a workspace boundary, or be accepted after `expires_at` |
+| OIDC access token for `/v1` | Issued by the IdP named in `identity.oidc`; never stored | Grant a role or a tag that is not mapped in configuration |
 | Installer database URL | `AKF_INSTALLER_DATABASE_URL` | Serve HTTP requests |
 | API database URL | `AKF_DATABASE_URL` as a non-superuser role | Bypass row-level security |
 | Operator identity and database URL | `operator.actor_id` or `AKF_OPERATOR_ID`, and `AKF_OPERATOR_DATABASE_URL` as the `akf_operator` role | Be supplied by a client, a bearer token, an MCP tool or a command-line flag |
@@ -15,6 +16,42 @@ Read ADR 0003 before enabling a real organization.
 | GitHub App private key | `env:GITHUB_APP_PRIVATE_KEY` reference | Merge a skill or a script, merge while non-skill auto-merge is off or killed, or write outside the knowledge repository |
 
 The sample Compose password `akf` is a local default. Do not reuse it, and do not commit a filled-in `.env`.
+
+### Control API identity (ADR 0013)
+
+`/v1/*` accepts two credentials, and both may be on at once. A static token is
+tried first, then an OIDC access token when `identity.oidc` is enabled.
+
+- **Static tokens** (`tokens[]`, material from `token_env`). Optional
+  `expires_at` and `not_before` (RFC 3339) bound when a token is accepted; a
+  token outside its window gets 401. Outside `AKF_DEV`, factoryd warns at
+  startup for every token with no `expires_at`, because such a token is valid
+  until it is removed and the process restarts.
+- **OIDC** (`identity.oidc`). The verifier is the remote MCP one: exact issuer,
+  exact audience, required `exp`, RS256/ES256/EdDSA only, keys from one JWKS URL
+  without redirects. A verified subject is admitted only through
+  `principals` (subject and optional client to workspace, actor, role, tags) or
+  through `group_roles`. A group-admitted subject is bound to the process
+  workspace and the actor `oidc-<subject>` (hashed when the subject is not a
+  valid actor id); groups that map to two different roles reject the token.
+  Configured actor ids may not start with `oidc-` while `group_roles` is set.
+- **Groups to tags** (`identity.oidc.group_tags`, `mcp.http.auth.group_tags`).
+  Each mapped group adds its configured tags to the principal. An unmapped
+  group grants nothing, and a raw claim value is never used as a role or a tag.
+  `group_claims` (default `groups`) names the claims read.
+- If the JWKS cannot be loaded, OIDC tokens get 503 `auth_unavailable` with
+  `Retry-After`. They are never let through.
+
+Every protected route has one entry in `routePolicies`
+(`internal/api/routes.go`) naming the roles that may call it. A route without
+an entry is refused for every role, and `TestEveryProtectedRouteHasAPolicy`
+fails. Handlers keep their inline role checks as a second line.
+
+`/v1` is limited per authenticated actor (`identity.rate_limit`: on by default,
+600 requests a minute and 32 in flight). Past either bound the answer is 429
+with `Retry-After`. The limiter is the one remote MCP uses
+(`internal/ratelimit`). An unauthenticated request is refused before it is
+counted.
 
 ## Gates that must stay red on failure
 
