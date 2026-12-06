@@ -127,10 +127,22 @@ func (r *rig) install(files map[string]string) (releaseID, sha string) {
 
 func (r *rig) installDir(dir string) (releaseID, sha string) {
 	r.t.Helper()
+	return r.installDirWith(r.stager(), dir)
+}
+
+// installWith is install with a given staging service, for a test of an
+// index-time setting.
+func (r *rig) installWith(stager *index.Service, files map[string]string) (releaseID, sha string) {
+	r.t.Helper()
+	return r.installDirWith(stager, r.write(files))
+}
+
+func (r *rig) installDirWith(stager *index.Service, dir string) (releaseID, sha string) {
+	r.t.Helper()
 	ctx := context.Background()
 	r.releases++
 	sha = fmt.Sprintf("%040x", r.releases*7919)
-	if err := r.stager().Stage(ctx, r.ws, sha, dir); err != nil {
+	if err := stager.Stage(ctx, r.ws, sha, dir); err != nil {
 		r.t.Fatal(err)
 	}
 	releaseID = uuid.NewString()

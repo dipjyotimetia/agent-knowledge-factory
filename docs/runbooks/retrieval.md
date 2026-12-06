@@ -1,6 +1,6 @@
 # Retrieval and context assembly (KF-34)
 
-This runbook covers ranking modes, the section index, `knowledge.context`, release sessions, the benchmark and the optional vector path. The security properties are in [Security](../security.md#retrieval-and-context-kf-34). The decision record is [ADR 0006](../adr/0006-retrieval-sections-and-vector.md).
+This runbook covers ranking modes, the section index, `knowledge.context`, release sessions, the benchmark and the optional vector path. The security properties are in [Security](../security.md#retrieval-and-context-kf-34). The decision records are [ADR 0006](../adr/0006-retrieval-sections-and-vector.md) and [ADR 0018](../adr/0018-snapshot-reads-and-stored-match-vectors.md) (snapshot reads, stored match vectors, text-search configuration).
 
 ## What is served
 
@@ -23,7 +23,23 @@ Set `SEARCH_MODE` on every process. An unknown value stops the process. `hashed-
 | `sections` | Section ranking: heading and title weighting, exact symbol matches, a coverage threshold that lets a query find nothing, `task_kind` as a ranking hint. `knowledge.context` always uses section ranking whatever the mode. |
 | `vector`, `hybrid-rrf` | Section ranking fused with cosine over cached embeddings by reciprocal rank fusion (k = 60). Opt-in. Lexical stays the default until a held-out gain. |
 
-Other variables: `SEARCH_SECTION_BYTES` (index-time section size, 256 to 16384, default 2048), `SEARCH_MIN_COVERAGE` (0 to 1, default 0.5), `SEARCH_VECTOR_STRICT=1`.
+Other variables: `SEARCH_SECTION_BYTES` (index-time section size, 256 to 16384, default 2048), `SEARCH_MIN_COVERAGE` (0 to 1, default 0.5), `SEARCH_VECTOR_STRICT=1`, `SEARCH_TEXT_SEARCH_CONFIG` (see below), `SEARCH_FRESHNESS_WEIGHT` and `SEARCH_AUTHORITY_WEIGHT` (0 to 10, default 0).
+
+### Text-search configuration (`retrieval.text_search_config`)
+
+`SEARCH_TEXT_SEARCH_CONFIG` names the PostgreSQL text-search configuration of the workspace. Each process serves one workspace, so set it per workspace deployment. It must be a configuration PostgreSQL installs in `pg_catalog` (`simple`, `english`, `german`, `french`, `spanish` and the other built-in languages). Any other value stops the process, and PostgreSQL refuses a configuration it does not have. The default is `english`, which is what every release before migration 034 was indexed with.
+
+The configuration is used twice. At index time it builds the stored section vectors (`knowledge_sections.search_section`, `search_document`) and the item vector (`knowledge_search_index.document`). At query time it parses the query. **Changing it requires a reindex.** Set the variable on every process (API, MCP, worker and the release gate), then publish: the gate stages the candidate with the new configuration and promotion serves it. Until the next publication, rows built with the old configuration are matched by queries parsed with the new one, which loses stemmed matches. To see which configuration the served rows were built with:
+
+```sql
+SELECT search_config, count(*) FROM knowledge_sections WHERE workspace_id = '<ws>' GROUP BY 1;
+```
+
+A non-default configuration is part of `Config.Digest()` and of the release-gate evaluator digest, including in lexical mode, so a receipt is not reused across a change.
+
+### Freshness and authority
+
+`SEARCH_FRESHNESS_WEIGHT` adds `weight * 1/(1+days/90)` since the item's newest human review (0 when none is recorded). `SEARCH_AUTHORITY_WEIGHT` adds `weight * tier`, where human-reviewed is 1, machine-confirmed is 0.5 and anything else is 0. They apply to section ranking (`sections`, `vector`, `hybrid-rrf` and `knowledge.context`), not to the whole-item `lexical` mode. They only reorder sections that are already eligible. At the default of 0 they are left out of the configuration digest, so the default ranking and existing receipts are unchanged. Measure on your own benchmark before you raise them.
 
 `retrieval.Config.ID()` is a log-safe identifier of the ranking (`kf34-sections-v1/<mode>/<digest12>`). The whole configuration, including weights, is in `Config.Digest()`. The release gate binds it into the evaluator digest of a receipt, except for the default `lexical` mode, which keeps its earlier identifier so an upgrade does not invalidate receipts.
 
@@ -61,7 +77,7 @@ Errors use the V2 shape with a stable `code`: `invalid_request` (400), `revision
 
 ## Release sessions
 
-`release_session_id` is the identifier of the release a response came from (the release id, or `sha:<sha>` for a fixture workspace). Send it back on later calls to stay on one release. Inside the same transaction as the read, the engine compares it with the active release. If the release changed, the call fails with `revision_changed` and the agent restarts. It is never answered from the old release. A session identifier is not a capability: it cannot name a historical release or a candidate, and an invented one fails the same way.
+`release_session_id` is the identifier of the release a response came from (the release id, or `sha:<sha>` for a fixture workspace). Send it back on later calls to stay on one release. Inside the same transaction as the read, the engine compares it with the active release. That transaction is a `REPEATABLE READ` snapshot: the release check and every row it reads come from one snapshot, so a promotion that commits during the read is not mixed into it. The read takes no lock on the workspace pointer. Searches never wait for candidate staging or for a promotion, and a promotion never waits for searches (ADR 0018). If the release changed, the call fails with `revision_changed` and the agent restarts. It is never answered from the old release. A session identifier is not a capability: it cannot name a historical release or a candidate, and an invented one fails the same way.
 
 ## Benchmark
 
@@ -94,6 +110,8 @@ Set `curation.retrieval_cases` to a dataset in the same format. The gate then st
 
 ## Section index and upgrade
 
+Migration 034 adds the stored match vectors `search_section`, `search_document` and `search_config` to `knowledge_sections` and backfills them with the vectors the read used to compute, so rankings are unchanged. A migration role that is subject to row-level security backfills nothing. Those rows are still served through a fallback that computes the old vectors at read time, and the next publication writes them. Under forced RLS PostgreSQL does not use the GIN indexes for `@@`, `%` or `ILIKE` on the app role, because those operators are not leakproof. Section search therefore reads the release's sections, and the stored vectors keep that read cheap (ADR 0018).
+
 Migration 019 adds `knowledge_sections` and `knowledge_embeddings`. Sections are written with the item by every index path (fixture, candidate staging, promotion keeps them because they hang off the item row) and removed with it. An item indexed before the migration has no section rows. Section reads treat it as one bounded legacy section (the first 1500 characters) and label it `sections-not-indexed`. The next publication of the workspace writes real sections. Rollback of the migration: stop using `SEARCH_MODE` values other than `lexical`, and drop the two tables. No earlier table changed except an added unique key on `(workspace_id, id)` of `knowledge_items`.
 
 ## Optional vector path
@@ -102,7 +120,7 @@ Off by default. `embeddings.provider` wires a hashing provider or an OpenAI-comp
 
 - `Embedder.Spec()` names model, version and dimension. `Config.VectorDataPolicy` is the operator's approval to send served section text and queries to that provider. Without it nothing is sent.
 - `Engine.EmbedPending(ctx, source, limit)` embeds served sections that have no cached vector, skips any section that looks like it holds a secret, and stores vectors in `knowledge_embeddings` keyed by `(workspace, content digest, model, model version)` with the dimension and the data policy. A new model version, a different dimension or a changed section never reads an old vector. The cache holds numbers, not text.
-- A query embeds only if it holds no secret-like value. Served section text is sent only after the same check, and a match is withheld rather than redacted onto the wire. Vector candidates are read by the same visibility statement as lexical ones, and fused with them (`1/(60+rank)`) only after both are filtered, so a withdrawn item cannot enter through either pool. Dimension 1536 uses the pgvector HNSW index (`knowledge_ann_embeddings`, migration 028). The index scan is restricted to the workspace and the embedding spec and runs with `hnsw.ef_search` raised to the scan cap (at most 1000) and `hnsw.iterative_scan = relaxed_order` for that transaction only (each set in a savepoint, so an older pgvector without the setting still answers). `Embedded` counts visible embedded sections, as the exact scan does. When the ANN read finds no visible section the exact `real[]` scan answers. The lexical and the vector pool must come from the same release, or the query fails with `revision_changed` (HTTP 409) rather than fusing two releases. Every read also holds a share lock on the workspace pointer until it commits, and refuses a row whose revision is not the release it was checked against. Every other dimension stays in `knowledge_embeddings` (`real[]`) and cosine is computed in Go over a bounded scan (`vector_scan_cap`, default 2000).
+- A query embeds only if it holds no secret-like value. Served section text is sent only after the same check, and a match is withheld rather than redacted onto the wire. Vector candidates are read by the same visibility statement as lexical ones, and fused with them (`1/(60+rank)`) only after both are filtered, so a withdrawn item cannot enter through either pool. Dimension 1536 uses the pgvector HNSW index (`knowledge_ann_embeddings`, migration 028). The index scan is restricted to the workspace and the embedding spec and runs with `hnsw.ef_search` raised to the scan cap (at most 1000) and `hnsw.iterative_scan = relaxed_order` for that transaction only (each set in a savepoint, so an older pgvector without the setting still answers). `Embedded` counts visible embedded sections, as the exact scan does. When the ANN read finds no visible section the exact `real[]` scan answers. The lexical and the vector pool must come from the same release, or the query fails with `revision_changed` (HTTP 409) rather than fusing two releases. Every read runs in one snapshot transaction, and refuses a row whose revision is not the release it was checked against. Every other dimension stays in `knowledge_embeddings` (`real[]`). For those dimensions an exact scan orders the visible embedded sections by pgvector distance and returns the nearest `min(vector_scan_cap, max(2*pool, pool+50))`. Cosine is computed in SQL, in float64, for both paths, and only section ids, text and scores leave the database, never vectors. The visible and embedded section counts behind `vector-index-incomplete` and `vector-scan-capped` are one statement, cached per process for a minute per release, spec, filters and caller tags, and cleared when the process stores embeddings. They decide warnings only. `vector-scan-capped` still means more embedded sections than `vector_scan_cap`.
 - Unavailable (no provider, no approval, provider error, wrong dimension, nothing embedded for the current spec): by default the query is answered by section ranking, `mode` says `sections` and `warnings` has `vector-unavailable:<reason>`. With `SEARCH_VECTOR_STRICT=1` it is an error (503 `vector_unavailable`). A response never says `vector` unless the vector pool was used. `vector-index-incomplete` marks a partly embedded index.
 
 Egress and personal data:
