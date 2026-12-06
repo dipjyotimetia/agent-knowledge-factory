@@ -31,4 +31,4 @@
 
 ## Update (2026-12)
 
-The product had not been deployed, so migrations 001 to 038 were squashed into one baseline, `migrations/001_baseline.sql`, that creates the current schema on an empty database. The stored match vectors of decision 3 are created with the table, so there is no backfill of existing rows, and the consequence that migration 034 rewrites every section row is gone. Every section is written with its vectors at index time.
+The product had not been deployed, so migrations 001 to 038 were squashed into a baseline that creates the current schema on an empty database, now split by subsystem into `migrations/001_foundation.sql` to `migrations/008_row_level_security.sql`. The stored match vectors of decision 3 are created with the table, so there is no backfill of existing rows, and the consequence that migration 034 rewrites every section row is gone. Every section is written with its vectors at index time.

@@ -21,4 +21,4 @@ Validators follow the published OKF v0.3 and Agent Skills specifications, includ
 
 ## Update (2026-12)
 
-Migrations were squashed into one baseline, `migrations/001_baseline.sql`, which installs pgvector.
+Migrations were squashed into a baseline split by subsystem; `migrations/001_foundation.sql` installs pgvector.

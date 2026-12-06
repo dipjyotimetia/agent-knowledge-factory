@@ -4,18 +4,23 @@ SQL files embedded by `embed.go` and applied by
 `internal/storage/postgres` `(*DB).Migrate` in name order, each in its own
 transaction.
 
-- `001_baseline.sql` is the whole schema of a fresh install, grouped by
-  subsystem. Until the first deployment it may be edited in place. From the
-  first deployment on, never edit a file that has been merged: each applied
-  file is checksummed, and a changed file fails startup with "changed after it
-  was applied".
-- A schema change after the baseline is a new file with the next number
-  (`002_<name>.sql` after `001_baseline.sql`). A name lower than the highest
-  applied one fails as out of order.
+- `001_foundation.sql` to `008_row_level_security.sql` are the whole schema of
+  a fresh install, one file per subsystem: foundation (extensions, roles,
+  workspaces, audit and read logs, erasure ledger), sources, knowledge index,
+  agents and feedback, publication, curation and learning, lifecycle and
+  replay, then row-level security. Each file depends only on earlier files.
+  Until the first deployment they may be edited in place, and a table belongs
+  in the file of its subsystem. From the first deployment on, never edit a file
+  that has been merged: each applied file is checksummed, and a changed file
+  fails startup with "changed after it was applied".
+- A schema change after the first deployment is a new file with the next
+  number (`009_<name>.sql` after `008_row_level_security.sql`). A name lower
+  than the highest applied one fails as out of order.
 - Tables with workspace data use row-level security, ENABLEd and FORCEd. The
-  app and operator roles are not superusers and do not bypass RLS. The
-  baseline lists every tenant table in its last section; add a new one there
-  (or in the new file) with its policy.
+  app and operator roles are not superusers and do not bypass RLS.
+  `008_row_level_security.sql` lists every tenant table of the baseline; before
+  the first deployment add a new one there with its policy, afterwards in the
+  new file that creates it.
 - Role grants live in Go, in `GrantAppRole` (`internal/storage/postgres/db.go`),
   not in the SQL files. A new table needs a grant there, or the app role
   cannot use it.

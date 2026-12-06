@@ -1,0 +1,124 @@
+-- Knowledge index: items, search index, sections and embeddings.
+
+-- ===========================================================================
+-- Knowledge index: items, search index, sections and embeddings
+-- ===========================================================================
+
+CREATE TABLE knowledge_items (
+    id UUID PRIMARY KEY,
+    workspace_id TEXT NOT NULL REFERENCES workspaces (id),
+    uri TEXT NOT NULL,
+    item_type TEXT NOT NULL CHECK (item_type IN ('concept', 'skill', 'data-access')),
+    concept_type TEXT NOT NULL DEFAULT '',
+    title TEXT NOT NULL,
+    description TEXT NOT NULL DEFAULT '',
+    body TEXT NOT NULL,
+    git_sha TEXT NOT NULL,
+    path TEXT NOT NULL,
+    status TEXT NOT NULL,
+    trust_tier TEXT NOT NULL,
+    metadata JSONB NOT NULL DEFAULT '{}'::jsonb,
+    approved BOOLEAN NOT NULL DEFAULT FALSE,
+    superseded_by TEXT,
+    stale BOOLEAN NOT NULL DEFAULT FALSE,
+    warnings JSONB NOT NULL DEFAULT '[]'::jsonb,
+    headings TEXT NOT NULL DEFAULT '',
+    search_vector tsvector GENERATED ALWAYS AS (
+        setweight(to_tsvector('english', coalesce(title, '')), 'A')
+        || setweight(to_tsvector('english', coalesce(description, '')), 'B')
+        || setweight(to_tsvector('english', coalesce(headings, '')), 'B')
+        || setweight(to_tsvector('english', coalesce(body, '')), 'D')
+    ) STORED,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    -- Derived from the human verification events in Git when a release is
+    -- indexed. NULL means no human review is recorded.
+    last_reviewed_at TIMESTAMPTZ,
+    UNIQUE (workspace_id, uri, git_sha),
+    -- A workspace-composite key so a section can only reference an item of its
+    -- own workspace.
+    CONSTRAINT knowledge_items_workspace_id_key UNIQUE (workspace_id, id)
+);
+CREATE INDEX knowledge_items_fts_idx ON knowledge_items USING GIN (search_vector);
+CREATE INDEX knowledge_items_title_trgm_idx ON knowledge_items USING GIN (title gin_trgm_ops);
+CREATE INDEX knowledge_items_body_trgm_idx ON knowledge_items USING GIN (body gin_trgm_ops);
+CREATE INDEX knowledge_items_workspace_sha_idx ON knowledge_items (workspace_id, git_sha);
+
+-- Derived and rebuildable. Search reads this table, filtered to the workspace
+-- published SHA, so a rebuild can swap the index without treating Git history
+-- as lost.
+CREATE TABLE knowledge_search_index (
+    knowledge_item_id UUID PRIMARY KEY REFERENCES knowledge_items (id) ON DELETE CASCADE,
+    workspace_id TEXT NOT NULL REFERENCES workspaces (id),
+    document tsvector NOT NULL,
+    approved BOOLEAN NOT NULL,
+    git_sha TEXT NOT NULL,
+    status TEXT NOT NULL,
+    superseded_by TEXT
+);
+CREATE INDEX knowledge_search_index_fts_idx ON knowledge_search_index USING GIN (document);
+CREATE INDEX knowledge_search_index_scope_idx ON knowledge_search_index (workspace_id, git_sha, approved);
+
+-- One row per citable section of an item. The text is the exact byte range
+-- body[byte_start:byte_end] of the item, so a citation can be checked against
+-- the item. section_id is stable for the same text in the same position.
+--
+-- The index writes the section vector (heading A, body C) and the match vector
+-- (which adds the item title A and description B) with each row, using the
+-- workspace's text-search configuration (retrieval.text_search_config). No GIN
+-- index is added for them: under FORCE ROW LEVEL SECURITY PostgreSQL does not
+-- use one for the full-text and trigram operators on the app role, because
+-- those operators are not leakproof (ADR 0018).
+CREATE TABLE knowledge_sections (
+    workspace_id text NOT NULL REFERENCES workspaces (id),
+    knowledge_item_id uuid NOT NULL,
+    ordinal integer NOT NULL CHECK (ordinal BETWEEN 0 AND 9999),
+    section_id text NOT NULL CHECK (section_id ~ '^s[0-9]{1,4}-[a-f0-9]{12}$'),
+    heading_path text NOT NULL DEFAULT '' CHECK (octet_length(heading_path) <= 500),
+    body text NOT NULL CHECK (octet_length(body) BETWEEN 1 AND 16384),
+    body_digest text NOT NULL CHECK (body_digest ~ '^[a-f0-9]{64}$'),
+    byte_start integer NOT NULL CHECK (byte_start >= 0),
+    byte_end integer NOT NULL CHECK (byte_end > byte_start),
+    search_config text CHECK (search_config IS NULL OR length(search_config) BETWEEN 1 AND 63),
+    search_section tsvector,
+    search_document tsvector,
+    PRIMARY KEY (workspace_id, knowledge_item_id, ordinal),
+    FOREIGN KEY (workspace_id, knowledge_item_id) REFERENCES knowledge_items (workspace_id, id) ON DELETE CASCADE
+);
+CREATE INDEX knowledge_sections_body_trgm_idx ON knowledge_sections USING GIN (body gin_trgm_ops);
+-- Release pruning and the embedding purge look rows up by digest.
+CREATE INDEX knowledge_sections_digest ON knowledge_sections (workspace_id, body_digest);
+
+-- A content-addressed cache of embeddings, only ever written when an operator
+-- configured an embedding provider and approved the data policy for it. A row
+-- is valid for one model, one model version and one dimension, and for exactly
+-- the section text whose digest it carries. A new model version or a changed
+-- section therefore never reads an old row. The vector is stored as real[] so
+-- every dimension fits without an extension. Rows hold derived numbers, never
+-- text.
+CREATE TABLE knowledge_embeddings (
+    workspace_id text NOT NULL REFERENCES workspaces (id),
+    content_digest text NOT NULL CHECK (content_digest ~ '^[a-f0-9]{64}$'),
+    model text NOT NULL CHECK (length(model) BETWEEN 1 AND 128),
+    model_version text NOT NULL CHECK (length(model_version) BETWEEN 1 AND 64),
+    dimension integer NOT NULL CHECK (dimension BETWEEN 1 AND 4096),
+    -- The operator-approved data policy the text was sent under.
+    data_policy text NOT NULL CHECK (length(data_policy) BETWEEN 1 AND 64),
+    embedding real[] NOT NULL CHECK (cardinality(embedding) = dimension),
+    created_at timestamptz NOT NULL DEFAULT now(),
+    PRIMARY KEY (workspace_id, content_digest, model, model_version)
+);
+
+-- The pgvector ANN store: the HNSW index for dimension 1536 (ADR 0022).
+CREATE TABLE knowledge_ann_embeddings (
+    workspace_id text NOT NULL REFERENCES workspaces (id),
+    content_digest text NOT NULL CHECK (content_digest ~ '^[a-f0-9]{64}$'),
+    model text NOT NULL CHECK (length(model) BETWEEN 1 AND 128),
+    model_version text NOT NULL CHECK (length(model_version) BETWEEN 1 AND 64),
+    dimension integer NOT NULL CHECK (dimension = 1536),
+    data_policy text NOT NULL CHECK (length(data_policy) BETWEEN 1 AND 64),
+    embedding vector(1536) NOT NULL,
+    created_at timestamptz NOT NULL DEFAULT now(),
+    PRIMARY KEY (workspace_id, content_digest, model, model_version)
+);
+CREATE INDEX knowledge_ann_embeddings_hnsw
+    ON knowledge_ann_embeddings USING hnsw (embedding vector_cosine_ops);

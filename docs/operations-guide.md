@@ -114,7 +114,7 @@ Use two URLs:
 - `AKF_INSTALLER_DATABASE_URL` runs migrations and `kfactory init`. `factoryd` also calls `GrantAppRole`, which grants `akf_app` DML on the operational tables and revokes `schema_migrations`.
 - `AKF_DATABASE_URL` is the connection for HTTP, MCP search, the worker, and `kfactory` commands that read or write as the workspace. Point this at `akf_app`.
 
-The schema is the baseline migration `migrations/001_baseline.sql`, applied by `factoryd` when the installer URL is set, and by `kfactory init`. Later SQL files in `migrations/` are applied in order after it. The workspace tables use `ENABLE ROW LEVEL SECURITY` and `FORCE ROW LEVEL SECURITY`. Policies compare `workspace_id` (or `id` on `workspaces`) to `current_setting('akf.workspace_id', true)`. The request path sets that inside the transaction (`internal/storage/postgres/db.go`).
+The schema is the baseline migrations `migrations/001_foundation.sql` to `migrations/008_row_level_security.sql`, one file per subsystem, applied in name order by `factoryd` when the installer URL is set, and by `kfactory init`. Later SQL files in `migrations/` are applied in order after them. The workspace tables use `ENABLE ROW LEVEL SECURITY` and `FORCE ROW LEVEL SECURITY`. Policies compare `workspace_id` (or `id` on `workspaces`) to `current_setting('akf.workspace_id', true)`. The request path sets that inside the transaction (`internal/storage/postgres/db.go`).
 
 Check the role and the policies:
 
@@ -695,7 +695,7 @@ same ID. Review exact PR mappings and receipt outcomes using the
 
 ### Audit chain
 
-Each audit row stores `prev_hash`, `event_hash`, and `chain_seq` (defined in `migrations/001_baseline.sql`). Every row is hashed. `kfactory audit verify` recomputes the hashes in chain order (`internal/audit/chain.go`). A deleted or rewritten row fails the command. Retention does not delete `audit_events`.
+Each audit row stores `prev_hash`, `event_hash`, and `chain_seq` (defined in `migrations/001_foundation.sql`). Every row is hashed. `kfactory audit verify` recomputes the hashes in chain order (`internal/audit/chain.go`). A deleted or rewritten row fails the command. Retention does not delete `audit_events`.
 
 ### Retention and export
 

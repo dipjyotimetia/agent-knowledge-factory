@@ -26,4 +26,4 @@ ADR 0006 left a real embedding model and pgvector as a later decision, kept lexi
 
 ## Update (2026-12)
 
-The product had not been deployed, so migrations 001 to 038 were squashed into one baseline, `migrations/001_baseline.sql`, that creates the current schema on an empty database. pgvector and `knowledge_ann_embeddings` are created by the baseline, not by migration 028, and the hashed-token mode named in decision 3 no longer exists in the code: an unknown `SEARCH_MODE`, including `hybrid`, stops the process like any other unknown value.
+The product had not been deployed, so migrations 001 to 038 were squashed into a baseline that creates the current schema on an empty database, now split by subsystem into `migrations/001_foundation.sql` to `migrations/008_row_level_security.sql`. pgvector and `knowledge_ann_embeddings` are created by the baseline, not by migration 028, and the hashed-token mode named in decision 3 no longer exists in the code: an unknown `SEARCH_MODE`, including `hybrid`, stops the process like any other unknown value.

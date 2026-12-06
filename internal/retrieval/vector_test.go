@@ -356,7 +356,7 @@ func Test34EOnlyPgvectorMigrationCreatesTheExtension(t *testing.T) {
 			creators = append(creators, entry.Name())
 		}
 	}
-	if len(creators) != 1 || creators[0] != "001_baseline.sql" {
+	if len(creators) != 1 || creators[0] != "001_foundation.sql" {
 		t.Fatalf("vector extension created by %v", creators)
 	}
 	r := newRig(t)

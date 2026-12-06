@@ -63,4 +63,4 @@ it, so the superseded rows were never needed to roll back.
 
 ## Update (2026-12)
 
-The product had not been deployed, so migrations 001 to 038 were squashed into one baseline, `migrations/001_baseline.sql`, that creates the current schema on an empty database. The legal hold of decision 4 is part of that baseline.
+The product had not been deployed, so migrations 001 to 038 were squashed into a baseline that creates the current schema on an empty database, now split by subsystem into `migrations/001_foundation.sql` to `migrations/008_row_level_security.sql`. The legal hold of decision 4 is part of that baseline.

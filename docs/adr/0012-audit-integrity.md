@@ -63,4 +63,4 @@ database write access:
 
 ## Update (2026-12)
 
-The product had not been deployed, so migrations 001 to 038 were squashed into one baseline, `migrations/001_baseline.sql`, that creates the current schema on an empty database. Decision 3 no longer applies: there is no `audit_chain_genesis` table and no unhashed or version 1 row. Every audit row is hashed with version 2 and `Verify` fails an unhashed row. The "Upgrades are additive" consequence and the migration 030 exemption in decision 5 describe history only.
+The product had not been deployed, so migrations 001 to 038 were squashed into a baseline that creates the current schema on an empty database, now split by subsystem into `migrations/001_foundation.sql` to `migrations/008_row_level_security.sql`. Decision 3 no longer applies: there is no `audit_chain_genesis` table and no unhashed or version 1 row. Every audit row is hashed with version 2 and `Verify` fails an unhashed row. The "Upgrades are additive" consequence and the migration 030 exemption in decision 5 describe history only.

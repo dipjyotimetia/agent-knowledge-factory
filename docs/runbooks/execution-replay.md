@@ -13,7 +13,7 @@ Replay never executes anything it reads. A skill script, a fetched document and 
 | Shipped dataset (16 cases) | `examples/banking/tests/execution-cases.json` |
 | Shipped corpora | `examples/banking/tests/execution-corpus/{common,stale,reviewed}` |
 | Release gate, promotion fence, proof | `internal/publication/execution.go`, `reconcile.go` |
-| Tables | `execution_*`, `trial_checks` and `gap_evaluation_links` in `migrations/001_baseline.sql` |
+| Tables | `execution_*`, `trial_checks` and `gap_evaluation_links` in `migrations/007_lifecycle_and_replay.sql` |
 | CLI | `kfactory eval replay`, `eval link`, `eval show` |
 | Read API | `GET /v1/evaluations/executions[/{id}]` |
 
