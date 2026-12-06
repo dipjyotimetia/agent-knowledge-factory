@@ -91,6 +91,7 @@ func NewPublication(cfg config.Config, db *postgres.DB, knowledge *index.Service
 		Identity:  publish.Identity{Repository: strings.ToLower(forge.Owner + "/" + forge.Repo), Installation: forge.Installation, Branch: branch},
 		CasesPath: cfg.Curation.CasesPath, PolicyDigest: policyDigest, EnforceSources: true,
 		Retrieval: engine, RetrievalCasesPath: cfg.Curation.RetrievalCasesPath,
+		NotifyReleases: cfg.Notifications.Enabled(),
 		Sources: func(ctx context.Context) (publication.EvidenceSet, error) {
 			values, err := workflows.EvidenceFromConfig(ctx, cfg, lookup)
 			return publication.EvidenceSet(values), err
@@ -179,7 +180,8 @@ func ModelRunner(cfg config.Config, lookup func(string) string) (replay.ModelRun
 	if name == "" {
 		name = mc.Name
 	}
-	return replay.ModelRunner{Provider: &model.OpenAI{BaseURL: base, APIKey: key, Model: name}}, nil
+	return replay.ModelRunner{Provider: &model.OpenAI{BaseURL: base, APIKey: key, Model: name,
+		AllowPersonalData: mc.AllowPersonalData, AllowedHosts: mc.AllowedHosts}}, nil
 }
 
 // NewReplay builds the release service an operator replay needs: the same

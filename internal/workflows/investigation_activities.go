@@ -43,6 +43,9 @@ type InvestigationActivities struct {
 	// BoundWorkspace refuses an activity whose input names another workspace.
 	BoundWorkspace string
 	Agentic        *Agentic
+	// Escalation is the review SLA (review.escalate_after). The zero value is
+	// off and leaves the review wait unchanged.
+	Escalation ReviewEscalation
 }
 
 func (a *InvestigationActivities) PrepareInvestigation(ctx context.Context, in investigation.Input) (bool, error) {
@@ -407,6 +410,7 @@ func (a *InvestigationActivities) checkInvestigationReview(ctx context.Context, 
 		out.State = "completed"
 		return out, safeActivityError(err)
 	}
+	out.EscalateDue = a.Escalation.due(out.State, elapsed)
 	if elapsed >= reminder && !out.Reminded {
 		return out, safeActivityError(a.Store.Remind(ctx, in))
 	}

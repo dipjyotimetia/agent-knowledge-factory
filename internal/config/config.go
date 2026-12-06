@@ -34,6 +34,10 @@ type Token struct {
 	// objects on a source that does not enforce ACLs stay visible, and tagged
 	// objects on a source that does enforce them stay hidden.
 	AuthzTags []string `yaml:"authz_tags,omitempty"`
+	// ExpiresAt and NotBefore optionally bound when the token is accepted
+	// (RFC 3339). See identity.go.
+	ExpiresAt string `yaml:"expires_at,omitempty"`
+	NotBefore string `yaml:"not_before,omitempty"`
 }
 
 // Workspace is the configured knowledge boundary.
@@ -99,11 +103,13 @@ type Source struct {
 	SitePath string   `yaml:"site_path,omitempty" json:",omitempty"`
 	DriveIDs []string `yaml:"drive_ids,omitempty" json:",omitempty"`
 	Auth     string   `yaml:"auth,omitempty" json:",omitempty"`
-	// ACL is "workspace" (default) or "mapped". Mapped enforces authz_tags:
-	// a tagged object is visible only to a caller whose tags overlap, and a
-	// caller with no tags does not see it. Empty tags still do not hide the
-	// object. Unset means workspace, which is today's decision.
+	// ACL is "workspace" (default), "mapped" or "workspace-open". See
+	// source_acl.go. A tagged object is visible only to a caller whose tags
+	// overlap unless the operator sets workspace-open.
 	ACL string `yaml:"acl,omitempty" json:",omitempty"`
+	// DefaultAuthzTags restrict every object of a GitHub, Notion or Slack
+	// source to callers that present an overlapping tag. See source_acl.go.
+	DefaultAuthzTags []string `yaml:"default_authz_tags,omitempty" json:",omitempty"`
 }
 
 // Source limits. They bound a single sync run and cannot be raised by config.
@@ -249,10 +255,8 @@ func (s Source) Validate() error {
 	if s.WorkspaceShareable && (s.Provider == "notion" || s.Provider == "slack") && s.ShareableUntil == "" {
 		return fmt.Errorf("source %s: %s has no permission API, so workspace_shareable needs an expiring attestation (shareable_until)", s.ID, s.Provider)
 	}
-	switch s.ACL {
-	case "", "workspace", "mapped":
-	default:
-		return fmt.Errorf("source %s: acl must be workspace or mapped", s.ID)
+	if err := s.validateACL(); err != nil {
+		return err
 	}
 	if s.WebhookSecretRef != "" {
 		if _, err := akfsource.ParseSecretRef(s.WebhookSecretRef); err != nil {
@@ -299,16 +303,6 @@ func (s Source) validateSharePoint() error {
 	return nil
 }
 
-// ACLEnforced reports whether item tags restrict callers. SharePoint maps
-// permissions by default. An explicit acl: workspace leaves the workspace
-// decision unchanged.
-func (s Source) ACLEnforced() bool {
-	if s.ACL == "workspace" {
-		return false
-	}
-	return s.ACL == "mapped" || (s.ACL == "" && s.Provider == "sharepoint")
-}
-
 // Extractor is an explicit deterministic contract extractor. It is data, so a
 // second domain needs configuration, not code. No extractor is built in or
 // enabled by default.
@@ -330,6 +324,13 @@ type ModelConfig struct {
 	AllowDataTransfer bool   `yaml:"allow_data_transfer" json:"allow_data_transfer"`
 	BaseURL           string `yaml:"base_url" json:"base_url"`
 	Name              string `yaml:"name" json:"name"`
+	// AllowPersonalData lets text that policy.FindPII matches reach the
+	// provider. Off by default: the curator masks it and the client refuses a
+	// prompt that still holds it. See internal/config/privacy.go.
+	AllowPersonalData bool `yaml:"allow_personal_data" json:",omitempty"`
+	// AllowedHosts pins the provider host. When set, a base URL whose host is
+	// not listed stops the process at startup and is refused per request.
+	AllowedHosts []string `yaml:"allowed_hosts" json:",omitempty"`
 }
 
 // Curation names the deterministic rules and the budgets the worker enforces.
@@ -779,6 +780,11 @@ type Config struct {
 	Embeddings           Embeddings
 	Operator             Operator
 	MCP                  MCP
+	Identity             Identity
+	Retention            Retention
+	Audit                Audit
+	Review               Review
+	Notifications        Notifications
 	Warnings             []string
 }
 
@@ -806,6 +812,11 @@ type fileConfig struct {
 	Embeddings           Embeddings      `yaml:"embeddings"`
 	Operator             Operator        `yaml:"operator"`
 	MCP                  MCP             `yaml:"mcp"`
+	Identity             Identity        `yaml:"identity"`
+	Retention            Retention       `yaml:"retention"`
+	Audit                Audit           `yaml:"audit"`
+	Review               Review          `yaml:"review"`
+	Notifications        Notifications   `yaml:"notifications"`
 }
 
 // Lookup reads an environment variable. Tests replace it.
@@ -862,11 +873,18 @@ func resolveDuration(name, raw string, fallback time.Duration) (time.Duration, e
 	return d, nil
 }
 
-// ApplyWorkerDatabaseDefaults turns an unset statement timeout off. factoryd
-// keeps the 15s default applied by Load.
+// WorkerStatementTimeout is the worker's statement timeout when none is
+// configured. It is long enough for batched retention and promotion, and it
+// still ends a runaway statement. Candidate staging, the one bulk path, opts
+// out per call with postgres.WithStatementTimeout(ctx, 0).
+const WorkerStatementTimeout = 5 * time.Minute
+
+// ApplyWorkerDatabaseDefaults gives an unset statement timeout the worker
+// default. An explicit value, including 0, is kept. factoryd keeps the 15s
+// default applied by Load.
 func (c *Config) ApplyWorkerDatabaseDefaults() {
 	if !c.Database.StatementTimeoutSet {
-		c.Database.StatementTimeout = 0
+		c.Database.StatementTimeout = WorkerStatementTimeout
 	}
 }
 
@@ -908,6 +926,10 @@ func Load(path string, lookup Lookup) (Config, error) {
 	if err != nil {
 		return Config{}, err
 	}
+	auditCfg, err := file.Audit.Resolve(lookup)
+	if err != nil {
+		return Config{}, err
+	}
 	cfg := Config{
 		HTTPAddr:             firstNonEmpty(lookup("AKF_HTTP_ADDR"), file.HTTPAddr, ":8080"),
 		DatabaseURL:          firstNonEmpty(lookup("AKF_DATABASE_URL"), file.DatabaseURL),
@@ -931,8 +953,16 @@ func Load(path string, lookup Lookup) (Config, error) {
 		Metrics:              file.Metrics,
 		Embeddings:           embedCfg,
 		MCP:                  file.MCP,
+		Identity:             file.Identity,
+		Retention:            file.Retention,
+		Audit:                auditCfg,
+		Review:               file.Review,
+		Notifications:        file.Notifications,
 	}
 	if err := cfg.MCP.HTTP.Validate(cfg.Dev, cfg.Workspace.ID); err != nil {
+		return Config{}, err
+	}
+	if err := cfg.Identity.Validate(cfg.Dev, cfg.Workspace.ID); err != nil {
 		return Config{}, err
 	}
 	if err := cfg.Feedback.Validate(); err != nil {
@@ -950,6 +980,12 @@ func Load(path string, lookup Lookup) (Config, error) {
 	if err := cfg.Metrics.Validate(); err != nil {
 		return Config{}, err
 	}
+	if err := cfg.Review.Validate(); err != nil {
+		return Config{}, err
+	}
+	if err := cfg.Notifications.Validate(); err != nil {
+		return Config{}, err
+	}
 	if err := cfg.Experience.Validate(); err != nil {
 		return Config{}, err
 	}
@@ -960,6 +996,9 @@ func Load(path string, lookup Lookup) (Config, error) {
 		return Config{}, err
 	}
 	if err := cfg.Publication.Validate(); err != nil {
+		return Config{}, err
+	}
+	if err := cfg.Retention.Validate(); err != nil {
 		return Config{}, err
 	}
 	seen := map[string]bool{}
@@ -1013,8 +1052,14 @@ func Load(path string, lookup Lookup) (Config, error) {
 	if err := sameWorkspace(workspace.ID, tokens); err != nil {
 		return Config{}, err
 	}
+	if err := cfg.Identity.checkGroupActorNamespace(tokens); err != nil {
+		return Config{}, err
+	}
 	cfg.Tokens = tokens
 	cfg.Warnings = warnings
+	if err := cfg.validateEgress(lookup); err != nil {
+		return Config{}, err
+	}
 	cfg.Operator = Operator{
 		ActorID:     firstNonEmpty(lookup("AKF_OPERATOR_ID"), file.Operator.ActorID),
 		DatabaseURL: firstNonEmpty(lookup("AKF_OPERATOR_DATABASE_URL"), file.Operator.DatabaseURL),
@@ -1075,6 +1120,9 @@ func resolveTokens(in []Token, lookup Lookup, dev bool, warnings *[]string) ([]T
 		}
 		if err := akfsource.ValidateCallerTags(resolved.AuthzTags); err != nil {
 			return nil, fmt.Errorf("token for %s/%s: %w", resolved.WorkspaceID, resolved.Role, err)
+		}
+		if err := checkTokenWindow(resolved, dev, warnings); err != nil {
+			return nil, err
 		}
 		out = append(out, resolved)
 	}
@@ -1164,5 +1212,5 @@ func (c Config) validateOperator() error {
 			return fmt.Errorf("operator actor id must differ from every mcp principal actor id")
 		}
 	}
-	return nil
+	return c.Identity.checkOperator(id)
 }

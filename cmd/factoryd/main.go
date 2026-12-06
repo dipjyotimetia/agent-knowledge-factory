@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/api"
+	"github.com/dipjyotimetia/agent-knowledge-factory/internal/audit"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/auth"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/config"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/embeddings"
@@ -119,6 +120,10 @@ func main() {
 	for _, warning := range cfg.Warnings {
 		log.Warn(warning)
 	}
+	if err := audit.Setup(audit.KeyConfig(cfg.Audit), os.Getenv); err != nil {
+		log.Error("audit key", "err", err)
+		os.Exit(1)
+	}
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
 	stopOTEL, err := otelx.Start(ctx, "factoryd")
@@ -139,7 +144,12 @@ func main() {
 
 	// Optional process counters for a scraper. Off unless AKF_METRICS_ADDR is
 	// set, and a non-loopback address needs AKF_METRICS_TOKEN.
-	if err := telemetry.Serve(ctx, log, os.Getenv("AKF_METRICS_ADDR"), os.Getenv("AKF_METRICS_TOKEN"), telemetry.Health{}); err != nil {
+	var metricsHealth telemetry.Health
+	if appDB != nil {
+		metricsHealth.Ready = appDB.Ping
+		go telemetry.WatchPool(ctx, 15*time.Second, appDB.PoolSnapshot)
+	}
+	if err := telemetry.Serve(ctx, log, os.Getenv("AKF_METRICS_ADDR"), os.Getenv("AKF_METRICS_TOKEN"), metricsHealth); err != nil {
 		log.Error("metrics endpoint", "err", err)
 		os.Exit(1)
 	}
@@ -157,6 +167,7 @@ func main() {
 	}
 	var knowledge *index.Service
 	var published *retrieval.Public
+	var timed *timedRetrieval
 	if appDB != nil {
 		var ranking retrieval.Config
 		knowledge, ranking, err = retrieval.NewIndex(appDB, os.Getenv)
@@ -173,13 +184,18 @@ func main() {
 			os.Exit(1)
 		}
 		published = retrieval.NewPublic(knowledge, engine)
+		timed = instrumentRetrieval(published)
 	}
 	apiServer := api.New(log, ready, reader, authn)
 	apiServer.BoundWorkspace = cfg.Workspace.ID
 	apiServer.SetRequestTimeout(cfg.HTTP.RequestTimeout)
+	if err := configureIdentity(ctx, log, cfg, apiServer); err != nil {
+		log.Error("identity", "err", err)
+		os.Exit(1)
+	}
 	if knowledge != nil {
 		apiServer.SetKnowledge(knowledge.Published())
-		apiServer.SetRetrieval(published)
+		apiServer.SetRetrieval(timed)
 	}
 	apiServer.WebhookSecret = os.Getenv("GITHUB_WEBHOOK_SECRET")
 	apiServer.ReviewWorkspace = cfg.Workspace.ID
@@ -233,7 +249,7 @@ func main() {
 	if cfg.MCP.HTTP.Enabled {
 		in := remoteInputs{Start: startFn, Authn: authn}
 		if knowledge != nil {
-			in.Reader, in.Retrieval = knowledge.Published(), published
+			in.Reader, in.Retrieval = knowledge.Published(), timed
 		}
 		if appDB != nil {
 			in.Gaps = gaps.NewService(appDB)
@@ -265,7 +281,7 @@ func main() {
 		}
 		var mcpRetrieval mcpserver.Retrieval
 		if published != nil {
-			mcpRetrieval = published
+			mcpRetrieval = timed
 		}
 		var reporter mcpserver.Reporter = gaps.NewMemory()
 		if appDB != nil {

@@ -102,7 +102,11 @@ func (e Engine) Context(ctx context.Context, src Source, req ContextRequest) (Co
 }
 
 func (e Engine) record(ctx context.Context, src Source, query string, a *assembler) error {
-	return src.Record(ctx, query, len(a.bundle.Items))
+	uris := make([]string, 0, len(a.bundle.Items))
+	for _, it := range a.bundle.Items {
+		uris = append(uris, it.URI)
+	}
+	return src.Record(ctx, index.ReadLog{Operation: "context", Query: query, Count: len(a.bundle.Items), URIs: uris})
 }
 
 // order puts the best section of each item first, in rank order, then the

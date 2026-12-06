@@ -1,0 +1,25 @@
+{{- if .Values.factoryd.autoscaling.enabled }}
+# Scales factoryd only. Each replica adds database.maxConns connections, so
+# keep maxReplicas inside the Postgres (or PgBouncer) budget.
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata:
+  name: {{ .Release.Name }}-factoryd
+  labels:
+    {{- include "akf.labels" . | nindent 4 }}
+    app.kubernetes.io/component: factoryd
+spec:
+  scaleTargetRef:
+    apiVersion: apps/v1
+    kind: Deployment
+    name: {{ .Release.Name }}-factoryd
+  minReplicas: {{ .Values.factoryd.autoscaling.minReplicas }}
+  maxReplicas: {{ .Values.factoryd.autoscaling.maxReplicas }}
+  metrics:
+    - type: Resource
+      resource:
+        name: cpu
+        target:
+          type: Utilization
+          averageUtilization: {{ .Values.factoryd.autoscaling.targetCPUUtilizationPercentage }}
+{{- end }}

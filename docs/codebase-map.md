@@ -20,7 +20,8 @@ remove a package, update this file. A `*` marks a directory with its own
 |---|---|
 | `internal/api` | HTTP control API. Search and get results are marked untrusted. |
 | `internal/mcpserver` * | MCP tools for approved knowledge, gap reports and feedback. Read-only for Git. |
-| `internal/auth` | Bearer token to one workspace and one role. |
+| `internal/auth` | Bearer token (static or OIDC) to one workspace and one role. |
+| `internal/ratelimit` | Per-actor quota and in-flight bound shared by `/v1` and remote MCP. |
 | `internal/workspace` | Binds a process to one workspace. |
 | `internal/config` | Process configuration. |
 | `sdk/go/akf` | Go client for the agent surface. |
@@ -35,6 +36,7 @@ remove a package, update this file. A `*` marks a directory with its own
 | `internal/curator` * | Turns pinned evidence into a minimal, grounded knowledge edit, or abstains. |
 | `internal/model` | Optional chat-completions adapter. |
 | `internal/publish` | Opens a pull request. Never merges. |
+| `internal/notify` | Signed release notification webhooks from the promotion outbox. Off unless configured. |
 | `internal/runtime` | Connects the control API to Temporal and the publisher. |
 
 ## Publication and knowledge
@@ -46,6 +48,7 @@ remove a package, update this file. A `*` marks a directory with its own
 | `internal/retrieval` | The one retrieval engine behind search, context and evaluation gates. |
 | `internal/embeddings` | Pluggable embedding provider. |
 | `internal/governance` | Lifecycle on the database side: claim and conflict scan, review and expiry, withdrawal. |
+| `internal/erasure` | Operator-only erasure of a source object or term, its salted-digest ledger and re-apply after restore. |
 | `internal/knowledge/okf` | Reads and validates an OKF v0.3 bundle. |
 | `internal/knowledge/skills` | Reads Agent Skills directories (scripts are data, never run). |
 | `internal/knowledge/sections` | Splits approved Markdown into stable, citable sections. |
@@ -53,6 +56,8 @@ remove a package, update this file. A `*` marks a directory with its own
 | `internal/knowledge/claims` | Typed claims and the explicit conflict rule. |
 | `internal/knowledge/lifecycle` | Pure lifecycle metadata, authority policy and serving window. |
 | `internal/knowledge/dataaccess` | Structured data-access contracts. |
+| `internal/knowledge/importer` | Offline bulk import of local Markdown, HTML, text, docx and PDF into draft OKF concepts (`kfactory import`). |
+| `internal/knowledge/textextract` | Bounded HTML, docx and PDF text extraction shared by SharePoint and the importer. |
 | `internal/domain` | Pure types and invariants. |
 
 ## Evidence sources
@@ -98,7 +103,7 @@ remove a package, update this file. A `*` marks a directory with its own
 | `examples/banking` * | Banking fixture knowledge, corpora and recorded evidence. Synthetic data only. |
 | `examples/sdk` | Minimal agent built on the SDK. |
 | `internal/demo` | Banking learning-cycle and V2 showcase tests (`make demo-v2`). |
-| `schemas` | JSON schemas and examples. |
+| `schemas` | JSON schemas and examples, and `openapi.yaml` for the `/v1` HTTP API. |
 | `specs` | Historical KF-01 to KF-38 implementation specs. Background only, not current behavior. |
 | `docs/adr`, `docs/runbooks` | Design decisions and operating procedures. |
-| `deployments` | Compose file and Helm chart. |
+| `deployments` | Compose file, Helm chart and Prometheus alert rules (`deployments/monitoring`). |

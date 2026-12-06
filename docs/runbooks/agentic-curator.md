@@ -60,9 +60,15 @@ curation:
     allow_data_transfer: true    # the workspace data policy
     base_url: https://api.openai.com/v1
     name: your-model-id
+    allowed_hosts: [api.openai.com]   # recommended: pin the provider host
+    allow_personal_data: false        # default: personal data is masked
 ```
 
 The API key is `AKF_MODEL_API_KEY`. The key alone enables nothing. Both `enabled` and `allow_data_transfer` must be true before any content leaves the process. With the data policy off the attempt abstains with `data-policy` and sends nothing. The base URL must be HTTPS (loopback may use HTTP), redirects are not followed, and a prompt that matches a secret pattern is refused before it is sent.
+
+`allowed_hosts` pins the provider. With it set, a base URL (from configuration or `AKF_MODEL_BASE_URL`) whose host is not listed stops the worker at startup, and the client refuses the request as well. Entries are lowercase host names or `*.domain` (for example `*.openai.azure.com`). Without it the worker starts with a warning outside dev mode.
+
+Personal data (email, phone, payment card, IBAN, US SSN, UK NINO, Canadian SIN, Spanish DNI/NIE, Aadhaar; see [security](../security.md#personal-data-and-provider-egress)) is masked byte for byte with `*` in every prompt unless `allow_personal_data` is true. Masking keeps lengths and byte offsets, so the model can still read and cite the rest of a source. Quotes are verified against the stored snapshot, so a quote of masked text fails grounding and the attempt abstains rather than proposing an unverified sentence. A `read_evidence` result that was masked has `personal_data_masked: true`. The client refuses any prompt that still holds personal data, so a caller that skipped masking fails closed. Turn `allow_personal_data` on only when the provider's data terms cover personal data.
 
 Only authoritative sources (`contract`, `policy`) and the workspace's own pinned knowledge are sent. Secondary evidence, anything that matches a secret pattern, raw traces and evaluation golden answers are not sent. All outside text is wrapped in a block whose delimiter carries the SHA-256 of its content, so it cannot close its own block. Prompt version: `akf-curator/2` (`curator.PromptVersion`). Any change to the system prompt or the action schema changes it, and it is stored on the decision. `retire` is a decision in this version. It tombstones a file. It does not delete it.
 

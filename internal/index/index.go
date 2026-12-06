@@ -15,6 +15,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/dipjyotimetia/agent-knowledge-factory/internal/audit"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/knowledge/dataaccess"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/knowledge/lifecycle"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/knowledge/okf"
@@ -50,12 +51,29 @@ type Service struct {
 	// SectionBytes bounds one indexed section's text (KF-34). Zero is the
 	// default. It applies to items indexed after it is set.
 	SectionBytes int
-	fixture      bool
+	// TextSearchConfig is the PostgreSQL text-search configuration of the
+	// workspace (retrieval.text_search_config). Empty is "english". Stored
+	// vectors are built with it at index time and queries are parsed with it,
+	// so a change needs a reindex: the next publication rebuilds the active
+	// release with the new configuration (docs/runbooks/retrieval.md).
+	TextSearchConfig string
+	fixture          bool
+	// counts caches vector-read section counts (warnings only). Nil disables it.
+	counts *countCache
+	hooks  serviceHooks
+}
+
+// serviceHooks are test seams. They are nil outside tests.
+type serviceHooks struct {
+	// afterEnter runs inside a section read, after its release check.
+	afterEnter func()
+	// beforeStageCommit runs inside candidate staging, after the bulk insert.
+	beforeStageCommit func()
 }
 
 // New returns a search service.
 func New(db *postgres.DB) *Service {
-	return &Service{DB: db, Now: time.Now}
+	return &Service{DB: db, Now: time.Now, counts: newCountCache()}
 }
 
 // NewFixture permits direct pointer writes for isolated local fixtures.
@@ -245,6 +263,9 @@ func (s *Service) DropStage(ctx context.Context, workspaceID, sha string) error 
 
 func (s *Service) dropStage(ctx context.Context, workspaceID, sha string) error {
 	return s.DB.WithWorkspace(ctx, workspaceID, func(ctx context.Context, tx pgx.Tx) error {
+		if err := lockStage(ctx, tx, workspaceID, sha); err != nil {
+			return err
+		}
 		var published string
 		if err := tx.QueryRow(ctx, `SELECT published_sha FROM workspaces WHERE id = $1 FOR NO KEY UPDATE`, workspaceID).Scan(&published); err != nil {
 			return err
@@ -362,12 +383,17 @@ func (s *Service) insertDocs(ctx context.Context, tx pgx.Tx, workspaceID, sha st
 				INSERT INTO knowledge_search_index (
 					knowledge_item_id, workspace_id, document, approved, git_sha, status, superseded_by
 				)
-				SELECT id, workspace_id, search_vector, approved, git_sha, status, superseded_by
+				SELECT id, workspace_id,
+				       setweight(to_tsvector($2::regconfig, coalesce(title, '')), 'A')
+				       || setweight(to_tsvector($2::regconfig, coalesce(description, '')), 'B')
+				       || setweight(to_tsvector($2::regconfig, coalesce(headings, '')), 'B')
+				       || setweight(to_tsvector($2::regconfig, coalesce(body, '')), 'D'),
+				       approved, git_sha, status, superseded_by
 				FROM knowledge_items WHERE id = $1
-			`, id); err != nil {
+			`, id, s.tsConfig()); err != nil {
 			return fmt.Errorf("search index %s: %w", doc.URI, err)
 		}
-		if err := insertSections(ctx, tx, workspaceID, id, doc.Body, s.SectionBytes); err != nil {
+		if err := insertSections(ctx, tx, workspaceID, id, doc, s.SectionBytes, s.tsConfig()); err != nil {
 			return fmt.Errorf("sections %s: %w", doc.URI, err)
 		}
 	}
@@ -388,7 +414,7 @@ func (s *Service) queryHits(ctx context.Context, scope readScope, rawQuery strin
 	}
 	logged := ""
 	if log {
-		logged = policy.Redact(raw)
+		logged = policy.RedactPII(policy.Redact(raw))
 	}
 	// Resolve explicit requests before searching so an inactive revision returns
 	// the same error regardless of whether any terms would match.
@@ -405,7 +431,7 @@ func (s *Service) queryHits(ctx context.Context, scope readScope, rawQuery strin
 	}
 	var hits []Hit
 	var release ReleaseInfo
-	err := s.DB.WithWorkspace(ctx, scope.workspace, func(ctx context.Context, tx pgx.Tx) error {
+	err := s.DB.WithWorkspaceRead(ctx, scope.workspace, func(ctx context.Context, tx pgx.Tx) error {
 		info, ok, err := s.enter(ctx, tx, scope)
 		if err != nil {
 			return err
@@ -425,7 +451,7 @@ func (s *Service) queryHits(ctx context.Context, scope readScope, rawQuery strin
 			, cand AS (
 			  SELECT ki.id FROM knowledge_search_index si
 			  JOIN knowledge_items ki ON (ki.workspace_id,ki.id)=(si.workspace_id,si.knowledge_item_id)
-			  WHERE si.workspace_id=$1 AND si.document @@ websearch_to_tsquery('english',$8)
+			  WHERE si.workspace_id=$1 AND si.document @@ (SELECT websearch_to_tsquery(get_current_ts_config(),$8))
 			  UNION
 			  SELECT ki.id FROM knowledge_items ki
 			  WHERE ki.workspace_id=$1 AND ki.title % $8
@@ -445,7 +471,7 @@ func (s *Service) queryHits(ctx context.Context, scope readScope, rawQuery strin
 			  AND ($2 <> 'published' OR coalesce(si.superseded_by, '') = '')`+sourceWithdrawnSQL+dataAccessServedSQL+lifecycleServedSQL(11)+`
 			  AND ($7 = '' OR ki.item_type = $7)
 			  AND ($12::text = '' OR coalesce(ki.metadata->'lifecycle'->>'domain', ki.metadata->'data_access'->>'domain', '') = $12::text)
-			ORDER BY ts_rank(si.document, websearch_to_tsquery('english', $8)) DESC,
+			ORDER BY ts_rank(si.document, (SELECT websearch_to_tsquery(get_current_ts_config(), $8))) DESC,
 			         similarity(ki.title, $8) DESC,
 			         ki.uri
 			LIMIT $9
@@ -492,7 +518,7 @@ func (s *Service) queryHits(ctx context.Context, scope readScope, rawQuery strin
 		hits = hits[:limit]
 	}
 	if log {
-		if err := s.logQuery(ctx, scope.workspace, logged, len(hits)); err != nil {
+		if err := s.logQuery(ctx, scope.workspace, ReadLog{Operation: "search", Query: logged, Count: len(hits), URIs: hitURIs(hits)}); err != nil {
 			return nil, ReleaseInfo{}, err
 		}
 	}
@@ -522,19 +548,66 @@ func requireAvailable(ctx context.Context, tx pgx.Tx, scope readScope) error {
 	return nil
 }
 
-func (s *Service) logQuery(ctx context.Context, workspaceID, redacted string, count int) error {
+// ReadLog is one attributed read in query_logs. Query must already be
+// redacted. URIs name the returned items; item text is never logged.
+type ReadLog struct {
+	Operation string
+	Query     string
+	Count     int
+	URIs      []string
+}
+
+// maxLoggedURIs bounds item_uris (migration 031 checks the same bound).
+const maxLoggedURIs = 64
+
+func hitURIs(hits []Hit) []string {
+	uris := make([]string, 0, len(hits))
+	for _, h := range hits {
+		uris = append(uris, h.URI)
+	}
+	return uris
+}
+
+// logQuery appends one read to query_logs, attributed to the authenticated
+// reader the transport put in ctx (audit.WithReader). Unattributed reads have
+// an empty actor.
+func (s *Service) logQuery(ctx context.Context, workspaceID string, rl ReadLog) error {
+	reader, _ := audit.ReaderFrom(ctx)
+	uris := make([]string, 0, len(rl.URIs))
+	seen := map[string]bool{}
+	for _, u := range rl.URIs {
+		if seen[u] || len(uris) == maxLoggedURIs {
+			continue
+		}
+		seen[u] = true
+		uris = append(uris, truncate(u, 512))
+	}
+	if rl.Operation == "" {
+		rl.Operation = "search"
+	}
 	return s.DB.WithWorkspace(ctx, workspaceID, func(ctx context.Context, tx pgx.Tx) error {
 		_, err := tx.Exec(ctx, `
-			INSERT INTO query_logs (id, workspace_id, query_redacted, result_count)
-			VALUES ($1, $2, $3, $4)
-		`, uuid.New(), workspaceID, redacted, count)
+			INSERT INTO query_logs (id, workspace_id, query_redacted, result_count, operation, actor, actor_role, client, item_uris)
+			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+		`, uuid.New(), workspaceID, rl.Query, rl.Count, rl.Operation,
+			truncate(reader.Actor, 256), truncate(reader.Role, 32), truncate(reader.Client, 32), uris)
 		return err
 	})
 }
 
+func truncate(v string, n int) string {
+	if len(v) <= n {
+		return v
+	}
+	for n > 0 && !utf8.RuneStart(v[n]) {
+		n--
+	}
+	return v[:n]
+}
+
 func (s *Service) get(ctx context.Context, scope readScope, uri string) (Item, error) {
 	var item Item
-	err := s.DB.WithWorkspace(ctx, scope.workspace, func(ctx context.Context, tx pgx.Tx) error {
+	err := s.DB.WithWorkspaceRead(ctx, scope.workspace, func(ctx context.Context, tx pgx.Tx) error {
 		if err := requireAvailable(ctx, tx, scope); err != nil {
 			return err
 		}

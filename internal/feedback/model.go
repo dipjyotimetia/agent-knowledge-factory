@@ -11,6 +11,7 @@ import (
 	"io"
 
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/audit"
+	pii "github.com/dipjyotimetia/agent-knowledge-factory/internal/policy"
 	"github.com/jackc/pgx/v5"
 )
 
@@ -49,6 +50,11 @@ type ModelPolicy struct {
 	AllowDataTransfer bool
 	// MaxCalls lowers the per-pass ceiling.
 	MaxCalls int
+	// AllowPersonalData sends the stored text as it is. False, the default,
+	// replaces personal data (policy.RedactPII) before the call. Stored text
+	// was sanitised at intake, so this covers values the intake rules of an
+	// earlier release did not detect.
+	AllowPersonalData bool
 }
 
 // ClassifyResult counts one ClassifyPending pass.
@@ -105,7 +111,7 @@ func (s Store) ClassifyPending(ctx context.Context, workspace string, m ModelCla
 			return res, err
 		}
 		res.Considered++
-		out, err := m.Classify(ctx, ModelInput{Observation: it.text, KnowledgeURI: it.uri})
+		out, err := m.Classify(ctx, policy.egress(ModelInput{Observation: it.text, KnowledgeURI: it.uri}))
 		if err != nil {
 			res.Failed++
 			continue
@@ -142,6 +148,15 @@ func (s Store) ClassifyPending(ctx context.Context, workspace string, m ModelCla
 		}
 	}
 	return res, nil
+}
+
+// egress is the classifier's view of a stored item: personal data is
+// replaced with fixed markers unless the policy allows it.
+func (p ModelPolicy) egress(in ModelInput) ModelInput {
+	if p.AllowPersonalData {
+		return in
+	}
+	return ModelInput{Observation: pii.RedactPII(in.Observation), KnowledgeURI: pii.RedactPII(in.KnowledgeURI)}
 }
 
 // modelClassification clamps a model suggestion to what the rules allow.

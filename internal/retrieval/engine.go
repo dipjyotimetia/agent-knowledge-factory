@@ -4,6 +4,7 @@ import (
 	"context"
 	"math"
 	"sort"
+	"time"
 
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/index"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/policy"
@@ -16,6 +17,9 @@ type Engine struct {
 	Config Config
 	// Embedder is optional and used only by ModeVector.
 	Embedder Embedder
+	// Now is the clock of the freshness signal. Nil is time.Now. It is read
+	// only when Weights.Freshness is above 0.
+	Now func() time.Time
 }
 
 // NewEngine validates cfg.
@@ -56,7 +60,7 @@ func round6(v float64) float64 { return math.Round(v*1e6) / 1e6 }
 
 // lexicalScore combines a section's features. Raw database ranks are inputs to
 // this sum and are never returned to a caller.
-func (c Config) lexicalScore(h index.SectionHit, syms []string, task string) (score float64, eligible bool) {
+func (c Config) lexicalScore(h index.SectionHit, syms []string, task string, now func() time.Time) (score float64, eligible bool) {
 	coverage := 0.0
 	if h.TermsTotal > 0 {
 		coverage = float64(h.TermsMatched) / float64(h.TermsTotal)
@@ -79,7 +83,46 @@ func (c Config) lexicalScore(h index.SectionHit, syms []string, task string) (sc
 	if task != "" && ((task == TaskProcedure && h.ItemType == TypeSkill) || (task == TaskDataAccess && h.ItemType == TypeDataAccess)) {
 		score += w.TaskKind
 	}
+	// Freshness and authority only reorder sections that are already
+	// eligible, and add nothing at their default weight of 0.
+	if w.Freshness > 0 {
+		score += w.Freshness * freshness(h.LastReviewed, now)
+	}
+	if w.Authority > 0 {
+		score += w.Authority * authority(h.TrustTier)
+	}
 	return round6(score), true
+}
+
+// freshness is 1/(1+days/90) since the newest human review, and 0 when no
+// review is recorded or the date does not parse. A review dated in the future
+// counts as today.
+func freshness(lastReviewed string, now func() time.Time) float64 {
+	if lastReviewed == "" {
+		return 0
+	}
+	at, err := time.Parse(time.RFC3339, lastReviewed)
+	if err != nil {
+		return 0
+	}
+	t := time.Now()
+	if now != nil {
+		t = now()
+	}
+	days := max(t.Sub(at).Hours()/24, 0)
+	return 1 / (1 + days/90)
+}
+
+// authority maps the trust tier the index recorded for an item.
+func authority(tier string) float64 {
+	switch tier {
+	case "human-reviewed":
+		return 1
+	case "machine-confirmed":
+		return 0.5
+	default:
+		return 0
+	}
 }
 
 func less(a, b section) bool {
@@ -111,7 +154,7 @@ func (e Engine) rank(ctx context.Context, src Source, query string, types []stri
 	out := ranking{release: pool.Release, mode: ModeSections, conflicts: pool.Conflicts, saturated: pool.Saturated, query: sq}
 	lexical := make([]section, 0, len(pool.Hits))
 	for _, h := range pool.Hits {
-		if score, ok := cfg.lexicalScore(h, syms, task); ok {
+		if score, ok := cfg.lexicalScore(h, syms, task, e.Now); ok {
 			lexical = append(lexical, section{hit: h, score: score})
 		}
 	}
@@ -204,7 +247,11 @@ func (e Engine) Search(ctx context.Context, src Source, req SearchRequest) (Sear
 	resp.Mode = string(r.mode)
 	resp.Warnings = r.warnings
 	resp.Results = itemHits(r.sections, req.Limit)
-	if err := src.Record(ctx, req.Query, len(resp.Results)); err != nil {
+	uris := make([]string, 0, len(resp.Results))
+	for _, h := range resp.Results {
+		uris = append(uris, h.URI)
+	}
+	if err := src.Record(ctx, index.ReadLog{Operation: "search", Query: req.Query, Count: len(resp.Results), URIs: uris}); err != nil {
 		return SearchResponse{}, err
 	}
 	return resp, nil

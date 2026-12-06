@@ -31,8 +31,17 @@ func (r PublishedReader) SearchFiltered(ctx context.Context, workspace, query st
 	return r.service.queryHits(ctx, readScope{workspace: workspace, kind: "published", session: session, fixture: r.service.fixture}, query, filter, limit, true)
 }
 
+// Get returns one published item and records the read in query_logs. A
+// read that cannot be recorded fails.
 func (r PublishedReader) Get(ctx context.Context, workspace, uri, revision string) (Item, error) {
-	return r.service.get(ctx, readScope{workspace: workspace, kind: "published", revision: revision, fixture: r.service.fixture}, uri)
+	item, err := r.service.get(ctx, readScope{workspace: workspace, kind: "published", revision: revision, fixture: r.service.fixture}, uri)
+	if err != nil {
+		return Item{}, err
+	}
+	if err := r.service.logQuery(ctx, workspace, ReadLog{Operation: "get", Count: 1, URIs: []string{item.URI}}); err != nil {
+		return Item{}, err
+	}
+	return item, nil
 }
 
 // Search and Get on an index service also enforce the published boundary.
@@ -157,12 +166,23 @@ func (s *Service) StageCandidate(ctx context.Context, workspace, id, operation, 
 	}
 	scope := readScope{workspace: workspace, kind: "candidate", id: id, operation: operation}
 	err = s.DB.WithWorkspace(ctx, workspace, func(ctx context.Context, tx pgx.Tx) error {
-		var locked string
-		if err := tx.QueryRow(ctx, `SELECT id FROM workspaces WHERE id=$1 FOR NO KEY UPDATE`, workspace).Scan(&locked); err != nil {
-			if errors.Is(err, pgx.ErrNoRows) {
-				return ErrNotFound
-			}
+		// Staging serializes on the candidate, not on the workspace pointer
+		// row. A bulk insert can take minutes, and a lock on the pointer row
+		// for that long made every search wait (ADR 0018). Promotion, switch
+		// and rollback still lock the pointer row and read the hold and the
+		// generation when they move it; they only rename rows that a finished
+		// staging committed. Two stagings of the same candidate, and a drop of
+		// it, take the same transaction lock, so the "not yet staged" check
+		// below cannot race.
+		if err := lockStage(ctx, tx, workspace, key); err != nil {
 			return err
+		}
+		var exists bool
+		if err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM workspaces WHERE id=$1)`, workspace).Scan(&exists); err != nil {
+			return err
+		}
+		if !exists {
+			return ErrNotFound
 		}
 		var staged *string
 		if err := tx.QueryRow(ctx, readScopeSQL+`SELECT sha FROM scope
@@ -177,7 +197,13 @@ func (s *Service) StageCandidate(ctx context.Context, workspace, id, operation, 
 		if staged == nil || *staged != key {
 			return ErrNotFound
 		}
-		return s.insertDocs(ctx, tx, workspace, key, docs)
+		if err := s.insertDocs(ctx, tx, workspace, key, docs); err != nil {
+			return err
+		}
+		if s.hooks.beforeStageCommit != nil {
+			s.hooks.beforeStageCommit()
+		}
+		return nil
 	})
 	if err != nil {
 		return EvaluationReader{}, err
@@ -196,4 +222,12 @@ func (s *Service) DropCandidate(ctx context.Context, workspace, id string) error
 func (s *Service) FixtureForEvaluation(workspace, revision string) EvaluationReader {
 	return EvaluationReader{service: s, scope: readScope{workspace: workspace, kind: "fixture", revision: revision,
 		fixture: s.fixture && !strings.HasPrefix(revision, "candidate:")}}
+}
+
+// lockStage takes the transaction lock that serializes writers of one staged
+// revision of one workspace: candidate staging and dropping a stage. It does
+// not touch the workspace row, so reads and pointer moves do not wait for it.
+func lockStage(ctx context.Context, tx pgx.Tx, workspace, sha string) error {
+	_, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended('akf.stage:' || $1 || ':' || $2, 0))`, workspace, sha)
+	return err
 }

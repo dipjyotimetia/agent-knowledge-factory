@@ -6,7 +6,8 @@ Read ADR 0003 before enabling a real organization.
 
 | Use | Where it lives | What it must not do |
 |---|---|---|
-| API bearer token | `AKF_*_TOKEN` environment variables | Cross a workspace boundary |
+| API bearer token | `AKF_*_TOKEN` environment variables, with an optional `expires_at` | Cross a workspace boundary, or be accepted after `expires_at` |
+| OIDC access token for `/v1` | Issued by the IdP named in `identity.oidc`; never stored | Grant a role or a tag that is not mapped in configuration |
 | Installer database URL | `AKF_INSTALLER_DATABASE_URL` | Serve HTTP requests |
 | API database URL | `AKF_DATABASE_URL` as a non-superuser role | Bypass row-level security |
 | Operator identity and database URL | `operator.actor_id` or `AKF_OPERATOR_ID`, and `AKF_OPERATOR_DATABASE_URL` as the `akf_operator` role | Be supplied by a client, a bearer token, an MCP tool or a command-line flag |
@@ -15,6 +16,42 @@ Read ADR 0003 before enabling a real organization.
 | GitHub App private key | `env:GITHUB_APP_PRIVATE_KEY` reference | Merge a skill or a script, merge while non-skill auto-merge is off or killed, or write outside the knowledge repository |
 
 The sample Compose password `akf` is a local default. Do not reuse it, and do not commit a filled-in `.env`.
+
+### Control API identity (ADR 0013)
+
+`/v1/*` accepts two credentials, and both may be on at once. A static token is
+tried first, then an OIDC access token when `identity.oidc` is enabled.
+
+- **Static tokens** (`tokens[]`, material from `token_env`). Optional
+  `expires_at` and `not_before` (RFC 3339) bound when a token is accepted; a
+  token outside its window gets 401. Outside `AKF_DEV`, factoryd warns at
+  startup for every token with no `expires_at`, because such a token is valid
+  until it is removed and the process restarts.
+- **OIDC** (`identity.oidc`). The verifier is the remote MCP one: exact issuer,
+  exact audience, required `exp`, RS256/ES256/EdDSA only, keys from one JWKS URL
+  without redirects. A verified subject is admitted only through
+  `principals` (subject and optional client to workspace, actor, role, tags) or
+  through `group_roles`. A group-admitted subject is bound to the process
+  workspace and the actor `oidc-<subject>` (hashed when the subject is not a
+  valid actor id); groups that map to two different roles reject the token.
+  Configured actor ids may not start with `oidc-` while `group_roles` is set.
+- **Groups to tags** (`identity.oidc.group_tags`, `mcp.http.auth.group_tags`).
+  Each mapped group adds its configured tags to the principal. An unmapped
+  group grants nothing, and a raw claim value is never used as a role or a tag.
+  `group_claims` (default `groups`) names the claims read.
+- If the JWKS cannot be loaded, OIDC tokens get 503 `auth_unavailable` with
+  `Retry-After`. They are never let through.
+
+Every protected route has one entry in `routePolicies`
+(`internal/api/routes.go`) naming the roles that may call it. A route without
+an entry is refused for every role, and `TestEveryProtectedRouteHasAPolicy`
+fails. Handlers keep their inline role checks as a second line.
+
+`/v1` is limited per authenticated actor (`identity.rate_limit`: on by default,
+600 requests a minute and 32 in flight). Past either bound the answer is 429
+with `Retry-After`. The limiter is the one remote MCP uses
+(`internal/ratelimit`). An unauthenticated request is refused before it is
+counted.
 
 ## Gates that must stay red on failure
 
@@ -71,13 +108,17 @@ KF-31 reads sources incrementally and withdraws knowledge when a source stops be
 - **Budget before the request.** Every HTTP request, page, retry and redirect reserves one unit in a durable per-run ledger (`source_sync_runs`, enforced by a CHECK) before it is sent. A zero or spent budget sends nothing. A 429 backs off for at most the configured bound, at most twice per request, and then stops that source without skipping data or moving its checkpoint.
 - **Immutable, deduplicated snapshots.** A snapshot is identified by workspace, connection, location and version, and the database refuses to change its digest, class, identity or body. The same version fetched again with another digest is recorded as a rejected `version-conflict`, never an update. A revocation purge empties the body, keeps the digests as a receipt and cannot be reversed. Content with a credential pattern, a NUL byte, invalid text or an oversize body is rejected before it is stored, hashed into a receipt or shown to a model, and only a reason code is recorded.
 - **A checkpoint moves only with its data.** The snapshots, changes, tombstones and the cursor of a page commit in one transaction, after a check that no other run moved the checkpoint. Each source has its own checkpoint and a failing source never advances another. A transient failure, a rate limit or an outage is recorded as such and is never a deletion. A missing object is not inferred deleted from a gap in pagination. A complete listing proves a deletion only for a provider that lists everything (GitHub), never for an empty listing, and never for Slack or Notion.
-- **The permission decision is single.** `source_access_allowed` answers for serving, publication, evaluation and rollback. It needs operator-configured shareability (default false) and an unexpired attestation if one is set, a successful permission check that has not expired, and an object that is not revoked. A GitHub repository read proves access. Notion and Slack have no ACL API, so their shareability is the operator's expiring attestation and the check proves only that the credential can still read. No ACL claim is made without one or the other. Classification is operator configuration and is never inferred from text. Object tags (`authz_tags`) are empty for GitHub, Notion and Slack. SharePoint writes `user:` and `group:` ids from Graph permissions and defaults to `acl: mapped`. Empty tags do not hide an object. A caller token may carry `authz_tags`. When it does, a tagged object is visible only if the sets overlap. `acl: mapped` also hides a tagged object from a caller with no tags. The default `acl: workspace` does not, so GitHub, Notion and Slack keep today's decision. Tags are workspace-relative ids. `acl:unknown` is stored when an enforced source has no usable principal, and a token cannot present that tag. `POST /v1/sources/{id}/events` is HMAC-signed per source, rejects a timestamp outside five minutes, and records the payload digest once. It enqueues a sync. It does not fetch the provider.
+- **The permission decision is single.** `source_access_allowed` answers for serving, publication, evaluation and rollback. It needs operator-configured shareability (default false) and an unexpired attestation if one is set, a successful permission check that has not expired, and an object that is not revoked. A GitHub repository read proves access. Notion and Slack have no ACL API, so their shareability is the operator's expiring attestation and the check proves only that the credential can still read. No ACL claim is made without one or the other. Classification is operator configuration and is never inferred from text. Object tags (`authz_tags`) are empty for GitHub, Notion and Slack unless the operator sets static `default_authz_tags` for the source. SharePoint writes `user:` and `group:` ids from Graph permissions for drive items, stores site pages as `acl:unknown` (their ACL cannot be read), and defaults to `acl: mapped`. Empty tags do not hide an object. A tagged object is visible only to a caller whose token `authz_tags` overlap, in every `acl` mode ([ADR 0014](adr/0014-tagged-objects-restricted-by-default.md), migration 032). The only exception is `acl: workspace-open`, an explicit operator opt-out that also shows tagged objects to a caller with no tags. The release gate, promotion, baseline evaluation, rollback and governance scans run with no tags, so they see what an untagged caller sees: a tagged object fails them closed unless the source is `workspace-open`. Tags are workspace-relative ids. `acl:unknown` is stored when an enforced source has no usable principal, and a token cannot present that tag. `POST /v1/sources/{id}/events` is HMAC-signed per source, rejects a timestamp outside five minutes, and records the payload digest once. It enqueues a sync. It does not fetch the provider.
 - **Revocation.** A confirmed denial from the provider, a source that is no longer shareable or configured, a lapsed attestation, a provider permission change on an object, an owner's deletion at Notion or Slack, and an operator action all revoke. One transaction under the workspace row lock records the access state, revokes the object's reverse links for good, advances the publication generation so any staged promotion fails its compare-and-swap, purges retained bodies, rejects the provenance of gaps that rested on them and appends a `revocation_events` row and an audit record with counts and codes only. The next read excludes the affected items in the same statement that reads them. Unrelated shareable items keep being served. No promise is made to retract text already delivered.
 - **Reverse links by release and URI.** A release written with source enforcement on stores `knowledge_source_links` for each item and a manifest, in the promotion transaction, and promotion fails if any cited resource is unregistered or not shareable. A rollback target is linked the same way and a link that exists for an object revoked after the release was installed is created revoked. A release without a manifest is legacy. When a source is revoked and the active release has no manifest, the links are rebuilt from the installed index only if every cited resource resolves to a registered source. If they cannot be, the workspace is held and retrieval returns `503 retrieval_unavailable`. The runtime role can enter that hold and cannot lift it. Nothing is reconstructed from Git, and an approved Git commit does not make revoked material servable.
 - **Publication, evaluation and rollback.** A tree that cites a source that is not registered or not shareable is rejected with `source-unregistered` or `source-revoked`. Baseline reads used for evaluation apply the same filter as public reads. A rollback to a release that cites a revoked source is refused. A reviewed removal of the item is the remediation.
 - **Drift is a hypothesis.** A change to an object that an approved item cites becomes a `drift` learning candidate with old and new digests, through the KF-27 detector, checkpoint and outbox. No knowledge is rewritten and nothing is published automatically. Digests are not anonymous. Source content is never copied into a candidate, a signal, an audit record, a metric or a workflow history.
 - **Isolation.** The new tables carry `workspace_id` with forced row-level security and `USING` and `WITH CHECK` policies. The decision function and the serving filter run under the caller's workspace setting, so another workspace's state is invisible. Source ids are namespaced by workspace and connection.
 - **Known limits.** The runtime role writes the access state, so a compromised worker can allow a source. Only hold, quarantine and control events have an operator-role boundary. Deletion detection is not provider-complete. A Notion page body is the block tree of that allowlisted page; child pages are separate objects and are not inlined. Slack thread replies are separate messages with a parent timestamp. Revoked object links are permanent for their release.
+
+## Bulk import
+
+`kfactory import` ([runbook](runbooks/bulk-import.md), [ADR 0021](adr/0021-bulk-import.md)) is a local operator converter. It reads local files and writes Markdown into a local checkout. It never writes to Git, opens a pull request, calls a model, fetches a URL or executes input, and it is not reachable through HTTP, MCP, workflows or the worker. Every generated concept is `status: draft` with no verification, so nothing is served until a reviewed change promotes it. Input is untrusted: directories are read through `os.Root`, symlinks and hidden entries are skipped and never followed, sizes are capped, docx and PDF extraction is the bounded `internal/knowledge/textextract` (zip-bomb ratio and entry limits, unsafe PDF markers refused, no external tools), HTML scripts, styles, frames, event handlers and non-http links are dropped, and control and bidirectional-override characters are removed. A file that matches the secret scanner is skipped, or with `--redact-secrets` has the matching lines replaced and is scanned again. Reports carry rule names, never values. Provenance is the label-relative path and SHA-256, not the absolute local path, and is not a `sources` entry, so it grants no authority. Writes into the checkout go through `os.Root` with a temporary file and rename.
 
 ## Data-access contracts (KF-32)
 
@@ -151,7 +192,7 @@ KF-36 reports how the factory's loop and its agents are doing, from stored event
 - **Not evidence.** A metric is not proof of causality and never a gate. Nothing in the release gate, the curator or an agent reads it. The reports derive from stored events and receipts, never from illustrative targets, and the report text is checked for causal wording.
 - **Operational counters are separate.** The process counters (`internal/metrics/telemetry`) reset on restart and describe one process. Every label has a fixed set of values and anything else is recorded as `other`, so no workspace, customer, actor, run, URI or text is a label (`Test36ELabelsAreFixedSetsNeverIdentifiers`). The scrape endpoint is off unless `AKF_METRICS_ADDR` is set, refuses a non-loopback address without `AKF_METRICS_TOKEN`, requires the bearer token when one is set, and serves nothing but `/metrics`. `/healthz` shows no counters.
 - **Retention.** The report stores nothing of its own. Its sources keep their own retention: run summaries, retrieval logs and feedback expire with the workspace policy, and the report flags a window that starts before the retention floor.
-- **Known limits.** An independent outcome check is a client-supplied reference that the factory does not verify. `unsafe_exposure` counts audited test and incident records and is not a measurement of exposure. Retrieval logs carry no actor, so one actor's activity cannot be separated from another's in them.
+- **Known limits.** An independent outcome check is a client-supplied reference that the factory does not verify. `unsafe_exposure` counts audited test and incident records and is not a measurement of exposure. Since migration 031, retrieval logs carry the actor, role and transport of each read (see Audit log integrity and read attribution); rows written before it have an empty actor.
 
 ## Experience ingestion
 
@@ -187,12 +228,44 @@ KF-28 lets a model help the curator investigate a gap. The operator guide is [Bo
 - **No capability beyond typed reads.** The registry holds search and read actions over the pinned release, the attempt's source snapshots, and observations linked to the attempt, plus `propose_patch` and `abstain`. There is no shell, no URL fetch, no credential access, no general MCP proxy, no external write and no merge, and the `Backend` interface has no such method. An action outside the registry ends the attempt as `forbidden-tool`. An id outside the attempt (another source, an unlinked experience or feedback id, another release) ends it as `scope-violation`. Each tool re-checks the scope itself, so the model cannot widen it.
 - **Evidence is verified, not matched.** A proposal's claims carry exact byte spans. The server finds each quote in the stored snapshot, checks the digest against the snapshot bytes, hashes the quote and checks that the claim value is inside an authoritative quote. A backtick token elsewhere in a document does not authorise an edit. Every added sentence must be a quote, a token swap that agrees with the quote about negation, or a sentence the reviewer is asked to confirm. The last kind is shown in the PR as unverified and raises the risk level. There is no claim of automated entailment. Secondary evidence alone asks for an authoritative source (`escalate`). Two authoritative claims that disagree escalate. A stale base SHA or file digest, an unsafe path, a script, a shebang, a secret, instruction-like text and an address that no source contains are rejected. Findings about a secret, a script, an unsafe path, instruction-like text or an unknown address end the attempt without a second try.
 - **The same checks run again at publication.** The persisted claims keep their spans, and the publication gate re-verifies them against the configured sources after a human merges. A proposal changed after the fact does not validate.
-- **Data policy.** Content leaves the process only when `curation.model.enabled` and `curation.model.allow_data_transfer` are both true. Only authoritative sources and the workspace's own pinned knowledge are sent. Secondary evidence, matches of a secret pattern, raw traces and evaluation golden answers are not. The adapter requires HTTPS (loopback excepted), does not follow redirects and refuses a prompt that matches a secret pattern. A model that is off, unavailable or denied produces an abstention, never a proposal.
+- **Data policy.** Content leaves the process only when `curation.model.enabled` and `curation.model.allow_data_transfer` are both true. Only authoritative sources and the workspace's own pinned knowledge are sent. Secondary evidence, matches of a secret pattern, raw traces and evaluation golden answers are not. The adapter requires HTTPS (loopback excepted), does not follow redirects, refuses a prompt that matches a secret pattern and, unless `allow_personal_data` is set, one that holds personal data. Personal data is masked before it reaches a prompt (see [Personal data and provider egress](#personal-data-and-provider-egress)). A model that is off, unavailable or denied produces an abstention, never a proposal.
 - **Bounded and durable.** Calls, fetches, tool steps, tokens, wall time and evidence bytes are reserved before use in `curator_budgets`. The database enforces the call, fetch, step and byte caps, fixes limits and deadline, and keeps counters monotonic. Retries and failed calls are counted, provider token overage blocks later calls, and a restart resumes from the ledger without repeating a completed step. Token counts are conservative estimates and not an invoice.
 - **Ledger without content.** `curator_actions` is append-only for every role and holds digests, counts and outcomes. It has no prompt, reasoning or evidence column. The replay payload is the validated typed action, expires with retention and is never the prompt. Workflow history, audit events, logs and PR metadata carry identifiers, counts and codes only.
 - **No approval of a skill.** A budget stop, a refusal and a rejected proposal move the gap to `insufficient-evidence` with a reason. A skill, a script and a `create-skill` proposal are not approved automatically. Non-skill auto-merge is a separate opt-in path ([ADR 0009](adr/0009-non-skill-auto-merge.md)) and is off by default.
 - **Isolation.** All four tables carry `workspace_id` with forced row-level security and `USING` and `WITH CHECK` policies. The lease fence guards every ledger write.
 - **Known limits.** Prompt-injection screening of added text is a heuristic and not the control. The validators are. Experience and feedback are observations the model may read, and it cannot cite them as evidence. A model can still write a plausible sentence and mark it for acknowledgement, so the reviewer must read the unverified list. Conflict detection is exact for configured extractors and for claims that share a subject, predicate and scope. It does not find a contradiction in uncited sources.
+
+## Personal data and provider egress
+
+One detector, `internal/policy/pii.go`, finds personal data for every path below. It is deterministic and keeps no value: a finding carries a kind and a field name only. Kinds and validation:
+
+| Kind | Rule |
+|---|---|
+| `email` | Address shape. `user@host:path` (an scp-style SSH remote such as `git@github.com:org/repo`) is not an address. |
+| `phone` | `+` and a country code with 8 to 15 digits (the E.164 bound); the separated North American shape `415-555-1212`, `(415) 555-1212`, `1-800-555-0199`; or a national number of 7 to 15 digits after a label such as `phone:`, `tel.` or `mobile`. A bare digit run is never a phone number. |
+| `payment-card` | 13 to 19 digits, a major issuer prefix and a valid Luhn check. Repeated digits are not a card. |
+| `iban` | A registered country, that country's length and a valid ISO 7064 mod-97 check. |
+| `us-ssn` | `ddd-dd-dddd` (or a labelled 9-digit run) outside the never-issued areas 000, 666 and 9xx, group 00 and serial 0000. |
+| `uk-nino` | Two letters, six digits, a letter A to D, with the HMRC prefix exclusions. |
+| `ca-sin` | `ddd ddd ddd` or `ddd-ddd-ddd` with a valid Luhn check and an issued first digit. |
+| `es-dni` | DNI (8 digits) or NIE (`X`, `Y`, `Z` and 7 digits) with the mod-23 control letter. |
+| `in-aadhaar` | `dddd dddd dddd` with a first digit 2 to 9 and a valid Verhoeff check. |
+
+A span that touches a word character or is one piece of a dotted, dashed, slashed or colon-joined number is not reported, so versions, IP addresses, dates, times, UUIDs, Git SHAs and digests do not match. The tests in `pii_test.go` pin these false-positive cases. The detector is a heuristic: names, postal addresses and identifiers it does not know are not found. It reduces exposure; it does not make a provider a safe place for regulated data.
+
+Where it applies:
+
+- **Model provider (curator).** Unless `curation.model.allow_personal_data` is true (default `false`), every value the detector finds is masked byte for byte with `*` in everything the curator shows the provider: evidence, knowledge excerpts, gap text, observations and tool results. Authoritative evidence that holds personal data is masked, not withheld, because the masked view has the same length and offsets as the stored snapshot. A byte range the model reads addresses the same bytes of the original. Grounding is unchanged: `VerifySpan`, `BuildDecision` and `GroundEdits` verify every quote against the stored snapshot bytes, never the masked view, so a quote copied from a masked region does not match and the curator abstains. Secret-bearing and secondary evidence is still withheld (`content_withheld`) whatever the flag says. A `read_evidence` result that was masked carries `personal_data_masked: true`.
+- **Model client (defence in depth).** `model.OpenAI` refuses (`ErrRefused`) a prompt that still contains personal data unless `allow_personal_data` is set, as it refuses a prompt with a secret. This also covers the feedback classifier and the live replay runner, which use the same client.
+- **Feedback classifier.** Stored feedback was redacted at intake. Before a classifier call the text and URI are redacted again with the current detector unless `allow_personal_data` is set.
+- **Embedding provider.** Unless `embeddings.allow_personal_data` is true (default `false`), a section or query that holds personal data is embedded as its redacted view (`[redacted-email]` and so on), so the section still gets a vector and the value never leaves the process. A secret still refuses the call. Vectors are cached by section digest: turning the flag on later needs a new `embeddings.model_version` to re-embed.
+- **Gap intake.** Personal data in `summary`, `observed`, `expected` and a suggested edit is replaced with fixed markers before the gap is stored, and a `gap-pii-redacted` audit event names the fields and kinds, never the values. A report is redacted rather than rejected: the gap is still a useful signal once the value is gone, and a false positive costs a few characters rather than the report. A secret is still rejected (`reject-secret`).
+- **Query logs.** `query_logs.query_redacted` is secret-redacted and then PII-redacted.
+- **Experience, feedback and trace intake** use the same detector through `policy.RedactPII`, with the markers they always wrote.
+
+Egress allowlist. `curation.model.allowed_hosts` and `embeddings.allowed_hosts` list the hosts a provider base URL may name: exact lowercase host names, or `*.domain` for subdomains of a domain (never the apex). When a list is set, a process whose resolved base URL (after `AKF_MODEL_BASE_URL` or `AKF_EMBEDDINGS_BASE_URL`) names another host does not start, and the clients refuse such a request too. A provider configured without a list starts with a warning outside dev mode. Set both lists in production. The existing rules still hold: HTTPS except loopback, no redirect, no credential in the URL.
+
+`embeddings.data_policy` is an operator label for the provider's data terms. It is required when a provider is set, it is stored with every vector row, and no vector query is sent while it is empty. It does not change what is sent; `allow_personal_data` and `allowed_hosts` do. `curation.model.allow_data_transfer` remains the switch for any content at all.
 
 ## Retirement and non-skill auto-merge
 
@@ -241,6 +314,25 @@ KF-30 learns reusable procedures from runs that passed an independent objective 
 - **Isolation and retention.** The three procedure tables carry `workspace_id` with forced row-level security and `USING` and `WITH CHECK` policies. Run links expire with workspace retention, and the candidate counts and the receipt stay. Cross-workspace reads answer not found.
 - **Known limits.** Support depends on client-supplied check references that nothing verifies. The pattern does not capture arguments, so two runs with the same tools and different inputs look alike. A skill's order is not proven by a source and is flagged for the reviewer. The success lower bound is an uncertainty figure for small counts, not a probability that the skill will work. Whether a published skill helps is not measured here.
 
+## Review SLA escalation
+
+Off by default (`review.escalate_after` unset). See [the runbook](runbooks/review-sla.md).
+
+- **Escalation asks, it never decides.** When a curator pull request has been in review past the deadline, the worker writes a `review-sla-escalated` audit event and, if `review.reviewers` or `review.team_reviewers` are set, requests those reviewers on that pull request. It never approves, closes, merges, comments with content or changes the attempt or gap state. Merge authority is unchanged.
+- **One forge write, allowlisted.** The GitHub client's request allowlist gains exactly `POST /repos/{owner}/{repo}/pulls/{n}/requested_reviewers`. The forge method first re-reads the pull request and refuses one that is not open or not on a `curator/` branch. It is a separate `publish.ReviewerRequester` interface, so `Publisher` and `Forge` are unchanged and task agents and MCP still have no Git write tool.
+- **Once per deadline.** The workflow carries the review clock it escalated for across continue-as-new, and the activity checks the audit log for an earlier escalation of the same attempt and clock, so a retry or restart does not repeat it. The change is behind `workflow.GetVersion("review-sla-escalation")` and is reached only from a new activity result field, so recorded histories replay unchanged.
+
+## Release notifications (outbound webhooks)
+
+Off unless `notifications.webhooks` lists a subscriber. See [the runbook](runbooks/release-notifications.md).
+
+- **What is sent.** `{event, notification_id, workspace_id, release_sha, generation, published_at}`. No knowledge text, title, URI, actor, source or gap identifier. A notification is a hint to re-read: Git and the published pointer stay the source of truth, and a consumer must not treat a webhook as proof of publication.
+- **Written with the release.** The outbox row is inserted in the promotion transaction, after the published pointer moves, so a notification exists exactly when a release was promoted and never for a rolled-back attempt. Operator rollback and quarantine do not notify.
+- **Signed.** `X-AKF-Signature-256: sha256=<hex HMAC-SHA256(secret, timestamp + "." + body)>` with `X-AKF-Timestamp` (Unix seconds) and `X-AKF-Delivery` (the notification id, stable across retries for idempotency). The secret is an `env:NAME` reference resolved at worker start; a missing value stops the worker. It is never stored, logged or sent. Receivers should reject a timestamp more than five minutes old and compare signatures in constant time.
+- **Hardened transport.** Deliveries go through `internal/ingestion/safehttp`: https only, only the hosts of the configured URLs, every resolved address must be public (loopback, private, link-local and metadata addresses are refused at connect time, so DNS rebinding cannot reach them), no proxy environment, no redirects at all, a 10 s timeout and a 64 KiB response cap. Delivery errors are recorded as short codes (`status`, `timeout`, `transport`, `refused`) and never include the URL, a header or the body.
+- **Isolation and state.** `release_notifications` and `release_notification_deliveries` carry `workspace_id` with forced row-level security. Delivery state is keyed by the subscriber's configured name, never its URL. Rows older than 30 days are pruned.
+- **Known limits.** Delivery is at least once: a crash between sending and recording repeats a delivery, so receivers must dedupe on `X-AKF-Delivery`. Order across releases is not guaranteed. A subscriber added later receives only notifications from the last seven days.
+
 ## MCP
 
 Stdio MCP is a trusted local process bound to the workspace and `stdio.actor_id` in its config. `knowledge.context` takes no revision or candidate and `knowledge.search` accepts only the active revision. Stdio gains no experience tool. The control API uses bearer tokens on `/v1/*` and, since KF-37, serves no protected route at all when it is built without an authenticator (deny by default, 401 `unauthenticated`).
@@ -261,6 +353,16 @@ Remote MCP is off by default (`mcp.http.enabled: false`). Enabled, it is a netwo
 - **Errors and logs.** Errors are fixed codes (`{code,message,request_id}`, or a tool error with a stable code). Unknown internal errors are logged server side and answered generically. The access log holds request ID, workspace, actor, method, tool name, status and outcome. It never holds a token, an argument or a body.
 - **Known limits.** Rate limiting is in memory per replica. Experience writes are further limited by the experience service's own quota. Token revocation is only as fast as token expiry. There is no introspection. The SDK's newer protocol revision is not enabled.
 
+## Retention, legal hold and erasure
+
+See [ADR 0016](adr/0016-retention-pruning-legal-hold-erasure.md), [retention](runbooks/retention.md) and [erasure](runbooks/erasure.md).
+
+- **Bounded storage.** Retention prunes the staged index rows of old superseded releases and purges embedding rows whose text no retained section holds, or that belong only to withdrawn or source-revoked content. Per-class windows (`retention.classes`) fall back to `workspace.retention_days`. Audit events, publication receipts, release, quarantine, control, revocation and withdrawal records, and the gap-to-pull-request provenance chain are never retention classes.
+- **Rollback stays safe.** The active and last safe releases, the newest `retention.keep_releases`, releases under open quarantine, the base of an in-flight attempt and recent replay baselines are kept. Nothing is pruned while publication is held. A pruned release is refused as a rollback or replay target with a stable code; the pointer does not move. Pruning takes the workspace row lock that every pointer move takes.
+- **Legal hold.** A workspace legal hold suspends every retention delete and refuses erasure. Only the `akf_operator` role sets or clears it, through the local CLI. A trigger rejects any other writer, and both changes are audited. It is not exposed over HTTP, MCP, workflows or the worker.
+- **Erasure.** `kfactory erasure` is operator-only, refused under a legal hold, and runs in one transaction. A source object goes through the same revocation path as a provider revocation. The ledger (`erasure_requests`) stores a per-row salted SHA-256 of the target and the row keys touched, never the value; it is immutable for every role, readable by the runtime role and written only by the operator. The digest confirms a known value but does not protect a guessable one, so the exported ledger is confidential. The audit event carries counts and the digest only.
+- **Limits.** Erasure does not change Git: the report lists the items and paths that still quote the target, and history rewrite is a manual procedure. It does not reach Temporal workflow history, process logs, external backups, or review records (proposals, gaps, curator decisions), which it counts for a human decision. After a backup restore, `kfactory erasure apply` re-applies an exported ledger.
+
 ## V2 banking showcase (KF-38)
 
 The showcase proves safety properties on synthetic material. It is not a security review and does not widen any boundary.
@@ -274,3 +376,42 @@ The showcase proves safety properties on synthetic material. It is not a securit
 - **No fetch, no execution.** A file URI in `evidence_refs` is stored and never fetched (`E-17`). Skills and fetched documents are bytes. Typed data-access contracts are never executed: the only network the data scenario uses is read-only requests to the fixture contract repository.
 - **Report hygiene.** The report holds counts, digests, revisions and random UUIDs of rows the run then deletes. It holds no credential, source text, raw trace or customer data. `Report.Verify` fails if it holds the sentinel, the test API token or the webhook secret.
 - **Known gap.** `evidence_refs` are not validated for a scheme. They are inert, but a stored `file://` string reaches a reviewer's screen.
+
+## Forge tree reads
+
+Publication indexes only bytes it has checked against Git object IDs.
+
+- The tree listing comes from the recursive tree API, or subtree by subtree
+  when GitHub truncates it. Every path, mode, depth, node and size rule is
+  applied to the listing before any content is read: `SafeTreePath`, regular
+  files `100644`/`100755` only, no symlinks or submodules, no case-insensitive
+  duplicates, depth at most 20, and the `AKF_FORGE_MAX_*` caps.
+- Bytes come from the tarball of the exact commit SHA
+  (`GET /repos/{o}/{r}/tarball/{sha}`), streamed through the same client with
+  a compressed and an uncompressed size cap. Redirects are followed only to the
+  API host or its codeload host over the same scheme. Each file is accepted
+  only when SHA-1 of `blob <len>\0` + content equals the listed blob ID.
+- The archive is untrusted. A symlink, hard link, device or FIFO, a path
+  outside the single archive root or failing `SafeTreePath`, a duplicate or
+  case-colliding path, any entry not in the listing, or a global commit
+  comment for another commit rejects the tree with `ErrUnsafeTree`. A file
+  whose bytes or size differ (for example `export-subst`) or that is missing
+  (`export-ignore`) is not accepted; it is read from the blob API and checked
+  again. A transport or framing failure falls back to blob reads.
+- Only GitHub GETs are retried. Tree, commit, ref, pull request and GraphQL
+  POSTs are sent once; pull request creation stays exactly-once because a lost
+  write is recovered by listing the branch's pull requests and reusing the
+  pinned curator ref.
+- A publication run caches verified trees by Git tree ID in its own context.
+  The cache never outlives the run and returns copies.
+
+## Audit log integrity and read attribution
+
+See [ADR 0012](adr/0012-audit-integrity.md) and [the audit runbook](runbooks/audit.md).
+
+- **Versioned, optionally keyed chain.** Each `audit_events` row records `hash_version` and `hash_key_id`. Version 2 (written since migration 031) hashes a length-prefixed encoding of the workspace, `chain_seq`, id, `request_id`, `created_at`, actor, action, object, revision, canonical details, previous hash and key id. With `audit.hmac_key_ref` (an `env:NAME` reference, at least 32 bytes) the hash is HMAC-SHA256; without it, SHA-256. Version 1 rows (unkeyed SHA-256, no sequence, time or request id) still verify under their own rules. `audit.verify_key_refs` keeps retired keys for verification. A configured key that is unset or short stops the process at start.
+- **No silent pass.** `Verify` requires hashed rows to run `chain_seq` 1..N with each `prev_hash` linking to the row before. An unhashed row is accepted only as a legacy row (written before migration 003: `chain_seq` 0, empty hashes), only before the first hashed row, and only up to the count migration 031 recorded per workspace in `audit_chain_genesis` (zero for any workspace created later). Blanking every hash, blanking some, removing a middle row or renumbering rows as legacy all fail. Once a keyed row appears, every later row must be keyed, so a writer without the key cannot rewrite the tail as unkeyed rows. A row whose key is not configured fails with `ErrUnknownKey`, not as a pass.
+- **What the database cannot prove.** Anyone who can write to the database can delete the newest rows, and, without the HMAC key, rewrite and re-hash the whole chain. External anchoring covers this: `kfactory audit checkpoint` verifies the chain and prints its head (workspace, `chain_seq`, `event_hash`, time, HMAC under the current key, or `mac_alg: none` without a key). Operators store the output in write-once (object-lock) storage. `kfactory audit verify --checkpoint <file>` fails with a checkpoint mismatch when the checkpointed row is missing or carries another hash. Rows written after the last checkpoint are protected only by the in-database rules until the next checkpoint. The HMAC key lives with the application, so a holder of the key can forge checkpoints; the write-once store, not the MAC, is the anchor.
+- **Immutability.** `GrantAppRole` gives the runtime role SELECT and INSERT only. Since migration 031 the trigger refuses UPDATE of an audit row for every role, including a superuser, and refuses DELETE except for a superuser tearing down a workspace (the foreign key to `workspaces` does not cascade). The operator role lost the exemption migration 030 gave it: no Go code updates or deletes audit rows. A superuser can still disable triggers, which only a checkpoint detects.
+- **Read attribution.** Search, context and get over HTTP and MCP each append a `query_logs` row with `operation`, the authenticated `actor` (the credential's actor id, or `role:<role>`), `actor_role`, `client` (`http` or `mcp`) and up to 64 returned item URIs. Actor and role come from the credential, never from the request. The row holds the redacted query (unchanged rules), counts and URIs, never item text. A read whose log row cannot be written fails. Retention prunes `query_logs` by age as before.
+

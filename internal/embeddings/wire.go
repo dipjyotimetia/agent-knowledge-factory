@@ -27,7 +27,7 @@ func Build(cfg config.Embeddings, ranking retrieval.Config, lookup func(string) 
 	if err != nil {
 		return retrieval.Engine{}, err
 	}
-	return retrieval.Engine{Config: ranking, Embedder: provider}, nil
+	return retrieval.Engine{Config: ranking, Embedder: instrument(provider, cfg.Provider)}, nil
 }
 
 func newProvider(cfg config.Embeddings, lookup func(string) string) (retrieval.Embedder, error) {
@@ -46,7 +46,7 @@ func newProvider(cfg config.Embeddings, lookup func(string) string) (retrieval.E
 		return OpenAICompatible{
 			BaseURL: cfg.BaseURL, Model: cfg.Model, Dimensions: cfg.Dimensions, Version: cfg.ModelVersion,
 			APIKey: key, AuthHeader: cfg.AuthHeader, APIVersion: cfg.APIVersion, Batch: cfg.BatchSize,
-			HTTP: &http.Client{Timeout: timeout},
+			HTTP: &http.Client{Timeout: timeout}, AllowPersonalData: cfg.AllowPersonalData, AllowedHosts: cfg.AllowedHosts,
 		}, nil
 	default:
 		return nil, fmt.Errorf("unknown embedding provider %q", cfg.Provider)

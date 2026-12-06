@@ -111,6 +111,7 @@ func (c *Curator) Investigate(ctx context.Context, ic InvestigationContext) (Pro
 		return ProposalDecision{}, err
 	}
 	r := &run{c: c, ic: ic, state: state, reg: c.registry(), sess: newSession(ic, c.Backend, gap, base, sources), lim: c.limits()}
+	r.sess.allowPersonalData = c.Policy.AllowPersonalData
 	if err := r.loadActions(ctx); err != nil {
 		return ProposalDecision{}, err
 	}
@@ -233,7 +234,7 @@ func (r *run) seedKnowledge() {
 	q := r.sess.Gap.Summary + " " + r.sess.Gap.Observed + " " + r.sess.Gap.Expected
 	hits := r.sess.Index.Search(policy.Redact(clip(q, 300)), "", 3)
 	for i := range hits {
-		hits[i].Excerpt = policy.Redact(hits[i].Excerpt)
+		hits[i].Excerpt = r.sess.egress(policy.Redact(hits[i].Excerpt))
 	}
 	r.seed = hits
 }

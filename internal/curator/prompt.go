@@ -124,7 +124,9 @@ func (p promptContext) user() string {
 		b.WriteString(UntrustedBlock("tool-result", tn.Result))
 	}
 	b.WriteString("\nReply with one JSON action.\n")
-	return b.String()
+	// A last pass over the whole prompt covers the gap text, observations and
+	// tool results that were not masked at their source.
+	return s.egress(b.String())
 }
 
 // modelAction is the strict envelope of every provider reply.

@@ -14,8 +14,10 @@ transaction.
   not in the SQL files. A new table needs a grant there, or the app role
   cannot use it.
 - `audit_events` is append-only for the runtime role: `GrantAppRole` withholds
-  UPDATE and DELETE, and the trigger in `030_audit_immutable.sql` is a second
-  layer. Do not add an update or delete path.
+  UPDATE and DELETE, and the trigger (`030_audit_immutable.sql`, tightened in
+  `031_audit_integrity.sql`) refuses UPDATE for every role and DELETE for all
+  but a superuser. Do not add an update or delete path. `audit_chain_genesis`
+  is written only by migration 031.
 
 Test: any package that calls `testutil.OpenMigrated` applies every migration,
 for example `go test -count=1 ./internal/storage/postgres/` (needs PostgreSQL).

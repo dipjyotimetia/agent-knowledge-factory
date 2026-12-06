@@ -3,6 +3,7 @@ package embeddings_test
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -87,5 +88,47 @@ func TestHashingIsLocalAndVersioned(t *testing.T) {
 	}
 	if _, err := h.Embed(context.Background(), []string{"ghp_abcdefghijklmnopqrstuvwxyz0123456789"}); err == nil {
 		t.Fatal("secret hashed")
+	}
+}
+
+func TestOpenAICompatibleWithholdsPersonalDataUnlessAllowed(t *testing.T) {
+	var bodies []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		raw, _ := io.ReadAll(r.Body)
+		bodies = append(bodies, string(raw))
+		_ = json.NewEncoder(w).Encode(map[string]any{"data": []any{
+			map[string]any{"index": 0, "embedding": []float32{0.1, 0.2}},
+			map[string]any{"index": 1, "embedding": []float32{0.3, 0.4}},
+		}})
+	}))
+	t.Cleanup(srv.Close)
+	texts := []string{"refunds go to jane.doe@example.test or +44 20 7946 0958", "ledger status is open"}
+	p := embeddings.OpenAICompatible{BaseURL: srv.URL + "/v1", Model: "m", Dimensions: 2, APIKey: "k", HTTP: srv.Client()}
+	if vecs, err := p.Embed(context.Background(), texts); err != nil || len(vecs) != 2 {
+		t.Fatalf("vecs %v err %v", vecs, err)
+	}
+	if strings.Contains(bodies[0], "jane.doe") || strings.Contains(bodies[0], "7946") || !strings.Contains(bodies[0], "[redacted-email]") ||
+		!strings.Contains(bodies[0], "ledger status is open") {
+		t.Fatalf("body %s", bodies[0])
+	}
+	if texts[0] != "refunds go to jane.doe@example.test or +44 20 7946 0958" {
+		t.Fatal("the caller's slice was modified")
+	}
+	p.AllowPersonalData = true
+	if _, err := p.Embed(context.Background(), texts); err != nil || !strings.Contains(bodies[1], "jane.doe@example.test") {
+		t.Fatalf("allowed body %s err %v", bodies[1], err)
+	}
+}
+
+func TestOpenAICompatibleRefusesAHostOutsideTheAllowlist(t *testing.T) {
+	calls := 0
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		calls++
+		_ = json.NewEncoder(w).Encode(map[string]any{"data": []any{map[string]any{"index": 0, "embedding": []float32{0.1, 0.2}}}})
+	}))
+	t.Cleanup(srv.Close)
+	p := embeddings.OpenAICompatible{BaseURL: srv.URL + "/v1", Model: "m", Dimensions: 2, APIKey: "k", HTTP: srv.Client(), AllowedHosts: []string{"api.openai.com"}}
+	if _, err := p.Embed(context.Background(), []string{"x"}); !errors.Is(err, embeddings.ErrRefused) || calls != 0 {
+		t.Fatalf("err %v calls %d", err, calls)
 	}
 }

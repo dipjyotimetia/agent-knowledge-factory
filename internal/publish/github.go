@@ -1,13 +1,13 @@
 package publish
 
 import (
-	"bytes"
 	"context"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
 	"net/url"
 	"os"
@@ -15,6 +15,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/dipjyotimetia/agent-knowledge-factory/internal/config"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/metrics/telemetry"
 )
 
@@ -33,6 +34,13 @@ type GitHub struct {
 	Token        string
 	Tokens       TokenSource
 	HTTP         *http.Client
+	// Limits bounds tree reads and GET retries. Zero fields take the
+	// defaults in config.Forge.
+	Limits config.Forge
+
+	// sleep and now are replaced in tests.
+	sleep func(context.Context, time.Duration) error
+	now   func() time.Time
 }
 
 // TokenSource supplies a GitHub token. Installation tokens expire, so the
@@ -55,11 +63,13 @@ func (g *GitHub) BranchFiles(ctx context.Context, branch string) (map[string]str
 	if !strings.HasPrefix(branch, "curator/") || strings.Contains(branch, "..") {
 		return nil, fmt.Errorf("refusing to read ref %q", branch)
 	}
-	return g.readTree(ctx, branch)
+	// A branch name is not an exact commit, so its bytes come blob by blob.
+	return g.completeTree(ctx, branch, "")
 }
 
 // Tree reads the file contents committed at sha. Callers use it after DefaultHead
-// matches that sha, so the indexed bytes are the merged tree.
+// matches that sha, so the indexed bytes are the merged tree. Within a context
+// from WithTreeCache, a Git tree already read is not downloaded again.
 func (g *GitHub) Tree(ctx context.Context, sha string) (map[string]string, error) {
 	if !validSHA(sha) {
 		return nil, fmt.Errorf("refusing to read a tree that is not a commit SHA")
@@ -72,11 +82,16 @@ func (g *GitHub) Tree(ctx context.Context, sha string) (map[string]string, error
 	if !validSHA(tree) {
 		return nil, ErrUnsafeTree
 	}
-	return g.readTree(ctx, tree)
-}
-
-func (g *GitHub) readTree(ctx context.Context, ref string) (map[string]string, error) {
-	return g.completeTree(ctx, ref)
+	cache := treeCacheFrom(ctx)
+	if files, ok := cache.get(g.cacheKey(tree)); ok {
+		return files, nil
+	}
+	files, err := g.completeTree(ctx, tree, sha)
+	if err != nil {
+		return nil, err
+	}
+	cache.put(g.cacheKey(tree), files)
+	return maps.Clone(files), nil
 }
 
 func (g *GitHub) blob(ctx context.Context, sha string) (string, error) {
@@ -203,6 +218,9 @@ func allowedCall(method, path string, body any) error {
 		switch {
 		case strings.HasSuffix(clean, "/git/trees"), strings.HasSuffix(clean, "/git/commits"), strings.HasSuffix(clean, "/pulls"):
 			return nil
+		case pullReviewersPath.MatchString(clean):
+			// Review escalation (reviewers.go): ask for reviewers, never approve.
+			return nil
 		case strings.HasSuffix(clean, "/git/refs"):
 			ref, ok := requestRef(body)
 			if ok && curatorRefPattern.MatchString(ref) {
@@ -236,44 +254,8 @@ func requestRef(body any) (string, bool) {
 }
 
 func (g *GitHub) requestRaw(ctx context.Context, method, path string, body any) ([]byte, int, error) {
-	if err := allowedCall(method, path, body); err != nil {
-		telemetry.GitHubRequests.Inc(method, "refused")
-		return nil, 0, err
-	}
-	token := g.Token
-	if g.Tokens != nil {
-		var err error
-		token, err = g.Tokens.Token(ctx)
-		if err != nil {
-			return nil, 0, err
-		}
-	}
-	var buf io.Reader
-	if body != nil {
-		raw, err := json.Marshal(body)
-		if err != nil {
-			return nil, 0, err
-		}
-		buf = bytes.NewReader(raw)
-	}
-	req, err := http.NewRequestWithContext(ctx, method, strings.TrimRight(g.BaseURL, "/")+path, buf)
+	resp, err := g.send(ctx, method, path, body, nil)
 	if err != nil {
-		return nil, 0, err
-	}
-	req.Header.Set("Accept", "application/vnd.github+json")
-	if token != "" {
-		req.Header.Set("Authorization", "Bearer "+token)
-	}
-	if body != nil {
-		req.Header.Set("Content-Type", "application/json")
-	}
-	client := g.HTTP
-	if client == nil {
-		client = &http.Client{Timeout: GitHubTimeout()}
-	}
-	resp, err := client.Do(req)
-	if err != nil {
-		telemetry.GitHubRequests.Inc(method, "error")
 		return nil, 0, err
 	}
 	defer resp.Body.Close()

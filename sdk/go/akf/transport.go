@@ -105,6 +105,13 @@ func failureFrom(status int, header http.Header, body []byte) *Error {
 	if e.Code == "" {
 		e.Code = codeFromStatus(status)
 	}
+	if e.RequestID == "" {
+		// A legacy {"error"} body carries no request_id; the header does.
+		e.RequestID = header.Get("X-Request-ID")
+	}
+	if len(e.RequestID) > 128 {
+		e.RequestID = e.RequestID[:128]
+	}
 	if len(e.Message) > 300 {
 		e.Message = e.Message[:300]
 	}

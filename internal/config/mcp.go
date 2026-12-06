@@ -100,7 +100,15 @@ type MCPAuth struct {
 	// client) to a workspace, actor and role. A token whose subject is not
 	// listed is rejected however valid it is.
 	Principals []MCPPrincipal `yaml:"principals"`
+	// GroupClaims and GroupTags add authz tags to a verified principal for
+	// each mapped IdP group, as identity.oidc does for /v1. Unknown groups
+	// grant nothing. GroupClaims defaults to ["groups"].
+	GroupClaims []string    `yaml:"group_claims"`
+	GroupTags   []GroupTags `yaml:"group_tags"`
 }
+
+// Claims returns the group claim names, defaulting to "groups".
+func (a MCPAuth) Claims() []string { return OIDC{GroupClaims: a.GroupClaims}.Claims() }
 
 // MCPPrincipal binds a verified external identity to the same actor contract
 // as a static token. Scopes optionally narrows what the token may be granted.
@@ -318,6 +326,12 @@ func (h MCPHTTP) validateAuth(dev bool, workspaceID string) error {
 	}
 	if len(a.Principals) > MCPMaxPrincipals {
 		return fmt.Errorf("mcp.http.auth.principals has too many entries")
+	}
+	if err := validateGroupClaims("mcp.http.auth.group_claims", a.GroupClaims); err != nil {
+		return err
+	}
+	if err := validateGroupTags("mcp.http.auth.group_tags", a.GroupTags); err != nil {
+		return err
 	}
 	seen := map[[2]string]bool{}
 	for _, p := range a.Principals {

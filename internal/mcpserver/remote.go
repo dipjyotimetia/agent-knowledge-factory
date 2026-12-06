@@ -19,6 +19,7 @@ import (
 
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/auth"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/config"
+	"github.com/dipjyotimetia/agent-knowledge-factory/internal/ratelimit"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/workspace"
 	"github.com/google/uuid"
 	sdkauth "github.com/modelcontextprotocol/go-sdk/auth"
@@ -100,8 +101,8 @@ type Remote struct {
 	origins        map[string]struct{}
 	proxies        []netip.Prefix
 	scheme         string
-	limit          *limiter
-	inflight       *gate
+	limit          *ratelimit.Limiter
+	inflight       *ratelimit.Gate
 	maxBytes       int64
 	timeout        time.Duration
 	metaURL        string
@@ -153,8 +154,8 @@ func NewRemoteHandler(opts RemoteOptions) (*Remote, error) {
 	if opts.Timeout > 0 {
 		r.timeout = opts.Timeout
 	}
-	r.limit = newLimiter(cfg.CallsPerMinute(), r.now)
-	r.inflight = newGate(cfg.ConcurrentCalls())
+	r.limit = ratelimit.NewLimiter(cfg.CallsPerMinute(), r.now)
+	r.inflight = ratelimit.NewGate(cfg.ConcurrentCalls())
 	r.sdk = sdkauth.RequireBearerToken(func(ctx context.Context, _ string, _ *http.Request) (*sdkauth.TokenInfo, error) {
 		v, ok := ctx.Value(verifiedKey{}).(auth.Verified)
 		if !ok {
@@ -314,12 +315,12 @@ func (r *Remote) handle(w *recorder, req *http.Request, st *reqState) {
 	st.rpc, st.tool = call.method, call.tool
 	if call.counted {
 		key := rateKey(verified)
-		if wait, ok := r.limit.allow(key); !ok {
-			w.Header().Set("Retry-After", strconv.Itoa(int(wait.Seconds())+1))
+		if wait, ok := r.limit.Allow(key); !ok {
+			w.Header().Set("Retry-After", strconv.Itoa(ratelimit.RetryAfterSeconds(wait)))
 			r.deny(w, st, http.StatusTooManyRequests, "rate_limited", "rate_limited", "the tool call quota is exhausted")
 			return
 		}
-		release, ok := r.inflight.acquire(key)
+		release, ok := r.inflight.Acquire(key)
 		if !ok {
 			w.Header().Set("Retry-After", "1")
 			r.deny(w, st, http.StatusTooManyRequests, "busy", "too_many_requests", "too many calls in flight")
@@ -343,7 +344,7 @@ func (r *Remote) handle(w *recorder, req *http.Request, st *reqState) {
 }
 
 // InFlight is the number of tool calls currently running across all actors.
-func (r *Remote) InFlight() int { return r.inflight.total() }
+func (r *Remote) InFlight() int { return r.inflight.Total() }
 
 // authenticate verifies the bearer credential. A request without one, with an
 // unacceptable one, or with one that grants no known scope never reaches the
@@ -645,80 +646,3 @@ func (r *recorder) Flush() {
 }
 
 func (r *recorder) Unwrap() http.ResponseWriter { return r.ResponseWriter }
-
-// limiter is a per-key token bucket of n tokens per minute. The clock is
-// injected so tests need no sleeping.
-type limiter struct {
-	perMinute int
-	now       func() time.Time
-	mu        sync.Mutex
-	buckets   map[string]*bucket
-}
-
-type bucket struct {
-	tokens float64
-	at     time.Time
-}
-
-func newLimiter(perMinute int, now func() time.Time) *limiter {
-	return &limiter{perMinute: perMinute, now: now, buckets: map[string]*bucket{}}
-}
-
-// allow takes one token. When there is none it reports how long until one.
-func (l *limiter) allow(key string) (time.Duration, bool) {
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	now := l.now()
-	b := l.buckets[key]
-	if b == nil {
-		b = &bucket{tokens: float64(l.perMinute), at: now}
-		l.buckets[key] = b
-	}
-	rate := float64(l.perMinute) / 60.0
-	b.tokens = min(float64(l.perMinute), b.tokens+now.Sub(b.at).Seconds()*rate)
-	b.at = now
-	if b.tokens < 1 {
-		return time.Duration((1 - b.tokens) / rate * float64(time.Second)), false
-	}
-	b.tokens--
-	return 0, true
-}
-
-// gate bounds in-flight calls per key. A call that would exceed the bound is
-// refused, never queued.
-type gate struct {
-	max int
-	mu  sync.Mutex
-	n   map[string]int
-}
-
-func newGate(max int) *gate { return &gate{max: max, n: map[string]int{}} }
-
-func (g *gate) total() int {
-	g.mu.Lock()
-	defer g.mu.Unlock()
-	n := 0
-	for _, v := range g.n {
-		n += v
-	}
-	return n
-}
-
-func (g *gate) acquire(key string) (func(), bool) {
-	g.mu.Lock()
-	defer g.mu.Unlock()
-	if g.n[key] >= g.max {
-		return nil, false
-	}
-	g.n[key]++
-	var once sync.Once
-	return func() {
-		once.Do(func() {
-			g.mu.Lock()
-			defer g.mu.Unlock()
-			if g.n[key]--; g.n[key] <= 0 {
-				delete(g.n, key)
-			}
-		})
-	}, true
-}

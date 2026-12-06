@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"time"
 
+	"github.com/dipjyotimetia/agent-knowledge-factory/internal/audit"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/auth"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/buildinfo"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/evaluations/replay"
@@ -19,6 +20,7 @@ import (
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/learning/discovery"
 	learningmetrics "github.com/dipjyotimetia/agent-knowledge-factory/internal/metrics/learning"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/publication"
+	"github.com/dipjyotimetia/agent-knowledge-factory/internal/ratelimit"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/retrieval"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/sources"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/storage/postgres"
@@ -92,6 +94,12 @@ type Server struct {
 	// for another workspace is refused. Empty means the process is not bound,
 	// which is how tests still prove database isolation across workspaces.
 	BoundWorkspace string
+
+	// bearer verifies OIDC access tokens next to the static tokens.
+	bearer    auth.BearerVerifier
+	rateLimit *ratelimit.Limiter
+	inflight  *ratelimit.Gate
+	now       func() time.Time
 }
 
 // New constructs the HTTP API.
@@ -99,7 +107,7 @@ func New(log *slog.Logger, ready ReadyCheck, spaces WorkspaceReader, authn *auth
 	if log == nil {
 		log = slog.Default()
 	}
-	return &Server{log: log, ready: ready, spaces: spaces, authn: authn}
+	return &Server{log: log, ready: ready, spaces: spaces, authn: authn, now: time.Now}
 }
 
 // SetKnowledge attaches published search. Call it before Handler.
@@ -136,31 +144,11 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /v1/github/webhook", s.githubWebhook)
 	mux.HandleFunc("POST /v1/sources/{id}/events", s.sourceWebhook)
 	protected := http.NewServeMux()
-	protected.HandleFunc("GET /v1/workspace", s.getWorkspace)
-	protected.HandleFunc("GET /v1/search", s.search)
-	protected.HandleFunc("GET /v1/knowledge", s.getKnowledge)
-	protected.HandleFunc("POST /v1/context", s.context)
-	protected.HandleFunc("GET /v1/gaps", s.listGaps)
-	protected.HandleFunc("POST /v1/gaps", s.reportGap)
-	protected.HandleFunc("GET /v1/gaps/{id}", s.showGap)
-	protected.HandleFunc("POST /v1/gaps/{id}/approval", s.decideGap)
-	protected.HandleFunc("GET /v1/proposals", s.listProposals)
-	protected.HandleFunc("GET /v1/evaluations", s.listEvaluations)
-	protected.HandleFunc("GET /v1/evaluations/executions", s.listExecutions)
-	protected.HandleFunc("GET /v1/evaluations/executions/{id}", s.showExecution)
-	protected.HandleFunc("GET /v1/metrics/learning", s.learningMetrics)
-	protected.HandleFunc("GET /v1/review", s.review)
-	protected.HandleFunc("POST /v1/experience/events", s.postExperienceEvents)
-	protected.HandleFunc("GET /v1/experience/runs", s.listExperienceRuns)
-	protected.HandleFunc("GET /v1/experience/runs/{run_id}", s.showExperienceRun)
-	protected.HandleFunc("GET /v1/experience/stats", s.experienceStats)
-	protected.HandleFunc("POST /v1/feedback", s.postFeedback)
-	protected.HandleFunc("GET /v1/feedback", s.listFeedback)
-	protected.HandleFunc("GET /v1/feedback/{id}", s.showFeedback)
-	protected.HandleFunc("POST /v1/feedback/{id}/classification", s.classifyFeedback)
-	protected.HandleFunc("POST /v1/feedback/{id}/dismissal", s.dismissFeedback)
-	protected.HandleFunc("GET /v1/learning-candidates", s.listLearningCandidates)
-	protected.HandleFunc("GET /v1/learning-candidates/{id}", s.showLearningCandidate)
+	// Every protected route is registered from one list, each behind its
+	// role policy (routes.go). Add a route there, never here.
+	for _, rt := range s.protectedRoutes() {
+		protected.Handle(rt.pattern, s.enforce(rt.pattern, rt.handler))
+	}
 	// Protected routes deny by default: a server built without an
 	// authenticator serves no /v1 route rather than serving them open.
 	guarded := noteRoutes(protected)
@@ -169,13 +157,22 @@ func (s *Server) Handler() http.Handler {
 		// mux a request copy, so only a note taken there sees the pattern.
 		guarded = http.TimeoutHandler(guarded, s.requestTimeout, `{"code":"timeout"}`)
 	}
-	if s.authn != nil {
-		mux.Handle("/v1/", s.authn.Middleware(s.onlyBoundWorkspace(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	if s.authn != nil || s.bearer != nil {
+		authn := auth.RequestAuthenticator{Static: s.authn, Bearer: s.bearer, OnReject: func(reason string) {
+			s.log.Info("oidc token rejected", "reason", reason)
+		}}
+		mux.Handle("/v1/", authn.Middleware(s.onlyBoundWorkspace(s.limit(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			if p, ok := auth.FromContext(r.Context()); ok && len(p.AuthzTags) > 0 {
 				r = r.WithContext(postgres.WithAuthzTags(r.Context(), p.AuthzTags))
 			}
+			if p, ok := auth.FromContext(r.Context()); ok {
+				// Reads are attributed in query_logs to the credential, never to
+				// a request field.
+				r = r.WithContext(audit.WithReader(r.Context(), audit.Reader{
+					Actor: audit.ReaderActor(p.ActorID, p.Role), Role: p.Role, Client: "http"}))
+			}
 			guarded.ServeHTTP(w, r)
-		}))))
+		})))))
 	} else {
 		mux.Handle("/v1/", http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 			writeCoded(w, http.StatusUnauthorized, "unauthenticated", "authentication required")
@@ -272,6 +269,43 @@ func writeJSON(w http.ResponseWriter, status int, body any) {
 	_ = json.NewEncoder(w).Encode(body)
 }
 
+// writeError writes the one error shape of the API: code, message,
+// request_id and the legacy error field (equal to message) that clients older
+// than the coded shape read. The code is derived from the status, so every
+// caller answers with a stable machine code without naming one.
 func writeError(w http.ResponseWriter, status int, message string) {
-	writeJSON(w, status, map[string]string{"error": message})
+	writeCoded(w, status, codeForStatus(status), message)
+}
+
+// codeForStatus names a status for a caller that gave no code. sdk/go/akf
+// codeFromStatus uses the same names.
+func codeForStatus(status int) string {
+	switch status {
+	case http.StatusBadRequest:
+		return "invalid_request"
+	case http.StatusUnauthorized:
+		return "unauthenticated"
+	case http.StatusForbidden:
+		return "forbidden"
+	case http.StatusNotFound:
+		return "not_found"
+	case http.StatusMethodNotAllowed:
+		return "method_not_allowed"
+	case http.StatusConflict:
+		return "conflict"
+	case http.StatusRequestEntityTooLarge:
+		return "payload_too_large"
+	case http.StatusUnsupportedMediaType:
+		return "unsupported_media_type"
+	case http.StatusTooManyRequests:
+		return "rate_limited"
+	case http.StatusInternalServerError:
+		return "internal_error"
+	case http.StatusBadGateway, http.StatusServiceUnavailable, http.StatusGatewayTimeout:
+		return "unavailable"
+	}
+	if status >= 500 {
+		return "server_error"
+	}
+	return "error"
 }

@@ -30,6 +30,10 @@ type DB struct {
 	pool             *pgxpool.Pool
 	Installer        bool
 	StatementTimeout time.Duration
+	// Retention is the per-class retention policy EnforceRetention applies
+	// when its options carry none. The zero value is the historical behavior
+	// plus release pruning and the embedding purge at their defaults.
+	Retention RetentionPolicy
 }
 
 // Options configures a pool.
@@ -278,6 +282,8 @@ func (db *DB) GrantAppRole(ctx context.Context, role string) error {
 		// database granted by an earlier release.
 		"REVOKE UPDATE, DELETE ON audit_events FROM akf_app",
 		"GRANT SELECT, INSERT ON audit_events TO akf_app",
+		// Written once by migration 031; Verify reads it.
+		"GRANT SELECT ON audit_chain_genesis TO akf_app",
 		"GRANT SELECT, INSERT, UPDATE ON publication_operations TO akf_app",
 		"GRANT SELECT, INSERT, DELETE ON publication_candidates TO akf_app",
 		"GRANT SELECT, INSERT ON publication_receipts, knowledge_releases, proposal_merge_links, gap_retrieval_cases TO akf_app",
@@ -320,6 +326,10 @@ func (db *DB) GrantAppRole(ctx context.Context, role string) error {
 		// FOR KEY SHARE. The status check permits only its existing value.
 		"GRANT UPDATE (status) ON trace_records TO akf_app",
 		"REVOKE ALL ON schema_migrations FROM akf_app",
+		// Release notification outbox (037). Promotion inserts; the worker's
+		// delivery loop fans out, records delivery state and prunes old rows.
+		"GRANT SELECT, INSERT, DELETE ON release_notifications TO akf_app",
+		"GRANT SELECT, INSERT, UPDATE, DELETE ON release_notification_deliveries TO akf_app",
 	}
 	for _, statement := range statements {
 		if _, err := db.pool.Exec(ctx, statement); err != nil {
@@ -339,6 +349,9 @@ func (db *DB) GrantAppRole(ctx context.Context, role string) error {
 		return err
 	}
 	if err := grantExecutionReplay(ctx, db); err != nil {
+		return err
+	}
+	if err := grantRetention(ctx, db); err != nil {
 		return err
 	}
 	return grantOperator(ctx, db)

@@ -512,10 +512,11 @@ func (s *Syncer) prepare(ctx context.Context, src config.Source, conn Connection
 				out = append(out, p)
 				continue
 			}
-			// An ACL-enforced source must refetch: a stored snapshot does not
-			// carry the permission tags, and stale or missing tags must never
-			// stand in for the provider's current ACL.
-			if snap, ok := snaps[ch.Location+"\x00"+ch.Version]; ok && !src.ACLEnforced() {
+			// An ACL-enforced source, or a provider that maps per-object
+			// permissions in any acl mode, must refetch: a stored snapshot
+			// does not carry the permission tags, and stale or missing tags
+			// must never stand in for the provider's current ACL.
+			if snap, ok := snaps[ch.Location+"\x00"+ch.Version]; ok && !src.ACLEnforced() && src.Provider != "sharepoint" {
 				snap := snap
 				p.snap = &snap
 				out = append(out, p)
@@ -648,13 +649,19 @@ func (s *Syncer) apply(ctx context.Context, src config.Source, conn Connection, 
 	return out, nil
 }
 
-// objectTags is what source_objects stores. Nil tags on a source that does
-// not enforce ACLs stay empty, which preserves today's workspace decision.
-// An enforced source with no usable principal is stored as acl:unknown so
-// the empty set is not treated as visible to every caller.
+// objectTags is what source_objects stores. Nil tags mean the connector makes
+// no ACL claim: the source's default_authz_tags apply when set, otherwise a
+// source that does not enforce ACLs stores the empty set (the workspace
+// decision). An enforced source with no usable principal is stored as
+// acl:unknown so the empty set is not treated as visible to every caller.
 func objectTags(src config.Source, tags []string) []string {
-	if tags == nil && !src.ACLEnforced() {
-		return []string{}
+	if tags == nil {
+		if def := src.DefaultTags(); len(def) > 0 {
+			return def
+		}
+		if !src.ACLEnforced() {
+			return []string{}
+		}
 	}
 	out := akfsource.NormalizeTags(tags)
 	if src.ACLEnforced() && len(out) == 0 {

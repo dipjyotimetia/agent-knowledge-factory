@@ -190,6 +190,22 @@ type Session struct {
 	bySnap   map[string]string
 	exp, fb  map[string]bool
 	evidence map[string]Evidence
+	// allowPersonalData is ModelPolicy.AllowPersonalData. False masks
+	// personal data in everything this session shows a provider.
+	allowPersonalData bool
+}
+
+// egress is the provider's view of text. Unless the workspace allows personal
+// data, each value policy.FindPII detects is masked byte for byte. The length
+// and every offset are kept, so a byte range the provider reads addresses the
+// same bytes of the stored text. Grounding never sees this view: it verifies
+// quotes against the stored snapshot, so a quote copied from a masked region
+// fails verification and the curator abstains rather than guessing.
+func (s *Session) egress(text string) string {
+	if s.allowPersonalData {
+		return text
+	}
+	return policy.MaskPII(text)
 }
 
 func newSession(ic InvestigationContext, b Backend, gap GapView, base BaseView, sources []SourceDescriptor) *Session {
@@ -301,7 +317,13 @@ func runReadEvidence(ctx context.Context, s *Session, raw any) (ToolResult, erro
 		body["start_byte"], body["end_byte"], body["truncated"] = 0, 0, false
 		return ToolResult{Body: body, EvidenceIDs: []string{ev.ID}}, nil
 	}
-	text, start, end := byteWindow(ev.Content, args.Offset, clampLen(args.Length, 4096, 8192))
+	// Mask the whole snapshot before the window, so a value that crosses the
+	// window edge is still detected. The masked view has the same length.
+	content := s.egress(ev.Content)
+	if content != ev.Content {
+		body["personal_data_masked"] = true
+	}
+	text, start, end := byteWindow(content, args.Offset, clampLen(args.Length, 4096, 8192))
 	body["start_byte"], body["end_byte"], body["truncated"] = start, end, end < len(ev.Content)
 	body["text"] = text
 	return ToolResult{Body: body, EvidenceIDs: []string{ev.ID}, Bytes: len(text)}, nil
@@ -309,6 +331,8 @@ func runReadEvidence(ctx context.Context, s *Session, raw any) (ToolResult, erro
 
 // providerMayRead decides whether evidence text may be sent to a provider.
 // Secondary evidence and anything matching a secret pattern stay local.
+// Personal data in authoritative evidence is masked by Session.egress, not
+// withheld, because the masked view keeps the offsets grounding needs.
 func providerMayRead(ev Evidence) bool {
 	return Authoritative(ev) && len(policy.ScanSecrets("evidence", ev.Content)) == 0
 }
@@ -528,8 +552,9 @@ func runSearch(_ context.Context, s *Session, raw any) (ToolResult, error) {
 	}
 	hits := s.Index.Search(policy.Redact(q), args.Type, clampLen(args.Limit, 4, 8))
 	n := 0
-	for _, h := range hits {
-		n += len(h.Excerpt)
+	for i := range hits {
+		hits[i].Excerpt = s.egress(hits[i].Excerpt)
+		n += len(hits[i].Excerpt)
 	}
 	return ToolResult{Body: map[string]any{"release": s.IC.BaseReleaseID, "base_sha": s.Base.SHA, "hits": hits}, Bytes: n}, nil
 }
@@ -543,6 +568,7 @@ func runReadKnowledge(_ context.Context, s *Session, raw any) (ToolResult, error
 	if !ok {
 		return ToolResult{}, ErrNotFound
 	}
+	hit.Excerpt = s.egress(hit.Excerpt)
 	return ToolResult{Body: map[string]any{"release": s.IC.BaseReleaseID, "base_sha": s.Base.SHA, "document": hit,
 		"truncated": hit.End < hit.Total}, Bytes: len(hit.Excerpt)}, nil
 }

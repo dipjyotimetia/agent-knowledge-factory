@@ -160,17 +160,11 @@ func HumanAsks(doc Transcript) []string {
 	return out
 }
 
-var (
-	email       = regexp.MustCompile(`[A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,}`)
-	phone       = regexp.MustCompile(`\b\d{3}[-. ]\d{3}[-. ]\d{4}\b`)
-	credentials = regexp.MustCompile(`(?i)\b(?:authorization|proxy-authorization|cookie|set-cookie|password|token|secret|(?:x-)?api[-_ ]?key)["']?\s*[:=]\s*\S|\bbearer\s+[a-z0-9._~+/-]{8,}`)
-)
+var credentials = regexp.MustCompile(`(?i)\b(?:authorization|proxy-authorization|cookie|set-cookie|password|token|secret|(?:x-)?api[-_ ]?key)["']?\s*[:=]\s*\S|\bbearer\s+[a-z0-9._~+/-]{8,}`)
 
 func scrub(text string) string {
 	if credentials.MatchString(text) {
 		return "[redacted]"
 	}
-	text = policy.Redact(text)
-	text = email.ReplaceAllString(text, "[redacted-email]")
-	return phone.ReplaceAllString(text, "[redacted-phone]")
+	return policy.RedactPII(policy.Redact(text))
 }

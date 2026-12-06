@@ -1,3 +1,4 @@
+internal/audit/chain.go Verify
 internal/curator/budget.go DefaultBudget
 internal/curator/curator.go Untrusted
 internal/curator/memledger.go MemoryLedger.Actions
@@ -43,7 +44,7 @@ internal/learning/learningtest/learningtest.go SpanID
 internal/learning/learningtest/learningtest.go one
 internal/mcpserver/remote.go Remote.InFlight
 internal/mcpserver/remote.go Remote.Stats
-internal/mcpserver/remote.go gate.total
+internal/ratelimit/ratelimit.go Gate.Total
 internal/metrics/learning/metricstest/fixture.go Config.Metrics
 internal/metrics/learning/metricstest/fixture.go Fixture.Cross
 internal/metrics/learning/metricstest/fixture.go Load
@@ -85,6 +86,8 @@ internal/publish/publish.go NewMemory
 internal/publish/publish.go clone
 internal/publish/publish.go digest
 internal/publish/publish.go fixtureCommit
+internal/publish/reviewers.go Memory.RequestReviewers
+internal/publish/reviewers.go Memory.RequestedReviewers
 internal/retrieval/engine.go NewEngine
 internal/sources/access.go Access.Decide
 internal/testutil/db.go AdminDSN

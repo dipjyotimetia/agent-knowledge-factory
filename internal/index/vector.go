@@ -30,10 +30,11 @@ func (s EmbeddingSpec) Valid() bool {
 	return s.Model != "" && len(s.Model) <= 128 && s.Version != "" && len(s.Version) <= 64 && s.Dim >= 1 && s.Dim <= 4096
 }
 
-// EmbeddedHit is a visible section with its cached vector.
+// EmbeddedHit is a visible section with the cosine similarity of its cached
+// vector to the query vector, computed in SQL. The vector itself is not read.
 type EmbeddedHit struct {
 	SectionHit
-	Vector []float32
+	Cosine float64
 }
 
 // VectorPool is the visible, embedded sections of one query scope, read under
@@ -69,6 +70,36 @@ const embeddedExistsSQL = `
 	      WHERE e.workspace_id = ki.workspace_id AND e.content_digest = sec.body_digest
 	        AND e.model = $17::text AND e.model_version = $18::text AND e.dimension = $19::int)`
 
+// cosineSQL is the exact cosine similarity of the cached real[] vector of a
+// section and the query vector $20 (float8[]). It is the same float64
+// arithmetic, in the same order, as a loop over the two vectors, and 0 when
+// either vector has no length, so the score does not depend on where it was
+// computed.
+const cosineSQL = `
+	       (SELECT coalesce(sum(u.a::float8 * u.b) / NULLIF(sqrt(sum(u.a::float8 * u.a::float8)) * sqrt(sum(u.b * u.b)), 0), 0)::float8
+	        FROM knowledge_embeddings e, unnest(e.embedding, $20::float8[]) AS u(a, b)
+	        WHERE e.workspace_id = ki.workspace_id AND e.content_digest = sec.body_digest
+	          AND e.model = $17::text AND e.model_version = $18::text AND e.dimension = $19::int)`
+
+// vectorFetch is how many of the nearest visible sections a read returns. The
+// ranker keeps at most pool of them; the margin keeps the exact top pool when
+// pgvector's single-precision distance orders two near-equal sections
+// differently from the exact score.
+func vectorFetch(pool, scanCap int) int {
+	if pool <= 0 || pool > 500 {
+		pool = 100
+	}
+	return min(scanCap, max(2*pool, pool+50))
+}
+
+func float64s(v []float32) []float64 {
+	out := make([]float64, len(v))
+	for i, x := range v {
+		out[i] = float64(x)
+	}
+	return out
+}
+
 func (s *Service) vectorPool(ctx context.Context, scope readScope, q SectionQuery, spec EmbeddingSpec, scanCap int) (VectorPool, error) {
 	var out VectorPool
 	if !spec.Valid() {
@@ -89,10 +120,14 @@ func (s *Service) vectorPool(ctx context.Context, scope readScope, q SectionQuer
 			return ann, nil
 		}
 	}
-	args := func() []any {
-		return append(scope.args(), nonNil(q.Types), "", scanCap, []string{}, s.now(), q.Domain, []string{}, nonNil(q.URIs), "", "all", spec.Model, spec.Version, spec.Dim)
+	scored := len(q.QueryVector) == spec.Dim
+	query := []float64{}
+	if scored {
+		query = float64s(q.QueryVector)
 	}
-	err := s.DB.WithWorkspace(ctx, scope.workspace, func(ctx context.Context, tx pgx.Tx) error {
+	args := append(scope.args(), nonNil(q.Types), "", vectorFetch(q.Pool, scanCap), []string{}, s.now(), q.Domain, []string{}, nonNil(q.URIs), "", "all",
+		spec.Model, spec.Version, spec.Dim, query)
+	err := s.DB.WithWorkspaceRead(ctx, scope.workspace, func(ctx context.Context, tx pgx.Tx) error {
 		info, ok, err := s.enter(ctx, tx, scope)
 		if err != nil {
 			return err
@@ -101,28 +136,24 @@ func (s *Service) vectorPool(ctx context.Context, scope readScope, q SectionQuer
 			return nil
 		}
 		out.Release = info
-		if err := tx.QueryRow(ctx, readScopeSQL+`SELECT count(*) `+sectionFromSQL+paramTouch, args()[:16]...).Scan(&out.Visible); err != nil {
-			return err
-		}
-		if err := tx.QueryRow(ctx, readScopeSQL+`SELECT count(*) `+sectionFromSQL+paramTouch+embeddedExistsSQL, args()...).Scan(&out.Embedded); err != nil {
+		if out.Visible, out.Embedded, err = s.sectionCounts(ctx, tx, scope, info, q, spec, args); err != nil {
 			return err
 		}
 		out.Capped = out.Embedded > scanCap
-		// With a query vector of the stored dimension the scan keeps the nearest
-		// sections, not the first by URI. pgvector reads the stored real[].
-		order, qargs := `ki.uri, sec.ordinal`, args()
-		if len(q.QueryVector) == spec.Dim {
+		// With a query vector of the stored dimension the scan keeps the
+		// nearest sections, not the first by URI, and scores them in SQL: only
+		// the section and its cosine leave the database, never a vector.
+		order, qargs := `ki.uri, sec.ordinal`, args
+		if scored {
 			order = `(SELECT e.embedding::vector FROM knowledge_embeddings e
 			         WHERE e.workspace_id = ki.workspace_id AND e.content_digest = sec.body_digest
-			           AND e.model = $17::text AND e.model_version = $18::text AND e.dimension = $19::int) <=> $20::vector, ki.uri, sec.ordinal`
+			           AND e.model = $17::text AND e.model_version = $18::text AND e.dimension = $19::int) <=> $21::vector, ki.uri, sec.ordinal`
 			qargs = append(qargs, vectorLiteral(q.QueryVector))
 		}
 		rows, err := tx.Query(ctx, readScopeSQL+`
 			SELECT ki.uri, ki.title, ki.description, ki.git_sha, ki.path, ki.item_type, ki.trust_tier, ki.stale, ki.warnings, ki.metadata, ki.last_reviewed_at,
 			       sec.ordinal, sec.section_id, sec.heading_path, sec.body, sec.body_digest, sec.byte_start, sec.byte_end, sec.legacy,
-			       (SELECT e.embedding FROM knowledge_embeddings e
-			         WHERE e.workspace_id = ki.workspace_id AND e.content_digest = sec.body_digest
-			           AND e.model = $17::text AND e.model_version = $18::text AND e.dimension = $19::int)
+			       `+cosineSQL+`
 			`+sectionFromSQL+paramTouch+embeddedExistsSQL+`
 			ORDER BY `+order+`
 			LIMIT $9`, qargs...)
@@ -130,28 +161,34 @@ func (s *Service) vectorPool(ctx context.Context, scope readScope, q SectionQuer
 			return err
 		}
 		defer rows.Close()
-		for rows.Next() {
-			var h EmbeddedHit
-			var warnings, meta []byte
-			var reviewed *time.Time
-			if err := rows.Scan(&h.URI, &h.Title, &h.Description, &h.Revision, &h.Path, &h.ItemType, &h.TrustTier, &h.Stale, &warnings, &meta, &reviewed,
-				&h.Ordinal, &h.SectionID, &h.HeadingPath, &h.Text, &h.BodyDigest, &h.ByteStart, &h.ByteEnd, &h.Legacy, &h.Vector); err != nil {
-				return err
-			}
-			if h.Revision != info.SHA {
-				return ErrRevisionChanged
-			}
-			if !s.fillHit(&h.SectionHit, warnings, meta, reviewed) {
-				continue
-			}
-			out.Hits = append(out.Hits, h)
-		}
-		return rows.Err()
+		return s.scanEmbedded(rows, info, &out)
 	})
 	if err != nil {
 		return VectorPool{}, err
 	}
 	return out, nil
+}
+
+// scanEmbedded reads section rows with their cosine into out. A row of any
+// release but info's fails the read (KF-34).
+func (s *Service) scanEmbedded(rows pgx.Rows, info ReleaseInfo, out *VectorPool) error {
+	for rows.Next() {
+		var h EmbeddedHit
+		var warnings, meta []byte
+		var reviewed *time.Time
+		if err := rows.Scan(&h.URI, &h.Title, &h.Description, &h.Revision, &h.Path, &h.ItemType, &h.TrustTier, &h.Stale, &warnings, &meta, &reviewed,
+			&h.Ordinal, &h.SectionID, &h.HeadingPath, &h.Text, &h.BodyDigest, &h.ByteStart, &h.ByteEnd, &h.Legacy, &h.Cosine); err != nil {
+			return err
+		}
+		if h.Revision != info.SHA {
+			return ErrRevisionChanged
+		}
+		if !s.fillHit(&h.SectionHit, warnings, meta, reviewed) {
+			continue
+		}
+		out.Hits = append(out.Hits, h)
+	}
+	return rows.Err()
 }
 
 // annSearchCap bounds hnsw.ef_search: pgvector accepts at most 1000.
@@ -194,7 +231,7 @@ func tuneANN(ctx context.Context, tx pgx.Tx, scanCap int) error {
 func (s *Service) annPool(ctx context.Context, scope readScope, q SectionQuery, spec EmbeddingSpec, scanCap int) (VectorPool, error) {
 	var out VectorPool
 	literal := vectorLiteral(q.QueryVector)
-	err := s.DB.WithWorkspace(ctx, scope.workspace, func(ctx context.Context, tx pgx.Tx) error {
+	err := s.DB.WithWorkspaceRead(ctx, scope.workspace, func(ctx context.Context, tx pgx.Tx) error {
 		info, ok, err := s.enter(ctx, tx, scope)
 		if err != nil || !ok {
 			return err
@@ -224,45 +261,25 @@ func (s *Service) annPool(ctx context.Context, scope readScope, q SectionQuery, 
 		if len(digests) == 0 {
 			return nil
 		}
-		args := append(scope.args(), nonNil(q.Types), "", scanCap, []string{}, s.now(), q.Domain, []string{}, nonNil(q.URIs), "", "all", spec.Model, spec.Version, spec.Dim, digests)
-		if err := tx.QueryRow(ctx, readScopeSQL+`SELECT count(*) `+sectionFromSQL+paramTouch, args[:16]...).Scan(&out.Visible); err != nil {
-			return err
-		}
-		if err := tx.QueryRow(ctx, readScopeSQL+`SELECT count(*) `+sectionFromSQL+paramTouch+embeddedExistsSQL, args[:19]...).Scan(&out.Embedded); err != nil {
+		args := append(scope.args(), nonNil(q.Types), "", scanCap, []string{}, s.now(), q.Domain, []string{}, nonNil(q.URIs), "", "all",
+			spec.Model, spec.Version, spec.Dim, float64s(q.QueryVector), digests)
+		if out.Visible, out.Embedded, err = s.sectionCounts(ctx, tx, scope, info, q, spec, args); err != nil {
 			return err
 		}
 		out.Capped = out.Embedded > scanCap
 		sec, err := tx.Query(ctx, readScopeSQL+`
 			SELECT ki.uri, ki.title, ki.description, ki.git_sha, ki.path, ki.item_type, ki.trust_tier, ki.stale, ki.warnings, ki.metadata, ki.last_reviewed_at,
 			       sec.ordinal, sec.section_id, sec.heading_path, sec.body, sec.body_digest, sec.byte_start, sec.byte_end, sec.legacy,
-			       (SELECT e.embedding FROM knowledge_embeddings e
-			         WHERE e.workspace_id = ki.workspace_id AND e.content_digest = sec.body_digest
-			           AND e.model = $17::text AND e.model_version = $18::text AND e.dimension = $19::int)
+			       `+cosineSQL+`
 			`+sectionFromSQL+paramTouch+embeddedExistsSQL+`
-			  AND sec.body_digest = ANY($20::text[])
+			  AND sec.body_digest = ANY($21::text[])
 			ORDER BY ki.uri, sec.ordinal
 			LIMIT $9`, args...)
 		if err != nil {
 			return err
 		}
 		defer sec.Close()
-		for sec.Next() {
-			var h EmbeddedHit
-			var warnings, meta []byte
-			var reviewed *time.Time
-			if err := sec.Scan(&h.URI, &h.Title, &h.Description, &h.Revision, &h.Path, &h.ItemType, &h.TrustTier, &h.Stale, &warnings, &meta, &reviewed,
-				&h.Ordinal, &h.SectionID, &h.HeadingPath, &h.Text, &h.BodyDigest, &h.ByteStart, &h.ByteEnd, &h.Legacy, &h.Vector); err != nil {
-				return err
-			}
-			if h.Revision != info.SHA {
-				return ErrRevisionChanged
-			}
-			if !s.fillHit(&h.SectionHit, warnings, meta, reviewed) {
-				continue
-			}
-			out.Hits = append(out.Hits, h)
-		}
-		return sec.Err()
+		return s.scanEmbedded(sec, info, &out)
 	})
 	if err != nil {
 		return VectorPool{}, err
@@ -293,7 +310,7 @@ func (s *Service) pendingEmbeddings(ctx context.Context, scope readScope, spec E
 		limit = 100
 	}
 	var out []PendingSection
-	err := s.DB.WithWorkspace(ctx, scope.workspace, func(ctx context.Context, tx pgx.Tx) error {
+	err := s.DB.WithWorkspaceRead(ctx, scope.workspace, func(ctx context.Context, tx pgx.Tx) error {
 		_, ok, err := s.enter(ctx, tx, scope)
 		if err != nil || !ok {
 			return err
@@ -336,6 +353,7 @@ func (s *Service) storeEmbeddings(ctx context.Context, workspace string, spec Em
 			return errors.New("embedding has the wrong dimension")
 		}
 	}
+	defer s.counts.dropWorkspace(workspace)
 	return s.DB.WithWorkspace(ctx, workspace, func(ctx context.Context, tx pgx.Tx) error {
 		for _, r := range rows {
 			if _, err := tx.Exec(ctx, `INSERT INTO knowledge_embeddings (workspace_id, content_digest, model, model_version, dimension, data_policy, embedding)
@@ -384,4 +402,22 @@ func (r EvaluationReader) StoreEmbeddings(ctx context.Context, spec EmbeddingSpe
 // StoreEmbeddings caches vectors for a workspace.
 func (r PublishedReader) StoreEmbeddings(ctx context.Context, workspace string, spec EmbeddingSpec, rows []EmbeddingRow) error {
 	return r.service.storeEmbeddings(ctx, workspace, spec, rows)
+}
+
+// DeleteEmbeddingsTx removes the cached vectors (real[] and pgvector) of the
+// given section digests in the caller's transaction, for every model. Erasure
+// uses it. It returns the number of rows removed across both tables.
+func DeleteEmbeddingsTx(ctx context.Context, tx pgx.Tx, workspace string, digests []string) (int64, error) {
+	if len(digests) == 0 {
+		return 0, nil
+	}
+	var total int64
+	for _, table := range []string{"knowledge_embeddings", "knowledge_ann_embeddings"} {
+		tag, err := tx.Exec(ctx, `DELETE FROM `+table+` WHERE workspace_id=$1 AND content_digest = ANY($2::text[])`, workspace, digests)
+		if err != nil {
+			return total, err
+		}
+		total += tag.RowsAffected()
+	}
+	return total, nil
 }

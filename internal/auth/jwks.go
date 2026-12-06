@@ -137,7 +137,7 @@ func (k *keySet) refresh(ctx context.Context, now time.Time) {
 func (k *keySet) fetch(ctx context.Context) (map[string]cachedKey, error) {
 	ctx, cancel := context.WithTimeout(ctx, jwksFetchTimeout)
 	defer cancel()
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, k.url, nil)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, k.url, nil) // #nosec G704 -- the URL is operator configuration (MCP or /v1 OIDC jwks_url), not request input
 	if err != nil {
 		return nil, err
 	}
