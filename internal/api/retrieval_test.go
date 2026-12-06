@@ -99,54 +99,46 @@ func httpTree() map[string]string {
 	}
 }
 
-// 34-F: an existing HTTP client is unchanged. The same request returns the same
-// results in the same order, with additive release and rank fields, and an
-// explicit revision keeps its meaning.
-func Test34FSearchRouteIsAdditive(t *testing.T) {
-	legacy := newHTTPRig(t, retrieval.ModeLexical, false)
-	legacy.reindex("h1", httpTree())
-	current := newHTTPRig(t, retrieval.ModeLexical, true)
-	current.reindex("h1", httpTree())
-	route := func(r *httpRig, extra string) *httptest.ResponseRecorder {
+// 34-F: search answers ranked results with release fields from the active
+// release. It takes no revision: a pin is refused, never ignored.
+func Test34FSearchRoute(t *testing.T) {
+	r := newHTTPRig(t, retrieval.ModeLexical, true)
+	r.reindex("h1", httpTree())
+	route := func(extra string) *httptest.ResponseRecorder {
 		return r.do(http.MethodGet, "/v1/search?q="+url.QueryEscape("retail daily limit")+extra, "agent-token", nil)
 	}
-	old, now := route(legacy, ""), route(current, "")
-	if old.Code != http.StatusOK || now.Code != http.StatusOK {
-		t.Fatalf("status %d / %d", old.Code, now.Code)
+	now := route("")
+	if now.Code != http.StatusOK {
+		t.Fatalf("status %d", now.Code)
 	}
-	oldBody, newBody := decode(t, old), decode(t, now)
-	oldHits, newHits := oldBody["results"].([]any), newBody["results"].([]any)
-	if len(oldHits) == 0 || len(oldHits) != len(newHits) {
-		t.Fatalf("results %d vs %d", len(oldHits), len(newHits))
+	body := decode(t, now)
+	hits := body["results"].([]any)
+	if len(hits) == 0 || hits[0].(map[string]any)["uri"] != "kb://h/limits" {
+		t.Fatalf("results: %v", hits)
 	}
-	for i := range oldHits {
-		a, b := oldHits[i].(map[string]any), newHits[i].(map[string]any)
-		if a["uri"] != b["uri"] || a["snippet"] != b["snippet"] || a["revision"] != b["revision"] {
-			t.Fatalf("result %d changed: %v vs %v", i, a, b)
-		}
-		if b["rank"].(float64) != float64(i+1) {
-			t.Fatalf("rank %v at %d", b["rank"], i)
+	for i, hit := range hits {
+		if hit.(map[string]any)["rank"].(float64) != float64(i+1) {
+			t.Fatalf("rank %v at %d", hit.(map[string]any)["rank"], i)
 		}
 	}
-	if newBody["release_sha"] != "h1" || newBody["ranking_version"] != retrieval.RankingVersion || newBody["release_session_id"] == "" {
-		t.Fatalf("additive fields: %v", newBody)
+	if body["release_sha"] != "h1" || body["ranking_version"] != retrieval.RankingVersion || body["release_session_id"] == "" || body["untrusted_content"] != true {
+		t.Fatalf("release fields: %v", body)
 	}
-	if got := route(current, "&revision=h1"); got.Code != http.StatusOK {
-		t.Fatalf("active revision: %d", got.Code)
+	for _, rev := range []string{"h1", "other"} {
+		if got := route("&revision=" + rev); got.Code != http.StatusBadRequest || decode(t, got)["code"] != "invalid_request" {
+			t.Fatalf("revision %q: %d %s", rev, got.Code, got.Body.String())
+		}
 	}
-	if got := route(current, "&revision=other"); got.Code != http.StatusNotFound {
-		t.Fatalf("a non-active revision: %d", got.Code)
-	}
-	if got := current.do(http.MethodGet, "/v1/search?q=x&type=script", "agent-token", nil); got.Code != http.StatusBadRequest || decode(t, got)["code"] != "invalid_request" {
+	if got := r.do(http.MethodGet, "/v1/search?q=x&type=script", "agent-token", nil); got.Code != http.StatusBadRequest || decode(t, got)["code"] != "invalid_request" {
 		t.Fatalf("an unknown type: %d %s", got.Code, got.Body.String())
 	}
-	if got := current.do(http.MethodGet, "/v1/search?q=", "agent-token", nil); got.Code != http.StatusBadRequest {
+	if got := r.do(http.MethodGet, "/v1/search?q=", "agent-token", nil); got.Code != http.StatusBadRequest {
 		t.Fatalf("an empty query: %d", got.Code)
 	}
 }
 
 // 34-F and 34-C: POST /v1/context returns the bounded bundle for the caller's
-// workspace only, with the V2 error shape on failure.
+// workspace only, with the coded error shape on failure.
 func Test34FContextRoute(t *testing.T) {
 	r := newHTTPRig(t, retrieval.ModeSections, true)
 	r.reindex("h1", httpTree())
@@ -186,7 +178,7 @@ func Test34FContextRoute(t *testing.T) {
 		}
 		if tc.kind != "" {
 			body := decode(t, got)
-			if body["code"] != tc.kind || body["message"] == "" || body["error"] == "" {
+			if body["code"] != tc.kind || body["message"] == "" || body["error"] != nil {
 				t.Fatalf("%s: error shape %v", tc.name, body)
 			}
 			if strings.Contains(got.Body.String(), "candidate_id") || strings.Contains(got.Body.String(), "script") {
@@ -220,15 +212,15 @@ func Test34FContextRoute(t *testing.T) {
 	}
 }
 
-// 34-F: without retrieval configured the context route is unavailable and search
-// keeps working as before.
-func Test34FContextRouteIsUnavailableWithoutRetrieval(t *testing.T) {
+// 34-F: without retrieval configured the search and context routes are
+// unavailable.
+func Test34FRetrievalRoutesAreUnavailableWithoutRetrieval(t *testing.T) {
 	r := newHTTPRig(t, retrieval.ModeLexical, false)
 	r.reindex("h1", httpTree())
 	if got := r.do(http.MethodPost, "/v1/context", "agent-token", []byte(`{"query":"money.amount"}`)); got.Code != http.StatusServiceUnavailable {
 		t.Fatalf("status %d", got.Code)
 	}
-	if got := r.do(http.MethodGet, "/v1/search?q=money.amount", "agent-token", nil); got.Code != http.StatusOK {
+	if got := r.do(http.MethodGet, "/v1/search?q=money.amount", "agent-token", nil); got.Code != http.StatusServiceUnavailable {
 		t.Fatalf("search %d", got.Code)
 	}
 }

@@ -1,6 +1,6 @@
 # GitHub App setup
 
-The factory does not ship a private key. Create the app in the GitHub organization that owns the knowledge repository, then put the secrets in the process environment.
+The factory does not ship a private key. Create the app in the GitHub organization that owns the knowledge repository, then put the secrets in the process environment. The one-time steps before production are listed in the [operations guide](../operations-guide.md#manual-steps-before-production).
 
 ## Knowledge repository app (write, no merge)
 

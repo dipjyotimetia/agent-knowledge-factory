@@ -66,8 +66,8 @@ func (r rig) seedTerm(t *testing.T) (queryID string) {
 		VALUES (gen_random_uuid(),$1,'doc/a','d','r1',now(),'contact jane q. example at the desk'),
 		       (gen_random_uuid(),$1,'doc/b','d','r1',now(),'unrelated text')`)
 	r.exec(t, `INSERT INTO query_logs(id,workspace_id,query_redacted,result_count) VALUES ($2,$1,'who is Jane Q. Example',1),(gen_random_uuid(),$1,'other',1)`, queryID)
-	r.exec(t, `INSERT INTO feedback(id,workspace_id,knowledge_uri,revision,observation,source_event_id,observation_digest)
-		VALUES (gen_random_uuid(),$1,'okf://x','r','Jane Q. Example said hi',gen_random_uuid()::text,repeat('c',64))`)
+	r.exec(t, `INSERT INTO feedback(id,workspace_id,knowledge_uri,revision,observation,source_event_id,observation_digest,channel)
+		VALUES (gen_random_uuid(),$1,'okf://x','r','Jane Q. Example said hi',gen_random_uuid()::text,repeat('c',64),'http')`)
 	item := uuid.NewString()
 	body := "Escalate to Jane Q. Example."
 	r.exec(t, `INSERT INTO knowledge_items(id,workspace_id,uri,item_type,title,body,git_sha,path,status,trust_tier,approved)

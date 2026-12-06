@@ -191,7 +191,4 @@ func Test29ERejectedProposalReleasesFeedback(t *testing.T) {
 	if err != nil || rec.Class.Status != feedback.StatusClassified || rec.Links[0].Disposition != feedback.DispositionRejected {
 		t.Fatalf("after rejection: %+v %v", rec, err)
 	}
-	if n := r.count(`SELECT count(*) FROM feedback WHERE workspace_id=$1 AND consumed_at IS NOT NULL`, r.ws); n != 0 {
-		t.Fatal("a rejection consumed feedback")
-	}
 }

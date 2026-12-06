@@ -168,29 +168,4 @@ kfactory publication status --config <config>
 The audit chain must verify. The control events are in `publication_control_events`
 (read-only for every role, immutable).
 
-## Upgrading to KF-25 and backing out
-
-Migration 011 is additive. It adds control columns to `workspaces`, three new
-tables, the `akf_is_operator()` function and three triggers. It holds every
-existing workspace and records one `migration` control event per workspace.
-
-1. Take a protected database backup and record each workspace's active release.
-2. Create the `akf_operator` role (see the operations guide) before the first
-   start, or let migration 011 create it without a login.
-3. Start `factoryd` with the installer URL. It applies the migration and
-   regrants `akf_app` and `akf_operator`. Verify `011_publication_control.sql`
-   in `schema_migrations`, `mode held` in `kfactory publication status`, and
-   that a pointer without a verified release reports `legacy_unverified true`.
-4. Use the bootstrap procedure in the [publication runbook](publication.md) to
-   resume each workspace explicitly. Do not infer approval from legacy rows.
-
-To back out, stop the new services, redeploy the previous release and keep the
-database as it is. Older binaries ignore the new columns and tables, and the
-workspaces stay held, so they do not promote. Do not drop
-`publication_control_events`, `release_quarantines` or `gap_release_effects`:
-they are audit evidence. If you must remove the schema, export those tables first,
-then drop the triggers, functions, tables and columns introduced by
-`migrations/011_publication_control.sql` in reverse order and delete the
-`schema_migrations` row.
-
 A rollback target that carries an operator-withdrawn item (`kfactory knowledge withdraw`, KF-33) is refused with the code `withdrawn`. See [Knowledge lifecycle](knowledge-lifecycle.md).

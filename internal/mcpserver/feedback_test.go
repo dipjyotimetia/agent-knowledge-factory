@@ -33,7 +33,7 @@ func (r *recorder) FeedbackAs(_ context.Context, fb domain.Feedback, p auth.Prin
 func feedbackSession(t *testing.T, rec *recorder) *mcp.ClientSession {
 	t.Helper()
 	ctx := context.Background()
-	server := mcpserver.New(mcpserver.Deps{WorkspaceID: "banking-demo", AgentID: "qe", ActorID: "actor-x", Reader: fakeReader{}, Gaps: rec})
+	server := mcpserver.New(mcpserver.Deps{WorkspaceID: "banking-demo", AgentID: "qe", ActorID: "actor-x", Reader: fakeReader{}, Retrieval: fakeReader{}, Gaps: rec})
 	left, right := mcp.NewInMemoryTransports()
 	ss, err := server.Connect(ctx, left, nil)
 	if err != nil {

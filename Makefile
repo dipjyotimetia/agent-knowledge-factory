@@ -26,7 +26,7 @@ build:
 tidy:
 	go mod tidy
 
-# The V2 banking showcase (KF-38). One command runs the six synthetic scenarios
+# The banking showcase (KF-38). One command runs the six synthetic scenarios
 # against a real PostgreSQL (AKF_TEST_ADMIN_DSN and AKF_TEST_APP_DSN, as for
 # make test), the Temporal test environment and the in-memory fixture forge. It
 # needs no credential and no network. With TEMPORAL_ADDRESS set it also re-runs

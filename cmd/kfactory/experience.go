@@ -20,7 +20,7 @@ func newExperience() *cobra.Command {
 }
 
 func newExperienceImport() *cobra.Command {
-	var configPath, path, format, runID string
+	var configPath, path, format string
 	cmd := &cobra.Command{
 		Use: "import", Args: cobra.NoArgs,
 		Short: "Import a local file of experience events (operator, audited)",
@@ -48,7 +48,7 @@ func newExperienceImport() *cobra.Command {
 			if !svc.Enabled() {
 				return experience.ErrDisabled
 			}
-			events, source, err := loadExperience(raw, format, runID, svc)
+			events, source, err := loadExperience(raw, format)
 			if err != nil {
 				return err
 			}
@@ -76,15 +76,14 @@ func newExperienceImport() *cobra.Command {
 	}
 	cmd.Flags().StringVar(&configPath, "config", "", "trusted workspace config file")
 	cmd.Flags().StringVar(&path, "file", "", "local input file")
-	cmd.Flags().StringVar(&format, "format", "native", "native, otel-json or trace-json")
-	cmd.Flags().StringVar(&runID, "run-id", "", "run id (trace-json only)")
+	cmd.Flags().StringVar(&format, "format", "native", "native or otel-json")
 	_ = cmd.MarkFlagRequired("file")
 	return cmd
 }
 
 // loadExperience adapts a file to raw native events. Adapter reports print
 // counts only.
-func loadExperience(raw []byte, format, runID string, svc *experience.Service) ([]json.RawMessage, experience.Source, error) {
+func loadExperience(raw []byte, format string) ([]json.RawMessage, experience.Source, error) {
 	switch format {
 	case "native":
 		batch, err := experience.DecodeBatch(raw, experience.Limits{MaxBatchBytes: traces.MaxBytes, MaxEventsPerBatch: 100000})
@@ -96,13 +95,6 @@ func loadExperience(raw []byte, format, runID string, svc *experience.Service) (
 		}
 		events, err := experience.EncodeEnvelopes(envelopes)
 		return events, experience.SourceOTelJSON, err
-	case "trace-json":
-		doc, err := traces.ImportJSON(raw)
-		if err != nil {
-			return nil, "", err
-		}
-		events, err := experience.EncodeEnvelopes(experience.FromTranscript(runID, doc, svc.Now()))
-		return events, experience.SourceTraceJSON, err
 	default:
 		return nil, "", fmt.Errorf("unknown format %q", format)
 	}

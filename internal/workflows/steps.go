@@ -1,4 +1,4 @@
-// Package workflows turns a gap into a pull request through the V2
+// Package workflows turns a gap into a pull request through the
 // investigation workflow. Publication happens only after a verified merge
 // commit, in the publication service.
 package workflows
@@ -24,7 +24,7 @@ import (
 )
 
 // ReviewSignal is what a human did. The alias keeps Temporal payloads identical
-// to the historical workflow type.
+// to domain.ReviewSignal.
 type ReviewSignal = domain.ReviewSignal
 
 // Steps are the side effects of curation.

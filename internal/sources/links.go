@@ -19,17 +19,14 @@ type LinkResult struct {
 	Complete   bool
 }
 
-// ManifestComplete and ManifestBackfilled are the manifest states.
-const (
-	ManifestComplete   = "complete"
-	ManifestBackfilled = "backfilled"
-)
+// ManifestComplete is the manifest state BuildLinksTx writes.
+const ManifestComplete = "complete"
 
 // BuildLinksTx writes the reverse links of one release: for each item stored
 // under itemSHA, one row per cited source object, keyed by release and URI.
 // It writes the manifest only when every cited resource resolved, and is
-// idempotent. itemSHA is the stored key of the items: a candidate key during
-// publication, or the published SHA when backfilling an installed release.
+// idempotent. itemSHA is the stored key of the items: the candidate key during
+// publication.
 func BuildLinksTx(ctx context.Context, tx pgx.Tx, workspace, releaseID, itemSHA, manifestState string) (LinkResult, error) {
 	var res LinkResult
 	conns, err := loadConnections(ctx, tx, workspace, false)

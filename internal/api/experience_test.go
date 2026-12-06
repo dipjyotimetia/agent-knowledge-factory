@@ -97,10 +97,10 @@ func expBatch(events ...map[string]any) []byte {
 }
 
 type errorBody struct {
-	Code      string `json:"code"`
-	Message   string `json:"message"`
-	Error     string `json:"error"`
-	RequestID string `json:"request_id"`
+	Code      string  `json:"code"`
+	Message   string  `json:"message"`
+	Error     *string `json:"error"`
+	RequestID string  `json:"request_id"`
 }
 
 func decodeError(t *testing.T, rec *httptest.ResponseRecorder, status int, code string) {
@@ -109,7 +109,7 @@ func decodeError(t *testing.T, rec *httptest.ResponseRecorder, status int, code 
 	if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
 		t.Fatalf("body %q: %v", rec.Body.String(), err)
 	}
-	if rec.Code != status || body.Code != code || body.Message == "" || body.Error != body.Message || body.RequestID == "" {
+	if rec.Code != status || body.Code != code || body.Message == "" || body.Error != nil || body.RequestID == "" {
 		t.Fatalf("status %d body %+v, want %d %s", rec.Code, body, status, code)
 	}
 }

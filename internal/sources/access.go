@@ -81,24 +81,14 @@ func denyReason(ctx context.Context, tx pgx.Tx, workspace string, ref Ref) strin
 	case expired:
 		return "expired"
 	}
-	var open bool
 	var tagged int
-	err = tx.QueryRow(ctx, `SELECT c.acl_untagged_open AND NOT c.acl_enforced, coalesce((SELECT cardinality(o.authz_tags) FROM source_objects o
+	err = tx.QueryRow(ctx, `SELECT coalesce((SELECT cardinality(o.authz_tags) FROM source_objects o
 		WHERE o.workspace_id=c.workspace_id AND o.source_id=c.source_id AND o.location=$3), 0)
-		FROM source_connections c WHERE c.workspace_id=$1 AND c.source_id=$2`, workspace, ref.SourceID, ref.Location).Scan(&open, &tagged)
+		FROM source_connections c WHERE c.workspace_id=$1 AND c.source_id=$2`, workspace, ref.SourceID, ref.Location).Scan(&tagged)
 	if err == nil && tagged > 0 {
-		caller, _ := currentTags(ctx, tx)
-		if !open || caller != "" {
-			return "tag-mismatch"
-		}
+		return "tag-mismatch"
 	}
 	return "deleted"
-}
-
-func currentTags(ctx context.Context, tx pgx.Tx) (string, error) {
-	var tags string
-	err := tx.QueryRow(ctx, `SELECT coalesce(current_setting('akf.authz_tags', true), '')`).Scan(&tags)
-	return tags, err
 }
 
 // State is a source's stored access row, for operators.

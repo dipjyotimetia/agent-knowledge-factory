@@ -21,14 +21,14 @@ kfactory traces import --config examples/banking/config.yaml \
   --file examples/banking/tests/trace.json --run-id run-qe-1
 ```
 
-See the [trace upgrade and import runbook](../../docs/runbooks/trace-upgrade.md)
+See the [trace import runbook](../../docs/runbooks/traces.md)
 for actor setup and live demo verification.
 
 ## Procedure mining fixtures (KF-30)
 
 `experience/procedure-runs.json` holds three synthetic runs of an `event-verification` task for test-data preparation and event verification. Each reports two allowed tools and an independent check reference, and one reports a tool by its alias. `evidence/event-verification-runbook.md` is the recorded, reviewer-owned authoritative source that states both steps. Nothing here is applied to `distributed-systems`. `go test ./internal/demo -run Test30` runs them through discovery, the bounded curator, the in-memory forge and publication. See [Procedure mining](../../docs/runbooks/procedure-mining.md).
 
-## V2 showcase (KF-38)
+## Banking showcase (KF-38)
 
 `examples/banking/showcase/` and `make demo-v2` run the whole loop on synthetic banking material and report what they measured. **It is a synthetic fixture run, not a live LLM benchmark.** The "agent" is a deterministic policy on in-process fake tools, no model is called, and every contract, message, page and case here is invented. Nothing is applied to `distributed-systems`, and no real customer or payment data exists.
 

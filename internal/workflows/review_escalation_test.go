@@ -22,19 +22,16 @@ import (
 // runReviewWait runs the review wait until its first continue-as-new, with
 // every check reporting the given state, and returns the escalation calls and
 // the continued run.
-func runReviewWait(t *testing.T, state ReviewState, version workflow.Version, pinVersion bool) (int, InvestigationRun) {
+func runReviewWait(t *testing.T, state ReviewState) (int, InvestigationRun) {
 	t.Helper()
 	var suite testsuite.WorkflowTestSuite
 	env := suite.NewTestWorkflowEnvironment()
 	activities := &InvestigationActivities{}
-	if pinVersion {
-		env.OnGetVersion(versionReviewSLA, workflow.DefaultVersion, 1).Return(version)
-	}
 	env.OnActivity(activities.CheckInvestigationReview, mock.Anything, mock.Anything, mock.Anything).Return(state, nil)
 	calls := 0
 	env.OnActivity(activities.EscalateInvestigationReview, mock.Anything, mock.Anything, mock.Anything).
 		Return(func(context.Context, investigation.Input, time.Time) error { calls++; return nil })
-	env.ExecuteWorkflow(InvestigateGapWorkflowV2, InvestigationRun{ReviewOnly: true})
+	env.ExecuteWorkflow(InvestigateGapWorkflow, InvestigationRun{ReviewOnly: true})
 	var continued *workflow.ContinueAsNewError
 	if err := env.GetWorkflowError(); !errors.As(err, &continued) {
 		t.Fatalf("expected continue as new: %v", err)
@@ -50,22 +47,18 @@ func runReviewWait(t *testing.T, state ReviewState, version workflow.Version, pi
 // continued run carries the escalation so the next history does not repeat it.
 func TestReviewSLAEscalatesOncePerDeadline(t *testing.T) {
 	at := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
-	calls, next := runReviewWait(t, ReviewState{State: "review", ReviewAt: at, EscalateDue: true}, 1, false)
+	calls, next := runReviewWait(t, ReviewState{State: "review", ReviewAt: at, EscalateDue: true})
 	if calls != 1 || !next.EscalatedAt.Equal(at) {
 		t.Fatalf("escalations=%d escalated_at=%v", calls, next.EscalatedAt)
 	}
 }
 
 // With escalation off (the activity never reports a due deadline) the wait is
-// unchanged, and on the default version, as an execution started before the
-// change replays, no escalation runs.
-func TestReviewSLAOffAndDefaultVersionDoNotEscalate(t *testing.T) {
+// unchanged.
+func TestReviewSLAOffDoesNotEscalate(t *testing.T) {
 	at := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
-	if calls, next := runReviewWait(t, ReviewState{State: "review", ReviewAt: at}, 1, false); calls != 0 || !next.EscalatedAt.IsZero() {
+	if calls, next := runReviewWait(t, ReviewState{State: "review", ReviewAt: at}); calls != 0 || !next.EscalatedAt.IsZero() {
 		t.Fatalf("escalation off: calls=%d", calls)
-	}
-	if calls, _ := runReviewWait(t, ReviewState{State: "review", ReviewAt: at, EscalateDue: true}, workflow.DefaultVersion, true); calls != 0 {
-		t.Fatalf("default version escalated %d times", calls)
 	}
 }
 

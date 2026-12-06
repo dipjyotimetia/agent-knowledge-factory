@@ -2,8 +2,6 @@ package audit_test
 
 import (
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"errors"
 	"strings"
 	"testing"
@@ -117,7 +115,7 @@ func TestBlankedChainDoesNotVerify(t *testing.T) {
 	r.tamper("UPDATE audit_events SET event_hash = '', prev_hash = '' WHERE workspace_id = $1", r.ws)
 	_, err := r.verify()
 	wantBroken(t, err)
-	// So did making every row look like a pre-hashing legacy row.
+	// So does moving every row to chain_seq 0.
 	r.tamper("UPDATE audit_events SET chain_seq = 0 WHERE workspace_id = $1", r.ws)
 	_, err = r.verify()
 	wantBroken(t, err)
@@ -153,46 +151,23 @@ func TestV2HashCoversSeqTimeAndRequest(t *testing.T) {
 	}
 }
 
-func TestLegacyRowsOnlyWithinGenesisCount(t *testing.T) {
-	r := newChainRig(t, "audit-legacy")
-	// An unhashed chain_seq 0 row in a workspace that migration 031 never
-	// counted is not legacy.
+func TestUnhashedRowNeverVerifies(t *testing.T) {
+	r := newChainRig(t, "audit-unhashed")
+	// An unhashed chain_seq 0 row ahead of the chain is not accepted.
 	r.tamper(`INSERT INTO audit_events(id, workspace_id, actor, request_id, action, object_type, object_id, chain_seq)
 		VALUES (gen_random_uuid(), $1, 'a', 'r', 'x', 't', '0', 0)`, r.ws)
 	r.append(1)
 	_, err := r.verify()
 	wantBroken(t, err)
-	// With a genesis count of one, the same row is accepted ahead of the chain.
-	r.tamper(`INSERT INTO audit_chain_genesis(workspace_id, legacy_rows) VALUES ($1, 1)`, r.ws)
-	rep, err := r.verify()
-	if err != nil || rep.LegacyRows != 1 || rep.Rows != 2 {
-		t.Fatalf("rep=%+v err=%v", rep, err)
-	}
-	// A second unhashed row exceeds it.
-	r.tamper(`INSERT INTO audit_events(id, workspace_id, actor, request_id, action, object_type, object_id, chain_seq)
-		VALUES (gen_random_uuid(), $1, 'a', 'r', 'x', 't', '0', 0)`, r.ws)
-	_, err = r.verify()
-	wantBroken(t, err)
 }
 
-func TestVersion1RowsStillVerify(t *testing.T) {
-	r := newChainRig(t, "audit-v1")
-	// A row as the previous release wrote it: version 1, unkeyed.
-	id := "00000000-0000-4000-8000-000000000001"
-	details := `{"sha":"abc"}`
-	material := "" + "\n" + id + "\n" + "curator" + "\n" + "propose" + "\n" + "gap" + "\n" + "g1" + "\n" + "" + "\n" + details
-	sum := sha256.Sum256([]byte(material))
-	hash := hex.EncodeToString(sum[:])
-	r.tamper(`INSERT INTO audit_events(id, workspace_id, actor, request_id, action, object_type, object_id, details, prev_hash, event_hash, chain_seq)
-		VALUES ($1, $2, 'curator', 'r', 'propose', 'gap', 'g1', $3::jsonb, '', $4, 1)`, id, r.ws, details, hash)
-	r.append(2)
-	rep, err := r.verify()
-	if err != nil || rep.Rows != 3 || rep.HeadSeq != 3 {
-		t.Fatalf("rep=%+v err=%v", rep, err)
+func TestOnlyHashVersion2IsStored(t *testing.T) {
+	r := newChainRig(t, "audit-version")
+	_, err := r.pool.Exec(context.Background(), `INSERT INTO audit_events(id, workspace_id, actor, request_id, action, object_type, object_id, prev_hash, event_hash, chain_seq, hash_version)
+		VALUES (gen_random_uuid(), $1, 'a', 'r', 'x', 't', '1', '', repeat('a', 64), 1, 1)`, r.ws)
+	if err == nil || !strings.Contains(err.Error(), "audit_events_hash_version_check") {
+		t.Fatalf("a version 1 row was stored: %v", err)
 	}
-	r.tamper("UPDATE audit_events SET object_id = 'g2' WHERE workspace_id = $1 AND chain_seq = 1", r.ws)
-	_, err = r.verify()
-	wantBroken(t, err)
 }
 
 func TestKeyedChain(t *testing.T) {
@@ -308,9 +283,6 @@ func TestNoRoleUpdatesAuditRows(t *testing.T) {
 	// Even a superuser hits the trigger on UPDATE.
 	if _, err := r.pool.Exec(ctx, "UPDATE audit_events SET actor = 'evil' WHERE workspace_id = $1", r.ws); err == nil {
 		t.Fatal("superuser updated an audit row")
-	}
-	if _, err := r.pool.Exec(ctx, "UPDATE audit_chain_genesis SET legacy_rows = 99 WHERE workspace_id = $1", r.ws); err != nil {
-		t.Fatal(err) // no row for this workspace: nothing to update
 	}
 	op := testutil.OpenOperator(t)
 	for _, stmt := range []string{

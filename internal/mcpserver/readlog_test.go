@@ -54,7 +54,7 @@ func TestMCPReadsAreAttributed(t *testing.T) {
 	if err := knowledge.Reindex(ctx, ws, "rl-sha", root); err != nil {
 		t.Fatal(err)
 	}
-	server := mcpserver.New(mcpserver.Deps{WorkspaceID: ws, AgentID: "qe", ActorID: "mcp-actor", Reader: knowledge.Published(), Gaps: gaps.NewMemory()})
+	server := mcpserver.New(mcpserver.Deps{WorkspaceID: ws, AgentID: "qe", ActorID: "mcp-actor", Reader: knowledge.Published(), Retrieval: publicRetrieval(knowledge), Gaps: gaps.NewMemory()})
 	left, right := mcp.NewInMemoryTransports()
 	ss, err := server.Connect(ctx, left, nil)
 	if err != nil {

@@ -158,10 +158,10 @@ func (s Store) Reconcile(ctx context.Context, cfg []config.Source) (RegisterResu
 			}
 			if !found {
 				if _, err := tx.Exec(ctx, `INSERT INTO source_connections(id,workspace_id,provider,scope,credential_ref,source_id,connection_ref,mode,
-					default_classification,workspace_shareable,shareable_until,permission_ttl_seconds,poll_interval_seconds,withdraw_on_delete,config_digest,acl_enforced,webhook_secret_ref,updated_at,acl_untagged_open)
-					VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19)`,
+					default_classification,workspace_shareable,shareable_until,permission_ttl_seconds,poll_interval_seconds,withdraw_on_delete,config_digest,acl_enforced,webhook_secret_ref,updated_at)
+					VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18)`,
 					ConnectionID(s.Workspace, src.ID), s.Workspace, provider, raw, src.CredentialRef, src.ID, ref, src.SourceMode(), class,
-					src.WorkspaceShareable, untilPtr, int(src.TTL().Seconds()), int(src.Poll().Seconds()), WithdrawsOnDelete(provider), digest, src.ACLEnforced(), src.WebhookSecretRef, now, src.ACLUntaggedOpen()); err != nil {
+					src.WorkspaceShareable, untilPtr, int(src.TTL().Seconds()), int(src.Poll().Seconds()), WithdrawsOnDelete(provider), digest, src.ACLEnforced(), src.WebhookSecretRef, now); err != nil {
 					return err
 				}
 				res.Registered++
@@ -175,10 +175,10 @@ func (s Store) Reconcile(ctx context.Context, cfg []config.Source) (RegisterResu
 				res.Revoked++
 			}
 			tag, err := tx.Exec(ctx, `UPDATE source_connections SET scope=$3,credential_ref=$4,mode=$5,default_classification=$6,workspace_shareable=$7,
-				shareable_until=$8,permission_ttl_seconds=$9,poll_interval_seconds=$10,withdraw_on_delete=$11,retired_at=NULL,updated_at=$12,config_digest=$13,acl_enforced=$14,webhook_secret_ref=$15,acl_untagged_open=$16
+				shareable_until=$8,permission_ttl_seconds=$9,poll_interval_seconds=$10,withdraw_on_delete=$11,retired_at=NULL,updated_at=$12,config_digest=$13,acl_enforced=$14,webhook_secret_ref=$15
 				WHERE workspace_id=$1 AND source_id=$2 AND (config_digest<>$13 OR retired_at IS NOT NULL)`,
 				s.Workspace, src.ID, raw, src.CredentialRef, src.SourceMode(), class, src.WorkspaceShareable, untilPtr,
-				int(src.TTL().Seconds()), int(src.Poll().Seconds()), WithdrawsOnDelete(provider), now, digest, src.ACLEnforced(), src.WebhookSecretRef, src.ACLUntaggedOpen())
+				int(src.TTL().Seconds()), int(src.Poll().Seconds()), WithdrawsOnDelete(provider), now, digest, src.ACLEnforced(), src.WebhookSecretRef)
 			if err != nil {
 				return err
 			}
@@ -221,10 +221,9 @@ func configDigest(src config.Source, provider, ref string, scope []byte) string 
 		Cl         map[string]string
 		ACL        bool
 		Hook       string
-		Open       bool     `json:",omitempty"`
 		Tags       []string `json:",omitempty"`
 	}{provider, ref, src.SourceMode(), src.CredentialRef, scope, src.WorkspaceShareable, src.ShareableUntil, int(src.TTL().Seconds()), int(src.Poll().Seconds()), src.Classification, src.ACLEnforced(), src.WebhookSecretRef,
-		src.ACLUntaggedOpen(), src.DefaultTags()})
+		src.DefaultTags()})
 	sum := sha256.Sum256(raw)
 	return hex.EncodeToString(sum[:])
 }

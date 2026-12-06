@@ -31,15 +31,15 @@ func (f *controlFixture) verifiedGap(t *testing.T, proof, release string) string
 }
 
 // 25-F: a rollback or quarantine withdraws proof for the release being served
-// without rewriting the gap lifecycle. Legacy verification is never presented
-// as current proof. A confirmed regression opens a linked recurrence gap.
+// without rewriting the gap lifecycle. A verified gap with no release proof is
+// never presented as current proof. A confirmed regression opens a linked recurrence gap.
 func Test25FRollbackWithdrawsProofWithoutResettingGaps(t *testing.T) {
 	f := newControlFixture(t)
 	ctx := context.Background()
 	b := f.publish(t, blueAlpha)
 	provenOnB := f.verifiedGap(t, "retrieval", b.ReleaseID)
 	provenOnA := f.verifiedGap(t, "retrieval", f.base.ReleaseID)
-	legacy := f.verifiedGap(t, "legacy-unverified", "")
+	unproven := f.verifiedGap(t, "retrieval", "")
 	effective := func(id string) (bool, string) {
 		t.Helper()
 		ok, why, err := f.svc.GapEffective(ctx, id)
@@ -51,8 +51,8 @@ func Test25FRollbackWithdrawsProofWithoutResettingGaps(t *testing.T) {
 	if ok, _ := effective(provenOnB); !ok {
 		t.Fatal("proof on the serving release must be effective")
 	}
-	if ok, why := effective(legacy); ok || why != "legacy-unverified" {
-		t.Fatalf("legacy proof presented as effective: %t %s", ok, why)
+	if ok, why := effective(unproven); ok || why != "no-current-proof" {
+		t.Fatalf("a gap without release proof presented as effective: %t %s", ok, why)
 	}
 	if _, err := f.control.Rollback(ctx, f.req(b.Generation, "regression-confirmed", f.base.SHA)); err != nil {
 		t.Fatal(err)
@@ -71,7 +71,7 @@ func Test25FRollbackWithdrawsProofWithoutResettingGaps(t *testing.T) {
 		t.Fatalf("gap lifecycle was rewritten: %q %q %v", state, proof, err)
 	}
 	recurrences := `SELECT count(*) FROM gap_reports WHERE workspace_id=$1 AND recurrence_of=$2 AND state='new'`
-	if f.count(t, recurrences, provenOnB) != 1 || f.count(t, recurrences, provenOnA) != 0 || f.count(t, recurrences, legacy) != 0 {
+	if f.count(t, recurrences, provenOnB) != 1 || f.count(t, recurrences, provenOnA) != 0 || f.count(t, recurrences, unproven) != 0 {
 		t.Fatal("recurrence gaps are wrong")
 	}
 	if f.count(t, `SELECT count(*) FROM gap_events e JOIN gap_reports g ON (g.workspace_id,g.id)=(e.workspace_id,e.gap_id)
@@ -79,7 +79,7 @@ func Test25FRollbackWithdrawsProofWithoutResettingGaps(t *testing.T) {
 		t.Fatal("recurrence gap has no creation event")
 	}
 	status, err := f.svc.Status(ctx)
-	if err != nil || status.Proofs.Effective != 1 || status.Proofs.Inactive != 1 || status.Proofs.LegacyUnverified != 1 {
+	if err != nil || status.Proofs.Effective != 1 || status.Proofs.Inactive != 1 || status.Proofs.Invalidated != 0 {
 		t.Fatalf("status %+v %v", status, err)
 	}
 	// A replayed command does not duplicate recurrence gaps.
@@ -342,7 +342,7 @@ func Test25GOnlyTheOperatorCLIConstructsControl(t *testing.T) {
 		}
 		if entry.IsDir() {
 			switch entry.Name() {
-			case ".git", "specs", "docs", "node_modules":
+			case ".git", "docs", "node_modules":
 				return filepath.SkipDir
 			}
 			return nil

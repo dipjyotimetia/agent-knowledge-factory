@@ -94,13 +94,9 @@ func DiscoverLearningWorkflow(ctx workflow.Context, in DiscoverInput) (DiscoverR
 		return out, err
 	}
 	out.Expired = expired.Expired
-	// human-steering is a new activity. Replays of histories that never
-	// scheduled it stay on the previous command sequence.
-	if workflow.GetVersion(ctx, "human-steering", workflow.DefaultVersion, 1) == 1 {
-		var mined int
-		if err := workflow.ExecuteActivity(ctx, activities.MineHumanSteering, in.WorkspaceID).Get(ctx, &mined); err != nil {
-			return out, err
-		}
+	var mined int
+	if err := workflow.ExecuteActivity(ctx, activities.MineHumanSteering, in.WorkspaceID).Get(ctx, &mined); err != nil {
+		return out, err
 	}
 	if out.More && in.Scans+out.Scans < MaxDiscoverScansPerChain {
 		return out, workflow.NewContinueAsNewError(ctx, DiscoverLearningWorkflow,

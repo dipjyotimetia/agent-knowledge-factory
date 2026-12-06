@@ -94,28 +94,6 @@ func (g *GitHub) createPinnedPull(ctx context.Context, req Request) (Result, err
 	return pr.Result, g.checkProposalCommit(ctx, pr.HeadSHA, req)
 }
 
-// HasPullRequest checks all PR states for the exact same-repository branch.
-func (g *GitHub) HasPullRequest(ctx context.Context, branch string) (bool, error) {
-	if !curatorBranch.MatchString(branch) {
-		return false, ErrPRMismatch
-	}
-	raw, status, err := g.requestRaw(ctx, http.MethodGet, g.repoPath("/pulls?head="+urlQuery(g.Owner+":"+branch)+"&state=all"), nil)
-	if err != nil {
-		return false, err
-	}
-	if status != http.StatusOK {
-		return false, &HTTPError{Method: http.MethodGet, Status: status}
-	}
-	var pulls []json.RawMessage
-	if err := json.Unmarshal(raw, &pulls); err != nil {
-		return false, err
-	}
-	if pulls == nil {
-		return false, ErrPRMismatch
-	}
-	return len(pulls) > 0, nil
-}
-
 func (g *GitHub) checkProposalCommit(ctx context.Context, sha string, req Request) error {
 	if !validSHA(sha) {
 		return ErrPRMismatch

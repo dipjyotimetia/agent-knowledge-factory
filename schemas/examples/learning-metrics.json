@@ -769,11 +769,6 @@
           "value": 1
         },
         {
-          "name": "legacy_unverified_gaps",
-          "unit": "count",
-          "value": 1
-        },
-        {
           "name": "published_without_verification",
           "unit": "count",
           "value": 2
@@ -826,11 +821,6 @@
         },
         {
           "name": "censored_with_recurrence_so_far",
-          "unit": "count",
-          "value": 1
-        },
-        {
-          "name": "legacy_unverified_excluded",
           "unit": "count",
           "value": 1
         }
@@ -1153,7 +1143,6 @@
       "version": 1,
       "caveats": [
         "Verification is proof at one release. A rollback or quarantine invalidates current proof without erasing the historical verification: both counts are shown.",
-        "Legacy verification without proof is reported apart and is not counted as valid.",
         "Retrieval proof and execution proof are different claims and are counted apart."
       ]
     },

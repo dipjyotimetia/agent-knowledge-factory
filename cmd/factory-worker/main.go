@@ -372,9 +372,9 @@ func feedbackDiscovery(db *postgres.DB, cfg config.Config, agentic *workflows.Ag
 
 func buildWorker(c client.Client, queue string) worker.Worker {
 	w := worker.New(c, queue, worker.Options{})
-	w.RegisterWorkflow(workflows.InvestigateGapWorkflowV2)
-	w.RegisterWorkflow(workflows.DrainInvestigationsWorkflowV2)
-	w.RegisterWorkflow(workflows.RetainWorkspaceWorkflowV2)
+	w.RegisterWorkflow(workflows.InvestigateGapWorkflow)
+	w.RegisterWorkflow(workflows.DrainInvestigationsWorkflow)
+	w.RegisterWorkflow(workflows.RetainWorkspaceWorkflow)
 	return w
 }
 
@@ -422,11 +422,11 @@ func ensureCurationSchedule(ctx context.Context, c client.Client, queue, workspa
 	// draining investigations. Retention and re-embedding are not intake: they
 	// keep running, and a pause the intake flag left on them is lifted.
 	paused := os.Getenv("AKF_PAUSE_INTAKE") == "1"
-	if err := ensureSchedule(ctx, c, queue, "akf-curation-v2-"+workspace, workflows.DrainInvestigationsWorkflowV2, every,
+	if err := ensureSchedule(ctx, c, queue, "akf-curation-"+workspace, workflows.DrainInvestigationsWorkflow, every,
 		workflows.DrainInvestigationsInput{WorkspaceID: workspace}, paused); err != nil {
 		return err
 	}
-	return ensureSchedule(ctx, c, queue, "akf-retention-v2-"+workspace, workflows.RetainWorkspaceWorkflowV2, 24*time.Hour, workspace, false)
+	return ensureSchedule(ctx, c, queue, "akf-retention-"+workspace, workflows.RetainWorkspaceWorkflow, 24*time.Hour, workspace, false)
 }
 
 // ensureSchedule reconciles a schedule with the current spec. paused pauses

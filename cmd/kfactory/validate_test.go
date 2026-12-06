@@ -62,11 +62,11 @@ data_access:
 `
 
 // 32-F: kfactory validate reports data-access findings with a stable code and a
-// field path, never the offending value, and fails on an error. A legacy page
-// is reported as advisory and stays valid.
+// field path, never the offending value, and fails on an error. A DataAccess
+// page without a data_access contract is an error.
 func Test32FValidateReportsContractFindingsWithSafeCodesAndPaths(t *testing.T) {
 	out, err := validateTree(t, map[string]string{"data-access/payments/events.md": cliContract})
-	if err != nil || !strings.Contains(out, "valid: 1 concepts, 0 skills, 1 data-access contracts (0 legacy advisory)") {
+	if err != nil || !strings.Contains(out, "valid: 1 concepts, 0 skills, 1 data-access contracts\n") {
 		t.Fatalf("valid tree: err=%v out=%q", err, out)
 	}
 	if !strings.Contains(out, "[registry-unchecked]") {
@@ -88,9 +88,9 @@ func Test32FValidateReportsContractFindingsWithSafeCodesAndPaths(t *testing.T) {
 		t.Fatalf("output echoes the offending value:\n%s", out)
 	}
 
-	legacy := "---\ntype: DataAccess\ntitle: Where to query\nstatus: stable\n---\n\n# Query\n"
-	out, err = validateTree(t, map[string]string{"events/query.md": legacy})
-	if err != nil || !strings.Contains(out, "[legacy-unstructured]") || !strings.Contains(out, "(1 legacy advisory)") {
-		t.Fatalf("legacy page: err=%v out=%q", err, out)
+	uncontracted := "---\ntype: DataAccess\ntitle: Where to query\nstatus: stable\n---\n\n# Query\n"
+	out, err = validateTree(t, map[string]string{"events/query.md": uncontracted})
+	if err == nil || strings.Contains(out, "valid:") {
+		t.Fatalf("a DataAccess page without a contract passed: err=%v out=%q", err, out)
 	}
 }

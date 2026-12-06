@@ -191,11 +191,6 @@ func FromEnv(getenv func(string) string) (Config, error) {
 	cfg := DefaultConfig()
 	switch raw := strings.ToLower(strings.TrimSpace(getenv("SEARCH_MODE"))); raw {
 	case "", "lexical", "fts":
-	case "hybrid", "hashed-token":
-		// The hashed-token rerank was removed: it showed no held-out gain over
-		// lexical search. The old names are refused, never aliased to another
-		// ranking, so a deployment notices and chooses.
-		return Config{}, fmt.Errorf("SEARCH_MODE %q was removed (the hashed-token rerank); use lexical, sections or hybrid-rrf", raw)
 	case "sections":
 		cfg.Mode = ModeSections
 	case "vector":

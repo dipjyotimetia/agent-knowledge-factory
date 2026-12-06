@@ -31,6 +31,13 @@ internal/evaluations/eval.go contractPair
 internal/evaluations/eval.go decisionRequest
 internal/evaluations/eval.go knowledgeFiles
 internal/evaluations/replay/check.go CheckIDs
+internal/gaps/memory.go Memory.Feedback
+internal/gaps/memory.go Memory.FeedbackAs
+internal/gaps/memory.go Memory.Report
+internal/gaps/memory.go Memory.ReportAs
+internal/gaps/memory.go Memory.Status
+internal/gaps/memory.go Memory.StatusForAgent
+internal/gaps/memory.go NewMemory
 internal/index/index.go NewFixture
 internal/ingestion/safehttp/safehttp.go Blocked
 internal/knowledge/dataaccess/contract.go Finding.String
@@ -44,7 +51,6 @@ internal/learning/learningtest/learningtest.go SpanID
 internal/learning/learningtest/learningtest.go one
 internal/mcpserver/remote.go Remote.InFlight
 internal/mcpserver/remote.go Remote.Stats
-internal/ratelimit/ratelimit.go Gate.Total
 internal/metrics/learning/metricstest/fixture.go Config.Metrics
 internal/metrics/learning/metricstest/fixture.go Fixture.Cross
 internal/metrics/learning/metricstest/fixture.go Load
@@ -88,6 +94,7 @@ internal/publish/publish.go digest
 internal/publish/publish.go fixtureCommit
 internal/publish/reviewers.go Memory.RequestReviewers
 internal/publish/reviewers.go Memory.RequestedReviewers
+internal/ratelimit/ratelimit.go Gate.Total
 internal/retrieval/engine.go NewEngine
 internal/sources/access.go Access.Decide
 internal/testutil/db.go AdminDSN

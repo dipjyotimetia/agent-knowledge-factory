@@ -12,20 +12,20 @@ import (
 
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/auth"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/config"
-	"github.com/dipjyotimetia/agent-knowledge-factory/internal/index"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/metrics/telemetry"
+	"github.com/dipjyotimetia/agent-knowledge-factory/internal/retrieval"
 )
 
-// slowKnowledge blocks a search long enough to trip a short request timeout.
-type slowKnowledge struct{ delay time.Duration }
+// slowRetrieval blocks a search long enough to trip a short request timeout.
+type slowRetrieval struct{ delay time.Duration }
 
-func (k slowKnowledge) SearchRevision(context.Context, string, string, string, int, string) ([]index.Hit, error) {
+func (k slowRetrieval) Search(context.Context, string, retrieval.SearchRequest) (retrieval.SearchResponse, error) {
 	time.Sleep(k.delay)
-	return nil, nil
+	return retrieval.SearchResponse{}, nil
 }
 
-func (slowKnowledge) Get(context.Context, string, string, string) (index.Item, error) {
-	return index.Item{}, nil
+func (slowRetrieval) Context(context.Context, string, retrieval.ContextRequest) (retrieval.ContextBundle, error) {
+	return retrieval.ContextBundle{}, nil
 }
 
 func TestRequestTimeoutReturnsJSON(t *testing.T) {
@@ -35,7 +35,7 @@ func TestRequestTimeoutReturnsJSON(t *testing.T) {
 		t.Fatal(err)
 	}
 	srv := New(nil, nil, nil, authn)
-	srv.SetKnowledge(slowKnowledge{delay: 300 * time.Millisecond})
+	srv.SetRetrieval(slowRetrieval{delay: 300 * time.Millisecond})
 	srv.requestTimeout = 20 * time.Millisecond
 	req := httptest.NewRequest(http.MethodGet, "/v1/search?q=x", nil)
 	req.Header.Set("Authorization", "Bearer "+token)

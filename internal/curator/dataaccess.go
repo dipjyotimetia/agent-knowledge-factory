@@ -66,8 +66,8 @@ func checkDataAccess(env GroundEnv, edits []Edit, quotesByEdit [][]string) *Viol
 			return violate(CodeContractType, "a data_access block is only valid on a DataAccess concept")
 		case isDA && !hasBlock && existed && baseBlock:
 			return violate(CodeContractDowngrade, "an edit removes the structured contract from a data-access page")
-		case isDA && !hasBlock && !existed:
-			return violate(CodeContractUnstructure, "a new data-access page must carry a structured data_access contract")
+		case isDA && !hasBlock:
+			return violate(CodeContractUnstructure, "a data-access page must carry a structured data_access contract")
 		case !isDA || !hasBlock:
 			continue
 		}

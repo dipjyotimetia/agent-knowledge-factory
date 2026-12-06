@@ -69,8 +69,8 @@ checks them against the workspace's registered sources.`,
 			if !ok {
 				return fmt.Errorf("validation failed")
 			}
-			fmt.Fprintf(cmd.OutOrStdout(), "valid: %d concepts, %d skills, %d data-access contracts (%d legacy advisory)\n",
-				len(bundle.Concepts), len(loaded), len(contracts.Contracts), len(contracts.Legacy))
+			fmt.Fprintf(cmd.OutOrStdout(), "valid: %d concepts, %d skills, %d data-access contracts\n",
+				len(bundle.Concepts), len(loaded), len(contracts.Contracts))
 			return nil
 		},
 	}

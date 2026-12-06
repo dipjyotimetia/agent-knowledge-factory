@@ -201,10 +201,7 @@ func Test29AConcurrentAttemptsReceiveOnlyRelevantFeedback(t *testing.T) {
 	if err != nil || len(idsA) != 1 || idsA[0] != fa.ID {
 		t.Fatalf("attempt A ids = %v", idsA)
 	}
-	// Nothing was consumed. Unrelated and unused feedback is untouched.
-	if n := r.count(`SELECT count(*) FROM feedback WHERE workspace_id=$1 AND consumed_at IS NOT NULL`, r.ws); n != 0 {
-		t.Fatalf("%d feedback rows were marked consumed", n)
-	}
+	// Unrelated and unused feedback is untouched.
 	for _, id := range []string{fu.ID, pref.ID, other.ID} {
 		if n := r.count(`SELECT count(*) FROM attempt_feedback WHERE workspace_id=$1 AND feedback_id::text=$2`, r.ws, id); n != 0 {
 			t.Fatalf("%s was reserved by an attempt", id)

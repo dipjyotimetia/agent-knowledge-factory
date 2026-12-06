@@ -174,7 +174,7 @@ jobs:
           name: live-temporal
           path: live.json
 
-  # The V2 banking showcase (KF-38): the deterministic six-scenario suite on a
+  # The banking showcase (KF-38): the deterministic six-scenario suite on a
   # real PostgreSQL under the RLS role, the Temporal test environment and a live
   # Temporal server. It needs no secret and no network beyond the two services.
   # `make demo-v2` fails on a failed or skipped scenario or test and on a missing

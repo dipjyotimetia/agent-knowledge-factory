@@ -90,7 +90,7 @@ func Test32DMCPSearchFilterAndGetReturnStructuredContract(t *testing.T) {
 	if err := knowledge.Reindex(ctx, "mcp-da", "mcp-sha", root); err != nil {
 		t.Fatal(err)
 	}
-	server := mcpserver.New(mcpserver.Deps{WorkspaceID: "mcp-da", AgentID: "qe", Reader: knowledge.Published(), Gaps: gaps.NewMemory()})
+	server := mcpserver.New(mcpserver.Deps{WorkspaceID: "mcp-da", AgentID: "qe", Reader: knowledge.Published(), Retrieval: publicRetrieval(knowledge), Gaps: gaps.NewMemory()})
 	left, right := mcp.NewInMemoryTransports()
 	ss, err := server.Connect(ctx, left, nil)
 	if err != nil {

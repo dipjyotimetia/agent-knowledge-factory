@@ -51,7 +51,10 @@ type RemoteDeps struct {
 // NewRemote builds the MCP server behind the Streamable HTTP endpoint. It is
 // stateless: it holds no per-client state, so no session can be shared between
 // principals. A call without a verified credential is refused.
+//
+// It panics when deps.Retrieval is nil.
 func NewRemote(deps RemoteDeps) *mcp.Server {
+	requireRetrieval(deps.Retrieval)
 	agent := deps.AgentID
 	if agent == "" {
 		agent = "mcp-http"
@@ -407,13 +410,13 @@ func (r *Remote) challenge(w *recorder, st *reqState, errCode, code, message str
 	r.deny(w, st, status, code, code, message)
 }
 
-// deny writes the V2 error shape. The message is fixed text and never echoes
+// deny writes the coded error shape. The message is fixed text and never echoes
 // input.
 func (r *Remote) deny(w http.ResponseWriter, st *reqState, status int, outcome, code, message string) {
 	st.outcome = outcome
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(status)
-	_ = json.NewEncoder(w).Encode(map[string]string{"code": code, "message": message, "error": message, "request_id": st.id})
+	_ = json.NewEncoder(w).Encode(map[string]string{"code": code, "message": message, "request_id": st.id})
 }
 
 func (r *Remote) metadata(w http.ResponseWriter, req *http.Request) {

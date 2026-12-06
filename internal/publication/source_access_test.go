@@ -24,7 +24,7 @@ const (
 // sourceFixture is the 25-series release fixture with two registered,
 // shareable sources and source enforcement on. Alpha and gamma cite the policy
 // source and beta cites the other one. The first release, R0, was installed
-// before enforcement existed, so it is a legacy release without links. R1 is a
+// with enforcement off, so it is a release without links. R1 is a
 // grounded edit installed with enforcement on, so it has its links.
 func sourceFixture(t *testing.T) *controlFixture { return sourceFixtureWith(t, nil) }
 
@@ -364,8 +364,8 @@ func Test31ERollbackCannotReintroduceRevokedSources(t *testing.T) {
 	})
 }
 
-// An object that comes back with new content is shareable again, but a legacy
-// release installed before the revocation must not regain its old links as
+// An object that comes back with new content is shareable again, but an
+// unlinked release installed before the revocation must not regain its old links as
 // active when it is linked later by a rollback.
 func Test31ERevokedObjectStaysRevokedForReleasesLinkedLater(t *testing.T) {
 	f := sourceFixture(t)
@@ -379,7 +379,7 @@ func Test31ERevokedObjectStaysRevokedForReleasesLinkedLater(t *testing.T) {
 	}
 	_, err := f.control.Rollback(context.Background(), f.req(f.baseline(t).Generation, "incident", r0))
 	if got := targetCode(t, err); got != "source-revoked" {
-		t.Fatalf("rollback to a legacy release over a revoked object: %q", got)
+		t.Fatalf("rollback to an unlinked release over a revoked object: %q", got)
 	}
 }
 
@@ -398,16 +398,15 @@ func (f *controlFixture) forgetLinks(t *testing.T, releaseID string) {
 	}
 }
 
-// 31-E: if the active release has no complete links when a source is revoked
-// and the affected items cannot be identified, the workspace is held and
+// 31-E: if the active release has no complete links when a source is revoked,
+// the affected items cannot be identified, so the workspace is held and
 // retrieval is disabled. It is never guessed, and never reconstructed from Git.
 func Test31EIncompleteLinksHoldTheWorkspaceAndDisableRetrieval(t *testing.T) {
 	f := sourceFixture(t)
 	ctx := context.Background()
 	active := f.baseline(t)
 	f.forgetLinks(t, active.ReleaseID)
-	// One item cites something no registered source claims, so the links
-	// cannot be rebuilt from the index.
+	// One item also cites something no registered source claims.
 	if err := f.admin.WithWorkspace(ctx, f.svc.Workspace, func(ctx context.Context, tx pgx.Tx) error {
 		_, err := tx.Exec(ctx, `UPDATE knowledge_items SET metadata=jsonb_set(metadata,'{sources}','["https://unregistered.example/doc"]')
 			WHERE workspace_id=$1 AND uri='kb://release/gamma' AND git_sha=$2`, f.svc.Workspace, active.SHA)
@@ -447,23 +446,27 @@ func Test31EIncompleteLinksHoldTheWorkspaceAndDisableRetrieval(t *testing.T) {
 	f.verifyAudit(t)
 }
 
-// 31-E: when the index proves every item's source, a release without links
-// is backfilled at revocation time and only the affected items are withdrawn.
-func Test31ELegacyReleaseIsBackfilledOnlyWhenIdentityIsProven(t *testing.T) {
+// 31-E: a release without a manifest is never backfilled at revocation, even
+// when every item's source would resolve. The revocation fails closed: the
+// workspace is held and retrieval is disabled.
+func Test31EReleaseWithoutManifestFailsClosedAtRevocation(t *testing.T) {
 	f := sourceFixture(t)
 	active := f.baseline(t)
 	f.forgetLinks(t, active.ReleaseID)
 	res := f.revoke(t, sources.RevokeRequest{SourceID: "other", Kind: sources.KindSourceDenied, Reason: "provider-denied", Actor: "source-sync", Purge: true})
-	if !res.LinksComplete || res.Held || res.AffectedItems != 1 {
-		t.Fatalf("backfilled revocation: %+v", res)
+	if res.LinksComplete || !res.Held || !res.RetrievalDisabled || res.AffectedItems != 0 {
+		t.Fatalf("revocation without a manifest: %+v", res)
 	}
-	if n := f.count(t, `SELECT count(*) FROM release_source_manifests WHERE workspace_id=$1 AND release_id=$2::uuid AND state='backfilled'`, active.ReleaseID); n != 1 {
-		t.Fatalf("backfilled manifests = %d", n)
+	if n := f.count(t, `SELECT count(*) FROM release_source_manifests WHERE workspace_id=$1 AND release_id=$2::uuid`, active.ReleaseID); n != 0 {
+		t.Fatalf("a manifest was built at revocation: %d", n)
 	}
-	if err := f.get("kb://release/beta"); !errors.Is(err, index.ErrNotFound) {
-		t.Fatalf("beta: %v", err)
+	if n := f.count(t, `SELECT count(*) FROM knowledge_source_links WHERE workspace_id=$1 AND release_id=$2::uuid`, active.ReleaseID); n != 0 {
+		t.Fatalf("links were built at revocation: %d", n)
 	}
-	if err := f.get("kb://release/alpha"); err != nil {
-		t.Fatalf("alpha: %v", err)
+	if after := f.baseline(t); !after.Held {
+		t.Fatalf("baseline %+v", after)
+	}
+	if err := f.get("kb://release/alpha"); !errors.Is(err, index.ErrUnavailable) {
+		t.Fatalf("alpha with retrieval disabled: %v", err)
 	}
 }

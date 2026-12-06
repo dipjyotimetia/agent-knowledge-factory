@@ -60,3 +60,7 @@ database write access:
   write-once store is the anchor, and a shared HMAC key keeps the
   configuration to one `env:` reference. Revisit if third parties must verify
   checkpoints without holding the key.
+
+## Update (2026-12)
+
+The product had not been deployed, so migrations 001 to 038 were squashed into one baseline, `migrations/001_baseline.sql`, that creates the current schema on an empty database. Decision 3 no longer applies: there is no `audit_chain_genesis` table and no unhashed or version 1 row. Every audit row is hashed with version 2 and `Verify` fails an unhashed row. The "Upgrades are additive" consequence and the migration 030 exemption in decision 5 describe history only.

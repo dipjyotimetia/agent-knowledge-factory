@@ -10,7 +10,7 @@ KF-34 adds a retrieval ranking benchmark, `examples/banking/tests/retrieval-case
 
 ## KF-36 learning metrics fixture
 
-`examples/banking/tests/metrics-fixture.json` is a synthetic, hand-computable fixture for the learning effectiveness report: 19 runs (with a duplicate delivery, a conflicting completion, an unknown outcome, a late arrival and runs exactly on and just outside the window edges), 16 gaps (a duplicate, a rejected gap, a censored recurrence, a legacy-verified gap, a rolled-back proof, an execution proof), 9 proposals, 5 candidate receipts, 5 replay comparisons (a deterministic cohort, a live cohort, an invalid trial, an unfinished comparison), incidents and a second tenant's rows. The expected values are calculated by hand from those rows. They are measurements of the fixture, not of a real system, and not targets. The report they produce is `schemas/examples/learning-metrics.json`.
+`examples/banking/tests/metrics-fixture.json` is a synthetic, hand-computable fixture for the learning effectiveness report: 19 runs (with a duplicate delivery, a conflicting completion, an unknown outcome, a late arrival and runs exactly on and just outside the window edges), 16 gaps (a duplicate, a rejected gap, a censored recurrence, a verified gap with no recorded proof, a rolled-back proof, an execution proof), 9 proposals, 5 candidate receipts, 5 replay comparisons (a deterministic cohort, a live cohort, an invalid trial, an unfinished comparison), incidents and a second tenant's rows. The expected values are calculated by hand from those rows. They are measurements of the fixture, not of a real system, and not targets. The report they produce is `schemas/examples/learning-metrics.json`.
 
 | Metric | Fixture result (numerator / denominator) |
 |---|---|
@@ -20,7 +20,7 @@ KF-34 adds a retrieval ranking benchmark, `examples/banking/tests/retrieval-case
 | `retrieval_no_hit_rate` | 3 / 10 |
 | `proposal_acceptance_rate` | 6 / 7, 1 pending |
 | `gap_resolution_latency` | p50 12 h, p95 24 h of 7 published gaps, 4 gaps open |
-| `verified_gap_rate` | 3 / 8 now (5 historically verified, 1 invalidated, 1 inactive, 1 legacy) |
+| `verified_gap_rate` | 3 / 8 now (5 historically verified, 1 invalidated, 1 inactive, 1 with no recorded proof) |
 | `knowledge_recurrence_rate` | 1 / 4 elapsed, 1 censored (status `insufficient-data` at the fixture's minimum of 5) |
 | `critical_regressions` | 2 in 3 candidate receipts, 0 in promoted releases |
 | `replay_paired_delta`, deterministic cohort | 1 / 11 pairs (9.09 points), 1 invalid pair |
@@ -31,7 +31,7 @@ The tests that pin these numbers are `Test36AFixtureMatchesTheHandCalculatedMetr
 
 ## KF-38 banking showcase
 
-`make demo-v2` is the V2 integrated release gate. It is a synthetic fixture run and not a live LLM benchmark: no model is called, the agent is the deterministic fixture runner of KF-35, and the pass criteria are checks the world enforces itself. Its report is a separate document from any benchmark result and must not be merged with a live one. See the [runbook](runbooks/banking-showcase.md).
+`make demo-v2` is part of the [release checklist](release-checklist.md). It is a synthetic fixture run and not a live LLM benchmark: no model is called, the agent is the deterministic fixture runner of KF-35, and the pass criteria are checks the world enforces itself. Its report is a separate document from any benchmark result and must not be merged with a live one. See the [runbook](runbooks/banking-showcase.md).
 
 **What it measures, and keeps apart**
 

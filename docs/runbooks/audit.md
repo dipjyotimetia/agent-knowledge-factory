@@ -24,9 +24,8 @@ default and needs no action.
 
 ### Turning the key on
 
-1. Deploy the release with migration 031 everywhere first.
-2. Set the key on every writer at once, then restart them.
-3. Run `kfactory audit verify` and store a checkpoint.
+1. Set the key on every writer at once, then restart them.
+2. Run `kfactory audit verify` and store a checkpoint.
 
 Once a keyed row exists, a later unkeyed row breaks the chain. A writer that
 lacks the key (an old pod, a forgotten CLI config) during the change makes
@@ -45,7 +44,7 @@ kfactory audit verify --config config.yaml --workspace <id>
 kfactory audit verify --config config.yaml --workspace <id> --checkpoint checkpoints.jsonl
 ```
 
-Output on success: `audit chain ok: N rows (L legacy, K keyed), head chain_seq S`.
+Output on success: `audit chain ok: N rows (K keyed), head chain_seq S`. Every row is hashed; an unhashed row fails verification.
 
 | Error | Meaning |
 |---|---|
@@ -87,7 +86,7 @@ the records must be retained.
 
 ## Read attribution
 
-`query_logs` rows written since migration 031 hold `operation`
+`query_logs` rows hold `operation`
 (`search`, `get`, `context`), `actor`, `actor_role`, `client` (`http`, `mcp`)
 and up to 64 returned item URIs. Example:
 

@@ -55,7 +55,7 @@ func (r *showRig) investigateLive(in investigation.Input, review func()) error {
 	queue := "demo-v2-" + uuid.NewString()
 	start := func(acts *workflows.InvestigationActivities) worker.Worker {
 		w := worker.New(c, queue, worker.Options{})
-		w.RegisterWorkflow(workflows.InvestigateGapWorkflowV2)
+		w.RegisterWorkflow(workflows.InvestigateGapWorkflow)
 		w.RegisterActivity(acts)
 		if err := w.Start(); err != nil {
 			r.t.Fatal(err)
@@ -70,7 +70,7 @@ func (r *showRig) investigateLive(in investigation.Input, review func()) error {
 		}
 	}()
 	id := investigation.WorkflowID(in)
-	run, err := c.ExecuteWorkflow(ctx, client.StartWorkflowOptions{ID: id, TaskQueue: queue}, workflows.InvestigateGapWorkflowV2, workflows.InvestigationRun{Input: in})
+	run, err := c.ExecuteWorkflow(ctx, client.StartWorkflowOptions{ID: id, TaskQueue: queue}, workflows.InvestigateGapWorkflow, workflows.InvestigationRun{Input: in})
 	if err != nil {
 		return err
 	}
@@ -116,7 +116,7 @@ func (r *showRig) investigateLive(in investigation.Input, review func()) error {
 // fails when it holds private material or grows past the size budget.
 func (r *showRig) replayHistory(id string) {
 	r.t.Helper()
-	replay23(r.ctx, r.t, r.live.c, id, workflows.InvestigateGapWorkflowV2, secretSentinel, injectedSlack, injectedNotion, "movementId")
+	replay23(r.ctx, r.t, r.live.c, id, workflows.InvestigateGapWorkflow, secretSentinel, injectedSlack, injectedNotion, "movementId")
 }
 
 // 38-G and 38-H: the showcase scenarios whose durable boundaries matter are run on

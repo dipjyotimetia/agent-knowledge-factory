@@ -95,7 +95,7 @@ func Test30EReviewBodyCarriesTheProcedureNoteOnlyForMinedSkills(t *testing.T) {
 	}
 }
 
-// 30-D on the V2 path: Prepare rebuilds the proposed skill directories from the
+// 30-D: Prepare rebuilds the proposed skill directories from the
 // proposal and the base tree, so a procedure gap that creates a bare skill, or
 // any proposal that leaves a mined-tagged skill broken, is refused before a
 // proposal is stored. An ordinary skill edit passes.

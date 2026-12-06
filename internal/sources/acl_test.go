@@ -50,23 +50,22 @@ func callerCtx(tags ...string) context.Context {
 	return postgres.WithAuthzTags(context.Background(), tags)
 }
 
-// The decision matrix of migration 032. An untagged object keeps the
-// workspace decision in every mode. A tagged object is visible only to an
-// overlapping caller in every mode, except that acl: workspace-open also
-// shows it to a caller with no tags (the release gate, evaluation and
-// rollback run as that caller). Revocation still wins over everything.
+// The ACL decision matrix. An untagged object keeps the workspace decision in
+// every mode. A tagged object is visible only to an overlapping caller in
+// every mode, never to a caller with no tags (the release gate, evaluation
+// and rollback run as that caller). Revocation still wins over everything.
 func TestACLDecisionMatrix(t *testing.T) {
 	r, base := aclRig(t)
 	access := sources.Access{DB: r.app, Workspace: r.ws}
 	callers := map[string][]string{"none": nil, "match": {"group:finance"}, "other": {"group:other"}}
-	for _, mode := range []string{"workspace", "mapped", "workspace-open"} {
+	for _, mode := range []string{"workspace", "mapped"} {
 		src := base
 		src.ACL = mode
 		r.reconcile(src)
 		for _, objTags := range []string{"{}", "{group:finance}"} {
 			r.setTags(objTags)
 			for caller, tags := range callers {
-				want := objTags == "{}" || caller == "match" || (caller == "none" && mode == "workspace-open")
+				want := objTags == "{}" || caller == "match"
 				name := fmt.Sprintf("%s/object=%s/caller=%s", mode, objTags, caller)
 				d, err := access.Decide(callerCtx(tags...), sources.Ref{SourceID: "kb", Location: aclLoc})
 				if err != nil {
@@ -94,9 +93,8 @@ func TestACLDecisionMatrix(t *testing.T) {
 	}
 
 	// Revocation and deletion semantics are unchanged: a revoked object is
-	// denied even on workspace-open, with matching tags, and untagged.
+	// denied with matching tags, and untagged.
 	src := base
-	src.ACL = "workspace-open"
 	r.reconcile(src)
 	for _, objTags := range []string{"{}", "{group:finance}"} {
 		r.setTags(objTags)
@@ -116,8 +114,7 @@ func TestACLDecisionMatrix(t *testing.T) {
 	}
 }
 
-// Regression for the default-mode leak: before migration 032 a tagged object
-// of a source on the default acl was visible to every caller with no tags.
+// On the default acl a tagged object is not visible to a caller with no tags.
 func TestACLDefaultHidesTaggedObjectFromUntaggedCaller(t *testing.T) {
 	r, _ := aclRig(t)
 	access := sources.Access{DB: r.app, Workspace: r.ws}

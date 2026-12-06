@@ -36,7 +36,7 @@ func Test38HDocumentationNamesTheImplementedCommand(t *testing.T) {
 		"docs/security.md":                  {"KF-38", "showcase.Guard", "demo-v2-"},
 		"docs/evaluation.md":                {"KF-38", "not a live LLM benchmark", "separate"},
 		"docs/adr/0008-banking-showcase.md": {"make demo-v2", "HumanMerge", "no `kfactory demo` subcommand"},
-		"docs/release-checklist-v2.md":      {"#46", "#47", "#49", "#50", "#51", "#52", "#53", "#54", "#55", "#56", "#57", "#58", "#59", "#42", "#43", "#45", "[ ]"},
+		"docs/release-checklist.md":         {"[ ]", "make demo-v2", "No alternative publication pointer writes", "No candidate reads from public routes", "No scripts executed", "Fresh install", "Test38HDocumentationNamesTheImplementedCommand", "What this release does not verify"},
 	}
 	for path, wants := range docs {
 		body := repoFile(t, path)
@@ -79,7 +79,7 @@ func Test38HNoDocumentClaimsALiveModelResult(t *testing.T) {
 			}
 		}
 	}
-	checklist := repoFile(t, "docs/release-checklist-v2.md")
+	checklist := repoFile(t, "docs/release-checklist.md")
 	if strings.Contains(checklist, "[x]") || strings.Contains(checklist, "[X]") {
 		t.Error("the checklist is ticked by the author: only the release owner ticks a box")
 	}

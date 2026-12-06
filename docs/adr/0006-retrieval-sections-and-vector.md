@@ -25,3 +25,7 @@ Full-text search over whole items returns a page, not the passage that answers. 
 - Update: the hashed-token mode (`SEARCH_MODE=hashed-token`, alias `hybrid`) was removed for lack of held-out gain; both names now fail at startup and name `sections` or `hybrid-rrf`.
 - Items indexed before migration 019 read as one labelled section until their workspace publishes again.
 - Revisiting: add a CLI to run `EmbedPending`, a lifecycle-aware cache of query embeddings (only with a revocation story), and per-workspace benchmark generation from `retrieval-failure` gaps.
+
+## Update (2026-12)
+
+The product had not been deployed, so migrations 001 to 038 were squashed into one baseline, `migrations/001_baseline.sql`, that creates the current schema on an empty database. Every item gets its sections at index time, so the note about items indexed before migration 019 no longer applies. The hashed-token mode and its `hybrid` alias are gone from the code, and those names fail as unknown modes, not with a special error.

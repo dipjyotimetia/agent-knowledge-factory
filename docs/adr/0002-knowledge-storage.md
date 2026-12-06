@@ -18,3 +18,7 @@ Agents need a diffable, reviewable corpus. Inventing a private file format would
 ## Consequences
 
 Validators follow the published OKF v0.3 and Agent Skills specifications, including the rules those specs leave optional. Scripts inside a skill are indexed as untrusted files and are never executed by the factory.
+
+## Update (2026-12)
+
+Migrations were squashed into one baseline, `migrations/001_baseline.sql`, which installs pgvector.

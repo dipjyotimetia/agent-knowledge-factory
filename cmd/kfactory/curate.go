@@ -2,16 +2,13 @@ package main
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"os"
 
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/audit"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/config"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/evaluations"
-	"github.com/dipjyotimetia/agent-knowledge-factory/internal/index"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/investigation"
-	"github.com/dipjyotimetia/agent-knowledge-factory/internal/publish"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/runtime"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/storage/postgres"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/workflows"
@@ -20,7 +17,6 @@ import (
 
 func newCurate() *cobra.Command {
 	var configPath, workspace, gapID, resumeID string
-	var importLegacy bool
 	cmd := &cobra.Command{
 		Use:   "curate",
 		Short: "Queue or resume an investigation attempt",
@@ -35,7 +31,7 @@ func newCurate() *cobra.Command {
 			if cfg.DatabaseURL == "" {
 				return fmt.Errorf("AKF_DATABASE_URL is required to queue investigations")
 			}
-			if os.Getenv("AKF_PAUSE_INTAKE") == "1" && !importLegacy {
+			if os.Getenv("AKF_PAUSE_INTAKE") == "1" {
 				return fmt.Errorf("investigation intake is paused")
 			}
 			ctx := cmd.Context()
@@ -45,12 +41,6 @@ func newCurate() *cobra.Command {
 			}
 			defer db.Close()
 			store := runtime.NewInvestigationStore(cfg, db)
-			if importLegacy {
-				if os.Getenv("AKF_PAUSE_INTAKE") != "1" {
-					return fmt.Errorf("pause intake before importing legacy mappings")
-				}
-				return importLegacyAttempts(cmd, cfg, db, store)
-			}
 			if resumeID != "" {
 				temporalClient, err := workflows.Dial(workflows.TemporalFromLookup(os.Getenv))
 				if err != nil {
@@ -82,45 +72,8 @@ func newCurate() *cobra.Command {
 	cmd.Flags().StringVar(&workspace, "workspace", "", "workspace id")
 	cmd.Flags().StringVar(&gapID, "gap", "", "canonical gap id")
 	cmd.Flags().StringVar(&resumeID, "resume", "", "parked attempt id")
-	cmd.Flags().BoolVar(&importLegacy, "import-legacy", false, "verify and import legacy review mappings")
-	cmd.MarkFlagsMutuallyExclusive("gap", "resume", "import-legacy")
+	cmd.MarkFlagsMutuallyExclusive("gap", "resume")
 	return cmd
-}
-
-func importLegacyAttempts(cmd *cobra.Command, cfg config.Config, db *postgres.DB, store investigation.Store) error {
-	releases, err := runtime.NewPublication(cfg, db, index.New(db), os.Getenv)
-	if err != nil {
-		return err
-	}
-	ctx := cmd.Context()
-	after := ""
-	for {
-		proposals, err := store.LegacyPage(ctx, after)
-		if err != nil {
-			return err
-		}
-		for _, p := range proposals {
-			verify := releases.VerifyLegacyMapping
-			if p.Draft {
-				verify = releases.LegacyDraftHasNoPR
-			}
-			valid, err := verify(ctx, p.ProposalID, p.GapID)
-			if err != nil {
-				var forgeErr *publish.HTTPError
-				if p.Draft || !errors.As(err, &forgeErr) || forgeErr.Status != 404 {
-					return err
-				}
-			}
-			if err = store.Import(ctx, p, valid); err != nil {
-				return err
-			}
-			fmt.Fprintf(cmd.OutOrStdout(), "%s verified=%t\n", p.ProposalID, valid)
-			after = p.ProposalID
-		}
-		if len(proposals) < 50 {
-			return nil
-		}
-	}
 }
 
 func newEval() *cobra.Command {

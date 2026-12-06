@@ -141,10 +141,10 @@ func Test36ERoleAndWorkspaceIsolationOnTheMetricsRoute(t *testing.T) {
 	}
 }
 
-// 36-F and 36-B: invalid requests are 400 with the V2 error JSON: a stable code, a
-// fixed safe message, a request ID and the legacy error field. The input is never
-// echoed and nothing is computed.
-func Test36FValidationErrorsAreV2JSON(t *testing.T) {
+// 36-F and 36-B: invalid requests are 400 with the coded error JSON: a stable
+// code, a fixed safe message and a request ID. The input is never echoed and
+// nothing is computed.
+func Test36FValidationErrorsAreCodedJSON(t *testing.T) {
 	r := newMetricsRig(t, nil)
 	long := strings.Repeat("k", 200)
 	for _, tc := range []struct{ name, query, code string }{
@@ -162,8 +162,11 @@ func Test36FValidationErrorsAreV2JSON(t *testing.T) {
 			if err := json.Unmarshal([]byte(body), &e); err != nil {
 				t.Fatal(err)
 			}
-			if code != http.StatusBadRequest || e["code"] != tc.code || e["message"] == "" || e["error"] != e["message"] || e["request_id"] == "" {
+			if code != http.StatusBadRequest || e["code"] != tc.code || e["message"] == "" || e["request_id"] == "" {
 				t.Errorf("%d %s", code, body)
+			}
+			if _, ok := e["error"]; ok {
+				t.Errorf("body carries the removed error field: %s", body)
 			}
 			if !strings.HasPrefix(header.Get("Content-Type"), "application/json") {
 				t.Errorf("content type %s", header.Get("Content-Type"))

@@ -34,7 +34,6 @@
       "enum": [
         "extractor",
         "model",
-        "legacy-model",
         "procedure",
         "steering",
         "retire",

@@ -32,9 +32,9 @@ import (
 // runner even though nothing is wrong. A hung workflow still fails, after this.
 const workflowTestTimeout = 2 * time.Minute
 
-// TestBankingLearningCycle is the banking learning loop on the V2 path: two
+// TestBankingLearningCycle is the banking learning loop: two
 // agents report the stale movement-event dedupe guide, one investigation
-// attempt runs InvestigateGapWorkflowV2 in Temporal's test environment, the
+// attempt runs InvestigateGapWorkflow in Temporal's test environment, the
 // deterministic extractor proposes eventId from the recorded Avro contract, a
 // human merges the pull request, publication promotes the merge, targeted
 // retrieval improves, and an operator rollback restores the previous release.
@@ -166,7 +166,7 @@ func bankingCycle(t *testing.T, link bool) {
 	var suite testsuite.WorkflowTestSuite
 	env := suite.NewTestWorkflowEnvironment()
 	env.SetTestTimeout(workflowTestTimeout)
-	env.RegisterWorkflow(workflows.InvestigateGapWorkflowV2)
+	env.RegisterWorkflow(workflows.InvestigateGapWorkflow)
 	env.RegisterActivity(activities)
 	const lifecycle = "events/movement-lifecycle.md"
 	env.RegisterDelayedCallback(func() {
@@ -191,7 +191,7 @@ func bankingCycle(t *testing.T, link bool) {
 		}
 		env.SignalWorkflow(workflows.SignalAttemptReview, false)
 	}, time.Minute)
-	env.ExecuteWorkflow(workflows.InvestigateGapWorkflowV2, workflows.InvestigationRun{Input: in})
+	env.ExecuteWorkflow(workflows.InvestigateGapWorkflow, workflows.InvestigationRun{Input: in})
 	if err := env.GetWorkflowError(); err != nil {
 		t.Fatal(err)
 	}

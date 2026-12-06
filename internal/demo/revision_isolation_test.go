@@ -22,6 +22,7 @@ import (
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/mcpserver"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/publication"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/publish"
+	"github.com/dipjyotimetia/agent-knowledge-factory/internal/retrieval"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/storage/postgres"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/testutil"
 	"github.com/google/uuid"
@@ -147,17 +148,14 @@ func Test24HTTPAndMCPUseTheActiveRelease(t *testing.T) {
 		t.Fatalf("scoped evaluator results=%d: %v", len(hits), err)
 	}
 
-	search := "/v1/search?q=pipeline+protocol"
-	for _, endpoint := range []string{knowledge, search} {
-		for _, revision := range []string{legacy, staged, "candidate:" + candidate, strings.Repeat("f", 40)} {
-			got := get(endpoint+"&revision="+url.QueryEscape(revision), "scoped")
-			if got.Code != http.StatusNotFound || strings.Contains(got.Body.String(), private) {
-				t.Errorf("inactive HTTP revision status=%d", got.Code)
-			}
+	for _, revision := range []string{legacy, staged, "candidate:" + candidate, strings.Repeat("f", 40)} {
+		got := get(knowledge+"&revision="+url.QueryEscape(revision), "scoped")
+		if got.Code != http.StatusNotFound || strings.Contains(got.Body.String(), private) {
+			t.Errorf("inactive HTTP revision status=%d", got.Code)
 		}
-		if got := get(endpoint+"&revision="+active, "scoped"); got.Code != http.StatusOK || !strings.Contains(got.Body.String(), active) {
-			t.Errorf("active HTTP revision status=%d", got.Code)
-		}
+	}
+	if got := get(knowledge+"&revision="+active, "scoped"); got.Code != http.StatusOK || !strings.Contains(got.Body.String(), active) {
+		t.Errorf("active HTTP revision status=%d", got.Code)
 	}
 	if got := get(knowledge, "other"); got.Code != http.StatusNotFound {
 		t.Errorf("cross-workspace HTTP status=%d", got.Code)
@@ -177,7 +175,8 @@ func Test24HTTPAndMCPUseTheActiveRelease(t *testing.T) {
 		}
 	}
 
-	server := mcpserver.New(mcpserver.Deps{WorkspaceID: workspace, ActorID: "owner", Reader: idx.Published(), Gaps: gaps.NewService(app)})
+	server := mcpserver.New(mcpserver.Deps{WorkspaceID: workspace, ActorID: "owner", Reader: idx.Published(),
+		Retrieval: retrieval.NewPublic(idx, retrieval.Engine{Config: retrieval.DefaultConfig()}), Gaps: gaps.NewService(app)})
 	left, right := mcp.NewInMemoryTransports()
 	if _, err := server.Connect(ctx, left, nil); err != nil {
 		t.Fatal(err)
@@ -188,14 +187,9 @@ func Test24HTTPAndMCPUseTheActiveRelease(t *testing.T) {
 	}
 	defer session.Close()
 	for _, revision := range []string{legacy, staged, "candidate:" + candidate} {
-		for name, args := range map[string]map[string]any{
-			"knowledge.get":    {"uri": uri, "revision": revision},
-			"knowledge.search": {"query": "pipeline protocol", "revision": revision},
-		} {
-			got, err := session.CallTool(ctx, &mcp.CallToolParams{Name: name, Arguments: args})
-			if err == nil && (got == nil || !got.IsError) {
-				t.Errorf("MCP %s read an inactive revision", name)
-			}
+		got, err := session.CallTool(ctx, &mcp.CallToolParams{Name: "knowledge.get", Arguments: map[string]any{"uri": uri, "revision": revision}})
+		if err == nil && (got == nil || !got.IsError) {
+			t.Error("MCP knowledge.get read an inactive revision")
 		}
 	}
 	for _, resource := range []string{"kb://scope/hidden", uri + "?revision=" + staged} {

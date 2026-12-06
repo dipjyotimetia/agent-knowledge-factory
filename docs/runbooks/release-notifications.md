@@ -24,7 +24,7 @@ a referenced variable is empty, and config load refuses a non-https URL, a URL
 with credentials or a literal secret.
 
 Turning notifications on makes promotion write an outbox row in the promotion
-transaction (`release_notifications`, migration 037). Releases promoted while
+transaction (`release_notifications`). Releases promoted while
 notifications were off are not notified.
 
 ## What a subscriber receives

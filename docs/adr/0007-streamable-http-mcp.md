@@ -46,3 +46,7 @@ Agents so far reached the factory through stdio MCP, which is a trusted local pr
 - Stateful sessions bound to `TokenInfo.UserID` (the SDK supports it): more surface (cap, expiry, resume, GET streams) for no capability this server needs.
 - Hand-written JWT verification: rejected in favour of the already-reviewed library with a restricted algorithm list.
 - Token introspection: a network call per request; not needed for self-contained JWTs.
+
+## Update (2026-12)
+
+`knowledge.search` no longer takes `revision`: it always reads the active release. `revision` on `knowledge.get` still must equal the active revision. Error bodies are `{code, message, request_id}`; the earlier `error` field was removed.

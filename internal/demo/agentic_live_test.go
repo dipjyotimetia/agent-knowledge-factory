@@ -37,8 +37,8 @@ func Test28DLiveAgenticAttemptSurvivesACrashAndReplays(t *testing.T) {
 	defer c.Close()
 	starter := workflows.AttemptStarter{Client: c, Store: f.store, Queue: workflows.AttemptQueue("kf28-live", f.ws)}
 	w := worker.New(c, starter.Queue, worker.Options{})
-	w.RegisterWorkflow(workflows.InvestigateGapWorkflowV2)
-	w.RegisterWorkflow(workflows.DrainInvestigationsWorkflowV2)
+	w.RegisterWorkflow(workflows.InvestigateGapWorkflow)
+	w.RegisterWorkflow(workflows.DrainInvestigationsWorkflow)
 	w.RegisterActivity(f.activities)
 	if err = w.Start(); err != nil {
 		t.Fatal(err)
@@ -88,5 +88,5 @@ func Test28DLiveAgenticAttemptSurvivesACrashAndReplays(t *testing.T) {
 		t.Fatalf("gap %+v %v", current, err)
 	}
 	prompts := model.allPrompts()
-	replay23(ctx, t, c, id, workflows.InvestigateGapWorkflowV2, gapObservedCanary, "deduplicate by `eventId`", strings.TrimSpace(prompts[:40]))
+	replay23(ctx, t, c, id, workflows.InvestigateGapWorkflow, gapObservedCanary, "deduplicate by `eventId`", strings.TrimSpace(prompts[:40]))
 }

@@ -25,7 +25,7 @@ learning:
       params_schema: movement-event-v1
 ```
 
-Off, nothing changes: the detector, hook, report builder and receipt sync are not installed, and `procedure-opportunity` stays a reserved kind that is never claimed. The worker (`factory-worker`) installs them through `procedure.Enable`. `factoryd` and `kfactory` install the hook so they can show a candidate's procedure detail. Setting it on needs the migration `017_procedure_mining.sql`.
+Off, nothing changes: the detector, hook, report builder and receipt sync are not installed, and `procedure-opportunity` stays a reserved kind that is never claimed. The worker (`factory-worker`) installs them through `procedure.Enable`. `factoryd` and `kfactory` install the hook so they can show a candidate's procedure detail.
 
 ## What counts as a run
 
@@ -79,9 +79,9 @@ The review shows support runs, distinct actors, counterexamples, competing patte
 
 `procedure_synthesis_receipts` has one row per candidate: `pending`, `abstained`, `proposed`, `rejected` or `merged`, the proposal and target paths, the support and counterexample counts at the time, and a source digest list. It is derived from the gap, proposal and merge state on each scan. A counterexample of the same pattern after a merge is counted as a recurrence and does not reopen anything by itself. `effectiveness` is `unmeasured` until replay evaluation (KF-35).
 
-## Migration and rollback
+## Turning it off
 
-`017_procedure_mining.sql` is additive: three tables with forced row-level security, a guard trigger on resolution, and a wider `curator_decisions.method` check that adds `procedure`. No existing row changes. To turn the feature off set `procedure_mining_enabled: false`. Existing candidates, links and receipts stay, nothing new is claimed, and the worker stops syncing receipts. Rolling the schema back means dropping the three tables and restoring the earlier method check, which is safe only while no `procedure` decision exists.
+The three tables (forced row-level security, a guard trigger on resolution) and the `procedure` curator method are part of the baseline schema. To turn the feature off set `procedure_mining_enabled: false`. Existing candidates, links and receipts stay, nothing new is claimed, and the worker stops syncing receipts.
 
 ## Limits
 

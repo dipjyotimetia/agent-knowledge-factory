@@ -77,7 +77,7 @@ This is not OAuth and not for any shared network. Loopback origins are accepted 
 
 ## Migrating from stdio
 
-Stdio keeps working unchanged and has no experience tool. To move an agent to remote: create its allowlist entry (use the same `actor_id` as its `stdio.actor_id` so its history continues), give it an OAuth client and the scopes it needs, point its MCP client at `https://<host>/mcp`. `workspace_id` in tool arguments is optional and, if sent, must match the credential. `knowledge.report_gap` no longer requires `workspace_id`. Error text for unknown failures is now generic; stable codes are unchanged.
+Stdio keeps working unchanged and has no experience tool. To move an agent to remote: create its allowlist entry (use the same `actor_id` as its `stdio.actor_id` so its history continues), give it an OAuth client and the scopes it needs, point its MCP client at `https://<host>/mcp`. `workspace_id` in tool arguments is optional and, if sent, must match the credential. `knowledge.report_gap` does not require `workspace_id`. Error text for unknown failures is generic; clients branch on the stable codes.
 
 ## Operating notes
 

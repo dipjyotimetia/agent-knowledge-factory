@@ -25,7 +25,7 @@ flowchart LR
 
 Each process serves one workspace. Agents read only the active release of their workspace, so changes in open pull requests stay out of search. The worker turns agent-reported gaps, repeated failures found in experience events, and human feedback into investigations. The curator grounds every edit in a pinned evidence span or abstains, and a person merges the pull request in GitHub. Skills are never auto-merged. Auto-merge of other knowledge is opt-in and off by default ([ADR 0009](docs/adr/0009-non-skill-auto-merge.md)). Publication re-reads the merged tree, runs the release gate and promotes it. Publication control (hold, rollback, resume, quarantine) is available only to an operator on the local CLI. Dashed edges are opt-in.
 
-An unstamped binary reports version `dev`. A release tag stamps that tag into the binaries and the container image. See [upgrade notes](docs/upgrade-review-fixes.md).
+An unstamped binary reports version `dev`. A release tag stamps that tag into the binaries and the container image. See the [release checklist](docs/release-checklist.md).
 
 Git holds the approved OKF concepts, Agent Skills, and data-access pages. PostgreSQL holds operational state and a rebuildable search index. Neither a graph database nor a model reranker is used: relationships are explicit rows, and a ranking change needs a held-out gain first ([ADR 0002](docs/adr/0002-knowledge-storage.md), [ADR 0006](docs/adr/0006-retrieval-sections-and-vector.md)). The banking repository, `dipjyotimetia/distributed-systems`, is a read-only evidence source.
 
@@ -52,11 +52,11 @@ With the test database configured, run the learning-cycle integration test.
 go test ./internal/demo -run '^TestBankingLearningCycle$' -count=1
 ```
 
-Two agents report stale movement-event deduplication guidance, and the second report is linked as a duplicate. `InvestigateGapWorkflowV2` runs the bounded curator, which grounds its edit in a recorded Avro contract and proposes changing the key from `movementId` to `eventId`. The test simulates a human merge, confirms search sees the correction only after the publication service publishes it, checks targeted retrieval improvement with no critical regression, and then uses an operator rollback to restore the original revision. The test uses PostgreSQL and runs with recorded evidence, an in-memory publisher, and Temporal's test environment.
+Two agents report stale movement-event deduplication guidance, and the second report is linked as a duplicate. `InvestigateGapWorkflow` runs the bounded curator, which grounds its edit in a recorded Avro contract and proposes changing the key from `movementId` to `eventId`. The test simulates a human merge, confirms search sees the correction only after the publication service publishes it, checks targeted retrieval improvement with no critical regression, and then uses an operator rollback to restore the original revision. The test uses PostgreSQL and runs with recorded evidence, an in-memory publisher, and Temporal's test environment.
 
-### V2 showcase
+### Banking showcase
 
-`make demo-v2` runs six synthetic scenarios (contract evolution, a mined test procedure, workflow behaviour, data access and drift, adversarial policy, publication recovery) through the public flows against PostgreSQL under the RLS application role, and writes `demo-out/demo-report.json` and a Markdown summary of what it measured. It needs no credential and no network. It is a synthetic fixture run, not a live LLM benchmark. See the [showcase runbook](docs/runbooks/banking-showcase.md), the [banking README](examples/banking/README.md) for the diagram and walkthrough, and the [V2 release checklist](docs/release-checklist-v2.md).
+`make demo-v2` runs six synthetic scenarios (contract evolution, a mined test procedure, workflow behaviour, data access and drift, adversarial policy, publication recovery) through the public flows against PostgreSQL under the RLS application role, and writes `demo-out/demo-report.json` and a Markdown summary of what it measured. It needs no credential and no network. It is a synthetic fixture run, not a live LLM benchmark. See the [showcase runbook](docs/runbooks/banking-showcase.md), the [banking README](examples/banking/README.md) for the diagram and walkthrough, and the [release checklist](docs/release-checklist.md).
 
 ## Documentation
 
@@ -66,7 +66,7 @@ Two agents report stale movement-event deduplication guidance, and the second re
 - [OpenAPI 3.1 spec](schemas/openapi.yaml) for every `/v1` route, its auth scheme, request and response shapes and the single error shape (`code`, `message`, `request_id`).
 - [Release notifications](docs/runbooks/release-notifications.md) (signed webhooks when a release publishes) and the [review SLA](docs/runbooks/review-sla.md) (escalation of a pull request waiting for review). Both are off unless configured.
 - [Security](docs/security.md) and the [GitHub App runbook](docs/runbooks/github-app.md) before configuring a live knowledge repository or credentials.
-- [Architecture decisions](docs/adr/), and [evaluation](docs/evaluation.md) for design context and coverage. The `specs/` directory holds the historical KF-01 to KF-38 implementation specs.
-- [Banking showcase runbook](docs/runbooks/banking-showcase.md) and the [V2 release checklist](docs/release-checklist-v2.md).
+- [Architecture decisions](docs/adr/), and [evaluation](docs/evaluation.md) for design context and coverage.
+- [Banking showcase runbook](docs/runbooks/banking-showcase.md) and the [release checklist](docs/release-checklist.md).
 
 Licensed under [Apache-2.0](LICENSE).

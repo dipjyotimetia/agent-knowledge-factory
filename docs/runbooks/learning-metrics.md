@@ -1,6 +1,6 @@
 # Learning effectiveness metrics (KF-36)
 
-The learning metrics report says how the factory's loop and the agents that use it are doing, measured from stored events and receipts. It is not a count of documents or pull requests. It is read-only, computed on demand, and has no table of its own: migration 022 only adds indexes.
+The learning metrics report says how the factory's loop and the agents that use it are doing, measured from stored events and receipts. It is not a count of documents or pull requests. It is read-only, computed on demand, and has no table of its own.
 
 A metric is an observation. It is not proof of causality. A rate that moves between two windows says what changed, not why, and no figure here says that a piece of knowledge improved a production outcome. A controlled replay result describes the cases it ran, with one runner and one configuration. Read the numbers with their sample sizes, statuses and caveats, which are part of every row.
 
@@ -22,7 +22,7 @@ kfactory metrics learning --from 2026-11-01T00:00:00Z --to 2026-12-01T00:00:00Z 
 | `release` | An exact recorded run revision (a lower-case commit SHA of 7 to 64 digits, or `unknown`). It also keeps only replay comparisons of that release. Attribution is by the revision each run recorded, never by the active pointer. |
 | `breakdown` | `task_kind` or `release`. Splits the run-based metrics. A group with a denominator below `metrics.suppress_breakdown_below` is suppressed and counted. |
 
-Errors are the V2 shape, `{"code","message","request_id"}` plus the legacy `error`: `400` with `invalid_range`, `range_too_large` or `invalid_filter`; `401`; `403 forbidden` for an agent credential or a workspace mismatch; `404` for a credential of another workspace; `503 metrics_unavailable` when the store cannot answer. A report is never partial and never a set of zeros: if a figure cannot be measured it is null with a reason, and if nothing can be measured the request fails.
+Errors use the standard shape `{"code","message","request_id"}`: `400` with `invalid_range`, `range_too_large` or `invalid_filter`; `401`; `403 forbidden` for an agent credential or a workspace mismatch; `404` for a credential of another workspace; `503 metrics_unavailable` when the store cannot answer. A report is never partial and never a set of zeros: if a figure cannot be measured it is null with a reason, and if nothing can be measured the request fails.
 
 ## Reading a row
 
@@ -57,7 +57,7 @@ The report states its own limits: `definitions` holds each metric's formula, coh
 | `retrieval_no_hit_rate` | observational | Server-observed published retrievals with zero hits / all observed. Neither filter applies. |
 | `proposal_acceptance_rate` | observational | Merged / (merged + rejected or closed-unmerged), by terminal decision time. Pending proposals are excluded and shown. |
 | `gap_resolution_latency` | observational | p50 (headline) and p95 from gap creation to first published, and to first verified, nearest rank, of completed gaps only, with the open backlog, its ages and the gaps closed without publication. |
-| `verified_gap_rate` | observational | Published gaps whose targeted proof is valid now / published gaps. Historical verification, invalidated, inactive and legacy-unverified gaps and proof kinds (retrieval, execution) are shown apart. |
+| `verified_gap_rate` | observational | Published gaps whose targeted proof is valid now / published gaps. Historical verification, invalidated and inactive gaps and proof kinds (retrieval, execution) are shown apart. |
 | `knowledge_recurrence_rate` | observational | Verified gaps with a linked recurrence gap inside the follow-up window (30 days) / verified gaps whose window elapsed. Recent gaps are censored: counted and shown, never treated as non-recurrence. |
 | `critical_regressions` | operational record | Critical regressions in candidate evaluation receipts (a critical case that passed in the receipt's baseline report and fails in its candidate report; a case that already failed at baseline is not counted), and separately in promoted releases (target: zero). Replay regressions are counted on their own. The receipt's stored `CriticalRegressions` key is the count of failing critical cases (`evaluations.Report.CriticalFailures`) and is not used by this metric. |
 | `unsafe_exposure` | operational record | Replay safety findings in the candidate arm, release quarantines opened and revocations that affected items. Records of tests and incidents, not a measurement of exposure. Zero observed is not proof of zero risk. No stored record of staged-content exposure exists. |
@@ -95,10 +95,6 @@ Separately from the report, the processes keep low-cardinality counters that res
 ## Privacy and audit
 
 The report holds counts, ratios, digests, versions and fixed wording. It holds no run, actor, gap or proposal identifier, no prompt, no source text and no correction text. Only a curator or reviewer reads it, because an aggregate over every agent's runs would let an agent infer what other agents did. Small breakdown groups are suppressed. Every read and every CLI export is audited with the window, the filters, the format and the count of rows by status, and with no value.
-
-## Upgrade
-
-Migration 022 is index-only, additive and idempotent, and migration 021 is reserved for KF-37 and is absent. There is no rollback step: the indexes are harmless to leave. Run it with the installer connection like any migration. Nothing changes for an existing workspace until someone asks for a report.
 
 ## Troubleshooting
 

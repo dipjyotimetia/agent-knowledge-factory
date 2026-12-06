@@ -108,7 +108,7 @@ Workflow history carries identifiers only. A decision appends a content-free `cu
 - **Restart.** The attempt lease fences every ledger write. A restarted activity loads the ledger, replays completed steps without calling the provider and continues. An interrupted call stays counted.
 - **Cancellation** is an error, not an abstention. The attempt resumes later.
 - **Failure is visible.** The gap's event history shows `insufficient-evidence` with `budget-exhausted:model-calls`, `model-unavailable`, `invalid-model-output`, `forbidden-tool`, `scope-violation`, `unsafe-output`, `validation-failed`, `secondary-only`, `conflicting-sources` or `no-curator-configured`.
-- **Upgrade.** Migration 014 is additive. The old model advisor is no longer started by `AKF_MODEL_API_KEY` alone. An installation that relied on it must add the `curation.model` block. An installation that relied on the implicit `movement-dedupe-key` rule must list it in `curation.rules`. The banking sample already does. Unset KF-28 fields are omitted from the policy digest, so queued attempts keep their policy version.
+- **Configuration is explicit.** `AKF_MODEL_API_KEY` alone starts no model: the workspace needs a `curation.model` block. A deterministic rule such as `movement-dedupe-key` runs only when it is listed in `curation.rules`. The banking sample lists it.
 
 ## Adding a proposal kind (KF-29 to 33)
 

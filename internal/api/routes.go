@@ -29,7 +29,7 @@ var (
 	feedbackDenied     = afterWorkspace(coded("this credential may not use this feedback route"))
 	executionsDenied   = afterWorkspace(coded("this credential may not read execution evaluations"))
 	learningDenied     = afterWorkspace(coded("this credential may not read learning candidates"))
-	legacyForbidden    = legacy("forbidden")
+	plainForbidden     = coded("forbidden")
 	learningMetricDeny = func(w http.ResponseWriter, r *http.Request) {
 		telemetry.LearningReports.Inc("api", "forbidden")
 		afterWorkspace(coded("this credential may not read learning metrics"))(w, r)
@@ -48,15 +48,15 @@ var routePolicies = map[string]routePolicy{
 	"GET /v1/knowledge":                     {roles: everyRole},
 	"POST /v1/context":                      {roles: everyRole},
 	"GET /v1/gaps":                          {roles: everyRole},
-	"POST /v1/gaps":                         {roles: agentOrCurator, deny: afterWorkspace(legacy("gap intake requires an agent or curator credential"))},
+	"POST /v1/gaps":                         {roles: agentOrCurator, deny: afterWorkspace(coded("gap intake requires an agent or curator credential"))},
 	"GET /v1/gaps/{id}":                     {roles: everyRole},
-	"POST /v1/gaps/{id}/approval":           {roles: curatorOrReviewer, deny: legacy("reviewer or curator role required")},
-	"GET /v1/proposals":                     {roles: curatorOrReviewer, deny: legacyForbidden},
-	"GET /v1/evaluations":                   {roles: curatorOrReviewer, deny: legacyForbidden},
+	"POST /v1/gaps/{id}/approval":           {roles: curatorOrReviewer, deny: coded("reviewer or curator role required")},
+	"GET /v1/proposals":                     {roles: curatorOrReviewer, deny: plainForbidden},
+	"GET /v1/evaluations":                   {roles: curatorOrReviewer, deny: plainForbidden},
 	"GET /v1/evaluations/executions":        {roles: curatorOrReviewer, deny: executionsDenied},
 	"GET /v1/evaluations/executions/{id}":   {roles: curatorOrReviewer, deny: executionsDenied},
 	"GET /v1/metrics/learning":              {roles: curatorOrReviewer, deny: learningMetricDeny},
-	"GET /v1/review":                        {roles: curatorOrReviewer, deny: legacyForbidden},
+	"GET /v1/review":                        {roles: curatorOrReviewer, deny: plainForbidden},
 	"POST /v1/experience/events":            {roles: onlyAgent, deny: experienceDenied},
 	"GET /v1/experience/runs":               {roles: agentOrCurator, deny: experienceDenied},
 	"GET /v1/experience/runs/{run_id}":      {roles: agentOrCurator, deny: experienceDenied},
@@ -136,10 +136,7 @@ func (s *Server) enforce(pattern string, next http.Handler) http.Handler {
 	})
 }
 
-func legacy(message string) func(http.ResponseWriter, *http.Request) {
-	return func(w http.ResponseWriter, _ *http.Request) { writeError(w, http.StatusForbidden, message) }
-}
-
+// coded refuses with 403 forbidden and a fixed message.
 func coded(message string) func(http.ResponseWriter, *http.Request) {
 	return func(w http.ResponseWriter, _ *http.Request) {
 		writeCoded(w, http.StatusForbidden, "forbidden", message)

@@ -148,8 +148,8 @@ func Test25LiveRollbackSurvivesWorkerRestartAndResume(t *testing.T) {
 			Workspace: ws, Gaps: gapStore, DB: app, Publication: svc, Publisher: forge,
 			Rules: []curator.Rule{curator.BankingDedupeRule()}, Evidence: []curator.Evidence(evidence)}}
 		w := worker.New(c, starter.Queue, worker.Options{})
-		w.RegisterWorkflow(workflows.InvestigateGapWorkflowV2)
-		w.RegisterWorkflow(workflows.DrainInvestigationsWorkflowV2)
+		w.RegisterWorkflow(workflows.InvestigateGapWorkflow)
+		w.RegisterWorkflow(workflows.DrainInvestigationsWorkflow)
 		w.RegisterActivity(activities)
 		if err := w.Start(); err != nil {
 			t.Fatal(err)
@@ -158,7 +158,7 @@ func Test25LiveRollbackSurvivesWorkerRestartAndResume(t *testing.T) {
 	}
 	drain := func() {
 		t.Helper()
-		run, err := c.ExecuteWorkflow(ctx, client.StartWorkflowOptions{TaskQueue: starter.Queue}, workflows.DrainInvestigationsWorkflowV2,
+		run, err := c.ExecuteWorkflow(ctx, client.StartWorkflowOptions{TaskQueue: starter.Queue}, workflows.DrainInvestigationsWorkflow,
 			workflows.DrainInvestigationsInput{WorkspaceID: ws})
 		if err != nil {
 			t.Fatal(err)
