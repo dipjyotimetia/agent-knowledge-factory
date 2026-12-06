@@ -14,10 +14,12 @@
 ```bash
 make db-init
 export AKF_TEST_ADMIN_DSN="postgres:///akf?host=/var/run/postgresql&sslmode=disable"
+# Optional: the app role defaults to postgres://akf_app:akf@127.0.0.1:5432/akf?sslmode=disable
+export AKF_TEST_APP_DSN="postgres://akf_app:akf@127.0.0.1:5432/akf?sslmode=disable"
 make test
 ```
 
-GitHub Actions sets `AKF_TEST_ADMIN_DSN` to the Postgres 19 service started by the workflow. No Temporal server is required for `make test`.
+`AKF_TEST_OPERATOR_DSN` overrides the operator role in the same way. GitHub Actions sets `AKF_TEST_ADMIN_DSN` to the Postgres 19 service started by the workflow. No Temporal server is required for `make test`.
 
 ## Compose
 

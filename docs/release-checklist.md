@@ -20,7 +20,7 @@ Tick a box when the stated evidence has been looked at. Where the evidence is a 
 
 | Invariant | Evidence | Checked |
 |---|---|---|
-| No alternative publication pointer writes | Only `internal/publication` writes `published_sha`, the active release and the generation. Search: `grep -rn "published_sha" internal cmd --include='*.go'` and read every writer; `Test25...` and `Test31E...` cover promotion, rollback and revocation fences | [ ] |
+| No alternative publication pointer writes | Only `internal/publication` writes `published_sha`, the active release and the generation in production. `internal/index` also writes `published_sha`, but only behind `index.NewFixture`, which only tests construct. Search: `grep -rn "published_sha" internal cmd --include='*.go'` and read every writer; `Test25...` and `Test31E...` cover promotion, rollback and revocation fences | [ ] |
 | No candidate reads from public routes | `retrieval.Public` has no candidate or revision capability (`Test34...` capability tests, `Test38E` `E-03`, `E-04`). A public read that names a private SHA or candidate ID returns no content | [ ] |
 | No trace path opens in the worker | `trace_ref` is an opaque ID resolved from the database; `Test24...` and `Test38E` `E-02` | [ ] |
 | No global feedback consumption | Feedback is linked, never consumed (`Test29A`, `Test38B` `B-02`) | [ ] |
