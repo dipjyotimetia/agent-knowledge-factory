@@ -14,9 +14,9 @@ rollback, resume, quarantine) is in the [rollback and recovery runbook](rollback
   PR. Use `kfactory curate --resume <attempt-id>` to resume an exact parked
   review. The command fails if no slot is available. An externally merged PR
   remains recoverable by publication while its investigation is parked.
-- Model reservations and PR requests are written before their external calls.
-  A timeout or lost response can use a reserved model call again only within
-  the configured budget. A PR retry verifies repository, deterministic branch,
+- Curator budget reservations (`curator_budgets`) and PR requests are written
+  before their external calls. An interrupted model call stays counted, and a
+  retry takes a new reservation within the attempt's budget. A PR retry verifies repository, deterministic branch,
   pinned parent and full tree. If retries exhaust while a PR may exist, inspect
   the saved operation and branch before taking any manual action. The system
   blocks a fresh attempt for that gap while the external result is ambiguous. A confirmed stale-base preflight waits for a new release and requeues the gap.

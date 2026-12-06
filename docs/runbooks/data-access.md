@@ -96,7 +96,6 @@ Codes: `schema-version`, `missing-field`, `unknown-field`, `invalid-type`, `size
 |---|---|---|
 | `kfactory validate <tree>` | the full structural check, with codes and paths. Exit status 1 on an error. | no. It prints `registry-unchecked`. |
 | Proposal gate (`curator.GroundEdits`, every proposal path) | structure, content and the review state of the resulting file, whole-bundle id uniqueness, and that each new normative value is inside a verified authoritative quote | no |
-| `Steps.vetProposal` (before the pull request, and on every head update) | the proposed tree | yes when source enforcement is on |
 | Publication evaluation (`publication.Service`) | the candidate tree, before the retrieval evaluation | yes, with `EnforceSources` (production wiring) |
 | Index staging | structure and content. A contract that fails is not indexed. | no |
 | Read (`knowledge.search`, `knowledge.get`) | scope, classification, review window and the source decision, in the read statement | via `knowledge_source_links` |
@@ -127,11 +126,11 @@ It abstains, with the reason in `reason_detail`, when evidence is missing: `no-d
 - `index.Hit.DataAccess` and `index.Item.DataAccess` (`*dataaccess.View`) are the retrieval surface. The raw form is `knowledge_items.metadata->'data_access'`, with `data_access_expires_at` beside it.
 - `sources.Store.DataAccessRegistry` and `sources.DataAccessRegistryTx` build the registry snapshot. `sources.ContractLocation(resource)` is the link location (`contract://<resource_id>`) of a contract's `source_ref` in `knowledge_source_links`.
 - `curator.DataAccessGate` carries the registry and policy into `GroundEnv`, `BuildEnv` and `Request`.
-- There is no migration. Migration number 018 is unused.
+- Contracts have no table of their own. They live in the item metadata of the index.
 
 ## Limits
 
-- `kfactory validate` does not consult the registry. Source checks run at the proposal gate and at publication.
+- `kfactory validate` does not consult the registry. Source checks run at publication (`publication.Service`) only.
 - The registry decision is the source-level KF-31 decision. A contract is "approved" when its sources are shareable now and a human merged it. Classification by path (`contract` or `policy`) is checked for machine proposals by the evidence gate, not for a human pull request.
 - A contract describes one operation. Parameter schemas are a subset. Pagination, streaming and result shape are described by `validation.checks` names only.
 - A page holds exactly one contract.

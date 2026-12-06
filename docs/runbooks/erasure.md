@@ -23,7 +23,7 @@ It then records an `erasure_requests` row and an `erasure-applied` audit event.
 The row holds the kind, a per-row salt, `sha256(salt || kind || 0x1f || value)`
 (the term lower-cased; a source object as `source_id 0x1f location`), the reason
 code, the actor, the row keys it touched (ids and section digests) and counts. It
-never holds the value. The ledger is immutable for every role and never deleted.
+never holds the value. Ledger rows are immutable except `reapplied_at`, which only the operator role sets, and are never deleted.
 The digest lets someone who already knows the value confirm it was erased; a
 short or guessable value can be confirmed by brute force, so treat the ledger as
 confidential.
