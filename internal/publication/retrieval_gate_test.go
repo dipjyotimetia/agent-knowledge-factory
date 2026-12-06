@@ -80,24 +80,24 @@ func Test34DGateRejectsABenchmarkRegressionOfTheCandidate(t *testing.T) {
 
 // 34-D: the benchmark and the ranking configuration are part of what a receipt
 // was evaluated against. Adding the benchmark or changing the ranking changes
-// the dataset or evaluator digest, so an old receipt is not reused, while the
-// default configuration keeps its earlier evaluator identifier.
+// the dataset or evaluator digest, so an old receipt is not reused. Every
+// configuration, the default included, uses the v3 evaluator identifier.
 func Test34DReceiptsBindTheBenchmarkAndTheRankingConfiguration(t *testing.T) {
 	svc, _, _ := publicationFixture(t)
 	plainDataset, _, err := svc.dataset()
 	if err != nil {
 		t.Fatal(err)
 	}
-	legacy := svc.evaluator()
-	if want := Digest(fmt.Appendf(nil, "retrieval-v2/top-3/hybrid=%t", false)); legacy != want {
-		t.Fatalf("the default evaluator identifier changed: %s", legacy)
+	plain := svc.evaluator()
+	if want := Digest(fmt.Appendf(nil, "retrieval-v3/top-3/%s/bench=false", retrieval.DefaultConfig().Digest())); plain != want {
+		t.Fatalf("the default evaluator identifier is not the v3 form: %s", plain)
 	}
 	svc.RetrievalCasesPath = gateBenchmark(t)
 	withBench, _, err := svc.dataset()
 	if err != nil || withBench == plainDataset {
 		t.Fatalf("the dataset digest ignores the benchmark: %v", err)
 	}
-	if svc.evaluator() == legacy {
+	if svc.evaluator() == plain {
 		t.Fatal("the evaluator identifier ignores the benchmark")
 	}
 	benchEvaluator := svc.evaluator()

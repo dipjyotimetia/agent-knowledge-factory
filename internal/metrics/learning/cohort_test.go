@@ -97,7 +97,7 @@ func Test36ALatencyBacklogAndRecurrenceAreExact(t *testing.T) {
 	counts(t, lat, map[string]int64{"cohort_gaps": 12, "gaps_published": 7, "gaps_verified": 6, "closed_without_publication": 1, "open_backlog": 4})
 	rec := find(t, rep, learning.KnowledgeRecurrenceRate, nil)
 	counts(t, rec, map[string]int64{"verified_gaps_in_window": 5, "verified_gaps_follow_up_elapsed": 4, "recurred_within_follow_up": 1,
-		"censored_follow_up_not_elapsed": 1, "censored_with_recurrence_so_far": 1, "legacy_unverified_excluded": 1, "follow_up_days": 30})
+		"censored_follow_up_not_elapsed": 1, "censored_with_recurrence_so_far": 1, "follow_up_days": 30})
 }
 
 // 36-D: cohorts that differ in dataset, configuration, model or mode are never

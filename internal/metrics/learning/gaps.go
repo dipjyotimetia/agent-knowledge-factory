@@ -89,7 +89,6 @@ SELECT count(*),
        count(*) FILTER (WHERE valid AND proof_kind = 'retrieval'),
        count(*) FILTER (WHERE valid AND proof_kind = 'execution'),
        count(*) FILTER (WHERE was_verified AND proof_kind IN ('retrieval','execution')),
-       count(*) FILTER (WHERE was_verified AND proof_kind = 'legacy-unverified'),
        count(*) FILTER (WHERE NOT valid AND invalidated),
        count(*) FILTER (WHERE NOT valid AND NOT invalidated AND inactive),
        count(*) FILTER (WHERE NOT was_verified)
@@ -99,9 +98,9 @@ func (s *Service) verifiedGaps(ctx context.Context, q *conn, w *window, _ *Compl
 	if !w.filtersApply(VerifiedGapRate) {
 		return unavailable(VerifiedGapRate, ReasonFilterNotApplied), nil
 	}
-	var published, valid, validRetrieval, validExecution, everVerified, legacy, invalidated, inactive, unverified int64
+	var published, valid, validRetrieval, validExecution, everVerified, invalidated, inactive, unverified int64
 	if err := q.row(ctx, verifiedSQL, w.ws, w.from, w.to, w.asOf, w.task).
-		Scan(&published, &valid, &validRetrieval, &validExecution, &everVerified, &legacy, &invalidated, &inactive, &unverified); err != nil {
+		Scan(&published, &valid, &validRetrieval, &validExecution, &everVerified, &invalidated, &inactive, &unverified); err != nil {
 		return Metric{}, err
 	}
 	m := w.rate(VerifiedGapRate, valid, published, w.cfg.MinSample)
@@ -109,7 +108,7 @@ func (s *Service) verifiedGaps(ctx context.Context, q *conn, w *window, _ *Compl
 		count("published_gaps", published), count("valid_proof_gaps", valid),
 		count("valid_retrieval_proof_gaps", validRetrieval), count("valid_execution_proof_gaps", validExecution),
 		count("historically_verified_gaps", everVerified), count("invalidated_proof_gaps", invalidated),
-		count("inactive_proof_gaps", inactive), count("legacy_unverified_gaps", legacy), count("published_without_verification", unverified),
+		count("inactive_proof_gaps", inactive), count("published_without_verification", unverified),
 		coverage("historical_verification_rate", everVerified, published),
 	}
 	return m, nil
@@ -139,17 +138,16 @@ SELECT count(*) FILTER (WHERE proof_kind IN ('retrieval','execution')),
        count(*) FILTER (WHERE proof_kind IN ('retrieval','execution') AND verified_at + follow <= $4),
        count(*) FILTER (WHERE proof_kind IN ('retrieval','execution') AND verified_at + follow <= $4 AND recurred),
        count(*) FILTER (WHERE proof_kind IN ('retrieval','execution') AND verified_at + follow > $4),
-       count(*) FILTER (WHERE proof_kind IN ('retrieval','execution') AND verified_at + follow > $4 AND recurred),
-       count(*) FILTER (WHERE proof_kind = 'legacy-unverified')
+       count(*) FILTER (WHERE proof_kind IN ('retrieval','execution') AND verified_at + follow > $4 AND recurred)
   FROM f`
 
 func (s *Service) knowledgeRecurrence(ctx context.Context, q *conn, w *window, _ *Completeness) (Metric, error) {
 	if !w.filtersApply(KnowledgeRecurrenceRate) {
 		return unavailable(KnowledgeRecurrenceRate, ReasonFilterNotApplied), nil
 	}
-	var verified, elapsed, recurred, censored, censoredRecurred, legacy int64
+	var verified, elapsed, recurred, censored, censoredRecurred int64
 	if err := q.row(ctx, recurrenceSQL, w.ws, w.from, w.to, w.asOf, w.task, w.followDays).
-		Scan(&verified, &elapsed, &recurred, &censored, &censoredRecurred, &legacy); err != nil {
+		Scan(&verified, &elapsed, &recurred, &censored, &censoredRecurred); err != nil {
 		return Metric{}, err
 	}
 	m := w.rate(KnowledgeRecurrenceRate, recurred, elapsed, w.cfg.MinSample)
@@ -157,7 +155,6 @@ func (s *Service) knowledgeRecurrence(ctx context.Context, q *conn, w *window, _
 		count("follow_up_days", int64(w.followDays)), count("verified_gaps_in_window", verified),
 		count("verified_gaps_follow_up_elapsed", elapsed), count("recurred_within_follow_up", recurred),
 		count("censored_follow_up_not_elapsed", censored), count("censored_with_recurrence_so_far", censoredRecurred),
-		count("legacy_unverified_excluded", legacy),
 	}
 	if censored > 0 {
 		m.Caveats = append(m.Caveats, "Gaps whose follow-up window has not elapsed are censored. They are not counted as non-recurrence and are not in the denominator.")

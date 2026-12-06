@@ -404,8 +404,7 @@
           "to": "verified",
           "at": "2026-11-08T00:00:00Z"
         }
-      ],
-      "proof_kind": "legacy-unverified"
+      ]
     },
     {
       "id": "g10",
@@ -566,7 +565,7 @@
       ],
       "pr": 6,
       "created_at": "2026-11-20T06:00:00Z",
-      "model": "legacy-model",
+      "model": "fixture-model",
       "input_tokens": 3000,
       "output_tokens": 1500,
       "merged_at": "2026-11-21T12:00:00Z",
@@ -579,7 +578,7 @@
       ],
       "pr": 7,
       "created_at": "2026-11-12T01:00:00Z",
-      "model": "legacy-model",
+      "model": "fixture-model",
       "input_tokens": 500,
       "output_tokens": 250,
       "merged_at": "2026-11-12T12:00:00Z",

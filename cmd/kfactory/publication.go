@@ -256,13 +256,13 @@ func printStatus(out io.Writer, st publication.Status) {
 	if st.RetrievalUnavailable {
 		retrieval = "unavailable"
 	}
-	fmt.Fprintf(out, "retrieval %s\nlegacy_unverified %t\n", retrieval, st.LegacyUnverified)
+	fmt.Fprintf(out, "retrieval %s\n", retrieval)
 	fmt.Fprintf(out, "pending_operations %s\n", none(strings.Join(st.PendingOperations, ",")))
 	for _, q := range st.Quarantines {
 		fmt.Fprintf(out, "quarantine %s %s resolved=%t\n", q.SHA, q.ReasonCode, q.Resolved)
 	}
-	fmt.Fprintf(out, "proofs effective=%d inactive=%d invalidated=%d legacy_unverified=%d\n",
-		st.Proofs.Effective, st.Proofs.Inactive, st.Proofs.Invalidated, st.Proofs.LegacyUnverified)
+	fmt.Fprintf(out, "proofs effective=%d inactive=%d invalidated=%d\n",
+		st.Proofs.Effective, st.Proofs.Inactive, st.Proofs.Invalidated)
 }
 
 func newPublicationHold() *cobra.Command {

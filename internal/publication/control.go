@@ -377,17 +377,15 @@ func (c *Control) Hold(ctx context.Context, req ControlRequest) (ControlResult, 
 
 // Status is a content-free view of the persisted control state.
 type Status struct {
-	Workspace         string
-	Mode              string
-	Generation        int64
-	HoldReasonCode    string
-	HoldActor         string
-	HeldAt            *time.Time
-	ActiveSHA         string
-	ActiveReleaseID   string
-	LastSafeReleaseID string
-	// LegacyUnverified means a pointer exists with no verified release behind it.
-	LegacyUnverified     bool
+	Workspace            string
+	Mode                 string
+	Generation           int64
+	HoldReasonCode       string
+	HoldActor            string
+	HeldAt               *time.Time
+	ActiveSHA            string
+	ActiveReleaseID      string
+	LastSafeReleaseID    string
 	RetrievalUnavailable bool
 	HeadSHA              string
 	// HeadError is a stable code when the forge head could not be resolved.
@@ -407,9 +405,9 @@ type QuarantineStatus struct {
 	Resolved bool
 }
 
-// ProofCounts separates current proof from historical and legacy proof.
+// ProofCounts separates current proof from historical proof.
 type ProofCounts struct {
-	Effective, Inactive, Invalidated, LegacyUnverified int
+	Effective, Inactive, Invalidated int
 }
 
 // Status returns persisted control state and best-effort forge head. It works
@@ -425,7 +423,6 @@ func (s *Service) Status(ctx context.Context) (Status, error) {
 			return err
 		}
 		st.ActiveReleaseID = releaseID
-		st.LegacyUnverified = st.ActiveSHA != "" && releaseID == ""
 		rows, err := tx.Query(ctx, `SELECT id::text FROM publication_operations WHERE workspace_id=$1
             AND state IN ('queued','validating','staged') ORDER BY created_at,id LIMIT 50`, s.Workspace)
 		if err != nil {
@@ -463,10 +460,9 @@ func (s *Service) Status(ctx context.Context) (Status, error) {
 		return tx.QueryRow(ctx, `SELECT
             count(*) FILTER (WHERE e.effect='effective'),
             count(*) FILTER (WHERE e.effect='inactive'),
-            count(*) FILTER (WHERE e.effect='invalidated'),
-            (SELECT count(*) FROM gap_reports g WHERE g.workspace_id=$1 AND g.state='verified' AND g.proof_kind='legacy-unverified')
+            count(*) FILTER (WHERE e.effect='invalidated')
             FROM gap_release_effects e WHERE e.workspace_id=$1`, s.Workspace).
-			Scan(&st.Proofs.Effective, &st.Proofs.Inactive, &st.Proofs.Invalidated, &st.Proofs.LegacyUnverified)
+			Scan(&st.Proofs.Effective, &st.Proofs.Inactive, &st.Proofs.Invalidated)
 	})
 	if err != nil {
 		return st, err
@@ -483,23 +479,18 @@ func (s *Service) Status(ctx context.Context) (Status, error) {
 
 // GapEffective reports whether a verified gap's proof describes the release
 // currently being served. A gap keeps its verified state after a rollback.
-// Legacy verification and retrieval proof for a withdrawn release are not
-// currently effective.
+// Retrieval proof for a withdrawn release is not currently effective.
 func (s *Service) GapEffective(ctx context.Context, gapID string) (bool, string, error) {
 	var effective bool
 	var reason string
 	err := s.DB.WithWorkspace(ctx, s.Workspace, func(ctx context.Context, tx pgx.Tx) error {
-		var state, proof string
-		err := tx.QueryRow(ctx, `SELECT state,coalesce(proof_kind,'') FROM gap_reports WHERE workspace_id=$1 AND id=$2`, s.Workspace, gapID).Scan(&state, &proof)
+		var state string
+		err := tx.QueryRow(ctx, `SELECT state FROM gap_reports WHERE workspace_id=$1 AND id=$2`, s.Workspace, gapID).Scan(&state)
 		if err != nil {
 			return err
 		}
-		switch {
-		case state != domain.StateVerified:
+		if state != domain.StateVerified {
 			reason = "not-verified"
-			return nil
-		case proof == "legacy-unverified":
-			reason = "legacy-unverified"
 			return nil
 		}
 		var effect string

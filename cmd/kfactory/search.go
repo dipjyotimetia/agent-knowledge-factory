@@ -48,14 +48,11 @@ func newSearch() *cobra.Command {
 }
 
 func newIndexCmd() *cobra.Command {
-	var configPath, workspace, sha, root string
+	var configPath, workspace, sha string
 	var bootstrap bool
 	cmd := &cobra.Command{
 		Use: "index", Short: "Queue validation of the authoritative Git tree",
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			if root != "" {
-				return fmt.Errorf("local roots are unsupported by the release queue")
-			}
 			cfg, id, err := loadOps(configPath, workspace)
 			if err != nil {
 				return err
@@ -91,7 +88,6 @@ func newIndexCmd() *cobra.Command {
 	cmd.Flags().StringVar(&configPath, "config", "", "config file")
 	cmd.Flags().StringVar(&workspace, "workspace", "", "workspace id")
 	cmd.Flags().StringVar(&sha, "sha", "", "observed Git SHA")
-	cmd.Flags().StringVar(&root, "root", "", "legacy local directory option")
 	cmd.Flags().BoolVar(&bootstrap, "bootstrap", false, "queue held bootstrap")
 	return cmd
 }
