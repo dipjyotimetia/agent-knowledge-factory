@@ -1,32 +1,60 @@
 {{- if .Values.worker.enabled }}
+{{- $component := dict "root" . "component" "worker" }}
 apiVersion: apps/v1
 kind: Deployment
 metadata:
   name: {{ .Release.Name }}-worker
   labels:
     {{- include "akf.labels" . | nindent 4 }}
+    app.kubernetes.io/component: worker
 spec:
-  replicas: 1
+  # Multi-replica is safe; see worker.replicaCount in values.yaml.
+  replicas: {{ .Values.worker.replicaCount }}
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxUnavailable: 0
+      maxSurge: 1
   selector:
     matchLabels:
-      app.kubernetes.io/name: akf
-      app.kubernetes.io/instance: {{ .Release.Name }}
-      app.kubernetes.io/component: worker
+      {{- include "akf.selectorLabels" $component | nindent 6 }}
   template:
     metadata:
       labels:
         {{- include "akf.labels" . | nindent 8 }}
         app.kubernetes.io/component: worker
     spec:
+      automountServiceAccountToken: false
+      terminationGracePeriodSeconds: {{ .Values.worker.terminationGracePeriodSeconds }}
       securityContext:
         {{- include "akf.podSecurityContext" . | nindent 8 }}
+      {{- include "akf.placement" $component | nindent 6 }}
       containers:
         - name: factory-worker
           image: {{ include "akf.image" . | quote }}
           imagePullPolicy: {{ .Values.image.pullPolicy }}
           command: ["/factory-worker"]
+          ports:
+            - name: health
+              containerPort: {{ .Values.worker.healthPort }}
+            {{- if .Values.metrics.enabled }}
+            - name: metrics
+              containerPort: {{ .Values.metrics.port }}
+            {{- end }}
           env:
             {{- include "akf.commonEnv" . | nindent 12 }}
+            {{- include "akf.databaseEnv" . | nindent 12 }}
+            {{- include "akf.metricsEnv" . | nindent 12 }}
+            {{- with .Values.database.workerStatementTimeout }}
+            - name: AKF_DB_STATEMENT_TIMEOUT
+              value: {{ . | quote }}
+            {{- end }}
+            - name: AKF_HEALTH_ADDR
+              value: {{ printf ":%v" .Values.worker.healthPort | quote }}
+            {{- with .Values.worker.startupRetryTimeout }}
+            - name: AKF_STARTUP_RETRY_TIMEOUT
+              value: {{ . | quote }}
+            {{- end }}
             - name: AKF_DATABASE_URL
               valueFrom:
                 secretKeyRef:
@@ -45,8 +73,20 @@ spec:
             - secretRef:
                 name: {{ .Values.env.extraSecret }}
           {{- end }}
+          {{- with .Values.worker.startupProbe }}
+          startupProbe:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+          {{- with .Values.worker.livenessProbe }}
+          livenessProbe:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+          {{- with .Values.worker.readinessProbe }}
+          readinessProbe:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
           resources:
-            {{- toYaml .Values.resources | nindent 12 }}
+            {{- toYaml (.Values.worker.resources | default .Values.resources) | nindent 12 }}
           securityContext:
             {{- include "akf.containerSecurityContext" . | nindent 12 }}
           volumeMounts:

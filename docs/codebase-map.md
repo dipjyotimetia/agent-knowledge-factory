@@ -101,4 +101,4 @@ remove a package, update this file. A `*` marks a directory with its own
 | `schemas` | JSON schemas and examples. |
 | `specs` | Historical KF-01 to KF-38 implementation specs. Background only, not current behavior. |
 | `docs/adr`, `docs/runbooks` | Design decisions and operating procedures. |
-| `deployments` | Compose file and Helm chart. |
+| `deployments` | Compose file, Helm chart and Prometheus alert rules (`deployments/monitoring`). |

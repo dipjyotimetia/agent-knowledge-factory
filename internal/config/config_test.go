@@ -49,8 +49,21 @@ func TestDatabaseAndHTTPTimeouts(t *testing.T) {
 		t.Fatalf("defaults %+v %+v", defaults.Database, defaults.HTTP)
 	}
 	defaults.ApplyWorkerDatabaseDefaults()
-	if defaults.Database.StatementTimeout != 0 {
+	if defaults.Database.StatementTimeout != WorkerStatementTimeout {
 		t.Fatalf("worker timeout %s", defaults.Database.StatementTimeout)
+	}
+	explicit, err := Load("", func(key string) string {
+		if key == "AKF_DB_STATEMENT_TIMEOUT" {
+			return "0"
+		}
+		return ""
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	explicit.ApplyWorkerDatabaseDefaults()
+	if explicit.Database.StatementTimeout != 0 {
+		t.Fatalf("explicit 0 must be kept, got %s", explicit.Database.StatementTimeout)
 	}
 	if _, err := Load("", func(key string) string {
 		if key == "AKF_DB_MAX_CONNS" {

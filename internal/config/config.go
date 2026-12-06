@@ -862,11 +862,18 @@ func resolveDuration(name, raw string, fallback time.Duration) (time.Duration, e
 	return d, nil
 }
 
-// ApplyWorkerDatabaseDefaults turns an unset statement timeout off. factoryd
-// keeps the 15s default applied by Load.
+// WorkerStatementTimeout is the worker's statement timeout when none is
+// configured. It is long enough for batched retention and promotion, and it
+// still ends a runaway statement. Candidate staging, the one bulk path, opts
+// out per call with postgres.WithStatementTimeout(ctx, 0).
+const WorkerStatementTimeout = 5 * time.Minute
+
+// ApplyWorkerDatabaseDefaults gives an unset statement timeout the worker
+// default. An explicit value, including 0, is kept. factoryd keeps the 15s
+// default applied by Load.
 func (c *Config) ApplyWorkerDatabaseDefaults() {
 	if !c.Database.StatementTimeoutSet {
-		c.Database.StatementTimeout = 0
+		c.Database.StatementTimeout = WorkerStatementTimeout
 	}
 }
 

@@ -27,7 +27,7 @@ func Build(cfg config.Embeddings, ranking retrieval.Config, lookup func(string) 
 	if err != nil {
 		return retrieval.Engine{}, err
 	}
-	return retrieval.Engine{Config: ranking, Embedder: provider}, nil
+	return retrieval.Engine{Config: ranking, Embedder: instrument(provider, cfg.Provider)}, nil
 }
 
 func newProvider(cfg config.Embeddings, lookup func(string) string) (retrieval.Embedder, error) {

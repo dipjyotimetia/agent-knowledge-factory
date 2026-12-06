@@ -32,7 +32,7 @@ Apply 023, 024 and 025 with the installer role. They are additive. Migration 021
 | Variable | Default |
 |---|---|
 | `AKF_DB_MAX_CONNS` | 8 |
-| `AKF_DB_STATEMENT_TIMEOUT` | 15s for factoryd; unset means no statement timeout on the worker |
+| `AKF_DB_STATEMENT_TIMEOUT` | 15s for factoryd; 5m for the worker when unset (was no timeout; set `0` to keep that). Candidate staging always runs without one |
 | `AKF_HTTP_READ_TIMEOUT` | 30s |
 | `AKF_HTTP_REQUEST_TIMEOUT` | 30s |
 | `AKF_GITHUB_TIMEOUT` | 30s |
