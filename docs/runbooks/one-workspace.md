@@ -8,7 +8,7 @@ A second workspace is a second deployment that points at the same database and a
 
 ## Compose
 
-`deployments/compose.yaml` runs Postgres 18 with pgvector and sets `AKF_WORKSPACE_ID=banking-demo` on factoryd, the MCP process and the worker. Copy the services and change the id, the ports and the config file for another workspace.
+`deployments/compose.yaml` runs Postgres 19 with pgvector and sets `AKF_WORKSPACE_ID=banking-demo` on factoryd, the MCP process and the worker. Copy the services and change the id, the ports and the config file for another workspace.
 
 ## Helm
 

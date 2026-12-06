@@ -8,7 +8,7 @@ Agent Knowledge Factory helps coding and testing agents retrieve approved knowle
 flowchart LR
     Agent["Coding or testing agent<br/>(MCP client or Go SDK)"] -->|"stdio MCP, Streamable HTTP MCP (OAuth 2.1), HTTP API"| API["factoryd<br/>HTTP API, stdio and HTTP MCP"]
     Operator["Operator"] --> CLI["kfactory CLI"]
-    CLI -->|"Operator role: hold, rollback, resume, quarantine"| DB[("PostgreSQL 18 with RLS<br/>Workspace state and published index")]
+    CLI -->|"Operator role: hold, rollback, resume, quarantine"| DB[("PostgreSQL 19 with RLS<br/>Workspace state and published index")]
     CLI -->|Start curation| Temporal["Temporal<br/>Workflows and schedules"]
     API -->|"App role: gaps, retrieval, experience, feedback"| DB
     API -->|Start or signal| Temporal
@@ -42,7 +42,7 @@ curl --fail --silent --show-error http://localhost:8080/healthz
 
 The stack starts `factoryd`, `factory-worker`, Temporal, and the databases. Temporal UI is at <http://localhost:8088>. See the [local development runbook](docs/runbooks/local-development.md) to initialize the workspace, attach an MCP client, and stop the stack.
 
-For local builds and tests, the repository uses Go 1.27.4 in CI, PostgreSQL 18 for integration tests, and golangci-lint v2.15.0 for linting. After configuring the test database as described in the runbook, run `make test`. Use `make build` to build the three binaries into `bin/`.
+For local builds and tests, the repository uses Go 1.27.4 in CI, PostgreSQL 19 with pgvector for integration tests, and golangci-lint v2.15.0 for linting. After configuring the test database as described in the runbook, run `make test`. Use `make build` to build the three binaries into `bin/`.
 
 ## Banking demo
 

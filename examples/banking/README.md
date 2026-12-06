@@ -38,7 +38,7 @@ export AKF_TEST_APP_DSN='postgres://akf_app:akf@127.0.0.1:5432/akf?sslmode=disab
 make demo-v2                     # writes demo-out/demo-report.json and demo-out/demo-report.md
 ```
 
-It needs a local PostgreSQL 18 and nothing else; it refuses a real credential, a non-local database or a workspace it did not create. Prerequisites, setup and teardown, the exit conditions, expected output and errors are in the [showcase runbook](../../docs/runbooks/banking-showcase.md). The optional live model and GitHub sandbox guide is separate and was not run: [live guide](../../docs/runbooks/banking-showcase-live.md).
+It needs a local PostgreSQL 19 with pgvector and nothing else; it refuses a real credential, a non-local database or a workspace it did not create. Prerequisites, setup and teardown, the exit conditions, expected output and errors are in the [showcase runbook](../../docs/runbooks/banking-showcase.md). The optional live model and GitHub sandbox guide is separate and was not run: [live guide](../../docs/runbooks/banking-showcase-live.md).
 
 ### What is in the directory
 
@@ -74,7 +74,7 @@ flowchart LR
     SRC["fake GitHub / Slack / Notion"]
     WH["signed webhook (production HMAC)"]
   end
-  PG[("PostgreSQL 18<br/>app role, forced RLS")]
+  PG[("PostgreSQL 19<br/>app role, forced RLS")]
   A1 --> EX
   A2 --> EX
   EX --> DISC --> CUR

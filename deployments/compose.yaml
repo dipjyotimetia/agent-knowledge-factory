@@ -1,11 +1,11 @@
 # Local dependencies for the Agent Knowledge Factory.
 # Temporal uses its own Postgres so its schema cannot collide with the
-# factory database. The factory database is Postgres 18.
+# factory database. The factory database is Postgres 19.
 services:
-  # One Postgres 18 with pgvector. Each factory process below is bound to
+  # One Postgres 19 with pgvector. Each factory process below is bound to
   # one workspace (AKF_WORKSPACE_ID). A second workspace is a second deployment.
   postgres:
-    image: pgvector/pgvector:pg18
+    image: pgvector/pgvector:pg19
     environment:
       POSTGRES_USER: akf
       POSTGRES_PASSWORD: akf
@@ -21,12 +21,15 @@ services:
       timeout: 5s
       retries: 20
 
+  # No POSTGRES_DB: the image then creates a database named after the user,
+  # `temporal`, which is the database auto-setup expects. auto-setup creates
+  # it only when its name differs from the user, so with POSTGRES_DB set to
+  # anything else Temporal fails with "database temporal does not exist".
   temporal-postgres:
-    image: postgres:16
+    image: postgres:19
     environment:
       POSTGRES_USER: temporal
       POSTGRES_PASSWORD: temporal
-      POSTGRES_DB: postgres
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U temporal"]
       interval: 5s

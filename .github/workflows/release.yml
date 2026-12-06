@@ -20,7 +20,7 @@ jobs:
     timeout-minutes: 30
     services:
       postgres:
-        image: pgvector/pgvector:pg18
+        image: pgvector/pgvector:pg19
         env:
           POSTGRES_USER: akf
           POSTGRES_PASSWORD: akf

@@ -120,3 +120,61 @@ func Test34EANNIsNotStarvedByOtherWorkspaces(t *testing.T) {
 		t.Fatalf("warnings %v", res.Warnings)
 	}
 }
+
+// ADR 0022: an ANN read that returns fewer visible sections than the exact
+// scan would falls back to the exact scan. Here one section's vector is only in
+// the real[] cache, as a vector cached before migration 028 was, so the HNSW
+// index cannot return it.
+func TestANNShortPoolFallsBackToExactScan(t *testing.T) {
+	r := newRig(t)
+	r.install(vectorTree())
+	f := newFake()
+	f.spec.Model = "fake-ann-" + uuid.NewString()[:8]
+	f.spec.Dim = index.ANNDimension
+	e := vectorEngine(f, "workspace-shareable-v1", true)
+	ctx := context.Background()
+	// The default plan reads this small ANN table exactly, so the ANN query
+	// returns every stored vector of the workspace and only the deleted one
+	// is missing. (A forced HNSW scan of the shared test index can return
+	// nothing, because other tests store many identical vectors, and nothing
+	// already falls back.)
+	src := retrieval.PublishedSource(r.reader(retrieval.DefaultConfig()), r.ws)
+	if stored, _, err := e.EmbedPending(ctx, src, 100); err != nil || stored < 2 {
+		t.Fatalf("embed: %d %v", stored, err)
+	}
+	vecs, err := f.Embed(ctx, []string{"retail daily limit send"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	spec := f.Spec()
+	spec.DataPolicy = "workspace-shareable-v1"
+	sq := index.SectionQuery{QueryVector: vecs[0], Pool: 20}
+	full, err := src.Vectors(ctx, sq, spec, 2000, "")
+	if err != nil || len(full.Hits) < 2 {
+		t.Fatalf("pool before: %d hits, %v", len(full.Hits), err)
+	}
+	dropped := full.Hits[0].BodyDigest
+	if err := r.app.WithWorkspace(ctx, r.ws, func(ctx context.Context, tx pgx.Tx) error {
+		tag, err := tx.Exec(ctx, `DELETE FROM knowledge_ann_embeddings WHERE workspace_id=$1 AND content_digest=$2 AND model=$3`, r.ws, dropped, spec.Model)
+		if err == nil && tag.RowsAffected() != 1 {
+			err = fmt.Errorf("deleted %d ANN rows", tag.RowsAffected())
+		}
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	after, err := src.Vectors(ctx, sq, spec, 2000, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(after.Hits) != len(full.Hits) {
+		t.Fatalf("pool shrank from %d to %d sections", len(full.Hits), len(after.Hits))
+	}
+	found := false
+	for _, h := range after.Hits {
+		found = found || h.BodyDigest == dropped
+	}
+	if !found {
+		t.Fatalf("section %s with no ANN vector is missing from the pool", dropped)
+	}
+}

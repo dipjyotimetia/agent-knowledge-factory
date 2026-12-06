@@ -1,7 +1,7 @@
 -- pgvector ANN store for knowledge section embeddings.
 --
--- Applied by migrations/028_pgvector.sql. CI uses the Postgres 18 pgvector
--- image. Full-text search stays the default: SEARCH_MODE is unchanged by this
+-- Applied by migrations/028_pgvector.sql. CI uses the Postgres 19 pgvector
+-- image (ADR 0022). Full-text search stays the default: SEARCH_MODE is unchanged by this
 -- script. The portable cache remains knowledge_embeddings.embedding (real[],
 -- any dimension from 1 to 4096). This table is the ANN index for the one
 -- dimension the HNSW index can hold, 1536, which is the OpenAI-compatible
