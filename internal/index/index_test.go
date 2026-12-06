@@ -135,6 +135,18 @@ func TestSearchIsPublishedWorkspaceScoped(t *testing.T) {
 	if stored != "[redacted]" || strings.Contains(stored, "AKIA") {
 		t.Fatalf("query log = %q", stored)
 	}
+	// Personal data in a query is replaced before the query is logged.
+	if _, err := svc.Search(ctx, "banking-demo", "refund for jane.doe@example.test", "", 5); err != nil {
+		t.Fatal(err)
+	}
+	if err := app.WithWorkspace(ctx, "banking-demo", func(ctx context.Context, tx pgx.Tx) error {
+		return tx.QueryRow(ctx, `SELECT query_redacted FROM query_logs ORDER BY created_at DESC LIMIT 1`).Scan(&stored)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if stored != "refund for [redacted-email]" {
+		t.Fatalf("query log = %q", stored)
+	}
 }
 
 func otherRoot(t *testing.T) string {

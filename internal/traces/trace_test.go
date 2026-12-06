@@ -66,3 +66,14 @@ func Test24RecognizedSensitiveFieldsAreDiscarded(t *testing.T) {
 		t.Fatalf("unexpected sanitized turns: %q", got)
 	}
 }
+
+func TestTraceScrubUsesTheSharedPIIDetector(t *testing.T) {
+	doc, err := traces.ImportJSON([]byte(`[{"gen_ai.human":"Call +44 20 7946 0958, SSN 123-45-6789, IBAN GB82 WEST 1234 5698 7654 32, release v1.2.3"}]`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []string{"Call [redacted-phone], SSN [redacted-national-id], IBAN [redacted-account], release v1.2.3"}
+	if got := traces.HumanAsks(doc); !slices.Equal(got, want) {
+		t.Fatalf("sanitized = %q", got)
+	}
+}

@@ -324,6 +324,13 @@ type ModelConfig struct {
 	AllowDataTransfer bool   `yaml:"allow_data_transfer" json:"allow_data_transfer"`
 	BaseURL           string `yaml:"base_url" json:"base_url"`
 	Name              string `yaml:"name" json:"name"`
+	// AllowPersonalData lets text that policy.FindPII matches reach the
+	// provider. Off by default: the curator masks it and the client refuses a
+	// prompt that still holds it. See internal/config/privacy.go.
+	AllowPersonalData bool `yaml:"allow_personal_data" json:",omitempty"`
+	// AllowedHosts pins the provider host. When set, a base URL whose host is
+	// not listed stops the process at startup and is refused per request.
+	AllowedHosts []string `yaml:"allowed_hosts" json:",omitempty"`
 }
 
 // Curation names the deterministic rules and the budgets the worker enforces.
@@ -1050,6 +1057,9 @@ func Load(path string, lookup Lookup) (Config, error) {
 	}
 	cfg.Tokens = tokens
 	cfg.Warnings = warnings
+	if err := cfg.validateEgress(lookup); err != nil {
+		return Config{}, err
+	}
 	cfg.Operator = Operator{
 		ActorID:     firstNonEmpty(lookup("AKF_OPERATOR_ID"), file.Operator.ActorID),
 		DatabaseURL: firstNonEmpty(lookup("AKF_OPERATOR_DATABASE_URL"), file.Operator.DatabaseURL),

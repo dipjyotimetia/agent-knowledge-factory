@@ -14,6 +14,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/dipjyotimetia/agent-knowledge-factory/internal/config"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/curator"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/policy"
 	"go.opentelemetry.io/otel"
@@ -72,6 +73,12 @@ type OpenAI struct {
 	APIKey  string
 	Model   string
 	HTTP    *http.Client
+	// AllowPersonalData lets a prompt that policy.FindPII matches be sent.
+	// False refuses it: the curator masks personal data before this point,
+	// so a refusal means a caller skipped that step.
+	AllowPersonalData bool
+	// AllowedHosts, when set, refuses a BaseURL whose host is not listed.
+	AllowedHosts []string
 }
 
 // Name returns the configured model id.
@@ -94,8 +101,15 @@ func (o *OpenAI) Complete(ctx context.Context, req Request) (Response, error) {
 	if err := checkEndpoint(o.BaseURL); err != nil {
 		return Response{}, err
 	}
-	if len(policy.ScanSecrets("prompt", req.System+"\n"+req.User)) > 0 {
+	if err := config.CheckEgress("model", o.BaseURL, o.AllowedHosts); err != nil {
+		return Response{}, fmt.Errorf("%w: %w", ErrRefused, err)
+	}
+	prompt := req.System + "\n" + req.User
+	if len(policy.ScanSecrets("prompt", prompt)) > 0 {
 		return Response{}, fmt.Errorf("%w: prompt matches a secret pattern", ErrRefused)
+	}
+	if !o.AllowPersonalData && policy.ContainsPII(prompt) {
+		return Response{}, fmt.Errorf("%w: prompt contains personal data", ErrRefused)
 	}
 	payload := map[string]any{
 		"model": o.Name(),

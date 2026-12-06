@@ -12,7 +12,9 @@ import (
 	"strings"
 	"time"
 
+	"github.com/dipjyotimetia/agent-knowledge-factory/internal/config"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/index"
+	"github.com/dipjyotimetia/agent-knowledge-factory/internal/policy"
 )
 
 // ErrSecret means a text matched a secret rule and was not sent.
@@ -42,6 +44,11 @@ type OpenAICompatible struct {
 	// Batch is the maximum inputs in one request. Zero means 16.
 	Batch int
 	HTTP  *http.Client
+	// AllowPersonalData sends text that policy.FindPII matches as it is.
+	// False, the default, sends the redacted view (policy.RedactPII) instead.
+	AllowPersonalData bool
+	// AllowedHosts, when set, refuses a BaseURL whose host is not listed.
+	AllowedHosts []string
 }
 
 // Spec names the remote embedding space. A new model version invalidates the
@@ -66,6 +73,7 @@ func (o OpenAICompatible) Embed(ctx context.Context, texts []string) ([][]float3
 			return nil, err
 		}
 	}
+	texts = o.egress(texts)
 	endpoint, err := o.endpoint()
 	if err != nil {
 		return nil, err
@@ -92,9 +100,37 @@ func (o OpenAICompatible) Embed(ctx context.Context, texts []string) ([][]float3
 	return out, nil
 }
 
+// egress is the provider's view of the texts. A secret refuses the whole
+// call (above); personal data is replaced with fixed markers so the section
+// still gets a vector but the value never leaves the process. The vector is
+// cached by section digest, so turning AllowPersonalData on later needs a new
+// model_version to re-embed what was embedded redacted.
+func (o OpenAICompatible) egress(texts []string) []string {
+	if o.AllowPersonalData {
+		return texts
+	}
+	var out []string
+	for i, text := range texts {
+		red := policy.RedactPII(text)
+		if red != text && out == nil {
+			out = append([]string{}, texts...)
+		}
+		if out != nil {
+			out[i] = red
+		}
+	}
+	if out == nil {
+		return texts
+	}
+	return out
+}
+
 func (o OpenAICompatible) endpoint() (string, error) {
 	if err := checkEndpoint(o.BaseURL); err != nil {
 		return "", err
+	}
+	if err := config.CheckEgress("embeddings", o.BaseURL, o.AllowedHosts); err != nil {
+		return "", fmt.Errorf("%w: %w", ErrRefused, err)
 	}
 	u, err := url.Parse(strings.TrimRight(o.BaseURL, "/"))
 	if err != nil || u.Host == "" {

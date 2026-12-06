@@ -16,7 +16,7 @@ A second workspace is a second deployment that points at the same database and a
 
 ## Embeddings
 
-Leave `embeddings.provider` empty to keep lexical search and to call no provider. `hash` is local. `openai` is an OpenAI-compatible HTTP endpoint (OpenAI, Azure OpenAI, Ollama on loopback, vLLM). Set `base_url`, `model`, `dimensions`, `model_version`, `credential_ref: env:NAME` and `data_policy`. The worker then schedules `ReembedWorkspaceWorkflow`, which embeds served sections in batches and tracks the model version. Text that matches a secret rule is not sent.
+Leave `embeddings.provider` empty to keep lexical search and to call no provider. `hash` is local. `openai` is an OpenAI-compatible HTTP endpoint (OpenAI, Azure OpenAI, Ollama on loopback, vLLM). Set `base_url`, `model`, `dimensions`, `model_version`, `credential_ref: env:NAME` and `data_policy`. The worker then schedules `ReembedWorkspaceWorkflow`, which embeds served sections in batches and tracks the model version. Text that matches a secret rule is not sent, and personal data is sent redacted unless `allow_personal_data` is set. Set `allowed_hosts` to the provider host.
 
 `SEARCH_MODE` stays lexical until you have a held-out gain. `hybrid-rrf` is the reciprocal-rank fusion of lexical search and the embedding pool.
 

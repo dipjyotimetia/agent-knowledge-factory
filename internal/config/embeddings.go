@@ -13,6 +13,10 @@ import (
 // "hash" (local, for tests and air-gapped comparisons) or "openai" (any
 // OpenAI-compatible HTTP endpoint: OpenAI, Azure OpenAI, Ollama, vLLM).
 // CredentialRef is env:NAME. The secret is not a field of this struct.
+// DataPolicy is an operator label for the provider's data terms: it is
+// required, stored with every vector row and copied onto the ranking, and no
+// vector query is sent while it is empty. It does not change what is sent;
+// AllowPersonalData and AllowedHosts do.
 type Embeddings struct {
 	Provider      string        `yaml:"provider"`
 	BaseURL       string        `yaml:"base_url"`
@@ -29,6 +33,12 @@ type Embeddings struct {
 	// Interval is how often the re-embed workflow runs. Zero means one hour.
 	Interval    time.Duration `yaml:"-"`
 	IntervalRaw string        `yaml:"interval"`
+
+	// AllowPersonalData sends text that policy.FindPII matches unredacted.
+	// Off by default: such text is embedded as its redacted view.
+	AllowPersonalData bool `yaml:"allow_personal_data"`
+	// AllowedHosts pins the provider host (see internal/config/privacy.go).
+	AllowedHosts []string `yaml:"allowed_hosts"`
 }
 
 // Resolve applies environment overrides and checks the provider.

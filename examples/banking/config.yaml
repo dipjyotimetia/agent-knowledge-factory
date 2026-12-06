@@ -179,6 +179,8 @@ curation:
   #   enabled: true
   #   allow_data_transfer: true
   #   name: your-model-id
+  #   allowed_hosts: [api.openai.com]   # pin the provider host
+  #   allow_personal_data: false        # personal data is masked (default)
   max_source_fetches: 20
   max_model_calls: 4
   max_tokens: 8000

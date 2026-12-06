@@ -389,7 +389,7 @@ func (s *Service) queryHits(ctx context.Context, scope readScope, rawQuery strin
 	}
 	logged := ""
 	if log {
-		logged = policy.Redact(raw)
+		logged = policy.RedactPII(policy.Redact(raw))
 	}
 	// Resolve explicit requests before searching so an inactive revision returns
 	// the same error regardless of whether any terms would match.

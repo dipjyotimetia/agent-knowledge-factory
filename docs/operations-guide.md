@@ -397,6 +397,10 @@ File: path in `AKF_CONFIG`. Sample: `examples/banking/config.yaml`.
 | `curation.model.enabled` | Allow a model provider | `false` |
 | `curation.model.allow_data_transfer` | Workspace data policy. Both flags must be true before content is sent | `false` |
 | `curation.model.base_url`, `curation.model.name` | Provider endpoint and model id | OpenAI URL, empty |
+| `curation.model.allowed_hosts` | Hosts the model base URL may name (`host` or `*.domain`). When set, another host stops startup. Recommended in production | empty (warning outside dev) |
+| `curation.model.allow_personal_data` | Send personal data to the model. Off masks it in prompts and the client refuses a prompt that still holds it. See [security](security.md#personal-data-and-provider-egress) | `false` |
+| `embeddings.allowed_hosts` | Hosts the embedding base URL may name. Same rules as the model list | empty (warning outside dev) |
+| `embeddings.allow_personal_data` | Send personal data to the embedding provider. Off sends the redacted view | `false` |
 | `curation.cases` | Required publication retrieval suite. `kfactory eval` uses it by default. | empty |
 | `curation.retrieval_cases` | Optional labelled retrieval benchmark (KF-34). The release gate scores the baseline and the candidate on it with one ranking configuration and rejects a held-out regression or any forbidden result. Joins the dataset digest. | empty |
 | `curation.max_investigations` | Workspace slots for running and reviewing attempts. | 4 |
