@@ -90,15 +90,15 @@ The same events never reopen a dismissed or expired candidate. Genuinely new evi
 - Repeated attacker-generated signals can create review load. Controls: the distinct-run count, `min_distinct_actors`, the per-scan and daily quotas, the operator backlog and normal human review of every proposal. The observed release is a client claim and splits signatures, so a client can fan candidates out, bounded by the scan cap and the daily quota.
 - Run, correction and tool text never enter a candidate. Task kind and entity are re-checked against identifier and `kb://` patterns before they reach gap text.
 
-## Migration
+## Enable
 
-`migrations/013_learning_candidates.sql` is additive: `detector_checkpoints`, `learning_candidates`, `candidate_signals`, `candidate_gap_links`, forced row-level security and the dismissal guard trigger. Nothing is rewritten, and existing gaps are untouched. `GrantAppRole` grants the runtime role access. Rollback: set `learning.discovery_enabled: false`. The migration is not reversed in place. Restore from a backup taken before the upgrade if the tables must go.
+The tables `detector_checkpoints`, `learning_candidates`, `candidate_signals` and `candidate_gap_links`, with forced row-level security and the dismissal guard trigger, are part of the baseline schema. `GrantAppRole` grants the runtime role access. To turn discovery off, set `learning.discovery_enabled: false`.
 
-1. Back up. Apply migrations with the installer connection (`factoryd` does this on start when `AKF_INSTALLER_DATABASE_URL` is set).
+1. Apply the schema with the installer connection (`factoryd` does this on start when `AKF_INSTALLER_DATABASE_URL` is set).
 2. Confirm experience ingestion works (`kfactory experience stats`).
 3. Set `learning.discovery_enabled: true` and restart the worker. Run `kfactory learning scan` and `status` to see candidates before the first dispatch if you want to review them.
 
-## For downstream specs
+## For downstream stages
 
 `internal/learning` and `internal/learning/discovery` are the single candidate-to-gap mechanism. To add a detector kind (KF-30, 31, 33, 36):
 

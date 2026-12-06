@@ -55,7 +55,7 @@ What a client should send:
 | Ingestion disabled | `503 experience_disabled`. |
 | Missing actor or wrong role | `403`. Only agent credentials submit. |
 
-Errors have the form `{"code","message","request_id"}` plus the legacy `error` field. Messages are fixed text and never echo input. Reason codes: `malformed_json`, `unknown_field`, `invalid_field`, `missing_field`, `unsupported_schema_version`, `timestamp_future`, `timestamp_expired`, `secret_detected`, `text_too_long`, `run_not_available`, `trace_not_available`, `run_event_limit`, `run_owner_unmapped` and the accepted-with-note `correction_text_dropped`.
+Errors have the form `{"code","message","request_id"}`. Messages are fixed text and never echo input. Reason codes: `malformed_json`, `unknown_field`, `invalid_field`, `missing_field`, `unsupported_schema_version`, `timestamp_future`, `timestamp_expired`, `secret_detected`, `text_too_long`, `run_not_available`, `trace_not_available`, `run_event_limit`, `run_owner_unmapped` and the accepted-with-note `correction_text_dropped`.
 
 A rejected event reserves nothing, so a corrected resubmission with the same ID is accepted.
 
@@ -77,7 +77,7 @@ A run summary has no free text: status, completeness and `missing` events, outco
 
 ```bash
 kfactory experience import --config examples/banking/config.yaml \
-  --format native|otel-json|trace-json --file batch.json [--run-id run-qe-1]
+  --format native|otel-json --file batch.json [--run-id run-qe-1]
 kfactory experience stats --config examples/banking/config.yaml
 ```
 
@@ -95,7 +95,7 @@ The import uses the trusted local config: `traces.operator_actor_id` is the audi
 | Run ID | `akf.run.id` on the span or resource, else `gen_ai.conversation.id`, else the trace ID. |
 | Versions, task | `gen_ai.agent.version` or resource `service.version`, `gen_ai.request.model`, `akf.tool_config.version`, `akf.knowledge.active_revision`, `akf.task.kind`, `gen_ai.usage.*_tokens`. |
 
-Prompt, completion, message and tool-argument attributes are never read. Every attribute outside this table is counted, not copied. Events get deterministic IDs and per-run sequences by time, phase and span ID, so re-importing the same export is a no-op. `trace-json` adapts the legacy transcript to one `run.started` event with a turn count and no text.
+Prompt, completion, message and tool-argument attributes are never read. Every attribute outside this table is counted, not copied. Events get deterministic IDs and per-run sequences by time, phase and span ID, so re-importing the same export is a no-op.
 
 ## Privacy guide
 
@@ -107,15 +107,15 @@ Prompt, completion, message and tool-argument attributes are never read. Every a
 - Retention: event content, links and summaries expire at `received_at + retention`. `kfactory retain` and the worker retention pass delete them and audit counts. Content-free receipts last twice as long by default. A retry after content expiry reports `duplicate` and does not restore content. Historical events older than the retention window are rejected (`timestamp_expired`). A summary lives as long as its newest event. If part of a run's events expired, a later event produces a summary of the surviving events marked incomplete. Protect database backups with the same retention controls.
 - Metrics are process-local counters (accepted, duplicate, rejected by reason, unknown outcome) plus stored-row counts. They have no run, actor or payload labels.
 
-## Migration
+## Enable
 
-`migrations/012_experience_events.sql` is additive. It adds `experience_events`, `experience_knowledge_links`, `experience_run_summaries` and `ingestion_receipts` with forced row-level security, and the columns `agent_runs.outcome` and `agent_runs.outcome_source`. Existing `agent_runs` rows read as `unknown` and `none`, never success. Nothing is rewritten. Rollback: set `experience.enabled: false`. The migration is not reversed in place. Restore from a backup taken before the upgrade if the tables must go. Migration number 011 belongs to KF-25. The two migrations are independent.
+The tables `experience_events`, `experience_knowledge_links`, `experience_run_summaries` and `ingestion_receipts` (forced row-level security) and the columns `agent_runs.outcome` and `agent_runs.outcome_source` are part of the baseline schema. A run with no recorded outcome reads as `unknown` and `none`, never success. To turn ingestion off, set `experience.enabled: false`.
 
-1. Take a backup. Apply migrations with the installer connection (`factoryd` does this on start when `AKF_INSTALLER_DATABASE_URL` is set). Grants refresh at the same time.
+1. Apply the schema with the installer connection (`factoryd` does this on start when `AKF_INSTALLER_DATABASE_URL` is set). Grants refresh at the same time.
 2. Give agent tokens stable `actor_id` values and, for operator imports, `traces.run_owners` bindings.
 3. Set `experience.enabled: true` and restart. Verify with `kfactory experience stats`.
 
-## For downstream specs
+## For downstream stages
 
 `internal/experience` is the integration boundary for KF-27, 29, 30, 35, 36 and 37: `Store.ListEvents` (cursor over `(received_at, id)`, which is arrival order), `Store.ListLinks`, `Store.GetRun`, `Store.ListRuns`, `Store.Backlog` and `Reduce`. Consumers keep their own checkpoint, de-duplicate by event ID and treat `CorrectionText` as untrusted. Ingestion does not call them. They poll the cursor.
 

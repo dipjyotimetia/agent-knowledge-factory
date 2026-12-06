@@ -23,3 +23,7 @@ ADR 0006 left a real embedding model and pgvector as a later decision, kept lexi
 - CI uses `pgvector/pgvector:pg18` (`pg19` since [ADR 0022](0022-postgresql-19-and-ann-recall.md), which also backfills the ANN table and makes a short ANN pool fall back to the exact scan). A database without the extension cannot apply migration 028.
 - Lexical receipts are unchanged because the default mode is unchanged.
 - Hash embeddings are not evidence that hybrid-rrf should become the default.
+
+## Update (2026-12)
+
+The product had not been deployed, so migrations 001 to 038 were squashed into one baseline, `migrations/001_baseline.sql`, that creates the current schema on an empty database. pgvector and `knowledge_ann_embeddings` are created by the baseline, not by migration 028, and the hashed-token mode named in decision 3 no longer exists in the code: an unknown `SEARCH_MODE`, including `hybrid`, stops the process like any other unknown value.

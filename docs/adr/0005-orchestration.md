@@ -19,3 +19,7 @@ Curation waits on human review. The wait has to survive process restarts, and a 
 ## Consequences
 
 Local `make dev-up` starts Temporal 1.29.1 against its own Postgres. Unit and workflow tests use the Temporal Go test suite, so `make test` does not require the Temporal server. A workflow test that needs a live server is gated on `TEMPORAL_ADDRESS`.
+
+## Update (2026-12)
+
+The product had not been deployed, so the `GetVersion` gates were removed: workflows run only their current code. Add a gate again only when a deployed history must replay across a change.

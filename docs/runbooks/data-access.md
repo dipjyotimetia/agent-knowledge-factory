@@ -8,7 +8,7 @@ A contract is an ordinary OKF v0.3 concept of type `DataAccess`. Its metadata is
 
 | Where | Field | Meaning |
 |---|---|---|
-| OKF frontmatter | `type: DataAccess` | The concept type. `data-access` is accepted as the index accepts it. |
+| OKF frontmatter | `type: DataAccess` | The concept type. It is the only accepted spelling. |
 | OKF frontmatter | `title`, `description`, `tags` | Human text. Not normative. |
 | OKF frontmatter | `status` | `stable` is served. `draft` and `deprecated` are not. This is the contract's `status`. |
 | OKF frontmatter | `sources` | The page's own provenance entries. Each needs an `id` and a `resource`. |
@@ -88,7 +88,7 @@ Parameter schema subset: the root is an object with `additionalProperties: false
 
 Every string in a contract is scanned. It must not hold a credential, a URL (a URL with credentials is `credential-in-contract`), a template or shell fragment, SQL, a JSON row, an email address, a long number or an IBAN.
 
-Codes: `schema-version`, `missing-field`, `unknown-field`, `invalid-type`, `size-limit`, `invalid-id`, `invalid-domain`, `invalid-owner`, `unknown-provider`, `source-ref-invalid`, `wildcard-access`, `invalid-tool`, `tool-provider-mismatch`, `destructive-access`, `unknown-permission`, `write-mode`, `credential-in-contract`, `invalid-auth-ref`, `missing-operation`, `invalid-operation`, `invalid-freshness`, `invalid-validation`, `invalid-check`, `missing-schema-check`, `invalid-scope`, `invalid-classification`, `classification-not-publishable`, `invalid-source-id`, `source-not-in-page`, `invalid-date`, `review-order`, `review-future`, `review-expired`, `invalid-limitation`, `invalid-example`, `customer-literal`, `url-not-allowed`, `executable-template`, `sql-statement`, `raw-rows`, `free-form-parameter`, `schema-keyword`, `schema-type`, `schema-additional-properties`, `schema-properties`, `schema-property-name`, `schema-required`, `schema-bound`, `schema-enum`, `schema-format`, `schema-depth`, `schema-size`, `schema-description`, `duplicate-id`, `wrong-type`, `source-unregistered`, `source-not-shareable`, `source-mismatch`. Warnings: `review-overdue`, `registry-unchecked`, `legacy-unstructured`.
+Codes: `schema-version`, `missing-field`, `unknown-field`, `invalid-type`, `size-limit`, `invalid-id`, `invalid-domain`, `invalid-owner`, `unknown-provider`, `source-ref-invalid`, `wildcard-access`, `invalid-tool`, `tool-provider-mismatch`, `destructive-access`, `unknown-permission`, `write-mode`, `credential-in-contract`, `invalid-auth-ref`, `missing-operation`, `invalid-operation`, `invalid-freshness`, `invalid-validation`, `invalid-check`, `missing-schema-check`, `invalid-scope`, `invalid-classification`, `classification-not-publishable`, `invalid-source-id`, `source-not-in-page`, `invalid-date`, `review-order`, `review-future`, `review-expired`, `invalid-limitation`, `invalid-example`, `customer-literal`, `url-not-allowed`, `executable-template`, `sql-statement`, `raw-rows`, `free-form-parameter`, `schema-keyword`, `schema-type`, `schema-additional-properties`, `schema-properties`, `schema-property-name`, `schema-required`, `schema-bound`, `schema-enum`, `schema-format`, `schema-depth`, `schema-size`, `schema-description`, `duplicate-id`, `wrong-type`, `source-unregistered`, `source-not-shareable`, `source-mismatch`. Warnings: `review-overdue`, `registry-unchecked`.
 
 ## Where it runs
 
@@ -105,15 +105,15 @@ A fixture that has no source registry (`EnforceSources` off) still gets every ch
 
 ## Retrieval
 
-`knowledge.search` takes `type: data-access` (HTTP: `type=data-access`) and returns only contracts and legacy data-access pages. Contracts are found by `id`, domain, owner, provider, `connection_id`, `resource_id`, tool, operation, `contract_ref`, permission and parameter names, as well as by title and description. `knowledge.get` returns the Markdown `body`, the active `revision`, `sources` (the provenance) and a separate typed `data_access` field with the validated contract, its status, `review_overdue` and a `notice`. The field is rebuilt from the validated contract and cannot hold anything the validator refused.
+`knowledge.search` takes `type: data-access` (HTTP: `type=data-access`) and returns only contracts. Contracts are found by `id`, domain, owner, provider, `connection_id`, `resource_id`, tool, operation, `contract_ref`, permission and parameter names, as well as by title and description. `knowledge.get` returns the Markdown `body`, the active `revision`, `sources` (the provenance) and a separate typed `data_access` field with the validated contract, its status, `review_overdue` and a `notice`. The field is rebuilt from the validated contract and cannot hold anything the validator refused.
 
 A contract after `review_due` is still served for the grace period with the warning `contract-review-overdue`. After the grace period it is not served and a tree that holds it is not publishable. A contract that is not `workspace` scoped and `workspace-shareable`, or has no review expiry, is not served. Revoking or denying the source its `source_ref` names (or any source it cites) withdraws it at the next read.
 
 Reading a contract calls nothing: no tool, no network, no query. A caller that wants the data uses its own runtime and its own permission.
 
-## Legacy pages
+## A DataAccess page needs a contract
 
-A DataAccess page without a `data_access` block is a legacy advisory page. It is indexed and searchable as before, carries the warning `legacy-unstructured` and has no `data_access` field. Nothing promotes it. To migrate one, open a reviewed pull request that adds the block (copy `schemas/examples/data-access-kafka.json` as a start, and cite the descriptor in `sources`). Once a page has a block it cannot lose it, and a new DataAccess page without one is refused, in a proposal and at publication.
+A page with `type: DataAccess` and no valid `data_access` block is an error, not an advisory page: `kfactory validate`, the proposal gate, the index and the publication gate all refuse it. Start a new contract from `schemas/examples/data-access-kafka.json` and cite the descriptor in `sources`.
 
 ## The curator
 

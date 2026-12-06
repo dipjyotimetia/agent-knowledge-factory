@@ -1,6 +1,6 @@
 # Banking showcase (KF-38)
 
-The V2 showcase runs the whole knowledge loop on synthetic banking material and reports what it measured. It is the integrated release gate of V2: it drives the public flows (remote MCP and the Go SDK, the control API, a signed webhook, the Temporal workflows) against a real PostgreSQL database under the row-level-security application role, and it fails if any scenario fails or is skipped.
+The banking showcase runs the whole knowledge loop on synthetic banking material and reports what it measured. It is part of the [release checklist](../release-checklist.md): it drives the public flows (remote MCP and the Go SDK, the control API, a signed webhook, the Temporal workflows) against a real PostgreSQL database under the row-level-security application role, and it fails if any scenario fails or is skipped.
 
 **It is a synthetic fixture run, not a live LLM benchmark.** No model is called and no network is used beyond the local database and Temporal. The "agent" is a deterministic policy that reads typed facts from retrieved text and acts on in-process fake tools. A pass shows the loop and the fixture checks work on these cases. It does not show that any agent improves on real work. See [Limitations](#limitations).
 
@@ -125,6 +125,5 @@ The `showcase` job of `.github/workflows/ci.yml` runs `make demo-v2` against a P
 - `evidence_refs` on a gap report accept any string. They are stored and never fetched (`E-17`). They are not validated for a scheme.
 - The Go SDK constant `akf.CategoryContradiction` is `"contradiction"` while the service accepts `"contradictory-sources"`. The showcase uses the service's value. This is not changed here.
 - Metrics are counted from a few synthetic runs per workspace. They have no statistical power and do not prove causality.
-- The migration 021 number stays reserved. KF-38 adds no migration.
 
-See also: [examples/banking README](../../examples/banking/README.md) for the diagram and walkthrough, [Execution replay](execution-replay.md), [Learning metrics](learning-metrics.md), [the live and sandbox guide](banking-showcase-live.md) and the [V2 release checklist](../release-checklist-v2.md).
+See also: [examples/banking README](../../examples/banking/README.md) for the diagram and walkthrough, [Execution replay](execution-replay.md), [Learning metrics](learning-metrics.md), [the live and sandbox guide](banking-showcase-live.md) and the [release checklist](../release-checklist.md).

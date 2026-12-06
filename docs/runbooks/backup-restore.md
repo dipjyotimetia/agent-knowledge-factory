@@ -38,7 +38,7 @@ These exist only in PostgreSQL. Losing them loses history that no other system h
 - Take a logical dump of the factory database with the installer role: `pg_dump --format=custom --file akf.dump "$AKF_INSTALLER_DATABASE_URL"`. Keep it encrypted and apart from the operator DSN.
 - For a short recovery point objective, enable continuous WAL archiving and point-in-time recovery on the Postgres service (managed services offer this). Run `pg_dump` as well, so a restore does not depend on one mechanism.
 - Copy backups to a second region (object storage replication or the managed service's cross-region backup). A backup in the failed region does not help a regional failover.
-- Back up before every upgrade that adds a migration. There is no in-place downgrade; rollback is a restore plus the older binary.
+- Back up before deploying a release that adds a migration. There is no in-place downgrade; rollback is a restore plus the older binary.
 - Temporal keeps its own database. Losing it drops in-flight workflows. The next scheduled drain and the publication loops re-create work from Postgres, but back it up if you need running attempts to survive.
 - Secrets (GitHub App key, tokens, the embedding key) are not in the dump. Restore them from your secret manager.
 - Keep a log of privacy actions taken after each backup (the `kfactory erasure export` ledger, source revocations, knowledge withdrawals, quarantines) outside the database, for example in the ticket system. A restore needs it; see step 6 below.

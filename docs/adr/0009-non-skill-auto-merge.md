@@ -91,3 +91,7 @@ With the flag off, the ruleset must still require a pull request, block force pu
 - A skill, a script, and a `create-skill` proposal never auto-merge, including a retirement of a skill.
 - Turning the flag on without the GitHub settings stops the worker. That is intentional.
 - The published pointer still moves only through the existing publication path, which reads the hold and the generation. Auto-merge lands a commit. It does not skip promotion, quarantine, or rollback.
+
+## Update (2026-12)
+
+The product had not been deployed, so every `workflow.GetVersion` gate was removed and workflows run only their current branch. The "Replay of an old discovery history" row no longer applies: the steering activity is always scheduled, and there are no older histories to replay.

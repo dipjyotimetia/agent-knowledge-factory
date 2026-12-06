@@ -342,7 +342,7 @@ func Test25GOnlyTheOperatorCLIConstructsControl(t *testing.T) {
 		}
 		if entry.IsDir() {
 			switch entry.Name() {
-			case ".git", "specs", "docs", "node_modules":
+			case ".git", "docs", "node_modules":
 				return filepath.SkipDir
 			}
 			return nil

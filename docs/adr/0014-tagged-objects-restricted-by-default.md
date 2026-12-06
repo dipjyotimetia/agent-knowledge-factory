@@ -23,3 +23,7 @@ GitHub, Notion and Slack have no per-object ACL API. They may declare static `de
 ## Consequences
 
 This is a security fix and is not config-gated. A deployment that relied on the old default (SharePoint with `acl: workspace` and tagged documents, or site pages) loses those objects for untagged callers. A release that still cites them fails promotion with the source gate until the items are removed or the source is set to `workspace-open`. GitHub, Notion and Slack objects stay untagged unless `default_authz_tags` is set, so their decision does not change.
+
+## Update (2026-12)
+
+The product had not been deployed, so migrations 001 to 038 were squashed into one baseline, `migrations/001_baseline.sql`, that creates the current schema on an empty database. The `acl: workspace-open` opt-out (column `source_connections.acl_untagged_open`) was removed with the upgrade path it served. Only the default-deny modes `workspace` and `mapped` remain: a tagged object is never shown to a caller without overlapping tags, and SharePoint site pages (`acl:unknown`) are never visible. The consequence about deployments that relied on the old default describes history only.

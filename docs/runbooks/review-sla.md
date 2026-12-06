@@ -50,10 +50,8 @@ FROM audit_events WHERE workspace_id = 'banking' AND action = 'review-sla-escala
 ORDER BY created_at DESC LIMIT 20;
 ```
 
-## Upgrade and rollback
+## Turn it off
 
-The workflow change is behind `workflow.GetVersion("review-sla-escalation")`
-and is reached only when the review check activity reports a due deadline, a
-field older histories do not have. Running investigations replay unchanged,
-and with `escalate_after` unset the activity never reports one. To turn it off,
-remove `review.escalate_after` and restart the worker.
+With `review.escalate_after` unset the review check activity never reports a
+due deadline, so nothing escalates. To turn it off, remove
+`review.escalate_after` and restart the worker.

@@ -31,7 +31,7 @@ The tests that pin these numbers are `Test36AFixtureMatchesTheHandCalculatedMetr
 
 ## KF-38 banking showcase
 
-`make demo-v2` is the V2 integrated release gate. It is a synthetic fixture run and not a live LLM benchmark: no model is called, the agent is the deterministic fixture runner of KF-35, and the pass criteria are checks the world enforces itself. Its report is a separate document from any benchmark result and must not be merged with a live one. See the [runbook](runbooks/banking-showcase.md).
+`make demo-v2` is part of the [release checklist](release-checklist.md). It is a synthetic fixture run and not a live LLM benchmark: no model is called, the agent is the deterministic fixture runner of KF-35, and the pass criteria are checks the world enforces itself. Its report is a separate document from any benchmark result and must not be merged with a live one. See the [runbook](runbooks/banking-showcase.md).
 
 **What it measures, and keeps apart**
 
