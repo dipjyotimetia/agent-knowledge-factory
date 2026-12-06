@@ -16,16 +16,8 @@ These notes describe the review-fixes branch. Git remains the source of truth fo
 - Migrations take an advisory lock, store a checksum, and refuse a file that sorts before the newest applied migration unless `AKF_ALLOW_OUT_OF_ORDER_MIGRATIONS=1`.
 - GitHub calls time out after 30 seconds. A missing gap is 404. Any other gap read error is 500. An unmapped pull request is 404 `unmapped_pull_request`. An identity mismatch is 403.
 - A publication operation is claimed at most `AKF_PUBLICATION_MAX_ATTEMPTS` times (default 20) and then rejected with reason `retry-exhausted`. The wait doubles from 15 seconds up to 15 minutes.
-- The V1 curation workflows (`TriageGapWorkflow`, `DrainOpenWorkflow`) were removed; the worker had already stopped registering them. Every investigation runs `InvestigateGapWorkflowV2`. A V1 history still open on a server cannot replay: drain it or import it with `kfactory curate --import-legacy` before upgrading (see the [investigation upgrade runbook](runbooks/investigation-upgrade.md)).
+- The V1 curation workflows (`TriageGapWorkflow`, `DrainOpenWorkflow`) were removed; the worker had already stopped registering them. Every investigation runs `InvestigateGapWorkflowV2`.
 - The worker metrics port serves `/healthz` and `/readyz`. `/readyz` pings the database and Temporal and does not return the error. An unstamped binary reports version `dev`.
-
-## Migrations
-
-Apply 023, 024 and 025 with the installer role. They are additive. Migration 021 stays unused.
-
-- `023_webhook_digest.sql` adds webhook event and payload digest columns.
-- `024_search_trgm_body.sql` builds trigram indexes. On a large `knowledge_items` table, create those indexes `CONCURRENTLY` before the upgrade so the migration finds them.
-- `025_publication_attempts.sql` adds `publication_operations.attempts`.
 
 ## New environment variables
 
@@ -50,7 +42,6 @@ The same rows are in [operations guide section 7](operations-guide.md#7-environm
 - [ ] Put a ruleset and `CODEOWNERS` on the knowledge repository default branch exactly as the [GitHub App runbook](runbooks/github-app.md) says. The GitHub App must not be able to bypass the ruleset. Classic branch protection is not enough for the worker check.
 - [ ] Install the GitHub App only on the knowledge repository, with contents write, pull requests write, and metadata read.
 - [ ] Give the API role `NOSUPERUSER NOBYPASSRLS`. Set `AKF_INSTALLER_DATABASE_URL` to a separate migration role.
-- [ ] If `knowledge_items` is large, create the migration 024 indexes `CONCURRENTLY` before upgrading.
 - [ ] Rotate static tokens so each is at least 32 bytes.
 - [ ] Mark the Temporal CI job required after it is green.
 - [ ] For the sandbox workflow, set `RUN_GITHUB_SANDBOX=true`, the App secrets, `SANDBOX_ADMIN_TOKEN`, the Notion and Slack read secrets, and the `SANDBOX_*` repository variables. `SANDBOX_ADMIN_TOKEN` is not the App token. It closes the trial pull request and deletes the curator branch.

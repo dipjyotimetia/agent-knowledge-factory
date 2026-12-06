@@ -16,7 +16,7 @@ import (
 //     A tagged object is visible only to an overlapping caller.
 //   - mapped (SharePoint default): the connector must supply principals. An
 //     object with none is stored as acl:unknown, which no caller can hold.
-//   - workspace-open: the decision before migration 032. A caller that
+//   - workspace-open: the explicit opt-out (ADR 0014). A caller that
 //     presents no tags sees tagged objects too, and so do the publication
 //     gate, evaluation and rollback, which run without tags. Operators set it
 //     knowingly, only for a source whose content is meant for every

@@ -50,7 +50,7 @@ func callerCtx(tags ...string) context.Context {
 	return postgres.WithAuthzTags(context.Background(), tags)
 }
 
-// The decision matrix of migration 032. An untagged object keeps the
+// The decision matrix of source_access_allowed (ADR 0014). An untagged object keeps the
 // workspace decision in every mode. A tagged object is visible only to an
 // overlapping caller in every mode, except that acl: workspace-open also
 // shows it to a caller with no tags (the release gate, evaluation and
@@ -116,7 +116,7 @@ func TestACLDecisionMatrix(t *testing.T) {
 	}
 }
 
-// Regression for the default-mode leak: before migration 032 a tagged object
+// Regression for the default-mode leak: before ADR 0014 a tagged object
 // of a source on the default acl was visible to every caller with no tags.
 func TestACLDefaultHidesTaggedObjectFromUntaggedCaller(t *testing.T) {
 	r, _ := aclRig(t)

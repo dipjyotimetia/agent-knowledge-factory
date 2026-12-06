@@ -1,6 +1,6 @@
 # Learning effectiveness metrics (KF-36)
 
-The learning metrics report says how the factory's loop and the agents that use it are doing, measured from stored events and receipts. It is not a count of documents or pull requests. It is read-only, computed on demand, and has no table of its own: migration 022 only adds indexes.
+The learning metrics report says how the factory's loop and the agents that use it are doing, measured from stored events and receipts. It is not a count of documents or pull requests. It is read-only, computed on demand, and has no table of its own. Its indexes are in section 15 of `migrations/001_init.sql`.
 
 A metric is an observation. It is not proof of causality. A rate that moves between two windows says what changed, not why, and no figure here says that a piece of knowledge improved a production outcome. A controlled replay result describes the cases it ran, with one runner and one configuration. Read the numbers with their sample sizes, statuses and caveats, which are part of every row.
 
@@ -95,10 +95,6 @@ Separately from the report, the processes keep low-cardinality counters that res
 ## Privacy and audit
 
 The report holds counts, ratios, digests, versions and fixed wording. It holds no run, actor, gap or proposal identifier, no prompt, no source text and no correction text. Only a curator or reviewer reads it, because an aggregate over every agent's runs would let an agent infer what other agents did. Small breakdown groups are suppressed. Every read and every CLI export is audited with the window, the filters, the format and the count of rows by status, and with no value.
-
-## Upgrade
-
-Migration 022 is index-only, additive and idempotent, and migration 021 is reserved for KF-37 and is absent. There is no rollback step: the indexes are harmless to leave. Run it with the installer connection like any migration. Nothing changes for an existing workspace until someone asks for a report.
 
 ## Troubleshooting
 

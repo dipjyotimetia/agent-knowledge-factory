@@ -4,7 +4,8 @@ import (
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/storage/postgres"
 )
 
-// Retention is the per-class retention policy (migration 033).
+// Retention is the per-class retention policy (retention and erasure section of
+// migrations/001_init.sql).
 //
 //	retention:
 //	  classes:          # days per data class; missing or 0 uses workspace.retention_days

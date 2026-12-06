@@ -8,7 +8,7 @@ import (
 	"github.com/jackc/pgx/v5"
 )
 
-// Release pruning (migration 033). Retention deletes the staged index rows of
+// Release pruning (knowledge_releases.pruned_at). Retention deletes the staged index rows of
 // a superseded release once it is older than the configured number of
 // installed releases and nothing else pins it (active, last safe, an open
 // quarantine, an attempt in flight or a recent replay baseline). The release

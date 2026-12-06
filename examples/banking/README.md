@@ -21,7 +21,7 @@ kfactory traces import --config examples/banking/config.yaml \
   --file examples/banking/tests/trace.json --run-id run-qe-1
 ```
 
-See the [trace upgrade and import runbook](../../docs/runbooks/trace-upgrade.md)
+See the [trace import runbook](../../docs/runbooks/trace-import.md)
 for actor setup and live demo verification.
 
 ## Procedure mining fixtures (KF-30)

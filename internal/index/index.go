@@ -557,7 +557,7 @@ type ReadLog struct {
 	URIs      []string
 }
 
-// maxLoggedURIs bounds item_uris (migration 031 checks the same bound).
+// maxLoggedURIs bounds item_uris (the query_logs CHECK enforces the same bound).
 const maxLoggedURIs = 64
 
 func hitURIs(hits []Hit) []string {

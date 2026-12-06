@@ -50,7 +50,7 @@ Tick a box when the stated evidence has been looked at. Where the evidence is a 
 | No scripts executed | Skills and fetched documents are bytes (`Test30...`, `Test32...`, `Test35...`; `Test38B` `B-04` adds no script) | [ ] |
 | No live source writes | Connectors issue GET only (`Test31...`; `Test38D` `D-13` counts methods) | [ ] |
 | No fabricated evaluation metrics | Every figure in a showcase report is read from stored rows or a replay receipt; a skipped or failed scenario fails the run (`Test38A`, `Test38G`) | [ ] |
-| Fresh install and upgrade from baseline | `internal/storage/postgres` migration tests run every migration on an empty database and on the baseline. KF-38 adds **no migration**; migration 021 stays reserved | [ ] |
+| Fresh install | `internal/storage/postgres` migration tests apply the schema (`migrations/001_init.sql`) to an empty database | [ ] |
 
 ## 3. Other release conditions
 

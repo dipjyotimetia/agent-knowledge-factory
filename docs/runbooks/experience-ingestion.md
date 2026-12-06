@@ -107,11 +107,11 @@ Prompt, completion, message and tool-argument attributes are never read. Every a
 - Retention: event content, links and summaries expire at `received_at + retention`. `kfactory retain` and the worker retention pass delete them and audit counts. Content-free receipts last twice as long by default. A retry after content expiry reports `duplicate` and does not restore content. Historical events older than the retention window are rejected (`timestamp_expired`). A summary lives as long as its newest event. If part of a run's events expired, a later event produces a summary of the surviving events marked incomplete. Protect database backups with the same retention controls.
 - Metrics are process-local counters (accepted, duplicate, rejected by reason, unknown outcome) plus stored-row counts. They have no run, actor or payload labels.
 
-## Migration
+## Schema and enabling
 
-`migrations/012_experience_events.sql` is additive. It adds `experience_events`, `experience_knowledge_links`, `experience_run_summaries` and `ingestion_receipts` with forced row-level security, and the columns `agent_runs.outcome` and `agent_runs.outcome_source`. Existing `agent_runs` rows read as `unknown` and `none`, never success. Nothing is rewritten. Rollback: set `experience.enabled: false`. The migration is not reversed in place. Restore from a backup taken before the upgrade if the tables must go. Migration number 011 belongs to KF-25. The two migrations are independent.
+`migrations/001_init.sql` (section 6) defines `experience_events`, `experience_knowledge_links`, `experience_run_summaries` and `ingestion_receipts` with forced row-level security, and the columns `agent_runs.outcome` and `agent_runs.outcome_source`. An `agent_runs` row with no reported outcome reads as `unknown` and `none`, never success. To turn ingestion off, set `experience.enabled: false`.
 
-1. Take a backup. Apply migrations with the installer connection (`factoryd` does this on start when `AKF_INSTALLER_DATABASE_URL` is set). Grants refresh at the same time.
+1. Apply the schema with the installer connection (`factoryd` does this on start when `AKF_INSTALLER_DATABASE_URL` is set). Grants refresh at the same time.
 2. Give agent tokens stable `actor_id` values and, for operator imports, `traces.run_owners` bindings.
 3. Set `experience.enabled: true` and restart. Verify with `kfactory experience stats`.
 

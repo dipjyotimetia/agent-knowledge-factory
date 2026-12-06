@@ -155,8 +155,8 @@ func TestV2HashCoversSeqTimeAndRequest(t *testing.T) {
 
 func TestLegacyRowsOnlyWithinGenesisCount(t *testing.T) {
 	r := newChainRig(t, "audit-legacy")
-	// An unhashed chain_seq 0 row in a workspace that migration 031 never
-	// counted is not legacy.
+	// An unhashed chain_seq 0 row in a workspace with no genesis count is
+	// not legacy.
 	r.tamper(`INSERT INTO audit_events(id, workspace_id, actor, request_id, action, object_type, object_id, chain_seq)
 		VALUES (gen_random_uuid(), $1, 'a', 'r', 'x', 't', '0', 0)`, r.ws)
 	r.append(1)

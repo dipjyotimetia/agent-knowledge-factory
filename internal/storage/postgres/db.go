@@ -282,7 +282,7 @@ func (db *DB) GrantAppRole(ctx context.Context, role string) error {
 		// database granted by an earlier release.
 		"REVOKE UPDATE, DELETE ON audit_events FROM akf_app",
 		"GRANT SELECT, INSERT ON audit_events TO akf_app",
-		// Written once by migration 031; Verify reads it.
+		// Verify reads it. Nothing writes it at run time.
 		"GRANT SELECT ON audit_chain_genesis TO akf_app",
 		"GRANT SELECT, INSERT, UPDATE ON publication_operations TO akf_app",
 		"GRANT SELECT, INSERT, DELETE ON publication_candidates TO akf_app",

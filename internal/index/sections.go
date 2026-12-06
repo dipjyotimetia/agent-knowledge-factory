@@ -112,11 +112,10 @@ const caveatHeadings = `(caveat|limitation|warning|exception|known issue|do not|
 // quarantine, source revocation, expiry and the data-access window are applied
 // here, before ranking and before any count.
 //
-// The match vectors are read from the section row (migration 034), built at
-// index time with the workspace's text-search configuration. A row written
-// before 034 that the upgrade could not backfill falls back to the generated
-// english vector plus the item title and description, which is exactly what
-// this statement computed for every row before. A legacy item (indexed before
+// The match vectors are read from the section row (search_section and
+// search_document), built at index time with the workspace's text-search
+// configuration. A row whose stored vectors are empty falls back to the
+// generated english vector plus the item title and description. A legacy item (indexed before
 // sections existed) reads its item vector as one bounded section.
 //
 // Under FORCE ROW LEVEL SECURITY the full-text and trigram operators are not

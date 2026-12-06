@@ -5,7 +5,7 @@ import (
 	"fmt"
 )
 
-// grantRetention is the retention and erasure block (migration 033).
+// grantRetention is the retention and erasure block of the schema.
 //
 //   - knowledge_releases stays append-only except pruned_at, which retention
 //     sets when it deletes a superseded release's staged index rows.

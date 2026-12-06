@@ -127,7 +127,7 @@ It abstains, with the reason in `reason_detail`, when evidence is missing: `no-d
 - `index.Hit.DataAccess` and `index.Item.DataAccess` (`*dataaccess.View`) are the retrieval surface. The raw form is `knowledge_items.metadata->'data_access'`, with `data_access_expires_at` beside it.
 - `sources.Store.DataAccessRegistry` and `sources.DataAccessRegistryTx` build the registry snapshot. `sources.ContractLocation(resource)` is the link location (`contract://<resource_id>`) of a contract's `source_ref` in `knowledge_source_links`.
 - `curator.DataAccessGate` carries the registry and policy into `GroundEnv`, `BuildEnv` and `Request`.
-- There is no migration. Migration number 018 is unused.
+- Contracts add no table or column. They are stored in `knowledge_items.metadata`.
 
 ## Limits
 

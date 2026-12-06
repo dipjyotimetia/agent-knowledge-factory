@@ -26,7 +26,7 @@ type LegalHold struct {
 }
 
 // RequireOperatorTx fails unless the connection carries the operator
-// capability (akf_is_operator, migration 011).
+// capability (akf_is_operator).
 func RequireOperatorTx(ctx context.Context, tx pgx.Tx) error {
 	var ok bool
 	if err := tx.QueryRow(ctx, `SELECT akf_is_operator()`).Scan(&ok); err != nil {
@@ -51,7 +51,7 @@ func (db *DB) GetLegalHold(ctx context.Context, workspaceID string) (LegalHold, 
 // SetLegalHold places (on=true) or lifts a workspace legal hold. While a hold
 // is set, EnforceRetention deletes nothing and erasure is refused. Only the
 // operator role may change it: this checks the role first and the database
-// trigger from migration 033 rejects any other writer. The change is written
+// trigger workspaces_legal_hold_guard rejects any other writer. The change is written
 // to the audit log with the reason code and actor, never a note. Setting a
 // hold that is already set, or lifting one that is not, changes nothing and
 // reports changed=false.

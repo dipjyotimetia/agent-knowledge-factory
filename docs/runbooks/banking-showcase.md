@@ -125,6 +125,5 @@ The `showcase` job of `.github/workflows/ci.yml` runs `make demo-v2` against a P
 - `evidence_refs` on a gap report accept any string. They are stored and never fetched (`E-17`). They are not validated for a scheme.
 - The Go SDK constant `akf.CategoryContradiction` is `"contradiction"` while the service accepts `"contradictory-sources"`. The showcase uses the service's value. This is not changed here.
 - Metrics are counted from a few synthetic runs per workspace. They have no statistical power and do not prove causality.
-- The migration 021 number stays reserved. KF-38 adds no migration.
 
 See also: [examples/banking README](../../examples/banking/README.md) for the diagram and walkthrough, [Execution replay](execution-replay.md), [Learning metrics](learning-metrics.md), [the live and sandbox guide](banking-showcase-live.md) and the [V2 release checklist](../release-checklist-v2.md).

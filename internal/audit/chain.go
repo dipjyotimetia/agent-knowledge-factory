@@ -3,9 +3,10 @@
 //
 // Hash versions:
 //
-//   - legacy: rows written before hashing existed (migration 003). They have
-//     chain_seq 0 and empty hashes, may only precede the first hashed row, and
-//     may number at most what migration 031 counted in audit_chain_genesis.
+//   - legacy: unhashed rows. They have chain_seq 0 and empty hashes, may only
+//     precede the first hashed row, and may number at most the legacy_rows of
+//     the workspace in audit_chain_genesis. Nothing writes that table, so a
+//     workspace has no genesis row and no unhashed row verifies.
 //   - 1: unkeyed SHA-256 over prev, id, actor, action, object and details.
 //   - 2: SHA-256, or HMAC-SHA256 when hash_key_id names a key, over a
 //     length-prefixed encoding that also covers the workspace, chain_seq,

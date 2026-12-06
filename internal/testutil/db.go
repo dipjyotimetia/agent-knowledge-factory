@@ -95,8 +95,9 @@ func ensureRole(t *testing.T) {
 	if _, err := pool.Exec(ctx, "GRANT CONNECT ON DATABASE akf TO akf_app"); err != nil {
 		t.Fatal(err)
 	}
-	// The operator role is created by the test harness with a login. Migration
-	// 011 creates it without a login when it is absent.
+	// The operator role is created by the test harness with a login. The
+	// schema (migrations/001_init.sql) creates it without a login when it is
+	// absent.
 	if _, err := pool.Exec(ctx, `
 		DO $$ BEGIN
 			CREATE ROLE akf_operator LOGIN PASSWORD 'akf' NOSUPERUSER NOBYPASSRLS;

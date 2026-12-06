@@ -1,18 +1,13 @@
 # Publication and bootstrap
 
 KF-22 installs the durable queue and candidate evaluator. KF-25 adds the
-persistent hold, rollback and quarantine controls. Migration 011 holds every
-existing workspace, and new workspaces start held. The
-[KF-24 upgrade](trace-upgrade.md) requires an active KF-22 release for public
-retrieval. For an emergency or a recovery, use the
-[rollback and recovery runbook](rollback.md).
+persistent hold, rollback and quarantine controls. Every workspace starts
+held. Public retrieval requires an active KF-22 release. For an emergency or a
+recovery, use the [rollback and recovery runbook](rollback.md).
 
 Configure the workspace with its full GitHub owner and repository, its actual
 default branch, a GitHub App installation, a pinned allowlist and a retrieval
-suite. For existing databases, compare the stored workspace repository against
-the GitHub App configuration and resolve any legacy short name using installer
-credentials before accepting events. Keep a database backup and record the
-previous pointer before migrating. Retain the old index as legacy data.
+suite.
 
 Run `kfactory index --bootstrap` with the workspace's app configuration. The
 command returns a pending operation ID. The worker resolves the default branch,
@@ -26,7 +21,7 @@ suite keeps the pointer unchanged.
    `akf_operator` role) on an operator workstation. See the
    [operations guide](../operations-guide.md).
 2. Run `kfactory index --bootstrap`, then `kfactory publication status`. Expect
-   `mode held`. A migrated pointer with no verified release shows
+   `mode held`. A pointer with no verified release shows
    `legacy_unverified true` and `retrieval unavailable`. Search returns HTTP 503
    `retrieval_unavailable`, never legacy rows or a staged revision.
 3. Inspect the held operation and its receipt (`publication_operations`,

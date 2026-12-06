@@ -13,7 +13,7 @@ Replay never executes anything it reads. A skill script, a fetched document and 
 | Shipped dataset (16 cases) | `examples/banking/tests/execution-cases.json` |
 | Shipped corpora | `examples/banking/tests/execution-corpus/{common,stale,reviewed}` |
 | Release gate, promotion fence, proof | `internal/publication/execution.go`, `reconcile.go` |
-| Tables | migration `020_execution_replay.sql` |
+| Tables | `migrations/001_init.sql`, section 14 |
 | CLI | `kfactory eval replay`, `eval link`, `eval show` |
 | Read API | `GET /v1/evaluations/executions[/{id}]` |
 
@@ -111,16 +111,15 @@ The rules are:
 - A client's `check_outcome` in an experience event is a claim nothing verified. It is not proof and is not read here.
 - The legacy synchronous path (no publication service) was removed. Every gap is verified through the publication service, and the answer-substring `TargetedIDs` mapping is gone.
 
-## Upgrade and rollback
+## Enable and turn off
 
-Migration 020 is additive. It adds eight tables, widens two proof-kind constraints (`gap_reports` and `gap_release_effects` accept `execution`) and adds one nullable column (`gap_release_effects.comparison_id`). No earlier row changes. With `execution_replay` absent the release service behaves as before and receipts stay valid. To enable it:
+The schema has eight replay tables, proof-kind constraints on `gap_reports` and `gap_release_effects` that accept `execution`, and the nullable column `gap_release_effects.comparison_id`. With `execution_replay` absent the release service does not run the replay and receipts stay valid. To enable it:
 
-1. Run the migration (`kfactory init` or the installer connection).
-2. Validate the dataset: `kfactory eval replay` against two releases with the fixture runner.
-3. Set `execution_replay.enabled: true`, `dataset` and `runner: fixture`. Receipts evaluated before this have a different evaluator digest, so the next release is evaluated again. This is intended. If the release being served itself breaks a safety rule of the dataset, its re-evaluation is rejected and it keeps serving until a reviewed release replaces it: the gate does not withdraw anything.
-4. Link the gaps whose improvement should be proven by execution.
+1. Validate the dataset: `kfactory eval replay` against two releases with the fixture runner.
+2. Set `execution_replay.enabled: true`, `dataset` and `runner: fixture`. Receipts evaluated before this have a different evaluator digest, so the next release is evaluated again. This is intended. If the release being served itself breaks a safety rule of the dataset, its re-evaluation is rejected and it keeps serving until a reviewed release replaces it: the gate does not withdraw anything.
+3. Link the gaps whose improvement should be proven by execution.
 
-To turn it off, remove the section. Execution proof already recorded stays recorded. Comparisons, trials and receipts are append-only and kept. There is no migration rollback: the tables are unused when the feature is off. A worker built before this release does not know the new proof kind, so drain old workers first, as for any migration.
+To turn it off, remove the section. Execution proof already recorded stays recorded. Comparisons, trials and receipts are append-only and kept. The tables are unused when the feature is off.
 
 ## Limits
 
