@@ -2,7 +2,7 @@
 
 ## Status
 
-Accepted.
+Accepted. The tag rule for a caller with no tags is superseded by [ADR 0014](0014-tagged-objects-restricted-by-default.md).
 
 ## Context
 

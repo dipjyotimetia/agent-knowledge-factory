@@ -15,6 +15,7 @@ import (
 
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/ingestion"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/ingestion/sharepoint"
+	"github.com/dipjyotimetia/agent-knowledge-factory/sdk/go/akfsource"
 )
 
 func TestDiscoverPinsEtagAndSkipsBinaries(t *testing.T) {
@@ -140,6 +141,15 @@ func TestDiscoverPinsEtagAndSkipsBinaries(t *testing.T) {
 	pageSnap, err := conn.Fetch(context.Background(), ingestion.ImmutableSourceRef{SourceID: "sp", Location: pageChange.Location, Version: pageChange.Version})
 	if err != nil {
 		t.Fatal(err)
+	}
+	// A page's ACL cannot be mapped, so it is never left untagged (visible
+	// to the whole workspace). It carries the fail-closed tag.
+	if len(pageSnap.Permission.AuthzTags) != 1 || pageSnap.Permission.AuthzTags[0] != akfsource.TagACLUnknown {
+		t.Fatalf("page tags: %v", pageSnap.Permission.AuthzTags)
+	}
+	pagePerm, err := conn.Permissions(context.Background(), ingestion.SourceRef{SourceID: "sp", Location: pageChange.Location})
+	if err != nil || len(pagePerm.AuthzTags) != 1 || pagePerm.AuthzTags[0] != akfsource.TagACLUnknown {
+		t.Fatalf("page permission tags: %v %v", pagePerm.AuthzTags, err)
 	}
 	body := string(pageSnap.Content)
 	if !strings.Contains(body, "500 AUD") || strings.Contains(body, "alert") {
