@@ -776,6 +776,8 @@ type Config struct {
 	Identity             Identity
 	Retention            Retention
 	Audit                Audit
+	Review               Review
+	Notifications        Notifications
 	Warnings             []string
 }
 
@@ -806,6 +808,8 @@ type fileConfig struct {
 	Identity             Identity        `yaml:"identity"`
 	Retention            Retention       `yaml:"retention"`
 	Audit                Audit           `yaml:"audit"`
+	Review               Review          `yaml:"review"`
+	Notifications        Notifications   `yaml:"notifications"`
 }
 
 // Lookup reads an environment variable. Tests replace it.
@@ -945,6 +949,8 @@ func Load(path string, lookup Lookup) (Config, error) {
 		Identity:             file.Identity,
 		Retention:            file.Retention,
 		Audit:                auditCfg,
+		Review:               file.Review,
+		Notifications:        file.Notifications,
 	}
 	if err := cfg.MCP.HTTP.Validate(cfg.Dev, cfg.Workspace.ID); err != nil {
 		return Config{}, err
@@ -965,6 +971,12 @@ func Load(path string, lookup Lookup) (Config, error) {
 		return Config{}, err
 	}
 	if err := cfg.Metrics.Validate(); err != nil {
+		return Config{}, err
+	}
+	if err := cfg.Review.Validate(); err != nil {
+		return Config{}, err
+	}
+	if err := cfg.Notifications.Validate(); err != nil {
 		return Config{}, err
 	}
 	if err := cfg.Experience.Validate(); err != nil {

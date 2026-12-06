@@ -51,6 +51,8 @@ type Memory struct {
 	next      int
 	snapshots map[string]map[string]string
 	parents   map[string]string
+	// reviewers records RequestReviewers calls (reviewers.go).
+	reviewers map[int]ReviewerRequest
 }
 
 type pull struct {

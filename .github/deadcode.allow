@@ -86,6 +86,8 @@ internal/publish/publish.go NewMemory
 internal/publish/publish.go clone
 internal/publish/publish.go digest
 internal/publish/publish.go fixtureCommit
+internal/publish/reviewers.go Memory.RequestReviewers
+internal/publish/reviewers.go Memory.RequestedReviewers
 internal/retrieval/engine.go NewEngine
 internal/sources/access.go Access.Decide
 internal/testutil/db.go AdminDSN

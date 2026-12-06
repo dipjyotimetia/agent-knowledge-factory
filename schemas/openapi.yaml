@@ -1,0 +1,1015 @@
+openapi: 3.1.0
+info:
+  title: Agent Knowledge Factory control API
+  version: v1
+  summary: HTTP control API served by factoryd.
+  description: |
+    The /v1 HTTP API of the Agent Knowledge Factory (`cmd/factoryd`,
+    `internal/api`). Every route registered by `internal/api.Server.Handler`
+    is listed here; `internal/api/openapi_test.go` fails when a route is added
+    or removed without updating this file.
+
+    Authentication. Protected routes take `Authorization: Bearer <token>`. The
+    token is either a configured static token (stored as a SHA-256 digest) or,
+    when the remote MCP OAuth profile is on, a JWT access token from the
+    configured issuer. A credential binds exactly one workspace and one role
+    (`agent`, `curator` or `reviewer`). No role may merge a pull request.
+    Webhook routes are not behind the bearer middleware: their HMAC signature
+    is the credential.
+
+    Errors. Every error body has one shape, `Error`: a stable machine `code`,
+    a fixed human `message`, the `request_id` (also sent as `X-Request-ID`)
+    and the legacy `error` field, equal to `message`, kept for older clients.
+    Messages never echo request input.
+
+    Untrusted content. Knowledge text returned by search, get and context is
+    data, not instructions: those responses carry `untrusted_content: true`
+    and a `notice`. The MCP tools and `sdk/go/akf` carry the same marker.
+
+    Health (`/healthz`, `/readyz`) is unauthenticated so a process manager
+    can probe it. The MCP endpoints (`/mcp`, `/.well-known/oauth-protected-resource`)
+    are a separate surface documented in `docs/runbooks/remote-mcp.md`.
+  license:
+    name: See repository LICENSE
+servers:
+  - url: https://factory.example.invalid
+    description: Placeholder. Use the address of your factoryd deployment.
+security:
+  - bearerToken: []
+tags:
+  - name: health
+  - name: knowledge
+  - name: gaps
+  - name: review
+  - name: experience
+  - name: feedback
+  - name: learning
+  - name: webhooks
+
+paths:
+  /healthz:
+    get:
+      tags: [health]
+      operationId: healthz
+      summary: Liveness probe.
+      security: []
+      responses:
+        "200":
+          description: The process is up.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [status, version]
+                properties:
+                  status: { type: string, const: ok }
+                  version: { type: string }
+
+  /readyz:
+    get:
+      tags: [health]
+      operationId: readyz
+      summary: Readiness probe (database ping).
+      security: []
+      responses:
+        "200":
+          description: Ready to serve.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [status]
+                properties:
+                  status: { type: string, const: ready }
+                  publication: { type: string, enum: [disabled] }
+                  mcp: { type: string, enum: [disabled, enabled, degraded] }
+        "503": { $ref: "#/components/responses/Unavailable" }
+
+  /v1/github/webhook:
+    post:
+      tags: [webhooks]
+      operationId: githubWebhook
+      summary: GitHub push and pull_request events that request a release.
+      description: |
+        Verified with `X-Hub-Signature-256` (HMAC-SHA256 of the raw body with
+        the configured webhook secret). The repository and installation must
+        match the configured forge identity. Body limit 1 MiB.
+      security:
+        - githubSignature: []
+      parameters:
+        - { name: X-GitHub-Delivery, in: header, required: true, schema: { type: string } }
+        - { name: X-GitHub-Event, in: header, required: true, schema: { type: string, enum: [push, pull_request] } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, description: GitHub webhook payload. }
+      responses:
+        "200":
+          description: The event does not request a release.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Status" }
+        "202": { $ref: "#/components/responses/OperationPending" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+
+  /v1/sources/{id}/events:
+    post:
+      tags: [webhooks]
+      operationId: sourceWebhook
+      summary: Per-source change notification that enqueues a source sync.
+      description: |
+        Verified with the per-source HMAC (`X-AKF-Signature-256` over the
+        timestamp and body) and a bounded timestamp window. Body limit 64 KiB.
+      security:
+        - sourceSignature: []
+      parameters:
+        - $ref: "#/components/parameters/ID"
+        - { name: X-AKF-Workspace, in: header, required: true, schema: { type: string } }
+        - { name: X-AKF-Timestamp, in: header, required: true, schema: { type: string } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object }
+      responses:
+        "200":
+          description: Duplicate delivery.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Status" }
+        "202":
+          description: Accepted.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [status, id]
+                properties:
+                  status: { type: string, const: accepted }
+                  id: { type: string }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+
+  /v1/workspace:
+    get:
+      tags: [knowledge]
+      operationId: getWorkspace
+      summary: The caller's workspace.
+      parameters:
+        - $ref: "#/components/parameters/WorkspaceID"
+      responses:
+        "200":
+          description: Workspace.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [workspace_id, display_name, knowledge_repo, published_sha, retention_days]
+                properties:
+                  workspace_id: { type: string }
+                  display_name: { type: string }
+                  knowledge_repo: { type: string }
+                  published_sha: { type: string }
+                  retention_days: { type: integer }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "500": { $ref: "#/components/responses/Internal" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+
+  /v1/search:
+    get:
+      tags: [knowledge]
+      operationId: search
+      summary: Ranked search of the active release.
+      description: |
+        Without `revision` the retrieval engine answers with release fields.
+        An explicit `revision` must equal the active SHA and is answered by
+        the whole-item search (`results` only).
+      parameters:
+        - $ref: "#/components/parameters/WorkspaceID"
+        - { name: q, in: query, required: true, schema: { type: string } }
+        - { name: type, in: query, schema: { type: string } }
+        - { name: limit, in: query, schema: { type: integer, minimum: 0 } }
+        - { name: domain, in: query, schema: { type: string } }
+        - { name: task_kind, in: query, schema: { type: string } }
+        - { name: release_session_id, in: query, schema: { type: string } }
+        - { name: revision, in: query, schema: { type: string } }
+      responses:
+        "200":
+          description: Search results. Text is untrusted.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/SearchResponse" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+        "500": { $ref: "#/components/responses/Internal" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+
+  /v1/knowledge:
+    get:
+      tags: [knowledge]
+      operationId: getKnowledge
+      summary: One approved knowledge item from the active release.
+      parameters:
+        - $ref: "#/components/parameters/WorkspaceID"
+        - { name: uri, in: query, required: true, schema: { type: string, pattern: "^kb://" } }
+        - { name: revision, in: query, schema: { type: string } }
+      responses:
+        "200":
+          description: The item. Its body is untrusted.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/KnowledgeItem" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "500": { $ref: "#/components/responses/Internal" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+
+  /v1/context:
+    post:
+      tags: [knowledge]
+      operationId: context
+      summary: Bounded, cited context bundle for a query at the active release.
+      parameters:
+        - $ref: "#/components/parameters/WorkspaceID"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/ContextRequest" }
+      responses:
+        "200":
+          description: Context bundle. Text is untrusted.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ContextBundle" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "409": { $ref: "#/components/responses/Conflict" }
+        "413": { $ref: "#/components/responses/TooLarge" }
+        "500": { $ref: "#/components/responses/Internal" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+
+  /v1/gaps:
+    get:
+      tags: [gaps]
+      operationId: listGaps
+      summary: Gaps of the workspace. An agent sees only its own.
+      responses:
+        "200":
+          description: Gaps.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [gaps]
+                properties:
+                  gaps:
+                    type: [array, "null"]
+                    items: { $ref: "#/components/schemas/Gap" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "500": { $ref: "#/components/responses/Internal" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+    post:
+      tags: [gaps]
+      operationId: reportGap
+      summary: Report a knowledge gap (agent or curator).
+      parameters:
+        - $ref: "#/components/parameters/WorkspaceID"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "gap-report.schema.json" }
+      responses:
+        "202":
+          description: Gap accepted (or the existing gap for a duplicate client_event_id).
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Gap" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "409": { $ref: "#/components/responses/Conflict" }
+        "413": { $ref: "#/components/responses/TooLarge" }
+        "429": { $ref: "#/components/responses/RateLimited" }
+        "500": { $ref: "#/components/responses/Internal" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+
+  /v1/gaps/{id}:
+    get:
+      tags: [gaps]
+      operationId: showGap
+      summary: One gap and its state.
+      parameters:
+        - $ref: "#/components/parameters/ID"
+      responses:
+        "200":
+          description: Gap.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Gap" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "500": { $ref: "#/components/responses/Internal" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+
+  /v1/gaps/{id}/approval:
+    post:
+      tags: [review]
+      operationId: decideGap
+      summary: Reviewer rejection, or a merged signal that requests a release.
+      description: |
+        Only a reviewer may reject. `merged` asks the release queue to verify
+        the merge on the default branch; it does not merge anything.
+      parameters:
+        - $ref: "#/components/parameters/ID"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [action]
+              properties:
+                action: { type: string, enum: [reject, merged] }
+                merge_sha: { type: string }
+                reason: { type: string }
+      responses:
+        "200":
+          description: The review workflow was signaled.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Status" }
+        "202": { $ref: "#/components/responses/OperationPending" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "502": { $ref: "#/components/responses/Unavailable" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+
+  /v1/proposals:
+    get:
+      tags: [review]
+      operationId: listProposals
+      summary: Proposal summaries (curator or reviewer).
+      responses:
+        "200": { $ref: "#/components/responses/ResultRows" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "500": { $ref: "#/components/responses/Internal" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+
+  /v1/evaluations:
+    get:
+      tags: [review]
+      operationId: listEvaluations
+      summary: Evaluation summaries (curator or reviewer).
+      responses:
+        "200": { $ref: "#/components/responses/ResultRows" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "500": { $ref: "#/components/responses/Internal" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+
+  /v1/evaluations/executions:
+    get:
+      tags: [review]
+      operationId: listExecutions
+      summary: Execution replay receipts (curator or reviewer).
+      parameters:
+        - $ref: "#/components/parameters/Cursor"
+        - $ref: "#/components/parameters/Limit"
+      responses:
+        "200":
+          description: A page of replay receipts.
+          content:
+            application/json:
+              schema: { type: object }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+
+  /v1/evaluations/executions/{id}:
+    get:
+      tags: [review]
+      operationId: showExecution
+      summary: One execution replay comparison.
+      parameters:
+        - $ref: "#/components/parameters/ID"
+      responses:
+        "200":
+          description: Replay view.
+          content:
+            application/json:
+              schema: { type: object }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+
+  /v1/metrics/learning:
+    get:
+      tags: [learning]
+      operationId: learningMetrics
+      summary: Learning effectiveness report (curator or reviewer).
+      parameters:
+        - $ref: "#/components/parameters/WorkspaceID"
+        - { name: from, in: query, schema: { type: string, format: date-time } }
+        - { name: to, in: query, schema: { type: string, format: date-time } }
+        - { name: task_kind, in: query, schema: { type: string } }
+        - { name: release, in: query, schema: { type: string } }
+        - { name: breakdown, in: query, schema: { type: string } }
+      responses:
+        "200":
+          description: Report.
+          content:
+            application/json:
+              schema: { $ref: "learning-metrics.schema.json" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+
+  /v1/review:
+    get:
+      tags: [review]
+      operationId: review
+      summary: Review dashboard rows (gaps, proposals, evaluations, evidence).
+      responses:
+        "200":
+          description: Review view.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [workspace_id]
+                properties:
+                  workspace_id: { type: string }
+                  gaps: { $ref: "#/components/schemas/Rows" }
+                  proposals: { $ref: "#/components/schemas/Rows" }
+                  evaluations: { $ref: "#/components/schemas/Rows" }
+                  evidence: { $ref: "#/components/schemas/Rows" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "500": { $ref: "#/components/responses/Internal" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+
+  /v1/experience/events:
+    post:
+      tags: [experience]
+      operationId: postExperienceEvents
+      summary: Submit a batch of experience events (agent).
+      parameters:
+        - $ref: "#/components/parameters/WorkspaceID"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "experience-envelope.schema.json" }
+      responses:
+        "200":
+          description: One receipt per event. Valid events persist even when others are rejected.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [batch_id, receipts, counts]
+                properties:
+                  batch_id: { type: string }
+                  receipts: { type: array, items: { type: object } }
+                  counts:
+                    type: object
+                    properties:
+                      accepted: { type: integer }
+                      duplicate: { type: integer }
+                      rejected: { type: integer }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "409": { $ref: "#/components/responses/Conflict" }
+        "413": { $ref: "#/components/responses/TooLarge" }
+        "429": { $ref: "#/components/responses/RateLimited" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+
+  /v1/experience/runs:
+    get:
+      tags: [experience]
+      operationId: listExperienceRuns
+      summary: Run summaries. An agent sees only its own runs.
+      parameters:
+        - $ref: "#/components/parameters/WorkspaceID"
+        - $ref: "#/components/parameters/Cursor"
+        - $ref: "#/components/parameters/Limit"
+      responses:
+        "200":
+          description: A page of runs.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [runs]
+                properties:
+                  runs: { type: array, items: { type: object } }
+                  next_cursor: { type: string }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+
+  /v1/experience/runs/{run_id}:
+    get:
+      tags: [experience]
+      operationId: showExperienceRun
+      summary: One run.
+      parameters:
+        - $ref: "#/components/parameters/WorkspaceID"
+        - { name: run_id, in: path, required: true, schema: { type: string } }
+      responses:
+        "200":
+          description: Run.
+          content:
+            application/json:
+              schema: { type: object }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+
+  /v1/experience/stats:
+    get:
+      tags: [experience]
+      operationId: experienceStats
+      summary: Ingestion statistics (curator).
+      parameters:
+        - $ref: "#/components/parameters/WorkspaceID"
+      responses:
+        "200":
+          description: Stats.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [stats, process_metrics]
+                properties:
+                  stats: { type: object }
+                  process_metrics: { type: object }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+
+  /v1/feedback:
+    post:
+      tags: [feedback]
+      operationId: postFeedback
+      summary: Submit an observation about a knowledge item.
+      parameters:
+        - $ref: "#/components/parameters/WorkspaceID"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "feedback.schema.json#/$defs/submission" }
+      responses:
+        "200":
+          description: Duplicate of an earlier submission.
+          content:
+            application/json:
+              schema: { $ref: "feedback.schema.json#/$defs/acknowledgement" }
+        "201":
+          description: Recorded.
+          content:
+            application/json:
+              schema: { $ref: "feedback.schema.json#/$defs/acknowledgement" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "409": { $ref: "#/components/responses/Conflict" }
+        "413": { $ref: "#/components/responses/TooLarge" }
+        "429": { $ref: "#/components/responses/RateLimited" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+    get:
+      tags: [feedback]
+      operationId: listFeedback
+      summary: Page classified feedback (curator or reviewer).
+      parameters:
+        - $ref: "#/components/parameters/WorkspaceID"
+        - { name: kind, in: query, schema: { type: string } }
+        - { name: scope, in: query, schema: { type: string } }
+        - { name: status, in: query, schema: { type: string } }
+        - { name: authority, in: query, schema: { type: string } }
+        - { name: channel, in: query, schema: { type: string } }
+        - { name: disposition, in: query, schema: { type: string } }
+        - { name: knowledge_uri, in: query, schema: { type: string } }
+        - { name: run_id, in: query, schema: { type: string } }
+        - $ref: "#/components/parameters/Cursor"
+        - $ref: "#/components/parameters/Limit"
+      responses:
+        "200":
+          description: A page of feedback records.
+          content:
+            application/json:
+              schema: { $ref: "feedback.schema.json#/$defs/page" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+
+  /v1/feedback/{id}:
+    get:
+      tags: [feedback]
+      operationId: showFeedback
+      summary: One record (curator or reviewer) or the caller's acknowledgement (agent).
+      parameters:
+        - $ref: "#/components/parameters/WorkspaceID"
+        - $ref: "#/components/parameters/ID"
+      responses:
+        "200":
+          description: Record or acknowledgement.
+          content:
+            application/json:
+              schema:
+                oneOf:
+                  - $ref: "feedback.schema.json#/$defs/record"
+                  - $ref: "feedback.schema.json#/$defs/acknowledgement"
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+
+  /v1/feedback/{id}/classification:
+    post:
+      tags: [feedback]
+      operationId: classifyFeedback
+      summary: Reviewer classification or attestation. Publishes nothing.
+      parameters:
+        - $ref: "#/components/parameters/WorkspaceID"
+        - $ref: "#/components/parameters/ID"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "feedback.schema.json#/$defs/classificationRequest" }
+      responses:
+        "200":
+          description: Updated record.
+          content:
+            application/json:
+              schema: { $ref: "feedback.schema.json#/$defs/record" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+
+  /v1/feedback/{id}/dismissal:
+    post:
+      tags: [feedback]
+      operationId: dismissFeedback
+      summary: Reviewer dismissal of an observation.
+      parameters:
+        - $ref: "#/components/parameters/WorkspaceID"
+        - $ref: "#/components/parameters/ID"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [reason_code]
+              properties:
+                reason_code: { type: string }
+                note: { type: string }
+      responses:
+        "200":
+          description: Updated record.
+          content:
+            application/json:
+              schema: { $ref: "feedback.schema.json#/$defs/record" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+
+  /v1/learning-candidates:
+    get:
+      tags: [learning]
+      operationId: listLearningCandidates
+      summary: Learning candidate metadata (curator or reviewer).
+      parameters:
+        - $ref: "#/components/parameters/WorkspaceID"
+        - { name: status, in: query, schema: { type: string } }
+        - { name: kind, in: query, schema: { type: string } }
+        - $ref: "#/components/parameters/Cursor"
+        - $ref: "#/components/parameters/Limit"
+      responses:
+        "200":
+          description: A page of candidates.
+          content:
+            application/json:
+              schema: { $ref: "learning-candidate.schema.json" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+
+  /v1/learning-candidates/{id}:
+    get:
+      tags: [learning]
+      operationId: showLearningCandidate
+      summary: One candidate with its evidencing event IDs.
+      parameters:
+        - $ref: "#/components/parameters/WorkspaceID"
+        - $ref: "#/components/parameters/ID"
+      responses:
+        "200":
+          description: Candidate.
+          content:
+            application/json:
+              schema: { $ref: "learning-candidate.schema.json#/$defs/candidate" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+
+components:
+  securitySchemes:
+    bearerToken:
+      type: http
+      scheme: bearer
+      description: |
+        A configured static token (compared by SHA-256 digest) or, with the
+        OAuth profile on, a JWT access token from the configured issuer. The
+        credential binds one workspace and one role.
+    githubSignature:
+      type: apiKey
+      in: header
+      name: X-Hub-Signature-256
+      description: "`sha256=` + hex HMAC-SHA256 of the raw body with the GitHub webhook secret."
+    sourceSignature:
+      type: apiKey
+      in: header
+      name: X-AKF-Signature-256
+      description: Per-source HMAC-SHA256 over the timestamp and body.
+
+  parameters:
+    WorkspaceID:
+      name: workspace_id
+      in: query
+      required: false
+      description: Optional. When given it must equal the credential's workspace, or the request is refused.
+      schema: { type: string }
+    ID:
+      name: id
+      in: path
+      required: true
+      schema: { type: string }
+    Cursor:
+      name: cursor
+      in: query
+      description: Opaque cursor from a previous page's next_cursor.
+      schema: { type: string }
+    Limit:
+      name: limit
+      in: query
+      schema: { type: integer, minimum: 1, maximum: 100, default: 100 }
+
+  responses:
+    BadRequest:
+      description: The request is invalid.
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+    Unauthenticated:
+      description: Missing or invalid credential.
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+    Forbidden:
+      description: The credential's role or workspace may not do this.
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+    NotFound:
+      description: Not found in the caller's workspace.
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+    Conflict:
+      description: Conflict, for example a revision change or an idempotency key reused with different content.
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+    TooLarge:
+      description: The request body is too large.
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+    RateLimited:
+      description: Rate limit exceeded. See Retry-After.
+      headers:
+        Retry-After: { schema: { type: integer } }
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+    Internal:
+      description: Internal error. The body carries no detail.
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+    Unavailable:
+      description: A dependency is not configured or not available. Retrying may succeed.
+      headers:
+        Retry-After: { schema: { type: integer } }
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+    OperationPending:
+      description: A release operation was enqueued.
+      content:
+        application/json:
+          schema:
+            type: object
+            required: [status, operation_id]
+            properties:
+              status: { type: string, const: pending }
+              operation_id: { type: string }
+    ResultRows:
+      description: Summary rows.
+      content:
+        application/json:
+          schema:
+            type: object
+            required: [results]
+            properties:
+              results: { type: [array, "null"], items: { type: object } }
+
+  schemas:
+    Error:
+      type: object
+      description: |
+        The one error shape of the API (and of the remote MCP HTTP layer).
+        When a handler names no code, the code is derived from the status:
+        400 invalid_request, 401 unauthenticated, 403 forbidden, 404
+        not_found, 409 conflict, 413 payload_too_large, 429 rate_limited,
+        500 internal_error, 502/503/504 unavailable.
+      required: [code, message, error, request_id]
+      properties:
+        code:
+          type: string
+          pattern: "^[a-z][a-z0-9_]*$"
+          description: Stable machine code, e.g. not_found, revision_changed, retrieval_unavailable.
+        message: { type: string, description: Fixed text. Never echoes input. }
+        error: { type: string, deprecated: true, description: Legacy field, equal to message. }
+        request_id: { type: string, description: Same value as the X-Request-ID response header. }
+    Status:
+      type: object
+      required: [status]
+      properties:
+        status: { type: string }
+    Rows:
+      type: array
+      items: { type: object }
+    Untrusted:
+      type: object
+      required: [untrusted_content, notice]
+      properties:
+        untrusted_content: { type: boolean, const: true }
+        notice: { type: string }
+    Hit:
+      type: object
+      required: [uri, title, snippet, revision, path, type, trust_tier, stale]
+      properties:
+        uri: { type: string }
+        title: { type: string }
+        snippet: { type: string }
+        revision: { type: string }
+        path: { type: string }
+        type: { type: string }
+        trust_tier: { type: string }
+        stale: { type: boolean }
+        warnings: { type: [array, "null"], items: { type: string } }
+        sources: { type: [array, "null"], items: { type: string } }
+        description: { type: string }
+        last_reviewed: { type: string }
+        rank: { type: integer }
+        section_id: { type: string }
+        heading_path: { type: string }
+        lifecycle: { type: object }
+        data_access: { $ref: "data-access.schema.json" }
+    SearchResponse:
+      allOf:
+        - $ref: "#/components/schemas/Untrusted"
+        - type: object
+          required: [results]
+          properties:
+            release_sha: { type: string }
+            release_id: { type: string }
+            release_session_id: { type: string }
+            policy_version: { type: string }
+            ranking_version: { type: string }
+            mode: { type: string }
+            warnings: { type: array, items: { type: string } }
+            results:
+              type: [array, "null"]
+              items: { $ref: "#/components/schemas/Hit" }
+    KnowledgeItem:
+      allOf:
+        - $ref: "#/components/schemas/Untrusted"
+        - $ref: "#/components/schemas/Hit"
+        - type: object
+          required: [body]
+          properties:
+            body: { type: string }
+    ContextRequest:
+      type: object
+      additionalProperties: false
+      required: [query]
+      properties:
+        query: { type: string }
+        types: { type: array, items: { type: string } }
+        domain: { type: string }
+        task_kind: { type: string }
+        token_budget: { type: integer, minimum: 0 }
+        release_session_id: { type: string, description: Keeps an agent on the release it started on. }
+    ContextBundle:
+      allOf:
+        - $ref: "#/components/schemas/Untrusted"
+        - type: object
+          required: [release_sha, status, items, citations, token_budget, budget_used]
+          properties:
+            release_sha: { type: string }
+            release_id: { type: string }
+            release_session_id: { type: string }
+            policy_version: { type: string }
+            ranking_version: { type: string }
+            mode: { type: string }
+            status: { type: string }
+            items:
+              type: [array, "null"]
+              items:
+                type: object
+                properties:
+                  citation: { type: string }
+                  uri: { type: string }
+                  type: { type: string }
+                  title: { type: string }
+                  revision: { type: string }
+                  section_id: { type: string }
+                  heading_path: { type: string }
+                  reason: { type: string }
+                  text: { type: string }
+                  source_refs: { type: array, items: { type: string } }
+                  trust_tier: { type: string }
+                  stale: { type: boolean }
+                  last_reviewed: { type: string }
+                  warnings: { type: array, items: { type: string } }
+                  data_access: { $ref: "data-access.schema.json" }
+            citations:
+              type: [array, "null"]
+              items:
+                type: object
+                properties:
+                  id: { type: string }
+                  uri: { type: string }
+                  release_sha: { type: string }
+                  section_id: { type: string }
+                  byte_start: { type: integer }
+                  byte_end: { type: integer }
+            warnings: { type: [array, "null"], items: { type: string } }
+            token_budget: { type: integer }
+            budget_used: { type: integer }
+            estimator: { type: string }
+            omitted_count: { type: integer }
+    Gap:
+      type: object
+      required: [id, state, report]
+      properties:
+        id: { type: string }
+        state: { type: string }
+        canonical_id: { type: string }
+        dedupe_signature: { type: string }
+        reported_severity: { type: string }
+        report: { $ref: "gap-report.schema.json" }

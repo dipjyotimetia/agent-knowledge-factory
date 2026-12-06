@@ -71,6 +71,10 @@ type Service struct {
 	// MaxAttempts is how many transient failures finish an operation as
 	// rejected. Zero reads AKF_PUBLICATION_MAX_ATTEMPTS, default 20.
 	MaxAttempts int
+	// NotifyReleases writes a release notification outbox row in the
+	// promotion transaction (notify.go). Off unless notifications are
+	// configured.
+	NotifyReleases bool
 
 	hooks testHooks
 }
@@ -435,6 +439,11 @@ func (s *Service) promote(ctx context.Context, claim operation, candidateID stri
             active_release_id=$3,active_publication_receipt_id=$4,retrieval_unavailable=false,publication_generation=publication_generation+1
             WHERE id=$1`, s.Workspace, receipt.SHA, id, candidateID); err != nil {
 			return err
+		}
+		if s.NotifyReleases {
+			if err := insertReleaseNotification(ctx, tx, s.Workspace, id, receipt.SHA); err != nil {
+				return err
+			}
 		}
 		return s.finishTx(ctx, tx, op, "promoted", "verified release installed")
 	})

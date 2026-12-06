@@ -448,6 +448,10 @@ File: path in `AKF_CONFIG`. Sample: `examples/banking/config.yaml`.
 | `execution_replay.require_proof` | A gap is verified only by execution proof, so a gap with no explicit link stays published. | `false` |
 | `traces.operator_actor_id`, `traces.run_owners` | Also used by `kfactory experience import` for the audited operator and delegated run owners. | empty |
 | `tokens[].actor_id` | Stable non-secret actor. Required to submit or read experience. `detector` is reserved for the discovery detector and is refused. | empty |
+| `review.escalate_after` | Review SLA. A curator pull request still in review this long (at least `1h`) is escalated once: audit event, and the reviewers below are requested. Never closes or merges. See [Review SLA](runbooks/review-sla.md). | off |
+| `review.reviewers`, `review.team_reviewers` | GitHub logins and team slugs requested at escalation (15 in total). Need `escalate_after`. | none |
+| `notifications.webhooks[]` | `name` (lowercase id), `url` (https), `secret` (`env:NAME`). Signed release notifications. See [Release notifications](runbooks/release-notifications.md). | off |
+| `notifications.interval`, `notifications.max_attempts` | Delivery poll interval (`1s` to `1h`) and failed attempts before a delivery is marked failed (1 to 50). Backoff doubles from 30 s to 1 h. | `15s`, `10` |
 
 Banking sample budgets and cases: `examples/banking/config.yaml` sets `cases: examples/banking/tests/cases.json`.
 
@@ -630,6 +634,16 @@ Gap states the service uses: `new`, `triaged`, `investigating`, `proposal-ready`
 ### Control API
 
 Bearer token: `Authorization: Bearer <token>`. The token's workspace is the only workspace the call can see.
+
+The machine-readable contract is [`schemas/openapi.yaml`](../schemas/openapi.yaml) (OpenAPI 3.1). It lists every route below, the auth schemes and the request and response shapes, and references the JSON schemas in `schemas/` where they exist. `internal/api/openapi_test.go` fails when a route is registered without a spec entry or the spec lists a route the server does not serve.
+
+Every error has one shape:
+
+```json
+{"code": "not_found", "message": "gap not found", "request_id": "3f2c...", "error": "gap not found"}
+```
+
+`code` is a stable machine code, `message` fixed text that never echoes input, and `request_id` the `X-Request-ID` response header. `error` equals `message` and is kept for clients written before the coded shape; new clients read `code`. When a handler names no specific code, the code comes from the status: 400 `invalid_request`, 401 `unauthenticated`, 403 `forbidden`, 404 `not_found`, 409 `conflict`, 413 `payload_too_large`, 429 `rate_limited`, 500 `internal_error`, 502/503/504 `unavailable`. `sdk/go/akf` reads both the coded and the legacy shape.
 
 | Route | Auth | Behavior |
 |---|---|---|

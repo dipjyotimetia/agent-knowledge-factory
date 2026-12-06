@@ -125,6 +125,8 @@ func codeFromStatus(status int) string {
 		return "unsupported_media_type"
 	case 429:
 		return "rate_limited"
+	case 500:
+		return "internal_error"
 	case 502, 503, 504:
 		return "unavailable"
 	}
