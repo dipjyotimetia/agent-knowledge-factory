@@ -39,6 +39,7 @@ func (r *showRig) syncSources(syncer *sources.Syncer, drift *discovery.Service) 
 	r.t.Helper()
 	var suite testsuite.WorkflowTestSuite
 	env := suite.NewTestWorkflowEnvironment()
+	env.SetTestTimeout(workflowTestTimeout)
 	env.RegisterActivity(&workflows.SourceActivities{Syncer: syncer, Drift: drift})
 	env.ExecuteWorkflow(workflows.SyncSourcesWorkflow, workflows.SyncSourcesInput{WorkspaceID: r.ws, Force: true})
 	if err := env.GetWorkflowError(); err != nil {

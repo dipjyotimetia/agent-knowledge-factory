@@ -278,13 +278,16 @@ func (s *Service) annPool(ctx context.Context, scope readScope, q SectionQuery, 
 			return err
 		}
 		out.Capped = out.Embedded > scanCap
+		// One digest can be the text of several sections, so the digests can
+		// map to more than scanCap sections. The cut keeps the nearest: column
+		// 20 is the exact cosine.
 		sec, err := tx.Query(ctx, readScopeSQL+`
 			SELECT ki.uri, ki.title, ki.description, ki.git_sha, ki.path, ki.item_type, ki.trust_tier, ki.stale, ki.warnings, ki.metadata, ki.last_reviewed_at,
 			       sec.ordinal, sec.section_id, sec.heading_path, sec.body, sec.body_digest, sec.byte_start, sec.byte_end, sec.legacy,
 			       `+cosineSQL+`
 			`+sectionFromSQL+paramTouch+embeddedExistsSQL+`
 			  AND sec.body_digest = ANY($21::text[])
-			ORDER BY ki.uri, sec.ordinal
+			ORDER BY 20 DESC, ki.uri, sec.ordinal
 			LIMIT $9`, args...)
 		if err != nil {
 			return err

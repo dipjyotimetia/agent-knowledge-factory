@@ -43,6 +43,7 @@ func (r *showRig) runDiscovery(cfg config.Learning, hooks ...func(*discovery.Ser
 	}
 	var suite testsuite.WorkflowTestSuite
 	env := suite.NewTestWorkflowEnvironment()
+	env.SetTestTimeout(workflowTestTimeout)
 	env.RegisterActivity(&workflows.DiscoveryActivities{Service: svc})
 	env.ExecuteWorkflow(workflows.DiscoverLearningWorkflow, workflows.DiscoverInput{WorkspaceID: r.ws})
 	if err := env.GetWorkflowError(); err != nil {

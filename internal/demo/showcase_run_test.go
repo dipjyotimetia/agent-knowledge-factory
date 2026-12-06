@@ -159,6 +159,7 @@ func (r *showRig) investigate(in investigation.Input, review func()) error {
 	}
 	var suite testsuite.WorkflowTestSuite
 	env := suite.NewTestWorkflowEnvironment()
+	env.SetTestTimeout(workflowTestTimeout)
 	env.RegisterActivity(r.acts)
 	env.RegisterDelayedCallback(func() {
 		review()
