@@ -19,13 +19,23 @@ type InvestigationRun struct {
 	Input           investigation.Input
 	ReviewOnly      bool
 	RejectRequested bool
+	// EscalatedAt is the review clock (ReviewState.ReviewAt) this run last
+	// escalated for. It survives continue-as-new so a deadline escalates once.
+	EscalatedAt time.Time
 }
 
 type ReviewState struct {
 	State    string
 	ReviewAt time.Time
 	Reminded bool
+	// EscalateDue is set by the activity when review.escalate_after is on and
+	// the pull request has been in review at least that long. Histories
+	// recorded before it existed decode it as false.
+	EscalateDue bool `json:",omitempty"`
 }
+
+// versionReviewSLA gates review SLA escalation (review.escalate_after).
+const versionReviewSLA = "review-sla-escalation"
 
 func activityOptions(ctx workflow.Context) workflow.Context {
 	return workflow.WithActivityOptions(ctx, workflow.ActivityOptions{
@@ -87,6 +97,20 @@ func InvestigateGapWorkflowV2(ctx workflow.Context, run InvestigationRun) error 
 			run.RejectRequested = false
 			if review.State == "completed" || review.State == "cancelled" || review.State == "failed" {
 				return nil
+			}
+			// The condition reads only the recorded activity result, so a
+			// history from before review SLA never reaches GetVersion.
+			if review.EscalateDue && !run.EscalatedAt.Equal(review.ReviewAt) &&
+				workflow.GetVersion(ctx, versionReviewSLA, workflow.DefaultVersion, 1) == 1 {
+				if err := workflow.ExecuteActivity(ctx, activities.EscalateInvestigationReview, run.Input, review.ReviewAt).Get(ctx, nil); err == nil {
+					run.EscalatedAt = review.ReviewAt
+				} else if ctx.Err() != nil {
+					return ctx.Err()
+				} else {
+					// The next hourly check tries again. Escalation never
+					// fails or ends the review wait.
+					workflow.GetLogger(ctx).Warn("review escalation failed", "error_type", fmt.Sprintf("%T", err))
+				}
 			}
 		} else if ctx.Err() != nil {
 			return ctx.Err()

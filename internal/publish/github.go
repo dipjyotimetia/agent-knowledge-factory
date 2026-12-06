@@ -203,6 +203,9 @@ func allowedCall(method, path string, body any) error {
 		switch {
 		case strings.HasSuffix(clean, "/git/trees"), strings.HasSuffix(clean, "/git/commits"), strings.HasSuffix(clean, "/pulls"):
 			return nil
+		case pullReviewersPath.MatchString(clean):
+			// Review escalation (reviewers.go): ask for reviewers, never approve.
+			return nil
 		case strings.HasSuffix(clean, "/git/refs"):
 			ref, ok := requestRef(body)
 			if ok && curatorRefPattern.MatchString(ref) {

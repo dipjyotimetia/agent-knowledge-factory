@@ -779,6 +779,8 @@ type Config struct {
 	Embeddings           Embeddings
 	Operator             Operator
 	MCP                  MCP
+	Review               Review
+	Notifications        Notifications
 	Warnings             []string
 }
 
@@ -806,6 +808,8 @@ type fileConfig struct {
 	Embeddings           Embeddings      `yaml:"embeddings"`
 	Operator             Operator        `yaml:"operator"`
 	MCP                  MCP             `yaml:"mcp"`
+	Review               Review          `yaml:"review"`
+	Notifications        Notifications   `yaml:"notifications"`
 }
 
 // Lookup reads an environment variable. Tests replace it.
@@ -931,6 +935,8 @@ func Load(path string, lookup Lookup) (Config, error) {
 		Metrics:              file.Metrics,
 		Embeddings:           embedCfg,
 		MCP:                  file.MCP,
+		Review:               file.Review,
+		Notifications:        file.Notifications,
 	}
 	if err := cfg.MCP.HTTP.Validate(cfg.Dev, cfg.Workspace.ID); err != nil {
 		return Config{}, err
@@ -948,6 +954,12 @@ func Load(path string, lookup Lookup) (Config, error) {
 		return Config{}, err
 	}
 	if err := cfg.Metrics.Validate(); err != nil {
+		return Config{}, err
+	}
+	if err := cfg.Review.Validate(); err != nil {
+		return Config{}, err
+	}
+	if err := cfg.Notifications.Validate(); err != nil {
 		return Config{}, err
 	}
 	if err := cfg.Experience.Validate(); err != nil {
