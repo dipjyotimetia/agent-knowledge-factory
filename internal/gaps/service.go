@@ -83,7 +83,8 @@ func (s *Service) ReportAs(ctx context.Context, report domain.GapReport, agentID
 		}
 		return domain.Gap{}, ErrSecret
 	}
-	return s.report(ctx, report, agentID, principal, "", false)
+	report, redacted := redactReport(report)
+	return s.report(ctx, report, agentID, principal, "", redacted, false)
 }
 
 // ReportRecurrence is ReportAs for a gap that recurs after an earlier gap was
@@ -113,10 +114,11 @@ func (s *Service) ReportRecurrence(ctx context.Context, report domain.GapReport,
 		}
 		return domain.Gap{}, ErrSecret
 	}
-	return s.report(ctx, report, agentID, principal, recurrenceOf, false)
+	report, redacted := redactReport(report)
+	return s.report(ctx, report, agentID, principal, recurrenceOf, redacted, false)
 }
 
-func (s *Service) report(ctx context.Context, report domain.GapReport, agentID string, principal auth.Principal, recurrenceOf string, retried bool) (domain.Gap, error) {
+func (s *Service) report(ctx context.Context, report domain.GapReport, agentID string, principal auth.Principal, recurrenceOf string, redacted []policy.Finding, retried bool) (domain.Gap, error) {
 	var gap domain.Gap
 	err := s.DB.WithWorkspace(ctx, report.WorkspaceID, func(ctx context.Context, tx pgx.Tx) error {
 		if report.TraceRef != nil {
@@ -176,12 +178,20 @@ func (s *Service) report(ctx context.Context, report domain.GapReport, agentID s
 		if err := insertGap(ctx, tx, gap, agentID, principal, recurrenceOf); err != nil {
 			return err
 		}
+		if len(redacted) > 0 {
+			// The record names the fields and kinds that were redacted, never
+			// the values.
+			if _, err := audit.Append(ctx, tx, report.WorkspaceID, audit.Event{Actor: agentID, Action: "gap-pii-redacted", ObjectType: "gap_report",
+				ObjectID: gap.ID, Details: map[string]any{"findings": redacted}}); err != nil {
+				return err
+			}
+		}
 		return insertEvent(ctx, tx, report.WorkspaceID, gap.ID, "", gap.State, agentID, reason)
 	})
 	if err != nil {
 		var pgErr *pgconn.PgError
 		if errors.As(err, &pgErr) && pgErr.Code == "23505" && !retried {
-			return s.report(ctx, report, agentID, principal, recurrenceOf, true)
+			return s.report(ctx, report, agentID, principal, recurrenceOf, redacted, true)
 		}
 		return domain.Gap{}, err
 	}
@@ -386,6 +396,39 @@ func scanReport(report domain.GapReport) []policy.Finding {
 		out = append(out, policy.ScanSecrets("ref", ref)...)
 	}
 	return out
+}
+
+// redactReport replaces personal data in the stored free-text fields with
+// fixed markers (policy.RedactPII) and returns which kinds were found where.
+// A report is redacted rather than rejected: the gap is still a useful signal
+// once the value is gone, and a detector false positive costs a few
+// characters instead of the whole report. Secrets are still rejected. The
+// signature is computed from the redacted text, so duplicates still link.
+func redactReport(report domain.GapReport) (domain.GapReport, []policy.Finding) {
+	var findings []policy.Finding
+	for _, field := range []struct {
+		name  string
+		value *string
+	}{{"summary", &report.Summary}, {"observed", &report.Observed}, {"expected", &report.Expected}} {
+		if found := policy.ScanPII(field.name, *field.value); len(found) > 0 {
+			findings = append(findings, found...)
+			*field.value = policy.RedactPII(*field.value)
+		}
+	}
+	if report.Suggested != nil {
+		edit := *report.Suggested
+		for _, field := range []struct {
+			name  string
+			value *string
+		}{{"suggested_old", &edit.Old}, {"suggested_new", &edit.New}} {
+			if found := policy.ScanPII(field.name, *field.value); len(found) > 0 {
+				findings = append(findings, found...)
+				*field.value = policy.RedactPII(*field.value)
+			}
+		}
+		report.Suggested = &edit
+	}
+	return report, findings
 }
 
 func signature(report domain.GapReport) string {

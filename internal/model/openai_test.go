@@ -2,6 +2,7 @@ package model_test
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -68,5 +69,41 @@ func TestOpenAIRecordsTokenUsageMetric(t *testing.T) {
 	}
 	if sums["input"] != 11 || sums["output"] != 4 {
 		t.Fatalf("usage = %v", sums)
+	}
+}
+
+func TestOpenAIRefusesPersonalDataUnlessAllowed(t *testing.T) {
+	calls := 0
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		calls++
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"choices":[{"message":{"content":"ok"}}],"usage":{"prompt_tokens":1,"completion_tokens":1}}`))
+	}))
+	t.Cleanup(srv.Close)
+	req := model.Request{System: "s", User: "Refund jane.doe@example.test, card 4111 1111 1111 1111", MaxTokens: 10}
+	provider := &model.OpenAI{BaseURL: srv.URL, APIKey: "k", Model: "m", HTTP: srv.Client()}
+	if _, err := provider.Complete(context.Background(), req); !errors.Is(err, model.ErrRefused) || calls != 0 {
+		t.Fatalf("personal data was sent: err=%v calls=%d", err, calls)
+	}
+	provider.AllowPersonalData = true
+	if _, err := provider.Complete(context.Background(), req); err != nil || calls != 1 {
+		t.Fatalf("allowed prompt: err=%v calls=%d", err, calls)
+	}
+}
+
+func TestOpenAIRefusesAHostOutsideTheAllowlist(t *testing.T) {
+	calls := 0
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		calls++
+		_, _ = w.Write([]byte(`{"choices":[{"message":{"content":"ok"}}]}`))
+	}))
+	t.Cleanup(srv.Close)
+	provider := &model.OpenAI{BaseURL: srv.URL, APIKey: "k", Model: "m", HTTP: srv.Client(), AllowedHosts: []string{"api.openai.com"}}
+	if _, err := provider.Complete(context.Background(), model.Request{System: "s", User: "u"}); !errors.Is(err, model.ErrRefused) || calls != 0 {
+		t.Fatalf("host outside the allowlist was called: err=%v calls=%d", err, calls)
+	}
+	provider.AllowedHosts = []string{"127.0.0.1"}
+	if _, err := provider.Complete(context.Background(), model.Request{System: "s", User: "u"}); err != nil || calls != 1 {
+		t.Fatalf("allowed host: err=%v calls=%d", err, calls)
 	}
 }

@@ -365,7 +365,7 @@ func (r EvaluationReader) SectionPool(ctx context.Context, q SectionQuery) (Sect
 // LogQuery records a redacted query and its result count. A query that holds a
 // secret is stored as [redacted] and never as text.
 func (r PublishedReader) LogQuery(ctx context.Context, workspace, query string, count int) error {
-	return r.service.logQuery(ctx, workspace, policy.Redact(strings.TrimSpace(query)), count)
+	return r.service.logQuery(ctx, workspace, policy.RedactPII(policy.Redact(strings.TrimSpace(query))), count)
 }
 
 // insertSections writes the sections of one item. They are derived from the

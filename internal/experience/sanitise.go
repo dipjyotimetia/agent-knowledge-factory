@@ -8,13 +8,7 @@ import (
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/policy"
 )
 
-var (
-	emailPattern = regexp.MustCompile(`[A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,}`)
-	phonePattern = regexp.MustCompile(`\b\d{3}[-. ]\d{3}[-. ]\d{4}\b`)
-	ibanPattern  = regexp.MustCompile(`\b[A-Z]{2}\d{2}(?: ?[A-Z0-9]{4}){2,7}(?: ?[A-Z0-9]{1,3})?\b`)
-	cardPattern  = regexp.MustCompile(`\b(?:\d[ -]?){13,19}\b`)
-	credPattern  = regexp.MustCompile(`(?i)\b(?:authorization|proxy-authorization|cookie|set-cookie|password|passwd|token|secret|(?:x-)?api[-_ ]?key)["']?\s*[:=]\s*\S|\bbearer\s+[a-z0-9._~+/-]{8,}`)
-)
+var credPattern = regexp.MustCompile(`(?i)\b(?:authorization|proxy-authorization|cookie|set-cookie|password|passwd|token|secret|(?:x-)?api[-_ ]?key)["']?\s*[:=]\s*\S|\bbearer\s+[a-z0-9._~+/-]{8,}`)
 
 // secretFindings returns the rule names that match. The matched text is never
 // returned or logged.
@@ -31,8 +25,9 @@ func secretFindings(text string) []string {
 
 // sanitiseText prepares untrusted correction text for storage. It refuses text
 // that contains a credential rather than storing a partial redaction, and it
-// replaces customer identifiers (email, phone, card and IBAN shapes) with fixed
-// markers. It never executes or interprets the text.
+// replaces personal data that policy.RedactPII detects (email, phone, card,
+// IBAN and national identifiers) with fixed markers. It never executes or
+// interprets the text.
 func sanitiseText(text string) (string, []string, *RejectError) {
 	return SanitiseText(text, MaxCorrectionBytes)
 }
@@ -54,34 +49,6 @@ func SanitiseText(text string, maxBytes int) (string, []string, *RejectError) {
 	if rules := secretFindings(text); len(rules) > 0 {
 		return "", rules, reject(ReasonSecretDetected)
 	}
-	text = emailPattern.ReplaceAllString(text, "[redacted-email]")
-	text = phonePattern.ReplaceAllString(text, "[redacted-phone]")
-	text = cardPattern.ReplaceAllStringFunc(text, func(match string) string {
-		if luhnValid(match) {
-			return "[redacted-card]"
-		}
-		return match
-	})
-	text = ibanPattern.ReplaceAllString(text, "[redacted-account]")
+	text = policy.RedactPII(text)
 	return strings.TrimSpace(text), nil, nil
-}
-
-func luhnValid(candidate string) bool {
-	sum, double, digits := 0, false, 0
-	for i := len(candidate) - 1; i >= 0; i-- {
-		c := candidate[i]
-		if c < '0' || c > '9' {
-			continue
-		}
-		d := int(c - '0')
-		if double {
-			if d *= 2; d > 9 {
-				d -= 9
-			}
-		}
-		sum += d
-		double = !double
-		digits++
-	}
-	return digits >= 13 && sum%10 == 0
 }

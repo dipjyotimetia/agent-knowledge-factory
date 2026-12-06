@@ -289,8 +289,8 @@ func agenticFromConfig(cfg config.Config, attempts investigation.Store, log *slo
 		return nil, errors.New("curation.model.enabled needs AKF_MODEL_API_KEY")
 	}
 	agentic.Provider = &model.OpenAI{BaseURL: firstNonEmpty(os.Getenv("AKF_MODEL_BASE_URL"), mc.BaseURL, "https://api.openai.com/v1"), APIKey: key,
-		Model: firstNonEmpty(os.Getenv("AKF_MODEL_NAME"), mc.Name)}
-	agentic.Policy = curator.ModelPolicy{Enabled: true, AllowDataTransfer: mc.AllowDataTransfer}
+		Model: firstNonEmpty(os.Getenv("AKF_MODEL_NAME"), mc.Name), AllowPersonalData: mc.AllowPersonalData, AllowedHosts: mc.AllowedHosts}
+	agentic.Policy = curator.ModelPolicy{Enabled: true, AllowDataTransfer: mc.AllowDataTransfer, AllowPersonalData: mc.AllowPersonalData}
 	if !mc.AllowDataTransfer {
 		log.Warn("curation.model.allow_data_transfer is false, so the model will not receive content and attempts will abstain")
 	}
@@ -309,7 +309,8 @@ func feedbackDiscovery(db *postgres.DB, cfg config.Config, agentic *workflows.Ag
 			resp, err := provider.Complete(ctx, curator.CompletionRequest{System: system, User: user, MaxTokens: maxTokens})
 			return resp.Text, err
 		}}
-		d.ModelPolicy = feedback.ModelPolicy{Enabled: agentic.Policy.Enabled, AllowDataTransfer: agentic.Policy.AllowDataTransfer, MaxCalls: cfg.Feedback.ModelMaxCalls}
+		d.ModelPolicy = feedback.ModelPolicy{Enabled: agentic.Policy.Enabled, AllowDataTransfer: agentic.Policy.AllowDataTransfer, MaxCalls: cfg.Feedback.ModelMaxCalls,
+			AllowPersonalData: agentic.Policy.AllowPersonalData}
 	}
 	return d
 }

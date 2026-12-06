@@ -179,7 +179,8 @@ func ModelRunner(cfg config.Config, lookup func(string) string) (replay.ModelRun
 	if name == "" {
 		name = mc.Name
 	}
-	return replay.ModelRunner{Provider: &model.OpenAI{BaseURL: base, APIKey: key, Model: name}}, nil
+	return replay.ModelRunner{Provider: &model.OpenAI{BaseURL: base, APIKey: key, Model: name,
+		AllowPersonalData: mc.AllowPersonalData, AllowedHosts: mc.AllowedHosts}}, nil
 }
 
 // NewReplay builds the release service an operator replay needs: the same

@@ -322,6 +322,10 @@ type Completer interface {
 type ModelPolicy struct {
 	Enabled           bool
 	AllowDataTransfer bool
+	// AllowPersonalData sends personal data (policy.FindPII) to the provider
+	// as it is. False, the default, masks it byte for byte in every prompt, so
+	// offsets still address the stored snapshot and grounding is unchanged.
+	AllowPersonalData bool
 }
 
 // ProviderError lets an adapter expose an HTTP status without this package
