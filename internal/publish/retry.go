@@ -4,9 +4,9 @@ import (
 	"bytes"
 	"context"
 	"crypto/rand"
-	"encoding/binary"
 	"encoding/json"
 	"io"
+	"math/big"
 	"net/http"
 	"strconv"
 	"strings"
@@ -188,11 +188,14 @@ func (g *GitHub) backoff(attempt int, maxWait time.Duration) time.Duration {
 	d := retryBaseDelay << min(attempt, 10)
 	d = min(d, retryMaxDelay, maxWait)
 	half := d / 2
-	var b [8]byte
-	if _, err := rand.Read(b[:]); err != nil || half <= 0 {
+	if half <= 0 {
 		return d
 	}
-	return half + time.Duration(binary.BigEndian.Uint64(b[:])%uint64(half+1))
+	n, err := rand.Int(rand.Reader, big.NewInt(int64(half)+1))
+	if err != nil {
+		return d
+	}
+	return half + time.Duration(n.Int64())
 }
 
 func (g *GitHub) wait(ctx context.Context, d time.Duration) error {
