@@ -50,7 +50,7 @@ func Test38HDocumentationNamesTheImplementedCommand(t *testing.T) {
 		}
 	}
 	ci := repoFile(t, ".github/workflows/ci.yml")
-	for _, want := range []string{"make demo-v2", "banking-showcase-report", "demo-out/demo-report.json", "TEMPORAL_ADDRESS", "pgvector/pgvector:pg18"} {
+	for _, want := range []string{"make demo-v2", "banking-showcase-report", "demo-out/demo-report.json", "TEMPORAL_ADDRESS", "pgvector/pgvector:pg19"} {
 		if !strings.Contains(ci, want) {
 			t.Errorf("ci.yml lacks %q", want)
 		}

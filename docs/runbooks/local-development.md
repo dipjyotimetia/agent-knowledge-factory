@@ -3,7 +3,7 @@
 ## Dependencies
 
 - Go 1.27.4 (the module language version is 1.26.0, which is the Temporal SDK floor).
-- PostgreSQL 18 for `make test`.
+- PostgreSQL 19 with pgvector for `make test`.
 - Docker, only for `make dev-up`.
 - golangci-lint v2.15.0 for `make lint`.
 
@@ -17,7 +17,7 @@ export AKF_TEST_ADMIN_DSN="postgres:///akf?host=/var/run/postgresql&sslmode=disa
 make test
 ```
 
-GitHub Actions sets `AKF_TEST_ADMIN_DSN` to the Postgres 18 service started by the workflow. No Temporal server is required for `make test`.
+GitHub Actions sets `AKF_TEST_ADMIN_DSN` to the Postgres 19 service started by the workflow. No Temporal server is required for `make test`.
 
 ## Compose
 
@@ -27,7 +27,7 @@ curl -s localhost:8080/healthz
 make dev-down
 ```
 
-`make dev-up` starts Postgres 18, Temporal 1.29.1 (on its own Postgres 16), the Temporal UI on port 8088, `factoryd` on port 8080, and `factory-worker`. Published ports are bound to `127.0.0.1`. Compose sets `TEMPORAL_ADDRESS=temporal:7233` on `factoryd` and the worker.
+`make dev-up` starts Postgres 19, Temporal 1.29.1 (on its own Postgres 19), the Temporal UI on port 8088, `factoryd` on port 8080, and `factory-worker`. Published ports are bound to `127.0.0.1`. Compose sets `TEMPORAL_ADDRESS=temporal:7233` on `factoryd` and the worker.
 
 `factoryd` serves the HTTP API. `factoryd -mcp` serves that same HTTP API and the MCP server on stdio in one process. Compose keeps those as two services so a detached HTTP process does not take stdin:
 

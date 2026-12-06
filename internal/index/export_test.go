@@ -7,3 +7,6 @@ func SetAfterEnter(s *Service, f func()) { s.hooks.afterEnter = f }
 // SetBeforeStageCommit installs a hook that runs inside candidate staging
 // after the bulk insert, before the transaction commits.
 func SetBeforeStageCommit(s *Service, f func()) { s.hooks.beforeStageCommit = f }
+
+// TextSearchConfigs returns the allowlist of text-search configurations.
+func TextSearchConfigs() map[string]bool { return textSearchConfigs }

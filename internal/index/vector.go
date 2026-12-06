@@ -92,6 +92,13 @@ func vectorFetch(pool, scanCap int) int {
 	return min(scanCap, max(2*pool, pool+50))
 }
 
+// annWant is how many sections an ANN read must return to stand in for the
+// exact scan: the exact scan's fetch, or every visible embedded section when
+// there are fewer.
+func annWant(pool, scanCap, embedded int) int {
+	return min(vectorFetch(pool, scanCap), embedded)
+}
+
 func float64s(v []float32) []float64 {
 	out := make([]float64, len(v))
 	for i, x := range v {
@@ -113,10 +120,14 @@ func (s *Service) vectorPool(ctx context.Context, scope readScope, q SectionQuer
 		if err != nil {
 			return VectorPool{}, err
 		}
-		// An ANN read that found no visible section falls back to the exact
-		// scan: the nearest stored vectors may all belong to sections that
-		// are not served at this release.
-		if len(ann.Hits) > 0 {
+		// An ANN read that found fewer visible sections than the exact scan
+		// would return falls back to the exact scan. Vectors are keyed by
+		// text digest and outlive releases, so many of the nearest stored
+		// vectors can belong to sections that are not served at this
+		// release, and a section whose vector is only in the real[] cache is
+		// not in the index at all. A short ANN pool would lose recall
+		// without any warning.
+		if len(ann.Hits) > 0 && len(ann.Hits) >= annWant(q.Pool, scanCap, ann.Embedded) {
 			return ann, nil
 		}
 	}
@@ -267,13 +278,16 @@ func (s *Service) annPool(ctx context.Context, scope readScope, q SectionQuery, 
 			return err
 		}
 		out.Capped = out.Embedded > scanCap
+		// One digest can be the text of several sections, so the digests can
+		// map to more than scanCap sections. The cut keeps the nearest: column
+		// 20 is the exact cosine.
 		sec, err := tx.Query(ctx, readScopeSQL+`
 			SELECT ki.uri, ki.title, ki.description, ki.git_sha, ki.path, ki.item_type, ki.trust_tier, ki.stale, ki.warnings, ki.metadata, ki.last_reviewed_at,
 			       sec.ordinal, sec.section_id, sec.heading_path, sec.body, sec.body_digest, sec.byte_start, sec.byte_end, sec.legacy,
 			       `+cosineSQL+`
 			`+sectionFromSQL+paramTouch+embeddedExistsSQL+`
 			  AND sec.body_digest = ANY($21::text[])
-			ORDER BY ki.uri, sec.ordinal
+			ORDER BY 20 DESC, ki.uri, sec.ordinal
 			LIMIT $9`, args...)
 		if err != nil {
 			return err

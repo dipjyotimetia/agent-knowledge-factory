@@ -60,7 +60,7 @@
       "sources": [{"path": "docs/runbooks/github-app.md", "line": 1, "end_line": 27}, {"path": "internal/api/review.go", "line": 1, "end_line": 40}]
     },
     {
-      "id": "postgres", "type": "database", "label": "PostgreSQL 18", "sublabel": "RLS workspace state and published index",
+      "id": "postgres", "type": "database", "label": "PostgreSQL 19", "sublabel": "RLS workspace state and published index",
       "pos": [360, 247], "size": [204, 72],
       "sources": [{"path": "deployments/compose.yaml", "line": 7, "end_line": 23}, {"path": "internal/storage/postgres/db.go", "line": 129, "end_line": 160}, {"path": "internal/index/index.go", "line": 121, "end_line": 167}]
     }

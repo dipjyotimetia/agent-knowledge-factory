@@ -62,7 +62,7 @@ func buildReport(t *testing.T, results, live []showcase.ScenarioResult) showcase
 		Fixture: showcase.Fixture{Version: showcase.FixtureVersion, ManifestDigest: showcase.Digest(files.manifestRaw), ExecutionDatasetDigest: files.execDS.Digest(),
 			RetrievalDatasetDigest: "sha256:" + hex.EncodeToString(retrievalSum[:]), ConfigDigest: "sha256:" + hex.EncodeToString(sum[:])},
 		Runner: showcase.Runner{Execution: runner.Kind + "/" + runner.Version + " (deterministic, no model)", Model: "none; curator modes are deterministic extractors and a scripted mock model",
-			Temporal: temporal, Forge: "in-memory fixture forge, human merge simulated by test-only HumanMerge", Database: "PostgreSQL 18 as the non-superuser RLS application role"},
+			Temporal: temporal, Forge: "in-memory fixture forge, human merge simulated by test-only HumanMerge", Database: "PostgreSQL 19 as the non-superuser RLS application role"},
 		Commands:    []string{command},
 		Scenarios:   results,
 		Live:        live,

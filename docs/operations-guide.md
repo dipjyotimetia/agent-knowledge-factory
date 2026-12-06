@@ -17,7 +17,7 @@ MCP and `kfactory gaps report` store gaps and enqueue canonical investigation at
 ## 2. Prerequisites
 
 - Go 1.27.4. The module language version is 1.26.0.
-- PostgreSQL 18 for the factory database. `make test` and Compose use Postgres 18. Temporal's own database in Compose is Postgres 16.
+- PostgreSQL 19 with pgvector for the factory database. `make test` and Compose use Postgres 19. Temporal's own database in Compose is also Postgres 19 ([ADR 0022](adr/0022-postgresql-19-and-ann-recall.md)).
 - Docker, only for `make dev-up`.
 - golangci-lint v2.15.0 for `make lint`.
 - A separate GitHub repository for approved knowledge. The banking repository `dipjyotimetia/distributed-systems` is read-only evidence. The factory does not write to it.
@@ -142,6 +142,17 @@ go run ./cmd/kfactory init --workspace banking-demo
 
 `init` writes `workspace_id`, `display_name`, `knowledge_repo`, `knowledge_root`, and `retention_days` from the config. It stores the full owner and repository when configured.
 
+### Upgrading from PostgreSQL 18
+
+The factory runs on PostgreSQL 19 with pgvector 0.8.7 or later ([ADR 0022](adr/0022-postgresql-19-and-ann-recall.md)). For an existing database:
+
+1. Take a backup as in [Backup and restore](runbooks/backup-restore.md).
+2. Install pgvector 0.8.7 or later in the new PostgreSQL 19 cluster, then run `pg_upgrade` (or dump and restore into the new cluster).
+3. As the installer, run `ALTER EXTENSION vector UPDATE;` and `ANALYZE;`. Raise `maintenance_work_mem` before any HNSW rebuild (`REINDEX INDEX CONCURRENTLY knowledge_ann_embeddings_hnsw`).
+4. Start `factoryd` with the installer URL. Migration 038 copies 1536-dimension vectors cached before migration 028 into the ANN table. It is idempotent.
+
+PostgreSQL 19 compresses new TOAST data with LZ4 by default and adds `esperanto`, `estonian` and `polish` to the text-search configurations `SEARCH_TEXT_SEARCH_CONFIG` accepts. MD5 password authentication is deprecated: use SCRAM for the app and operator roles.
+
 ### Connection sizing and PgBouncer
 
 Every process opens its own pool of up to `AKF_DB_MAX_CONNS` connections (default 8, range 2 to 200). One release serves one workspace, so the connections one workspace needs at peak are:
@@ -179,8 +190,8 @@ make dev-up
 
 `deployments/compose.yaml` starts:
 
-- Postgres 18 for the factory, published on port 5432.
-- Postgres 16 for Temporal only (`temporal-postgres`).
+- Postgres 19 for the factory, published on port 5432.
+- Postgres 19 for Temporal only (`temporal-postgres`).
 - Temporal `temporalio/auto-setup:1.29.1` with `DB=postgres12`, `POSTGRES_SEEDS=temporal-postgres`, frontend on port 7233.
 - Temporal UI on port 8088.
 - `factoryd` on port 8080, with `TEMPORAL_ADDRESS=temporal:7233`.
@@ -303,7 +314,7 @@ Process environment overrides the YAML file passed with `-config`, `--config`, o
 | `SEARCH_SECTION_BYTES` | Largest section of an item indexed from now on, 256 to 16384 | `2048` | `1024` |
 | `SEARCH_MIN_COVERAGE` | Share of a query's words a section must match to be returned (0 to 1) | `0.5` | `0.6` |
 | `SEARCH_VECTOR_STRICT` | `1` makes an unavailable vector path a 503 `vector_unavailable` instead of a labelled fallback | unset | `1` |
-| `AKF_TEST_ADMIN_DSN` | Installer DSN for `make test` only | local socket `postgres:///akf?host=/var/run/postgresql&sslmode=disable` | the CI Postgres 18 URL |
+| `AKF_TEST_ADMIN_DSN` | Installer DSN for `make test` only | local socket `postgres:///akf?host=/var/run/postgresql&sslmode=disable` | the CI Postgres 19 URL |
 | `AKF_TEST_APP_DSN` | API-role DSN for tests | `postgres://akf_app:akf@127.0.0.1:5432/akf?sslmode=disable` | set only if the test role differs |
 | `AKF_TEST_OPERATOR_DSN` | Operator-role DSN for tests | the app DSN with user `akf_operator`, password `akf` | set only if the test role differs |
 | `AKF_DB_MAX_CONNS` | Postgres pool size for factoryd and the worker | `8`, range 2 to 200 | `8` |
@@ -828,12 +839,12 @@ Workflows: `.github/workflows/ci.yml`, `.github/workflows/security.yml`, `.githu
 
 | Job | Workflow | What it does |
 |---|---|---|
-| `test` | `ci.yml` | Postgres 18 service. golangci-lint v2.15.0, `go vet`, `go test -race -count=1 -p 1 ./...`. `AKF_TEST_ADMIN_DSN` is `postgres://akf:akf@127.0.0.1:5432/akf?sslmode=disable`. |
+| `test` | `ci.yml` | Postgres 19 service. golangci-lint v2.15.0, `go vet`, `go test -race -count=1 -p 1 ./...`. `AKF_TEST_ADMIN_DSN` is `postgres://akf:akf@127.0.0.1:5432/akf?sslmode=disable`. |
 | `secrets` | `ci.yml` | gitleaks 8.30.0 `detect --redact --exit-code 1` on the full history. No allowlist file. |
 | `sast` | `ci.yml` | gosec v2.30.0, `-fmt text -quiet ./...`. |
 | `sbom` | `ci.yml` | `anchore/sbom-action` SPDX JSON, uploaded as an artifact. |
-| `temporal` | `ci.yml` | Postgres 18 plus Temporal auto-setup 1.29.1 with `DB=postgres12`. Waits until port 7233 accepts a connection, then `go test -run 'Live|Test23RestartDuringBankingReviewAndReplay' ./internal/demo/`. |
-| `showcase` | `ci.yml` | Postgres 18 plus Temporal auto-setup. `make demo-v2`: the six synthetic showcase scenarios and a live re-run of A and E, failing on a failed or skipped scenario or test, then archives `demo-report.json` and `demo-report.md` as the `banking-showcase-report` artifact. No secret. |
+| `temporal` | `ci.yml` | Postgres 19 plus Temporal auto-setup 1.29.1 with `DB=postgres12`. Waits until port 7233 accepts a connection, then `go test -run 'Live|Test23RestartDuringBankingReviewAndReplay' ./internal/demo/`. |
+| `showcase` | `ci.yml` | Postgres 19 plus Temporal auto-setup. `make demo-v2`: the six synthetic showcase scenarios and a live re-run of A and E, failing on a failed or skipped scenario or test, then archives `demo-report.json` and `demo-report.md` as the `banking-showcase-report` artifact. No secret. |
 | `sandbox` | `sandbox.yml` | Daily at 17:00 UTC and `workflow_dispatch`. Runs only when `RUN_GITHUB_SANDBOX` is `true`. |
 | `govulncheck` | `security.yml` | `govulncheck ./...`. |
 
@@ -901,7 +912,7 @@ The same form is used for `factory-worker` and `kfactory`. The job has `id-token
 
 Shipped here: a Helm chart (`deployments/helm/akf`: factoryd, factory-worker, a Service, a ConfigMap and a pre-install migration job, with optional PDBs, a factoryd HPA, a metrics Service, ServiceMonitor and PrometheusRule), stdio MCP, the control API, Postgres full text, GitHub, Notion and Slack read-only sources with incremental sync, drift candidates and revocation (KF-31), structured data-access contracts (KF-32), knowledge lifecycle, claim authority and withdrawal (KF-33), configured deterministic extractors plus an optional bounded model investigation (OpenAI-compatible), pull requests without merge, evaluation gates, hash-chained audit, retention, export, Temporal Cloud API-key or mTLS dialing, and KF-11 through KF-21 (`specs/`).
 
-OTLP export of traces and metrics is off until `OTEL_EXPORTER_OTLP_ENDPOINT` is set ([one process per workspace](runbooks/one-workspace.md)). Experience import still reads a JSON file named by `trace_ref`. Search stays full text unless `SEARCH_MODE` selects another mode (see [Retrieval](runbooks/retrieval.md)). pgvector is required: migration 028 runs `CREATE EXTENSION vector` and creates `knowledge_ann_embeddings`, so the database must offer the extension (Compose and CI use the `pgvector/pgvector:pg18` image). Lexical search stays the default, and the vector path only answers when an embeddings provider is configured.
+OTLP export of traces and metrics is off until `OTEL_EXPORTER_OTLP_ENDPOINT` is set ([one process per workspace](runbooks/one-workspace.md)). Experience import still reads a JSON file named by `trace_ref`. Search stays full text unless `SEARCH_MODE` selects another mode (see [Retrieval](runbooks/retrieval.md)). pgvector is required: migration 028 runs `CREATE EXTENSION vector` and creates `knowledge_ann_embeddings`, so the database must offer the extension (Compose and CI use the `pgvector/pgvector:pg19` image). Lexical search stays the default, and the vector path only answers when an embeddings provider is configured.
 
 Still deferred:
 

@@ -20,6 +20,6 @@ ADR 0006 left a real embedding model and pgvector as a later decision, kept lexi
 
 ## Consequences
 
-- CI uses `pgvector/pgvector:pg18`. A database without the extension cannot apply migration 028.
+- CI uses `pgvector/pgvector:pg18` (`pg19` since [ADR 0022](0022-postgresql-19-and-ann-recall.md), which also backfills the ANN table and makes a short ANN pool fall back to the exact scan). A database without the extension cannot apply migration 028.
 - Lexical receipts are unchanged because the default mode is unchanged.
 - Hash embeddings are not evidence that hybrid-rrf should become the default.

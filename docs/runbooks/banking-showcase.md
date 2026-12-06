@@ -25,7 +25,7 @@ Why a test and not a `kfactory` subcommand: the showcase needs the fixture forge
 
 ## Prerequisites
 
-- PostgreSQL 18 with the roles `akf_app` and `akf_operator` (`make db-init`, or the roles are created for you when you set `AKF_TEST_ADMIN_DSN` to a superuser connection, exactly as for `make test`).
+- PostgreSQL 19 with the roles `akf_app` and `akf_operator` (`make db-init`, or the roles are created for you when you set `AKF_TEST_ADMIN_DSN` to a superuser connection, exactly as for `make test`).
 - `AKF_TEST_ADMIN_DSN` (installer, superuser) and `AKF_TEST_APP_DSN` (the non-superuser application role). Both must be local: a Unix socket, `localhost` or a loopback address.
 - Go 1.27.4 and `git`.
 - Optional, for the live re-run: a Temporal server. `temporal server start-dev --headless --port 17238` is enough, then `export TEMPORAL_ADDRESS=127.0.0.1:17238`.
@@ -112,7 +112,7 @@ With `TEMPORAL_ADDRESS` set, scenarios A and E are run again with their investig
 
 ## Continuous integration
 
-The `showcase` job of `.github/workflows/ci.yml` runs `make demo-v2` against a Postgres 18 pgvector service (`pgvector/pgvector:pg18`) and a Temporal service, then uploads `demo-report.json` and `demo-report.md` as the `banking-showcase-report` artifact whatever the outcome. `make test` (the `test` job) runs the same scenarios without a live server, so a regression shows in both. The job needs no secret. It reuses the `make test` and `make demo-v2` commands rather than adding its own infrastructure.
+The `showcase` job of `.github/workflows/ci.yml` runs `make demo-v2` against a Postgres 19 pgvector service (`pgvector/pgvector:pg19`) and a Temporal service, then uploads `demo-report.json` and `demo-report.md` as the `banking-showcase-report` artifact whatever the outcome. `make test` (the `test` job) runs the same scenarios without a live server, so a regression shows in both. The job needs no secret. It reuses the `make test` and `make demo-v2` commands rather than adding its own infrastructure.
 
 ## Limitations
 

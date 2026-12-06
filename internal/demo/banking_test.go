@@ -26,6 +26,12 @@ import (
 	"go.temporal.io/sdk/testsuite"
 )
 
+// workflowTestTimeout is the idle timeout of the in-process Temporal test
+// environments here. Their activities read and write PostgreSQL, so the SDK
+// default of three seconds without an event fails under -race on a small CI
+// runner even though nothing is wrong. A hung workflow still fails, after this.
+const workflowTestTimeout = 2 * time.Minute
+
 // TestBankingLearningCycle is the banking learning loop on the V2 path: two
 // agents report the stale movement-event dedupe guide, one investigation
 // attempt runs InvestigateGapWorkflowV2 in Temporal's test environment, the
@@ -159,6 +165,7 @@ func bankingCycle(t *testing.T, link bool) {
 		Rules: []curator.Rule{curator.BankingDedupeRule()}, Evidence: evidence, Feedback: &feedback.Store{DB: app}}}
 	var suite testsuite.WorkflowTestSuite
 	env := suite.NewTestWorkflowEnvironment()
+	env.SetTestTimeout(workflowTestTimeout)
 	env.RegisterWorkflow(workflows.InvestigateGapWorkflowV2)
 	env.RegisterActivity(activities)
 	const lifecycle = "events/movement-lifecycle.md"
