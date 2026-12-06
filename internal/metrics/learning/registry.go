@@ -135,7 +135,6 @@ var registry = []Definition{
 		Filters: []string{filterTaskKind}, Owner: "KF-25", Version: 1,
 		Caveats: []string{
 			"Verification is proof at one release. A rollback or quarantine invalidates current proof without erasing the historical verification: both counts are shown.",
-			"Legacy verification without proof is reported apart and is not counted as valid.",
 			"Retrieval proof and execution proof are different claims and are counted apart.",
 		},
 	},

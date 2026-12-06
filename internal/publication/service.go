@@ -113,30 +113,22 @@ func (s *Service) engine() retrieval.Engine {
 	return e
 }
 
-// evaluator identifies the retrieval evaluation a receipt was produced by. The
-// default lexical mode keeps its earlier identifier (the removed hashed-token
-// mode was "hybrid=true"), so an upgrade does not invalidate receipts. A section or vector ranking, and the benchmark, are
-// bound by the digest of the whole ranking configuration.
+// evaluator identifies the retrieval evaluation a receipt was produced by. It
+// is bound by the digest of the whole ranking configuration, whether the
+// benchmark is configured, and, for a vector ranking, the embedding space.
 func (s *Service) evaluator() string {
 	cfg := s.engine().Config
-	base := ""
-	// A non-default text-search configuration changes what lexical search
-	// matches, so it is bound by the configuration digest like any ranking.
-	if cfg.Mode == retrieval.ModeLexical && s.RetrievalCasesPath == "" && cfg.TextSearchConfig == "" {
-		base = Digest([]byte("retrieval-v2/top-3/hybrid=false"))
-	} else {
-		// A vector ranking also depends on the embedding space, which the
-		// configuration does not name.
-		embedder := ""
-		if cfg.Mode == retrieval.ModeVector || cfg.Mode == retrieval.ModeHybridRRF {
-			embedder = "/embedder=none"
-			if e := s.engine().Embedder; e != nil {
-				spec := e.Spec()
-				embedder = fmt.Sprintf("/embedder=%s:%s:%d", spec.Model, spec.Version, spec.Dim)
-			}
+	// A vector ranking also depends on the embedding space, which the
+	// configuration does not name.
+	embedder := ""
+	if cfg.Mode == retrieval.ModeVector || cfg.Mode == retrieval.ModeHybridRRF {
+		embedder = "/embedder=none"
+		if e := s.engine().Embedder; e != nil {
+			spec := e.Spec()
+			embedder = fmt.Sprintf("/embedder=%s:%s:%d", spec.Model, spec.Version, spec.Dim)
 		}
-		base = Digest(fmt.Appendf(nil, "retrieval-v3/top-3/%s/bench=%t%s", cfg.Digest(), s.RetrievalCasesPath != "", embedder))
 	}
+	base := Digest(fmt.Appendf(nil, "retrieval-v3/top-3/%s/bench=%t%s", cfg.Digest(), s.RetrievalCasesPath != "", embedder))
 	if !s.Execution.Enabled {
 		return base
 	}

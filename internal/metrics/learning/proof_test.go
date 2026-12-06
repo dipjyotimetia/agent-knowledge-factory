@@ -44,7 +44,7 @@ func Test36CRollbackInvalidatesCurrentProofKeepsHistory(t *testing.T) {
 	verified := func(rep learning.Report) learning.Metric { return find(t, rep, learning.VerifiedGapRate, nil) }
 
 	before := verified(r.compute())
-	counts(t, before, map[string]int64{"valid_proof_gaps": 3, "historically_verified_gaps": 5, "invalidated_proof_gaps": 1, "inactive_proof_gaps": 1, "legacy_unverified_gaps": 1})
+	counts(t, before, map[string]int64{"valid_proof_gaps": 3, "historically_verified_gaps": 5, "invalidated_proof_gaps": 1, "inactive_proof_gaps": 1})
 	if *before.Numerator != 3 || *before.Denominator != 8 {
 		t.Fatalf("before %d/%d", *before.Numerator, *before.Denominator)
 	}
@@ -66,7 +66,7 @@ func Test36CRollbackInvalidatesCurrentProofKeepsHistory(t *testing.T) {
 		WHERE workspace_id = $1 AND release_id = $2 AND effect = 'effective'`, r.ws, r.ids.Releases["rel2"], at("2026-12-02T00:00:00Z"))
 	after := verified(r.compute())
 	counts(t, after, map[string]int64{"valid_proof_gaps": 1, "valid_retrieval_proof_gaps": 1, "valid_execution_proof_gaps": 0,
-		"historically_verified_gaps": 5, "invalidated_proof_gaps": 3, "legacy_unverified_gaps": 1})
+		"historically_verified_gaps": 5, "invalidated_proof_gaps": 3})
 	if *after.Numerator != 1 || *after.Denominator != 8 {
 		t.Errorf("after rollback %d/%d, want 1/8", *after.Numerator, *after.Denominator)
 	}
@@ -98,12 +98,13 @@ func Test36CRollbackInvalidatesCurrentProofKeepsHistory(t *testing.T) {
 }
 
 // 36-C: execution proof and retrieval proof are different claims and are
-// counted apart, and legacy verification is never counted as proof.
+// counted apart, and a verified gap with no recorded proof is never counted as
+// proof.
 func Test36CProofKindsAreCountedApart(t *testing.T) {
 	r := newRig(t, 60)
 	m := find(t, r.compute(), learning.VerifiedGapRate, nil)
-	counts(t, m, map[string]int64{"valid_retrieval_proof_gaps": 2, "valid_execution_proof_gaps": 1, "legacy_unverified_gaps": 1, "published_without_verification": 2})
-	if legacy := r.effective("g09"); legacy["g09"] {
-		t.Errorf("legacy verification must not be effective")
+	counts(t, m, map[string]int64{"valid_retrieval_proof_gaps": 2, "valid_execution_proof_gaps": 1, "published_without_verification": 2})
+	if unproven := r.effective("g09"); unproven["g09"] {
+		t.Errorf("verification without recorded proof must not be effective")
 	}
 }

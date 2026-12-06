@@ -521,35 +521,22 @@ func Test35ELateLinksChangedCasesAndADisabledGateProveNothing(t *testing.T) {
 }
 
 // 35-E (V2 section 9): proof is never relabelled. A gap verified before
-// execution replay keeps legacy-unverified or retrieval proof, is not reported
-// as execution proof, and gets no execution effect.
-func Test35ELegacyAndRetrievalProofAreNotRelabelledAsExecution(t *testing.T) {
+// execution replay keeps retrieval proof, is not reported as execution proof,
+// and gets no execution effect.
+func Test35ERetrievalProofIsNotRelabelledAsExecution(t *testing.T) {
 	f := newExecFx(t, "near", true)
-	ctx := context.Background()
-	legacy, old := f.gap(t, domain.StateVerified), f.gap(t, domain.StateVerified)
-	f.tamper(t, `UPDATE gap_reports SET proof_kind='legacy-unverified' WHERE workspace_id=$1 AND id=$2::uuid`, f.svc.Workspace, legacy)
+	old := f.gap(t, domain.StateVerified)
 	f.tamper(t, `UPDATE gap_reports SET proof_kind='retrieval' WHERE workspace_id=$1 AND id=$2::uuid`, f.svc.Workspace, old)
 	f.tamper(t, `INSERT INTO gap_release_effects(workspace_id,gap_id,release_id,proof_kind,effect) VALUES ($1,$2::uuid,$3::uuid,'retrieval','effective')`, f.svc.Workspace, old, f.base.ReleaseID)
 	f.link(t, old, "exec-dedupe-key")
 	fx := f.fix(t, "")
 	release := f.release(t, fx)
-	f.advance(t, legacy, release, fx.head, retrievalMoved)
 	f.advance(t, old, release, fx.head, retrievalMoved)
-	if _, proof := f.gapState(t, legacy); proof != "legacy-unverified" {
-		t.Fatalf("legacy proof relabelled: %s", proof)
-	}
 	if _, proof := f.gapState(t, old); proof != "retrieval" {
 		t.Fatalf("retrieval proof relabelled: %s", proof)
 	}
-	if ok, why, err := f.svc.GapEffective(ctx, legacy); err != nil || ok || why != "legacy-unverified" {
-		t.Fatalf("%t %s %v", ok, why, err)
-	}
 	if n := f.count(t, `SELECT count(*) FROM gap_release_effects WHERE workspace_id=$1 AND proof_kind='execution'`, f.svc.Workspace); n != 0 {
 		t.Fatalf("%d execution effects were created for gaps that were already verified", n)
-	}
-	status, err := f.svc.Status(ctx)
-	if err != nil || status.Proofs.LegacyUnverified != 1 {
-		t.Fatalf("%+v %v", status.Proofs, err)
 	}
 }
 

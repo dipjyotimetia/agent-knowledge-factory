@@ -6,7 +6,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/dipjyotimetia/agent-knowledge-factory/internal/index"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/publish"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/testutil"
 	"github.com/jackc/pgx/v5"
@@ -263,18 +262,12 @@ func Test25EClearQuarantineNeedsPassingValidation(t *testing.T) {
 	}
 }
 
-// Bootstrap: a migrated workspace is held, its legacy pointer is not served,
+// Bootstrap: a new workspace starts held with no release, nothing is served,
 // and the resume procedure installs the first verified release.
 func Test25EBootstrapResumeInstallsFirstVerifiedRelease(t *testing.T) {
 	svc, _ := heldPublicationService(t)
 	admin, _ := testutil.OpenMigrated(t)
 	ctx := context.Background()
-	if err := admin.WithWorkspace(ctx, svc.Workspace, func(ctx context.Context, tx pgx.Tx) error {
-		_, err := tx.Exec(ctx, `UPDATE workspaces SET published_sha='legacy-sha',retrieval_unavailable=true WHERE id=$1`, svc.Workspace)
-		return err
-	}); err != nil {
-		t.Fatal(err)
-	}
 	f := &controlFixture{svc: svc, forge: svc.Forge.(*publish.Memory), admin: admin}
 	f.ops = f.operatorService(t, svc.Forge)
 	operator, err := NewOperator("ops-alice")
@@ -284,11 +277,11 @@ func Test25EBootstrapResumeInstallsFirstVerifiedRelease(t *testing.T) {
 	if f.control, err = NewControl(f.ops, operator); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := svc.Index.Search(ctx, svc.Workspace, "pipeline protocol", "", 3); !errors.Is(err, index.ErrUnavailable) {
-		t.Fatalf("a legacy pointer without a verified release must not be served: %v", err)
+	if hits, err := svc.Index.Search(ctx, svc.Workspace, "pipeline protocol", "", 3); len(hits) != 0 {
+		t.Fatalf("a workspace without a verified release must not serve knowledge: %+v %v", hits, err)
 	}
 	status, err := svc.Status(ctx)
-	if err != nil || !status.LegacyUnverified || status.Mode != "held" || !status.RetrievalUnavailable {
+	if err != nil || status.Mode != "held" || status.ActiveSHA != "" || status.ActiveReleaseID != "" {
 		t.Fatalf("status %+v %v", status, err)
 	}
 	// A held bootstrap validates privately and cannot promote.
@@ -309,14 +302,14 @@ func Test25EBootstrapResumeInstallsFirstVerifiedRelease(t *testing.T) {
 		t.Fatalf("promotion: %t %v", done, err)
 	}
 	active := f.baseline(t)
-	if active.ReleaseID == "" || active.Held || active.SHA == "legacy-sha" {
+	if active.ReleaseID == "" || active.Held || active.SHA == "" {
 		t.Fatalf("active %+v", active)
 	}
 	if hits, err := svc.Index.Search(ctx, svc.Workspace, "pipeline protocol", "", 3); err != nil || len(hits) == 0 || hits[0].Revision != active.SHA {
 		t.Fatalf("served %+v %v", hits, err)
 	}
 	after, err := svc.Status(ctx)
-	if err != nil || after.LegacyUnverified || after.RetrievalUnavailable {
+	if err != nil || after.ActiveReleaseID != active.ReleaseID || after.ActiveSHA != active.SHA || after.RetrievalUnavailable {
 		t.Fatalf("status after bootstrap %+v %v", after, err)
 	}
 }

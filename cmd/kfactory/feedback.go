@@ -111,7 +111,7 @@ func newFeedbackList() *cobra.Command {
 	cmd.Flags().StringVar(&f.scope, "scope", "", "task, actor, team or workspace")
 	cmd.Flags().StringVar(&f.status, "status", "", "new, classified, linked, dismissed or expired")
 	cmd.Flags().StringVar(&f.authority, "authority", "", "unverified, reviewer-attested or source-backed")
-	cmd.Flags().StringVar(&f.channel, "channel", "", "mcp, http, experience, pr-diff, reviewer or legacy")
+	cmd.Flags().StringVar(&f.channel, "channel", "", "mcp, http, experience, pr-diff or reviewer")
 	cmd.Flags().StringVar(&f.disposition, "disposition", "", "considered, cited, merged, rejected, superseded or duplicate")
 	cmd.Flags().StringVar(&f.uri, "knowledge-uri", "", "exact knowledge URI")
 	cmd.Flags().StringVar(&f.run, "run", "", "run ID")
