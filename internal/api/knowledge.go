@@ -157,7 +157,7 @@ func (s *Server) writeRetrievalError(w http.ResponseWriter, op string, err error
 
 // writeUnavailable is returned while the workspace has no safe release to serve.
 func writeUnavailable(w http.ResponseWriter) {
-	writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "retrieval is unavailable", "code": "retrieval_unavailable"})
+	writeCoded(w, http.StatusServiceUnavailable, "retrieval_unavailable", "retrieval is unavailable")
 }
 
 func (s *Server) principal(w http.ResponseWriter, r *http.Request) (auth.Principal, bool) {

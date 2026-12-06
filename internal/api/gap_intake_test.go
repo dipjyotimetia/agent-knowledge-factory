@@ -58,6 +58,9 @@ func Test24HTTPTraceIntakeUsesBearerActor(t *testing.T) {
 		req := httptest.NewRequest(http.MethodPost, "/v1/gaps", bytes.NewReader(raw))
 		req.Header.Set("Authorization", "Bearer "+actor)
 		rec := httptest.NewRecorder()
+		// A fixed request id keeps error bodies byte-comparable: the coded
+		// error shape echoes it.
+		rec.Header().Set("X-Request-ID", "req-fixed")
 		handler.ServeHTTP(rec, req)
 		return rec
 	}
