@@ -36,7 +36,7 @@ const MaxRepetitions = 10
 const DefaultLiveRepetitions = 3
 
 // ReplayRequest is the immutable description of one comparison.
-type ReplayRequest struct { //nolint:revive // the name is fixed by specs/KF-35.md {
+type ReplayRequest struct { //nolint:revive // stable public name used by the replay store, CLI and receipts {
 	EvaluationID      string `json:"evaluation_id"`
 	DatasetDigest     string `json:"dataset_digest"`
 	BaselineReleaseID string `json:"baseline_release_id"`
@@ -50,7 +50,7 @@ type ReplayRequest struct { //nolint:revive // the name is fixed by specs/KF-35.
 }
 
 // ReplayResult is one trial of one case in one arm.
-type ReplayResult struct { //nolint:revive // the name is fixed by specs/KF-35.md {
+type ReplayResult struct { //nolint:revive // stable public name used by the replay store, CLI and receipts {
 	CaseID               string        `json:"case_id"`
 	Arm                  string        `json:"arm"`
 	Trial                int           `json:"trial"`

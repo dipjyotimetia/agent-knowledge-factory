@@ -20,7 +20,7 @@ All fields are optional OKF extensions under the `x-akf-` namespace, so an OKF v
 
 `last_reviewed` is not a field. It is the newest `verified` event whose `by` starts with `human:` and is not older than `generated`. Indexing never sets it.
 
-An item without these fields is **legacy**: it is served, reported `legacy` and `incomplete` by `kfactory knowledge lifecycle`, and holds no authority. Migrate an item by a pull request that adds its fields.
+An item without these fields is **legacy**: it is served, reported `legacy` and `incomplete` by `kfactory knowledge lifecycle`, and holds no authority. Add the fields to an item by a pull request.
 
 ## Release gate
 

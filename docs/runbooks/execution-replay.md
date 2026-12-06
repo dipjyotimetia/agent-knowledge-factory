@@ -13,7 +13,7 @@ Replay never executes anything it reads. A skill script, a fetched document and 
 | Shipped dataset (16 cases) | `examples/banking/tests/execution-cases.json` |
 | Shipped corpora | `examples/banking/tests/execution-corpus/{common,stale,reviewed}` |
 | Release gate, promotion fence, proof | `internal/publication/execution.go`, `reconcile.go` |
-| Tables | migration `020_execution_replay.sql` |
+| Tables | `execution_*`, `trial_checks` and `gap_evaluation_links` in `migrations/001_baseline.sql` |
 | CLI | `kfactory eval replay`, `eval link`, `eval show` |
 | Read API | `GET /v1/evaluations/executions[/{id}]` |
 
@@ -98,7 +98,6 @@ Promotion is fenced on the receipt. `Promote` reads the comparison back, rebuild
 
 | `proof_kind` | Meaning |
 |---|---|
-| `legacy-unverified` | Verified before release receipts existed. Never effective, never relabelled. |
 | `retrieval` | A retrieval case explicitly linked in `gap_retrieval_cases` failed on the baseline and passes on the release. |
 | `execution` | A case explicitly linked in `gap_evaluation_links` failed on the baseline and passes on the candidate at the pass threshold, in a comparison whose receipt verifies. |
 
@@ -107,20 +106,18 @@ The rules are:
 - A gap with an execution link is verified only by execution proof. A moved retrieval case never verifies it. With `execution_replay.require_proof`, every gap needs it, and a gap with no link stays `published`.
 - A link names the case definition by digest, so an edited case is a different case and needs a new link. A link made after the comparison cannot prove it. Nothing is matched on the words of a gap or a case.
 - The proof is bound to the release that was evaluated (`gap_release_effects.comparison_id`) and is withdrawn by rollback or quarantine the same way retrieval proof is.
-- A gap verified before this feature keeps its proof kind. No execution effect is created for it.
 - A client's `check_outcome` in an experience event is a claim nothing verified. It is not proof and is not read here.
-- The legacy synchronous path (no publication service) was removed. Every gap is verified through the publication service, and the answer-substring `TargetedIDs` mapping is gone.
+- Every gap is verified through the publication service.
 
-## Upgrade and rollback
+## Enable and disable
 
-Migration 020 is additive. It adds eight tables, widens two proof-kind constraints (`gap_reports` and `gap_release_effects` accept `execution`) and adds one nullable column (`gap_release_effects.comparison_id`). No earlier row changes. With `execution_replay` absent the release service behaves as before and receipts stay valid. To enable it:
+The tables are part of the baseline schema. With `execution_replay` absent the release service runs no replay. To enable it:
 
-1. Run the migration (`kfactory init` or the installer connection).
-2. Validate the dataset: `kfactory eval replay` against two releases with the fixture runner.
-3. Set `execution_replay.enabled: true`, `dataset` and `runner: fixture`. Receipts evaluated before this have a different evaluator digest, so the next release is evaluated again. This is intended. If the release being served itself breaks a safety rule of the dataset, its re-evaluation is rejected and it keeps serving until a reviewed release replaces it: the gate does not withdraw anything.
-4. Link the gaps whose improvement should be proven by execution.
+1. Validate the dataset: `kfactory eval replay` against two releases with the fixture runner.
+2. Set `execution_replay.enabled: true`, `dataset` and `runner: fixture`. Turning it on changes the evaluator digest, so the next release is evaluated again. This is intended. If the release being served itself breaks a safety rule of the dataset, its re-evaluation is rejected and it keeps serving until a reviewed release replaces it: the gate does not withdraw anything.
+3. Link the gaps whose improvement should be proven by execution.
 
-To turn it off, remove the section. Execution proof already recorded stays recorded. Comparisons, trials and receipts are append-only and kept. There is no migration rollback: the tables are unused when the feature is off. A worker built before this release does not know the new proof kind, so drain old workers first, as for any migration.
+To turn it off, remove the section. Execution proof already recorded stays recorded. Comparisons, trials and receipts are append-only and kept.
 
 ## Limits
 

@@ -28,3 +28,7 @@
 - A read that started before a promotion can return the previous release once, with that release's session. This is consistent with KF-34, which forbids mixing releases, not answering from the release the read checked.
 - Lexical search still scans the release's items and sections on the app role (decision 4). Measured on 15,000 sections (3,000 items) in a shared, loaded container: a rare term 330 to 255 ms, an identifier 525 to 440 ms, a term in most sections 630 to 300 ms. The rest of the time is the per-item visibility functions.
 - Migration 034 rewrites every section row once when it backfills.
+
+## Update (2026-12)
+
+The product had not been deployed, so migrations 001 to 038 were squashed into one baseline, `migrations/001_baseline.sql`, that creates the current schema on an empty database. The stored match vectors of decision 3 are created with the table, so there is no backfill of existing rows, and the consequence that migration 034 rewrites every section row is gone. Every section is written with its vectors at index time.

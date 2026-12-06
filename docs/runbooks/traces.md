@@ -1,37 +1,8 @@
-# Upgrade to KF-24
+# Import and link a trace
 
-Migration 010 adds workspace-scoped storage for sanitized traces and clears
-every existing `trace_ref` on gap reports and agent runs. It preserves the gap
-and run records. The migration treats the old values as opaque text and discards
-them. Operators can resubmit a gap with a fresh idempotency key after importing
-the original local fixture.
-
-## Upgrade the database and services
-
-1. Keep the publication hold in place. KF-25 migration 011 holds every workspace.
-   Record the
-   active release metadata and take a protected database backup. Handle any
-   pre-upgrade backup under the existing retention policy because it can still
-   contain legacy reference values.
-2. Pause intake and stop the old `factoryd`, CLI automation and workers. Apply
-   the embedded migrations with the installer connection. `factoryd` applies
-   migrations and refreshes grants on startup when configured with
-   `AKF_INSTALLER_DATABASE_URL`. Keep the application connection on the
-   non-superuser `akf_app` role. Verify `010_trace_records.sql` in
-   `schema_migrations` and verify both legacy columns are empty before resuming
-   intake.
-3. Configure optional stable actor IDs for bearer credentials and stdio.
-   A credential without an actor ID can still submit trace-free reports.
-   Restrict the trace import config and application database credential to
-   the trusted local operator.
-4. Deploy the updated worker and API, then resume intake. Production retrieval
-   requires a KF-22 active release matching the workspace pointer. A workspace
-   with only a legacy pointer returns empty search results and item lookups
-   return 404. Follow the [publication runbook](publication.md) to stage a
-   bootstrap under the production hold. Explicit revisions on HTTP, MCP and
-   CLI search or retrieval must match the active SHA.
-
-## Import and link a trace
+A trace is a sanitized local transcript stored per workspace. A gap report or
+agent run can point at one with `trace_ref`. The curator reads only the
+sanitized human turns of a linked trace.
 
 Use a trusted workspace config with an operator actor and an explicit owner
 binding for each run. The example [banking config](../../examples/banking/config.yaml)

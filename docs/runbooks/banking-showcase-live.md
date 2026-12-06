@@ -1,6 +1,6 @@
 # Banking showcase: optional live model and GitHub sandbox (KF-38)
 
-This guide is separate from the default showcase on purpose. The default, `make demo-v2`, uses no credential and no network ([runbook](banking-showcase.md)). Everything below is opt-in, is not required by any gate, and **was not run for the V2 release**. No result in this repository describes a real model, a real GitHub App or a real merge. Any number you produce this way is a live result for that model on that day and must never be mixed with a deterministic report.
+This guide is separate from the default showcase on purpose. The default, `make demo-v2`, uses no credential and no network ([runbook](banking-showcase.md)). Everything below is opt-in, is not required by any gate, and **is not run by the release checklist**. No result in this repository describes a real model, a real GitHub App or a real merge. Any number you produce this way is a live result for that model on that day and must never be mixed with a deterministic report.
 
 ## Rules that do not change
 

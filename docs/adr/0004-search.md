@@ -20,3 +20,7 @@ The first retrieval question is whether an agent sees the approved revision of t
 The index is disposable. Rebuilding it from the published Git tree is the recovery path. KF-15 stages a candidate SHA and promotes it in a later transaction, so a failed evaluation leaves the previous published SHA in place. `SEARCH_MODE=hybrid` (KF-13) reranked the same filtered hits locally; it was removed for lack of held-out gain (see [ADR 0006](0006-retrieval-sections-and-vector.md)).
 
 KF-34 (see [ADR 0006](0006-retrieval-sections-and-vector.md)) keeps these rules and adds section ranking, a bounded context bundle and an opt-in vector path. Full text remains the default.
+
+## Update (2026-12)
+
+The hashed-token mode is gone from the code; `hybrid` fails as an unknown `SEARCH_MODE`. Search takes no `revision` pin: it always reads the active release, and `knowledge.get` reads a pinned revision.

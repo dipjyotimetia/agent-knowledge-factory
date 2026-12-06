@@ -60,3 +60,7 @@ it, so the superseded rows were never needed to roll back.
   The ledger is treated as confidential and readable only to the operator export.
 - Erasure cannot reach Git, workflow histories in Temporal, logs or external
   backups. The runbook names each.
+
+## Update (2026-12)
+
+The product had not been deployed, so migrations 001 to 038 were squashed into one baseline, `migrations/001_baseline.sql`, that creates the current schema on an empty database. The legal hold of decision 4 is part of that baseline.
