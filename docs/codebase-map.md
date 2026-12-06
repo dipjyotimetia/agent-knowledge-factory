@@ -53,6 +53,8 @@ remove a package, update this file. A `*` marks a directory with its own
 | `internal/knowledge/claims` | Typed claims and the explicit conflict rule. |
 | `internal/knowledge/lifecycle` | Pure lifecycle metadata, authority policy and serving window. |
 | `internal/knowledge/dataaccess` | Structured data-access contracts. |
+| `internal/knowledge/importer` | Offline bulk import of local Markdown, HTML, text, docx and PDF into draft OKF concepts (`kfactory import`). |
+| `internal/knowledge/textextract` | Bounded HTML, docx and PDF text extraction shared by SharePoint and the importer. |
 | `internal/domain` | Pure types and invariants. |
 
 ## Evidence sources
