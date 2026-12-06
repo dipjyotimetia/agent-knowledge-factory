@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 
+	"github.com/dipjyotimetia/agent-knowledge-factory/internal/audit"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/config"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/evaluations"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/index"
@@ -179,6 +180,9 @@ func loadOps(configPath, workspace string) (config.Config, string, error) {
 	}
 	cfg, err := config.Load(configPath, os.Getenv)
 	if err != nil {
+		return config.Config{}, "", err
+	}
+	if err := audit.Setup(cfg.Audit, os.Getenv); err != nil {
 		return config.Config{}, "", err
 	}
 	id := workspace

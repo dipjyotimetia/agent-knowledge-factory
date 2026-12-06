@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/api"
+	"github.com/dipjyotimetia/agent-knowledge-factory/internal/audit"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/auth"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/config"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/embeddings"
@@ -118,6 +119,10 @@ func main() {
 	}
 	for _, warning := range cfg.Warnings {
 		log.Warn(warning)
+	}
+	if err := audit.Setup(cfg.Audit, os.Getenv); err != nil {
+		log.Error("audit key", "err", err)
+		os.Exit(1)
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()

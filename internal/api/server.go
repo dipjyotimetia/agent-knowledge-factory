@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"time"
 
+	"github.com/dipjyotimetia/agent-knowledge-factory/internal/audit"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/auth"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/buildinfo"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/evaluations/replay"
@@ -173,6 +174,12 @@ func (s *Server) Handler() http.Handler {
 		mux.Handle("/v1/", s.authn.Middleware(s.onlyBoundWorkspace(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			if p, ok := auth.FromContext(r.Context()); ok && len(p.AuthzTags) > 0 {
 				r = r.WithContext(postgres.WithAuthzTags(r.Context(), p.AuthzTags))
+			}
+			if p, ok := auth.FromContext(r.Context()); ok {
+				// Reads are attributed in query_logs to the credential, never to
+				// a request field.
+				r = r.WithContext(audit.WithReader(r.Context(), audit.Reader{
+					Actor: audit.ReaderActor(p.ActorID, p.Role), Role: p.Role, Client: "http"}))
 			}
 			guarded.ServeHTTP(w, r)
 		}))))

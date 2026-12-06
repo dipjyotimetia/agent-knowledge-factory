@@ -362,10 +362,12 @@ func (r EvaluationReader) SectionPool(ctx context.Context, q SectionQuery) (Sect
 	return r.service.sectionPool(ctx, r.scope, q)
 }
 
-// LogQuery records a redacted query and its result count. A query that holds a
-// secret is stored as [redacted] and never as text.
-func (r PublishedReader) LogQuery(ctx context.Context, workspace, query string, count int) error {
-	return r.service.logQuery(ctx, workspace, policy.Redact(strings.TrimSpace(query)), count)
+// LogQuery records a redacted query, its result count and the returned item
+// URIs, attributed to the reader in ctx. A query that holds a secret is stored
+// as [redacted] and never as text.
+func (r PublishedReader) LogQuery(ctx context.Context, workspace string, rl ReadLog) error {
+	rl.Query = policy.Redact(strings.TrimSpace(rl.Query))
+	return r.service.logQuery(ctx, workspace, rl)
 }
 
 // insertSections writes the sections of one item. They are derived from the

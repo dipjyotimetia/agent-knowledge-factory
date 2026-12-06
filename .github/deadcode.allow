@@ -1,3 +1,4 @@
+internal/audit/chain.go Verify
 internal/curator/budget.go DefaultBudget
 internal/curator/curator.go Untrusted
 internal/curator/memledger.go MemoryLedger.Actions

@@ -779,6 +779,7 @@ type Config struct {
 	Embeddings           Embeddings
 	Operator             Operator
 	MCP                  MCP
+	Audit                Audit
 	Warnings             []string
 }
 
@@ -806,6 +807,7 @@ type fileConfig struct {
 	Embeddings           Embeddings      `yaml:"embeddings"`
 	Operator             Operator        `yaml:"operator"`
 	MCP                  MCP             `yaml:"mcp"`
+	Audit                Audit           `yaml:"audit"`
 }
 
 // Lookup reads an environment variable. Tests replace it.
@@ -908,6 +910,10 @@ func Load(path string, lookup Lookup) (Config, error) {
 	if err != nil {
 		return Config{}, err
 	}
+	auditCfg, err := file.Audit.Resolve(lookup)
+	if err != nil {
+		return Config{}, err
+	}
 	cfg := Config{
 		HTTPAddr:             firstNonEmpty(lookup("AKF_HTTP_ADDR"), file.HTTPAddr, ":8080"),
 		DatabaseURL:          firstNonEmpty(lookup("AKF_DATABASE_URL"), file.DatabaseURL),
@@ -931,6 +937,7 @@ func Load(path string, lookup Lookup) (Config, error) {
 		Metrics:              file.Metrics,
 		Embeddings:           embedCfg,
 		MCP:                  file.MCP,
+		Audit:                auditCfg,
 	}
 	if err := cfg.MCP.HTTP.Validate(cfg.Dev, cfg.Workspace.ID); err != nil {
 		return Config{}, err

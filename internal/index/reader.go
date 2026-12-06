@@ -31,8 +31,17 @@ func (r PublishedReader) SearchFiltered(ctx context.Context, workspace, query st
 	return r.service.queryHits(ctx, readScope{workspace: workspace, kind: "published", session: session, fixture: r.service.fixture}, query, filter, limit, true)
 }
 
+// Get returns one published item and records the read in query_logs. A
+// read that cannot be recorded fails.
 func (r PublishedReader) Get(ctx context.Context, workspace, uri, revision string) (Item, error) {
-	return r.service.get(ctx, readScope{workspace: workspace, kind: "published", revision: revision, fixture: r.service.fixture}, uri)
+	item, err := r.service.get(ctx, readScope{workspace: workspace, kind: "published", revision: revision, fixture: r.service.fixture}, uri)
+	if err != nil {
+		return Item{}, err
+	}
+	if err := r.service.logQuery(ctx, workspace, ReadLog{Operation: "get", Count: 1, URIs: []string{item.URI}}); err != nil {
+		return Item{}, err
+	}
+	return item, nil
 }
 
 // Search and Get on an index service also enforce the published boundary.

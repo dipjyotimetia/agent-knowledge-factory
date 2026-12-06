@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 
+	"github.com/dipjyotimetia/agent-knowledge-factory/internal/audit"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/config"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/domain"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/index"
@@ -101,6 +102,9 @@ func openIndex(configPath, workspace string) (*index.Service, string, error) {
 	}
 	cfg, err := config.Load(configPath, os.Getenv)
 	if err != nil {
+		return nil, "", err
+	}
+	if err := audit.Setup(cfg.Audit, os.Getenv); err != nil {
 		return nil, "", err
 	}
 	id := workspace
