@@ -1,24 +1,34 @@
+{{- $component := dict "root" . "component" "factoryd" }}
 apiVersion: apps/v1
 kind: Deployment
 metadata:
   name: {{ .Release.Name }}-factoryd
   labels:
     {{- include "akf.labels" . | nindent 4 }}
+    app.kubernetes.io/component: factoryd
 spec:
+  {{- if not .Values.factoryd.autoscaling.enabled }}
   replicas: {{ .Values.replicaCount }}
+  {{- end }}
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxUnavailable: 0
+      maxSurge: 1
   selector:
     matchLabels:
-      app.kubernetes.io/name: akf
-      app.kubernetes.io/instance: {{ .Release.Name }}
-      app.kubernetes.io/component: factoryd
+      {{- include "akf.selectorLabels" $component | nindent 6 }}
   template:
     metadata:
       labels:
         {{- include "akf.labels" . | nindent 8 }}
         app.kubernetes.io/component: factoryd
     spec:
+      automountServiceAccountToken: false
+      terminationGracePeriodSeconds: {{ .Values.factoryd.terminationGracePeriodSeconds }}
       securityContext:
         {{- include "akf.podSecurityContext" . | nindent 8 }}
+      {{- include "akf.placement" $component | nindent 6 }}
       containers:
         - name: factoryd
           image: {{ include "akf.image" . | quote }}
@@ -27,8 +37,18 @@ spec:
           ports:
             - name: http
               containerPort: 8080
+            {{- if .Values.metrics.enabled }}
+            - name: metrics
+              containerPort: {{ .Values.metrics.port }}
+            {{- end }}
           env:
             {{- include "akf.commonEnv" . | nindent 12 }}
+            {{- include "akf.databaseEnv" . | nindent 12 }}
+            {{- include "akf.metricsEnv" . | nindent 12 }}
+            {{- with .Values.database.statementTimeout }}
+            - name: AKF_DB_STATEMENT_TIMEOUT
+              value: {{ . | quote }}
+            {{- end }}
             # The pre-install and pre-upgrade job owns migrations.
             - name: AKF_MIGRATE_ON_START
               value: "0"
@@ -46,16 +66,20 @@ spec:
             - secretRef:
                 name: {{ .Values.env.extraSecret }}
           {{- end }}
+          {{- with .Values.factoryd.startupProbe }}
+          startupProbe:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+          {{- with .Values.factoryd.livenessProbe }}
           livenessProbe:
-            httpGet:
-              path: /healthz
-              port: http
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+          {{- with .Values.factoryd.readinessProbe }}
           readinessProbe:
-            httpGet:
-              path: /readyz
-              port: http
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
           resources:
-            {{- toYaml .Values.resources | nindent 12 }}
+            {{- toYaml (.Values.factoryd.resources | default .Values.resources) | nindent 12 }}
           securityContext:
             {{- include "akf.containerSecurityContext" . | nindent 12 }}
           volumeMounts:

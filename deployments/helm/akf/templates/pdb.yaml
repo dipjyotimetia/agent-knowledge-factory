@@ -1,0 +1,29 @@
+{{- if .Values.factoryd.pdb.enabled }}
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: {{ .Release.Name }}-factoryd
+  labels:
+    {{- include "akf.labels" . | nindent 4 }}
+    app.kubernetes.io/component: factoryd
+spec:
+  minAvailable: {{ .Values.factoryd.pdb.minAvailable }}
+  selector:
+    matchLabels:
+      {{- include "akf.selectorLabels" (dict "root" . "component" "factoryd") | nindent 6 }}
+{{- end }}
+{{- if and .Values.worker.enabled .Values.worker.pdb.enabled }}
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: {{ .Release.Name }}-worker
+  labels:
+    {{- include "akf.labels" . | nindent 4 }}
+    app.kubernetes.io/component: worker
+spec:
+  minAvailable: {{ .Values.worker.pdb.minAvailable }}
+  selector:
+    matchLabels:
+      {{- include "akf.selectorLabels" (dict "root" . "component" "worker") | nindent 6 }}
+{{- end }}

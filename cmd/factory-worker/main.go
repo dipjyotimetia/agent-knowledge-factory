@@ -6,6 +6,7 @@ package main
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 	"os"
 	"os/signal"
@@ -34,6 +35,7 @@ import (
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/runtime"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/storage/postgres"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/workflows"
+	"github.com/jackc/pgx/v5/pgxpool"
 	"go.temporal.io/api/enums/v1"
 	"go.temporal.io/api/serviceerror"
 	"go.temporal.io/sdk/client"
@@ -94,13 +96,49 @@ func main() {
 		os.Exit(1)
 	}
 
-	db, err := postgres.OpenWith(ctx, cfg.DatabaseURL, postgres.Options{MaxConns: cfg.Database.MaxConns, StatementTimeout: cfg.Database.StatementTimeout})
+	// Invalid configuration stops the process. An unreachable dependency does
+	// not: the worker retries it with bounded backoff while /readyz reports
+	// not ready, so a slow Postgres, GitHub or Temporal does not crashloop it.
+	retry, err := startupRetryFromEnv(os.Getenv)
 	if err != nil {
+		log.Error("startup retry", "err", err)
+		os.Exit(1)
+	}
+	if _, err := pgxpool.ParseConfig(cfg.DatabaseURL); err != nil {
+		log.Error("AKF_DATABASE_URL is not a valid Postgres URL")
+		os.Exit(1)
+	}
+	temporalOptions, err := workflows.TemporalFromLookup(os.Getenv).Options()
+	if err != nil {
+		log.Error("temporal", "err", err)
+		os.Exit(1)
+	}
+	gate := &readiness{}
+	telemetry.ProcessReady.Set(0)
+	health := telemetry.Health{Ready: gate.Ready}
+	// AKF_HEALTH_ADDR serves /healthz and /readyz only, for probes. The scrape
+	// endpoint also answers both and keeps its token rule.
+	if err := telemetry.ServeHealth(workerCtx, log, os.Getenv("AKF_HEALTH_ADDR"), health); err != nil {
+		log.Error("health endpoint", "err", err)
+		os.Exit(1)
+	}
+	if err := telemetry.Serve(workerCtx, log, os.Getenv("AKF_METRICS_ADDR"), os.Getenv("AKF_METRICS_TOKEN"), health); err != nil {
+		log.Error("metrics endpoint", "err", err)
+		os.Exit(1)
+	}
+
+	var db *postgres.DB
+	if err := retry.do(ctx, log, "database", func(ctx context.Context) error {
+		var err error
+		db, err = postgres.OpenWith(ctx, cfg.DatabaseURL, postgres.Options{MaxConns: cfg.Database.MaxConns, StatementTimeout: cfg.Database.StatementTimeout})
+		return err
+	}, nil); err != nil {
 		log.Error("database", "err", err)
 		os.Exit(1)
 	}
 	defer db.Close()
 	db.Retention = cfg.Retention.Policy()
+	go telemetry.WatchPool(workerCtx, 15*time.Second, db.PoolSnapshot)
 	if err := db.CheckUnprivileged(ctx); err != nil && !cfg.Dev {
 		log.Error("database role", "err", err)
 		os.Exit(1)
@@ -120,24 +158,28 @@ func main() {
 		log.Error("github app", "err", err)
 		os.Exit(1)
 	}
-	if err := verifyForge(ctx, log, releases.Forge, os.Getenv, cfg.Publication.AutoMergeNonSkill); err != nil {
+	// The ruleset check is retried, not skipped: the worker does no work and
+	// stays not ready until a ruleset the App cannot bypass is seen.
+	telemetry.BranchRulesetProtected.Set(0)
+	if err := retry.do(ctx, log, "forge", func(ctx context.Context) error {
+		check, cancel := context.WithTimeout(ctx, 30*time.Second)
+		defer cancel()
+		return verifyForge(check, log, releases.Forge, os.Getenv, cfg.Publication.AutoMergeNonSkill)
+	}, func(err error) bool { return errors.Is(err, errForgeConfig) }); err != nil {
 		log.Error("branch ruleset", "err", err)
-		telemetry.BranchRulesetProtected.Set(0)
 		os.Exit(1)
 	}
 	telemetry.BranchRulesetProtected.Set(1)
-	temporalClient, err := workflows.Dial(workflows.TemporalFromLookup(os.Getenv))
-	if err != nil {
+	var temporalClient client.Client
+	if err := retry.do(ctx, log, "temporal", func(context.Context) error {
+		var err error
+		temporalClient, err = client.Dial(temporalOptions)
+		return err
+	}, nil); err != nil {
 		log.Error("temporal", "err", err)
 		os.Exit(1)
 	}
 	defer temporalClient.Close()
-	// The signal context is already running, so the scrape listener stops with
-	// the worker. /readyz pings the database and Temporal and returns no detail.
-	if err := telemetry.Serve(workerCtx, log, os.Getenv("AKF_METRICS_ADDR"), os.Getenv("AKF_METRICS_TOKEN"), telemetry.Health{Ready: workerReady(db, temporalClient)}); err != nil {
-		log.Error("metrics endpoint", "err", err)
-		os.Exit(1)
-	}
 	queue := workflows.AttemptQueue(os.Getenv("TEMPORAL_TASK_QUEUE"), cfg.Workspace.ID)
 	w := buildWorker(temporalClient, queue)
 	if cfg.Embeddings.Provider != "" {
@@ -234,12 +276,15 @@ func main() {
 	}
 	w.RegisterActivity(&workflows.InvestigationActivities{Store: attempts, Steps: steps, Starter: starter, Reminder: reminder, ParkAfter: park, PauseIntake: os.Getenv("AKF_PAUSE_INTAKE") == "1", Agentic: agentic, BoundWorkspace: cfg.Workspace.ID})
 	go pollPublications(workerCtx, log, releases)
+	go samplePublicationQueue(workerCtx, log, db, cfg.Workspace.ID, 30*time.Second)
 	if os.Getenv("AKF_PAUSE_INTAKE") != "1" {
 		go pollInvestigations(workerCtx, log, starter)
 	}
 	log.Info("polling", "queue", queue, "rules", len(rules))
 	go enqueueReconciliation(workerCtx, log, releases, cfg.Publication.AutoMergeNonSkill)
 
+	// From here /readyz pings the database and Temporal and returns no detail.
+	gate.set(workerReady(db, temporalClient))
 	if err := w.Run(worker.InterruptCh()); err != nil {
 		log.Error("worker", "err", err)
 		os.Exit(1)
@@ -520,14 +565,14 @@ func verifyForge(ctx context.Context, log *slog.Logger, forge publish.Forge, get
 	}
 	if require == "0" {
 		if !envOn(getenv("AKF_DEV")) {
-			return errors.New("AKF_REQUIRE_BRANCH_RULESET=0 is allowed only when AKF_DEV is on")
+			return fmt.Errorf("%w: AKF_REQUIRE_BRANCH_RULESET=0 is allowed only when AKF_DEV is on", errForgeConfig)
 		}
 		log.Warn("branch ruleset check disabled")
 		return nil
 	}
 	gh, ok := forge.(*publish.GitHub)
 	if !ok || gh == nil {
-		return errors.New("branch ruleset check requires the GitHub App forge")
+		return fmt.Errorf("%w: branch ruleset check requires the GitHub App forge", errForgeConfig)
 	}
 	if autoMerge && envOn(getenv("AKF_AUTO_MERGE_KILL")) {
 		log.Warn("non-skill auto-merge kill switch is on")

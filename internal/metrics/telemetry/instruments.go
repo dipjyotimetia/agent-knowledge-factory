@@ -61,7 +61,56 @@ var (
 	// GitHubRequests counts GitHub API calls.
 	GitHubRequests = Default.NewCounter("akf_github_requests_total", "GitHub API calls by method and result.",
 		Label{"method", httpMethods}, Label{"result", []string{"ok", "error", "refused"}})
+	// PublicationQueueDepth is the number of unfinished publication
+	// operations of the bound workspace, by state. The worker samples it.
+	PublicationQueueDepth = Default.NewGauge("akf_publication_queue_depth", "Unfinished publication operations by state.",
+		Label{"state", publicationQueueStates})
+	// PublicationQueueOldestSeconds is the age of the oldest queued, validating
+	// or staged publication operation, and 0 when there is none. Held
+	// operations wait for an operator and are not counted.
+	PublicationQueueOldestSeconds = Default.NewGauge("akf_publication_queue_oldest_seconds",
+		"Age in seconds of the oldest queued, validating or staged publication operation.")
+	// DBPoolConnections is the Postgres pool of this process by state.
+	DBPoolConnections = Default.NewGauge("akf_db_pool_connections", "Postgres pool connections of this process by state.",
+		Label{"state", poolStates})
+	// DBPoolWaitedAcquires counts acquisitions that found no idle connection.
+	DBPoolWaitedAcquires = Default.NewCounter("akf_db_pool_waited_acquires_total",
+		"Postgres pool acquisitions that had to wait for a connection.")
+	// DBPoolCanceledAcquires counts acquisitions abandoned before a connection was free.
+	DBPoolCanceledAcquires = Default.NewCounter("akf_db_pool_canceled_acquires_total",
+		"Postgres pool acquisitions cancelled before a connection was available.")
+	// RetrievalSeconds is the duration of knowledge.search and knowledge.context
+	// by configured ranking mode, operation and result. It never carries the query.
+	RetrievalSeconds = Default.NewHistogram("akf_retrieval_seconds", "Retrieval duration by ranking mode, operation and result.",
+		[]float64{0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1, 2.5, 5, 10},
+		Label{"mode", retrievalModes}, Label{"op", []string{"search", "context"}}, Label{"result", []string{"ok", "error"}})
+	// EmbeddingRequests counts embedding provider calls by provider and result.
+	EmbeddingRequests = Default.NewCounter("akf_embedding_requests_total", "Embedding provider calls by provider and result.",
+		Label{"provider", embeddingProviders}, Label{"result", []string{"ok", "error"}})
+	// EmbeddingTexts counts texts sent to an embedding provider.
+	EmbeddingTexts = Default.NewCounter("akf_embedding_texts_total", "Texts sent to an embedding provider, by provider.",
+		Label{"provider", embeddingProviders})
+	// EmbeddingRequestSeconds is the duration of one embedding provider call.
+	EmbeddingRequestSeconds = Default.NewHistogram("akf_embedding_request_seconds", "Embedding provider call duration by provider.",
+		[]float64{0.01, 0.05, 0.1, 0.25, 0.5, 1, 2.5, 5, 10, 30}, Label{"provider", embeddingProviders})
+	// ProcessReady is 1 once the worker has reached its dependencies and
+	// started polling, and 0 while it is still starting or retrying.
+	ProcessReady = Default.NewGauge("akf_process_ready", "1 when the process finished starting and serves work, 0 while it waits for a dependency.")
+	// StartupRetries counts failed attempts to reach a dependency at startup.
+	StartupRetries = Default.NewCounter("akf_startup_retries_total", "Failed attempts to reach a dependency during startup, by dependency.",
+		Label{"dependency", []string{"database", "forge", "temporal"}})
 )
+
+var publicationQueueStates = []string{"queued", "validating", "staged", "held"}
+
+var poolStates = []string{"acquired", "idle", "constructing", "total", "max"}
+
+var retrievalModes = []string{"lexical", "sections", "vector", "hybrid-rrf"}
+
+var embeddingProviders = []string{"hash", "openai"}
+
+// PublicationQueueStates returns the states PublicationQueueDepth reports.
+func PublicationQueueStates() []string { return append([]string(nil), publicationQueueStates...) }
 
 var httpRoutes = []string{
 	"GET /healthz", "GET /readyz", "POST /v1/github/webhook", "POST /v1/sources/{id}/events",

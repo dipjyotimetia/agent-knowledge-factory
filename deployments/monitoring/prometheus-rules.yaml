@@ -1,0 +1,209 @@
+# Prometheus recording and alerting rules for the Agent Knowledge Factory.
+#
+# This is a plain Prometheus rule file (`rule_files:`). The Helm chart wraps
+# the same groups in a PrometheusRule when metrics.prometheusRule.enabled is
+# set (deployments/helm/akf/files/prometheus-rules.yaml is a link to this
+# file). SLO targets and the reasoning behind each threshold are in
+# docs/runbooks/slo.md.
+#
+# Every akf_* series is process-local and carries fixed labels only (no
+# workspace, user or query). One release serves one workspace, so the scrape
+# target labels (namespace, job, pod) identify the workspace. Rules aggregate
+# by namespace and job.
+groups:
+  - name: akf-slo-recording
+    interval: 30s
+    rules:
+      # Availability: share of /v1 API requests that did not fail with 5xx.
+      - record: akf:http_requests:rate5m
+        expr: sum by (namespace, job) (rate(akf_http_requests_total{route!~"GET /healthz|GET /readyz"}[5m]))
+      - record: akf:http_errors:rate5m
+        expr: sum by (namespace, job) (rate(akf_http_requests_total{route!~"GET /healthz|GET /readyz", code_class="5xx"}[5m]))
+      - record: akf:http_error_ratio:rate5m
+        expr: akf:http_errors:rate5m / clamp_min(akf:http_requests:rate5m, 1e-9)
+      - record: akf:http_error_ratio:rate30m
+        expr: |
+          sum by (namespace, job) (rate(akf_http_requests_total{route!~"GET /healthz|GET /readyz", code_class="5xx"}[30m]))
+          / clamp_min(sum by (namespace, job) (rate(akf_http_requests_total{route!~"GET /healthz|GET /readyz"}[30m])), 1e-9)
+      - record: akf:http_error_ratio:rate1h
+        expr: |
+          sum by (namespace, job) (rate(akf_http_requests_total{route!~"GET /healthz|GET /readyz", code_class="5xx"}[1h]))
+          / clamp_min(sum by (namespace, job) (rate(akf_http_requests_total{route!~"GET /healthz|GET /readyz"}[1h])), 1e-9)
+      - record: akf:http_error_ratio:rate6h
+        expr: |
+          sum by (namespace, job) (rate(akf_http_requests_total{route!~"GET /healthz|GET /readyz", code_class="5xx"}[6h]))
+          / clamp_min(sum by (namespace, job) (rate(akf_http_requests_total{route!~"GET /healthz|GET /readyz"}[6h])), 1e-9)
+      # Retrieval latency: share of search and context requests slower than 1s.
+      - record: akf:retrieval_slow_ratio:rate5m
+        expr: |
+          1 - (
+            sum by (namespace, job) (rate(akf_http_request_seconds_bucket{route=~"GET /v1/search|POST /v1/context", le="1"}[5m]))
+            / clamp_min(sum by (namespace, job) (rate(akf_http_request_seconds_count{route=~"GET /v1/search|POST /v1/context"}[5m])), 1e-9)
+          )
+      - record: akf:retrieval_slow_ratio:rate30m
+        expr: |
+          1 - (
+            sum by (namespace, job) (rate(akf_http_request_seconds_bucket{route=~"GET /v1/search|POST /v1/context", le="1"}[30m]))
+            / clamp_min(sum by (namespace, job) (rate(akf_http_request_seconds_count{route=~"GET /v1/search|POST /v1/context"}[30m])), 1e-9)
+          )
+      - record: akf:retrieval_slow_ratio:rate1h
+        expr: |
+          1 - (
+            sum by (namespace, job) (rate(akf_http_request_seconds_bucket{route=~"GET /v1/search|POST /v1/context", le="1"}[1h]))
+            / clamp_min(sum by (namespace, job) (rate(akf_http_request_seconds_count{route=~"GET /v1/search|POST /v1/context"}[1h])), 1e-9)
+          )
+      - record: akf:retrieval_slow_ratio:rate6h
+        expr: |
+          1 - (
+            sum by (namespace, job) (rate(akf_http_request_seconds_bucket{route=~"GET /v1/search|POST /v1/context", le="1"}[6h]))
+            / clamp_min(sum by (namespace, job) (rate(akf_http_request_seconds_count{route=~"GET /v1/search|POST /v1/context"}[6h])), 1e-9)
+          )
+      # Retrieval p95 by ranking mode, from the retrieval instrument.
+      - record: akf:retrieval_seconds:p95_5m
+        expr: histogram_quantile(0.95, sum by (namespace, job, mode, op, le) (rate(akf_retrieval_seconds_bucket[5m])))
+      - record: akf:db_pool_utilisation
+        expr: |
+          sum by (namespace, job, pod) (akf_db_pool_connections{state="acquired"})
+          / clamp_min(sum by (namespace, job, pod) (akf_db_pool_connections{state="max"}), 1)
+
+  - name: akf-slo-burn
+    rules:
+      # Multi-window, multi-burn-rate alerts (Google SRE workbook). Error
+      # budget: 0.5% for availability (99.5% SLO), 1% for retrieval latency
+      # (99% of requests under 1s). 14.4x burns 2% of a 30-day budget in 1h;
+      # 6x burns 5% in 6h.
+      - alert: AKFAvailabilityBudgetFastBurn
+        expr: akf:http_error_ratio:rate1h > (14.4 * 0.005) and akf:http_error_ratio:rate5m > (14.4 * 0.005)
+        for: 2m
+        labels: {severity: critical}
+        annotations:
+          summary: "API 5xx rate is burning the availability budget fast ({{ $labels.namespace }})"
+          runbook: docs/runbooks/slo.md#availability
+      - alert: AKFAvailabilityBudgetSlowBurn
+        expr: akf:http_error_ratio:rate6h > (6 * 0.005) and akf:http_error_ratio:rate30m > (6 * 0.005)
+        for: 15m
+        labels: {severity: warning}
+        annotations:
+          summary: "API 5xx rate is burning the availability budget ({{ $labels.namespace }})"
+          runbook: docs/runbooks/slo.md#availability
+      - alert: AKFRetrievalLatencyBudgetFastBurn
+        expr: akf:retrieval_slow_ratio:rate1h > (14.4 * 0.01) and akf:retrieval_slow_ratio:rate5m > (14.4 * 0.01)
+        for: 2m
+        labels: {severity: critical}
+        annotations:
+          summary: "Search and context requests slower than 1s are burning the latency budget fast"
+          runbook: docs/runbooks/slo.md#retrieval-latency
+      - alert: AKFRetrievalLatencyBudgetSlowBurn
+        expr: akf:retrieval_slow_ratio:rate6h > (6 * 0.01) and akf:retrieval_slow_ratio:rate30m > (6 * 0.01)
+        for: 15m
+        labels: {severity: warning}
+        annotations:
+          summary: "Search and context requests slower than 1s are burning the latency budget"
+          runbook: docs/runbooks/slo.md#retrieval-latency
+      - alert: AKFHighErrorRate
+        expr: akf:http_error_ratio:rate5m > 0.05 and akf:http_requests:rate5m > 0.1
+        for: 10m
+        labels: {severity: warning}
+        annotations:
+          summary: "More than 5% of API requests fail with 5xx ({{ $labels.namespace }})"
+          runbook: docs/runbooks/slo.md#availability
+
+  - name: akf-publication
+    rules:
+      - alert: AKFPublicationQueueStuck
+        expr: max by (namespace, job) (akf_publication_queue_oldest_seconds) > 900
+        for: 5m
+        labels: {severity: warning}
+        annotations:
+          summary: "A publication operation has been pending for more than 15 minutes"
+          description: "Check kfactory publication status and the worker logs. Held operations are not counted."
+          runbook: docs/runbooks/publication.md
+      - alert: AKFPublicationLagCritical
+        expr: max by (namespace, job) (akf_publication_queue_oldest_seconds) > 3600
+        for: 5m
+        labels: {severity: critical}
+        annotations:
+          summary: "Merged knowledge has not been published for more than an hour"
+          runbook: docs/runbooks/publication.md
+      - alert: AKFPublicationRejections
+        expr: sum by (namespace, job) (increase(akf_publication_operations_total{result="rejected"}[1h])) > 3
+        labels: {severity: warning}
+        annotations:
+          summary: "Several publication operations were rejected in the last hour"
+          runbook: docs/runbooks/publication.md
+      - alert: AKFPublicationHeld
+        expr: max by (namespace, job) (akf_publication_queue_depth{state="held"}) > 0
+        for: 24h
+        labels: {severity: info}
+        annotations:
+          summary: "Publication has been held for a day; an operator must resume or roll back"
+          runbook: docs/runbooks/rollback.md
+      - alert: AKFBranchRulesetUnprotected
+        expr: min by (namespace, job) (akf_branch_ruleset_protected) == 0
+        for: 10m
+        labels: {severity: critical}
+        annotations:
+          summary: "The knowledge default-branch ruleset no longer blocks the GitHub App"
+          runbook: docs/runbooks/github-app.md
+
+  - name: akf-worker
+    rules:
+      - alert: AKFWorkerNotReady
+        expr: max by (namespace, job, pod) (akf_process_ready) == 0
+        for: 15m
+        labels: {severity: critical}
+        annotations:
+          summary: "factory-worker {{ $labels.pod }} has not reached Postgres, GitHub or Temporal for 15 minutes"
+          description: "The worker retries with backoff and logs 'dependency not ready; retrying' with the dependency name. See akf_startup_retries_total."
+          runbook: docs/runbooks/slo.md#worker-readiness
+      # Needs kube-state-metrics. Catches a worker that is not running at all,
+      # which akf_process_ready cannot report.
+      - alert: AKFWorkerUnavailable
+        expr: kube_deployment_status_replicas_available{deployment=~".+-worker"} < 1 and kube_deployment_spec_replicas{deployment=~".+-worker"} > 0
+        for: 10m
+        labels: {severity: critical}
+        annotations:
+          summary: "No factory-worker replica is available in {{ $labels.namespace }}"
+          runbook: docs/runbooks/slo.md#worker-readiness
+      - alert: AKFRetentionFailing
+        expr: sum by (namespace, job) (increase(akf_retention_runs_total{result="error"}[1d])) > 0
+        labels: {severity: warning}
+        annotations:
+          summary: "A workspace retention pass failed in the last day"
+          runbook: docs/operations-guide.md#retention-and-export
+      - alert: AKFEmbeddingErrors
+        expr: |
+          sum by (namespace, job) (rate(akf_embedding_requests_total{result="error"}[15m]))
+          / clamp_min(sum by (namespace, job) (rate(akf_embedding_requests_total[15m])), 1e-9) > 0.2
+        for: 15m
+        labels: {severity: warning}
+        annotations:
+          summary: "More than 20% of embedding provider calls fail"
+          runbook: docs/runbooks/retrieval.md
+
+  - name: akf-database
+    rules:
+      - alert: AKFDBPoolSaturated
+        expr: akf:db_pool_utilisation > 0.9
+        for: 10m
+        labels: {severity: warning}
+        annotations:
+          summary: "Postgres pool of {{ $labels.pod }} is more than 90% in use"
+          description: "Raise AKF_DB_MAX_CONNS within the server's budget or add PgBouncer. See the connection sizing section of the operations guide."
+          runbook: docs/operations-guide.md#connection-sizing-and-pgbouncer
+      - alert: AKFDBPoolWaiting
+        expr: sum by (namespace, job, pod) (rate(akf_db_pool_waited_acquires_total[5m])) > 1
+        for: 15m
+        labels: {severity: warning}
+        annotations:
+          summary: "Requests in {{ $labels.pod }} wait for a Postgres connection more than once a second"
+          runbook: docs/operations-guide.md#connection-sizing-and-pgbouncer
+      - alert: AKFDBPoolAcquireCanceled
+        expr: sum by (namespace, job, pod) (increase(akf_db_pool_canceled_acquires_total[10m])) > 0
+        labels: {severity: warning}
+        annotations:
+          summary: "Requests in {{ $labels.pod }} gave up waiting for a Postgres connection"
+          runbook: docs/operations-guide.md#connection-sizing-and-pgbouncer
+
+  # Audit chain verification (kfactory audit verify) does not export a metric
+  # yet. When one exists, alert on any failure here.

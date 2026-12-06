@@ -142,6 +142,33 @@ go run ./cmd/kfactory init --workspace banking-demo
 
 `init` writes `workspace_id`, `display_name`, `knowledge_repo`, `knowledge_root`, and `retention_days` from the config. It stores the full owner and repository when configured.
 
+### Connection sizing and PgBouncer
+
+Every process opens its own pool of up to `AKF_DB_MAX_CONNS` connections (default 8, range 2 to 200). One release serves one workspace, so the connections one workspace needs at peak are:
+
+```
+workspace = (factoryd replicas + worker replicas) * AKF_DB_MAX_CONNS + 2 (kfactory, migration job)
+server    = sum of workspace over every release on the server + superuser_reserved_connections + headroom
+```
+
+With the chart defaults (1 factoryd, 1 worker, 8 each) a workspace needs 18. Ten workspaces with 2 factoryd and 2 workers each at 8 need 330, more than the default `max_connections` of 100. Size it with a margin, or put PgBouncer in front. With the factoryd HPA, use `maxReplicas`, not the current count. Watch `akf_db_pool_connections{state="acquired"}` against `{state="max"}` and `akf_db_pool_waited_acquires_total`: the `AKFDBPool*` alerts fire on sustained saturation, waiting and cancelled acquisitions.
+
+Statement timeouts bound a slow statement but not a held connection: factoryd defaults to 15s per statement, the worker to 5m (`AKF_DB_STATEMENT_TIMEOUT`). Candidate staging, the bulk path, opts out per call and has no limit.
+
+**PgBouncer in transaction pooling mode is safe for `akf_app`** (factoryd and the worker), with the settings below. This was checked against the code:
+
+- Workspace scoping (`akf.workspace_id`), source authorization tags (`akf.authz_tags`), `statement_timeout` and `pg_trgm.similarity_threshold` are all set with `set_config(name, value, true)`, which is local to the transaction, inside the transaction that runs the query (`WithWorkspace` and `WithWorkspaceSnapshot` in `internal/storage/postgres`). Nothing sets a session-level value, so a server connection handed to another client carries no workspace. A query outside a transaction sees an empty `akf.workspace_id` and row-level security returns nothing: it fails closed.
+- Locks used at runtime are `pg_advisory_xact_lock` (transaction scoped). There is no `LISTEN`/`NOTIFY`, `WITH HOLD` cursor or temporary table.
+- pgx caches prepared statements per connection by default. Use PgBouncer 1.21 or later with `max_prepared_statements` above 0 (for example 200), or add `default_query_exec_mode=exec` to `AKF_DATABASE_URL` for an older PgBouncer.
+- Keep `CheckUnprivileged` meaningful: PgBouncer must log in as `akf_app`, not as a superuser, so row-level security still applies.
+
+Do **not** route these through transaction pooling; connect them directly or through a session-mode pool:
+
+- The installer connection (`AKF_INSTALLER_DATABASE_URL`, `kfactory init`, the migration job). `Migrate` holds a session advisory lock (`pg_advisory_lock`) across files.
+- The operator connection (`AKF_OPERATOR_DATABASE_URL`) is low volume; direct is simplest.
+
+With PgBouncer, the server budget is PgBouncer's `default_pool_size` per database and user, not the sum of client pools. Keep each process's `AKF_DB_MAX_CONNS` small (4 to 8) and set PgBouncer `max_client_conn` above the workspace formula. `server_reset_query` is not used in transaction mode and is not needed.
+
 ## 6. Temporal
 
 ### Local
@@ -201,6 +228,23 @@ export TEMPORAL_TLS_SERVER_NAME=<frontend-name>
 `TEMPORAL_TLS_CERT` and `TEMPORAL_TLS_KEY` must both be set or both be empty. Those values are file paths. `TEMPORAL_TLS_CA` is a PEM file of CA certificates. `TEMPORAL_TLS_SERVER_NAME` is the TLS server name. `factoryd`, `kfactory`, and `factory-worker` share this dial.
 
 Run one `factory-worker` (or more) against the same task queue, with `AKF_DATABASE_URL`, `AKF_CONFIG`, and the GitHub App environment set. The worker exits if `workspace.knowledge_owner` or `workspace.knowledge_repo` is empty.
+
+#### Worker startup and replicas
+
+Invalid configuration stops the worker at once: a config file that does not parse, a malformed `AKF_DATABASE_URL`, `TEMPORAL_TLS_*` files that cannot be read, `AKF_REQUIRE_BRANCH_RULESET=0` without `AKF_DEV`, or a forge that is not the GitHub App. An unreachable dependency does not. The worker retries Postgres, then the default-branch ruleset check, then the Temporal dial, with backoff from 1s doubling to 1m, and logs `dependency not ready; retrying` with the dependency name each time. Until all three succeed and polling has started, `/readyz` answers 503, `akf_process_ready` is 0, and the worker runs no loop and no activity. A ruleset that the App can bypass is retried the same way, so fixing the ruleset on GitHub brings the worker up without a restart. `AKF_STARTUP_RETRY_TIMEOUT` bounds the total wait.
+
+More than one worker replica per workspace is safe. Each loop was checked for it:
+
+| Loop | Why it is safe with several replicas |
+|---|---|
+| Publication (`pollPublications`) | Claims one operation with `FOR UPDATE SKIP LOCKED` and a lease token. Every later write checks the token (`ErrStale`), and moving the pointer reads the persisted hold and generation |
+| Reconcile enqueue (`enqueueReconciliation`) | Locks the workspace row and reuses a pending `reconcile` operation; a partial unique index allows only one |
+| Attempt dispatch (`pollInvestigations`) | Temporal accepts each attempt's workflow id once (`REJECT_DUPLICATE`); a duplicate start is ignored |
+| Source registry (`Reconcile` at start) | Runs under a transaction advisory lock per workspace |
+| Schedules | Create is idempotent (`AlreadyExists` is treated as success, then reconciled) |
+| Activities and workflows | Distributed by Temporal |
+
+Replicas still multiply database connections (each opens up to `AKF_DB_MAX_CONNS`) and GitHub ruleset checks (one per replica every 6 hours), and two replicas may validate two queued operations at once; the generation check lets only one promote. During a rolling upgrade that changes `sources:`, the last worker to start wins the source registry, so roll workers to completion.
 
 ## 7. Environment variables and config fields
 
@@ -263,7 +307,9 @@ Process environment overrides the YAML file passed with `-config`, `--config`, o
 | `AKF_TEST_APP_DSN` | API-role DSN for tests | `postgres://akf_app:akf@127.0.0.1:5432/akf?sslmode=disable` | set only if the test role differs |
 | `AKF_TEST_OPERATOR_DSN` | Operator-role DSN for tests | the app DSN with user `akf_operator`, password `akf` | set only if the test role differs |
 | `AKF_DB_MAX_CONNS` | Postgres pool size for factoryd and the worker | `8`, range 2 to 200 | `8` |
-| `AKF_DB_STATEMENT_TIMEOUT` | Statement timeout. `0` disables it. The worker uses `0` when this is unset | `15s` for factoryd | `15s` |
+| `AKF_DB_STATEMENT_TIMEOUT` | Statement timeout per statement. `0` disables it. Candidate staging, the one bulk path, always runs without a timeout | `15s` for factoryd, `5m` for the worker | `15s` |
+| `AKF_HEALTH_ADDR` | Worker only. Address of a listener that serves `/healthz` and `/readyz` and nothing else, for Kubernetes probes. It exposes no counters, so it needs no token. `/readyz` is 503 until the worker has reached Postgres, the branch ruleset check and Temporal | unset | `:8081` |
+| `AKF_STARTUP_RETRY_TIMEOUT` | Worker only. Total time to keep retrying an unreachable Postgres, GitHub or Temporal at startup (backoff 1s doubling to 1m) before exiting. Empty or `0` retries until the process is stopped. Invalid configuration still exits at once | unset | `30m` |
 | `AKF_HTTP_READ_TIMEOUT` | HTTP server read timeout | `30s` | `30s` |
 | `AKF_HTTP_REQUEST_TIMEOUT` | Handler deadline for protected `/v1` routes. The body is `{"code":"timeout"}` | `30s` | `30s` |
 | `AKF_GITHUB_TIMEOUT` | HTTP timeout for GitHub App and API calls | `30s` | `30s` |
@@ -282,6 +328,8 @@ Process environment overrides the YAML file passed with `-config`, `--config`, o
 | `AKF_MIGRATE_ON_START` | factoryd applies migrations from the installer URL. `0` leaves that to `kfactory init` | `1` | `1` |
 | `AKF_ALLOW_OUT_OF_ORDER_MIGRATIONS` | `1` lets Migrate apply a file sorted before the highest applied version | off | unset |
 | `AKF_REQUIRE_LIVE` | Test-only. `1` fails a live Temporal test that would otherwise skip | unset | `1` in the CI temporal job |
+
+The Helm chart sets `AKF_HEALTH_ADDR` on the worker (`worker.healthPort`) and points the worker's startup, liveness and readiness probes at it. factoryd's probes use the API port. `worker.replicaCount`, `factoryd.autoscaling`, `*.pdb`, `topologySpread` and per-component `resources` are in `values.yaml`. `metrics.enabled` sets `AKF_METRICS_ADDR` and needs `metrics.tokenSecret`, a secret that holds the scrape token; `metrics.serviceMonitor.enabled` and `metrics.prometheusRule.enabled` install a ServiceMonitor (bearer auth from the same secret) and the alert rules of `deployments/monitoring/prometheus-rules.yaml`. SLOs and alert responses are in [SLOs and alerts](runbooks/slo.md).
 
 The Helm chart exposes the embedding key as `AKF_EMBEDDINGS_API_KEY` (from `env.embeddingSecret`). Point the config at it with `embeddings.credential_ref: env:AKF_EMBEDDINGS_API_KEY`; any other `env:NAME` works if the secret provides that name.
 
@@ -833,7 +881,7 @@ The same form is used for `factory-worker` and `kfactory`. The job has `id-token
 
 ## 13. Known limitations and deferred work
 
-Shipped here: a Helm chart (`deployments/helm/akf`: factoryd, factory-worker, a Service, a ConfigMap and a pre-install migration job), stdio MCP, the control API, Postgres full text, GitHub, Notion and Slack read-only sources with incremental sync, drift candidates and revocation (KF-31), structured data-access contracts (KF-32), knowledge lifecycle, claim authority and withdrawal (KF-33), configured deterministic extractors plus an optional bounded model investigation (OpenAI-compatible), pull requests without merge, evaluation gates, hash-chained audit, retention, export, Temporal Cloud API-key or mTLS dialing, and KF-11 through KF-21 (`specs/`).
+Shipped here: a Helm chart (`deployments/helm/akf`: factoryd, factory-worker, a Service, a ConfigMap and a pre-install migration job, with optional PDBs, a factoryd HPA, a metrics Service, ServiceMonitor and PrometheusRule), stdio MCP, the control API, Postgres full text, GitHub, Notion and Slack read-only sources with incremental sync, drift candidates and revocation (KF-31), structured data-access contracts (KF-32), knowledge lifecycle, claim authority and withdrawal (KF-33), configured deterministic extractors plus an optional bounded model investigation (OpenAI-compatible), pull requests without merge, evaluation gates, hash-chained audit, retention, export, Temporal Cloud API-key or mTLS dialing, and KF-11 through KF-21 (`specs/`).
 
 OTLP export of traces and metrics is off until `OTEL_EXPORTER_OTLP_ENDPOINT` is set ([one process per workspace](runbooks/one-workspace.md)). Experience import still reads a JSON file named by `trace_ref`. Search stays full text unless `SEARCH_MODE` selects another mode (see [Retrieval](runbooks/retrieval.md)). pgvector is required: migration 028 runs `CREATE EXTENSION vector` and creates `knowledge_ann_embeddings`, so the database must offer the extension (Compose and CI use the `pgvector/pgvector:pg18` image). Lexical search stays the default, and the vector path only answers when an embeddings provider is configured.
 
