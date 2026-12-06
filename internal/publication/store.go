@@ -415,6 +415,9 @@ func (s *Service) promote(ctx context.Context, claim operation, candidateID stri
 		} else if err != nil {
 			return err
 		}
+		if err := unprunePromotedTx(ctx, tx, s.Workspace, id); err != nil {
+			return err
+		}
 		if s.EnforceSources {
 			if err := s.linkRelease(ctx, tx, id, candidateKey(candidateID)); err != nil {
 				return err

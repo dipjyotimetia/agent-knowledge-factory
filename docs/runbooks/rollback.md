@@ -141,11 +141,22 @@ resumes.
 
 ## Retention of the last safe release
 
-Do not run retention or manual cleanup on `knowledge_items`, `knowledge_releases`
-or `publication_receipts` for the last safe release or the release you rolled back
-from. Rollback needs the release record and its Git SHA. Candidate indexes expire
-by design. Rollback rebuilds the index from the exact Git SHA when needed, so keep
-the Git history. Never force-push or rewrite the knowledge repository.
+Do not run manual cleanup on `knowledge_items`, `knowledge_releases` or
+`publication_receipts`. Rollback needs the release record and its Git SHA.
+Candidate indexes expire by design. Rollback rebuilds the index from the exact Git
+SHA when needed, so keep the Git history. Never force-push or rewrite the
+knowledge repository outside the erasure procedure in [erasure](erasure.md).
+
+Retention prunes the staged index rows of old superseded releases (see
+[retention](retention.md#release-pruning)). It always keeps the active release,
+the last safe release, the newest `retention.keep_releases` installed releases
+(default 5), releases named by an open quarantine, the base release of an
+in-flight investigation and recent replay baselines. It prunes nothing while the
+workspace is held, so an incident keeps every target. A rollback to a pruned
+release is refused with `rollback target refused (pruned)` and the pointer does
+not move: choose a retained release from `kfactory publication status`, or merge
+a revert commit and let it pass the normal release gate. The release record,
+its receipt and its control events are never deleted.
 
 ## Verify afterwards
 

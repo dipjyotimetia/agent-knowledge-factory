@@ -143,9 +143,13 @@ type releaseRef struct{ sha, tree string }
 func (s *Service) release(ctx context.Context, id string) (releaseRef, error) {
 	var r releaseRef
 	err := s.DB.WithWorkspace(ctx, s.Workspace, func(ctx context.Context, tx pgx.Tx) error {
-		err := tx.QueryRow(ctx, `SELECT git_sha,tree_digest FROM knowledge_releases WHERE workspace_id=$1 AND id::text=$2`, s.Workspace, id).Scan(&r.sha, &r.tree)
+		var pruned bool
+		err := tx.QueryRow(ctx, `SELECT git_sha,tree_digest,pruned_at IS NOT NULL FROM knowledge_releases WHERE workspace_id=$1 AND id::text=$2`, s.Workspace, id).Scan(&r.sha, &r.tree, &pruned)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return ErrReplayTarget
+		}
+		if err == nil && pruned {
+			return ErrReleasePruned
 		}
 		return err
 	})

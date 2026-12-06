@@ -12,6 +12,9 @@ quarantine and clearing (`control*.go`, `quarantine.go`).
   either.
 - A rollback target must be an ancestor of the current head (`IsAncestor` in
   `control_ops.go`). Do not relax the checks behind `ErrRollbackTarget`.
+- Retention prunes old releases' index rows and sets `pruned_at` (`prune.go`,
+  `internal/storage/postgres/retain_releases.go`). A pruned release is refused as
+  a rollback (`pruned`) or replay target; do not serve or switch to one.
 - An open pull request is never published knowledge. Publication starts from
   the default-branch head.
 - Control actions are written to the append-only audit log (`internal/audit`).

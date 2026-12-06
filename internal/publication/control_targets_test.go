@@ -104,6 +104,10 @@ func Test25CRollbackTargetSelection(t *testing.T) {
 			return a.SHA
 		}, "revalidation-source-access"},
 		{"already active", func(t *testing.T, f *controlFixture, _, b Baseline) string { return b.SHA }, "already-active"},
+		{"index pruned by retention", func(t *testing.T, f *controlFixture, a, _ Baseline) string {
+			f.tamper(t, `UPDATE knowledge_releases SET pruned_at=now() WHERE workspace_id=$1 AND git_sha=$2`, a.SHA)
+			return a.SHA
+		}, "pruned"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

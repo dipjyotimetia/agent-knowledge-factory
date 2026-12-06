@@ -13,7 +13,7 @@ func newRetain() *cobra.Command {
 		Use:   "retain",
 		Short: "Delete operational rows older than the workspace retention window",
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			_, id, err := loadOps(configPath, workspace)
+			cfg, id, err := loadOps(configPath, workspace)
 			if err != nil {
 				return err
 			}
@@ -22,8 +22,13 @@ func newRetain() *cobra.Command {
 				return err
 			}
 			defer svc.DB.Close()
+			svc.DB.Retention = cfg.Retention.Policy()
 			if err := svc.DB.EnforceRetention(context.Background(), id); err != nil {
 				return err
+			}
+			if hold, err := svc.DB.GetLegalHold(context.Background(), id); err == nil && hold.Active {
+				fmt.Fprintln(cmd.OutOrStdout(), "retention suspended: the workspace is under a legal hold")
+				return nil
 			}
 			fmt.Fprintln(cmd.OutOrStdout(), "retention applied")
 			return nil

@@ -92,6 +92,8 @@ func Test36UpgradeFrom020AddsIndexesOnlyAndReportsLegacyAsLegacy(t *testing.T) {
 		"source_webhook_receipts":  true,
 		"source_sync_requests":     true,
 		"knowledge_ann_embeddings": true,
+		// Migration 033 adds the erasure ledger.
+		"erasure_requests": true,
 	}
 	for table := range after {
 		if !before[table] && !later[table] {

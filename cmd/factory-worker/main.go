@@ -95,6 +95,7 @@ func main() {
 		os.Exit(1)
 	}
 	defer db.Close()
+	db.Retention = cfg.Retention.Policy()
 	if err := db.CheckUnprivileged(ctx); err != nil && !cfg.Dev {
 		log.Error("database role", "err", err)
 		os.Exit(1)

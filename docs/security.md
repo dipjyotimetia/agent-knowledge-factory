@@ -261,6 +261,16 @@ Remote MCP is off by default (`mcp.http.enabled: false`). Enabled, it is a netwo
 - **Errors and logs.** Errors are fixed codes (`{code,message,request_id}`, or a tool error with a stable code). Unknown internal errors are logged server side and answered generically. The access log holds request ID, workspace, actor, method, tool name, status and outcome. It never holds a token, an argument or a body.
 - **Known limits.** Rate limiting is in memory per replica. Experience writes are further limited by the experience service's own quota. Token revocation is only as fast as token expiry. There is no introspection. The SDK's newer protocol revision is not enabled.
 
+## Retention, legal hold and erasure
+
+See [ADR 0016](adr/0016-retention-pruning-legal-hold-erasure.md), [retention](runbooks/retention.md) and [erasure](runbooks/erasure.md).
+
+- **Bounded storage.** Retention prunes the staged index rows of old superseded releases and purges embedding rows whose text no retained section holds, or that belong only to withdrawn or source-revoked content. Per-class windows (`retention.classes`) fall back to `workspace.retention_days`. Audit events, publication receipts, release, quarantine, control, revocation and withdrawal records, and the gap-to-pull-request provenance chain are never retention classes.
+- **Rollback stays safe.** The active and last safe releases, the newest `retention.keep_releases`, releases under open quarantine, the base of an in-flight attempt and recent replay baselines are kept. Nothing is pruned while publication is held. A pruned release is refused as a rollback or replay target with a stable code; the pointer does not move. Pruning takes the workspace row lock that every pointer move takes.
+- **Legal hold.** A workspace legal hold suspends every retention delete and refuses erasure. Only the `akf_operator` role sets or clears it, through the local CLI. A trigger rejects any other writer, and both changes are audited. It is not exposed over HTTP, MCP, workflows or the worker.
+- **Erasure.** `kfactory erasure` is operator-only, refused under a legal hold, and runs in one transaction. A source object goes through the same revocation path as a provider revocation. The ledger (`erasure_requests`) stores a per-row salted SHA-256 of the target and the row keys touched, never the value; it is immutable for every role, readable by the runtime role and written only by the operator. The digest confirms a known value but does not protect a guessable one, so the exported ledger is confidential. The audit event carries counts and the digest only.
+- **Limits.** Erasure does not change Git: the report lists the items and paths that still quote the target, and history rewrite is a manual procedure. It does not reach Temporal workflow history, process logs, external backups, or review records (proposals, gaps, curator decisions), which it counts for a human decision. After a backup restore, `kfactory erasure apply` re-applies an exported ledger.
+
 ## V2 banking showcase (KF-38)
 
 The showcase proves safety properties on synthetic material. It is not a security review and does not widen any boundary.
