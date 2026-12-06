@@ -10,6 +10,7 @@ import (
 	"errors"
 	"net/http"
 	"strings"
+	"time"
 
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/config"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/domain"
@@ -22,6 +23,9 @@ const (
 	RoleCurator  = "curator"
 	RoleReviewer = "reviewer"
 )
+
+// Roles lists every control API role.
+func Roles() []string { return []string{RoleAgent, RoleCurator, RoleReviewer} }
 
 // Principal is the authenticated caller. AuthzTags, when set, narrow source
 // objects that carry tags. Empty means the workspace reader.
@@ -43,12 +47,16 @@ func FromContext(ctx context.Context) (Principal, bool) {
 type tokenEntry struct {
 	digest    [32]byte
 	principal Principal
+	notBefore time.Time
+	expires   time.Time
 }
 
 // Authenticator stores only SHA-256 digests of bearer tokens. It compares a
-// presented digest with every entry and keeps the first match.
+// presented digest with every entry and keeps the first match. A token outside
+// its configured not_before/expires_at window is refused.
 type Authenticator struct {
 	entries []tokenEntry
+	now     func() time.Time
 }
 
 // New builds an authenticator. Empty token lists are allowed; every request
@@ -71,35 +79,65 @@ func New(tokens []config.Token) (*Authenticator, error) {
 		if err := domain.ValidateWorkspaceID(token.WorkspaceID); err != nil {
 			return nil, err
 		}
+		notBefore, expires, err := token.Window()
+		if err != nil {
+			return nil, err
+		}
 		entries = append(entries, tokenEntry{
 			digest:    digest,
 			principal: Principal{WorkspaceID: token.WorkspaceID, Role: token.Role, ActorID: token.ActorID, AuthzTags: append([]string(nil), token.AuthzTags...)},
+			notBefore: notBefore,
+			expires:   expires,
 		})
 	}
-	return &Authenticator{entries: entries}, nil
+	return &Authenticator{entries: entries, now: time.Now}, nil
 }
 
 // Authenticate returns the principal for a raw bearer token. Every stored
 // digest is compared. The loop does not return on the first match.
 func (a *Authenticator) Authenticate(presented string) (Principal, bool) {
+	if a == nil {
+		return Principal{}, false
+	}
 	sum := sha256.Sum256([]byte(presented))
-	var found Principal
+	var found *tokenEntry
 	matched := 0
 	for i := range a.entries {
 		eq := subtle.ConstantTimeCompare(a.entries[i].digest[:], sum[:])
 		if eq == 1 && matched == 0 {
-			found = a.entries[i].principal
+			found = &a.entries[i]
 		}
 		matched |= eq
 	}
-	if matched == 0 {
+	if matched == 0 || found == nil {
 		return Principal{}, false
 	}
-	return found, true
+	now := a.now()
+	if (!found.notBefore.IsZero() && now.Before(found.notBefore)) || (!found.expires.IsZero() && !now.Before(found.expires)) {
+		return Principal{}, false
+	}
+	return found.principal, true
+}
+
+// Middleware requires Authorization: Bearer <token> and accepts only the
+// static tokens.
+func (a *Authenticator) Middleware(next http.Handler) http.Handler {
+	return RequestAuthenticator{Static: a}.Middleware(next)
+}
+
+// RequestAuthenticator authenticates a control API request. A static token is
+// tried first; when it does not match and Bearer is set, the token is verified
+// as an OIDC access token. Either way the principal comes only from
+// configuration, never from the request.
+type RequestAuthenticator struct {
+	Static *Authenticator
+	Bearer BearerVerifier
+	// OnReject, when set, is told the stable reason of an OIDC rejection.
+	OnReject func(reason string)
 }
 
 // Middleware requires Authorization: Bearer <token>.
-func (a *Authenticator) Middleware(next http.Handler) http.Handler {
+func (c RequestAuthenticator) Middleware(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		header := r.Header.Get("Authorization")
 		scheme, value, ok := strings.Cut(header, " ")
@@ -107,7 +145,20 @@ func (a *Authenticator) Middleware(next http.Handler) http.Handler {
 			unauthenticated(w)
 			return
 		}
-		principal, ok := a.Authenticate(value)
+		principal, ok := c.Static.Authenticate(value)
+		if !ok && c.Bearer != nil {
+			verified, err := c.Bearer.VerifyBearer(r.Context(), value)
+			switch {
+			case err == nil:
+				principal, ok = verified.Principal, true
+			case errors.Is(err, ErrAuthUnavailable):
+				c.reject(err)
+				authUnavailable(w)
+				return
+			default:
+				c.reject(err)
+			}
+		}
 		if !ok {
 			unauthenticated(w)
 			return
@@ -117,18 +168,35 @@ func (a *Authenticator) Middleware(next http.Handler) http.Handler {
 	})
 }
 
+func (c RequestAuthenticator) reject(err error) {
+	if c.OnReject != nil {
+		c.OnReject(Reason(err))
+	}
+}
+
 // unauthenticated answers 401 in the V2 error shape. The legacy "error" field
 // is kept for clients that read it. The message never echoes the credential.
 func unauthenticated(w http.ResponseWriter) {
 	w.Header().Set("WWW-Authenticate", "Bearer")
+	writeAuthError(w, http.StatusUnauthorized, "unauthenticated", "authentication required")
+}
+
+// authUnavailable answers 503 when the identity provider's keys cannot be
+// loaded. The request is refused, never let through.
+func authUnavailable(w http.ResponseWriter) {
+	w.Header().Set("Retry-After", "5")
+	writeAuthError(w, http.StatusServiceUnavailable, "auth_unavailable", "authorization is temporarily unavailable")
+}
+
+func writeAuthError(w http.ResponseWriter, status int, code, message string) {
 	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(http.StatusUnauthorized)
+	w.WriteHeader(status)
 	id := w.Header().Get("X-Request-ID")
 	if id == "" {
 		id = uuid.NewString()
 	}
 	_ = json.NewEncoder(w).Encode(map[string]string{
-		"code": "unauthenticated", "message": "authentication required", "error": "authentication required", "request_id": id,
+		"code": code, "message": message, "error": message, "request_id": id,
 	})
 }
 

@@ -54,6 +54,7 @@ func buildRemoteMCP(ctx context.Context, log *slog.Logger, cfg config.Config, in
 		oauth, err := auth.NewOAuthVerifier(auth.OAuthConfig{
 			Issuer: h.Auth.Issuer, Audience: h.AudienceValue(), JWKSURL: h.Auth.JWKSURL, Algorithms: h.Auth.OAuthAlgorithms(),
 			ClockSkew: h.Auth.Skew(), Principals: h.Auth.Principals, AllowInsecureHTTP: cfg.Dev,
+			GroupClaims: h.Auth.Claims(), GroupTags: config.TagMap(h.Auth.GroupTags),
 		})
 		if err != nil {
 			return nil, err
