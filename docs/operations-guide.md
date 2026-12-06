@@ -267,6 +267,14 @@ Process environment overrides the YAML file passed with `-config`, `--config`, o
 | `AKF_HTTP_READ_TIMEOUT` | HTTP server read timeout | `30s` | `30s` |
 | `AKF_HTTP_REQUEST_TIMEOUT` | Handler deadline for protected `/v1` routes. The body is `{"code":"timeout"}` | `30s` | `30s` |
 | `AKF_GITHUB_TIMEOUT` | HTTP timeout for GitHub App and API calls | `30s` | `30s` |
+| `AKF_GITHUB_MAX_RETRIES` | Retries of an idempotent GitHub GET after a network error, a 5xx or a rate limit, 0 to 10. `0` disables. Writes are never retried | `3` | `3` |
+| `AKF_GITHUB_MAX_RETRY_WAIT` | Longest single wait for `Retry-After` or `x-ratelimit-reset`. A longer wait is not taken: the call fails and the durable operation retries later | `1m` | `1m` |
+| `AKF_FORGE_MAX_TREE_NODES` | Files plus directories in one knowledge tree, up to 1,000,000 | `50000` | `50000` |
+| `AKF_FORGE_MAX_TREE_BYTES` | Summed file bytes in one tree, up to 4 GiB. The worker holds about this much per tree read; see [Publication](runbooks/publication.md#large-knowledge-repositories) | `536870912` (512 MiB) | `536870912` |
+| `AKF_FORGE_MAX_FILE_BYTES` | One file, up to 8 MiB | `1048576` (1 MiB) | `1048576` |
+| `AKF_FORGE_TARBALL` | Read tree bytes from one verified commit tarball. `false` reads every blob with its own call | `true` | `true` |
+| `AKF_FORGE_TARBALL_TIMEOUT` | Timeout for one tarball download, body included, up to `1h` | `10m` | `10m` |
+| `AKF_FORGE_BLOB_CONCURRENCY` | Parallel blob reads when the tarball is off, failed or lacks a file, 1 to 64 | `8` | `8` |
 | `AKF_PUBLICATION_MAX_ATTEMPTS` | Transient publication failures before `retry-exhausted` | `20` | `20` |
 | `AKF_RETENTION_BATCH` | Rows deleted per retention batch | `1000` | `1000` |
 | `AKF_REQUIRE_BRANCH_RULESET` | Worker refuses to start unless the knowledge-repo ruleset cannot be bypassed. `0` is accepted only with `AKF_DEV`. With non-skill auto-merge on, the check also requires code owners, status checks and zero blanket approvals | `1` | `1` |
