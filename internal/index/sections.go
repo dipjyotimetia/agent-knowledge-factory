@@ -74,8 +74,9 @@ type SectionHit struct {
 	BodyDigest string
 	ByteStart  int
 	ByteEnd    int
-	// Legacy is true for an item indexed before sections existed. Its single
-	// section is a bounded prefix and is labelled so a caller can see that.
+	// Legacy is true for an item with no section rows (its body yields none).
+	// Its single section is a bounded prefix and is labelled so a caller can
+	// see that.
 	Legacy       bool
 	Lex          float64
 	TitleSim     float64
@@ -112,12 +113,10 @@ const caveatHeadings = `(caveat|limitation|warning|exception|known issue|do not|
 // quarantine, source revocation, expiry and the data-access window are applied
 // here, before ranking and before any count.
 //
-// The match vectors are read from the section row (migration 034), built at
-// index time with the workspace's text-search configuration. A row written
-// before 034 that the upgrade could not backfill falls back to the generated
-// english vector plus the item title and description, which is exactly what
-// this statement computed for every row before. A legacy item (indexed before
-// sections existed) reads its item vector as one bounded section.
+// The match vectors are read from the section row, built at index time with
+// the workspace's text-search configuration. An item whose body yields no
+// section (for example a body that is only headings) reads its item vector as
+// one bounded section and is labelled sections-not-indexed.
 //
 // Under FORCE ROW LEVEL SECURITY the full-text and trigram operators are not
 // leakproof, so PostgreSQL does not use a GIN index for them on the app role:
@@ -129,8 +128,7 @@ var sectionFromSQL = `
 	JOIN scope ON scope.sha = si.git_sha AND ki.git_sha = scope.sha
 	CROSS JOIN LATERAL (
 		SELECT s.ordinal, s.section_id, s.heading_path, s.body, s.body_digest, s.byte_start, s.byte_end, false AS legacy,
-		       coalesce(s.search_section, s.document) AS sdoc,
-		       coalesce(s.search_document, s.document || setweight(to_tsvector('english', ki.title), 'A') || setweight(to_tsvector('english', ki.description), 'B')) AS mdoc
+		       s.search_section AS sdoc, s.search_document AS mdoc
 		FROM knowledge_sections s WHERE s.workspace_id = ki.workspace_id AND s.knowledge_item_id = ki.id
 		UNION ALL
 		SELECT 0, 's0-' || left(d.digest, 12), '', left(ki.body, 1500), d.digest, 0, octet_length(left(ki.body, 1500)), true,

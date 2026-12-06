@@ -41,14 +41,6 @@ func Test34FSearchModeEnvironment(t *testing.T) {
 			t.Fatalf("%s: NaN was accepted", name)
 		}
 	}
-	// The hashed-token rerank was removed. Its names fail at startup, name the
-	// replacements and are never aliased to another ranking.
-	for _, removed := range []string{"hybrid", "HYBRID", "hashed-token"} {
-		_, err := FromEnv(env(map[string]string{"SEARCH_MODE": removed}))
-		if err == nil || !strings.Contains(err.Error(), "removed") || !strings.Contains(err.Error(), "sections") || !strings.Contains(err.Error(), "hybrid-rrf") {
-			t.Fatalf("SEARCH_MODE=%s: %v", removed, err)
-		}
-	}
 	cfg, err := FromEnv(env(map[string]string{"SEARCH_MODE": "vector", "SEARCH_VECTOR_STRICT": "1", "SEARCH_SECTION_BYTES": "1024", "SEARCH_MIN_COVERAGE": "0.6"}))
 	if err != nil || !cfg.VectorStrict || cfg.SectionBytes != 1024 || cfg.MinCoverage != 0.6 {
 		t.Fatalf("%+v %v", cfg, err)

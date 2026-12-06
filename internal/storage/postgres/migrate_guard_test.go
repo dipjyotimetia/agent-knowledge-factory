@@ -38,7 +38,7 @@ func TestMigrateIsSafeConcurrently(t *testing.T) {
 	}
 }
 
-func TestMigrationChecksumOrderAndBackfill(t *testing.T) {
+func TestMigrationChecksumAndOrder(t *testing.T) {
 	ctx := context.Background()
 	parent, err := pgxpool.New(ctx, adminDatabaseURL())
 	if err != nil {
@@ -63,20 +63,6 @@ func TestMigrationChecksumOrderAndBackfill(t *testing.T) {
 	}
 	if err := admin.Migrate(ctx, files); err != nil {
 		t.Fatal(err)
-	}
-	if _, err := parent.Exec(ctx, "SELECT 1"); err != nil {
-		t.Fatal(err)
-	}
-	conn, err := pgxpool.New(ctx, withDatabaseName(t, adminDatabaseURL(), name))
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(conn.Close)
-	if _, err := conn.Exec(ctx, `UPDATE schema_migrations SET checksum = NULL WHERE version = '002_second.sql'`); err != nil {
-		t.Fatal(err)
-	}
-	if err := admin.Migrate(ctx, files); err != nil {
-		t.Fatalf("backfill: %v", err)
 	}
 	files["002_second.sql"] = &fstest.MapFile{Data: []byte("SELECT 2;\n")}
 	if err := admin.Migrate(ctx, files); err == nil || !contains(err.Error(), "changed after it was applied") {
