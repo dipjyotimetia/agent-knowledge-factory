@@ -204,7 +204,11 @@ func (e Engine) Search(ctx context.Context, src Source, req SearchRequest) (Sear
 	resp.Mode = string(r.mode)
 	resp.Warnings = r.warnings
 	resp.Results = itemHits(r.sections, req.Limit)
-	if err := src.Record(ctx, req.Query, len(resp.Results)); err != nil {
+	uris := make([]string, 0, len(resp.Results))
+	for _, h := range resp.Results {
+		uris = append(uris, h.URI)
+	}
+	if err := src.Record(ctx, index.ReadLog{Operation: "search", Query: req.Query, Count: len(resp.Results), URIs: uris}); err != nil {
 		return SearchResponse{}, err
 	}
 	return resp, nil

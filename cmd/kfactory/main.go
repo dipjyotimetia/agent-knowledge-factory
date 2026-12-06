@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"os"
 
+	"github.com/dipjyotimetia/agent-knowledge-factory/internal/audit"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/buildinfo"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/config"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/domain"
@@ -53,6 +54,9 @@ func newInit() *cobra.Command {
 			}
 			cfg, err := config.Load(configPath, os.Getenv)
 			if err != nil {
+				return err
+			}
+			if err := audit.Setup(audit.KeyConfig(cfg.Audit), os.Getenv); err != nil {
 				return err
 			}
 			for _, warning := range cfg.Warnings {

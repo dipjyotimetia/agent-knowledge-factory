@@ -19,9 +19,9 @@ type Source interface {
 	Pending(ctx context.Context, spec index.EmbeddingSpec, after string, limit int) ([]index.PendingSection, error)
 	Store(ctx context.Context, spec index.EmbeddingSpec, rows []index.EmbeddingRow) error
 	PolicyVersion() string
-	// Record notes a section query in the workspace query log. Evaluation
-	// sources record nothing.
-	Record(ctx context.Context, query string, count int) error
+	// Record notes a read (operation, query, count and returned URIs) in the
+	// workspace query log. Evaluation sources record nothing.
+	Record(ctx context.Context, rl index.ReadLog) error
 }
 
 // ErrSessionNotAllowed is returned when an evaluation source is given a
@@ -64,8 +64,8 @@ func (p publishedSource) Store(ctx context.Context, spec index.EmbeddingSpec, ro
 
 func (p publishedSource) PolicyVersion() string { return p.policy }
 
-func (p publishedSource) Record(ctx context.Context, query string, count int) error {
-	return p.reader.LogQuery(ctx, p.workspace, query, count)
+func (p publishedSource) Record(ctx context.Context, rl index.ReadLog) error {
+	return p.reader.LogQuery(ctx, p.workspace, rl)
 }
 
 type evaluationSource struct {
@@ -108,4 +108,4 @@ func (e evaluationSource) Store(ctx context.Context, spec index.EmbeddingSpec, r
 
 func (e evaluationSource) PolicyVersion() string { return e.reader.PolicyVersion() }
 
-func (e evaluationSource) Record(context.Context, string, int) error { return nil }
+func (e evaluationSource) Record(context.Context, index.ReadLog) error { return nil }

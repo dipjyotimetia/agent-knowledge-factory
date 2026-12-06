@@ -13,6 +13,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/dipjyotimetia/agent-knowledge-factory/internal/audit"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/buildinfo"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/config"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/curator"
@@ -64,6 +65,10 @@ func main() {
 	}
 	for _, warning := range cfg.Warnings {
 		log.Warn(warning)
+	}
+	if err := audit.Setup(audit.KeyConfig(cfg.Audit), os.Getenv); err != nil {
+		log.Error("audit key", "err", err)
+		os.Exit(1)
 	}
 	if cfg.DatabaseURL == "" {
 		log.Error("AKF_DATABASE_URL is required to run activities")

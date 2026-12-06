@@ -775,6 +775,7 @@ type Config struct {
 	MCP                  MCP
 	Identity             Identity
 	Retention            Retention
+	Audit                Audit
 	Warnings             []string
 }
 
@@ -804,6 +805,7 @@ type fileConfig struct {
 	MCP                  MCP             `yaml:"mcp"`
 	Identity             Identity        `yaml:"identity"`
 	Retention            Retention       `yaml:"retention"`
+	Audit                Audit           `yaml:"audit"`
 }
 
 // Lookup reads an environment variable. Tests replace it.
@@ -906,6 +908,10 @@ func Load(path string, lookup Lookup) (Config, error) {
 	if err != nil {
 		return Config{}, err
 	}
+	auditCfg, err := file.Audit.Resolve(lookup)
+	if err != nil {
+		return Config{}, err
+	}
 	cfg := Config{
 		HTTPAddr:             firstNonEmpty(lookup("AKF_HTTP_ADDR"), file.HTTPAddr, ":8080"),
 		DatabaseURL:          firstNonEmpty(lookup("AKF_DATABASE_URL"), file.DatabaseURL),
@@ -931,6 +937,7 @@ func Load(path string, lookup Lookup) (Config, error) {
 		MCP:                  file.MCP,
 		Identity:             file.Identity,
 		Retention:            file.Retention,
+		Audit:                auditCfg,
 	}
 	if err := cfg.MCP.HTTP.Validate(cfg.Dev, cfg.Workspace.ID); err != nil {
 		return Config{}, err

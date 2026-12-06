@@ -15,6 +15,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/dipjyotimetia/agent-knowledge-factory/internal/audit"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/knowledge/dataaccess"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/knowledge/lifecycle"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/knowledge/okf"
@@ -492,7 +493,7 @@ func (s *Service) queryHits(ctx context.Context, scope readScope, rawQuery strin
 		hits = hits[:limit]
 	}
 	if log {
-		if err := s.logQuery(ctx, scope.workspace, logged, len(hits)); err != nil {
+		if err := s.logQuery(ctx, scope.workspace, ReadLog{Operation: "search", Query: logged, Count: len(hits), URIs: hitURIs(hits)}); err != nil {
 			return nil, ReleaseInfo{}, err
 		}
 	}
@@ -522,14 +523,61 @@ func requireAvailable(ctx context.Context, tx pgx.Tx, scope readScope) error {
 	return nil
 }
 
-func (s *Service) logQuery(ctx context.Context, workspaceID, redacted string, count int) error {
+// ReadLog is one attributed read in query_logs. Query must already be
+// redacted. URIs name the returned items; item text is never logged.
+type ReadLog struct {
+	Operation string
+	Query     string
+	Count     int
+	URIs      []string
+}
+
+// maxLoggedURIs bounds item_uris (migration 031 checks the same bound).
+const maxLoggedURIs = 64
+
+func hitURIs(hits []Hit) []string {
+	uris := make([]string, 0, len(hits))
+	for _, h := range hits {
+		uris = append(uris, h.URI)
+	}
+	return uris
+}
+
+// logQuery appends one read to query_logs, attributed to the authenticated
+// reader the transport put in ctx (audit.WithReader). Unattributed reads have
+// an empty actor.
+func (s *Service) logQuery(ctx context.Context, workspaceID string, rl ReadLog) error {
+	reader, _ := audit.ReaderFrom(ctx)
+	uris := make([]string, 0, len(rl.URIs))
+	seen := map[string]bool{}
+	for _, u := range rl.URIs {
+		if seen[u] || len(uris) == maxLoggedURIs {
+			continue
+		}
+		seen[u] = true
+		uris = append(uris, truncate(u, 512))
+	}
+	if rl.Operation == "" {
+		rl.Operation = "search"
+	}
 	return s.DB.WithWorkspace(ctx, workspaceID, func(ctx context.Context, tx pgx.Tx) error {
 		_, err := tx.Exec(ctx, `
-			INSERT INTO query_logs (id, workspace_id, query_redacted, result_count)
-			VALUES ($1, $2, $3, $4)
-		`, uuid.New(), workspaceID, redacted, count)
+			INSERT INTO query_logs (id, workspace_id, query_redacted, result_count, operation, actor, actor_role, client, item_uris)
+			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+		`, uuid.New(), workspaceID, rl.Query, rl.Count, rl.Operation,
+			truncate(reader.Actor, 256), truncate(reader.Role, 32), truncate(reader.Client, 32), uris)
 		return err
 	})
+}
+
+func truncate(v string, n int) string {
+	if len(v) <= n {
+		return v
+	}
+	for n > 0 && !utf8.RuneStart(v[n]) {
+		n--
+	}
+	return v[:n]
 }
 
 func (s *Service) get(ctx context.Context, scope readScope, uri string) (Item, error) {
