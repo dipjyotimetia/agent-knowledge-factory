@@ -62,6 +62,7 @@ Two agents report stale movement-event deduplication guidance, and the second re
 
 - [Codebase map](docs/codebase-map.md) for one line per package, and [AGENTS.md](AGENTS.md) for contributor and agent rules.
 - [Operations guide](docs/operations-guide.md) for environment variables, workspace setup, CLI commands, and HTTP endpoints.
+- [Bulk import runbook](docs/runbooks/bulk-import.md) to seed a knowledge checkout from existing Markdown, HTML, text, docx and PDF files as draft concepts (`kfactory import`), for review in one pull request.
 - [Security](docs/security.md) and the [GitHub App runbook](docs/runbooks/github-app.md) before configuring a live knowledge repository or credentials.
 - [Architecture decisions](docs/adr/), and [evaluation](docs/evaluation.md) for design context and coverage. The `specs/` directory holds the historical KF-01 to KF-38 implementation specs.
 - [Banking showcase runbook](docs/runbooks/banking-showcase.md) and the [V2 release checklist](docs/release-checklist-v2.md).
