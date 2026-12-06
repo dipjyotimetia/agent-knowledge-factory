@@ -9,6 +9,7 @@ import (
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/gaps"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/index"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/mcpserver"
+	"github.com/dipjyotimetia/agent-knowledge-factory/internal/retrieval"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
@@ -122,25 +123,31 @@ func TestOlderProtocolStillConnects(t *testing.T) {
 	}
 }
 
+// fakeReader serves both the item reader and the retrieval surface.
 type fakeReader struct{}
 
-func (fakeReader) SearchRevision(_ context.Context, workspaceID, query, _ string, _ int, _ string) ([]index.Hit, error) {
+func (fakeReader) Search(_ context.Context, workspaceID string, req retrieval.SearchRequest) (retrieval.SearchResponse, error) {
 	if workspaceID != "banking-demo" {
 		tWorkspace(workspaceID)
 	}
-	if !strings.Contains(strings.ToLower(query), "dedupe") && !strings.Contains(query, "DRAFT") {
-		return nil, nil
+	query := req.Query
+	if !strings.Contains(strings.ToLower(query), "dedupe") || strings.Contains(query, "DRAFT") {
+		return retrieval.SearchResponse{ReleaseSHA: "fixture-sha"}, nil
 	}
-	if strings.Contains(query, "DRAFT") {
-		return nil, nil
-	}
-	return []index.Hit{{
+	return retrieval.SearchResponse{ReleaseSHA: "fixture-sha", Results: []index.Hit{{
 		URI:      "kb://banking/events/movement-lifecycle",
 		Title:    "Movement lifecycle events",
 		Revision: "fixture-sha",
 		Snippet:  "deduplicate by movementId",
 		Stale:    true,
-	}}, nil
+	}}}, nil
+}
+
+func (fakeReader) Context(_ context.Context, workspaceID string, _ retrieval.ContextRequest) (retrieval.ContextBundle, error) {
+	if workspaceID != "banking-demo" {
+		tWorkspace(workspaceID)
+	}
+	return retrieval.ContextBundle{}, nil
 }
 
 func (fakeReader) Get(_ context.Context, workspaceID, uri, _ string) (index.Item, error) {
@@ -164,6 +171,7 @@ func connect(t *testing.T, protocol string) *mcp.ClientSession {
 		WorkspaceID: "banking-demo",
 		AgentID:     "qe",
 		Reader:      fakeReader{},
+		Retrieval:   fakeReader{},
 		Gaps:        gaps.NewMemory(),
 	})
 	left, right := mcp.NewInMemoryTransports()

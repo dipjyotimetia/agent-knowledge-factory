@@ -134,9 +134,6 @@ func Test37C_ActiveRevisionOnlyOverHTTP(t *testing.T) {
 		if err == nil && (res == nil || !res.IsError) {
 			t.Fatalf("revision %q was served", rev)
 		}
-		if res, err := callTool(t, s, "knowledge.search", map[string]any{"query": "limit", "revision": rev}); err == nil && res != nil && !res.IsError && strings.Contains(toolText(t, res), "10,000") {
-			t.Fatalf("search at revision %q served content", rev)
-		}
 	}
 	// A release session pins one release. Changing it is revision_changed.
 	first, err := callTool(t, s, "knowledge.context", map[string]any{"query": "retail daily limit"})
@@ -520,7 +517,7 @@ func TestRemoteMCPMarksSearchAndGetUntrusted(t *testing.T) {
 	r := newRig(t, nil)
 	s := r.connect(r.token("agent-a"))
 	for tool, args := range map[string]map[string]any{
-		"knowledge.search": {"query": "alpha", "revision": "sha-a"},
+		"knowledge.search": {"query": "alpha"},
 		"knowledge.get":    {"uri": "kb://bank/a/one"},
 	} {
 		res, err := callTool(t, s, tool, args)

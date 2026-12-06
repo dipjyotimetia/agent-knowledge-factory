@@ -27,9 +27,17 @@ type retrievalRig struct {
 	reindex func(sha string, files map[string]string)
 }
 
+// publicRetrieval is the production retrieval surface over svc with the
+// default ranking configuration.
+func publicRetrieval(svc *index.Service) mcpserver.Retrieval {
+	cfg := retrieval.DefaultConfig()
+	cfg.Apply(svc)
+	return retrieval.NewPublic(svc, retrieval.Engine{Config: cfg})
+}
+
 var fixedNow = func() time.Time { return time.Date(2026, 11, 30, 0, 0, 0, 0, time.UTC) }
 
-func newRetrievalRig(t *testing.T, mode retrieval.Mode, legacy bool) *retrievalRig {
+func newRetrievalRig(t *testing.T, mode retrieval.Mode) *retrievalRig {
 	t.Helper()
 	ctx := context.Background()
 	admin, app := testutil.OpenMigrated(t)
@@ -59,11 +67,8 @@ func newRetrievalRig(t *testing.T, mode retrieval.Mode, legacy bool) *retrievalR
 	cfg := retrieval.DefaultConfig()
 	cfg.Mode = mode
 	cfg.Apply(svc)
-	deps := mcpserver.Deps{WorkspaceID: ws, AgentID: "qe", Reader: svc.Published(), Gaps: gaps.NewMemory()}
-	if !legacy {
-		deps.Retrieval = retrieval.NewPublic(svc, retrieval.Engine{Config: cfg})
-	}
-	server := mcpserver.New(deps)
+	server := mcpserver.New(mcpserver.Deps{WorkspaceID: ws, AgentID: "qe", Reader: svc.Published(),
+		Retrieval: retrieval.NewPublic(svc, retrieval.Engine{Config: cfg}), Gaps: gaps.NewMemory()})
 	left, right := mcp.NewInMemoryTransports()
 	ss, err := server.Connect(ctx, left, nil)
 	if err != nil {
@@ -110,35 +115,25 @@ func tree() map[string]string {
 	}
 }
 
-// 34-F: a client written against the earlier tools keeps working. Its arguments
-// are accepted unchanged, the results field keeps its shape and order, and the
-// release fields and ranks are additive.
-func Test34FExistingMCPClientsKeepWorking(t *testing.T) {
-	legacy := newRetrievalRig(t, retrieval.ModeLexical, true)
-	legacy.reindex("a1", tree())
-	want, _, err := legacy.call("knowledge.search", map[string]any{"query": "retail daily limit", "type": "concept", "limit": 5})
+// 34-F: search answers ranked results with the release they came from, and
+// takes no revision: a pin it cannot honour is refused, not ignored.
+func Test34FMCPSearchShape(t *testing.T) {
+	r := newRetrievalRig(t, retrieval.ModeLexical)
+	r.reindex("a1", tree())
+	got, _, err := r.call("knowledge.search", map[string]any{"query": "retail daily limit", "type": "concept", "limit": 5})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, has := want["release_sha"]; has {
-		t.Fatalf("the legacy server added fields it cannot fill: %v", want)
-	}
-	current := newRetrievalRig(t, retrieval.ModeLexical, false)
-	current.reindex("a1", tree())
-	got, _, err := current.call("knowledge.search", map[string]any{"query": "retail daily limit", "type": "concept", "limit": 5})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if strings.Join(resultURIs(got), ",") != strings.Join(resultURIs(want), ",") || len(resultURIs(got)) == 0 {
-		t.Fatalf("results changed for an unchanged request: %v vs %v", resultURIs(got), resultURIs(want))
+	if len(resultURIs(got)) == 0 || resultURIs(got)[0] != "kb://r/limits" {
+		t.Fatalf("results: %v", resultURIs(got))
 	}
 	if got["release_sha"] != "a1" || got["ranking_version"] != retrieval.RankingVersion || got["mode"] != "lexical" || got["policy_version"] == "" {
-		t.Fatalf("additive fields: %v", got)
+		t.Fatalf("release fields: %v", got)
 	}
 	first := got["results"].([]any)[0].(map[string]any)
 	for _, field := range []string{"uri", "title", "snippet", "revision", "path", "type", "trust_tier", "stale", "warnings", "sources", "rank"} {
 		if _, ok := first[field]; !ok {
-			t.Fatalf("result lost %s: %v", field, first)
+			t.Fatalf("result lacks %s: %v", field, first)
 		}
 	}
 	if first["rank"].(float64) != 1 {
@@ -147,19 +142,17 @@ func Test34FExistingMCPClientsKeepWorking(t *testing.T) {
 	if _, has := first["section_id"]; has {
 		t.Fatalf("lexical mode invented a section: %v", first)
 	}
-	// The earlier revision argument still means "must be the active revision".
-	if _, res, err := current.call("knowledge.search", map[string]any{"query": "retail", "revision": "not-active"}); err == nil && !res.IsError {
-		t.Fatal("a stale revision argument was answered")
-	}
-	if out, _, err := current.call("knowledge.search", map[string]any{"query": "retail", "revision": "a1"}); err != nil || len(resultURIs(out)) == 0 {
-		t.Fatalf("the active revision was refused: %v", err)
+	for _, rev := range []string{"a1", "not-active"} {
+		if _, res, err := r.call("knowledge.search", map[string]any{"query": "retail", "revision": rev}); err == nil && !res.IsError {
+			t.Fatalf("search accepted revision %q", rev)
+		}
 	}
 }
 
 // 34-F: the data-access type filter, domain filter and context tool work over
 // MCP, and an unsupported or unknown filter is an error and never a wider search.
 func Test34FMCPFiltersAndContext(t *testing.T) {
-	r := newRetrievalRig(t, retrieval.ModeSections, false)
+	r := newRetrievalRig(t, retrieval.ModeSections)
 	files := tree()
 	files["query.md"] = "---\ntype: DataAccess\ntitle: Query payments\ndescription: How to read payment rows.\nstatus: stable\nsources:\n  - id: s\n    resource: https://github.com/acme/c/blob/8e6680d683ac728f0f089bd60e4a96576ab4ed45/c.avsc\ndata_access:\n  schema_version: 1\n  id: payment-rows\n  domain: payments\n  owner: payments-platform\n  provider: kafka\n  source_ref: {connection_id: c, resource_id: payments}\n  access:\n    tool: kafka.consume\n    mode: read-only\n    auth_ref: payments-read\n    required_permissions: [topic-read]\n    parameter_schema: {type: object, properties: {id: {type: string}}, required: [id], additionalProperties: false}\n  freshness: {strategy: query-at-runtime}\n  validation: {contract_ref: c.avsc, revision: 8e6680d683ac728f0f089bd60e4a96576ab4ed45, checks: [schema-match]}\n  scope: workspace\n  classification: workspace-shareable\n  sources: [s]\n  last_reviewed: 2026-11-24\n  review_due: 2036-11-24\n---\n\n# Query\n\nQuery the pinned payment source for rows.\n"
 	r.reindex("b1", files)
@@ -221,7 +214,7 @@ func Test34FMCPFiltersAndContext(t *testing.T) {
 // release changes the call fails with revision_changed, the old release is not
 // answered from and a restart works.
 func Test34BMCPStaleSessionFailsWithRevisionChanged(t *testing.T) {
-	r := newRetrievalRig(t, retrieval.ModeSections, false)
+	r := newRetrievalRig(t, retrieval.ModeSections)
 	r.reindex("c1", tree())
 	first, _, err := r.call("knowledge.context", map[string]any{"query": "money.amount"})
 	if err != nil {
@@ -257,7 +250,7 @@ func jsonOf(v any) string {
 // 34-B: the MCP surface has no argument that names a revision, release or
 // candidate to read on the context tool, and an unknown argument is refused.
 func Test34BMCPContextTakesNoRevisionOrCandidate(t *testing.T) {
-	r := newRetrievalRig(t, retrieval.ModeSections, false)
+	r := newRetrievalRig(t, retrieval.ModeSections)
 	r.reindex("d1", tree())
 	for _, extra := range []map[string]any{{"revision": "d1"}, {"candidate_id": uuid.NewString()}, {"release_id": uuid.NewString()}, {"workspace_id": "other-workspace"}} {
 		args := map[string]any{"query": "money.amount"}

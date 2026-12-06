@@ -102,19 +102,6 @@ func (s *store) readWorkspaces() []string {
 	return append([]string(nil), s.reads...)
 }
 
-func (s *store) SearchRevision(ctx context.Context, ws, query, _ string, _ int, revision string) ([]index.Hit, error) {
-	if err := s.touch(ctx, ws); err != nil {
-		return nil, err
-	}
-	var out []index.Hit
-	for _, it := range s.items[ws] {
-		if revision == "" || revision == it.Revision {
-			out = append(out, it.Hit)
-		}
-	}
-	return out, nil
-}
-
 func (s *store) Get(ctx context.Context, ws, uri, revision string) (index.Item, error) {
 	if err := s.touch(ctx, ws); err != nil {
 		return index.Item{}, err

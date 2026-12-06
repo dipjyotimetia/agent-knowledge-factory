@@ -16,12 +16,19 @@ func (s *Server) search(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	if s.knowledge == nil {
+	if s.retrieval == nil {
 		writeError(w, http.StatusServiceUnavailable, "search is not configured")
 		return
 	}
+	query := r.URL.Query()
+	if query.Has("revision") {
+		// Search reads the active release only. A pin it cannot honour is
+		// refused, never ignored; release_session_id keeps one release.
+		writeError(w, http.StatusBadRequest, "search does not take a revision")
+		return
+	}
 	limit := 0
-	if raw := r.URL.Query().Get("limit"); raw != "" {
+	if raw := query.Get("limit"); raw != "" {
 		parsed, err := strconv.Atoi(raw)
 		if err != nil {
 			writeError(w, http.StatusBadRequest, "limit must be an integer")
@@ -29,46 +36,18 @@ func (s *Server) search(w http.ResponseWriter, r *http.Request) {
 		}
 		limit = parsed
 	}
-	query := r.URL.Query()
-	if s.retrieval != nil && query.Get("revision") == "" {
-		// An explicit revision keeps its earlier meaning (it must equal the
-		// active SHA) and is answered by the whole-item search below.
-		resp, err := s.retrieval.Search(r.Context(), principal.WorkspaceID, retrieval.SearchRequest{
-			Query: query.Get("q"), Type: query.Get("type"), Limit: limit, Domain: query.Get("domain"),
-			TaskKind: query.Get("task_kind"), ReleaseSessionID: query.Get("release_session_id"),
-		})
-		if err != nil {
-			s.writeRetrievalError(w, "search", err)
-			return
-		}
-		writeJSON(w, http.StatusOK, struct {
-			retrieval.SearchResponse
-			untrusted
-		}{resp, marked})
-		return
-	}
-	hits, err := s.knowledge.SearchRevision(r.Context(), principal.WorkspaceID, r.URL.Query().Get("q"), r.URL.Query().Get("type"), limit, r.URL.Query().Get("revision"))
-	if errors.Is(err, index.ErrNotFound) {
-		writeError(w, http.StatusNotFound, "knowledge item not found")
-		return
-	}
-	if errors.Is(err, index.ErrInvalidQuery) {
-		writeError(w, http.StatusBadRequest, "query is required")
-		return
-	}
-	if errors.Is(err, index.ErrUnavailable) {
-		writeUnavailable(w)
-		return
-	}
+	resp, err := s.retrieval.Search(r.Context(), principal.WorkspaceID, retrieval.SearchRequest{
+		Query: query.Get("q"), Type: query.Get("type"), Limit: limit, Domain: query.Get("domain"),
+		TaskKind: query.Get("task_kind"), ReleaseSessionID: query.Get("release_session_id"),
+	})
 	if err != nil {
-		s.log.Error("search", "err", err)
-		writeError(w, http.StatusInternalServerError, "internal error")
+		s.writeRetrievalError(w, "search", err)
 		return
 	}
 	writeJSON(w, http.StatusOK, struct {
-		Results []index.Hit `json:"results"`
+		retrieval.SearchResponse
 		untrusted
-	}{hits, marked})
+	}{resp, marked})
 }
 
 // untrusted marks returned knowledge text as data, not instructions, as the
@@ -144,8 +123,7 @@ func (s *Server) context(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, bundle)
 }
 
-// writeRetrievalError maps a retrieval failure to a stable, safe response. The
-// legacy error field is kept for clients that read it.
+// writeRetrievalError maps a retrieval failure to a stable, safe response.
 func (s *Server) writeRetrievalError(w http.ResponseWriter, op string, err error) {
 	if f, ok := retrieval.Classify(err); ok {
 		writeCoded(w, f.Status, f.Code, f.Message)

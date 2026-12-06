@@ -139,16 +139,22 @@ func TestOpenAPIStructure(t *testing.T) {
 	if v, _ := spec["openapi"].(string); !strings.HasPrefix(v, "3.1") {
 		t.Fatalf("openapi version %q, want 3.1.x", v)
 	}
-	// The error shape requires the coded fields and keeps the legacy one.
+	// The error shape requires the coded fields and has no "error" field.
 	errSchema := dig(t, spec, "#/components/schemas/Error")
 	required := map[string]bool{}
 	for _, f := range errSchema["required"].([]any) {
 		required[f.(string)] = true
 	}
-	for _, f := range []string{"code", "message", "request_id", "error"} {
+	for _, f := range []string{"code", "message", "request_id"} {
 		if !required[f] {
 			t.Errorf("Error schema does not require %q", f)
 		}
+	}
+	if required["error"] {
+		t.Error(`Error schema requires the removed "error" field`)
+	}
+	if props, _ := errSchema["properties"].(map[string]any); props["error"] != nil {
+		t.Error(`Error schema still lists the removed "error" field`)
 	}
 	// Every reference resolves: local ones in the spec, file ones to an
 	// existing schema in schemas/ and its JSON pointer.

@@ -166,7 +166,6 @@ func main() {
 		ready = appDB
 	}
 	var knowledge *index.Service
-	var published *retrieval.Public
 	var timed *timedRetrieval
 	if appDB != nil {
 		var ranking retrieval.Config
@@ -183,8 +182,7 @@ func main() {
 			log.Error("embeddings", "err", err)
 			os.Exit(1)
 		}
-		published = retrieval.NewPublic(knowledge, engine)
-		timed = instrumentRetrieval(published)
+		timed = instrumentRetrieval(retrieval.NewPublic(knowledge, engine))
 	}
 	apiServer := api.New(log, ready, reader, authn)
 	apiServer.BoundWorkspace = cfg.Workspace.ID
@@ -275,25 +273,19 @@ func main() {
 			log.Error("mcp requires workspace.workspace_id in config")
 			os.Exit(1)
 		}
-		var mcpReader mcpserver.Reader
-		if knowledge != nil {
-			mcpReader = knowledge.Published()
-		}
-		var mcpRetrieval mcpserver.Retrieval
-		if published != nil {
-			mcpRetrieval = timed
-		}
-		var reporter mcpserver.Reporter = gaps.NewMemory()
-		if appDB != nil {
-			reporter = gaps.NewService(appDB)
+		if knowledge == nil || appDB == nil {
+			// Search and context read the published index: without the
+			// database there is nothing to serve.
+			log.Error("mcp requires the database: set AKF_DATABASE_URL")
+			os.Exit(1)
 		}
 		mcpServer := mcpserver.New(mcpserver.Deps{
 			WorkspaceID: cfg.Workspace.ID,
 			AgentID:     "stdio",
 			ActorID:     cfg.Stdio.ActorID,
-			Reader:      mcpReader,
-			Retrieval:   mcpRetrieval,
-			Gaps:        reporter,
+			Reader:      knowledge.Published(),
+			Retrieval:   timed,
+			Gaps:        gaps.NewService(appDB),
 			Start:       startFn,
 			Logger:      log,
 		})
