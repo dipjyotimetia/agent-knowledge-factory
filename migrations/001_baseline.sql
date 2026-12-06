@@ -134,13 +134,11 @@ CREATE TABLE source_connections (
     acl_enforced boolean NOT NULL DEFAULT false,
     webhook_secret_ref text NOT NULL DEFAULT ''
         CHECK (webhook_secret_ref = '' OR webhook_secret_ref ~ '^(env|oauth):[A-Za-z_][A-Za-z0-9_]{0,63}$'),
-    acl_untagged_open boolean NOT NULL DEFAULT false,
     CONSTRAINT source_connections_credential_ref_not_secret CHECK (credential_ref !~ '-----BEGIN'),
     CONSTRAINT source_connections_workspace_id_unique UNIQUE (workspace_id, id),
     CONSTRAINT source_connections_source_unique UNIQUE (workspace_id, source_id),
     CONSTRAINT source_connections_credential_ref_form
-        CHECK (credential_ref = '' OR credential_ref ~ '^(env|oauth):[A-Za-z_][A-Za-z0-9_]{0,63}$'),
-    CONSTRAINT source_connections_acl_mode CHECK (NOT (acl_enforced AND acl_untagged_open))
+        CHECK (credential_ref = '' OR credential_ref ~ '^(env|oauth):[A-Za-z_][A-Za-z0-9_]{0,63}$')
 );
 
 -- Identity is (workspace, connection, location, version), so two connections
@@ -358,8 +356,7 @@ CREATE INDEX source_sync_requests_pending ON source_sync_requests (workspace_id,
 --   * the object is not revoked, and is not a known deletion of a source that
 --     withdraws on delete, and
 --   * the object has no authz tags, or the caller's tags overlap them. A caller
---     with no tags sees a tagged object only on a source configured
---     acl_untagged_open (and not acl_enforced).
+--     with no tags never sees a tagged object.
 -- Unknown, absent and expired all mean no. Row-level security applies to the
 -- caller, so another workspace's state is invisible. loc may be empty for a
 -- source-level question. Callers that run without tags (publication gate,
@@ -383,11 +380,6 @@ LANGUAGE sql VOLATILE AS $$
             SELECT 1 FROM source_objects o
             WHERE o.workspace_id = ws AND o.source_id = sid AND o.location = loc
               AND cardinality(o.authz_tags) > 0
-        )
-        OR (
-            coalesce(current_setting('akf.authz_tags', true), '') = ''
-            AND COALESCE((SELECT c.acl_untagged_open AND NOT c.acl_enforced FROM source_connections c
-                          WHERE c.workspace_id = ws AND c.source_id = sid), false)
         )
         OR (
             coalesce(current_setting('akf.authz_tags', true), '') <> ''

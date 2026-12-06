@@ -12,21 +12,18 @@ func aclSource(provider, acl string, tags ...string) Source {
 
 func TestSourceACLModes(t *testing.T) {
 	cases := []struct {
-		src            Source
-		enforced, open bool
+		src      Source
+		enforced bool
 	}{
-		{aclSource("github", ""), false, false},
-		{aclSource("github", "workspace"), false, false},
-		{aclSource("github", "mapped"), true, false},
-		{aclSource("sharepoint", ""), true, false},
-		{aclSource("sharepoint", "workspace"), false, false},
+		{aclSource("github", ""), false},
+		{aclSource("github", "workspace"), false},
+		{aclSource("github", "mapped"), true},
+		{aclSource("sharepoint", ""), true},
+		{aclSource("sharepoint", "workspace"), false},
 	}
 	for _, c := range cases {
 		if got := c.src.ACLEnforced(); got != c.enforced {
 			t.Errorf("%s/%q enforced=%v", c.src.Provider, c.src.ACL, got)
-		}
-		if got := c.src.ACLUntaggedOpen(); got != c.open {
-			t.Errorf("%s/%q open=%v", c.src.Provider, c.src.ACL, got)
 		}
 		if err := c.src.validateACL(); err != nil {
 			t.Errorf("%s/%q: %v", c.src.Provider, c.src.ACL, err)
@@ -38,7 +35,7 @@ func TestSourceACLValidation(t *testing.T) {
 	bad := map[string]Source{
 		"unknown mode":         aclSource("github", "open"),
 		"sharepoint defaults":  aclSource("sharepoint", "", "group:finance"),
-		"removed open mode":    aclSource("notion", "workspace-open"),
+		"open mode":            aclSource("notion", "workspace-open"),
 		"fail-closed tag":      aclSource("slack", "", "acl:unknown"),
 		"display name":         aclSource("github", "", "Finance Team"),
 		"too many tags":        aclSource("github", "", strings.Split(strings.Repeat("group:x,", 33), ",")[:33]...),

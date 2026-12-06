@@ -339,13 +339,13 @@ func Test32CInventedContractFieldsFailTheEvidenceGate(t *testing.T) {
 	})
 }
 
-// 32-C: a legacy DataAccess page is advice. An edit to it needs no contract,
-// but nothing may turn it into a structured contract without evidence, and a
-// new data-access page without a contract is refused.
-func Test32CLegacyPageIsNotPromotedToAContract(t *testing.T) {
-	legacy := "---\ntype: DataAccess\ntitle: Where to query\nstatus: stable\n---\n\n# Query\n\nRead the outbox for movement events.\n"
+// 32-C: every DataAccess page carries a structured contract. An edit that
+// leaves a page without one is refused, whether the page is new or not, and
+// removing a contract is a downgrade.
+func Test32CDataAccessPageNeedsAContract(t *testing.T) {
+	uncontracted := "---\ntype: DataAccess\ntitle: Where to query\nstatus: stable\n---\n\n# Query\n\nRead the outbox for movement events.\n"
 	ev := descriptorEvidence("contracts/data-access/events.yaml", daRev, "Read the outbox for movement events and the warehouse table.\n"+kafkaDescriptor)
-	files := map[string]string{"events/movement-query.md": legacy}
+	files := map[string]string{"events/movement-query.md": uncontracted}
 
 	structure := func(files map[string]string, edit curator.Edit, quote string) *curator.Violation {
 		start := strings.Index(ev.Content, quote)
@@ -359,11 +359,11 @@ func Test32CLegacyPageIsNotPromotedToAContract(t *testing.T) {
 		edit.ClaimIDs = []string{"c1"}
 		return curator.GroundEdits(curator.GroundEnv{Files: files, Evidence: []curator.Evidence{ev}, StrictDigest: true}, []curator.Edit{edit}, []curator.Claim{claim})
 	}
-	t.Run("a prose edit to a legacy page stays advisory", func(t *testing.T) {
+	t.Run("a prose edit to an uncontracted page is refused", func(t *testing.T) {
 		old := "Read the outbox for movement events."
 		edit := curator.Edit{Path: "events/movement-query.md", Old: old, New: "Read the outbox for movement events and the warehouse table."}
-		if v := structure(files, edit, "Read the outbox for movement events and the warehouse table."); v != nil {
-			t.Fatalf("a legacy prose edit was refused: %v", v)
+		if v := structure(files, edit, "Read the outbox for movement events and the warehouse table."); v == nil || v.Code != curator.CodeContractUnstructure {
+			t.Fatalf("violation = %v", v)
 		}
 	})
 	t.Run("a new data-access page without a contract is refused", func(t *testing.T) {

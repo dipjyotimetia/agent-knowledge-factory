@@ -51,13 +51,6 @@ func (s Source) ACLEnforced() bool {
 	return s.ACL == ACLMapped || (s.ACL == "" && s.Provider == "sharepoint")
 }
 
-// ACLUntaggedOpen reports whether a caller that presents no authz tags may
-// read a tagged object of this source. No mode allows it: it is always false
-// and remains only for the source registry's acl_untagged_open column.
-func (s Source) ACLUntaggedOpen() bool {
-	return false
-}
-
 // DefaultTags is the normalized static tag set of a source whose provider
 // has no ACL API. Nil when unset.
 func (s Source) DefaultTags() []string {

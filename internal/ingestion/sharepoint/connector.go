@@ -434,9 +434,8 @@ func (c *Connector) snapshot(ctx context.Context, ref ingestion.ImmutableSourceR
 	}
 	// A site page has no item permission list on the Graph v1.0 sitePage
 	// resource this connector reads, so its ACL cannot be mapped. It is
-	// stored as acl:unknown, which no caller can present: a page is hidden
-	// unless the operator sets acl: workspace-open. It is never treated as
-	// visible to the whole workspace.
+	// stored as acl:unknown, which no caller can present, so a page is always
+	// hidden. It is never treated as visible to the whole workspace.
 	perm := ingestion.PermissionState{Status: ingestion.PermissionGranted, Proof: ingestion.ProofProvider, CheckedAt: c.now(), Code: "ok", AuthzTags: []string{akfsource.TagACLUnknown}}
 	if drive != "" {
 		tags, err := c.itemTags(ctx, drive, item)
