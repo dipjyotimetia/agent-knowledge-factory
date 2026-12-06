@@ -49,7 +49,7 @@ func Test27CWorkflowOrdersScanDispatchExpireAndStopsWhenDrained(t *testing.T) {
 		order = append(order, "expire")
 		return discovery.ExpireResult{Expired: 2}, nil
 	})
-	env.OnGetVersion("human-steering", workflow.DefaultVersion, 1).Return(workflow.DefaultVersion)
+	env.OnActivity(a.MineHumanSteering, mock.Anything, "ws").Return(0, nil)
 	env.ExecuteWorkflow(workflows.DiscoverLearningWorkflow, workflows.DiscoverInput{WorkspaceID: "ws"})
 	if !env.IsWorkflowCompleted() {
 		t.Fatal("workflow did not complete")
@@ -98,7 +98,7 @@ func Test27CWorkflowIsBoundedAndContinuesAsNew(t *testing.T) {
 		return discovery.DispatchResult{}, nil
 	})
 	env.OnActivity(a.ExpireLearning, mock.Anything, "ws").Return(discovery.ExpireResult{}, nil)
-	env.OnGetVersion("human-steering", workflow.DefaultVersion, 1).Return(workflow.DefaultVersion)
+	env.OnActivity(a.MineHumanSteering, mock.Anything, "ws").Return(0, nil)
 	env.ExecuteWorkflow(workflows.DiscoverLearningWorkflow, workflows.DiscoverInput{WorkspaceID: "ws", Scans: 10})
 	err := env.GetWorkflowError()
 	if err == nil || !workflow.IsContinueAsNewError(err) {
@@ -112,7 +112,7 @@ func Test27CWorkflowIsBoundedAndContinuesAsNew(t *testing.T) {
 	env2.OnActivity(a.ScanExperience, mock.Anything, "ws").Return(discovery.ScanResult{More: true, Cursor: "cursor"}, nil)
 	env2.OnActivity(a.DispatchLearning, mock.Anything, "ws").Return(discovery.DispatchResult{}, nil)
 	env2.OnActivity(a.ExpireLearning, mock.Anything, "ws").Return(discovery.ExpireResult{}, nil)
-	env2.OnGetVersion("human-steering", workflow.DefaultVersion, 1).Return(workflow.DefaultVersion)
+	env2.OnActivity(a.MineHumanSteering, mock.Anything, "ws").Return(0, nil)
 	env2.ExecuteWorkflow(workflows.DiscoverLearningWorkflow, workflows.DiscoverInput{WorkspaceID: "ws", Scans: workflows.MaxDiscoverScansPerChain - 1})
 	if err := env2.GetWorkflowError(); err != nil {
 		t.Fatalf("chain end: %v", err)
@@ -131,7 +131,6 @@ func Test27CFailedScanStopsBeforeDispatch(t *testing.T) {
 		dispatches++
 		return discovery.DispatchResult{}, nil
 	})
-	env.OnGetVersion("human-steering", workflow.DefaultVersion, 1).Return(workflow.DefaultVersion)
 	env.ExecuteWorkflow(workflows.DiscoverLearningWorkflow, workflows.DiscoverInput{WorkspaceID: "ws"})
 	if env.GetWorkflowError() == nil {
 		t.Fatal("workflow succeeded after a failed scan")
@@ -143,13 +142,13 @@ func Test27CFailedScanStopsBeforeDispatch(t *testing.T) {
 
 // Test27CScheduleSkipsOverlapAndUsesTheInterval pins the schedule contract.
 func Test27CScheduleSkipsOverlapAndUsesTheInterval(t *testing.T) {
-	opts := workflows.DiscoverySchedule("banking-demo", "queue-v2", 15*time.Minute)
+	opts := workflows.DiscoverySchedule("banking-demo", "queue", 15*time.Minute)
 	if opts.ID != "akf-discovery-banking-demo" || opts.Overlap != enums.SCHEDULE_OVERLAP_POLICY_SKIP ||
 		len(opts.Spec.Intervals) != 1 || opts.Spec.Intervals[0].Every != 15*time.Minute {
 		t.Fatalf("schedule = %+v", opts)
 	}
 	action, ok := opts.Action.(*client.ScheduleWorkflowAction)
-	if !ok || action.TaskQueue != "queue-v2" || len(action.Args) != 1 {
+	if !ok || action.TaskQueue != "queue" || len(action.Args) != 1 {
 		t.Fatalf("action = %+v", opts.Action)
 	}
 	if in, ok := action.Args[0].(workflows.DiscoverInput); !ok || in.WorkspaceID != "banking-demo" {

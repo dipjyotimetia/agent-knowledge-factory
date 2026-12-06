@@ -124,8 +124,7 @@ func (s Store) Starts(ctx context.Context) ([]Input, error) {
 			if err := tx.QueryRow(ctx, `SELECT count(*) FROM investigation_attempts WHERE workspace_id=$1 AND state='running'`, s.Workspace).Scan(&active); err != nil {
 				return err
 			}
-			if _, err := tx.Exec(ctx, `UPDATE investigation_attempts SET state=CASE WHEN legacy_review THEN 'review' ELSE 'running' END,
-                review_at=CASE WHEN legacy_review THEN now() ELSE review_at END,base_release_id=$2,
+			if _, err := tx.Exec(ctx, `UPDATE investigation_attempts SET state='running',base_release_id=$2,
                 target_case_ids=ARRAY(SELECT c.case_id FROM gap_retrieval_cases c WHERE
                     (c.workspace_id,c.gap_id)=(investigation_attempts.workspace_id,investigation_attempts.gap_id) ORDER BY c.case_id) WHERE (workspace_id,id) IN (
                 SELECT workspace_id,id FROM investigation_attempts WHERE workspace_id=$1 AND state='queued'

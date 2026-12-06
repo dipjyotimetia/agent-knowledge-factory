@@ -31,7 +31,7 @@ func Test23DrainContinuesAfterBoundedPages(t *testing.T) {
 			calls++
 			return fmt.Sprintf("page-%d", calls), nil
 		})
-	env.ExecuteWorkflow(DrainInvestigationsWorkflowV2, DrainInvestigationsInput{WorkspaceID: "fixture"})
+	env.ExecuteWorkflow(DrainInvestigationsWorkflow, DrainInvestigationsInput{WorkspaceID: "fixture"})
 	if err := env.GetWorkflowError(); !workflow.IsContinueAsNewError(err) {
 		t.Fatalf("expected continue as new, got %v", err)
 	}
@@ -51,7 +51,7 @@ func TestContinueAsNewCarriesBufferedRejection(t *testing.T) {
 		env.SignalWorkflow(SignalAttemptReview, true)
 		env.SetContinueAsNewSuggested(true)
 	}, time.Second)
-	env.ExecuteWorkflow(InvestigateGapWorkflowV2, InvestigationRun{ReviewOnly: true})
+	env.ExecuteWorkflow(InvestigateGapWorkflow, InvestigationRun{ReviewOnly: true})
 	var continued *workflow.ContinueAsNewError
 	if err := env.GetWorkflowError(); !errors.As(err, &continued) {
 		t.Fatalf("expected continue as new: %v", err)
@@ -82,7 +82,7 @@ func TestRetainWorkspaceHeartbeatTimeout(t *testing.T) {
 			}
 		})
 	})
-	env.ExecuteWorkflow(RetainWorkspaceWorkflowV2, "fixture")
+	env.ExecuteWorkflow(RetainWorkspaceWorkflow, "fixture")
 	if err := env.GetWorkflowError(); err != nil {
 		t.Fatal(err)
 	}
@@ -99,7 +99,7 @@ func TestRetainWorkspaceHeartbeatTimeout(t *testing.T) {
 			return nil
 		}
 	})
-	env.ExecuteWorkflow(RetainWorkspaceWorkflowV2, "fixture")
+	env.ExecuteWorkflow(RetainWorkspaceWorkflow, "fixture")
 	if err := env.GetWorkflowError(); err == nil {
 		t.Fatal("a non-heartbeating activity survived the heartbeat timeout")
 	}
@@ -111,18 +111,9 @@ func TestReviewCheckEscalatesAfterRepeatedFailures(t *testing.T) {
 	env := suite.NewTestWorkflowEnvironment()
 	env.OnActivity(activities.CheckInvestigationReview, mock.Anything, mock.Anything, mock.Anything).Return(ReviewState{}, errors.New("review down"))
 	env.OnActivity(activities.FailInvestigation, mock.Anything, mock.Anything).Return(nil)
-	env.ExecuteWorkflow(InvestigateGapWorkflowV2, InvestigationRun{ReviewOnly: true})
+	env.ExecuteWorkflow(InvestigateGapWorkflow, InvestigationRun{ReviewOnly: true})
 	if err := env.GetWorkflowError(); err == nil {
 		t.Fatal("repeated review failures were ignored")
-	}
-
-	env = suite.NewTestWorkflowEnvironment()
-	env.OnGetVersion("review-check-escalation", workflow.DefaultVersion, 1).Return(workflow.DefaultVersion)
-	env.OnActivity(activities.CheckInvestigationReview, mock.Anything, mock.Anything, mock.Anything).Return(ReviewState{}, errors.New("review down"))
-	env.ExecuteWorkflow(InvestigateGapWorkflowV2, InvestigationRun{ReviewOnly: true})
-	err := env.GetWorkflowError()
-	if err == nil || !workflow.IsContinueAsNewError(err) {
-		t.Fatalf("default version err = %v", err)
 	}
 }
 

@@ -29,7 +29,7 @@ func AttemptQueue(configured, workspace string) string {
 	if configured == "" {
 		configured = "knowledge-curator"
 	}
-	return configured + "-v2-" + workspace
+	return configured + "-" + workspace
 }
 
 func (t AttemptStarter) StartInvestigation(ctx context.Context, gapID string) error {
@@ -54,7 +54,7 @@ func (t AttemptStarter) Dispatch(ctx context.Context) error {
 		_, err = t.Client.ExecuteWorkflow(ctx, client.StartWorkflowOptions{
 			ID: investigation.WorkflowID(in), TaskQueue: t.Queue,
 			WorkflowIDReusePolicy: enums.WORKFLOW_ID_REUSE_POLICY_REJECT_DUPLICATE,
-		}, InvestigateGapWorkflowV2, InvestigationRun{Input: in, ReviewOnly: attempt.State == "review" || attempt.State == "parked"})
+		}, InvestigateGapWorkflow, InvestigationRun{Input: in, ReviewOnly: attempt.State == "review" || attempt.State == "parked"})
 		if err = ignoreAlreadyStarted(err); err != nil {
 			return err
 		}

@@ -201,8 +201,8 @@ func Test23RestartDuringBankingReviewAndReplay(t *testing.T) {
 		Rules: []curator.Rule{curator.BankingDedupeRule()}, Evidence: evidence}}
 	newWorker := func() worker.Worker {
 		w := worker.New(c, starter.Queue, worker.Options{})
-		w.RegisterWorkflow(workflows.InvestigateGapWorkflowV2)
-		w.RegisterWorkflow(workflows.DrainInvestigationsWorkflowV2)
+		w.RegisterWorkflow(workflows.InvestigateGapWorkflow)
+		w.RegisterWorkflow(workflows.DrainInvestigationsWorkflow)
 		w.RegisterActivity(activities)
 		if err := w.Start(); err != nil {
 			t.Fatal(err)
@@ -215,7 +215,7 @@ func Test23RestartDuringBankingReviewAndReplay(t *testing.T) {
 			first.Stop()
 		}
 	})
-	drain, err := c.ExecuteWorkflow(ctx, client.StartWorkflowOptions{TaskQueue: starter.Queue}, workflows.DrainInvestigationsWorkflowV2,
+	drain, err := c.ExecuteWorkflow(ctx, client.StartWorkflowOptions{TaskQueue: starter.Queue}, workflows.DrainInvestigationsWorkflow,
 		workflows.DrainInvestigationsInput{WorkspaceID: ws})
 	if err != nil {
 		t.Fatal(err)
@@ -307,7 +307,7 @@ func Test23RestartDuringBankingReviewAndReplay(t *testing.T) {
 	if err != nil || current.State != domain.StateNew {
 		t.Fatalf("unrelated gap %+v %v", current, err)
 	}
-	replay23(ctx, t, c, workflowID, workflows.InvestigateGapWorkflowV2,
+	replay23(ctx, t, c, workflowID, workflows.InvestigateGapWorkflow,
 		"private-case-evidence-fixture-marker", secretSentinel, piiSentinel, traceRef)
 	second.Stop()
 	stopped = true

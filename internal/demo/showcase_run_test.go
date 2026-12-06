@@ -165,7 +165,7 @@ func (r *showRig) investigate(in investigation.Input, review func()) error {
 		review()
 		env.SignalWorkflow(workflows.SignalAttemptReview, false)
 	}, 10*time.Minute)
-	env.ExecuteWorkflow(workflows.InvestigateGapWorkflowV2, workflows.InvestigationRun{Input: in})
+	env.ExecuteWorkflow(workflows.InvestigateGapWorkflow, workflows.InvestigationRun{Input: in})
 	if !env.IsWorkflowCompleted() {
 		return errors.New("the investigation workflow did not complete")
 	}

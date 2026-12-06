@@ -29,13 +29,9 @@ type ReviewState struct {
 	ReviewAt time.Time
 	Reminded bool
 	// EscalateDue is set by the activity when review.escalate_after is on and
-	// the pull request has been in review at least that long. Histories
-	// recorded before it existed decode it as false.
+	// the pull request has been in review at least that long.
 	EscalateDue bool `json:",omitempty"`
 }
-
-// versionReviewSLA gates review SLA escalation (review.escalate_after).
-const versionReviewSLA = "review-sla-escalation"
 
 func activityOptions(ctx workflow.Context) workflow.Context {
 	return workflow.WithActivityOptions(ctx, workflow.ActivityOptions{
@@ -55,8 +51,8 @@ func activityRetry() *temporal.RetryPolicy {
 	return &temporal.RetryPolicy{InitialInterval: time.Second, BackoffCoefficient: 2, MaximumInterval: 15 * time.Second, MaximumAttempts: 4}
 }
 
-// InvestigateGapWorkflowV2 keeps proposal, evidence and tree bytes in activities.
-func InvestigateGapWorkflowV2(ctx workflow.Context, run InvestigationRun) error {
+// InvestigateGapWorkflow keeps proposal, evidence and tree bytes in activities.
+func InvestigateGapWorkflow(ctx workflow.Context, run InvestigationRun) error {
 	ctx = activityOptions(ctx)
 	var activities *InvestigationActivities
 	defer func() {
@@ -89,7 +85,7 @@ func InvestigateGapWorkflowV2(ctx workflow.Context, run InvestigationRun) error 
 			for signal.ReceiveAsync(&reject) {
 				run.RejectRequested = run.RejectRequested || reject
 			}
-			return workflow.NewContinueAsNewError(ctx, InvestigateGapWorkflowV2, run)
+			return workflow.NewContinueAsNewError(ctx, InvestigateGapWorkflow, run)
 		}
 		var review ReviewState
 		if err := workflow.ExecuteActivity(ctx, activities.CheckInvestigationReview, run.Input, run.RejectRequested).Get(ctx, &review); err == nil {
@@ -98,10 +94,7 @@ func InvestigateGapWorkflowV2(ctx workflow.Context, run InvestigationRun) error 
 			if review.State == "completed" || review.State == "cancelled" || review.State == "failed" {
 				return nil
 			}
-			// The condition reads only the recorded activity result, so a
-			// history from before review SLA never reaches GetVersion.
-			if review.EscalateDue && !run.EscalatedAt.Equal(review.ReviewAt) &&
-				workflow.GetVersion(ctx, versionReviewSLA, workflow.DefaultVersion, 1) == 1 {
+			if review.EscalateDue && !run.EscalatedAt.Equal(review.ReviewAt) {
 				if err := workflow.ExecuteActivity(ctx, activities.EscalateInvestigationReview, run.Input, review.ReviewAt).Get(ctx, nil); err == nil {
 					run.EscalatedAt = review.ReviewAt
 				} else if ctx.Err() != nil {
@@ -117,7 +110,7 @@ func InvestigateGapWorkflowV2(ctx workflow.Context, run InvestigationRun) error 
 		} else {
 			failures++
 			workflow.GetLogger(ctx).Warn("review check failed", "error_type", fmt.Sprintf("%T", err), "consecutive_failures", failures)
-			if workflow.GetVersion(ctx, "review-check-escalation", workflow.DefaultVersion, 1) == 1 && failures >= 24 {
+			if failures >= 24 {
 				return failInvestigation(ctx, run.Input, err)
 			}
 		}
@@ -156,8 +149,8 @@ type DrainInvestigationsInput struct {
 	After       string
 }
 
-// DrainInvestigationsWorkflowV2 pages canonical gaps into the same queue as intake.
-func DrainInvestigationsWorkflowV2(ctx workflow.Context, in DrainInvestigationsInput) error {
+// DrainInvestigationsWorkflow pages canonical gaps into the same queue as intake.
+func DrainInvestigationsWorkflow(ctx workflow.Context, in DrainInvestigationsInput) error {
 	ctx = longActivityOptions(ctx)
 	var activities *InvestigationActivities
 	for range 10 {
@@ -173,11 +166,11 @@ func DrainInvestigationsWorkflowV2(ctx workflow.Context, in DrainInvestigationsI
 			break
 		}
 	}
-	return workflow.NewContinueAsNewError(ctx, DrainInvestigationsWorkflowV2, in)
+	return workflow.NewContinueAsNewError(ctx, DrainInvestigationsWorkflow, in)
 }
 
-// RetainWorkspaceWorkflowV2 has its own idempotent activity and schedule.
-func RetainWorkspaceWorkflowV2(ctx workflow.Context, workspace string) error {
+// RetainWorkspaceWorkflow has its own idempotent activity and schedule.
+func RetainWorkspaceWorkflow(ctx workflow.Context, workspace string) error {
 	ctx = longActivityOptions(ctx)
 	var activities *InvestigationActivities
 	return workflow.ExecuteActivity(ctx, activities.RetainWorkspace, workspace).Get(ctx, nil)

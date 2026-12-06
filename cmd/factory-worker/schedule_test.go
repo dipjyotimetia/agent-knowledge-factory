@@ -93,8 +93,8 @@ func TestPauseIntakePausesCurationNotRetention(t *testing.T) {
 	curation, retention := &mocks.ScheduleHandle{}, &mocks.ScheduleHandle{}
 	c.On("ScheduleClient").Return(sc)
 	sc.On("Create", mock.Anything, mock.Anything).Return(nil, serviceerror.NewAlreadyExists("exists"))
-	sc.On("GetHandle", mock.Anything, "akf-curation-v2-ws").Return(curation)
-	sc.On("GetHandle", mock.Anything, "akf-retention-v2-ws").Return(retention)
+	sc.On("GetHandle", mock.Anything, "akf-curation-ws").Return(curation)
+	sc.On("GetHandle", mock.Anything, "akf-retention-ws").Return(retention)
 	curation.On("Describe", mock.Anything).Return(&client.ScheduleDescription{Schedule: client.Schedule{
 		Spec:  &client.ScheduleSpec{Intervals: []client.ScheduleIntervalSpec{{Every: time.Minute}}},
 		State: &client.ScheduleState{},
