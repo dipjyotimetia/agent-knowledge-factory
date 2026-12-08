@@ -405,6 +405,46 @@ type Filter struct {
 	Domain string
 }
 
+// lexicalSearchSQL is the item search. Parameters: the read scope ($1-$6),
+// item type ($7), query ($8), limit ($9), identifier patterns ($10), clock
+// ($11) and domain ($12). Every candidate arm is restricted to the scope's
+// revision, so the match operators read only the release being searched and
+// not every retained release and staged candidate; the outer query applies the
+// same revision and the visibility checks, so the results are unchanged.
+func lexicalSearchSQL() string {
+	return readScopeSQL + `
+			, cand AS (
+			  SELECT ki.id FROM knowledge_search_index si
+			  JOIN knowledge_items ki ON (ki.workspace_id,ki.id)=(si.workspace_id,si.knowledge_item_id)
+			  WHERE si.workspace_id=$1 AND si.git_sha=(SELECT sha FROM scope) AND ki.git_sha=(SELECT sha FROM scope)
+			    AND si.document @@ (SELECT websearch_to_tsquery(get_current_ts_config(),$8))
+			  UNION
+			  SELECT ki.id FROM knowledge_items ki
+			  WHERE ki.workspace_id=$1 AND ki.git_sha=(SELECT sha FROM scope) AND ki.title % $8
+			  UNION
+			  SELECT ki.id FROM knowledge_items ki
+			  WHERE ki.workspace_id=$1 AND ki.git_sha=(SELECT sha FROM scope)
+			    AND cardinality($10::text[])>0 AND ki.body ILIKE ANY($10::text[])
+			)
+			SELECT ki.uri, ki.title, ki.description, left(ki.body, 280), ki.git_sha, ki.path,
+			       ki.item_type, ki.trust_tier, ki.stale, ki.warnings, ki.metadata, ki.last_reviewed_at
+			FROM cand
+			JOIN knowledge_items ki ON ki.workspace_id=$1 AND ki.id=cand.id
+			JOIN knowledge_search_index si ON (ki.workspace_id,ki.id)=(si.workspace_id,si.knowledge_item_id)
+			JOIN scope ON scope.sha = si.git_sha AND ki.git_sha = scope.sha
+			WHERE si.workspace_id = $1
+			  AND si.approved = true
+			  AND si.status = 'stable'
+			  AND ($2 <> 'published' OR coalesce(si.superseded_by, '') = '')` + sourceWithdrawnSQL + dataAccessServedSQL + lifecycleServedSQL(11) + `
+			  AND ($7 = '' OR ki.item_type = $7)
+			  AND ($12::text = '' OR coalesce(ki.metadata->'lifecycle'->>'domain', ki.metadata->'data_access'->>'domain', '') = $12::text)
+			ORDER BY ts_rank(si.document, (SELECT websearch_to_tsquery(get_current_ts_config(), $8))) DESC,
+			         similarity(ki.title, $8) DESC,
+			         ki.uri
+			LIMIT $9
+		`
+}
+
 func (s *Service) queryHits(ctx context.Context, scope readScope, rawQuery string, filter Filter, limit int, log bool) ([]Hit, ReleaseInfo, error) {
 	raw := strings.TrimSpace(rawQuery)
 	if raw == "" || utf8.RuneCountInString(raw) > 200 {
@@ -445,35 +485,7 @@ func (s *Service) queryHits(ctx context.Context, scope readScope, rawQuery strin
 		if over > 60 {
 			over = 60
 		}
-		rows, err := tx.Query(ctx, readScopeSQL+`
-			, cand AS (
-			  SELECT ki.id FROM knowledge_search_index si
-			  JOIN knowledge_items ki ON (ki.workspace_id,ki.id)=(si.workspace_id,si.knowledge_item_id)
-			  WHERE si.workspace_id=$1 AND si.document @@ (SELECT websearch_to_tsquery(get_current_ts_config(),$8))
-			  UNION
-			  SELECT ki.id FROM knowledge_items ki
-			  WHERE ki.workspace_id=$1 AND ki.title % $8
-			  UNION
-			  SELECT ki.id FROM knowledge_items ki
-			  WHERE ki.workspace_id=$1 AND cardinality($10::text[])>0 AND ki.body ILIKE ANY($10::text[])
-			)
-			SELECT ki.uri, ki.title, ki.description, left(ki.body, 280), ki.git_sha, ki.path,
-			       ki.item_type, ki.trust_tier, ki.stale, ki.warnings, ki.metadata, ki.last_reviewed_at
-			FROM cand
-			JOIN knowledge_items ki ON ki.workspace_id=$1 AND ki.id=cand.id
-			JOIN knowledge_search_index si ON (ki.workspace_id,ki.id)=(si.workspace_id,si.knowledge_item_id)
-			JOIN scope ON scope.sha = si.git_sha AND ki.git_sha = scope.sha
-			WHERE si.workspace_id = $1
-			  AND si.approved = true
-			  AND si.status = 'stable'
-			  AND ($2 <> 'published' OR coalesce(si.superseded_by, '') = '')`+sourceWithdrawnSQL+dataAccessServedSQL+lifecycleServedSQL(11)+`
-			  AND ($7 = '' OR ki.item_type = $7)
-			  AND ($12::text = '' OR coalesce(ki.metadata->'lifecycle'->>'domain', ki.metadata->'data_access'->>'domain', '') = $12::text)
-			ORDER BY ts_rank(si.document, (SELECT websearch_to_tsquery(get_current_ts_config(), $8))) DESC,
-			         similarity(ki.title, $8) DESC,
-			         ki.uri
-			LIMIT $9
-		`, append(scope.args(), filter.Type, query, over, likePatterns(idents), s.now(), filter.Domain)...)
+		rows, err := tx.Query(ctx, lexicalSearchSQL(), append(scope.args(), filter.Type, query, over, likePatterns(idents), s.now(), filter.Domain)...)
 		if err != nil {
 			return err
 		}

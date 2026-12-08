@@ -152,8 +152,9 @@ var sectionFromSQL = `
 	  AND (cardinality($14::text[]) = 0 OR ki.uri = ANY($14::text[]))
 	  AND (CASE $16::text
 	        WHEN 'match' THEN (sec.mdoc @@ m.tsq OR ki.title % $15 OR EXISTS (
-	          SELECT 1 FROM unnest($10::text[]) AS ident
-	          WHERE ident <> '' AND (sec.body ILIKE '%' || ident || '%' OR sec.heading_path ILIKE '%' || ident || '%' OR ki.title ILIKE '%' || ident || '%')))
+	          SELECT 1 FROM unnest($10::text[]) AS ident,
+	            LATERAL (SELECT '%' || replace(replace(replace(ident, '\', '\\'), '%', '\%'), '_', '\_') || '%' AS pat) lp
+	          WHERE ident <> '' AND (sec.body ILIKE lp.pat OR sec.heading_path ILIKE lp.pat OR ki.title ILIKE lp.pat)))
 	        WHEN 'all' THEN true
 	        WHEN 'refs' THEN sec.ordinal < 3
 	        ELSE sec.heading_path ~* '` + caveatHeadings + `' END)`

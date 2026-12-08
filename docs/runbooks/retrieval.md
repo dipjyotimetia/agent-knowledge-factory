@@ -110,7 +110,7 @@ Set `curation.retrieval_cases` to a dataset in the same format. The gate then st
 
 ## Section index
 
-`knowledge_sections` holds each section with its stored match vectors `search_section`, `search_document` and `search_config`, and `knowledge_embeddings` holds cached vectors. Sections are written with the item by every index path (fixture, candidate staging, promotion keeps them because they hang off the item row) and removed with it. Under forced RLS PostgreSQL does not use the GIN indexes for `@@`, `%` or `ILIKE` on the app role, because those operators are not leakproof. Section search therefore reads the release's sections, and the stored vectors keep that read cheap (ADR 0018).
+`knowledge_sections` holds each section with its stored match vectors `search_section`, `search_document` and `search_config`, and `knowledge_embeddings` holds cached vectors. Sections are written with the item by every index path (fixture, candidate staging, promotion keeps them because they hang off the item row) and removed with it. Under forced RLS PostgreSQL cannot use a GIN index for `@@`, `%` or `ILIKE` on the app or operator role, because those operators are not leakproof, so the schema has none (ADR 0018). Item and section search read the rows of the searched revision through the `(workspace_id, git_sha)` index: every candidate arm of the item search is restricted to that revision, so a search never runs its match operators over other retained releases or staged candidates. The stored vectors keep that read cheap.
 
 ## Optional vector path
 
