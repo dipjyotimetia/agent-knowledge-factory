@@ -2,7 +2,6 @@ package postgres
 
 import (
 	"context"
-	"fmt"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -15,28 +14,5 @@ import (
 // statement on the server. It is the read side of a report: nothing it runs can
 // change what it measures.
 func (db *DB) WithWorkspaceSnapshot(ctx context.Context, workspaceID string, statementTimeout time.Duration, fn func(ctx context.Context, tx pgx.Tx) error) error {
-	tx, err := db.pool.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly})
-	if err != nil {
-		return fmt.Errorf("begin: %w", err)
-	}
-	defer func() { _ = tx.Rollback(ctx) }()
-	if _, err := tx.Exec(ctx, "SELECT set_config('akf.workspace_id', $1, true)", workspaceID); err != nil {
-		return fmt.Errorf("set workspace: %w", err)
-	}
-	if err := setAuthzTags(ctx, tx); err != nil {
-		return err
-	}
-	if statementTimeout > 0 {
-		// set_config with is_local scopes the timeout to this transaction.
-		if _, err := tx.Exec(ctx, "SELECT set_config('statement_timeout', $1, true)", fmt.Sprintf("%d", statementTimeout.Milliseconds())); err != nil {
-			return fmt.Errorf("set timeout: %w", err)
-		}
-	}
-	if err := fn(ctx, tx); err != nil {
-		return err
-	}
-	if err := tx.Commit(ctx); err != nil {
-		return fmt.Errorf("commit: %w", err)
-	}
-	return nil
+	return db.workspaceTx(ctx, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly}, workspaceID, statementTimeout, nil, fn)
 }

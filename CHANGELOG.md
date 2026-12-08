@@ -26,6 +26,7 @@ Read **Changed** before upgrading a pre-release installation: several changes re
 - Curator inputs: the published skills the procedure overlap check reads (and that can reach the curator) now pass the same release and withdrawal checks as search. A skill an operator withdrew, one whose source was revoked or narrowed in scope, and every skill of a quarantined or disabled release are no longer listed. Before, only approval and supersession were checked.
 - Governance claim scan: it reads the active release through the same served-item check as search, so a structured data-access contract outside its window no longer makes claims.
 - Curator withdrawn paths: an item whose withdrawal check cannot be decided is treated as withdrawn (fail closed). Expired or stale items stay readable to the curator, as before.
+- Database: `008_row_level_security.sql` creates one policy name, `workspace_isolation`, on every tenant table (the operational core tables used `<table>_workspace`). Recreate a database created from `main` before this change. Each workspace transaction now sets the workspace, the authorization tags and the statement timeout in one statement instead of three.
 
 ### Added
 

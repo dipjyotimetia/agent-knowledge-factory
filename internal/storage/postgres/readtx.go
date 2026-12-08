@@ -2,8 +2,6 @@ package postgres
 
 import (
 	"context"
-	"fmt"
-	"time"
 
 	"github.com/jackc/pgx/v5"
 )
@@ -19,41 +17,10 @@ import (
 // still checked and the transaction stays read-write. The statement timeout
 // rules are the same as WithWorkspace.
 func (db *DB) WithWorkspaceRead(ctx context.Context, workspaceID string, fn func(ctx context.Context, tx pgx.Tx) error) error {
-	check, fenced := ctx.Value(transactionFenceKey{}).(func(context.Context, pgx.Tx, string) error)
+	check := transactionFence(ctx)
 	opts := pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly}
-	if fenced {
+	if check != nil {
 		opts.AccessMode = pgx.ReadWrite
 	}
-	tx, err := db.pool.BeginTx(ctx, opts)
-	if err != nil {
-		return fmt.Errorf("begin: %w", err)
-	}
-	defer func() { _ = tx.Rollback(ctx) }()
-	if _, err := tx.Exec(ctx, "SELECT set_config('akf.workspace_id', $1, true)", workspaceID); err != nil {
-		return fmt.Errorf("set workspace: %w", err)
-	}
-	if err := setAuthzTags(ctx, tx); err != nil {
-		return err
-	}
-	timeout := db.StatementTimeout
-	if override, ok := ctx.Value(statementTimeoutKey{}).(time.Duration); ok {
-		timeout = override
-	}
-	if timeout > 0 {
-		if _, err := tx.Exec(ctx, "SELECT set_config('statement_timeout', $1, true)", fmt.Sprintf("%d", timeout.Milliseconds())); err != nil {
-			return fmt.Errorf("set statement timeout: %w", err)
-		}
-	}
-	if fenced {
-		if err := check(ctx, tx, workspaceID); err != nil {
-			return err
-		}
-	}
-	if err := fn(ctx, tx); err != nil {
-		return err
-	}
-	if err := tx.Commit(ctx); err != nil {
-		return fmt.Errorf("commit: %w", err)
-	}
-	return nil
+	return db.workspaceTx(ctx, opts, workspaceID, db.statementTimeout(ctx), check, fn)
 }
