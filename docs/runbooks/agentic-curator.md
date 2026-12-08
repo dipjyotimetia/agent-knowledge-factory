@@ -64,7 +64,7 @@ curation:
     allow_personal_data: false        # default: personal data is masked
 ```
 
-The API key is `AKF_MODEL_API_KEY`. The key alone enables nothing. Both `enabled` and `allow_data_transfer` must be true before any content leaves the process. With the data policy off the attempt abstains with `data-policy` and sends nothing. The base URL must be HTTPS (loopback may use HTTP), redirects are not followed, and a prompt that matches a secret pattern is refused before it is sent.
+The API key is read from `curation.model.credential_ref`, default `env:AKF_MODEL_API_KEY`; `file:/absolute/path` reads a mounted key (see [secret references](../security.md#secret-references)). The worker's curator and the live replay runner read it through the same helper. The key alone enables nothing. Both `enabled` and `allow_data_transfer` must be true before any content leaves the process. With the data policy off the attempt abstains with `data-policy` and sends nothing. The base URL must be HTTPS (loopback may use HTTP), redirects are not followed, and a prompt that matches a secret pattern is refused before it is sent.
 
 `allowed_hosts` pins the provider. With it set, a base URL (from configuration or `AKF_MODEL_BASE_URL`) whose host is not listed stops the worker at startup, and the client refuses the request as well. Entries are lowercase host names or `*.domain` (for example `*.openai.azure.com`). Without it the worker starts with a warning outside dev mode.
 

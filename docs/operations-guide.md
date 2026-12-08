@@ -83,11 +83,11 @@ Webhook:
 
 The route checks `X-Hub-Signature-256` with HMAC-SHA256 (`internal/api/webhook.go`). An empty secret, a missing signature, or a mismatch returns 401. A missing `X-GitHub-Delivery` returns 400. A repeated delivery id returns `{"status":"duplicate"}` and does not signal again. The route is not behind the bearer-token middleware.
 
-Private key: set `GITHUB_APP_ID`, `GITHUB_APP_INSTALLATION_ID`, and `GITHUB_APP_PRIVATE_KEY`. `GITHUB_APP_PRIVATE_KEY` is the PEM text, not a file path. `internal/publish/app_token.go` parses that string with `ParseRSAPrivateKeyFromPEM`. Keep it in the process environment or a secret manager. Do not commit it. If `GITHUB_APP_ID` is empty, the publisher uses `GITHUB_APP_TOKEN` instead, which is only for a local stand-in.
+Private key: set `GITHUB_APP_ID`, `GITHUB_APP_INSTALLATION_ID`, and `GITHUB_APP_PRIVATE_KEY`. `GITHUB_APP_PRIVATE_KEY` is the PEM text, not a file path. To read the key from a mounted file instead, set `publication.github.private_key_ref: file:/run/secrets/github-app.pem` (any `env:NAME` works too); the default is `env:GITHUB_APP_PRIVATE_KEY`. With `GITHUB_APP_ID` set, a key that does not resolve stops the process at start. `internal/publish/app_token.go` parses that string with `ParseRSAPrivateKeyFromPEM`. Keep it in the process environment or a secret manager. Do not commit it. If `GITHUB_APP_ID` is empty, the publisher uses `GITHUB_APP_TOKEN` instead, which is only for a local stand-in.
 
 `GITHUB_API_URL` defaults to `https://api.github.com` when unset.
 
-Evidence reads use `GITHUB_READONLY_TOKEN` when a source's `credential_ref` is `env:GITHUB_READONLY_TOKEN`. Public reads of a pinned SHA work without it. The banking source allowlist is `api.github.com` and `contracts/avro/` at pin `8e6680d683ac728f0f089bd60e4a96576ab4ed45`.
+Evidence reads use `GITHUB_READONLY_TOKEN` when a source's `credential_ref` is `env:GITHUB_READONLY_TOKEN`. A source that names a `credential_ref` whose variable is unset fails with `credential-unavailable` and is not read anonymously. For a public read of a pinned SHA without a token, leave `credential_ref` empty. The banking source allowlist is `api.github.com` and `contracts/avro/` at pin `8e6680d683ac728f0f089bd60e4a96576ab4ed45`.
 
 ## 5. Postgres
 
@@ -388,7 +388,7 @@ File: path in `AKF_CONFIG`. Sample: `examples/banking/config.yaml`.
 | `sources[].mode` | `pinned` or `tracked` | `pinned` |
 | `sources[].owner`, `repo` | GitHub repository | |
 | `sources[].pin_sha`, `tracked_ref` | GitHub: exactly one, matching `mode` | |
-| `sources[].credential_ref` | `env:NAME` reads that variable. `oauth:NAME` reads `AKF_OAUTH_NAME`. Any other form fails config load | |
+| `sources[].credential_ref` | `env:NAME` reads that variable. `oauth:NAME` reads `AKF_OAUTH_NAME`. Any other form fails config load. A set reference that resolves to nothing fails the sync with `credential-unavailable` | |
 | `sources[].tenant_id`, `client_id`, `site_id` (or `site_host` and `site_path`), `drive_ids`, `auth` | SharePoint only, with `mode: tracked`. `auth` is `client_secret` or `certificate` | |
 | `sources[].acl`, `default_authz_tags` | `workspace` or `mapped` (the SharePoint default). A tagged object is visible only to a caller whose tags overlap. See [ADR 0014](adr/0014-tagged-objects-restricted-by-default.md) | `workspace` |
 | `sources[].webhook_secret_ref` | `env:NAME` of the HMAC secret for `POST /v1/sources/{id}/events` | |

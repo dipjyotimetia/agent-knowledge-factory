@@ -6,7 +6,7 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/dipjyotimetia/agent-knowledge-factory/sdk/go/akfsource"
+	"github.com/dipjyotimetia/agent-knowledge-factory/internal/secretref"
 )
 
 // Audit configures the keyed audit hash chain. Every field is optional. With
@@ -14,12 +14,16 @@ import (
 // to the database can recompute it, so external checkpoints are the only
 // tamper evidence. With a key, new rows and checkpoints are HMAC-SHA256 under
 // HMACKeyID. VerifyKeyRefs holds retired keys that only verify older rows.
-// Every reference is env:NAME. The key itself is never a field of this struct.
+// Every reference is env:NAME or file:/absolute/path, resolved by
+// internal/secretref. The key itself is never a field of this struct.
 type Audit struct {
 	HMACKeyRef    string            `yaml:"hmac_key_ref"`
 	HMACKeyID     string            `yaml:"hmac_key_id"`
 	VerifyKeyRefs map[string]string `yaml:"verify_key_refs"`
 }
+
+// AuditKeySchemes are the reference schemes an audit key may use.
+func AuditKeySchemes() []string { return []string{secretref.SchemeEnv, secretref.SchemeFile} }
 
 var auditKeyID = regexp.MustCompile(`^[a-z0-9][a-z0-9._-]{0,31}$`)
 
@@ -48,8 +52,8 @@ func (a Audit) validate() error {
 		if !auditKeyID.MatchString(a.HMACKeyID) {
 			return fmt.Errorf("audit.hmac_key_id must match %s", auditKeyID)
 		}
-		if !envRef(a.HMACKeyRef) {
-			return fmt.Errorf("audit.hmac_key_ref must be env:NAME")
+		if secretref.Validate(a.HMACKeyRef, AuditKeySchemes()...) != nil {
+			return fmt.Errorf("audit.hmac_key_ref must be env:NAME or file:/absolute/path")
 		}
 	}
 	ids := make([]string, 0, len(a.VerifyKeyRefs))
@@ -64,14 +68,9 @@ func (a Audit) validate() error {
 		if id == a.HMACKeyID {
 			return fmt.Errorf("audit.verify_key_refs: %q is the current key id", id)
 		}
-		if !envRef(a.VerifyKeyRefs[id]) {
-			return fmt.Errorf("audit.verify_key_refs: %q must be env:NAME", id)
+		if secretref.Validate(a.VerifyKeyRefs[id], AuditKeySchemes()...) != nil {
+			return fmt.Errorf("audit.verify_key_refs: %q must be env:NAME or file:/absolute/path", id)
 		}
 	}
 	return nil
-}
-
-func envRef(raw string) bool {
-	ref, err := akfsource.ParseSecretRef(raw)
-	return err == nil && ref.Kind == akfsource.SecretEnv
 }

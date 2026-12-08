@@ -68,6 +68,7 @@ remove a package, update this file. A `*` marks a directory with its own
 | `internal/ingestion/safehttp` | The only outbound HTTP path of the connectors. |
 | `internal/ingestion/{github,notion,slack,sharepoint}` | Allowlisted connectors. |
 | `internal/sources` | Source registry and the single permission state. |
+| `internal/secretref` | The one resolver for secret references (`env:`, `oauth:`, `file:`) and the redacting `Secret` type. |
 | `internal/traces` | Imports sanitized agent traces. |
 
 ## Learning and evaluation

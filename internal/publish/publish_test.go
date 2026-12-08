@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
@@ -130,6 +132,39 @@ func TestPublisherUsesWorkspaceRepository(t *testing.T) {
 	}
 	if _, err := publish.GitHubFromConfig(configForPublish("", "knowledge", "main"), func(string) string { return "" }); err == nil {
 		t.Fatal("expected a missing owner to fail")
+	}
+}
+
+// The GitHub App private key is read through publication.github.private_key_ref
+// (default env:GITHUB_APP_PRIVATE_KEY). An App ID without a resolvable key
+// fails at wiring instead of at the first token request.
+func TestGitHubAppPrivateKeyReference(t *testing.T) {
+	cfg := configForPublish("acme", "knowledge", "main")
+	app := func(extra map[string]string) func(string) string {
+		return func(k string) string {
+			if k == "GITHUB_APP_ID" {
+				return "1"
+			}
+			return extra[k]
+		}
+	}
+	if _, err := publish.GitHubFromConfig(cfg, app(nil)); err == nil || !strings.Contains(err.Error(), "env:GITHUB_APP_PRIVATE_KEY") {
+		t.Fatalf("missing default key: %v", err)
+	}
+	if c, err := publish.GitHubFromConfig(cfg, app(map[string]string{"GITHUB_APP_PRIVATE_KEY": "pem"})); err != nil || c.Tokens == nil {
+		t.Fatalf("default key: %v", err)
+	}
+	path := filepath.Join(t.TempDir(), "app.pem")
+	if err := os.WriteFile(path, []byte("pem\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cfg.Publication.GitHub.PrivateKeyRef = "file:" + path
+	if c, err := publish.GitHubFromConfig(cfg, app(nil)); err != nil || c.Tokens == nil {
+		t.Fatalf("file key: %v", err)
+	}
+	cfg.Publication.GitHub.PrivateKeyRef = "file:" + path + ".missing"
+	if _, err := publish.GitHubFromConfig(cfg, app(map[string]string{"GITHUB_APP_PRIVATE_KEY": "pem"})); err == nil {
+		t.Fatal("a missing key file fell back to the environment")
 	}
 }
 
