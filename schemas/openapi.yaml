@@ -319,7 +319,8 @@ paths:
         trace answers 404 `trace_not_found`. A body over 64 KiB answers 413. When the gap is
         stored but its investigation cannot be queued, the answer is 503
         `investigation_unavailable` with the stored `gap_id`; retry with the
-        same client_event_id. A store failure answers 503 `store_unavailable`.
+        same client_event_id. A transient store failure answers 503 `store_unavailable`;
+        any other store failure is 500 `internal_error`, which is not retried.
       parameters:
         - $ref: "#/components/parameters/WorkspaceID"
       requestBody:

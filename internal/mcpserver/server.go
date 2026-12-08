@@ -549,6 +549,9 @@ func (h *handlers) reportError(err error) error {
 		return errors.New("request_cancelled: the request was cancelled; retry with the same client_event_id")
 	}
 	h.log.Error("mcp report gap", "err", err)
+	if !gaps.Transient(err) {
+		return errors.New("internal_error: gap could not be recorded")
+	}
 	return errors.New("store_unavailable: gap could not be recorded; retry with the same client_event_id")
 }
 
