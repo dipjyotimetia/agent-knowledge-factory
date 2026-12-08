@@ -269,10 +269,8 @@ type assembler struct {
 const widestStatus = StatusConflicting
 
 func appendUnique(list []string, v string) []string {
-	for _, x := range list {
-		if x == v {
-			return list
-		}
+	if slices.Contains(list, v) {
+		return list
 	}
 	return append(list, v)
 }
@@ -512,8 +510,8 @@ func resolveLink(prefix, dir, target string) (string, bool) {
 		target = target[:i]
 	}
 	var clean string
-	if strings.HasPrefix(target, "/") {
-		clean = path.Clean(strings.TrimPrefix(target, "/"))
+	if after, ok := strings.CutPrefix(target, "/"); ok {
+		clean = path.Clean(after)
 	} else {
 		clean = path.Clean(path.Join(dir, target))
 	}
@@ -562,7 +560,7 @@ func (a *assembler) finish(policyVersion string) {
 	// BudgetUsed is the estimate of the bundle that carries it: find the value
 	// that is its own estimate.
 	n := 0
-	for i := 0; i < 4; i++ {
+	for range 4 {
 		b.BudgetUsed = n
 		m := jsonTokens(*b)
 		if m == n {

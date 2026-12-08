@@ -72,7 +72,7 @@ func (f *controlFixture) publishAfterWithdrawal(t *testing.T) Baseline {
 	if _, err := f.svc.RequestRelease(ctx, Request{Trigger: "reconcile"}); err != nil {
 		t.Fatal(err)
 	}
-	for i := 0; i < 5; i++ {
+	for range 5 {
 		done, err := f.svc.Process(ctx)
 		if !done {
 			break

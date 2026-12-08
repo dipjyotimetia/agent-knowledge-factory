@@ -39,7 +39,7 @@ func TestServeHTTPWaitsForInFlightRequests(t *testing.T) {
 	go func() {
 		var resp *http.Response
 		var err error
-		for i := 0; i < 100; i++ { // the listener may need a moment
+		for range 100 { // the listener may need a moment
 			resp, err = http.Get("http://" + addr + "/")
 			if err == nil {
 				break

@@ -208,7 +208,7 @@ func Test27BMixedFailureReasonsStayUncertain(t *testing.T) {
 	envs := late.Envelopes("")
 	for i := range envs {
 		envs[i].ClientEventID = "late-" + envs[i].ClientEventID
-		envs[i].Sequence = ptr(*envs[i].Sequence + 100)
+		envs[i].Sequence = new(*envs[i].Sequence + 100)
 		envs[i].OccurredAt = learningtest.Base.Add(5 * time.Minute).Add(time.Duration(*envs[i].Sequence) * time.Second).Format(time.RFC3339Nano)
 	}
 	ingestEnvelopes(t, r2, "qe-1", envs[1:2])
@@ -326,13 +326,11 @@ func Test27CRestartAndConcurrencyAreIdempotent(t *testing.T) {
 	start := make(chan struct{})
 	errs := make([]error, 4)
 	for i := range errs {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
+		wg.Go(func() {
 			svc := r2.newService()
 			<-start
 			_, errs[i] = svc.Scan(context.Background())
-		}()
+		})
 	}
 	close(start)
 	wg.Wait()

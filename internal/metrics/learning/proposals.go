@@ -129,7 +129,7 @@ func (s *Service) curatorCost(ctx context.Context, q *conn, w *window) (Metric, 
 		count("merged_proposals", merged), count("merged_proposals_with_known_usage", known),
 		count("merged_proposals_missing_usage", merged-known),
 		count("known_input_tokens", in), count("known_output_tokens", out),
-		{Name: "known_tokens_per_accepted", Unit: "tokens", Value: ratio(in+out, known), Numerator: i64(in + out), Denominator: i64(known)},
+		{Name: "known_tokens_per_accepted", Unit: "tokens", Value: ratio(in+out, known), Numerator: new(in + out), Denominator: new(known)},
 	}
 	t := w.cfg.Tariff
 	switch {
@@ -141,9 +141,9 @@ func (s *Service) curatorCost(ctx context.Context, q *conn, w *window) (Metric, 
 		m.Status, m.Reason = StatusInsufficientData, ReasonUsageIncomplete
 	default:
 		total := (in*t.InputMicrosPer1K + out*t.OutputMicrosPer1K) / 1000
-		m.Numerator, m.Denominator, m.Value = i64(total), i64(merged), ratio(total, merged)
+		m.Numerator, m.Denominator, m.Value = new(total), new(merged), ratio(total, merged)
 		m.Status, m.Reason = w.statusFor(merged, w.cfg.MinSample)
-		m.Details = append(m.Details, Detail{Name: "priced_total_micros", Unit: unitMicros, Value: f64(float64(total)),
+		m.Details = append(m.Details, Detail{Name: "priced_total_micros", Unit: unitMicros, Value: new(float64(total)),
 			Note: fmt.Sprintf("tariff %s in %s", t.Version, t.Currency)})
 	}
 	if t != nil {

@@ -111,10 +111,7 @@ func (c *Connector) authorize(ctx context.Context) error {
 		return ingestion.ErrUnauthorized
 	}
 	c.token = tok.AccessToken
-	ttl := time.Duration(tok.ExpiresIn) * time.Second
-	if ttl < time.Minute {
-		ttl = time.Minute
-	}
+	ttl := max(time.Duration(tok.ExpiresIn)*time.Second, time.Minute)
 	c.exp = c.now().Add(ttl - 30*time.Second)
 	return nil
 }

@@ -397,12 +397,10 @@ func safeActivityError(err error) error {
 // embeddings, the GitHub App token and branch-protection reads) are still
 // matched by text until they expose a typed status.
 func permissionDenied(err error) bool {
-	var provider curator.ProviderError
-	if errors.As(err, &provider) {
+	if provider, ok := errors.AsType[curator.ProviderError](err); ok {
 		return provider.ProviderStatus() == http.StatusForbidden
 	}
-	var forge *publish.HTTPError
-	if errors.As(err, &forge) {
+	if forge, ok := errors.AsType[*publish.HTTPError](err); ok {
 		return forge.Status == http.StatusForbidden
 	}
 	msg := err.Error()

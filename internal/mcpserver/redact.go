@@ -100,12 +100,10 @@ func vetted[In, Out any](h mcp.ToolHandlerFor[In, Out]) mcp.ToolHandlerFor[In, O
 		if err == nil {
 			return res, out, nil
 		}
-		var rpc *jsonrpc.Error
-		if errors.As(err, &rpc) {
+		if _, ok := errors.AsType[*jsonrpc.Error](err); ok {
 			return res, out, err
 		}
-		var te *toolError
-		if errors.As(err, &te) {
+		if te, ok := errors.AsType[*toolError](err); ok {
 			return res, out, te
 		}
 		return res, out, errInternal
@@ -257,13 +255,11 @@ func redactRPCError(err error) error {
 		return err
 	}
 	// A server-written error is sent without any wrapper around it.
-	var te *toolError
-	if errors.As(err, &te) {
+	if te, ok := errors.AsType[*toolError](err); ok {
 		return te
 	}
 	code := int64(jsonrpc.CodeInternalError)
-	var wrapped *jsonrpc.Error
-	if errors.As(err, &wrapped) {
+	if wrapped, ok := errors.AsType[*jsonrpc.Error](err); ok {
 		code = wrapped.Code
 	}
 	if code == jsonrpc.CodeInvalidParams {

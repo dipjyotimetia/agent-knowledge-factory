@@ -493,10 +493,5 @@ func (v *run) registry(p string) {
 func parseDate(s string) (time.Time, error) { return time.Parse(dateLayout, s) }
 
 func contains(list []string, s string) bool {
-	for _, item := range list {
-		if item == s {
-			return true
-		}
-	}
-	return false
+	return slices.Contains(list, s)
 }

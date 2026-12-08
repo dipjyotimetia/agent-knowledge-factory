@@ -249,7 +249,7 @@ func normalize(opt *Options) error {
 		opt.Prefix = DefaultPrefix
 	}
 	opt.Prefix = strings.Trim(filepath.ToSlash(opt.Prefix), "/")
-	for _, seg := range strings.Split(opt.Prefix, "/") {
+	for seg := range strings.SplitSeq(opt.Prefix, "/") {
 		if seg == "" || slug(seg) != seg {
 			return fmt.Errorf("import: prefix segment %q must be lowercase letters, digits and dashes", seg)
 		}
@@ -584,8 +584,7 @@ func convert(opt Options, c candidate) (Item, *Skip) {
 }
 
 func reason(err error) string {
-	var re *textextract.RejectedError
-	if errors.As(err, &re) {
+	if re, ok := errors.AsType[*textextract.RejectedError](err); ok {
 		return re.Reason
 	}
 	return "extract"

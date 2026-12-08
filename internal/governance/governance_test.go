@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -94,7 +95,7 @@ func Test33AOverlappingValuesMakeOneConflictAndOneGap(t *testing.T) {
 	if err != nil || cres.CandidatesCreated != 1 || cres.BecameEligible != 1 {
 		t.Fatalf("conflict scan %+v %v", cres, err)
 	}
-	for i := 0; i < 2; i++ {
+	for range 2 {
 		if again, err := svc.ScanConflicts(ctx); err != nil || again.Read != 0 {
 			t.Fatalf("repeat conflict scan %+v %v", again, err)
 		}
@@ -284,12 +285,7 @@ func Test33CSchedulerReviewTasksAndExpiry(t *testing.T) {
 }
 
 func contains(list []string, want string) bool {
-	for _, v := range list {
-		if v == want {
-			return true
-		}
-	}
-	return false
+	return slices.Contains(list, want)
 }
 
 // 33-C: an item that was never reviewed by a person has no last_reviewed, and
@@ -528,14 +524,12 @@ func Test33FConcurrentScansAreIdempotent(t *testing.T) {
 	gate := make(chan struct{})
 	var wg sync.WaitGroup
 	errs := make(chan error, workers)
-	for i := 0; i < workers; i++ {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
+	for range workers {
+		wg.Go(func() {
 			<-gate
 			_, err := r.store().Scan(context.Background())
 			errs <- err
-		}()
+		})
 	}
 	close(gate)
 	wg.Wait()

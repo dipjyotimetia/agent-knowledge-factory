@@ -201,7 +201,7 @@ func Test37B_RejectedBeforeToolInvocation(t *testing.T) {
 			if strings.Contains(body, good) || strings.Contains(body, c.token) && c.token != "" {
 				t.Fatal("the response echoed a token")
 			}
-			if resp.StatusCode == 401 || c.code == "insufficient_scope" {
+			if resp.StatusCode == http.StatusUnauthorized || c.code == "insufficient_scope" {
 				www := resp.Header.Get("WWW-Authenticate")
 				if !strings.HasPrefix(www, "Bearer") || !strings.Contains(www, `resource_metadata="https://akf.test/.well-known/oauth-protected-resource/mcp"`) {
 					t.Fatalf("WWW-Authenticate = %q", www)
@@ -223,7 +223,7 @@ func Test37B_RejectedBeforeToolInvocation(t *testing.T) {
 	req := r.req(http.MethodPost, good, callSearch)
 	req.Header.Set("Origin", "https://app.example")
 	req.Host = publicHost + ":443"
-	if resp, body := r.do(req); resp.StatusCode != 200 {
+	if resp, body := r.do(req); resp.StatusCode != http.StatusOK {
 		t.Fatalf("allowlisted origin: %d %s", resp.StatusCode, body)
 	}
 	if got := r.remote.Stats()["unauthenticated"]; got < 8 {
@@ -239,14 +239,14 @@ func Test37B_MethodsAndStreams(t *testing.T) {
 	good := r.token("agent-a")
 	for _, method := range []string{http.MethodGet, http.MethodDelete, http.MethodPut, http.MethodPatch, http.MethodOptions, http.MethodHead} {
 		resp, _ := r.do(r.req(method, "", ""))
-		if resp.StatusCode != 401 {
+		if resp.StatusCode != http.StatusUnauthorized {
 			t.Fatalf("unauthenticated %s = %d", method, resp.StatusCode)
 		}
 		req := r.req(method, good, "")
 		req.Header.Set("Accept", "text/event-stream")
 		req.Header.Set("Last-Event-ID", "stream_1")
 		resp, _ = r.do(req)
-		if resp.StatusCode != 405 || resp.Header.Get("Allow") != "POST" {
+		if resp.StatusCode != http.StatusMethodNotAllowed || resp.Header.Get("Allow") != "POST" {
 			t.Fatalf("%s = %d allow=%q", method, resp.StatusCode, resp.Header.Get("Allow"))
 		}
 		for h := range resp.Header {
@@ -265,12 +265,12 @@ func Test37B_UnsupportedMethodAndTool(t *testing.T) {
 	call := func(body string) map[string]any {
 		resp, raw := r.do(r.req(http.MethodPost, good, body))
 		var out map[string]any
-		if resp.StatusCode == 400 {
+		if resp.StatusCode == http.StatusBadRequest {
 			// The SDK refuses a method the server does not implement before
 			// it reaches any handler.
 			return map[string]any{"error": raw}
 		}
-		if resp.StatusCode != 200 {
+		if resp.StatusCode != http.StatusOK {
 			t.Fatalf("status %d: %s", resp.StatusCode, raw)
 		}
 		if err := json.Unmarshal([]byte(raw), &out); err != nil {
@@ -316,7 +316,7 @@ func Test37B_UnsupportedProtocolVersionHeader(t *testing.T) {
 	for _, version := range []string{"2024-11-05", "2025-03-26", "1999-01-01"} {
 		req := r.req(http.MethodPost, good, callSearch)
 		req.Header.Set("MCP-Protocol-Version", version)
-		if resp, body := r.do(req); resp.StatusCode != 400 {
+		if resp, body := r.do(req); resp.StatusCode != http.StatusBadRequest {
 			t.Fatalf("version %s = %d %s", version, resp.StatusCode, body)
 		}
 	}
@@ -324,7 +324,7 @@ func Test37B_UnsupportedProtocolVersionHeader(t *testing.T) {
 	req := r.req(http.MethodPost, good, callSearch)
 	req.Header.Set("MCP-Protocol-Version", "2026-07-28")
 	resp, body := r.do(req)
-	if resp.StatusCode == 200 && strings.Contains(body, `"results"`) {
+	if resp.StatusCode == http.StatusOK && strings.Contains(body, `"results"`) {
 		t.Fatalf("an unpinned protocol revision reached a tool: %s", body)
 	}
 	if r.store.readCount() != 0 {
@@ -381,16 +381,14 @@ func Test37G_WorkspaceAndActorFromCredentialOnly(t *testing.T) {
 		actor string
 	}{{a, wsA, "actor-a"}, {b, wsB, "actor-b"}} {
 		for i := range 10 {
-			wg.Add(1)
-			go func() {
-				defer wg.Done()
+			wg.Go(func() {
 				id := c.actor + "-" + itoa(i)
 				res, err := callTool(t, c.s, "knowledge.report_gap", map[string]any{
 					"agent_run_id": "r", "task_kind": "t", "category": "stale-instruction", "summary": "s", "observed": "o", "expected": "e", "client_event_id": id})
 				if err != nil || res.IsError {
 					t.Errorf("report: %v", err)
 				}
-			}()
+			})
 		}
 	}
 	wg.Wait()
@@ -684,13 +682,13 @@ func Test37D_RateLimitPerActor(t *testing.T) {
 		return resp
 	}
 	for i := range 3 {
-		if resp := send(a); resp.StatusCode != 200 {
+		if resp := send(a); resp.StatusCode != http.StatusOK {
 			t.Fatalf("call %d = %d", i, resp.StatusCode)
 		}
 	}
 	before := r.store.readCount()
 	resp := send(a)
-	if resp.StatusCode != 429 || resp.Header.Get("Retry-After") == "" {
+	if resp.StatusCode != http.StatusTooManyRequests || resp.Header.Get("Retry-After") == "" {
 		t.Fatalf("over quota = %d retry-after=%q", resp.StatusCode, resp.Header.Get("Retry-After"))
 	}
 	if r.store.readCount() != before {
@@ -698,19 +696,19 @@ func Test37D_RateLimitPerActor(t *testing.T) {
 	}
 	// Listing tools and initializing are not tool calls and are not counted.
 	for range 5 {
-		if resp, _ := r.do(r.req(http.MethodPost, a, rpc(1, "tools/list", ""))); resp.StatusCode != 200 {
+		if resp, _ := r.do(r.req(http.MethodPost, a, rpc(1, "tools/list", ""))); resp.StatusCode != http.StatusOK {
 			t.Fatalf("tools/list = %d", resp.StatusCode)
 		}
 	}
 	// Another actor in the same workspace has its own quota.
-	if resp := send(a2); resp.StatusCode != 200 {
+	if resp := send(a2); resp.StatusCode != http.StatusOK {
 		t.Fatalf("another actor was limited: %d", resp.StatusCode)
 	}
 	r.clock.Advance(21 * time.Second) // one token at 3 per minute
-	if resp := send(a); resp.StatusCode != 200 {
+	if resp := send(a); resp.StatusCode != http.StatusOK {
 		t.Fatalf("quota did not refill: %d", resp.StatusCode)
 	}
-	if resp := send(a); resp.StatusCode != 429 {
+	if resp := send(a); resp.StatusCode != http.StatusTooManyRequests {
 		t.Fatalf("refill was larger than the rate: %d", resp.StatusCode)
 	}
 	// A repeated or case-variant routing key is refused: the quota parser and
@@ -736,19 +734,17 @@ func Test37D_ConcurrencyLimit(t *testing.T) {
 	a := r.token("agent-a")
 	var wg sync.WaitGroup
 	for range 2 {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
+		wg.Go(func() {
 			resp, _ := r.do(r.req(http.MethodPost, a, callSearch))
-			if resp.StatusCode != 200 {
+			if resp.StatusCode != http.StatusOK {
 				t.Errorf("held call = %d", resp.StatusCode)
 			}
-		}()
+		})
 	}
 	<-r.store.inside
 	<-r.store.inside
 	resp, body := r.do(r.req(http.MethodPost, a, callSearch))
-	if resp.StatusCode != 429 || !strings.Contains(body, "too_many_requests") {
+	if resp.StatusCode != http.StatusTooManyRequests || !strings.Contains(body, "too_many_requests") {
 		t.Fatalf("third call = %d %s", resp.StatusCode, body)
 	}
 	// Another actor is unaffected.
@@ -763,7 +759,7 @@ func Test37D_ConcurrencyLimit(t *testing.T) {
 		t.Fatalf("another actor = %d", code)
 	}
 	wg.Wait()
-	if resp, _ := r.do(r.req(http.MethodPost, a, callSearch)); resp.StatusCode != 200 {
+	if resp, _ := r.do(r.req(http.MethodPost, a, callSearch)); resp.StatusCode != http.StatusOK {
 		t.Fatalf("a freed slot was not reusable: %d", resp.StatusCode)
 	}
 	if n := r.remote.InFlight(); n != 0 {
@@ -779,7 +775,7 @@ func Test37D_StaleSessionAndRecovery(t *testing.T) {
 	req := r.req(http.MethodPost, good, rpc(1, "tools/list", ""))
 	req.Header.Set("Mcp-Session-Id", "expired-session")
 	resp, body := r.do(req)
-	if resp.StatusCode != 404 || !strings.Contains(body, "session_not_found") {
+	if resp.StatusCode != http.StatusNotFound || !strings.Contains(body, "session_not_found") {
 		t.Fatalf("stale session = %d %s", resp.StatusCode, body)
 	}
 	s := r.connect(good)
@@ -789,7 +785,7 @@ func Test37D_StaleSessionAndRecovery(t *testing.T) {
 	// A session id never substitutes for a token.
 	req = r.req(http.MethodPost, "", rpc(1, "tools/list", ""))
 	req.Header.Set("Mcp-Session-Id", "expired-session")
-	if resp, _ := r.do(req); resp.StatusCode != 401 {
+	if resp, _ := r.do(req); resp.StatusCode != http.StatusUnauthorized {
 		t.Fatalf("session id alone = %d", resp.StatusCode)
 	}
 }
@@ -800,7 +796,7 @@ func Test37D_RequestSizeLimit(t *testing.T) {
 	good := r.token("agent-a")
 	big := `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"knowledge.search","arguments":{"query":"` + strings.Repeat("x", 4096) + `"}}}`
 	resp, body := r.do(r.req(http.MethodPost, good, big))
-	if resp.StatusCode != 413 || !strings.Contains(body, "payload_too_large") {
+	if resp.StatusCode != http.StatusRequestEntityTooLarge || !strings.Contains(body, "payload_too_large") {
 		t.Fatalf("content-length = %d %s", resp.StatusCode, body)
 	}
 	req := r.req(http.MethodPost, good, "")
@@ -808,7 +804,7 @@ func Test37D_RequestSizeLimit(t *testing.T) {
 	req.ContentLength = -1
 	req.TransferEncoding = []string{"chunked"}
 	resp, _ = r.do(req)
-	if resp.StatusCode != 413 {
+	if resp.StatusCode != http.StatusRequestEntityTooLarge {
 		t.Fatalf("chunked = %d", resp.StatusCode)
 	}
 	if r.store.readCount() != 0 {
@@ -825,7 +821,7 @@ func Test37E_ProtocolConformance(t *testing.T) {
 	init := func(version string) map[string]any {
 		resp, raw := r.do(r.req(http.MethodPost, good, rpc(1, "initialize",
 			`{"protocolVersion":"`+version+`","capabilities":{},"clientInfo":{"name":"c","version":"1"}}`)))
-		if resp.StatusCode != 200 || resp.Header.Get("Mcp-Session-Id") != "" || !strings.HasPrefix(resp.Header.Get("Content-Type"), "application/json") {
+		if resp.StatusCode != http.StatusOK || resp.Header.Get("Mcp-Session-Id") != "" || !strings.HasPrefix(resp.Header.Get("Content-Type"), "application/json") {
 			t.Fatalf("initialize %s: %d session=%q type=%q", version, resp.StatusCode, resp.Header.Get("Mcp-Session-Id"), resp.Header.Get("Content-Type"))
 		}
 		var out struct {
@@ -861,29 +857,29 @@ func Test37E_ProtocolConformance(t *testing.T) {
 	}
 	// Methods behave as JSON-RPC requires.
 	resp, raw := r.do(r.req(http.MethodPost, good, rpc(7, "ping", "")))
-	if resp.StatusCode != 200 || !strings.Contains(raw, `"id":7`) || !strings.Contains(raw, `"result"`) {
+	if resp.StatusCode != http.StatusOK || !strings.Contains(raw, `"id":7`) || !strings.Contains(raw, `"result"`) {
 		t.Fatalf("ping = %d %s", resp.StatusCode, raw)
 	}
 	resp, _ = r.do(r.req(http.MethodPost, good, `{"jsonrpc":"2.0","method":"notifications/initialized"}`))
-	if resp.StatusCode != 202 {
+	if resp.StatusCode != http.StatusAccepted {
 		t.Fatalf("notification = %d", resp.StatusCode)
 	}
 	resp, raw = r.do(r.req(http.MethodPost, good, rpc(8, "resources/templates/list", "")))
-	if resp.StatusCode != 200 || !strings.Contains(raw, "kb://{authority}/{+path}") {
+	if resp.StatusCode != http.StatusOK || !strings.Contains(raw, "kb://{authority}/{+path}") {
 		t.Fatalf("templates = %d %s", resp.StatusCode, raw)
 	}
 	resp, raw = r.do(r.req(http.MethodPost, good, rpc(9, "unknown/method", "")))
-	if resp.StatusCode != 400 && !strings.Contains(raw, "-32601") {
+	if resp.StatusCode != http.StatusBadRequest && !strings.Contains(raw, "-32601") {
 		t.Fatalf("unknown method = %d %s", resp.StatusCode, raw)
 	}
 	resp, _ = r.do(r.req(http.MethodPost, good, `{"jsonrpc":"2.0","id":1,"method":"tools/list"`))
-	if resp.StatusCode != 400 {
+	if resp.StatusCode != http.StatusBadRequest {
 		t.Fatalf("truncated json = %d", resp.StatusCode)
 	}
 	// Accept must allow both representations, per the transport.
 	req := r.req(http.MethodPost, good, rpc(1, "tools/list", ""))
 	req.Header.Set("Accept", "text/html")
-	if resp, _ := r.do(req); resp.StatusCode != 400 {
+	if resp, _ := r.do(req); resp.StatusCode != http.StatusBadRequest {
 		t.Fatalf("bad accept = %d", resp.StatusCode)
 	}
 }
@@ -897,7 +893,7 @@ func Test37E_ProtectedResourceMetadata(t *testing.T) {
 		req, _ := http.NewRequest(http.MethodGet, r.srv.URL+path, nil)
 		req.Host = publicHost
 		resp, body := r.do(req)
-		if resp.StatusCode != 200 {
+		if resp.StatusCode != http.StatusOK {
 			t.Fatalf("%s = %d", path, resp.StatusCode)
 		}
 		var meta struct {
@@ -924,12 +920,12 @@ func Test37E_ProtectedResourceMetadata(t *testing.T) {
 	}
 	req, _ := http.NewRequest(http.MethodGet, r.srv.URL+"/.well-known/oauth-protected-resource", nil)
 	req.Host = "evil.test"
-	if resp, _ := r.do(req); resp.StatusCode != 404 {
+	if resp, _ := r.do(req); resp.StatusCode != http.StatusNotFound {
 		t.Fatalf("foreign host = %d", resp.StatusCode)
 	}
 	req, _ = http.NewRequest(http.MethodPost, r.srv.URL+"/.well-known/oauth-protected-resource", nil)
 	req.Host = publicHost
-	if resp, _ := r.do(req); resp.StatusCode != 405 {
+	if resp, _ := r.do(req); resp.StatusCode != http.StatusMethodNotAllowed {
 		t.Fatalf("POST metadata = %d", resp.StatusCode)
 	}
 }
@@ -941,7 +937,7 @@ func Test37E_UntrustedPeerCannotClaimHTTPS(t *testing.T) {
 		c.TLS.TrustedProxies = []string{"10.1.2.3"} // the test client is 127.0.0.1
 	})
 	resp, _ := r.do(r.req(http.MethodPost, r.token("agent-a"), callSearch))
-	if resp.StatusCode != 403 {
+	if resp.StatusCode != http.StatusForbidden {
 		t.Fatalf("an untrusted peer asserting X-Forwarded-Proto: https got %d", resp.StatusCode)
 	}
 	if r.store.readCount() != 0 {

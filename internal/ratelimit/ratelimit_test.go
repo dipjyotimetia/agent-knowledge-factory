@@ -9,7 +9,7 @@ import (
 func TestLimiterRefillsAndReportsWait(t *testing.T) {
 	now := time.Unix(1_700_000_000, 0)
 	l := NewLimiter(2, func() time.Time { return now })
-	for i := 0; i < 2; i++ {
+	for i := range 2 {
 		if _, ok := l.Allow("a"); !ok {
 			t.Fatalf("call %d refused", i)
 		}
@@ -36,7 +36,7 @@ func TestLimiterSweepKeepsActiveBuckets(t *testing.T) {
 	if _, ok := l.Allow("busy"); !ok {
 		t.Fatal("first call refused")
 	}
-	for i := 0; i < maxIdleBuckets; i++ {
+	for i := range maxIdleBuckets {
 		l.buckets[fmt.Sprintf("idle-%d", i)] = &bucket{tokens: 1, at: now}
 	}
 	if _, ok := l.Allow("new"); !ok {
@@ -55,7 +55,7 @@ func TestLimiterSweepKeepsActiveBuckets(t *testing.T) {
 func TestLimiterSweepIsThrottled(t *testing.T) {
 	now := time.Unix(1_700_000_000, 0)
 	l := NewLimiter(1, func() time.Time { return now })
-	for i := 0; i < maxIdleBuckets; i++ {
+	for i := range maxIdleBuckets {
 		l.buckets[fmt.Sprintf("active-%d", i)] = &bucket{tokens: 0, at: now}
 	}
 	if _, ok := l.Allow("first"); !ok {
@@ -65,7 +65,7 @@ func TestLimiterSweepIsThrottled(t *testing.T) {
 		t.Fatalf("first sweep: last=%v buckets=%d", l.lastSweep, len(l.buckets))
 	}
 	// Full buckets added now are not dropped before the interval passes.
-	for i := 0; i < 10; i++ {
+	for i := range 10 {
 		l.buckets[fmt.Sprintf("full-%d", i)] = &bucket{tokens: 1, at: now}
 	}
 	now = now.Add(sweepInterval / 2)

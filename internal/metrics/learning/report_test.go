@@ -264,7 +264,7 @@ func Test36FUnavailableDatabaseIsNotSuccess(t *testing.T) {
 func Test36FRecomputationIsDeterministic(t *testing.T) {
 	r := newRig(t, 60)
 	a := normalised(t, r.compute(func(p *learning.Params) { p.Breakdown = learning.ByRelease }))
-	for n := 0; n < 3; n++ {
+	for n := range 3 {
 		if b := normalised(t, r.compute(func(p *learning.Params) { p.Breakdown = learning.ByRelease })); a != b {
 			t.Fatalf("recomputation %d differs", n)
 		}

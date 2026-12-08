@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
 	"os"
 	"path/filepath"
 	"strings"
@@ -73,16 +74,12 @@ func (s *Steps) vetProposedSkills(ctx context.Context, prepared Prepared) error 
 		return nil
 	}
 	proposed := make(map[string]string, len(prepared.Files))
-	for path, body := range prepared.Files {
-		proposed[path] = body
-	}
+	maps.Copy(proposed, prepared.Files)
 	changed, _, err := proposalEdits(prepared)
 	if err != nil {
 		return err
 	}
-	for path, body := range changed {
-		proposed[path] = body
-	}
+	maps.Copy(proposed, changed)
 	root, err := os.MkdirTemp("", "akf-skill-vet-")
 	if err != nil {
 		return err

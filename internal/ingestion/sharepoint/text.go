@@ -33,8 +33,7 @@ func ExtractPDF(raw []byte, limit int) (string, error) {
 // rejected maps a shared extractor refusal onto the connector contract's
 // ErrContentRejected, keeping the same fixed reason text.
 func rejected(err error) error {
-	var re *textextract.RejectedError
-	if errors.As(err, &re) {
+	if re, ok := errors.AsType[*textextract.RejectedError](err); ok {
 		return fmt.Errorf("%w: %s", ingestion.ErrContentRejected, re.Reason)
 	}
 	return err

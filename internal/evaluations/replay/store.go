@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -459,7 +460,7 @@ const maxReservations = 2
 // Reserve records one model call of a trial, within maxReservations.
 func (r storeRecorder) Reserve(ctx context.Context, k TrialKey, digest string) error {
 	return r.s.DB.WithWorkspace(ctx, r.s.Workspace, func(ctx context.Context, tx pgx.Tx) error {
-		if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended($1, 0))`, r.id+"/"+k.CaseID+"/"+k.Arm+"/"+fmt.Sprint(k.Trial)); err != nil {
+		if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended($1, 0))`, r.id+"/"+k.CaseID+"/"+k.Arm+"/"+strconv.Itoa(k.Trial)); err != nil {
 			return err
 		}
 		var n int

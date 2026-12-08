@@ -58,7 +58,7 @@ func Test29DDiffMissingFilesAndLargeInput(t *testing.T) {
 		t.Fatalf("deleted file: %+v", got)
 	}
 	var a, b strings.Builder
-	for i := 0; i < 900; i++ {
+	for i := range 900 {
 		a.WriteString("old line " + strings.Repeat("x", i%7) + "\n")
 		b.WriteString("new line " + strings.Repeat("y", i%5) + "\n")
 	}

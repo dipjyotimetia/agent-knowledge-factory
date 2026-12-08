@@ -81,7 +81,7 @@ func Test36EDefaultInstrumentsRejectIdentifiers(t *testing.T) {
 	if !strings.Contains(out.String(), `result="other"`) {
 		t.Errorf("an unexpected value must be recorded as other:\n%s", out.String())
 	}
-	for _, line := range strings.Split(out.String(), "\n") {
+	for line := range strings.SplitSeq(out.String(), "\n") {
 		if strings.HasPrefix(line, "#") || line == "" {
 			continue
 		}

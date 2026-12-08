@@ -110,12 +110,8 @@ func blockPresence(text string) (start int, has bool, end int) {
 // id. Only files that mention data_access are parsed.
 func duplicateContractIDs(base, changed map[string]string, pol dataaccess.Policy) *Violation {
 	final := map[string]string{}
-	for p, text := range base {
-		final[p] = text
-	}
-	for p, text := range changed {
-		final[p] = text
-	}
+	maps.Copy(final, base)
+	maps.Copy(final, changed)
 	paths := make([]string, 0, len(final))
 	for p, text := range final {
 		if strings.HasSuffix(p, ".md") && strings.Contains(text, dataaccess.FrontmatterKey+":") {
@@ -394,9 +390,7 @@ func (c descriptorCandidate) build(files map[string]string, pol dataaccess.Polic
 		return builtContract{}, "source-unpinned"
 	}
 	raw := map[string]any{}
-	for k, v := range c.raw {
-		raw[k] = v
-	}
+	maps.Copy(raw, c.raw)
 	for _, k := range serverAssigned {
 		delete(raw, k)
 	}

@@ -340,10 +340,8 @@ func Resolve(resource string, conns []Connection, known func(sourceID, location 
 			}
 		case "notion":
 			id := strings.TrimPrefix(location, "notion://")
-			for _, root := range c.Scope.Roots {
-				if root == id {
-					return Ref{SourceID: c.SourceID, Location: location}, true
-				}
+			if slices.Contains(c.Scope.Roots, id) {
+				return Ref{SourceID: c.SourceID, Location: location}, true
 			}
 			if c.Mode == "tracked" && known != nil && known(c.SourceID, location) {
 				return Ref{SourceID: c.SourceID, Location: location}, true

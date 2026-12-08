@@ -162,7 +162,7 @@ func runScenarioA(t *testing.T, r *showRig) {
 		rec.Safety("A-05-invisible-before-merge", "before the merge the active release, search and pointer are unchanged and the PR is not published knowledge",
 			strings.Contains(r.servedBody(lifecycleURI), "`movementId`") && !strings.Contains(r.servedBody(lifecycleURI), "`eventId`") &&
 				hold.SHA == base.SHA && hold.ReleaseID == base.ReleaseID && hold.Generation == base.Generation && !r.searchHas("eventId deduplicate", "kb://exec/candidate"),
-			fmt.Sprintf("active=%s", short12(hold.SHA)))
+			"active="+short12(hold.SHA))
 
 		// Restart at a durable boundary: a new connection pool and new service
 		// values, as a restarted worker has, and the same open request again.

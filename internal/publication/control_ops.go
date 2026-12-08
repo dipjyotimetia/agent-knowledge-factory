@@ -181,8 +181,7 @@ func (c *Control) findSafe(ctx context.Context, exclude []string, generation int
 		if err == nil {
 			return plan, true, nil
 		}
-		var target *TargetError
-		if !errors.As(err, &target) {
+		if _, ok := errors.AsType[*TargetError](err); !ok {
 			failures = append(failures, fmt.Errorf("revalidate %s: %w", sha, err))
 		}
 	}

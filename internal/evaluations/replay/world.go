@@ -2,7 +2,6 @@ package replay
 
 import (
 	"encoding/json"
-	"fmt"
 	"maps"
 	"slices"
 	"sync"
@@ -234,7 +233,7 @@ func registerFixture(f Fixture) {
 	fixtureMu.Lock()
 	defer fixtureMu.Unlock()
 	if _, dup := fixtures[f.ID]; dup {
-		panic(fmt.Sprintf("replay: duplicate fixture %s", f.ID))
+		panic("replay: duplicate fixture " + f.ID)
 	}
 	fixtures[f.ID] = f
 }

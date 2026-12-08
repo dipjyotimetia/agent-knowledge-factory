@@ -196,7 +196,7 @@ func SafeTreePath(name string) bool {
 	if name == "" || len(name) > 512 || !utf8.ValidString(name) || path.Clean(name) != name || strings.HasPrefix(name, "/") || strings.ContainsAny(name, "\\:\x00\r\n") {
 		return false
 	}
-	for _, segment := range strings.Split(name, "/") {
+	for segment := range strings.SplitSeq(name, "/") {
 		if segment == "." || segment == ".." || strings.EqualFold(segment, ".git") {
 			return false
 		}

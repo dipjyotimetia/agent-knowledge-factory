@@ -79,8 +79,7 @@ func Parse(raw any) (Contract, []Finding) {
 }
 
 func typeError(err error) string {
-	var ute *json.UnmarshalTypeError
-	if errors.As(err, &ute) {
+	if ute, ok := errors.AsType[*json.UnmarshalTypeError](err); ok {
 		field := ute.Field
 		if !pathSafe(field) {
 			field = "?"

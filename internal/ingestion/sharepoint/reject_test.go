@@ -94,7 +94,7 @@ func TestSitePagesPastLimitAreNotDropped(t *testing.T) {
 	cursor, _ := json.Marshal(map[string]any{"phase": "pages", "full": true})
 	cur := ingestion.Cursor(cursor)
 	seen := map[string]bool{}
-	for i := 0; i < 10; i++ {
+	for range 10 {
 		page, err := conn.Discover(t.Context(), ingestion.Scope{}, cur, 50)
 		if err != nil {
 			t.Fatal(err)

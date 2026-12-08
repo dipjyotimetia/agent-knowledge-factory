@@ -142,8 +142,7 @@ func (b *mcpBackend) fail(ctx context.Context, op Op, holder *failureHolder, err
 	if ctx.Err() != nil {
 		return ctx.Err()
 	}
-	var rpc *jsonrpc.Error
-	if errors.As(err, &rpc) {
+	if rpc, ok := errors.AsType[*jsonrpc.Error](err); ok {
 		if op == OpSubmitEvents && rpc.Code == -32602 && strings.Contains(rpc.Message, "unknown tool") {
 			// The service registers experience.submit_events only when
 			// ingestion is on: REST answers the same state 503 experience_disabled.

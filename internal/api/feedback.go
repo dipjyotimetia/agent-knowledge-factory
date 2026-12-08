@@ -50,8 +50,7 @@ type dismissalRequest struct {
 
 func decodeStrict(w http.ResponseWriter, r *http.Request, into any) bool {
 	raw, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxFeedbackBody))
-	var tooLarge *http.MaxBytesError
-	if errors.As(err, &tooLarge) {
+	if _, ok := errors.AsType[*http.MaxBytesError](err); ok {
 		writeCoded(w, http.StatusRequestEntityTooLarge, "payload_too_large", "feedback request is too large")
 		return false
 	}

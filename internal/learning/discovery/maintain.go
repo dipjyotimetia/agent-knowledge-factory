@@ -113,12 +113,7 @@ func DismissReasons() []string {
 }
 
 func validDismissReason(code string) bool {
-	for _, r := range DismissReasons() {
-		if r == code {
-			return true
-		}
-	}
-	return false
+	return slices.Contains(DismissReasons(), code)
 }
 
 // Dismiss records an operator decision that a candidate is not worth a gap.

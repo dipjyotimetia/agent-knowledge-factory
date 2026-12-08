@@ -148,7 +148,7 @@ func TestRateLimitPerActor(t *testing.T) {
 	s.now = func() time.Time { mu.Lock(); defer mu.Unlock(); return now }
 	s.SetRateLimit(2, 0)
 	h := s.Handler()
-	for i := 0; i < 2; i++ {
+	for i := range 2 {
 		if rec := serve(h, "GET /v1/workspace", "agent", ""); rec.Code == http.StatusTooManyRequests {
 			t.Fatalf("call %d limited", i)
 		}

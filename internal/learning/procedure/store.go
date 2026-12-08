@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"slices"
 	"time"
 
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/learning"
@@ -234,12 +235,7 @@ func ResolveReasons() []string {
 }
 
 func validReason(code string) bool {
-	for _, r := range ResolveReasons() {
-		if r == code {
-			return true
-		}
-	}
-	return false
+	return slices.Contains(ResolveReasons(), code)
 }
 
 func errorf(format string, args ...any) error { return fmt.Errorf(format, args...) }

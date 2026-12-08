@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -87,7 +88,7 @@ traces:
 		t.Fatalf("re-import = %q %v", out, err)
 	}
 
-	nanos := func(d time.Duration) string { return fmt.Sprint(at.Add(d).UnixNano()) }
+	nanos := func(d time.Duration) string { return strconv.FormatInt(at.Add(d).UnixNano(), 10) }
 	otel := fmt.Sprintf(`{"resourceSpans":[{"resource":{"attributes":[{"key":"akf.run.id","value":{"stringValue":"run-otel"}}]},"scopeSpans":[{"spans":[
 	{"traceId":"0af7651916cd43dd8448eb211c80319c","spanId":"b7ad6b7169203331","startTimeUnixNano":%q,"endTimeUnixNano":%q,
 	 "attributes":[{"key":"gen_ai.operation.name","value":{"stringValue":"invoke_agent"}}],"status":{"code":2}}]}]}]}`, nanos(0), nanos(time.Second))

@@ -180,7 +180,7 @@ func parseToolError(op, text string) *Error {
 		code, rest, _ := strings.Cut(detail, " ")
 		if isCode(code) {
 			e.Code, e.Message = code, ""
-			for _, kv := range strings.Fields(rest) {
+			for kv := range strings.FieldsSeq(rest) {
 				k, v, _ := strings.Cut(kv, "=")
 				switch {
 				case k == "field" && isField(v):

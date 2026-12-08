@@ -228,8 +228,6 @@ func gapDomain(t *testing.T, r *rig, id string) domain.Gap {
 type authPrincipal = auth.Principal
 type pgxTx = pgx.Tx
 
-func ptr[T any](v T) *T { return &v }
-
 // ingestEnvelopes submits raw envelopes as an actor.
 func ingestEnvelopes(t *testing.T, r *rig, actor string, envs []experience.Envelope) {
 	t.Helper()

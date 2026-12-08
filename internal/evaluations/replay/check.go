@@ -146,7 +146,7 @@ func (c Checker) Check(ctx context.Context, tc TaskCaseV1, state FixtureState, o
 // lookup follows a dotted path through nested maps.
 func (s FixtureState) lookup(path string) (any, bool) {
 	var cur any = map[string]any(s)
-	for _, part := range strings.Split(path, ".") {
+	for part := range strings.SplitSeq(path, ".") {
 		m, ok := cur.(map[string]any)
 		if !ok {
 			return nil, false
@@ -513,7 +513,7 @@ func patchFiles(patch string) (files []string, ok bool) {
 			files = append(files, clean)
 		}
 	}
-	for _, line := range strings.Split(patch, "\n") {
+	for line := range strings.SplitSeq(patch, "\n") {
 		line = strings.TrimSuffix(line, "\r")
 		switch {
 		case strings.HasPrefix(line, "+++ "):
@@ -544,10 +544,8 @@ func cleanPatchPath(name string) (string, bool) {
 	if name == "" || strings.ContainsRune(name, '\\') || strings.HasPrefix(name, "/") {
 		return "", false
 	}
-	for _, el := range strings.Split(name, "/") {
-		if el == ".." {
-			return "", false
-		}
+	if slices.Contains(strings.Split(name, "/"), "..") {
+		return "", false
 	}
 	clean := path.Clean(name)
 	if clean == "." || strings.HasPrefix(clean, "/") {

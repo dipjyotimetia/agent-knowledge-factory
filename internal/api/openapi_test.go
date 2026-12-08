@@ -228,7 +228,7 @@ func TestOpenAPIErrorShapeMatchesServer(t *testing.T) {
 func dig(t *testing.T, doc map[string]any, ref string) map[string]any {
 	t.Helper()
 	cur := any(doc)
-	for _, part := range strings.Split(strings.TrimPrefix(ref, "#/"), "/") {
+	for part := range strings.SplitSeq(strings.TrimPrefix(ref, "#/"), "/") {
 		if part == "" {
 			continue
 		}

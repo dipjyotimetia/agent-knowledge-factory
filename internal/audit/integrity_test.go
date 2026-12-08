@@ -46,7 +46,7 @@ func newChainRig(t *testing.T, ws string) *chainRig {
 
 func (r *chainRig) append(n int) {
 	r.t.Helper()
-	for i := 0; i < n; i++ {
+	for i := range n {
 		if err := r.app.WithWorkspace(context.Background(), r.ws, func(ctx context.Context, tx pgx.Tx) error {
 			_, err := audit.Append(ctx, tx, r.ws, audit.Event{Actor: "a", RequestID: "req", Action: "x", ObjectType: "t", ObjectID: "1", Details: map[string]any{"n": i}})
 			return err

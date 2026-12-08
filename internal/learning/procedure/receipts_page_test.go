@@ -9,7 +9,7 @@ import (
 // Every linked candidate gets a receipt, not only the first page of them.
 func TestSyncReceiptsPagesThroughAllLinkedCandidates(t *testing.T) {
 	r := newRig(t)
-	for i := 0; i < 3; i++ {
+	for i := range 3 {
 		task := "task-" + string(rune('a'+i))
 		for j, id := range []string{"1", "2", "3"} {
 			run := verified(task+id, "qe-"+id, 10+10*j+i)

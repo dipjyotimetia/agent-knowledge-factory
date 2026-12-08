@@ -1,6 +1,7 @@
 package curator_test
 
 import (
+	"maps"
 	"strings"
 	"testing"
 	"time"
@@ -78,9 +79,7 @@ func registryFor(resources ...string) dataaccess.Registry {
 
 func applyEdits(files map[string]string, edits []curator.Edit) map[string]string {
 	out := map[string]string{}
-	for k, v := range files {
-		out[k] = v
-	}
+	maps.Copy(out, files)
 	for _, e := range edits {
 		if e.Old == "" {
 			out[e.Path] = e.New

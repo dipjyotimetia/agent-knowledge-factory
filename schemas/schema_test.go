@@ -2,6 +2,7 @@ package schemas_test
 
 import (
 	"encoding/json"
+	"maps"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -234,18 +235,14 @@ func Test29FeedbackSchemaRejectsServerAssignedFields(t *testing.T) {
 	valid := mustDecode(t, filepath.Join(root, "schemas/examples/feedback.json")).(map[string]any)
 	for _, field := range []string{"actor_id", "actor_role", "workspace_id", "authority", "channel", "status", "classification"} {
 		forged := map[string]any{}
-		for k, v := range valid {
-			forged[k] = v
-		}
+		maps.Copy(forged, valid)
 		forged[field] = "x"
 		if err := schema.Validate(forged); err == nil {
 			t.Errorf("a submission naming %q was valid", field)
 		}
 	}
 	tooLong := map[string]any{}
-	for k, v := range valid {
-		tooLong[k] = v
-	}
+	maps.Copy(tooLong, valid)
 	tooLong["observation"] = strings.Repeat("a", 4097)
 	if err := schema.Validate(tooLong); err == nil {
 		t.Error("an oversize observation was valid")

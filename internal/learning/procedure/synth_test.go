@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -79,10 +80,8 @@ func (b *fakeBackend) Sources(context.Context, curator.InvestigationContext) ([]
 }
 
 func (b *fakeBackend) Evidence(_ context.Context, ic curator.InvestigationContext, id string) (curator.Evidence, error) {
-	for _, allowed := range ic.AllowedSourceIDs {
-		if allowed == id {
-			return b.evidence[id], nil
-		}
+	if slices.Contains(ic.AllowedSourceIDs, id) {
+		return b.evidence[id], nil
 	}
 	return curator.Evidence{}, curator.ErrDenied
 }
@@ -412,9 +411,11 @@ func Test30DMinedSkillRulesAreEnforced(t *testing.T) {
 				t.Fatal("the skill was accepted")
 			}
 			joined := ""
+			var joinedSb415 strings.Builder
 			for _, d := range diags {
-				joined += d.Message + "|"
+				joinedSb415.WriteString(d.Message + "|")
 			}
+			joined += joinedSb415.String()
 			if !strings.Contains(joined, c.want) {
 				t.Fatalf("diagnostics %q lack %q", joined, c.want)
 			}

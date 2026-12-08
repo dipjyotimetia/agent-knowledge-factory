@@ -194,7 +194,7 @@ func (c *Connector) readMessage(ctx context.Context, ts string) (message, error)
 func (c *Connector) readReply(ctx context.Context, ts string) (message, error) {
 	cursor := ""
 	seen := map[string]struct{}{}
-	for pages := 0; pages < 50; pages++ {
+	for range 50 {
 		q := url.Values{"channel": {c.cfg.Channel}, "ts": {ts}, "limit": {"200"}}
 		if cursor != "" {
 			q.Set("cursor", cursor)
@@ -230,7 +230,7 @@ func (c *Connector) listReplies(ctx context.Context, threadTS, oldest string, li
 	var out []message
 	cursor := ""
 	seen := map[string]struct{}{}
-	for pages := 0; pages < 50; pages++ {
+	for range 50 {
 		q := url.Values{"channel": {c.cfg.Channel}, "ts": {threadTS}, "limit": {strconv.Itoa(limit)}}
 		if oldest != "" {
 			q.Set("oldest", oldest)

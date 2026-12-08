@@ -119,15 +119,13 @@ func TestAppTokenMintsOnceForConcurrentCallers(t *testing.T) {
 	var done sync.WaitGroup
 	errCh := make(chan error, 10)
 	for range 10 {
-		done.Add(1)
-		go func() {
-			defer done.Done()
+		done.Go(func() {
 			ready.Wait()
 			token, err := source.Token(t.Context())
 			if err != nil || token != "ghs_shared" {
 				errCh <- err
 			}
-		}()
+		})
 	}
 	ready.Done()
 	done.Wait()

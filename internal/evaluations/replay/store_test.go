@@ -438,7 +438,7 @@ func Test35FReservationsAreDurableAndBounded(t *testing.T) {
 	}
 	rec := store.Recorder(c)
 	key := TrialKey{"exec-dedupe-key", ArmCandidate, 1}
-	for i := 0; i < maxReservations; i++ {
+	for i := range maxReservations {
 		if err := rec.Reserve(ctx, key, strings.Repeat("a", 64)); err != nil {
 			t.Fatalf("reservation %d: %v", i, err)
 		}

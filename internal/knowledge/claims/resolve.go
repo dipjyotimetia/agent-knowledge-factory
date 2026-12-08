@@ -3,6 +3,7 @@ package claims
 import (
 	"cmp"
 	"slices"
+	"strings"
 	"time"
 )
 
@@ -125,7 +126,7 @@ func Detect(all []KnowledgeClaim) ([]Conflict, Summary) {
 			return x
 		}
 		inConflict := map[int]bool{}
-		for a := 0; a < len(idx); a++ {
+		for a := range idx {
 			for b := a + 1; b < len(idx); b++ {
 				switch Classify(all[idx[a]], all[idx[b]]) {
 				case RelDuplicate:
@@ -235,8 +236,10 @@ func resolve(members []KnowledgeClaim) Conflict {
 
 func join(ids []string) string {
 	out := ""
+	var outSb238 strings.Builder
 	for _, id := range ids {
-		out += id + ","
+		outSb238.WriteString(id + ",")
 	}
+	out += outSb238.String()
 	return out
 }

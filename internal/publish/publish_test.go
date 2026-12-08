@@ -15,10 +15,10 @@ import (
 )
 
 func TestPublisherCannotMerge(t *testing.T) {
-	typ := reflect.TypeOf((*publish.Publisher)(nil)).Elem()
-	for i := 0; i < typ.NumMethod(); i++ {
-		if strings.Contains(strings.ToLower(typ.Method(i).Name), "merge") {
-			t.Fatalf("publisher method %s can merge", typ.Method(i).Name)
+	typ := reflect.TypeFor[publish.Publisher]()
+	for method := range typ.Methods() {
+		if strings.Contains(strings.ToLower(method.Name), "merge") {
+			t.Fatalf("publisher method %s can merge", method.Name)
 		}
 	}
 	repo := publish.NewMemory("old", map[string]string{"a.md": "old"})

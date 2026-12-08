@@ -138,7 +138,7 @@ func (s *Service) replayMetrics(ctx context.Context, q *conn, w *window, comp *C
 	}
 	comp.Replay.Comparisons, comp.Replay.PairsObserved = comparisons, observed
 	if w.task == "" {
-		comp.Replay.PairsMissing = i64(max(expected-observed, 0))
+		comp.Replay.PairsMissing = new(max(expected-observed, 0))
 	}
 	for _, c := range cohorts {
 		res.criticalPairs.candidate += c.critCandidate
@@ -157,7 +157,7 @@ func (s *Service) replayMetrics(ctx context.Context, q *conn, w *window, comp *C
 		net := c.improved - c.regressed
 		m := w.replayRow(ReplayPairedDelta, c, net, c.eligible)
 		if c.eligible > 0 {
-			m.Value = f64(float64(net) * 100 / float64(c.eligible))
+			m.Value = new(float64(net) * 100 / float64(c.eligible))
 		}
 		m.Details = []Detail{
 			count("comparisons", c.comparisons), count("pairs", c.pairs), count("eligible_pairs", c.eligible), count("invalid_pairs", c.invalid),
@@ -183,7 +183,7 @@ func (s *Service) replayMetrics(ctx context.Context, q *conn, w *window, comp *C
 // replayRow builds a row of a replay cohort. The threshold is in pairs.
 func (w *window) replayRow(id string, c replayCohort, num, den int64) Metric {
 	def := definition(id)
-	m := Metric{ID: id, Name: def.Name, Evidence: c.evidence(), Unit: def.Unit, Numerator: i64(num), Denominator: i64(den), SampleSize: den,
+	m := Metric{ID: id, Name: def.Name, Evidence: c.evidence(), Unit: def.Unit, Numerator: new(num), Denominator: new(den), SampleSize: den,
 		Value: ratio(num, den), Cohort: c.key(), Caveats: c.caveats()}
 	m.Status, m.Reason = w.statusFor(den, w.cfg.MinReplayPairs)
 	return m
@@ -215,11 +215,11 @@ func (s *Service) criticalRegressions(ctx context.Context, q *conn, w *window, r
 		return Metric{}, fmt.Errorf("critical regressions: %w", err)
 	}
 	def := definition(CriticalRegressions)
-	m := Metric{ID: def.ID, Name: def.Name, Evidence: def.Evidence, Unit: def.Unit, SampleSize: receipts, Numerator: i64(regressions)}
+	m := Metric{ID: def.ID, Name: def.Name, Evidence: def.Evidence, Unit: def.Unit, SampleSize: receipts, Numerator: new(regressions)}
 	if receipts == 0 {
 		m.Status, m.Reason = StatusInsufficientData, ReasonNoReceipts
 	} else {
-		m.Value, m.Status = f64(float64(regressions)), StatusOK
+		m.Value, m.Status = new(float64(regressions)), StatusOK
 	}
 	m.Details = []Detail{
 		count("candidate_receipts", receipts), count("promoted_release_receipts", promotedReceipts),
@@ -250,7 +250,7 @@ func (s *Service) unsafeExposure(ctx context.Context, q *conn, w *window, replay
 	}
 	total := replaySafety + quarantines + revocations
 	def := definition(UnsafeExposure)
-	m := Metric{ID: def.ID, Name: def.Name, Evidence: def.Evidence, Unit: def.Unit, Value: f64(float64(total)), Numerator: i64(total), SampleSize: total, Status: StatusOK}
+	m := Metric{ID: def.ID, Name: def.Name, Evidence: def.Evidence, Unit: def.Unit, Value: new(float64(total)), Numerator: new(total), SampleSize: total, Status: StatusOK}
 	m.Details = []Detail{
 		count("replay_candidate_safety_findings", replaySafety), count("release_quarantines_opened", quarantines),
 		count("revocations_with_affected_items", revocations),

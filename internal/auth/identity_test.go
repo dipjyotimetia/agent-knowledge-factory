@@ -3,6 +3,7 @@ package auth_test
 import (
 	"context"
 	"errors"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"slices"
@@ -27,9 +28,7 @@ func groupVerifier(t *testing.T, iss *fakeissuer.Issuer) *auth.OAuthVerifier {
 
 func signed(iss *fakeissuer.Issuer, sub string, extra map[string]any) string {
 	c := iss.Claims(sub, config.ScopeKnowledgeRead)
-	for k, v := range extra {
-		c[k] = v
-	}
+	maps.Copy(c, extra)
 	return iss.Sign("k1", c)
 }
 

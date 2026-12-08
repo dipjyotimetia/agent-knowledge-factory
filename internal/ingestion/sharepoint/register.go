@@ -16,7 +16,7 @@ func init() {
 func build(cfg akfsource.HostConfig) (akfsource.Connector, error) {
 	var drives []string
 	if cfg.Extra["drive_ids"] != "" {
-		for _, id := range strings.Split(cfg.Extra["drive_ids"], ",") {
+		for id := range strings.SplitSeq(cfg.Extra["drive_ids"], ",") {
 			if id != "" {
 				drives = append(drives, id)
 			}

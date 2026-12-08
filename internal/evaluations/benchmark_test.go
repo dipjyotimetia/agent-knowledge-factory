@@ -20,7 +20,7 @@ func benchmarkOf(cases ...BenchmarkCase) Benchmark {
 func filler(n int) []BenchmarkCase {
 	kinds := []string{KindIdentifier, KindParaphrase, KindAmbiguous, KindStale, KindMultiDomain, KindNoAnswer}
 	var out []BenchmarkCase
-	for i := 0; i < n; i++ {
+	for i := range n {
 		kind := kinds[i%len(kinds)]
 		split := SplitDev
 		if i%2 == 0 {

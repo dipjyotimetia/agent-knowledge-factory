@@ -97,9 +97,9 @@ func DiffFile(path, stage, from string, fromOK bool, to string, toOK bool) []Cha
 	for i := range dp {
 		dp[i] = make([]int, len(mb)+1)
 	}
-	for i := len(ma) - 1; i >= 0; i-- {
+	for i, m := range slices.Backward(ma) {
 		for j := len(mb) - 1; j >= 0; j-- {
-			if ma[i] == mb[j] {
+			if m == mb[j] {
 				dp[i][j] = dp[i+1][j+1] + 1
 			} else {
 				dp[i][j] = max(dp[i+1][j], dp[i][j+1])

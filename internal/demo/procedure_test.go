@@ -287,9 +287,11 @@ func Test30AFProceduresBecomeAReviewableSkillThroughTheLoop(t *testing.T) {
 	// No raw trace data reaches Git or the review: no run, actor or check
 	// reference, and no event text.
 	review := f.forge.last.Title + f.forge.last.Body
+	var reviewSb290 strings.Builder
 	for _, body := range branch {
-		review += body
+		reviewSb290.WriteString(body)
 	}
+	review += reviewSb290.String()
 	for _, leak := range []string{"verify-1", "verify-2", "verify-3", "banking-qe", "ci-verify", "check-verify", f.ws} {
 		if strings.Contains(review, leak) {
 			t.Fatalf("the pull request carries %q", leak)

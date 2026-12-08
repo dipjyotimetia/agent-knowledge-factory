@@ -3,6 +3,7 @@ package publication
 import (
 	"context"
 	"errors"
+	"maps"
 	"strings"
 	"sync"
 	"testing"
@@ -37,9 +38,7 @@ func sourceFixtureWith(t *testing.T, extra map[string]string) *controlFixture {
 	svc, files := heldPublicationService(t)
 	forge := svc.Forge.(*publish.Memory)
 	files["beta.md"] = strings.ReplaceAll(files["beta.md"], policyLoc, otherLoc)
-	for name, body := range extra {
-		files[name] = body
-	}
+	maps.Copy(files, extra)
 	forge.HumanCommit(files)
 	svc.Sources = func(context.Context) (EvidenceSet, error) {
 		return EvidenceSet{

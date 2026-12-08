@@ -39,8 +39,7 @@ func (s *Server) reportGap(w http.ResponseWriter, r *http.Request) {
 	}
 	var report domain.GapReport
 	if err := decodeJSON(w, r, maxGapBody, &report, true); err != nil {
-		var tooLarge *http.MaxBytesError
-		if errors.As(err, &tooLarge) {
+		if _, ok := errors.AsType[*http.MaxBytesError](err); ok {
 			writeCoded(w, http.StatusRequestEntityTooLarge, "payload_too_large", "request body is too large")
 			return
 		}

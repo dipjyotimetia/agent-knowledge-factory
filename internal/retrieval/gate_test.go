@@ -2,6 +2,7 @@ package retrieval_test
 
 import (
 	"io/fs"
+	"maps"
 	"os"
 	"path/filepath"
 	"strings"
@@ -35,9 +36,7 @@ func corpusFiles(t *testing.T, root string) map[string]string {
 
 func clone(in map[string]string) map[string]string {
 	out := make(map[string]string, len(in))
-	for k, v := range in {
-		out[k] = v
-	}
+	maps.Copy(out, in)
 	return out
 }
 
@@ -98,7 +97,7 @@ func Test34DGateDetectsNewDeletedAndReorderedDocuments(t *testing.T) {
 
 	// New: pages that match an identifier exactly displace the right answer.
 	added := candidate(func(f map[string]string) {
-		for i := 0; i < 6; i++ {
+		for i := range 6 {
 			name := "events/distractor-" + string(rune('a'+i)) + ".md"
 			f[name] = "---\ntype: Note\ntitle: money.amount reference " + string(rune('a'+i)) + "\nstatus: stable\nx-akf-domain: events\nx-akf-review-due: \"2027-06-01\"\n---\n\n# money.amount\n\nmoney.amount money.amount money.amount notes for amount.\n"
 		}

@@ -548,11 +548,8 @@ func applyRule(rule Rule, req Request, authoritative []Evidence, prop *Proposal)
 func filterClass(in []Evidence, classes ...string) []Evidence {
 	var out []Evidence
 	for _, ev := range in {
-		for _, class := range classes {
-			if ev.Classification == class {
-				out = append(out, ev)
-				break
-			}
+		if slices.Contains(classes, ev.Classification) {
+			out = append(out, ev)
 		}
 	}
 	return out
@@ -613,7 +610,7 @@ func sameWordsOutsideTokens(old, newText string) bool {
 func containsEvidenceSentence(newText string, cited map[string]Evidence) bool {
 	norm := strings.Join(strings.Fields(newText), " ")
 	for _, ev := range cited {
-		for _, line := range strings.Split(ev.Content, "\n") {
+		for line := range strings.SplitSeq(ev.Content, "\n") {
 			sentence := strings.Trim(strings.Join(strings.Fields(line), " "), ".")
 			if len(sentence) < 24 {
 				continue
@@ -641,7 +638,7 @@ func createSkill(prop *Proposal, req Request) error {
 			if ev.Classification != "contract" && ev.Classification != "policy" {
 				continue
 			}
-			for _, line := range strings.Split(ev.Content, "\n") {
+			for line := range strings.SplitSeq(ev.Content, "\n") {
 				if match := re.FindStringSubmatch(line); match != nil {
 					sentence, key = strings.TrimSpace(line), match[1]
 					ids = append(ids, ev.ID)

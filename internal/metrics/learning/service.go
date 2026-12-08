@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"maps"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/audit"
@@ -264,9 +265,11 @@ func retentionBound(id string) bool {
 func cohortKey(m Metric) string {
 	keys := slices.Sorted(maps.Keys(m.Cohort))
 	out := ""
+	var outSb267 strings.Builder
 	for _, k := range keys {
-		out += k + "=" + m.Cohort[k] + ";"
+		outSb267.WriteString(k + "=" + m.Cohort[k] + ";")
 	}
+	out += outSb267.String()
 	return out
 }
 
@@ -289,26 +292,22 @@ func strPtr(s string) *string {
 	return &s
 }
 
-func i64(v int64) *int64 { return &v }
-
-func f64(v float64) *float64 { return &v }
-
 // ratio is numerator/denominator, or nil for a zero denominator.
 func ratio(n, d int64) *float64 {
 	if d <= 0 {
 		return nil
 	}
-	return f64(float64(n) / float64(d))
+	return new(float64(n) / float64(d))
 }
 
 // count is a detail holding a whole number.
 func count(name string, n int64) Detail {
-	return Detail{Name: name, Unit: unitCount, Value: f64(float64(n))}
+	return Detail{Name: name, Unit: unitCount, Value: new(float64(n))}
 }
 
 // coverage is a detail holding a ratio with its parts.
 func coverage(name string, n, d int64) Detail {
-	return Detail{Name: name, Unit: unitRatio, Value: ratio(n, d), Numerator: i64(n), Denominator: i64(d)}
+	return Detail{Name: name, Unit: unitRatio, Value: ratio(n, d), Numerator: new(n), Denominator: new(d)}
 }
 
 func (w *window) statusFor(den int64, minDen int) (Status, string) {
@@ -324,7 +323,7 @@ func (w *window) statusFor(den int64, minDen int) (Status, string) {
 // rate builds a ratio row from a numerator and a denominator.
 func (w *window) rate(id string, num, den int64, minDen int) Metric {
 	def := definition(id)
-	m := Metric{ID: id, Name: def.Name, Evidence: def.Evidence, Unit: def.Unit, Value: ratio(num, den), Numerator: i64(num), Denominator: i64(den), SampleSize: den}
+	m := Metric{ID: id, Name: def.Name, Evidence: def.Evidence, Unit: def.Unit, Value: ratio(num, den), Numerator: new(num), Denominator: new(den), SampleSize: den}
 	m.Status, m.Reason = w.statusFor(den, minDen)
 	return m
 }

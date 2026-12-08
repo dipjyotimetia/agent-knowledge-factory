@@ -369,7 +369,7 @@ func Test32ERetrievalCallsNothingAndStoresNoSecretsOrRows(t *testing.T) {
 	t.Cleanup(func() { http.DefaultTransport = previous })
 
 	svc, _ := daFixture(t, "da-e", standardTree())
-	for i := 0; i < 3; i++ {
+	for range 3 {
 		for _, query := range []string{"movement.lifecycle.v2", "ledger-service", "payments"} {
 			if _, err := svc.Search(ctx, "da-e", query, "data-access", 10); err != nil {
 				t.Fatal(err)

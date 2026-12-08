@@ -224,13 +224,11 @@ func Test26BConcurrentDuplicateDelivery(t *testing.T) {
 	errs := make([]error, 4)
 	for i := range results {
 		ready.Add(1)
-		done.Add(1)
-		go func() {
-			defer done.Done()
+		done.Go(func() {
 			ready.Done()
 			<-start
 			results[i], errs[i] = r.svc.IngestNative(context.Background(), r.agent("qe"), body)
-		}()
+		})
 	}
 	ready.Wait()
 	close(start)

@@ -93,7 +93,7 @@ func (p PathPolicy) CheckPath(rel string) *Violation {
 	if !pathRE.MatchString(rel) || strings.Contains(rel, "//") || path.Clean(rel) != rel {
 		return violate(CodePathDenied, "path is not a clean relative path")
 	}
-	for _, seg := range strings.Split(rel, "/") {
+	for seg := range strings.SplitSeq(rel, "/") {
 		if seg == "" || seg == ".." || strings.HasPrefix(seg, ".") {
 			return violate(CodePathDenied, "path has a hidden or relative segment")
 		}
@@ -485,7 +485,7 @@ func unsafeText(text string, quotes []string) *Violation {
 	if policy.InstructionLike(text) {
 		return violate(CodeInjection, "proposal text contains instruction-like content")
 	}
-	for _, line := range strings.Split(text, "\n") {
+	for line := range strings.SplitSeq(text, "\n") {
 		if strings.HasPrefix(strings.TrimSpace(line), "#!") {
 			return violate(CodeScript, "proposal text starts an executable script")
 		}
@@ -510,7 +510,7 @@ func unsafeText(text string, quotes []string) *Violation {
 // never inside backticks.
 func splitSentences(text string) []string {
 	var out []string
-	for _, line := range strings.Split(text, "\n") {
+	for line := range strings.SplitSeq(text, "\n") {
 		line = strings.TrimSpace(line)
 		if line == "" {
 			continue
@@ -524,7 +524,7 @@ func splitSentences(text string) []string {
 			continue
 		}
 		start, ticks := 0, false
-		for i := 0; i < len(stripped); i++ {
+		for i := range len(stripped) {
 			switch c := stripped[i]; {
 			case c == '`':
 				ticks = !ticks
@@ -597,7 +597,7 @@ var negations = map[string]bool{
 
 func negationSet(s string) map[string]bool {
 	out := map[string]bool{}
-	for _, w := range strings.Fields(strings.ToLower(tokenRE.ReplaceAllString(s, " "))) {
+	for w := range strings.FieldsSeq(strings.ToLower(tokenRE.ReplaceAllString(s, " "))) {
 		w = strings.Trim(w, ".,;:!?()\"'")
 		if negations[w] {
 			out[w] = true

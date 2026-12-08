@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -378,12 +379,7 @@ func typeRules(ev *Event, env Envelope) *RejectError {
 	invalid := reject(ReasonInvalidField)
 	a := ev.Attributes
 	is := func(types ...EventType) bool {
-		for _, t := range types {
-			if ev.Type == t {
-				return true
-			}
-		}
-		return false
+		return slices.Contains(types, ev.Type)
 	}
 	switch {
 	case (len(ev.Refs) > 0) != is(TypeKnowledgeRetrieved, TypeKnowledgeUsed):

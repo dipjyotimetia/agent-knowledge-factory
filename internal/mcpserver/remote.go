@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"maps"
 	"net"
 	"net/http"
 	"net/netip"
@@ -220,9 +221,7 @@ func (rm *Remote) Stats() map[string]int64 {
 	rm.mu.Lock()
 	defer rm.mu.Unlock()
 	out := make(map[string]int64, len(rm.outcomes))
-	for k, v := range rm.outcomes {
-		out[k] = v
-	}
+	maps.Copy(out, rm.outcomes)
 	return out
 }
 

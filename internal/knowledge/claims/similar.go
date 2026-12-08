@@ -64,7 +64,7 @@ func Similar(ctx context.Context, all []KnowledgeClaim, vec Vectorizer, threshol
 	}
 	var out []Conflict
 	seen := map[string]bool{}
-	for a := 0; a < len(all); a++ {
+	for a := range all {
 		for b := a + 1; b < len(all); b++ {
 			if len(out) >= 16 {
 				return out

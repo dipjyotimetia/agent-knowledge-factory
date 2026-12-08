@@ -67,7 +67,7 @@ var privilegedTokens = map[string]struct{}{
 
 // PrivilegedTool reports whether a tool name carries a privileged token.
 func PrivilegedTool(name string) bool {
-	for _, tok := range strings.Split(NormalizeToolName(name), "_") {
+	for tok := range strings.SplitSeq(NormalizeToolName(name), "_") {
 		if _, bad := privilegedTokens[tok]; bad {
 			return true
 		}

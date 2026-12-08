@@ -347,7 +347,7 @@ func Test34EOnlyPgvectorMigrationCreatesTheExtension(t *testing.T) {
 			t.Fatal(err)
 		}
 		var code []string
-		for _, line := range strings.Split(string(raw), "\n") {
+		for line := range strings.SplitSeq(string(raw), "\n") {
 			if !strings.HasPrefix(strings.TrimSpace(line), "--") {
 				code = append(code, line)
 			}
@@ -429,7 +429,7 @@ func TestEmbedPendingAfterPagesPastWithheldSections(t *testing.T) {
 	e := vectorEngine(newFake(), "policy-v1", false)
 	ctx := t.Context()
 	stored, withheld, after := 0, 0, ""
-	for i := 0; i < 20; i++ {
+	for range 20 {
 		s, w, last, err := e.EmbedPendingAfter(ctx, src, after, 1)
 		if err != nil {
 			t.Fatal(err)

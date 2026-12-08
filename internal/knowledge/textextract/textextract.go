@@ -472,10 +472,7 @@ func inflatePDF(raw []byte, limit int) ([]byte, error) {
 		if !ok {
 			return nil, reject("pdf predictor")
 		}
-		layers := info.layers
-		if layers < 1 {
-			layers = 1
-		}
+		layers := max(info.layers, 1)
 		if layers > 1 && pred.predictor > 1 {
 			// Which layer a predictor belongs to is not tracked.
 			return nil, reject("pdf predictor")

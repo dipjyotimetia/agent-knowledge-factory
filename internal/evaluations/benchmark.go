@@ -289,7 +289,7 @@ func scoreQuery(c BenchmarkCase, obs Observation, k int) QueryMetrics {
 			q.RR = 1 / float64(q.FirstRank)
 		}
 		ideal := 0.0
-		for i := 0; i < min(q.Relevant, k); i++ {
+		for i := range min(q.Relevant, k) {
 			ideal += 1 / math.Log2(float64(i)+2)
 		}
 		q.NDCG = dcg / ideal

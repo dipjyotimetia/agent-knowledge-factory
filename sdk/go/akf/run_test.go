@@ -330,8 +330,7 @@ func Test37D_WithRunAgainstRealService(t *testing.T) {
 			other := r.client(kind, r.wsB, nil)
 			bad := akf.Event{ClientEventID: runID + ":99", RunID: runID, Type: akf.EventRunCompleted, OccurredAt: time.Now().Add(-time.Second), Sequence: 99, Outcome: akf.OutcomeSuccess}
 			if _, err := other.SubmitEvents(context.Background(), []akf.Event{bad}); err != nil {
-				var rej *akf.EventsRejectedError
-				if !errors.As(err, &rej) {
+				if _, ok := errors.AsType[*akf.EventsRejectedError](err); !ok {
 					t.Fatal(err)
 				}
 			}

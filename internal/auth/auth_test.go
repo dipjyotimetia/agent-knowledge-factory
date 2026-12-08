@@ -86,13 +86,13 @@ func stringsContainToken(v reflect.Value, secret string) bool {
 	case reflect.String:
 		return v.String() == secret
 	case reflect.Struct:
-		for i := 0; i < v.NumField(); i++ {
-			if stringsContainToken(v.Field(i), secret) {
+		for _, field := range v.Fields() {
+			if stringsContainToken(field, secret) {
 				return true
 			}
 		}
 	case reflect.Slice, reflect.Array:
-		for i := 0; i < v.Len(); i++ {
+		for i := range v.Len() {
 			if stringsContainToken(v.Index(i), secret) {
 				return true
 			}

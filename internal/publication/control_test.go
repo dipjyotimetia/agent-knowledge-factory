@@ -76,10 +76,8 @@ func (f *controlFixture) restart(t *testing.T) *Service {
 	return f.svc
 }
 
-func ptr(n int64) *int64 { return &n }
-
 func (f *controlFixture) req(generation int64, reason, sha string) ControlRequest {
-	return ControlRequest{ExpectedGeneration: ptr(generation), Reason: reason, SHA: sha}
+	return ControlRequest{ExpectedGeneration: new(generation), Reason: reason, SHA: sha}
 }
 
 func (f *controlFixture) baseline(t *testing.T) Baseline {
@@ -271,7 +269,7 @@ func Test25BPausedPromotionLosesToHoldAndRollback(t *testing.T) {
 			<-paused
 			var controlErr error
 			if action == "hold" {
-				_, controlErr = f.control.Hold(ctx, ControlRequest{Reason: "incident", ExpectedGeneration: ptr(current.Generation)})
+				_, controlErr = f.control.Hold(ctx, ControlRequest{Reason: "incident", ExpectedGeneration: new(current.Generation)})
 			} else {
 				_, controlErr = f.control.Rollback(ctx, f.req(current.Generation, "bad-release", shaA))
 			}

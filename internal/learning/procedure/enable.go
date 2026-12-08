@@ -3,6 +3,7 @@ package procedure
 import (
 	"context"
 	"fmt"
+	"maps"
 	"strings"
 	"time"
 
@@ -37,9 +38,7 @@ func Enable(svc *discovery.Service, cfg config.Learning) (Hook, bool) {
 	}
 	svc.Reports[learning.KindProcedureOpportunity] = (&Reporter{DB: svc.DB}).Report
 	kinds := make(map[learning.Kind]learning.KindSpec, len(svc.Kinds))
-	for k, spec := range svc.Kinds {
-		kinds[k] = spec
-	}
+	maps.Copy(kinds, svc.Kinds)
 	spec := kinds[learning.KindProcedureOpportunity]
 	spec.CreatesGap = true
 	kinds[learning.KindProcedureOpportunity] = spec

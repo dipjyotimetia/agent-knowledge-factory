@@ -180,9 +180,9 @@ func (s *Service) runMetrics(ctx context.Context, q *conn, w *window, comp *Comp
 	res.recurring.Breakdown = w.breakdownOf(groups, func(c runCounts) (int64, int64) { return c.RecurringFailed, c.Known })
 
 	res.correction = w.rate(HumanCorrectionRate, t.Corrected, t.Eligible, w.cfg.MinSample)
-	per100 := Detail{Name: "correction_events_per_100_runs", Unit: "events_per_100_runs", Value: nil, Numerator: i64(t.CorrectionEvents), Denominator: i64(t.Eligible)}
+	per100 := Detail{Name: "correction_events_per_100_runs", Unit: "events_per_100_runs", Value: nil, Numerator: new(t.CorrectionEvents), Denominator: new(t.Eligible)}
 	if t.Eligible > 0 {
-		per100.Value = f64(float64(t.CorrectionEvents) * 100 / float64(t.Eligible))
+		per100.Value = new(float64(t.CorrectionEvents) * 100 / float64(t.Eligible))
 	}
 	res.correction.Details = []Detail{
 		count("runs_with_classified_correction", t.Corrected), count("runs_with_correction_events", t.CorrectionRuns),

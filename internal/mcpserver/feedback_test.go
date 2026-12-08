@@ -3,6 +3,7 @@ package mcpserver_test
 import (
 	"context"
 	"errors"
+	"maps"
 	"strings"
 	"testing"
 
@@ -50,9 +51,7 @@ func feedbackSession(t *testing.T, rec *recorder) *mcp.ClientSession {
 
 func validFeedback(extra map[string]any) map[string]any {
 	args := map[string]any{"knowledge_uri": "kb://banking/events/movement-lifecycle", "revision": "fixture-sha", "observation": "The key is outdated: it should be eventId."}
-	for k, v := range extra {
-		args[k] = v
-	}
+	maps.Copy(args, extra)
 	return args
 }
 

@@ -326,7 +326,7 @@ func Test30BCompetingProceduresAreShown(t *testing.T) {
 // never dropped, and the next day takes the rest.
 func Test30QuotaLeavesABacklog(t *testing.T) {
 	r := newRig(t)
-	for i := 0; i < 7; i++ {
+	for i := range 7 {
 		task := "task-" + string(rune('a'+i))
 		for j, id := range []string{"1", "2", "3"} {
 			run := verified(task+id, "qe-"+id, 10+10*j+i)
@@ -356,7 +356,7 @@ func Test30QuotaLeavesABacklog(t *testing.T) {
 	}
 	// A lower configured quota is honoured, and the shared ceiling cannot be raised.
 	r2 := newRig(t, func(c *config.Learning) { c.ProcedureMaxPerDay = 2 })
-	for i := 0; i < 3; i++ {
+	for i := range 3 {
 		task := "task-" + string(rune('a'+i))
 		for j, id := range []string{"1", "2", "3"} {
 			run := verified(task+id, "qe-"+id, 10+10*j+i)

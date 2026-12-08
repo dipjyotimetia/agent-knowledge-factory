@@ -215,7 +215,7 @@ func frontScalar(doc, key string) string {
 		return ""
 	}
 	prefix := key + ":"
-	for _, line := range strings.Split(fm, "\n") {
+	for line := range strings.SplitSeq(fm, "\n") {
 		line = strings.TrimSpace(line)
 		if !strings.HasPrefix(line, prefix) {
 			continue

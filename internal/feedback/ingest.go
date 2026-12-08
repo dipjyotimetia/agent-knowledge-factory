@@ -322,7 +322,7 @@ func (s Store) Sync(ctx context.Context, exp experience.Store, workspace string,
 	if err != nil {
 		return total, fmt.Errorf("read feedback ingest cursor: %w", err)
 	}
-	for page := 0; page < maxPages; page++ {
+	for range maxPages {
 		events, err := exp.ListEvents(ctx, workspace, cursor, 100, experience.EventFilter{})
 		if err != nil {
 			return total, fmt.Errorf("list experience events: %w", err)

@@ -118,7 +118,7 @@ func (s *Service) scanExperience(ctx context.Context) (ScanResult, error) {
 	if err != nil {
 		return res, fmt.Errorf("load checkpoint: %w", err)
 	}
-	for page := 0; page < MaxPagesPerScan; page++ {
+	for range MaxPagesPerScan {
 		events, err := s.Experience.ListEvents(ctx, s.WorkspaceID, cp.Cursor, 100, experience.EventFilter{})
 		if err != nil {
 			return res, fmt.Errorf("read events: %w", err)
@@ -485,7 +485,7 @@ func (s *Service) createCandidate(ctx context.Context, tx pgx.Tx, g learning.Gro
 		return "", err
 	}
 	id := uuid.NewString()
-	for attempt := 0; attempt < 8; attempt++ {
+	for range 8 {
 		tag, err := tx.Exec(ctx, `INSERT INTO learning_candidates(workspace_id,id,detector_version,kind,signature,family,task_kind,failure_class,entity,
 			observed_release,window_start,first_seen,last_seen,severity,status,prior_candidate_id,created_at,updated_at)
 			VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$11,$11,$12,'observed',NULLIF($13,'')::uuid,$14,$14)

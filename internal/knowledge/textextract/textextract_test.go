@@ -62,7 +62,7 @@ func TestDocxBounds(t *testing.T) {
 		t.Fatalf("compression ratio not refused: %v", err)
 	}
 	extra := map[string][]byte{}
-	for i := 0; i < textextract.MaxDocxEntries; i++ {
+	for i := range textextract.MaxDocxEntries {
 		extra[fmt.Sprintf("word/media/%d.bin", i)] = []byte("x")
 	}
 	if _, err := textextract.Docx(docx(t, structured, extra), 1<<20); !errors.Is(err, textextract.ErrRejected) {

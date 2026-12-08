@@ -46,7 +46,7 @@ func HumanSignOffPath(itemPath, content string) bool {
 	if strings.ToLower(path.Ext(clean)) != ".md" {
 		return true
 	}
-	for _, part := range strings.Split(clean, "/") {
+	for part := range strings.SplitSeq(clean, "/") {
 		if strings.HasPrefix(part, ".") {
 			return true
 		}

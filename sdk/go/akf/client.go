@@ -179,13 +179,7 @@ func isLoopback(host string) bool {
 }
 
 func defaultBackoff(attempt int, retryAfter time.Duration) time.Duration {
-	d := 200 * time.Millisecond << (attempt - 1)
-	if d > 5*time.Second {
-		d = 5 * time.Second
-	}
-	if retryAfter > d {
-		d = retryAfter
-	}
+	d := max(retryAfter, min(200*time.Millisecond<<(attempt-1), 5*time.Second))
 	return min(d, maxRetryWait)
 }
 

@@ -7,15 +7,19 @@ linters:
   default: none
   enable:
     - bodyclose
-    - copyloopvar
     - errorlint
     - errcheck
     - govet
     - ineffassign
+    - intrange
     - misspell
+    - modernize
+    - nolintlint
+    - perfsprint
     - revive
     - staticcheck
     - unused
+    - usestdlibvars
   settings:
     revive:
       rules:

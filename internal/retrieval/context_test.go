@@ -54,7 +54,7 @@ func Test34CBudgetIsEnforcedAndTruncationIsDeterministic(t *testing.T) {
 		if textBytes > budget*3 {
 			t.Fatalf("budget %d: %d bytes of text", budget, textBytes)
 		}
-		for i := 0; i < 3; i++ {
+		for range 3 {
 			again, err := e.Context(ctx, src, retrieval.ContextRequest{Query: "settlement rule ledger entry", TokenBudget: budget})
 			if err != nil {
 				t.Fatal(err)
@@ -474,11 +474,13 @@ func TestEveryContextItemArrivesWithItsCaveats(t *testing.T) {
 	files := map[string]string{
 		"zebra.md": page("Zebra handbook", owned, "# Rule\n\nSet `settlement_code` on every ledger entry.\n\n# Caveats\n\nNever use this for reversals."),
 	}
-	for i := 0; i < 60; i++ {
+	for i := range 60 {
 		body := fmt.Sprintf("# Rule\n\nThe settlement code is noted here for entry %02d.\n", i)
+		var bodySb479 strings.Builder
 		for k := 1; k <= 5; k++ {
-			body += fmt.Sprintf("\n# Caveat %d\n\nLimitation %d of note %02d: check the counterparty first.\n", k, k, i)
+			fmt.Fprintf(&bodySb479, "\n# Caveat %d\n\nLimitation %d of note %02d: check the counterparty first.\n", k, k, i)
 		}
+		body += bodySb479.String()
 		files[fmt.Sprintf("a%02d.md", i)] = page(fmt.Sprintf("Settlement code ledger entry %02d", i), owned, body)
 	}
 	r.install(files)
@@ -521,7 +523,7 @@ func (c *caveatCounter) Sections(ctx context.Context, q index.SectionQuery, sess
 func TestFullBundleStopsReadingCaveats(t *testing.T) {
 	r := newRig(t)
 	files := map[string]string{}
-	for i := 0; i < 60; i++ {
+	for i := range 60 {
 		files[fmt.Sprintf("a%02d.md", i)] = page(fmt.Sprintf("Settlement code ledger entry %02d", i), owned,
 			fmt.Sprintf("# Rule\n\nThe settlement code is noted here for ledger entry %02d.\n\n# Caveats\n\nCheck the counterparty of entry %02d first.\n", i, i))
 	}
@@ -559,9 +561,11 @@ func TestFullBundleStopsReadingCaveats(t *testing.T) {
 func TestItemWithTooManyCaveatsIsWithheldWithAWarning(t *testing.T) {
 	r := newRig(t)
 	body := "# Rule\n\nSet `settlement_code` on every ledger entry.\n"
-	for k := 0; k < 520; k++ {
-		body += fmt.Sprintf("\n# Caveat %d\n\nLimit %d.\n", k, k)
+	var bodySb562 strings.Builder
+	for k := range 520 {
+		fmt.Fprintf(&bodySb562, "\n# Caveat %d\n\nLimit %d.\n", k, k)
 	}
+	body += bodySb562.String()
 	r.install(map[string]string{
 		"huge.md":  page("Huge handbook", owned, body),
 		"small.md": page("Small handbook", owned, "# Rule\n\nThe settlement_code is set per ledger entry.\n\n# Caveats\n\nNot for reversals.\n"),
@@ -593,7 +597,7 @@ func Test34CCaveatSurvivesManyCandidatesForALateSortingTopItem(t *testing.T) {
 		"zz-top.md": page("Settlement rule ledger entry", owned+"x-akf-review-due: \"2027-06-01\"\n",
 			"# Rule\n\n"+para("settlement", 3)+"\n\n# Caveats\n\nNever use this for reversals."),
 	}
-	for i := 0; i < 60; i++ {
+	for i := range 60 {
 		files[fmt.Sprintf("a%02d.md", i)] = page(fmt.Sprintf("Note %02d", i), owned, "# Note\n\nThe settlement rule is mentioned here once.\n")
 	}
 	r.install(files)

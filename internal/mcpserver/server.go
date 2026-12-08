@@ -914,7 +914,7 @@ func ValidKnowledgeURI(uri string) bool {
 			return false
 		}
 	}
-	for _, seg := range strings.Split(path, "/") {
+	for seg := range strings.SplitSeq(path, "/") {
 		if seg == "" || seg == "." || seg == ".." {
 			return false
 		}

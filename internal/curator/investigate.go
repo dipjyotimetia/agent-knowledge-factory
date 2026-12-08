@@ -329,8 +329,7 @@ func classify(err error) providerClass {
 	case errors.Is(err, ErrUnavailable), errors.Is(err, context.DeadlineExceeded):
 		return classTransient
 	}
-	var ne net.Error
-	if errors.As(err, &ne) {
+	if _, ok := errors.AsType[net.Error](err); ok {
 		return classTransient
 	}
 	return classDenied
@@ -452,10 +451,7 @@ func (r *run) modelStep(ctx context.Context, step int) (modelAction, *ProposalDe
 		callCtx, cancel := context.WithTimeout(ctx, max(time.Millisecond, r.state.DeadlineAt.Sub(started)))
 		resp, err := r.c.Provider.Complete(callCtx, CompletionRequest{System: sys, User: usr, MaxTokens: maxOut})
 		cancel()
-		elapsed := time.Since(started).Milliseconds()
-		if elapsed < 0 {
-			elapsed = 0
-		}
+		elapsed := max(time.Since(started).Milliseconds(), 0)
 		inDigest := DigestOf(sys + usr)
 		if ctx.Err() != nil {
 			return modelAction{}, nil, ctx.Err()

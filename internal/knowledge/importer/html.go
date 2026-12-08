@@ -48,7 +48,7 @@ func (c *htmlConv) flush() {
 	raw := c.para.String()
 	c.para.Reset()
 	var lines []string
-	for _, line := range strings.Split(raw, lineBreak) {
+	for line := range strings.SplitSeq(raw, lineBreak) {
 		if line = strings.TrimSpace(collapse(line)); line != "" {
 			lines = append(lines, escapeBlockStart(line))
 		}
@@ -129,7 +129,7 @@ func (c *htmlConv) block(n *html.Node, depth int) {
 		sub.blocks(n, depth)
 		sub.flush()
 		var lines []string
-		for _, line := range strings.Split(strings.Join(sub.out, "\n\n"), "\n") {
+		for line := range strings.SplitSeq(strings.Join(sub.out, "\n\n"), "\n") {
 			lines = append(lines, strings.TrimRight("> "+line, " "))
 		}
 		c.emit(strings.Join(lines, "\n"))

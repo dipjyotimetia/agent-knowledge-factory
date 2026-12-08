@@ -15,19 +15,17 @@ import (
 // a request that names no workspace, release or candidate, and neither type nor
 // method can return an evaluation reader.
 func Test34BPublicTypeHasNoCandidateCapability(t *testing.T) {
-	typ := reflect.TypeOf(&retrieval.Public{})
+	typ := reflect.TypeFor[*retrieval.Public]()
 	var methods []string
-	for i := 0; i < typ.NumMethod(); i++ {
-		m := typ.Method(i)
+	for m := range typ.Methods() {
 		methods = append(methods, m.Name)
-		for j := 0; j < m.Type.NumIn(); j++ {
-			in := m.Type.In(j)
-			if in == reflect.TypeOf(index.EvaluationReader{}) || in == reflect.TypeOf((*retrieval.Source)(nil)).Elem() {
+		for in := range m.Type.Ins() {
+			if in == reflect.TypeFor[index.EvaluationReader]() || in == reflect.TypeFor[retrieval.Source]() {
 				t.Fatalf("Public.%s accepts a reader capability: %v", m.Name, in)
 			}
 		}
-		for j := 0; j < m.Type.NumOut(); j++ {
-			if m.Type.Out(j) == reflect.TypeOf(index.EvaluationReader{}) {
+		for out := range m.Type.Outs() {
+			if out == reflect.TypeFor[index.EvaluationReader]() {
 				t.Fatalf("Public.%s returns a candidate reader", m.Name)
 			}
 		}
@@ -36,9 +34,9 @@ func Test34BPublicTypeHasNoCandidateCapability(t *testing.T) {
 		t.Fatalf("Public methods: %v", methods)
 	}
 	// The request types carry no field that names what to read.
-	for _, typ := range []reflect.Type{reflect.TypeOf(retrieval.SearchRequest{}), reflect.TypeOf(retrieval.ContextRequest{}), reflect.TypeOf(retrieval.ListRequest{})} {
-		for i := 0; i < typ.NumField(); i++ {
-			name := typ.Field(i).Name
+	for _, typ := range []reflect.Type{reflect.TypeFor[retrieval.SearchRequest](), reflect.TypeFor[retrieval.ContextRequest](), reflect.TypeFor[retrieval.ListRequest]()} {
+		for field := range typ.Fields() {
+			name := field.Name
 			for _, banned := range []string{"Workspace", "Candidate", "Revision", "Baseline", "SHA", "Release"} {
 				if name == "ReleaseSessionID" {
 					continue
@@ -99,10 +97,8 @@ func Test34AConcurrentReadsAreDeterministicAndSeeAWithdrawal(t *testing.T) {
 		var wg sync.WaitGroup
 		results := make(chan string, workers)
 		errs := make(chan error, workers)
-		for i := 0; i < workers; i++ {
-			wg.Add(1)
-			go func() {
-				defer wg.Done()
+		for range workers {
+			wg.Go(func() {
 				<-start
 				b, err := e.Context(ctx, src, retrieval.ContextRequest{Query: "ledger retry"})
 				if err != nil {
@@ -114,7 +110,7 @@ func Test34AConcurrentReadsAreDeterministicAndSeeAWithdrawal(t *testing.T) {
 					got = append(got, it.URI+"#"+it.SectionID)
 				}
 				results <- join(got)
-			}()
+			})
 		}
 		close(start)
 		wg.Wait()
@@ -144,7 +140,7 @@ func Test34AConcurrentReadsAreDeterministicAndSeeAWithdrawal(t *testing.T) {
 func splitBundle(joined string) []string {
 	var uris []string
 	for _, part := range splitComma(joined) {
-		for i := 0; i < len(part); i++ {
+		for i := range len(part) {
 			if part[i] == '#' {
 				uris = append(uris, part[:i])
 				break
@@ -157,7 +153,7 @@ func splitBundle(joined string) []string {
 func splitComma(s string) []string {
 	var out []string
 	start := 0
-	for i := 0; i < len(s); i++ {
+	for i := range len(s) {
 		if s[i] == ',' {
 			out = append(out, s[start:i])
 			start = i + 1

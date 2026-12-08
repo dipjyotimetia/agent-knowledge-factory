@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strconv"
 	"strings"
 )
 
@@ -473,7 +474,7 @@ func intStr(v *int64) string {
 	if v == nil {
 		return "null"
 	}
-	return fmt.Sprint(*v)
+	return strconv.FormatInt(*v, 10)
 }
 
 func floatStr(v *float64) string {

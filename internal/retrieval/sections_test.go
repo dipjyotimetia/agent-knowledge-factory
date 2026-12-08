@@ -40,7 +40,7 @@ func Test34ARelevantSectionsRankDeterministically(t *testing.T) {
 		if len(first.Results) == 0 || first.Results[0].URI != tc.uri || first.Results[0].HeadingPath != tc.heading {
 			t.Fatalf("%q: results %+v", tc.query, first.Results)
 		}
-		for i := 0; i < 5; i++ {
+		for range 5 {
 			again, err := e.Search(ctx, src, retrieval.SearchRequest{Query: tc.query})
 			if err != nil {
 				t.Fatal(err)

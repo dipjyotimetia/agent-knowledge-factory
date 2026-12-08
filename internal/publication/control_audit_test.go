@@ -150,8 +150,7 @@ func Test25FControlEventsAreImmutable(t *testing.T) {
 }
 
 func pgCode(err error) string {
-	var pg *pgconn.PgError
-	if errors.As(err, &pg) {
+	if pg, ok := errors.AsType[*pgconn.PgError](err); ok {
 		return pg.Code
 	}
 	return ""
@@ -274,7 +273,7 @@ func Test25GCommandsAreIdempotentAndNeverWriteToGit(t *testing.T) {
 	if err != nil || !second.NoChange || second.Generation != first.Generation {
 		t.Fatalf("hold again %+v %v", second, err)
 	}
-	if _, err := f.control.Hold(ctx, ControlRequest{Reason: "incident", ExpectedGeneration: ptr(b.Generation)}); !errors.Is(err, ErrGeneration) {
+	if _, err := f.control.Hold(ctx, ControlRequest{Reason: "incident", ExpectedGeneration: new(b.Generation)}); !errors.Is(err, ErrGeneration) {
 		t.Fatalf("stale hold: %v", err)
 	}
 	q := f.req(first.Generation, "incident", b.SHA)

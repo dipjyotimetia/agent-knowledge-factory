@@ -99,16 +99,14 @@ func Test35FConcurrentCandidatesAreIndependent(t *testing.T) {
 	reports := make([]Report, 2)
 	releases := []string{"reviewed", "stale"}
 	for i := range releases {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
+		wg.Go(func() {
 			rep, err := Harness{Runner: FixtureRunner{}, Recorder: &MemRecorder{}}.Run(context.Background(), ds, request(ds, "eval-"+releases[i]),
 				side(ArmBaseline, treeKnowledge(t, "stale")), side(ArmCandidate, treeKnowledge(t, releases[i])))
 			if err != nil {
 				t.Error(err)
 			}
 			reports[i] = rep
-		}()
+		})
 	}
 	wg.Wait()
 	if reports[0].Paired.Improved != 13 || reports[1].Paired.Improved != 0 || reports[1].Paired.Regressed != 0 {

@@ -3,6 +3,8 @@ package skills
 import (
 	"fmt"
 	"regexp"
+	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -35,12 +37,7 @@ var (
 
 // IsProcedureSkill reports whether a skill declares itself mined.
 func IsProcedureSkill(s *Skill) bool {
-	for _, tag := range frontStrings(s.Front["tags"]) {
-		if tag == ProcedureTag {
-			return true
-		}
-	}
-	return false
+	return slices.Contains(frontStrings(s.Front["tags"]), ProcedureTag)
 }
 
 func frontStrings(v any) []string {
@@ -53,7 +50,7 @@ func frontStrings(v any) []string {
 			}
 		}
 	case string:
-		for _, e := range strings.Split(t, ",") {
+		for e := range strings.SplitSeq(t, ",") {
 			if e = strings.TrimSpace(e); e != "" {
 				out = append(out, e)
 			}
@@ -117,7 +114,7 @@ func ValidateProcedure(s *Skill) []Diagnostic {
 	steps := stepsSection(s.Body)
 	next := 1
 	for _, m := range numberedLine.FindAllStringSubmatch(steps, -1) {
-		if m[1] != fmt.Sprint(next) {
+		if m[1] != strconv.Itoa(next) {
 			fail("steps must be numbered consecutively from 1")
 			break
 		}
@@ -130,7 +127,7 @@ func ValidateProcedure(s *Skill) []Diagnostic {
 	if strings.Contains(body, "```") || strings.Contains(body, "~~~") {
 		fail("a mined procedure has no code blocks")
 	}
-	for _, line := range strings.Split(body, "\n") {
+	for line := range strings.SplitSeq(body, "\n") {
 		if strings.HasPrefix(strings.TrimSpace(line), "#!") {
 			fail("a mined procedure has no script")
 		}

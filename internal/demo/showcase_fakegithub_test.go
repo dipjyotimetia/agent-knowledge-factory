@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"slices"
@@ -214,9 +215,7 @@ func (f *demoGitHub) methodCounts() map[string]int {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	out := map[string]int{}
-	for k, v := range f.methods {
-		out[k] = v
-	}
+	maps.Copy(out, f.methods)
 	return out
 }
 

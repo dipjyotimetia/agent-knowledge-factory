@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -92,16 +93,14 @@ func (f Fixture) clockOf(r Run) time.Time {
 	return r.CompletedAt.Add(time.Second)
 }
 
-func one(n int64) *int64 { return &n }
-
 func (f Fixture) envelopes(r Run) []experience.Envelope {
 	release := f.RunReleases[r.Release]
 	var out []experience.Envelope
 	seq := int64(0)
 	at := r.CompletedAt.Add(-time.Duration(5+r.Corrections) * time.Second)
 	add := func(kind experience.EventType, tag string, fill func(*experience.Envelope)) {
-		env := experience.Envelope{SchemaVersion: one(1), ClientEventID: fmt.Sprintf("%s-%s-%d", r.ID, tag, seq), RunID: r.ID, EventType: kind,
-			OccurredAt: at.Format(time.RFC3339Nano), Sequence: one(seq)}
+		env := experience.Envelope{SchemaVersion: new(int64(1)), ClientEventID: fmt.Sprintf("%s-%s-%d", r.ID, tag, seq), RunID: r.ID, EventType: kind,
+			OccurredAt: at.Format(time.RFC3339Nano), Sequence: new(seq)}
 		if fill != nil {
 			fill(&env)
 		}
@@ -113,7 +112,7 @@ func (f Fixture) envelopes(r Run) []experience.Envelope {
 		e.TaskKind = r.Task
 		e.Attributes = &experience.Attributes{AgentVersion: "fixture-1", ActiveRevision: release}
 	})
-	for n := 0; n < r.Corrections; n++ {
+	for range r.Corrections {
 		add(experience.TypeHumanCorrected, "corr", nil)
 	}
 	if r.Incomplete {
@@ -144,7 +143,7 @@ func (f Fixture) ingestRuns(t testing.TB, app *postgres.DB, ws string) {
 			t.Fatal(err)
 		}
 		deliveries := max(r.Deliveries, 1)
-		for n := 0; n < deliveries; n++ {
+		for n := range deliveries {
 			svc.Clock = func() time.Time { return f.clockOf(r).Add(time.Duration(n) * time.Millisecond) }
 			res, err := svc.IngestNative(t.Context(), auth.Principal{WorkspaceID: ws, Role: auth.RoleAgent, ActorID: "fixture-" + r.ID}, raw)
 			if err != nil {
@@ -203,7 +202,7 @@ func (f Fixture) seedFeedback(ctx context.Context, tx pgx.Tx, ws string, _ *IDs)
 func (f Fixture) seedRetrieval(ctx context.Context, tx pgx.Tx, ws string, _ *IDs) error {
 	for i, r := range f.Retrieval {
 		if _, err := tx.Exec(ctx, `INSERT INTO query_logs(id,workspace_id,query_redacted,result_count,created_at) VALUES($1,$2,'[fixture]',$3,$4)`,
-			id(ws, "query", fmt.Sprint(i)), ws, r.Hits, r.At); err != nil {
+			id(ws, "query", strconv.Itoa(i)), ws, r.Hits, r.At); err != nil {
 			return err
 		}
 	}
@@ -345,7 +344,7 @@ func (f Fixture) seedProposals(ctx context.Context, tx pgx.Tx, ws string, ids *I
 func (f Fixture) seedIncidents(ctx context.Context, tx pgx.Tx, ws string, _ *IDs) error {
 	for i, q := range f.Quarantines {
 		if _, err := tx.Exec(ctx, `INSERT INTO release_quarantines(workspace_id,id,git_sha,reason_code,opened_at,opened_by,opened_generation) VALUES($1,$2,$3,'invalid-content',$4,'fixture-operator',0)`,
-			ws, id(ws, "quarantine", fmt.Sprint(i)), fmt.Sprintf("%040x", i+1), q.At); err != nil {
+			ws, id(ws, "quarantine", strconv.Itoa(i)), fmt.Sprintf("%040x", i+1), q.At); err != nil {
 			return err
 		}
 	}
@@ -358,7 +357,7 @@ func (f Fixture) seedIncidents(ctx context.Context, tx pgx.Tx, ws string, _ *IDs
 	}
 	for i, r := range f.Revocations {
 		if _, err := tx.Exec(ctx, `INSERT INTO revocation_events(workspace_id,id,source_id,kind,reason_code,actor,affected_items,links_complete,generation_before,generation_after,created_at)
-			VALUES($1,$2,'fixture-source','source-denied','source-denied','fixture-operator',$3,true,0,0,$4)`, ws, id(ws, "revocation", fmt.Sprint(i)), r.AffectedItems, r.At); err != nil {
+			VALUES($1,$2,'fixture-source','source-denied','source-denied','fixture-operator',$3,true,0,0,$4)`, ws, id(ws, "revocation", strconv.Itoa(i)), r.AffectedItems, r.At); err != nil {
 			return err
 		}
 	}

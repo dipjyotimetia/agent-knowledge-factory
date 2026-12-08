@@ -98,24 +98,24 @@ func Test35CWithdrawnKnowledgeIsExcludedFromReplayOfAPinnedRelease(t *testing.T)
 // a revision, a candidate, a release, a workspace or a path, so a runner cannot
 // reach anything but the content its reader was bound to.
 func Test35CKnowledgeReaderCannotNameARevisionOrAWorkspace(t *testing.T) {
-	rt := reflect.TypeOf((*KnowledgeReader)(nil)).Elem()
+	rt := reflect.TypeFor[KnowledgeReader]()
 	if rt.NumMethod() != 1 || rt.Method(0).Name != "Context" {
 		t.Fatalf("the reader has methods beyond Context: %d", rt.NumMethod())
 	}
-	q := reflect.TypeOf(ContextQuery{})
+	q := reflect.TypeFor[ContextQuery]()
 	var fields []string
-	for i := 0; i < q.NumField(); i++ {
-		fields = append(fields, q.Field(i).Name)
+	for field := range q.Fields() {
+		fields = append(fields, field.Name)
 	}
 	if strings.Join(fields, ",") != "Query,TaskKind,TokenBudget" {
 		t.Fatalf("the query names more than text: %v", fields)
 	}
-	ro := reflect.TypeOf(RunEnvironment{})
-	for i := 0; i < ro.NumField(); i++ {
-		switch ro.Field(i).Name {
+	ro := reflect.TypeFor[RunEnvironment]()
+	for field := range ro.Fields() {
+		switch field.Name {
 		case "World", "Seed", "Reserve":
 		default:
-			t.Fatalf("the environment hands a runner %s", ro.Field(i).Name)
+			t.Fatalf("the environment hands a runner %s", field.Name)
 		}
 	}
 }
