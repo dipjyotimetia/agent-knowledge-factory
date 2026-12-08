@@ -41,20 +41,38 @@ rollback, resume, quarantine) is in the [rollback and recovery runbook](rollback
   exact parked review. The command fails if every running slot is in use. An
   externally merged PR remains recoverable by publication while its
   investigation is parked.
-- A rejected review is recorded first: once the check sees the PR is not
-  merged, the proposal becomes `rejected` and the audit log records
-  `proposal-declined`. A declined proposal is never armed for auto-merge again,
-  by review, by a stored decision or by a retried open step. The check then
+- A rejected review is recorded first. As soon as the check receives the
+  reject signal, before it reads GitHub, the audit log records
+  `proposal-decline-requested`; once the check sees the PR is not merged, the
+  proposal becomes `rejected` and the audit log records `proposal-declined`
+  (a merge seen first still wins). From the first of these on, the proposal is
+  never armed for auto-merge again, by review, by a stored decision or by a
+  retried open step, and while the opt-in is on every such step tries to
+  disable auto-merge on it. The check then
   disables GitHub auto-merge on the open pull request when non-skill auto-merge
   is on or was armed, so it cannot merge later. The rejection completes only
   after that succeeds. A failed disable is audited
   (`non-skill-auto-merge-refused`, reason `disarm-failed`) and the next hourly
   check tries again; after 24 failed checks the attempt ends
-  `pending-pr-failed` and the gap stays blocked. `kfactory curate --gap
-  <gap-id>` then resumes the disable and closes the rejection (it needs no free
-  running slot); or disable auto-merge on the PR by hand. A reject signal is
-  persisted only by that first check: if the workflow dies before it, send the
-  reject again.
+  `pending-pr-failed` and the gap stays blocked. This also happens when
+  GitHub cannot be read at all. `kfactory curate --gap <gap-id>` then resumes
+  the disable and closes the rejection under the attempt's own policy (it needs
+  no free running slot and is allowed after a configuration change); or
+  disable auto-merge on the PR by hand. A reject signal is persisted by the
+  first check that receives it: if the workflow dies before that check, send
+  the reject again.
+- If GitHub auto-merges a declined PR anyway (every disable failed, or
+  auto-merge was enabled by hand), the proposal stays `rejected` and no merge
+  link is recorded for it. The attempt's next check sees the merge and ends
+  the attempt `merge-observed`, but the release gate treats the merged diff as
+  an unapproved direct push: it rejects it (`claim-evidence`) unless each
+  change is grounded in pinned contract or policy evidence. The published
+  pointer does not move, and every later release is rejected too until the
+  merge is reverted. The gap stays `awaiting-review`. To recover, open a pull
+  request that reverts the merge commit on the default branch and merge it;
+  the next release then passes the gate. Then decide the gap (reject it with
+  the gap approval endpoint, or start a new attempt with `kfactory curate
+  --gap <gap-id>` if the knowledge is still wanted).
 - Curator budget reservations (`curator_budgets`) and PR requests are written
   before their external calls. An interrupted model call stays counted, and a
   retry takes a new reservation within the attempt's budget. The PR title and
