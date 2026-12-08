@@ -53,7 +53,8 @@ func Test34BListUsesTheSameVisibilityAsEveryRead(t *testing.T) {
 	if got := listAll(t, p, r.ws, retrieval.ListRequest{Type: "skill"}); len(got) != 0 {
 		t.Fatalf("type filter: %v", got)
 	}
-	for _, bad := range []retrieval.ListRequest{{Limit: 201}, {Limit: -1}, {Type: "secret"}} {
+	for _, bad := range []retrieval.ListRequest{{Limit: 65}, {Limit: -1}, {Type: "secret"},
+		{Cursor: "\x00"}, {Cursor: "kb://t/\xff"}, {Cursor: "not-a-uri"}, {Cursor: "kb://t/a b"}} {
 		if _, err := p.List(context.Background(), r.ws, bad); !errors.Is(err, retrieval.ErrInvalid) {
 			t.Fatalf("%+v: %v", bad, err)
 		}

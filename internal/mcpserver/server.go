@@ -386,7 +386,7 @@ func (h *handlers) retrievalError(err error) error {
 type listIn struct {
 	Type        string `json:"type,omitempty" jsonschema:"concept, skill or data-access. Default all"`
 	Cursor      string `json:"cursor,omitempty" jsonschema:"next_cursor of the previous page"`
-	Limit       int    `json:"limit,omitempty" jsonschema:"items per page, 1 to 200, default 50"`
+	Limit       int    `json:"limit,omitempty" jsonschema:"items per page, 1 to 64, default 50"`
 	WorkspaceID string `json:"workspace_id,omitempty" jsonschema:"must match the credential's workspace when set"`
 }
 

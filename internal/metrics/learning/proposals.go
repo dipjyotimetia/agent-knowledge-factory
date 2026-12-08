@@ -5,7 +5,9 @@ import (
 	"fmt"
 )
 
-// retrievalNoHit measures server-observed published retrieval. Every logged
+// retrievalNoHit measures server-observed published retrieval: search, get
+// and context. List reads (browsing) are logged as operation list and are not
+// retrievals, so they are excluded. Every logged
 // event was an authorised, available read: requests that were refused or that
 // found the release unavailable never reach the log, so they are not in the
 // denominator.
@@ -15,7 +17,8 @@ func (s *Service) retrievalNoHit(ctx context.Context, q *conn, w *window, comp *
 	}
 	var total, empty int64
 	err := q.row(ctx, `SELECT count(*), count(*) FILTER (WHERE result_count = 0) FROM query_logs
-		WHERE workspace_id = $1 AND created_at >= $2 AND created_at < $3 AND created_at <= $4`,
+		WHERE workspace_id = $1 AND created_at >= $2 AND created_at < $3 AND created_at <= $4
+		  AND operation <> 'list'`,
 		w.ws, w.from, w.to, w.asOf).Scan(&total, &empty)
 	if err != nil {
 		return Metric{}, err

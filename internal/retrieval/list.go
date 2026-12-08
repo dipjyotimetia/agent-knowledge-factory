@@ -15,7 +15,7 @@ type ListRequest struct {
 	Type string `json:"type,omitempty"`
 	// Cursor is the next_cursor of the previous page.
 	Cursor string `json:"cursor,omitempty"`
-	// Limit is 1 to 200, default 50.
+	// Limit is 1 to 64, default 50.
 	Limit int `json:"limit,omitempty"`
 }
 

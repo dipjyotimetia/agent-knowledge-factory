@@ -234,7 +234,7 @@ paths:
         - { name: revision, in: query, schema: { type: string } }
         - { name: type, in: query, description: List mode only., schema: { type: string, enum: [concept, skill, data-access] } }
         - { name: cursor, in: query, description: List mode only. The next_cursor of the previous page., schema: { type: string } }
-        - { name: limit, in: query, description: List mode only., schema: { type: integer, minimum: 1, maximum: 200, default: 50 } }
+        - { name: limit, in: query, description: List mode only., schema: { type: integer, minimum: 1, maximum: 64, default: 50 } }
       responses:
         "200":
           description: The item, or a page of items. Text is untrusted.

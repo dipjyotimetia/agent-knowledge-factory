@@ -168,7 +168,7 @@ CREATE TABLE query_logs (
     query_redacted TEXT NOT NULL,
     result_count INTEGER NOT NULL,
     created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
-    operation text NOT NULL DEFAULT 'search' CHECK (operation IN ('search', 'get', 'context')),
+    operation text NOT NULL DEFAULT 'search' CHECK (operation IN ('search', 'get', 'context', 'list')),
     actor text NOT NULL DEFAULT '' CHECK (length(actor) <= 256),
     actor_role text NOT NULL DEFAULT '' CHECK (length(actor_role) <= 32),
     client text NOT NULL DEFAULT '' CHECK (length(client) <= 32),

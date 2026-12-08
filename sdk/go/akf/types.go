@@ -80,7 +80,7 @@ type ListRequest struct {
 	Type string `json:"type,omitempty"`
 	// Cursor is the NextCursor of the previous page.
 	Cursor string `json:"cursor,omitempty"`
-	// Limit is 1 to 200. Zero means the server default, 50.
+	// Limit is 1 to 64. Zero means the server default, 50.
 	Limit int `json:"limit,omitempty"`
 }
 
