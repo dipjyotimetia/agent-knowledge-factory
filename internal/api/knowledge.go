@@ -1,6 +1,7 @@
 package api
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"net/http"
@@ -59,9 +60,21 @@ type untrusted struct {
 
 var marked = untrusted{UntrustedContent: true, Notice: retrieval.ContextNotice}
 
+// Lister is knowledge.list on the retrieval surface. retrieval.Public
+// implements it.
+type Lister interface {
+	List(ctx context.Context, workspace string, req retrieval.ListRequest) (retrieval.ListResponse, error)
+}
+
+// getKnowledge answers GET /v1/knowledge: one item when uri is given, else a
+// page of item metadata.
 func (s *Server) getKnowledge(w http.ResponseWriter, r *http.Request) {
 	principal, ok := s.principal(w, r)
 	if !ok {
+		return
+	}
+	if !r.URL.Query().Has("uri") {
+		s.listKnowledge(w, r, principal)
 		return
 	}
 	if s.knowledge == nil {
@@ -86,6 +99,43 @@ func (s *Server) getKnowledge(w http.ResponseWriter, r *http.Request) {
 		index.Item
 		untrusted
 	}{item, marked})
+}
+
+// listKnowledge pages the metadata of the approved items of the active
+// release in URI order. It holds no body. Titles and descriptions are
+// knowledge text, so the page is marked untrusted like a search result.
+func (s *Server) listKnowledge(w http.ResponseWriter, r *http.Request, principal auth.Principal) {
+	lister, ok := s.retrieval.(Lister)
+	if !ok {
+		writeError(w, http.StatusServiceUnavailable, "knowledge list is not configured")
+		return
+	}
+	query := r.URL.Query()
+	if query.Has("revision") {
+		writeError(w, http.StatusBadRequest, "a list reads the active release only")
+		return
+	}
+	req := retrieval.ListRequest{Type: query.Get("type"), Cursor: query.Get("cursor")}
+	if raw := query.Get("limit"); raw != "" {
+		parsed, err := strconv.Atoi(raw)
+		if err != nil {
+			writeError(w, http.StatusBadRequest, "limit must be an integer")
+			return
+		}
+		req.Limit = parsed
+		if parsed == 0 {
+			req.Limit = -1
+		}
+	}
+	page, err := lister.List(r.Context(), principal.WorkspaceID, req)
+	if err != nil {
+		s.writeRetrievalError(w, "list", err)
+		return
+	}
+	writeJSON(w, http.StatusOK, struct {
+		retrieval.ListResponse
+		untrusted
+	}{page, marked})
 }
 
 const maxContextBody = 16 << 10
