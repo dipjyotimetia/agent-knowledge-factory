@@ -27,6 +27,7 @@ step: migrations 001 to 038 were squashed into the eight baseline files under
 | [0018](0018-snapshot-reads-and-stored-match-vectors.md) | Snapshot reads, stored match vectors and the text-search configuration | 0022 |
 | [0021](0021-bulk-import.md) | Bulk import is an offline operator converter that writes drafts | |
 | [0022](0022-postgresql-19-and-ann-recall.md) | PostgreSQL 19, the short-pool fallback and the ANN cut | |
+| [0023](0023-simplification-within-the-hard-rules.md) | Proposed: simplification within the hard rules instead of the five deferred redesigns | |
 
 To add a record, take the next free number, copy the headings of a recent
 record (Status, Date, Context, Decision, Consequences) and add a row here.
