@@ -349,6 +349,14 @@ func (r *run) modelStep(ctx context.Context, step int) (modelAction, *ProposalDe
 				return modelAction{}, &d, nil
 			}
 			return act, nil, nil
+		case OutcomeDenied:
+			// A recorded terminal denial ends the step the same way on replay. It
+			// is never retried with a fresh provider call.
+			d := r.stop(ReasonModelUnavailable, "provider refused the request")
+			if row.Reason == ReasonUnsafeOutput {
+				d = r.stop(ReasonUnsafeOutput, "the reply matched a secret pattern")
+			}
+			return modelAction{}, &d, nil
 		case OutcomeInvalid:
 			invalid++
 		case OutcomeRateLimited, OutcomeUnavailable:
