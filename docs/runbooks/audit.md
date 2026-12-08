@@ -52,6 +52,7 @@ Output on success: `audit chain ok: N rows (K keyed), head chain_seq S`. Every r
 | `audit hash key is not configured "kN"` | A row or checkpoint names a key this process lacks. Add it under `verify_key_refs`. |
 | `audit chain does not match the checkpoint` | Rows at or below the checkpoint were deleted or rewritten. Treat as an incident. |
 | `audit checkpoint signature is invalid` | The checkpoint file was edited or signed with another key. |
+| `audit checkpoint is unsigned while an audit key is configured` | A checkpoint has `mac_alg: none` but this process holds an audit key. If it was taken before the key was set, rerun with `--allow-unsigned`; otherwise treat the file as replaced. |
 
 Without `--checkpoint`, deletion of the newest rows cannot be detected.
 
@@ -75,7 +76,10 @@ before and after any maintenance with superuser access. `verify --checkpoint`
 accepts a file of several concatenated checkpoints and checks each.
 
 Without a key the checkpoint has `mac_alg: none` and `kfactory` warns; its
-integrity then rests entirely on the write-once store.
+integrity then rests entirely on the write-once store. Once a key is
+configured, `verify --checkpoint` refuses unsigned checkpoints unless
+`--allow-unsigned` is passed (for checkpoints taken before the key was set),
+and its summary says how many of the matched checkpoints were unsigned.
 
 ## Workspace teardown
 

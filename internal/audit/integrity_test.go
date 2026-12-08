@@ -242,7 +242,7 @@ func TestCheckpointDetectsTruncationAndRewrite(t *testing.T) {
 	}
 	check := func(c audit.Checkpoint) error {
 		return r.app.WithWorkspace(ctx, r.ws, func(ctx context.Context, tx pgx.Tx) error {
-			_, err := audit.VerifyCheckpoint(ctx, tx, c)
+			_, err := audit.VerifyCheckpoint(ctx, tx, c, audit.CheckpointOptions{})
 			return err
 		})
 	}
@@ -285,7 +285,7 @@ func TestCheckpointDetectsUnkeyedRewrite(t *testing.T) {
 	r.tamper("DELETE FROM audit_events WHERE workspace_id = $1 AND chain_seq = 2", r.ws)
 	r.append(1)
 	err := r.app.WithWorkspace(ctx, r.ws, func(ctx context.Context, tx pgx.Tx) error {
-		_, err := audit.VerifyCheckpoint(ctx, tx, cp)
+		_, err := audit.VerifyCheckpoint(ctx, tx, cp, audit.CheckpointOptions{})
 		return err
 	})
 	if !errors.Is(err, audit.ErrCheckpointMismatch) {
@@ -384,5 +384,44 @@ func TestSetupRejectsVerifyKeyThatReplacesSigningKey(t *testing.T) {
 	same.VerifyKeyRefs = map[string]string{"k1": "env:AKF_TEST_AUDIT_KEY", "k0": "env:AKF_TEST_OTHER_KEY"}
 	if err := audit.Setup(same, lookup); err != nil {
 		t.Fatalf("an identical reference was refused: %v", err)
+	}
+}
+
+// While a key is configured an unsigned checkpoint is refused, so someone who
+// can replace the checkpoint file but lacks the key cannot swap a signed head
+// for an unsigned one naming a truncated chain. The explicit option accepts
+// checkpoints taken before the key was set.
+func TestUnsignedCheckpointIsRefusedWhileKeyed(t *testing.T) {
+	r := newChainRig(t, "audit-checkpoint-unsigned")
+	audit.Configure(nil)
+	r.append(2)
+	ctx := t.Context()
+	var cp audit.Checkpoint
+	if err := r.app.WithWorkspace(ctx, r.ws, func(ctx context.Context, tx pgx.Tx) error {
+		var err error
+		cp, err = audit.NewCheckpoint(ctx, tx, r.ws, time.Now())
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if cp.MACAlg != audit.MACNone {
+		t.Fatalf("checkpoint = %+v", cp)
+	}
+	check := func(opts audit.CheckpointOptions) error {
+		return r.app.WithWorkspace(ctx, r.ws, func(ctx context.Context, tx pgx.Tx) error {
+			_, err := audit.VerifyCheckpoint(ctx, tx, cp, opts)
+			return err
+		})
+	}
+	if err := check(audit.CheckpointOptions{}); err != nil {
+		t.Fatalf("unkeyed process: %v", err)
+	}
+	audit.Configure(testKeyring(t, "k1", "k1"))
+	t.Cleanup(func() { audit.Configure(nil) })
+	if err := check(audit.CheckpointOptions{}); !errors.Is(err, audit.ErrUnsignedCheckpoint) {
+		t.Fatalf("keyed process accepted an unsigned checkpoint: %v", err)
+	}
+	if err := check(audit.CheckpointOptions{AllowUnsigned: true}); err != nil {
+		t.Fatalf("explicitly allowed: %v", err)
 	}
 }

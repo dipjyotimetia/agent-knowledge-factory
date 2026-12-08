@@ -650,7 +650,7 @@ Config and workspace flags are `--config` and `--workspace` on every command tha
 | `kfactory feedback ingest [--pages 10]` | Store correction text from experience events as feedback. Idempotent per event, and discovery does the same work when it is on. |
 | `kfactory retain --workspace <id>` | Delete old query logs, source snapshots and expired experience content. Keeps audit rows. |
 | `kfactory export --workspace <id>` | Write gap metadata JSON to stdout. Snapshot bodies are omitted. Refuses the payload if it looks like a secret. |
-| `kfactory audit verify --workspace <id> [--checkpoint <file>]` | Check the hash chain, and against stored checkpoints when given. Prints `audit chain ok`. |
+| `kfactory audit verify --workspace <id> [--checkpoint <file>] [--allow-unsigned]` | Check the hash chain, and against stored checkpoints when given. Prints `audit chain ok`. While an audit key is configured, unsigned checkpoints are refused unless `--allow-unsigned` is passed. |
 | `kfactory audit checkpoint --workspace <id>` | Print a JSON checkpoint of the chain head (signed when `audit.hmac_key_ref` is set) for write-once storage. See [Audit](runbooks/audit.md). |
 | `kfactory legal-hold status\|set\|clear [--reason <code>] [--yes]` | Show, set or clear the workspace legal hold that suspends retention and pruning. See [Retention](runbooks/retention.md). |
 | `kfactory erasure erase\|export\|apply ...` | Operator erasure of a source object or term, export of the salted-digest ledger, and re-apply after a restore. See [Erasure](runbooks/erasure.md). |
