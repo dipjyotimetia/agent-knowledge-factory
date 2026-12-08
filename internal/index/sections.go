@@ -245,7 +245,10 @@ const neighbourTimeout = "5s"
 // same approval, stability, supersession and itemServedSQL checks as any read,
 // so a second hop never passes through an item that may not be served. A step
 // to a URI already on the path is not taken (cycle guard). Seeds are never
-// their own neighbours.
+// their own neighbours. The LATERAL subqueries fix the join order (a walk row,
+// then its edges, then the target item by its unique key), so a revision
+// whose statistics are not yet gathered cannot be planned as a scan of all
+// its items per edge.
 var neighbourWalkSQL = `
 	, seeds AS (
 		SELECT ki.id, ki.uri FROM knowledge_items ki, scope
@@ -267,19 +270,32 @@ var neighbourWalkSQL = `
 				UNION ALL
 				SELECT 'shares-entity', o.uri, '', 10000
 				FROM knowledge_edges e
-				JOIN knowledge_edges e2 ON e2.workspace_id = e.workspace_id AND e2.key_digest = e.key_digest
-				  AND e2.kind = 'shares-entity' AND e2.knowledge_item_id <> e.knowledge_item_id
-				JOIN knowledge_items o ON (o.workspace_id, o.id) = (e2.workspace_id, e2.knowledge_item_id) AND o.git_sha = scope.sha
+				CROSS JOIN LATERAL (
+					SELECT e2.knowledge_item_id FROM knowledge_edges e2
+					WHERE e2.workspace_id = e.workspace_id AND e2.key_digest = e.key_digest
+					  AND e2.kind = 'shares-entity' AND e2.knowledge_item_id <> e.knowledge_item_id
+					OFFSET 0 -- keeps the join order: edges of this item first
+				) e2
+				CROSS JOIN LATERAL (
+					SELECT o.uri FROM knowledge_items o
+					WHERE o.workspace_id = $1 AND o.id = e2.knowledge_item_id AND o.git_sha = scope.sha
+					LIMIT 1
+				) o
 				WHERE e.workspace_id = $1 AND e.knowledge_item_id = w.id AND e.kind = 'shares-entity'
 				  AND 'shares-entity' = ANY($17::text[])
 			) y
+			WHERE NOT (y.uri = ANY(w.path))
 			ORDER BY y.ordinal, y.uri
 			LIMIT ` + strconv.Itoa(neighbourFanout) + `
 		) x
-		JOIN knowledge_items ki ON ki.workspace_id = $1 AND ki.git_sha = scope.sha AND ki.uri = x.uri
-		WHERE w.depth < $18::int AND NOT (x.uri = ANY(w.path))
-		  AND ki.approved = true AND ki.status = 'stable'
-		  AND ($2 <> 'published' OR coalesce(ki.superseded_by, '') = '')` + itemServedSQL(11) + `
+		CROSS JOIN LATERAL (
+			SELECT ki.id, ki.uri FROM knowledge_items ki
+			WHERE ki.workspace_id = $1 AND ki.git_sha = scope.sha AND ki.uri = x.uri
+			  AND ki.approved = true AND ki.status = 'stable'
+			  AND ($2 <> 'published' OR coalesce(ki.superseded_by, '') = '')` + itemServedSQL(11) + `
+			LIMIT 1
+		) ki
+		WHERE w.depth < $18::int
 	), nb AS (
 		SELECT w.uri, array_agg(w.seed ORDER BY w.seed, w.seed_section, w.kinds) AS seeds,
 		       array_agg(w.seed_section ORDER BY w.seed, w.seed_section, w.kinds) AS seed_sections,

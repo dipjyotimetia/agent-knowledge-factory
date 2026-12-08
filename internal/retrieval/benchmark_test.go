@@ -113,8 +113,9 @@ func Test34DBenchmarkReport(t *testing.T) {
 	for _, q := range reports[retrieval.ModeSections].Queries {
 		t.Logf("sections %-22s %-10s hits=%d/%d first=%d returned=%d forbidden=%v", q.ID, q.Kind, q.Hits, q.Relevant, q.FirstRank, q.Returned, q.ForbiddenReturned)
 	}
+	contexts := contextReports(t, r, b)
 	if out := os.Getenv("AKF_BENCH_OUT"); out != "" {
-		raw, err := json.MarshalIndent(reports, "", " ")
+		raw, err := json.MarshalIndent(map[string]any{"search": reports, "context": contexts}, "", " ")
 		if err != nil {
 			t.Fatal(err)
 		}

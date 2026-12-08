@@ -26,7 +26,9 @@ type related struct {
 func (e Engine) expand(ctx context.Context, src Source, a *assembler, r ranking, req ContextRequest, candidates []section) error {
 	cfg := e.config()
 	g := cfg.Graph
-	if r.query.Probe {
+	// A bundle the matches already filled to the section limit has no room
+	// for a neighbour, so the read is not made.
+	if r.query.Probe || len(a.entries) >= maxContextSections {
 		return nil
 	}
 	scored := map[string]float64{}
