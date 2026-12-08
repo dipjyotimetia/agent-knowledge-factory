@@ -55,6 +55,7 @@ The chart reads three Secrets by name. The names below are the chart defaults. C
 | `akf-database` (`env.databaseUrlSecret`) | `url` | factoryd, worker | `akf_app` connection URL |
 | `akf-database-installer` (`env.installerDatabaseUrlSecret`) | `url` | migration job only | installer connection URL |
 | any name, set as `env.extraSecret` | one key per variable | factoryd, worker, migration job | GitHub App values, bearer tokens, the webhook secret, keys named by `env:` references |
+| optional, `factoryd.extraSecret`, `worker.extraSecret`, `migrate.extraSecret` | one key per variable | that workload only, in addition to `env.extraSecret` | the same kinds of keys, split by the process that uses them |
 
 ```bash
 kubectl create namespace akf
@@ -70,7 +71,9 @@ kubectl -n akf create secret generic akf-runtime \
   --from-literal=AKF_AGENT_TOKEN='<random value of at least 32 bytes>'
 ```
 
-Every key of `env.extraSecret` becomes an environment variable of the same name. Add `TEMPORAL_API_KEY` for Temporal Cloud, and the variable an `env:` reference names, for example `AKF_AUDIT_HMAC_KEY` for `audit.hmac_key_ref: env:AKF_AUDIT_HMAC_KEY`. To mount a secret as a file instead (with `extraVolumes` and `extraVolumeMounts`), point the reference at it, for example `publication.github.private_key_ref: file:/run/secrets/akf/github-app.pem` or `audit.hmac_key_ref: file:/run/secrets/akf/audit-key`; see [secret references](../security.md#secret-references) for the fields that accept `file:`. The migration job gets the same variables, so `kfactory init` resolves the same references. Optional Secrets: `env.embeddingSecret` (key `key`) for an embeddings provider, and `metrics.tokenSecret` (key `token`) when `metrics.enabled` is set.
+Every key of `env.extraSecret` becomes an environment variable of the same name. Add `TEMPORAL_API_KEY` for Temporal Cloud, and the variable an `env:` reference names, for example `AKF_AUDIT_HMAC_KEY` for `audit.hmac_key_ref: env:AKF_AUDIT_HMAC_KEY`. To mount a secret as a file instead (with `extraVolumes` and `extraVolumeMounts`), point the reference at it, for example `publication.github.private_key_ref: file:/run/secrets/akf/github-app.pem` or `audit.hmac_key_ref: file:/run/secrets/akf/audit-key`; see [secret references](../security.md#secret-references) for the fields that accept `file:`. The migration job gets the same variables, so `kfactory init` resolves the same references.
+
+`env.extraSecret` is loaded into factoryd, the worker and the migration job alike. To give each process only what it uses, leave it empty and set per-workload Secrets instead: `worker.extraSecret` with the GitHub App values, source tokens, the model key and `TEMPORAL_API_KEY`; `factoryd.extraSecret` with the bearer tokens named by `token_env`, `GITHUB_WEBHOOK_SECRET` and `TEMPORAL_API_KEY`; and `migrate.extraSecret` with the keys the config's `env:` references name at `kfactory init` (for example `AKF_AUDIT_HMAC_KEY`). A key factoryd's config resolves (such as an `env:` webhook or audit key) must be in factoryd's Secret too. A workload gets both `env.extraSecret` and its own Secret when both are set. Optional Secrets: `env.embeddingSecret` (key `key`) for an embeddings provider, and `metrics.tokenSecret` (key `token`) when `metrics.enabled` is set.
 
 ## 3. Values
 
@@ -104,7 +107,7 @@ These values have no safe default. The render fails with a message until they ar
 |---|---|
 | `workspaceId` | `set workspaceId` |
 | `knowledge.owner`, `knowledge.repo` (worker enabled, no `config.existingConfigMap`) | `set knowledge.owner and knowledge.repo` |
-| `env.extraSecret` (worker enabled) | `set env.extraSecret` |
+| `worker.extraSecret` or `env.extraSecret` (worker enabled) | `set worker.extraSecret (or the shared env.extraSecret)` |
 | `metrics.tokenSecret` (metrics enabled) | `metrics.enabled needs metrics.tokenSecret` |
 
 Other settings a production install usually changes:
@@ -112,7 +115,8 @@ Other settings a production install usually changes:
 - `replicaCount: 2` and `factoryd.pdb.enabled: true`, or `factoryd.autoscaling`.
 - `logFormat: json` and `logLevel` (`AKF_LOG_FORMAT`, `AKF_LOG_LEVEL`).
 - `temporal.tls.*` with `extraVolumes` and `extraVolumeMounts` for Temporal mTLS. The same two values mount the remote MCP certificate and key (`mcp.http.tls.mode: server`) or a CA bundle. With factoryd terminating TLS, set `factoryd.probeScheme: HTTPS`.
-- `ingress.enabled`, `imagePullSecrets`, `serviceAccount` (for workload identity), `podAnnotations` and `podLabels`.
+- `ingress.enabled`, `imagePullSecrets`, `podAnnotations` and `podLabels`. `serviceAccount.create` defaults to true: factoryd and the worker run under a dedicated ServiceAccount with no token mounted, which you can annotate for workload identity. Set it to false (and optionally `serviceAccount.name`) to keep the previous behaviour of the namespace `default` account. The migration job uses the namespace `default` account unless `create` is false and `name` is set, because its pre-install hook runs before the chart's account exists.
+- `networkPolicy.enabled` (off by default) installs NetworkPolicies: every pod of the release denies ingress and egress except DNS and `networkPolicy.egress` (by default Postgres on 5432, Temporal on 7233 and HTTPS to public IPv4 addresses outside link-local, so not to cloud metadata); factoryd's API port admits `networkPolicy.apiFrom` (any source when empty) and the metrics port `networkPolicy.metricsFrom`. Narrow the egress rules to your Postgres and Temporal with `to:` selectors, add OTLP ports if you export traces, and add an IPv6 block if your providers are reached over IPv6. It needs a CNI that enforces NetworkPolicy. On the first install the migration hook runs before the policies exist.
 - `worker.resources`. The default memory limit, 2Gi, follows the guidance of about 3 x `AKF_FORGE_MAX_TREE_BYTES` (512 MiB) plus the index build ([large knowledge repositories](publication.md#large-knowledge-repositories)).
 
 `deployments/helm/akf/ci/full-values.yaml` turns on every optional feature; it is a render test with placeholder names, not a production file.

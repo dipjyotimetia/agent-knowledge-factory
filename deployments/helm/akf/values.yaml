@@ -81,11 +81,14 @@ env:
   embeddingSecret: ""
   embeddingSecretKey: key
   # Secret loaded as environment variables into factoryd, the worker and the
-  # migration job. Required while the worker is enabled: it must hold
-  # GITHUB_APP_ID, GITHUB_APP_INSTALLATION_ID and GITHUB_APP_PRIVATE_KEY. It
-  # also carries tokens named by token_env (AKF_AGENT_TOKEN, ...),
-  # GITHUB_WEBHOOK_SECRET, TEMPORAL_API_KEY and keys named by env: references
-  # such as audit.hmac_key_ref.
+  # migration job alike. It can carry the GitHub App values (GITHUB_APP_ID,
+  # GITHUB_APP_INSTALLATION_ID, GITHUB_APP_PRIVATE_KEY), tokens named by
+  # token_env (AKF_AGENT_TOKEN, ...), GITHUB_WEBHOOK_SECRET, TEMPORAL_API_KEY,
+  # source tokens and keys named by env: references such as
+  # audit.hmac_key_ref. Prefer the per-workload factoryd.extraSecret,
+  # worker.extraSecret and migrate.extraSecret, so each process holds only
+  # what it uses: an internet-facing factoryd then never holds source or
+  # model credentials. Both forms can be combined.
   extraSecret: ""
 
 # Optional OTLP collector. Empty disables export. Do not point this at
@@ -126,10 +129,12 @@ podAnnotations: {}
 podLabels: {}
 
 serviceAccount:
-  # Create a ServiceAccount for factoryd and the worker, for example for
-  # workload identity. The migration job runs before it exists on install,
-  # so the job uses it only when create is false and name is set.
-  create: false
+  # Create a dedicated ServiceAccount for factoryd and the worker (no token is
+  # mounted), also usable for workload identity. Set false to use name, or
+  # the namespace default when name is empty. The migration job runs before
+  # the created account exists on install, so the job uses it only when
+  # create is false and name is set.
+  create: true
   # Empty with create: <release>-akf. Empty without create: default.
   name: ""
   annotations: {}
@@ -163,6 +168,10 @@ topologySpread:
 
 factoryd:
   resources: {}
+  # Secret loaded as environment variables into factoryd only, in addition to
+  # env.extraSecret: bearer tokens named by token_env, GITHUB_WEBHOOK_SECRET,
+  # TEMPORAL_API_KEY and keys factoryd's own env: references name.
+  extraSecret: ""
   # Probes use the API port. /healthz answers while the process runs;
   # /readyz pings Postgres. HTTPS when factoryd terminates TLS itself
   # (mcp.http.tls.mode server); the kubelet does not verify the certificate.
@@ -203,6 +212,11 @@ factoryd:
 
 worker:
   enabled: true
+  # Secret loaded as environment variables into the worker only, in addition
+  # to env.extraSecret. With the worker enabled, this or env.extraSecret must
+  # hold GITHUB_APP_ID, GITHUB_APP_INSTALLATION_ID and GITHUB_APP_PRIVATE_KEY;
+  # source tokens, the model key and TEMPORAL_API_KEY go here too.
+  extraSecret: ""
   # More than one worker replica is safe: publication claims operations with
   # FOR UPDATE SKIP LOCKED and a lease token, the reconcile enqueue is
   # serialised on the workspace row, attempt dispatch is idempotent per
@@ -250,6 +264,45 @@ worker:
   # Publication holds a lease of up to 5 minutes; give in-flight activities
   # time to finish on a rollout.
   terminationGracePeriodSeconds: 120
+
+# The pre-install and pre-upgrade migration job.
+migrate:
+  # Secret loaded as environment variables into the migration job only, in
+  # addition to env.extraSecret: the keys env: references in the config
+  # resolve at kfactory init (audit.hmac_key_ref, for example).
+  extraSecret: ""
+
+# Optional NetworkPolicies. Off by default because the right peers depend on
+# the cluster (where Postgres, Temporal, the ingress controller and Prometheus
+# run). When enabled, every pod of the release denies all ingress and egress
+# except: DNS; the egress rules below; ingress to factoryd's API port from
+# apiFrom; ingress to the metrics port from metricsFrom; and the worker's
+# health port. Needs a CNI that enforces NetworkPolicy. The migration job is
+# covered on upgrade; on first install its hook runs before the policies
+# exist.
+networkPolicy:
+  enabled: false
+  # Peers (NetworkPolicyPeer) allowed to reach factoryd's API port, for
+  # example the ingress controller's namespace. Empty allows any source.
+  apiFrom: []
+  # Peers allowed to scrape the metrics port. Empty allows any source.
+  metricsFrom: []
+  # Egress rules (NetworkPolicyEgressRule) besides DNS. The defaults allow
+  # Postgres and Temporal on their usual ports to any destination, and
+  # HTTPS to public IPv4 addresses except link-local (cloud metadata) for
+  # GitHub, the source providers and model or embedding APIs. Narrow the
+  # first two with a `to:` selector, and add OTLP (4317/4318) if used.
+  egress:
+    - ports:
+        - {port: 5432, protocol: TCP}
+    - ports:
+        - {port: 7233, protocol: TCP}
+    - to:
+        - ipBlock:
+            cidr: 0.0.0.0/0
+            except: [169.254.0.0/16]
+      ports:
+        - {port: 443, protocol: TCP}
 
 # Prometheus scrape endpoint (AKF_METRICS_ADDR) on factoryd and the worker.
 # A non-loopback scrape address needs a bearer token, so enabling metrics
