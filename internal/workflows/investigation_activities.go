@@ -73,7 +73,10 @@ func (a *InvestigationActivities) PrepareInvestigation(ctx context.Context, in i
 		actionableResult = actionable(prepared.Decision)
 		state, reason := "running", "prepared"
 		if !actionableResult {
-			state, reason = "completed", "no-proposal"
+			state, reason = "completed", investigation.ResultNoProposal
+			if prepared.State == domain.StateTriaged && retryableAbstain(prepared.Proposal.Conflicts) {
+				reason = investigation.ResultTransient
+			}
 		}
 		return a.Store.Finish(ctx, lease, state, reason, prepared.PropID)
 	})
@@ -151,17 +154,29 @@ func (a *InvestigationActivities) ensurePull(ctx context.Context, steps Steps, p
 		return err
 	}
 	if !prior {
-		if err = steps.Publication.PinProposal(ctx, prepared.PropID, prepared.BaseSHA); err != nil {
-			return err
-		}
-		receipt, err := steps.Publication.EvaluateCandidate(ctx, prepared.PropID, prepared.BaseSHA, full)
-		if errors.Is(err, publication.ErrStale) {
-			return publish.ErrPRBaseAdvanced
-		}
+		retried, err := a.Store.RetriedPR(ctx, in)
 		if err != nil {
 			return err
 		}
-		if err = a.Store.ReservePR(ctx, in, digest, req.Branch, receipt.CandidateID); err != nil {
+		receipt := ""
+		if !retried {
+			if err = steps.Publication.PinProposal(ctx, prepared.PropID, prepared.BaseSHA); err != nil {
+				return err
+			}
+			evaluated, err := steps.Publication.EvaluateCandidate(ctx, prepared.PropID, prepared.BaseSHA, full)
+			if errors.Is(err, publication.ErrStale) {
+				return publish.ErrPRBaseAdvanced
+			}
+			if err != nil {
+				return err
+			}
+			receipt = evaluated.CandidateID
+		}
+		// An operator retry of a pending pull request was evaluated before its
+		// first reservation, and a pull request may exist on its branch, so a
+		// moved base is no proof that none does. The forge lists the branch
+		// first and reports a stale base only when it finds no pull request.
+		if err = a.Store.ReservePR(ctx, in, digest, req.Branch, receipt); err != nil {
 			return err
 		}
 	}
@@ -307,7 +322,8 @@ func safeActivityError(err error) error {
 	case errors.Is(err, investigation.ErrMismatch), errors.Is(err, publication.ErrIdentity):
 		return temporal.NewNonRetryableApplicationError("investigation identity rejected", "identity", nil)
 	case errors.Is(err, investigation.ErrTerminal), errors.Is(err, investigation.ErrBudget), errors.Is(err, investigation.ErrSourceDenied),
-		errors.Is(err, publication.ErrRejected), errors.Is(err, publish.ErrStaleBase), errors.Is(err, publish.ErrUnsafeTree), errors.Is(err, publish.ErrPRMismatch):
+		errors.Is(err, publication.ErrRejected), errors.Is(err, publish.ErrStaleBase), errors.Is(err, publish.ErrUnsafeTree), errors.Is(err, publish.ErrPRMismatch),
+		errors.Is(err, errProposalDoesNotApply):
 		return temporal.NewNonRetryableApplicationError("investigation validation rejected", "validation", nil)
 	default:
 		var netErr net.Error
@@ -393,7 +409,11 @@ func (a *InvestigationActivities) checkInvestigationReview(ctx context.Context, 
 	}
 	// Called with the opt-in off as well, so a pull request armed before an
 	// operator turned non-skill auto-merge off is disarmed.
-	if status.MergeSHA == "" && status.State != "closed" && !reject {
+	// A parked pull request is never newly armed: with the opt-in on and no
+	// kill switch there is nothing to do for it. The kill switch and the
+	// opt-in turned off still disarm it.
+	parkedArmable := out.State == "parked" && a.Steps.AutoMerge.Enabled && !a.Steps.AutoMerge.Killed
+	if status.MergeSHA == "" && status.State != "closed" && !reject && !parkedArmable {
 		a.Steps.considerStoredAutoMerge(ctx, review.ProposalID, status.Number)
 	}
 	if status.MergeSHA != "" {
@@ -411,9 +431,14 @@ func (a *InvestigationActivities) checkInvestigationReview(ctx context.Context, 
 	if status.State == "closed" || reject {
 		if status.State != "closed" {
 			// A rejected pull request stays open on the forge. Disarm GitHub
-			// auto-merge so it cannot merge and publish later. Best effort: the
-			// outcome is audited and never blocks the rejection.
-			a.Steps.disarmAutoMerge(ctx, review.ProposalID, status.Number)
+			// auto-merge so it cannot merge and publish later. Until that
+			// succeeds the rejection is not completed: the check fails, each
+			// failure is audited, and the workflow keeps the rejection and tries
+			// again on the next check. After 24 failed checks it ends the
+			// attempt pending-pr-failed, which blocks the gap for an operator.
+			if err := a.Steps.disarmAutoMerge(ctx, review.ProposalID, status.Number); err != nil {
+				return out, safeActivityError(err)
+			}
 		}
 		current, err := a.Steps.Gaps.Status(ctx, in.WorkspaceID, in.GapID)
 		if err != nil {

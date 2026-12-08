@@ -116,12 +116,13 @@ func (s Store) Finish(ctx context.Context, lease Lease, state, result, proposal 
 			return err
 		}
 		_, err := tx.Exec(ctx, `UPDATE investigation_attempts SET state=$3,result=$4,proposal_id=coalesce(NULLIF($5,'')::uuid,proposal_id),
-            review_at=CASE WHEN $3='review' THEN now() ELSE review_at END WHERE (workspace_id,id)=($1,$2)`,
+            review_at=CASE WHEN $3='review' THEN now() ELSE review_at END,
+            ended_at=CASE WHEN $3 IN ('completed','failed','cancelled') THEN now() ELSE ended_at END WHERE (workspace_id,id)=($1,$2)`,
 			s.Workspace, lease.AttemptID, state, result, proposal)
 		if err != nil || state == "running" {
 			return err
 		}
-		if result == "no-proposal" {
+		if result == ResultNoProposal || result == ResultTransient {
 			if err := s.releaseFeedback(ctx, tx, lease.AttemptID); err != nil {
 				return err
 			}
@@ -166,10 +167,26 @@ func (s Store) ReservePR(ctx context.Context, in Input, digest, branch, receipt 
 		if tag.RowsAffected() != 1 {
 			return ErrMismatch
 		}
+		if receipt == "" {
+			// An operator retry keeps the receipt of the original evaluation.
+			return nil
+		}
 		_, err = tx.Exec(ctx, `UPDATE investigation_attempts SET evaluation_receipt_id=$3 WHERE (workspace_id,id)=($1,$2)`,
 			s.Workspace, in.AttemptID, receipt)
 		return err
 	})
+}
+
+// RetriedPR reports whether the attempt's reservation was reopened by an
+// operator retry (RetryPendingPR). Such a request may already have a pull
+// request, so only the forge can say whether a moved base matters.
+func (s Store) RetriedPR(ctx context.Context, in Input) (bool, error) {
+	var retried bool
+	err := s.DB.WithWorkspace(ctx, s.Workspace, func(ctx context.Context, tx pgx.Tx) error {
+		return tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM operation_ledger WHERE (workspace_id,attempt_id,kind,operation_key)=($1,$2,'pr','create')
+            AND status='failed' AND error_code='operator-retry')`, s.Workspace, in.AttemptID).Scan(&retried)
+	})
+	return retried, err
 }
 
 func (s Store) CompletePR(ctx context.Context, in Input) error {

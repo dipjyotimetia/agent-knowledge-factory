@@ -23,6 +23,10 @@ var (
 	// ErrSourceDenied means evidence rests on a source that is no longer
 	// shareable. The attempt cannot continue from it (KF-31).
 	ErrSourceDenied = errors.New("investigation evidence source is no longer shareable")
+	// ErrPolicyChanged means the attempt is pinned to an older curation
+	// policy. Its open step may run only under the configuration it was
+	// prepared with.
+	ErrPolicyChanged = errors.New("investigation attempt is pinned to an older curation policy; restore that configuration to retry it")
 )
 
 type Input struct {
@@ -132,19 +136,23 @@ func (s Store) Starts(ctx context.Context) ([]Input, error) {
 				return err
 			}
 		}
-		rows, err := tx.Query(ctx, `SELECT gap_id::text,id::text,base_release_id::text FROM investigation_attempts
-            WHERE workspace_id=$1 AND state IN ('running','review','parked') AND started_at IS NULL AND policy_version=$2 AND base_release_id IS NOT NULL
+		// A running attempt is dispatched only under the current policy. An
+		// attempt in review or parked only watches its pull request, so it is
+		// dispatched under the version it was pinned to.
+		rows, err := tx.Query(ctx, `SELECT gap_id::text,id::text,base_release_id::text,policy_version FROM investigation_attempts
+            WHERE workspace_id=$1 AND started_at IS NULL AND base_release_id IS NOT NULL
+            AND (state IN ('review','parked') OR (state='running' AND policy_version=$2))
             ORDER BY created_at,id LIMIT 100`, s.Workspace, s.PolicyVersion)
 		if err != nil {
 			return err
 		}
 		defer rows.Close()
 		for rows.Next() {
-			var gap, id, release string
-			if err := rows.Scan(&gap, &id, &release); err != nil {
+			in := Input{WorkspaceID: s.Workspace}
+			if err := rows.Scan(&in.GapID, &in.AttemptID, &in.BaseReleaseID, &in.PolicyVersion); err != nil {
 				return err
 			}
-			inputs = append(inputs, s.input(gap, id, release))
+			inputs = append(inputs, in)
 		}
 		return rows.Err()
 	})
@@ -153,7 +161,7 @@ func (s Store) Starts(ctx context.Context) ([]Input, error) {
 
 func (s Store) Started(ctx context.Context, in Input) error {
 	return s.DB.WithWorkspace(ctx, s.Workspace, func(ctx context.Context, tx pgx.Tx) error {
-		if _, err := s.load(ctx, tx, in, false); err != nil {
+		if _, err := s.loadPinned(ctx, tx, in, false); err != nil {
 			return err
 		}
 		_, err := tx.Exec(ctx, `UPDATE investigation_attempts SET started_at=coalesce(started_at,now()) WHERE workspace_id=$1 AND id=$2`, s.Workspace, in.AttemptID)
@@ -194,11 +202,13 @@ func (s Store) loadPinned(ctx context.Context, tx pgx.Tx, in Input, lock bool) (
 	return out, err
 }
 
+// Get reads the attempt under its pinned policy version. It changes nothing;
+// operations that curate check the current policy themselves.
 func (s Store) Get(ctx context.Context, in Input) (Attempt, error) {
 	var out Attempt
 	err := s.DB.WithWorkspace(ctx, s.Workspace, func(ctx context.Context, tx pgx.Tx) error {
 		var err error
-		out, err = s.load(ctx, tx, in, false)
+		out, err = s.loadPinned(ctx, tx, in, false)
 		return err
 	})
 	return out, err
@@ -208,19 +218,20 @@ func (s Store) Page(ctx context.Context, after string) ([]string, error) {
 	var out []string
 	err := s.DB.WithWorkspace(ctx, s.Workspace, func(ctx context.Context, tx pgx.Tx) error {
 		// A gap with no attempt is offered. So is a gap that is open again
-		// (triaged) because its last attempt ended with a transient abstention
-		// (provider outage, budget or wall time): no attempt is live, the last
-		// one ended without a proposal at least MinRetryDelay ago, and the gap
-		// has had fewer than MaxAutoAttempts attempts.
+		// (triaged) because its last attempt was cut short by infrastructure
+		// (ResultTransient: provider outage or rate limit, wall time): no
+		// attempt is live, the last one ended at least MinRetryDelay ago, and
+		// the gap has had fewer than MaxAutoAttempts attempts. A deterministic
+		// stop (budget, provider refusal) waits for an operator.
 		rows, err := tx.Query(ctx, `SELECT id::text FROM gap_reports g WHERE workspace_id=$1 AND id>coalesce(NULLIF($2,'')::uuid,'00000000-0000-0000-0000-000000000000')
             AND canonical_gap_id IS NULL AND state IN ('new','triaged','investigating')
             AND (NOT EXISTS (SELECT 1 FROM investigation_attempts a WHERE a.workspace_id=g.workspace_id AND a.gap_id=g.id)
               OR (g.state='triaged'
                 AND (SELECT count(*) FROM investigation_attempts a WHERE a.workspace_id=g.workspace_id AND a.gap_id=g.id) < $3
-                AND (SELECT a.state='completed' AND a.result='no-proposal' AND a.created_at < now()-make_interval(secs=>$4)
+                AND (SELECT a.state='completed' AND a.result=$5 AND coalesce(a.ended_at,a.created_at) < now()-make_interval(secs=>$4)
                      FROM investigation_attempts a WHERE a.workspace_id=g.workspace_id AND a.gap_id=g.id
                      ORDER BY a.created_at DESC, a.id DESC LIMIT 1)))
-            ORDER BY id LIMIT 50`, s.Workspace, after, MaxAutoAttempts, MinRetryDelay.Seconds())
+            ORDER BY id LIMIT 50`, s.Workspace, after, MaxAutoAttempts, MinRetryDelay.Seconds(), ResultTransient)
 		if err != nil {
 			return err
 		}
@@ -245,10 +256,20 @@ const (
 	MinRetryDelay   = time.Hour
 )
 
+// Results of an attempt that completed without a proposal. ResultTransient
+// marks a stop by infrastructure, which the drain retries.
+const (
+	ResultNoProposal = "no-proposal"
+	ResultTransient  = "no-proposal-transient"
+)
+
 func (s Store) BaseSHA(ctx context.Context, in Input) (string, error) {
 	var sha string
 	err := s.DB.WithWorkspace(ctx, s.Workspace, func(ctx context.Context, tx pgx.Tx) error {
-		if _, err := s.load(ctx, tx, in, false); err != nil {
+		// Read-only, and used to rebuild the pinned corpus when a merge of an
+		// older attempt's pull request is captured. Curation steps are still
+		// gated on the current policy when their lease is acquired.
+		if _, err := s.loadPinned(ctx, tx, in, false); err != nil {
 			return err
 		}
 		return tx.QueryRow(ctx, `SELECT git_sha FROM knowledge_releases WHERE workspace_id=$1 AND id=$2`, s.Workspace, in.BaseReleaseID).Scan(&sha)
@@ -280,16 +301,17 @@ func (s Store) Transition(ctx context.Context, in Input, from, to, reason string
 func (s Store) Review(ctx context.Context, gap string) (Input, error) {
 	var in Input
 	err := s.DB.WithWorkspace(ctx, s.Workspace, func(ctx context.Context, tx pgx.Tx) error {
-		var id, base string
-		err := tx.QueryRow(ctx, `SELECT id::text,base_release_id::text FROM investigation_attempts WHERE workspace_id=$1
-            AND gap_id::text=$2 AND policy_version=$3 AND state IN ('review','parked')`, s.Workspace, gap, s.PolicyVersion).Scan(&id, &base)
+		// The attempt keeps the policy version it was pinned to.
+		var id, base, policy string
+		err := tx.QueryRow(ctx, `SELECT id::text,base_release_id::text,policy_version FROM investigation_attempts WHERE workspace_id=$1
+            AND gap_id::text=$2 AND state IN ('review','parked')`, s.Workspace, gap).Scan(&id, &base, &policy)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return ErrMismatch
 		}
 		if err != nil {
 			return err
 		}
-		in = s.input(gap, id, base)
+		in = Input{s.Workspace, gap, id, base, policy}
 		return nil
 	})
 	return in, err
@@ -304,16 +326,18 @@ func (s Store) Resume(ctx context.Context, id string) (Input, error) {
 		if err := s.lockQueue(ctx, tx); err != nil {
 			return err
 		}
-		var gap, base, state string
-		err := tx.QueryRow(ctx, `SELECT gap_id::text,base_release_id::text,state FROM investigation_attempts WHERE (workspace_id,id)=($1,$2)
-            AND state IN ('parked','review') AND base_release_id IS NOT NULL AND policy_version=$3 FOR UPDATE`, s.Workspace, id, s.PolicyVersion).Scan(&gap, &base, &state)
+		// Resuming only watches the pull request again, so an attempt pinned
+		// to an older policy can be resumed under its own version.
+		var gap, base, state, policy string
+		err := tx.QueryRow(ctx, `SELECT gap_id::text,base_release_id::text,state,policy_version FROM investigation_attempts WHERE (workspace_id,id)=($1,$2)
+            AND state IN ('parked','review') AND base_release_id IS NOT NULL FOR UPDATE`, s.Workspace, id).Scan(&gap, &base, &state, &policy)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return ErrMismatch
 		}
 		if err != nil {
 			return err
 		}
-		in = s.input(gap, id, base)
+		in = Input{s.Workspace, gap, id, base, policy}
 		if state == "review" {
 			return nil
 		}
@@ -391,55 +415,61 @@ func (s Store) End(ctx context.Context, in Input, state string) error {
 		return ErrMismatch
 	}
 	return s.DB.WithWorkspace(ctx, s.Workspace, func(ctx context.Context, tx pgx.Tx) error {
-		// An attempt pinned to an older curation policy can still be ended:
-		// a configuration change must not leave it holding a slot forever.
-		attempt, err := s.loadPinned(ctx, tx, in, true)
-		if err != nil {
-			return err
-		}
-		switch attempt.State {
-		case "running", "review", "parked":
-		default:
-			return nil
-		}
-		// A reservation is written only after every local check passed, just
-		// before the create request. One marked failed is known to have no
-		// pull request (a stale base, or an operator retry that replaced it).
-		var mayHavePR bool
-		if err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM operation_ledger WHERE workspace_id=$1 AND attempt_id=$2 AND kind='pr' AND status<>'failed')`,
-			s.Workspace, in.AttemptID).Scan(&mayHavePR); err != nil {
-			return err
-		}
-		mayHavePR = mayHavePR || attempt.State == "review" || attempt.State == "parked"
-		if !mayHavePR && attempt.ProposalID == "" {
-			if err := s.releaseFeedback(ctx, tx, in.AttemptID); err != nil {
-				return err
-			}
-		}
-		reason := "activity-" + state
-		if mayHavePR {
-			reason = "pending-pr-" + state
-		} else {
-			var gapState string
-			if err := tx.QueryRow(ctx, `SELECT state FROM gap_reports WHERE workspace_id=$1 AND id=$2 FOR UPDATE`, s.Workspace, in.GapID).Scan(&gapState); err != nil {
-				return err
-			}
-			if domain.CanTransition(gapState, state) {
-				if _, err := tx.Exec(ctx, `UPDATE gap_reports SET state=$3,updated_at=now() WHERE workspace_id=$1 AND id=$2`, s.Workspace, in.GapID, state); err != nil {
-					return err
-				}
-				if _, err := tx.Exec(ctx, `INSERT INTO gap_events(id,workspace_id,gap_id,from_state,to_state,actor,reason,correlation_id)
-                    VALUES($1,$2,$3,$4,$5,'investigation',$6,$7)`, uuid.NewString(), s.Workspace, in.GapID, gapState, state, reason, in.AttemptID); err != nil {
-					return err
-				}
-			}
-		}
-		if _, err := tx.Exec(ctx, `UPDATE investigation_attempts SET state=$3,result=$4 WHERE (workspace_id,id)=($1,$2)`,
-			s.Workspace, in.AttemptID, state, reason); err != nil {
-			return err
-		}
-		_, err = audit.Append(ctx, tx, s.Workspace, audit.Event{Actor: "investigation", Action: "attempt-" + state,
-			ObjectType: "attempt", ObjectID: in.AttemptID, Details: map[string]string{"reason": reason}})
-		return err
+		return s.endTx(ctx, tx, in, state)
 	})
+}
+
+func (s Store) endTx(ctx context.Context, tx pgx.Tx, in Input, state string) error {
+	// An attempt pinned to an older curation policy can still be ended:
+	// a configuration change must not leave it holding a slot forever.
+	attempt, err := s.loadPinned(ctx, tx, in, true)
+	if err != nil {
+		return err
+	}
+	switch attempt.State {
+	case "running", "review", "parked":
+	default:
+		return nil
+	}
+	// A reservation is written only after every local check passed, just
+	// before the create request. One marked failed after the forge found
+	// no pull request (a stale base) has none. One reopened by an operator
+	// retry may still have one until the forge has been asked again.
+	var mayHavePR bool
+	if err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM operation_ledger WHERE workspace_id=$1 AND attempt_id=$2 AND kind='pr'
+            AND (status<>'failed' OR error_code='operator-retry'))`,
+		s.Workspace, in.AttemptID).Scan(&mayHavePR); err != nil {
+		return err
+	}
+	mayHavePR = mayHavePR || attempt.State == "review" || attempt.State == "parked"
+	if !mayHavePR && attempt.ProposalID == "" {
+		if err := s.releaseFeedback(ctx, tx, in.AttemptID); err != nil {
+			return err
+		}
+	}
+	reason := "activity-" + state
+	if mayHavePR {
+		reason = "pending-pr-" + state
+	} else {
+		var gapState string
+		if err := tx.QueryRow(ctx, `SELECT state FROM gap_reports WHERE workspace_id=$1 AND id=$2 FOR UPDATE`, s.Workspace, in.GapID).Scan(&gapState); err != nil {
+			return err
+		}
+		if domain.CanTransition(gapState, state) {
+			if _, err := tx.Exec(ctx, `UPDATE gap_reports SET state=$3,updated_at=now() WHERE workspace_id=$1 AND id=$2`, s.Workspace, in.GapID, state); err != nil {
+				return err
+			}
+			if _, err := tx.Exec(ctx, `INSERT INTO gap_events(id,workspace_id,gap_id,from_state,to_state,actor,reason,correlation_id)
+                    VALUES($1,$2,$3,$4,$5,'investigation',$6,$7)`, uuid.NewString(), s.Workspace, in.GapID, gapState, state, reason, in.AttemptID); err != nil {
+				return err
+			}
+		}
+	}
+	if _, err := tx.Exec(ctx, `UPDATE investigation_attempts SET state=$3,result=$4,ended_at=now() WHERE (workspace_id,id)=($1,$2)`,
+		s.Workspace, in.AttemptID, state, reason); err != nil {
+		return err
+	}
+	_, err = audit.Append(ctx, tx, s.Workspace, audit.Event{Actor: "investigation", Action: "attempt-" + state,
+		ObjectType: "attempt", ObjectID: in.AttemptID, Details: map[string]string{"reason": reason}})
+	return err
 }

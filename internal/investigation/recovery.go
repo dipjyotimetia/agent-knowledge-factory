@@ -3,22 +3,61 @@ package investigation
 import (
 	"context"
 	"errors"
+	"time"
 
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/audit"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 )
 
-// Live lists the attempts a workflow should be driving: running, in review or
-// parked, and already dispatched. The policy version is the one each attempt
-// is pinned to, which may be older than the store's. The worker compares them
-// with Temporal to find attempts whose workflow closed without ending them.
-func (s Store) Live(ctx context.Context) ([]Input, error) {
+// LiveAttempt is a dispatched attempt and when it was dispatched. The time
+// identifies the dispatch: reconciliation changes the attempt only while it
+// is unchanged.
+type LiveAttempt struct {
+	Input
+	StartedAt time.Time
+}
+
+// LivePageSize is how many attempts one Live call returns.
+const LivePageSize = 200
+
+// Live lists, by attempt ID after the cursor, the attempts a workflow should
+// be driving: running, in review or parked, and already dispatched. The
+// policy version is the one each attempt is pinned to, which may be older
+// than the store's. The worker compares them with Temporal to find attempts
+// whose workflow closed without ending them.
+func (s Store) Live(ctx context.Context, after string) ([]LiveAttempt, error) {
+	var out []LiveAttempt
+	err := s.DB.WithWorkspace(ctx, s.Workspace, func(ctx context.Context, tx pgx.Tx) error {
+		rows, err := tx.Query(ctx, `SELECT gap_id::text,id::text,base_release_id::text,policy_version,started_at FROM investigation_attempts
+            WHERE workspace_id=$1 AND state IN ('running','review','parked') AND started_at IS NOT NULL AND base_release_id IS NOT NULL
+            AND id>coalesce(NULLIF($2,'')::uuid,'00000000-0000-0000-0000-000000000000')
+            ORDER BY id LIMIT $3`, s.Workspace, after, LivePageSize)
+		if err != nil {
+			return err
+		}
+		defer rows.Close()
+		for rows.Next() {
+			a := LiveAttempt{Input: Input{WorkspaceID: s.Workspace}}
+			if err := rows.Scan(&a.GapID, &a.AttemptID, &a.BaseReleaseID, &a.PolicyVersion, &a.StartedAt); err != nil {
+				return err
+			}
+			out = append(out, a)
+		}
+		return rows.Err()
+	})
+	return out, err
+}
+
+// Stranded lists running attempts that are not dispatched and are pinned to
+// an older policy. Dispatch starts a running attempt only under the current
+// policy, so these would hold a slot forever.
+func (s Store) Stranded(ctx context.Context) ([]Input, error) {
 	var out []Input
 	err := s.DB.WithWorkspace(ctx, s.Workspace, func(ctx context.Context, tx pgx.Tx) error {
 		rows, err := tx.Query(ctx, `SELECT gap_id::text,id::text,base_release_id::text,policy_version FROM investigation_attempts
-            WHERE workspace_id=$1 AND state IN ('running','review','parked') AND started_at IS NOT NULL AND base_release_id IS NOT NULL
-            ORDER BY started_at,id LIMIT 200`, s.Workspace)
+            WHERE workspace_id=$1 AND state='running' AND started_at IS NULL AND base_release_id IS NOT NULL AND policy_version<>$2
+            ORDER BY id LIMIT $3`, s.Workspace, s.PolicyVersion, LivePageSize)
 		if err != nil {
 			return err
 		}
@@ -35,15 +74,62 @@ func (s Store) Live(ctx context.Context) ([]Input, error) {
 	return out, err
 }
 
+// lockDispatch locks a live attempt and reports whether it is still the
+// dispatch the caller observed.
+func (s Store) lockDispatch(ctx context.Context, tx pgx.Tx, a LiveAttempt) (bool, error) {
+	var same bool
+	err := tx.QueryRow(ctx, `SELECT started_at=$3 AND state IN ('running','review','parked') FROM investigation_attempts
+        WHERE (workspace_id,id)=($1,$2) FOR UPDATE`, s.Workspace, a.AttemptID, a.StartedAt).Scan(&same)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return false, nil
+	}
+	return same && err == nil, err
+}
+
+// EndDispatch ends an attempt whose workflow closed, like End, but only if it
+// is still the dispatch the caller observed. An attempt retried or
+// redispatched since then is left alone.
+func (s Store) EndDispatch(ctx context.Context, a LiveAttempt, state string) error {
+	if state != "cancelled" && state != "failed" {
+		return ErrMismatch
+	}
+	return s.DB.WithWorkspace(ctx, s.Workspace, func(ctx context.Context, tx pgx.Tx) error {
+		same, err := s.lockDispatch(ctx, tx, a)
+		if err != nil || !same {
+			return err
+		}
+		return s.endTx(ctx, tx, a.Input, state)
+	})
+}
+
+// Redispatch clears the dispatch of an attempt whose workflow Temporal does
+// not know, so Dispatch starts it again. Its steps are idempotent in the
+// operation ledger, and an attempt in review or parked restarts review-only.
+func (s Store) Redispatch(ctx context.Context, a LiveAttempt) error {
+	return s.DB.WithWorkspace(ctx, s.Workspace, func(ctx context.Context, tx pgx.Tx) error {
+		same, err := s.lockDispatch(ctx, tx, a)
+		if err != nil || !same {
+			return err
+		}
+		if _, err := tx.Exec(ctx, `UPDATE investigation_attempts SET started_at=NULL WHERE (workspace_id,id)=($1,$2)`, s.Workspace, a.AttemptID); err != nil {
+			return err
+		}
+		_, err = audit.Append(ctx, tx, s.Workspace, audit.Event{Actor: "investigation", Action: "attempt-redispatch", ObjectType: "attempt", ObjectID: a.AttemptID})
+		return err
+	})
+}
+
 // RetryPendingPR is the operator's way out of a gap blocked by a pending
 // pull request (an attempt that ended pending-pr-failed or
 // pending-pr-cancelled). It reopens that attempt's open step: the old
-// reservation is marked failed and the attempt is queued for dispatch again.
-// The open step then asks the forge for the attempt's deterministic branch
-// and adopts the pull request it finds, after the forge-side check of the
-// pinned parent and the full tree, or opens one if there is none. Nothing is
-// sent from here. It returns ErrMismatch when the gap has no such attempt
-// under the current policy, and ErrBusy when no slot is free.
+// reservation is marked failed with error code operator-retry, which still
+// counts as a possible pull request, and the attempt is queued for dispatch
+// again. The open step then asks the forge for the attempt's deterministic
+// branch and adopts the pull request it finds, after the forge-side check of
+// the pinned parent and the full tree, or opens one if there is none and the
+// base has not moved. Nothing is sent from here. It returns ErrMismatch when
+// the gap has no such attempt, ErrPolicyChanged when the attempt is pinned to
+// an older policy, and ErrBusy when no slot is free.
 func (s Store) RetryPendingPR(ctx context.Context, gap string) (Input, error) {
 	var in Input
 	if _, err := uuid.Parse(gap); err != nil {
@@ -53,17 +139,23 @@ func (s Store) RetryPendingPR(ctx context.Context, gap string) (Input, error) {
 		if err := s.lockQueue(ctx, tx); err != nil {
 			return err
 		}
-		var canonical, id, base string
-		err := tx.QueryRow(ctx, `SELECT a.gap_id::text,a.id::text,a.base_release_id::text FROM gap_reports r
+		var canonical, id, base, policy string
+		err := tx.QueryRow(ctx, `SELECT a.gap_id::text,a.id::text,a.base_release_id::text,a.policy_version FROM gap_reports r
             JOIN investigation_attempts a ON a.workspace_id=r.workspace_id AND a.gap_id=coalesce(r.canonical_gap_id,r.id)
             WHERE r.workspace_id=$1 AND r.id=$2 AND a.state IN ('failed','cancelled')
-            AND a.result IN ('pending-pr-failed','pending-pr-cancelled') AND a.policy_version=$3 AND a.base_release_id IS NOT NULL
-            ORDER BY a.created_at DESC,a.id DESC LIMIT 1 FOR UPDATE OF a`, s.Workspace, gap, s.PolicyVersion).Scan(&canonical, &id, &base)
+            AND a.result IN ('pending-pr-failed','pending-pr-cancelled') AND a.base_release_id IS NOT NULL
+            ORDER BY a.created_at DESC,a.id DESC LIMIT 1 FOR UPDATE OF a`, s.Workspace, gap).Scan(&canonical, &id, &base, &policy)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return ErrMismatch
 		}
 		if err != nil {
 			return err
+		}
+		if policy != s.PolicyVersion {
+			// Reopening the open step could open a pull request from a
+			// proposal the current configuration (allowed paths, sources)
+			// never vetted. Only the pinned configuration may retry it.
+			return ErrPolicyChanged
 		}
 		var live, prepared bool
 		if err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM investigation_attempts WHERE workspace_id=$1 AND gap_id=$2

@@ -239,6 +239,21 @@ func transientAbstain(conflicts []string) bool {
 	return false
 }
 
+// retryableAbstain reports whether infrastructure cut the attempt short: the
+// provider stayed unavailable or rate limited, or the wall time ran out. The
+// drain retries those. An exhausted token or call budget and a provider
+// refusal would repeat, so they wait for an operator.
+func retryableAbstain(conflicts []string) bool {
+	for _, c := range conflicts {
+		switch c {
+		case curator.ReasonModelUnavailable + ":" + curator.DetailProviderUnavailable,
+			curator.ReasonBudget + ":" + curator.ExhaustedWall:
+			return true
+		}
+	}
+	return false
+}
+
 func (s *Steps) upsertProposal(ctx context.Context, prepared Prepared) error {
 	if s.DB == nil {
 		return nil
@@ -473,27 +488,31 @@ func (s *Steps) considerStoredAutoMerge(ctx context.Context, proposalID string, 
 // rejected. It asks the forge with the kill-switch policy, which only ever
 // disables. A disarm, or a failure to disarm, is audited. Nothing is returned:
 // the rejection goes ahead either way.
-func (s *Steps) disarmAutoMerge(ctx context.Context, proposalID string, number int) {
+func (s *Steps) disarmAutoMerge(ctx context.Context, proposalID string, number int) error {
 	if s == nil || number <= 0 {
-		return
+		return nil
 	}
 	if !s.AutoMerge.Enabled && !s.autoMergeArmed(ctx, proposalID) {
-		return
+		return nil
 	}
 	merger, ok := s.Publisher.(nonSkillMerger)
 	if !ok {
-		return
+		return nil
 	}
 	res, err := merger.RequestNonSkillAutoMerge(ctx, publish.AutoMergeRequest{Policy: publish.AutoMergePolicy{Killed: true}, Number: number})
 	switch {
 	case err != nil:
-		res = publish.AutoMergeResult{Action: "refused", Reason: "disarm-failed", Number: number}
+		// Every failed try is audited, and the caller fails the check so the
+		// next one tries again.
+		s.auditAutoMerge(ctx, proposalID, publish.AutoMergeResult{Action: "refused", Reason: "disarm-failed", Number: number})
+		return err
 	case res.Action != "disabled":
-		return
+		return nil
 	default:
 		res.Reason = "review-declined"
 	}
 	s.auditAutoMerge(ctx, proposalID, res)
+	return nil
 }
 
 // withdrawnOrQuarantined reads the persisted withdrawals and quarantines and
@@ -712,6 +731,11 @@ func (s *Steps) proposalCorpus(ctx context.Context) (string, map[string]string, 
 	return s.loadCorpus(ctx)
 }
 
+// errProposalDoesNotApply marks a proposal whose edits cannot be applied to
+// its pinned tree. The tree and the proposal are fixed, so a retry fails the
+// same way.
+var errProposalDoesNotApply = errors.New("proposal does not apply to its pinned tree")
+
 // proposalEdits applies the edits to the pinned tree. Every hunk is located
 // in the pinned file, where the grounding check validated it, and the hunks
 // of one file are spliced from the end, so one hunk's new text can never move
@@ -729,18 +753,18 @@ func proposalEdits(prepared Prepared) (map[string]string, string, error) {
 		body, ok := prepared.Files[edit.Path]
 		if edit.Old == "" && !ok {
 			if _, dup := files[edit.Path]; dup {
-				return nil, "", fmt.Errorf("%s is created twice", edit.Path)
+				return nil, "", fmt.Errorf("%w: %s is created twice", errProposalDoesNotApply, edit.Path)
 			}
 			files[edit.Path] = edit.New
 			fmt.Fprintf(&diff, "--- /dev/null\n+++ b/%s\n+%s\n", edit.Path, edit.New)
 			continue
 		}
 		if !ok {
-			return nil, "", fmt.Errorf("missing %s", edit.Path)
+			return nil, "", fmt.Errorf("%w: missing %s", errProposalDoesNotApply, edit.Path)
 		}
 		start := strings.Index(body, edit.Old)
 		if edit.Old == "" || start < 0 || strings.Count(body, edit.Old) != 1 {
-			return nil, "", fmt.Errorf("hunk does not match exactly one place in %s", edit.Path)
+			return nil, "", fmt.Errorf("%w: hunk does not match exactly one place in %s", errProposalDoesNotApply, edit.Path)
 		}
 		if _, seen := hunks[edit.Path]; !seen {
 			order = append(order, edit.Path)
@@ -755,7 +779,7 @@ func proposalEdits(prepared Prepared) (map[string]string, string, error) {
 		next := len(body)
 		for _, h := range list {
 			if h.end > next {
-				return nil, "", fmt.Errorf("hunks overlap in %s", path)
+				return nil, "", fmt.Errorf("%w: hunks overlap in %s", errProposalDoesNotApply, path)
 			}
 			body = body[:h.start] + h.text + body[h.end:]
 			next = h.start

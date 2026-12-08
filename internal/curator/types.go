@@ -28,6 +28,13 @@ const SchemaVersion = 2
 // prompt text or the strict action schema changes.
 const PromptVersion = "akf-curator/2"
 
+// Details of a model-unavailable stop. An outage may clear on its own; a
+// refusal is the provider's answer to this request and repeats.
+const (
+	DetailProviderRefused     = "provider refused the request"
+	DetailProviderUnavailable = "the provider stayed unavailable or rate limited"
+)
+
 // Abstain reason codes. They are stable, low cardinality and safe to log.
 const (
 	ReasonBudget           = "budget-exhausted"
