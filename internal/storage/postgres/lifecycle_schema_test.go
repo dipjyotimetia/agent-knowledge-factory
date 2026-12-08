@@ -13,7 +13,7 @@ var lifecycleTables = []string{"knowledge_claims", "claim_conflicts", "knowledge
 // A fresh install has the lifecycle functions and tables, usable by the app role.
 func Test33EFreshInstallHasLifecycleObjects(t *testing.T) {
 	admin, app := testutil.OpenMigrated(t)
-	ctx := context.Background()
+	ctx := t.Context()
 	var n int
 	if err := admin.WithWorkspace(ctx, "none", func(ctx context.Context, tx pgx.Tx) error {
 		return tx.QueryRow(ctx, `SELECT count(*) FROM pg_proc WHERE proname IN ('knowledge_content_digest','knowledge_lifecycle_ok','knowledge_withdrawn')`).Scan(&n)

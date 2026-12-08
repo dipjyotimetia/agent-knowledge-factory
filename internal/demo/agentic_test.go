@@ -161,7 +161,7 @@ func newAgenticFixture(t *testing.T, model curator.Completer, budget curator.Bud
 // enqueued, so the attempt's identity covers it.
 func newAgenticFixtureWith(t *testing.T, model curator.Completer, budget curator.Budget, wrap func(curator.Ledger) curator.Ledger, extra []curator.Evidence) *agenticFixture {
 	t.Helper()
-	ctx := context.Background()
+	ctx := t.Context()
 	admin, app := testutil.OpenMigrated(t)
 	f := &agenticFixture{t: t, ws: "agentic-" + uuid.NewString(), admin: admin, app: app}
 	root := repoRoot(t)
@@ -329,7 +329,7 @@ func Test28AAgenticAttemptOpensAGatedPullRequestAndPublishes(t *testing.T) {
 		agenticReply("read_evidence", map[string]any{"id": readmeID}),
 		agenticReply("propose_patch", f.proposeDraft()),
 	}
-	ctx := context.Background()
+	ctx := t.Context()
 	actionable, err := f.activities.PrepareInvestigation(ctx, f.in)
 	if err != nil || !actionable {
 		t.Fatalf("prepare = %v %v", actionable, err)
@@ -423,7 +423,7 @@ func Test28DAgenticAttemptResumesAfterACrash(t *testing.T) {
 		agenticReply("read_evidence", map[string]any{"id": readmeID}),
 		agenticReply("propose_patch", f.proposeDraft()),
 	}
-	ctx := context.Background()
+	ctx := t.Context()
 	if _, err := f.activities.PrepareInvestigation(ctx, f.in); err == nil {
 		t.Fatal("the simulated crash did not surface")
 	}
@@ -458,7 +458,7 @@ func Test28DAgenticAttemptResumesAfterACrash(t *testing.T) {
 func lookupDecision(t *testing.T, f *agenticFixture) (string, bool) {
 	t.Helper()
 	var decision string
-	err := f.app.WithWorkspace(context.Background(), f.ws, func(ctx context.Context, tx pgx.Tx) error {
+	err := f.app.WithWorkspace(t.Context(), f.ws, func(ctx context.Context, tx pgx.Tx) error {
 		return tx.QueryRow(ctx, `SELECT decision FROM curator_decisions WHERE workspace_id=$1`, f.ws).Scan(&decision)
 	})
 	if errors.Is(err, pgx.ErrNoRows) {
@@ -475,7 +475,7 @@ func lookupDecision(t *testing.T, f *agenticFixture) (string, bool) {
 func Test28DAgenticBudgetExhaustionIsVisible(t *testing.T) {
 	model := &scriptedModel{replies: []string{agenticReply("read_evidence", map[string]any{"id": readmeID, "length": 64})}}
 	f := newAgenticFixture(t, model, curator.Budget{MaxModelCalls: 2}, nil)
-	ctx := context.Background()
+	ctx := t.Context()
 	actionable, err := f.activities.PrepareInvestigation(ctx, f.in)
 	if err != nil || actionable {
 		t.Fatalf("prepare = %v %v", actionable, err)
@@ -514,7 +514,7 @@ func Test28DAgenticBudgetExhaustionIsVisible(t *testing.T) {
 // leaves the gap with a visible reason and sends nothing.
 func Test28EAgenticModelOffAbstains(t *testing.T) {
 	f := newAgenticFixture(t, nil, curator.Budget{}, nil)
-	actionable, err := f.activities.PrepareInvestigation(context.Background(), f.in)
+	actionable, err := f.activities.PrepareInvestigation(t.Context(), f.in)
 	if err != nil || actionable {
 		t.Fatalf("prepare = %v %v", actionable, err)
 	}
@@ -531,7 +531,7 @@ func Test28EAgenticModelOffAbstains(t *testing.T) {
 func Test28FDeterministicBankingFlowThroughTheAttemptPath(t *testing.T) {
 	f := newAgenticFixture(t, nil, curator.Budget{}, nil)
 	f.activities.Steps.Rules = []curator.Rule{curator.BankingDedupeRule()}
-	ctx := context.Background()
+	ctx := t.Context()
 	actionable, err := f.activities.PrepareInvestigation(ctx, f.in)
 	if err != nil || !actionable {
 		t.Fatalf("prepare = %v %v", actionable, err)
@@ -586,7 +586,7 @@ func Test28FPublicationGatesStillStopAModelProposal(t *testing.T) {
 	draft["claims"].([]any)[0].(map[string]any)["evidence_spans"] = []any{map[string]any{"snapshot_id": readme.ID, "digest": readme.Digest,
 		"quote": sentence}}
 	model.replies = []string{agenticReply("propose_patch", draft)}
-	ctx := context.Background()
+	ctx := t.Context()
 	actionable, err := f.activities.PrepareInvestigation(ctx, f.in)
 	if err != nil || !actionable {
 		t.Fatalf("the curator's own validators should accept the draft: %v %v", actionable, err)

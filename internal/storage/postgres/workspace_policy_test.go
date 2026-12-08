@@ -19,7 +19,7 @@ func TestEveryTenantTableHasTheWorkspacePolicy(t *testing.T) {
 	admin, _ := testutil.OpenMigrated(t)
 	const want = "(workspace_id = current_setting('akf.workspace_id'::text, true))"
 	var bad []string
-	err := admin.WithWorkspace(context.Background(), "none", func(ctx context.Context, tx pgx.Tx) error {
+	err := admin.WithWorkspace(t.Context(), "none", func(ctx context.Context, tx pgx.Tx) error {
 		rows, err := tx.Query(ctx, `
 			SELECT c.table_name, coalesce(string_agg(p.policyname || ':' || p.cmd || ':' || p.permissive || ':' ||
 			       coalesce(p.qual, '') || ':' || coalesce(p.with_check, ''), ' | '), '')
@@ -61,7 +61,7 @@ func TestEveryTenantTableHasTheWorkspacePolicy(t *testing.T) {
 // preamble: the workspace, the authorization tags and the statement timeout
 // are set inside the transaction and gone after it.
 func TestWorkspaceSettingsAreLocalToTheTransaction(t *testing.T) {
-	ctx := context.Background()
+	ctx := t.Context()
 	db, err := postgres.OpenWith(ctx, appDatabaseURL(), postgres.Options{MaxConns: 1, StatementTimeout: 1500 * time.Millisecond})
 	if err != nil {
 		t.Fatal(err)

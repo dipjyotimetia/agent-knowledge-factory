@@ -2,6 +2,7 @@ package postgres
 
 import (
 	"context"
+	"fmt"
 
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/audit"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/metrics/telemetry"
@@ -58,7 +59,7 @@ func (db *DB) pruneReleases(ctx context.Context, workspaceID string, keep int, o
 		err := db.WithWorkspace(ctx, workspaceID, func(ctx context.Context, tx pgx.Tx) error {
 			var legal, held bool
 			if err := tx.QueryRow(ctx, `SELECT legal_hold, publication_hold FROM workspaces WHERE id=$1 FOR NO KEY UPDATE`, workspaceID).Scan(&legal, &held); err != nil {
-				return err
+				return fmt.Errorf("read workspace holds: %w", err)
 			}
 			if legal || held {
 				stop = true
@@ -69,7 +70,7 @@ func (db *DB) pruneReleases(ctx context.Context, workspaceID string, keep int, o
 					SELECT k.ctid FROM knowledge_items k WHERE k.workspace_id=$1 AND k.git_sha IN (SELECT git_sha FROM prunable) LIMIT $3)`,
 				workspaceID, keep, opts.BatchSize)
 			if err != nil {
-				return err
+				return fmt.Errorf("prune release items: %w", err)
 			}
 			n = tag.RowsAffected()
 			if n >= int64(opts.BatchSize) {
@@ -79,14 +80,14 @@ func (db *DB) pruneReleases(ctx context.Context, workspaceID string, keep int, o
 			if tag, err = tx.Exec(ctx, prunableReleasesSQL+`
 				DELETE FROM knowledge_source_links l WHERE l.workspace_id=$1 AND l.release_id IN (SELECT id FROM prunable)
 				AND $3::int > 0`, workspaceID, keep, opts.BatchSize); err != nil {
-				return err
+				return fmt.Errorf("prune release source links: %w", err)
 			}
 			links += tag.RowsAffected()
 			if tag, err = tx.Exec(ctx, prunableReleasesSQL+`
 				UPDATE knowledge_releases r SET pruned_at=clock_timestamp() WHERE r.workspace_id=$1 AND r.id IN (SELECT id FROM prunable)
 				AND NOT EXISTS (SELECT 1 FROM knowledge_items k WHERE k.workspace_id=r.workspace_id AND k.git_sha=r.git_sha)
 				AND $3::int > 0`, workspaceID, keep, opts.BatchSize); err != nil {
-				return err
+				return fmt.Errorf("mark releases pruned: %w", err)
 			}
 			releases += tag.RowsAffected()
 			return nil

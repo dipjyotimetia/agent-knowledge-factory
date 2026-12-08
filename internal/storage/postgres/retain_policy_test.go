@@ -36,7 +36,7 @@ func TestRetentionPolicyValidate(t *testing.T) {
 func newRetentionWorkspace(t *testing.T, admin *postgres.DB, days int) string {
 	t.Helper()
 	ws := "retpol-" + uuid.NewString()[:8]
-	if err := admin.CreateWorkspace(context.Background(), postgres.Workspace{ID: ws, DisplayName: ws, KnowledgeRepo: "fixture/knowledge", RetentionDays: days}); err != nil {
+	if err := admin.CreateWorkspace(t.Context(), postgres.Workspace{ID: ws, DisplayName: ws, KnowledgeRepo: "fixture/knowledge", RetentionDays: days}); err != nil {
 		t.Fatal(err)
 	}
 	return ws
@@ -45,7 +45,7 @@ func newRetentionWorkspace(t *testing.T, admin *postgres.DB, days int) string {
 func count(t *testing.T, db *postgres.DB, ws, query string, args ...any) int {
 	t.Helper()
 	var n int
-	if err := db.WithWorkspace(context.Background(), ws, func(ctx context.Context, tx pgx.Tx) error {
+	if err := db.WithWorkspace(t.Context(), ws, func(ctx context.Context, tx pgx.Tx) error {
 		return tx.QueryRow(ctx, query, append([]any{ws}, args...)...).Scan(&n)
 	}); err != nil {
 		t.Fatal(err)
@@ -55,7 +55,7 @@ func count(t *testing.T, db *postgres.DB, ws, query string, args ...any) int {
 
 func exec(t *testing.T, db *postgres.DB, ws, query string, args ...any) {
 	t.Helper()
-	if err := db.WithWorkspace(context.Background(), ws, func(ctx context.Context, tx pgx.Tx) error {
+	if err := db.WithWorkspace(t.Context(), ws, func(ctx context.Context, tx pgx.Tx) error {
 		_, err := tx.Exec(ctx, query, append([]any{ws}, args...)...)
 		return err
 	}); err != nil {
@@ -68,14 +68,14 @@ func TestRetentionClassOverride(t *testing.T) {
 	ws := newRetentionWorkspace(t, admin, 30)
 	exec(t, admin, ws, `INSERT INTO query_logs(id,workspace_id,query_redacted,result_count,created_at)
 		SELECT gen_random_uuid(),$1,'q',1,now()-interval '3 days' FROM generate_series(1,5)`)
-	if err := app.EnforceRetention(context.Background(), ws); err != nil {
+	if err := app.EnforceRetention(t.Context(), ws); err != nil {
 		t.Fatal(err)
 	}
 	if n := count(t, admin, ws, `SELECT count(*) FROM query_logs WHERE workspace_id=$1`); n != 5 {
 		t.Fatalf("workspace window removed %d rows", 5-n)
 	}
 	policy := postgres.RetentionPolicy{Classes: map[string]int{postgres.ClassQueryLogs: 1}}
-	if err := app.EnforceRetention(context.Background(), ws, postgres.RetentionOptions{Policy: &policy}); err != nil {
+	if err := app.EnforceRetention(t.Context(), ws, postgres.RetentionOptions{Policy: &policy}); err != nil {
 		t.Fatal(err)
 	}
 	if n := count(t, admin, ws, `SELECT count(*) FROM query_logs WHERE workspace_id=$1`); n != 0 {
@@ -86,7 +86,7 @@ func TestRetentionClassOverride(t *testing.T) {
 func TestLegalHoldSuspendsRetentionAndIsOperatorOnly(t *testing.T) {
 	admin, app := testutil.OpenMigrated(t)
 	operator := testutil.OpenOperator(t)
-	ctx := context.Background()
+	ctx := t.Context()
 	ws := newRetentionWorkspace(t, admin, 1)
 	exec(t, admin, ws, `INSERT INTO query_logs(id,workspace_id,query_redacted,result_count,created_at) VALUES (gen_random_uuid(),$1,'q',1,now()-interval '5 days')`)
 
@@ -160,7 +160,7 @@ func addRelease(t *testing.T, admin *postgres.DB, ws string, n int, superseded b
 
 func TestReleasePruningKeepsRollbackTargets(t *testing.T) {
 	admin, app := testutil.OpenMigrated(t)
-	ctx := context.Background()
+	ctx := t.Context()
 	ws := newRetentionWorkspace(t, admin, 30)
 	ids := make([]string, 6)
 	shas := make([]string, 6)
@@ -215,7 +215,7 @@ func TestReleasePruningKeepsRollbackTargets(t *testing.T) {
 
 func TestEmbeddingPurgeDropsWithdrawnContent(t *testing.T) {
 	admin, app := testutil.OpenMigrated(t)
-	ctx := context.Background()
+	ctx := t.Context()
 	ws := newRetentionWorkspace(t, admin, 30)
 	id, sha := addRelease(t, admin, ws, 0, false)
 	exec(t, admin, ws, `UPDATE workspaces SET published_sha=$2, active_release_id=$3 WHERE id=$1`, sha, id)
@@ -237,7 +237,7 @@ func TestEmbeddingPurgeDropsWithdrawnContent(t *testing.T) {
 
 func TestRetentionDeletesFinishedOperationsWithoutReceipts(t *testing.T) {
 	admin, app := testutil.OpenMigrated(t)
-	ctx := context.Background()
+	ctx := t.Context()
 	ws := newRetentionWorkspace(t, admin, 30)
 	exec(t, admin, ws, `INSERT INTO publication_operations(workspace_id,id,trigger,repository,branch,state,created_at)
 		SELECT $1,gen_random_uuid(),'reconcile','fixture/knowledge','main',s,now()-interval '200 days'

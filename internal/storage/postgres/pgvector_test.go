@@ -13,7 +13,7 @@ import (
 
 func TestPhase6PgvectorIsForcedAndIndexed(t *testing.T) {
 	admin, app := testutil.OpenMigrated(t)
-	ctx := context.Background()
+	ctx := t.Context()
 	ws, other := "ann-"+uuid.NewString()[:8], "ann-"+uuid.NewString()[:8]
 	for _, id := range []string{ws, other} {
 		if err := admin.CreateWorkspace(ctx, postgres.Workspace{ID: id, DisplayName: id}); err != nil {

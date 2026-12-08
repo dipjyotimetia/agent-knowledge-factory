@@ -15,7 +15,7 @@ import (
 // the same workspace must succeed, and a run that names another knowledge
 // repository must not silently keep the stored one.
 func TestEnsureWorkspaceIsIdempotent(t *testing.T) {
-	ctx := context.Background()
+	ctx := t.Context()
 	admin, err := postgres.Open(ctx, adminDatabaseURL())
 	if err != nil {
 		t.Fatalf("installer database: %v", err)
@@ -72,7 +72,7 @@ func TestEnsureWorkspaceIsIdempotent(t *testing.T) {
 // A changed display name or retention window in the config is applied to the
 // existing workspace and reported; a zero retention keeps the stored one.
 func TestEnsureWorkspaceAppliesConfigChanges(t *testing.T) {
-	ctx := context.Background()
+	ctx := t.Context()
 	admin, err := postgres.Open(ctx, adminDatabaseURL())
 	if err != nil {
 		t.Fatalf("installer database: %v", err)

@@ -14,7 +14,7 @@ import (
 )
 
 func TestMigrateIsSafeConcurrently(t *testing.T) {
-	ctx := context.Background()
+	ctx := t.Context()
 	admin, err := postgres.Open(ctx, adminDatabaseURL())
 	if err != nil {
 		t.Fatal(err)
@@ -39,7 +39,7 @@ func TestMigrateIsSafeConcurrently(t *testing.T) {
 }
 
 func TestMigrationChecksumAndOrder(t *testing.T) {
-	ctx := context.Background()
+	ctx := t.Context()
 	parent, err := pgxpool.New(ctx, adminDatabaseURL())
 	if err != nil {
 		t.Fatal(err)

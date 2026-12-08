@@ -183,6 +183,9 @@ func Test36EScrapeEndpointIsRestricted(t *testing.T) {
 	if rec := do(secured, "/metrics", "Bearer wrong"); rec.Code != http.StatusUnauthorized {
 		t.Errorf("wrong token: %d", rec.Code)
 	}
+	if rec := do(secured, "/metrics", "secret"); rec.Code != http.StatusUnauthorized {
+		t.Errorf("token without the Bearer scheme: %d", rec.Code)
+	}
 	if rec := do(secured, "/metrics", "Bearer secret"); rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "t_total 1") {
 		t.Errorf("right token: %d %s", rec.Code, rec.Body.String())
 	}
@@ -224,5 +227,15 @@ func TestHealthAndReadyHideErrors(t *testing.T) {
 	ready.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/readyz", nil))
 	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"status":"ready"`) {
 		t.Fatalf("ready ok %d %s", rec.Code, rec.Body)
+	}
+}
+
+func TestNilInstrumentsAreSafe(t *testing.T) {
+	var c *telemetry.Counter
+	var h *telemetry.Histogram
+	c.Inc()
+	h.Observe(1)
+	if c.Value() != 0 || h.Count() != 0 {
+		t.Fatal("a nil instrument reported a value")
 	}
 }

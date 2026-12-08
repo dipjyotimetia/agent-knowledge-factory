@@ -16,7 +16,7 @@ import (
 )
 
 func TestStatementTimeout(t *testing.T) {
-	ctx := context.Background()
+	ctx := t.Context()
 	db, err := postgres.OpenWith(ctx, appDatabaseURL(), postgres.Options{MaxConns: 2, StatementTimeout: 500 * time.Millisecond})
 	if err != nil {
 		t.Fatal(err)
@@ -39,7 +39,7 @@ func TestStatementTimeout(t *testing.T) {
 }
 
 func TestCheckUnprivileged(t *testing.T) {
-	ctx := context.Background()
+	ctx := t.Context()
 	admin, err := postgres.Open(ctx, adminDatabaseURL())
 	if err != nil {
 		t.Fatal(err)
@@ -60,7 +60,7 @@ func TestCheckUnprivileged(t *testing.T) {
 }
 
 func TestWorkspaceIsolation(t *testing.T) {
-	ctx := context.Background()
+	ctx := t.Context()
 	adminDSN := adminDatabaseURL()
 	ensureAppRole(t, adminDSN)
 	resetWorkspaces(t, adminDSN)
@@ -157,7 +157,7 @@ func appDatabaseURL() string {
 
 func ensureAppRole(t *testing.T, adminDSN string) {
 	t.Helper()
-	ctx := context.Background()
+	ctx := t.Context()
 	pool, err := pgxpool.New(ctx, adminDSN)
 	if err != nil {
 		t.Fatal(err)
@@ -177,7 +177,7 @@ func ensureAppRole(t *testing.T, adminDSN string) {
 
 func resetWorkspaces(t *testing.T, adminDSN string) {
 	t.Helper()
-	ctx := context.Background()
+	ctx := t.Context()
 	pool, err := pgxpool.New(ctx, adminDSN)
 	if err != nil {
 		t.Fatal(err)

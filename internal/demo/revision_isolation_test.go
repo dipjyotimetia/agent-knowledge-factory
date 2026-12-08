@@ -31,7 +31,7 @@ import (
 )
 
 func Test24HTTPAndMCPUseTheActiveRelease(t *testing.T) {
-	ctx := context.Background()
+	ctx := t.Context()
 	admin, app := testutil.OpenMigrated(t)
 	workspace, other := "revision-"+uuid.NewString(), "revision-"+uuid.NewString()
 	active, legacy, staged := strings.Repeat("a", 40), strings.Repeat("b", 40), strings.Repeat("c", 40)

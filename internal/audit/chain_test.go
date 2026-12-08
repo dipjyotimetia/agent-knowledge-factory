@@ -14,7 +14,7 @@ import (
 
 func TestAuditHashChain(t *testing.T) {
 	admin, app := testutil.OpenMigrated(t)
-	ctx := context.Background()
+	ctx := t.Context()
 	if err := admin.CreateWorkspace(ctx, postgres.Workspace{ID: "audit-demo", DisplayName: "Audit", KnowledgeRepo: "k"}); err != nil {
 		t.Fatal(err)
 	}
@@ -50,7 +50,7 @@ func TestAuditHashChain(t *testing.T) {
 
 func TestAuditEventsAreImmutableAndGapsBreakChain(t *testing.T) {
 	admin, app := testutil.OpenMigrated(t)
-	ctx := context.Background()
+	ctx := t.Context()
 	const ws = "audit-immutable"
 	if err := admin.CreateWorkspace(ctx, postgres.Workspace{ID: ws, DisplayName: "Audit", KnowledgeRepo: "k"}); err != nil {
 		t.Fatal(err)

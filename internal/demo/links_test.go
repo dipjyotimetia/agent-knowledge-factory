@@ -13,7 +13,7 @@ import (
 // the gap are never matched against the answer of a case.
 func linkRetrievalCase(t *testing.T, app *postgres.DB, workspace, gapID, caseID string) {
 	t.Helper()
-	err := app.WithWorkspace(context.Background(), workspace, func(ctx context.Context, tx pgx.Tx) error {
+	err := app.WithWorkspace(t.Context(), workspace, func(ctx context.Context, tx pgx.Tx) error {
 		_, err := tx.Exec(ctx, `INSERT INTO gap_retrieval_cases(workspace_id,gap_id,case_id) VALUES ($1,$2,$3)`, workspace, gapID, caseID)
 		return err
 	})

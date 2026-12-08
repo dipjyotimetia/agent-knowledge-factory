@@ -94,7 +94,7 @@ type procedureFixture struct {
 
 func newProcedureFixture(t *testing.T) *procedureFixture {
 	t.Helper()
-	ctx := context.Background()
+	ctx := t.Context()
 	admin, app := testutil.OpenMigrated(t)
 	f := &procedureFixture{t: t, ws: procedureWS + uuid.NewString(), admin: admin, app: app, discClock: learningtest.Base.Add(7 * time.Hour)}
 	f.tools, f.runs = procedureRuns(t)
@@ -251,7 +251,7 @@ func (f *procedureFixture) learn() investigation.Input {
 // restart changes nothing, and publication re-verifies and serves it.
 func Test30AFProceduresBecomeAReviewableSkillThroughTheLoop(t *testing.T) {
 	f := newProcedureFixture(t)
-	ctx := context.Background()
+	ctx := t.Context()
 	f.ingest(f.runs...)
 	in := f.learn()
 	actionable, err := f.activities.PrepareInvestigation(ctx, in)
@@ -381,7 +381,7 @@ func (f *procedureFixture) listedCandidate() string {
 // skill and a rejected receipt.
 func Test30EReviewerRejectionPublishesNoSkill(t *testing.T) {
 	f := newProcedureFixture(t)
-	ctx := context.Background()
+	ctx := t.Context()
 	f.ingest(f.runs...)
 	in := f.learn()
 	if actionable, err := f.activities.PrepareInvestigation(ctx, in); err != nil || !actionable {
@@ -429,7 +429,7 @@ func Test30EReviewerRejectionPublishesNoSkill(t *testing.T) {
 // opens no pull request, however often the runs succeeded.
 func Test30DUnsupportedStepStopsTheLoopBeforeAnyPullRequest(t *testing.T) {
 	f := newProcedureFixture(t)
-	ctx := context.Background()
+	ctx := t.Context()
 	// Remove the statement of the second step from every authoritative source.
 	for i := range f.evidence {
 		if f.evidence[i].ID == runbookID {

@@ -47,12 +47,12 @@ func (db *DB) EnforceRetention(ctx context.Context, workspaceID string, option .
 	if opts.BatchSize <= 0 {
 		opts.BatchSize = 1000
 	}
-	policy := db.Retention
+	retention := db.Retention
 	if opts.Policy != nil {
-		policy = *opts.Policy
+		retention = *opts.Policy
 	}
-	if err = policy.Validate(); err != nil {
-		return err
+	if err = retention.Validate(); err != nil {
+		return fmt.Errorf("retention policy: %w", err)
 	}
 	var active string
 	var days int
@@ -61,7 +61,7 @@ func (db *DB) EnforceRetention(ctx context.Context, workspaceID string, option .
 		return tx.QueryRow(ctx, `SELECT published_sha,retention_days,legal_hold,publication_hold FROM workspaces WHERE id=$1 FOR NO KEY UPDATE`, workspaceID).
 			Scan(&active, &days, &legalHold, &publicationHold)
 	}); err != nil {
-		return err
+		return fmt.Errorf("read workspace retention: %w", err)
 	}
 	if legalHold {
 		// A legal hold suspends every retention delete, including the
@@ -69,7 +69,7 @@ func (db *DB) EnforceRetention(ctx context.Context, workspaceID string, option .
 		result = "legal-hold"
 		return nil
 	}
-	d := func(class string) int { return policy.Days(class, days) }
+	d := func(class string) int { return retention.Days(class, days) }
 	if err = db.deleteCandidates(ctx, workspaceID, active, opts); err != nil {
 		return err
 	}
@@ -78,11 +78,11 @@ func (db *DB) EnforceRetention(ctx context.Context, workspaceID string, option .
 		args         []any
 	}{
 		{"trace_records", `DELETE FROM trace_records WHERE ctid IN (SELECT ctid FROM trace_records WHERE workspace_id=$1
-			AND (expires_at<=clock_timestamp() OR ($2>0 AND created_at < now() - make_interval(days => $2))) LIMIT $3)`, []any{workspaceID, policy.override(ClassTraces)}},
+			AND (expires_at<=clock_timestamp() OR ($2>0 AND created_at < now() - make_interval(days => $2))) LIMIT $3)`, []any{workspaceID, retention.override(ClassTraces)}},
 		{"curator_payloads", `DELETE FROM curator_payloads p WHERE p.ctid IN (SELECT p.ctid FROM curator_payloads p WHERE p.workspace_id=$1
 			AND (p.expires_at<=clock_timestamp() OR ($2>0 AND EXISTS (SELECT 1 FROM curator_actions a
 				WHERE (a.workspace_id,a.attempt_id,a.seq)=(p.workspace_id,p.attempt_id,p.seq) AND a.created_at < now() - make_interval(days => $2)))) LIMIT $3)`,
-			[]any{workspaceID, policy.override(ClassCuratorPayloads)}},
+			[]any{workspaceID, retention.override(ClassCuratorPayloads)}},
 		{"query_logs", `DELETE FROM query_logs WHERE ctid IN (SELECT ctid FROM query_logs WHERE workspace_id=$1 AND created_at < now() - make_interval(days => $2) LIMIT $3)`, []any{workspaceID, d(ClassQueryLogs)}},
 		{"evidence_links", `DELETE FROM evidence_links WHERE ctid IN (SELECT ctid FROM evidence_links WHERE snapshot_id IN (SELECT id FROM source_snapshots WHERE workspace_id=$1 AND observed_at < now() - make_interval(days => $2)) LIMIT $3)`, []any{workspaceID, d(ClassSnapshots)}},
 		{"source_sync_runs", `DELETE FROM source_sync_runs WHERE ctid IN (SELECT ctid FROM source_sync_runs WHERE workspace_id=$1 AND started_at < now() - make_interval(days => $2) LIMIT $3)`, []any{workspaceID, d(ClassSourceSyncRuns)}},
@@ -117,23 +117,23 @@ func (db *DB) EnforceRetention(ctx context.Context, workspaceID string, option .
 		AND NOT EXISTS (SELECT 1 FROM attempt_evidence e WHERE (e.workspace_id,e.snapshot_id)=(p.workspace_id,p.id)) LIMIT $3)`, opts, workspaceID, snapshotDays); err != nil {
 		return err
 	}
-	if err = enforceExperienceRetention(ctx, db, workspaceID, policy.override(ClassExperience), opts); err != nil {
+	if err = enforceExperienceRetention(ctx, db, workspaceID, retention.override(ClassExperience), opts); err != nil {
 		return err
 	}
 	if err = enforceLearningRetention(ctx, db, workspaceID, d(ClassLearning), opts); err != nil {
 		return err
 	}
-	if err = enforceFeedbackRetention(ctx, db, workspaceID, d(ClassFeedback), policy.override(ClassFeedback), opts); err != nil {
+	if err = enforceFeedbackRetention(ctx, db, workspaceID, d(ClassFeedback), retention.override(ClassFeedback), opts); err != nil {
 		return err
 	}
-	if !policy.DisableReleasePruning && !publicationHold {
+	if !retention.DisableReleasePruning && !publicationHold {
 		// A held workspace is in an incident: every installed release stays a
 		// rollback candidate until the operator resumes.
-		if err = db.pruneReleases(ctx, workspaceID, policy.keep(), opts); err != nil {
+		if err = db.pruneReleases(ctx, workspaceID, retention.keep(), opts); err != nil {
 			return err
 		}
 	}
-	if !policy.DisableEmbeddingPurge {
+	if !retention.DisableEmbeddingPurge {
 		if err = db.purgeEmbeddings(ctx, workspaceID, opts); err != nil {
 			return err
 		}
@@ -157,7 +157,7 @@ func (db *DB) deleteInBatches(ctx context.Context, workspaceID, table, query str
 		err := db.WithWorkspace(ctx, workspaceID, func(ctx context.Context, tx pgx.Tx) error {
 			tag, err := tx.Exec(ctx, query, append(args, opts.BatchSize)...)
 			if err != nil {
-				return err
+				return fmt.Errorf("retain %s: %w", table, err)
 			}
 			n = tag.RowsAffected()
 			return nil
@@ -196,7 +196,10 @@ func (db *DB) deleteCandidates(ctx context.Context, workspaceID, active string, 
 		}
 		var candidates, items int64
 		err := db.WithWorkspace(ctx, workspaceID, func(ctx context.Context, tx pgx.Tx) error {
-			return tx.QueryRow(ctx, query, workspaceID, active, opts.BatchSize).Scan(&candidates, &items)
+			if err := tx.QueryRow(ctx, query, workspaceID, active, opts.BatchSize).Scan(&candidates, &items); err != nil {
+				return fmt.Errorf("retain publication_candidates: %w", err)
+			}
+			return nil
 		})
 		if err != nil {
 			return err
@@ -268,6 +271,9 @@ func enforceExperienceRetention(ctx context.Context, db *DB, workspaceID string,
 func enforceFeedbackRetention(ctx context.Context, db *DB, workspaceID string, days, override int, opts RetentionOptions) error {
 	var scrubbed int64
 	for {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
 		var n int64
 		err := db.WithWorkspace(ctx, workspaceID, func(ctx context.Context, tx pgx.Tx) error {
 			tag, err := tx.Exec(ctx, `UPDATE feedback SET observation='', content_removed_at=clock_timestamp() WHERE ctid IN (
@@ -275,7 +281,7 @@ func enforceFeedbackRetention(ctx context.Context, db *DB, workspaceID string, d
 				AND ((expires_at IS NOT NULL AND expires_at<=clock_timestamp()) OR ($3>0 AND created_at < now() - make_interval(days => $3))) LIMIT $2)`,
 				workspaceID, opts.BatchSize, override)
 			if err != nil {
-				return err
+				return fmt.Errorf("retain feedback text: %w", err)
 			}
 			n = tag.RowsAffected()
 			return nil
@@ -345,26 +351,26 @@ func (db *DB) Export(ctx context.Context, workspaceID string) ([]byte, error) {
 			SELECT id::text, state, category, summary FROM gap_reports ORDER BY created_at
 		`)
 		if err != nil {
-			return err
+			return fmt.Errorf("query gap reports: %w", err)
 		}
 		defer rows.Close()
 		var gaps []map[string]string
 		for rows.Next() {
 			var id, state, category, summary string
 			if err := rows.Scan(&id, &state, &category, &summary); err != nil {
-				return err
+				return fmt.Errorf("scan gap report: %w", err)
 			}
 			gaps = append(gaps, map[string]string{"id": id, "state": state, "category": category, "summary": summary})
 		}
 		if err := rows.Err(); err != nil {
-			return err
+			return fmt.Errorf("read gap reports: %w", err)
 		}
 		raw, err := json.Marshal(map[string]any{"gaps": gaps})
 		if err != nil {
-			return err
+			return fmt.Errorf("encode export: %w", err)
 		}
-		if policy.Redact(string(raw)) == "[redacted]" {
-			return fmt.Errorf("export contained a secret and was refused")
+		if policy.HasSecret(string(raw)) {
+			return errors.New("export contained a secret and was refused")
 		}
 		payload = raw
 		return nil

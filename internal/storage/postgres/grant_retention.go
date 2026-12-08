@@ -14,7 +14,7 @@ import (
 //     rows retention may delete.
 //   - erasure_requests is readable by the runtime role. Only the operator role
 //     inserts a row or records a re-apply. The guard trigger enforces both.
-func grantRetention(ctx context.Context, db *DB) error {
+func grantRetention(ctx context.Context, q execer) error {
 	for _, statement := range []string{
 		"GRANT UPDATE (pruned_at) ON knowledge_releases TO akf_app",
 		"GRANT DELETE ON publication_operations, source_sync_requests, source_webhook_receipts TO akf_app",
@@ -26,7 +26,7 @@ func grantRetention(ctx context.Context, db *DB) error {
 			END IF;
 		END $$`,
 	} {
-		if _, err := db.pool.Exec(ctx, statement); err != nil {
+		if _, err := q.Exec(ctx, statement); err != nil {
 			return fmt.Errorf("grant retention: %w", err)
 		}
 	}

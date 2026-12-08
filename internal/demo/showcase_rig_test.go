@@ -2,6 +2,7 @@ package demo_test
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -12,7 +13,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
-	"sort"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -189,7 +190,7 @@ type showRig struct {
 // non-local database or with a real credential in the environment.
 func newShowRig(t *testing.T, spec showcase.ScenarioSpec) *showRig {
 	t.Helper()
-	ctx := context.Background()
+	ctx := t.Context()
 	files := loadShow(t)
 	r := &showRig{t: t, ctx: ctx, spec: spec, files: files, rec: showcase.NewRecorder(spec), logs: &lockedBuffer{}}
 	r.ws = showcase.WorkspacePrefix + strings.ToLower(spec.ScenarioID) + "-" + uuid.NewString()[:8]
@@ -742,7 +743,7 @@ func (r *showRig) metricLines() []showcase.MetricLine {
 		}
 		out = append(out, showcase.MetricLine{ID: m.ID, Status: string(m.Status), Numerator: m.Numerator, Denominator: m.Denominator, Value: m.Value, Reason: string(m.Reason)})
 	}
-	sort.SliceStable(out, func(i, j int) bool { return out[i].ID < out[j].ID })
+	slices.SortStableFunc(out, func(a, b showcase.MetricLine) int { return cmp.Compare(a.ID, b.ID) })
 	return out
 }
 

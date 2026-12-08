@@ -9,6 +9,8 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"log/slog"
+	"strconv"
 	"strings"
 	"time"
 
@@ -137,7 +139,7 @@ func (db *DB) workspaceTx(ctx context.Context, opts pgx.TxOptions, workspaceID s
 		tags = strings.Join(t, ",")
 	}
 	if timeout > 0 {
-		ms = fmt.Sprintf("%d", timeout.Milliseconds())
+		ms = strconv.FormatInt(timeout.Milliseconds(), 10)
 	}
 	if _, err := tx.Exec(ctx, workspaceSettingsSQL, workspaceID, tags, ms); err != nil {
 		return fmt.Errorf("set workspace: %w", err)
@@ -197,7 +199,15 @@ func (db *DB) Migrate(ctx context.Context, files fs.FS) error {
 	if _, err := conn.Exec(ctx, `SELECT pg_advisory_lock(hashtext('akf:migrate'))`); err != nil {
 		return fmt.Errorf("migration lock: %w", err)
 	}
-	defer func() { _, _ = conn.Exec(context.Background(), `SELECT pg_advisory_unlock(hashtext('akf:migrate'))`) }()
+	defer func() {
+		unlockCtx := context.WithoutCancel(ctx)
+		if _, err := conn.Exec(unlockCtx, `SELECT pg_advisory_unlock(hashtext('akf:migrate'))`); err != nil {
+			// Closing the session releases its advisory lock, so a pooled
+			// connection never keeps the migration lock.
+			slog.WarnContext(unlockCtx, "migration unlock failed; closing the connection", "error", err)
+			_ = conn.Conn().Close(unlockCtx) // best effort: the pool discards a closed connection
+		}
+	}()
 	if err := execSimple(ctx, conn.Conn(), `
 		CREATE TABLE IF NOT EXISTS schema_migrations (
 			version TEXT PRIMARY KEY,
@@ -253,7 +263,7 @@ func (db *DB) Migrate(ctx context.Context, files fs.FS) error {
 		}
 		script := "BEGIN;\n" + string(migration.body) + "\nINSERT INTO schema_migrations (version, checksum) VALUES ('" + migration.name + "', '" + migration.sum + "');\nCOMMIT;\n"
 		if err := execSimple(ctx, conn.Conn(), script); err != nil {
-			_ = execSimple(ctx, conn.Conn(), "ROLLBACK")
+			_ = execSimple(ctx, conn.Conn(), "ROLLBACK") // best effort: the apply error is the one to report
 			return fmt.Errorf("apply %s: %w", migration.name, err)
 		}
 	}
@@ -334,37 +344,59 @@ func (db *DB) GrantAppRole(ctx context.Context, role string) error {
 		"GRANT SELECT, INSERT, DELETE ON release_notifications TO akf_app",
 		"GRANT SELECT, INSERT, UPDATE, DELETE ON release_notification_deliveries TO akf_app",
 	}
+	// Every grant is applied in one transaction, so a failure leaves the
+	// previous privileges in place rather than a partial set. The lock keeps
+	// two installers from granting at once.
+	tx, err := db.pool.Begin(ctx)
+	if err != nil {
+		return fmt.Errorf("begin grants: %w", err)
+	}
+	defer func() { _ = tx.Rollback(ctx) }() // a no-op after Commit
+	if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtext('akf:grant'))`); err != nil {
+		return fmt.Errorf("grant lock: %w", err)
+	}
 	for _, statement := range statements {
-		if _, err := db.pool.Exec(ctx, statement); err != nil {
+		if _, err := tx.Exec(ctx, statement); err != nil {
 			return fmt.Errorf("grant: %w", err)
 		}
 	}
-	if err := grantFeedback(ctx, db); err != nil {
+	if err := grantFeedback(ctx, tx); err != nil {
 		return err
 	}
-	if err := grantProcedures(ctx, db); err != nil {
+	if err := grantProcedures(ctx, tx); err != nil {
 		return err
 	}
-	if err := grantLifecycle(ctx, db); err != nil {
+	if err := grantLifecycle(ctx, tx); err != nil {
 		return err
 	}
-	if err := grantRetrieval(ctx, db); err != nil {
+	if err := grantRetrieval(ctx, tx); err != nil {
 		return err
 	}
-	if err := grantExecutionReplay(ctx, db); err != nil {
+	if err := grantExecutionReplay(ctx, tx); err != nil {
 		return err
 	}
-	if err := grantRetention(ctx, db); err != nil {
+	if err := grantRetention(ctx, tx); err != nil {
 		return err
 	}
-	return grantOperator(ctx, db)
+	if err := grantOperator(ctx, tx); err != nil {
+		return err
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return fmt.Errorf("commit grants: %w", err)
+	}
+	return nil
+}
+
+// execer is what the grant helpers need: a pool or a transaction.
+type execer interface {
+	Exec(ctx context.Context, sql string, args ...any) (pgconn.CommandTag, error)
 }
 
 // grantFeedback is the KF-29 block. It is kept apart from the main statement
 // list so the grants of other specs merge independently. Feedback text may only
 // be removed by retention, so the runtime role loses table-wide UPDATE and keeps
 // two columns. Classifications are append-only: no UPDATE and no DELETE.
-func grantFeedback(ctx context.Context, db *DB) error {
+func grantFeedback(ctx context.Context, q execer) error {
 	for _, statement := range []string{
 		"REVOKE UPDATE ON feedback FROM akf_app",
 		"GRANT UPDATE (observation, content_removed_at) ON feedback TO akf_app",
@@ -373,7 +405,7 @@ func grantFeedback(ctx context.Context, db *DB) error {
 		"GRANT SELECT, INSERT, UPDATE ON proposal_feedback_links TO akf_app",
 		"GRANT SELECT, INSERT ON review_corrections TO akf_app",
 	} {
-		if _, err := db.pool.Exec(ctx, statement); err != nil {
+		if _, err := q.Exec(ctx, statement); err != nil {
 			return fmt.Errorf("grant feedback: %w", err)
 		}
 	}
@@ -383,12 +415,12 @@ func grantFeedback(ctx context.Context, db *DB) error {
 // grantProcedures is the KF-30 block. Run links are deleted by retention. The
 // runtime role cannot resolve a counterexample: the guard trigger needs the
 // operator role. Receipts are never deleted by the application.
-func grantProcedures(ctx context.Context, db *DB) error {
+func grantProcedures(ctx context.Context, q execer) error {
 	for _, statement := range []string{
 		"GRANT SELECT, INSERT, UPDATE, DELETE ON procedure_run_links, procedure_candidates TO akf_app",
 		"GRANT SELECT, INSERT, UPDATE ON procedure_synthesis_receipts TO akf_app",
 	} {
-		if _, err := db.pool.Exec(ctx, statement); err != nil {
+		if _, err := q.Exec(ctx, statement); err != nil {
 			return fmt.Errorf("grant procedures: %w", err)
 		}
 	}
@@ -400,7 +432,7 @@ func grantProcedures(ctx context.Context, db *DB) error {
 // reviewers. Lifecycle events are append-only. A withdrawal is inserted only by
 // the operator role (see grantOperator) and the runtime role may only lift one
 // by naming a remediation release: the guard trigger rejects any other update.
-func grantLifecycle(ctx context.Context, db *DB) error {
+func grantLifecycle(ctx context.Context, q execer) error {
 	for _, statement := range []string{
 		"GRANT SELECT, INSERT, UPDATE, DELETE ON knowledge_claims TO akf_app",
 		"GRANT SELECT, INSERT, UPDATE ON claim_conflicts, review_tasks TO akf_app",
@@ -409,7 +441,7 @@ func grantLifecycle(ctx context.Context, db *DB) error {
 		"GRANT UPDATE (active, lifted_at, lifted_release_id, lift_reason) ON knowledge_withdrawals TO akf_app",
 		"GRANT EXECUTE ON FUNCTION knowledge_content_digest(text, text, text), knowledge_lifecycle_ok(jsonb, timestamptz), knowledge_withdrawn(text, text, text, text, text, boolean) TO akf_app",
 	} {
-		if _, err := db.pool.Exec(ctx, statement); err != nil {
+		if _, err := q.Exec(ctx, statement); err != nil {
 			return fmt.Errorf("grant lifecycle: %w", err)
 		}
 	}
@@ -419,11 +451,11 @@ func grantLifecycle(ctx context.Context, db *DB) error {
 // grantRetrieval is the KF-34 block. Sections are derived from an indexed item
 // and are written and removed with it. Embeddings are a cache the runtime role
 // may fill and prune. Neither table is ever updated in place.
-func grantRetrieval(ctx context.Context, db *DB) error {
+func grantRetrieval(ctx context.Context, q execer) error {
 	for _, statement := range []string{
 		"GRANT SELECT, INSERT, DELETE ON knowledge_sections, knowledge_embeddings, knowledge_ann_embeddings TO akf_app",
 	} {
-		if _, err := db.pool.Exec(ctx, statement); err != nil {
+		if _, err := q.Exec(ctx, statement); err != nil {
 			return fmt.Errorf("grant retrieval: %w", err)
 		}
 	}
@@ -434,8 +466,8 @@ func grantRetrieval(ctx context.Context, db *DB) error {
 // for the runtime role: it can read and insert and can neither update nor
 // delete a dataset, a case, a link, a comparison, a trial, a check, a
 // reservation or a receipt.
-func grantExecutionReplay(ctx context.Context, db *DB) error {
-	if _, err := db.pool.Exec(ctx, `GRANT SELECT, INSERT ON execution_datasets, execution_cases, gap_evaluation_links,
+func grantExecutionReplay(ctx context.Context, q execer) error {
+	if _, err := q.Exec(ctx, `GRANT SELECT, INSERT ON execution_datasets, execution_cases, gap_evaluation_links,
 		execution_comparisons, execution_trials, trial_checks, execution_reservations, execution_receipts TO akf_app`); err != nil {
 		return fmt.Errorf("grant execution replay: %w", err)
 	}
@@ -444,8 +476,8 @@ func grantExecutionReplay(ctx context.Context, db *DB) error {
 
 // grantOperator lets the optional akf_operator role use the same tables as the
 // runtime role plus the control tables. The runtime role is never made a member.
-func grantOperator(ctx context.Context, db *DB) error {
-	_, err := db.pool.Exec(ctx, `DO $$ BEGIN
+func grantOperator(ctx context.Context, q execer) error {
+	_, err := q.Exec(ctx, `DO $$ BEGIN
 		IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'akf_operator') THEN
 			GRANT akf_app TO akf_operator;
 			GRANT INSERT, UPDATE ON release_quarantines TO akf_operator;
@@ -574,7 +606,7 @@ func (db *DB) GetWorkspace(ctx context.Context, id string) (Workspace, error) {
 		return Workspace{}, ErrNotFound
 	}
 	if err != nil {
-		return Workspace{}, err
+		return Workspace{}, fmt.Errorf("get workspace: %w", err)
 	}
 	return ws, nil
 }

@@ -3,6 +3,8 @@ package telemetry_test
 import (
 	"bytes"
 	"context"
+	"log/slog"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -53,10 +55,10 @@ func TestRetrievalAndEmbeddingLabelsAreFixed(t *testing.T) {
 }
 
 func TestServeHealthNeedsNoTokenAndServesNoCounters(t *testing.T) {
-	if err := telemetry.ServeHealth(context.Background(), nil, "", telemetry.Health{}); err != nil {
+	if err := telemetry.ServeHealth(t.Context(), nil, "", telemetry.Health{}); err != nil {
 		t.Fatal(err)
 	}
-	if err := telemetry.ServeHealth(context.Background(), nil, "no-port", telemetry.Health{}); err == nil {
+	if err := telemetry.ServeHealth(t.Context(), nil, "no-port", telemetry.Health{}); err == nil {
 		t.Fatal("invalid address accepted")
 	}
 	srv := httptest.NewServer(telemetry.HealthHandler(telemetry.Health{Ready: func(context.Context) error { return nil }}))
@@ -73,8 +75,30 @@ func TestServeHealthNeedsNoTokenAndServesNoCounters(t *testing.T) {
 	}
 }
 
+// A port that cannot be bound fails the caller instead of only being logged.
+func TestServeHealthReportsBindFailure(t *testing.T) {
+	var lc net.ListenConfig
+	busy, err := lc.Listen(t.Context(), "tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer busy.Close()
+	log := slog.New(slog.DiscardHandler)
+	if err := telemetry.ServeHealth(t.Context(), log, busy.Addr().String(), telemetry.Health{}); err == nil {
+		t.Fatal("a port in use was accepted")
+	}
+	if err := telemetry.Serve(t.Context(), log, busy.Addr().String(), "", telemetry.Health{}); err == nil {
+		t.Fatal("a metrics port in use was accepted")
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	if err := telemetry.ServeHealth(ctx, log, "127.0.0.1:0", telemetry.Health{}); err != nil {
+		t.Fatalf("a free port was refused: %v", err)
+	}
+}
+
 func TestSampleRunsImmediatelyAndStops(t *testing.T) {
-	ctx, cancel := context.WithCancel(context.Background())
+	ctx, cancel := context.WithCancel(t.Context())
 	calls := 0
 	done := make(chan struct{})
 	go func() {
