@@ -1,7 +1,7 @@
 package akfsource
 
 import (
-	"fmt"
+	"errors"
 	"regexp"
 	"strings"
 )
@@ -28,7 +28,7 @@ type SecretRef struct {
 func ParseSecretRef(ref string) (SecretRef, error) {
 	kind, name, ok := strings.Cut(ref, ":")
 	if !ok || (kind != SecretEnv && kind != SecretOAuth) || !secretName.MatchString(name) {
-		return SecretRef{}, fmt.Errorf("credential reference must be env:NAME or oauth:NAME")
+		return SecretRef{}, errors.New("credential reference must be env:NAME or oauth:NAME")
 	}
 	return SecretRef{Kind: kind, Name: name}, nil
 }

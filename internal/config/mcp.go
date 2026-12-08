@@ -1,6 +1,7 @@
 package config
 
 import (
+	"errors"
 	"fmt"
 	"net"
 	"net/netip"
@@ -232,13 +233,13 @@ func (h MCPHTTP) Validate(dev bool, workspaceID string) error {
 	public, err := url.Parse(h.PublicURL)
 	if err != nil || h.PublicURL == "" || public.Host == "" || public.User != nil || public.RawQuery != "" || public.Fragment != "" ||
 		(public.Path != "" && public.Path != "/") {
-		return fmt.Errorf("mcp.http.public_url must be an origin such as https://akf.example.com")
+		return errors.New("mcp.http.public_url must be an origin such as https://akf.example.com")
 	}
 	switch {
 	case public.Scheme == "https":
 	case public.Scheme == "http" && dev && isLoopbackHost(public.Hostname()):
 	default:
-		return fmt.Errorf("mcp.http.public_url must be https; plain http is accepted only for a loopback host under AKF_DEV=1")
+		return errors.New("mcp.http.public_url must be https; plain http is accepted only for a loopback host under AKF_DEV=1")
 	}
 	for _, origin := range h.AllowedOrigins {
 		if err := validOrigin(origin); err != nil {
@@ -247,15 +248,15 @@ func (h MCPHTTP) Validate(dev bool, workspaceID string) error {
 	}
 	for _, host := range h.AllowedHosts {
 		if host == "" || strings.ContainsAny(host, "*/@ ") {
-			return fmt.Errorf("mcp.http.allowed_hosts entries must be exact host or host:port values")
+			return errors.New("mcp.http.allowed_hosts entries must be exact host or host:port values")
 		}
 	}
 	if h.MaxRequestBytes < 0 || h.ToolCallsPerMinute < 0 || h.MaxConcurrentCalls < 0 {
-		return fmt.Errorf("mcp.http limits must not be negative")
+		return errors.New("mcp.http limits must not be negative")
 	}
 	if h.RequestTimeout != "" {
 		if d, err := time.ParseDuration(h.RequestTimeout); err != nil || d < time.Second || d > MCPMaxRequestTimeout {
-			return fmt.Errorf("mcp.http.request_timeout must be between 1s and 5m")
+			return errors.New("mcp.http.request_timeout must be between 1s and 5m")
 		}
 	}
 	if err := h.validateTLS(dev, public.Scheme); err != nil {
@@ -268,7 +269,7 @@ func (h MCPHTTP) validateTLS(dev bool, scheme string) error {
 	switch h.TLS.Mode {
 	case MCPTLSServer:
 		if h.TLS.CertFile == "" || h.TLS.KeyFile == "" {
-			return fmt.Errorf("mcp.http.tls.mode server needs cert_file and key_file")
+			return errors.New("mcp.http.tls.mode server needs cert_file and key_file")
 		}
 	case MCPTLSProxy:
 		prefixes, err := h.TLS.TrustedProxyPrefixes()
@@ -276,14 +277,14 @@ func (h MCPHTTP) validateTLS(dev bool, scheme string) error {
 			return err
 		}
 		if len(prefixes) == 0 {
-			return fmt.Errorf("mcp.http.tls.mode proxy needs trusted_proxies: forwarded headers are never trusted from an unknown peer")
+			return errors.New("mcp.http.tls.mode proxy needs trusted_proxies: forwarded headers are never trusted from an unknown peer")
 		}
 	case "":
 		if !dev || scheme != "http" {
-			return fmt.Errorf("mcp.http.tls.mode is required: set server (factoryd terminates TLS) or proxy (a trusted reverse proxy does)")
+			return errors.New("mcp.http.tls.mode is required: set server (factoryd terminates TLS) or proxy (a trusted reverse proxy does)")
 		}
 	default:
-		return fmt.Errorf("mcp.http.tls.mode must be server or proxy")
+		return errors.New("mcp.http.tls.mode must be server or proxy")
 	}
 	return nil
 }
@@ -293,14 +294,14 @@ func (h MCPHTTP) validateAuth(dev bool, workspaceID string) error {
 	switch a.Mode {
 	case MCPAuthStaticToken:
 		if !dev {
-			return fmt.Errorf("mcp.http.auth.mode static_bearer is a development mode and needs AKF_DEV=1; use oauth in production")
+			return errors.New("mcp.http.auth.mode static_bearer is a development mode and needs AKF_DEV=1; use oauth in production")
 		}
 		return nil
 	case MCPAuthOAuth:
 	case "":
-		return fmt.Errorf("mcp.http.auth.mode is required: oauth (production) or static_bearer (AKF_DEV=1 only)")
+		return errors.New("mcp.http.auth.mode is required: oauth (production) or static_bearer (AKF_DEV=1 only)")
 	default:
-		return fmt.Errorf("mcp.http.auth.mode must be oauth or static_bearer")
+		return errors.New("mcp.http.auth.mode must be oauth or static_bearer")
 	}
 	if err := validAuthURL("mcp.http.auth.issuer", a.Issuer, dev); err != nil {
 		return err
@@ -315,17 +316,17 @@ func (h MCPHTTP) validateAuth(dev bool, workspaceID string) error {
 	}
 	if a.ClockSkew != "" {
 		if d, err := time.ParseDuration(a.ClockSkew); err != nil || d < 0 || d > MCPMaxClockSkew {
-			return fmt.Errorf("mcp.http.auth.clock_skew must be between 0 and 5m")
+			return errors.New("mcp.http.auth.clock_skew must be between 0 and 5m")
 		}
 	}
 	if a.Audience != "" && len(a.Audience) > mcpMaxStringField {
-		return fmt.Errorf("mcp.http.auth.audience is too long")
+		return errors.New("mcp.http.auth.audience is too long")
 	}
 	if len(a.Principals) == 0 {
-		return fmt.Errorf("mcp.http.auth.principals is required: a verified subject is mapped to a workspace and actor only through this allowlist")
+		return errors.New("mcp.http.auth.principals is required: a verified subject is mapped to a workspace and actor only through this allowlist")
 	}
 	if len(a.Principals) > MCPMaxPrincipals {
-		return fmt.Errorf("mcp.http.auth.principals has too many entries")
+		return errors.New("mcp.http.auth.principals has too many entries")
 	}
 	if err := validateGroupClaims("mcp.http.auth.group_claims", a.GroupClaims); err != nil {
 		return err
@@ -340,7 +341,7 @@ func (h MCPHTTP) validateAuth(dev bool, workspaceID string) error {
 		}
 		key := [2]string{p.Subject, p.ClientID}
 		if seen[key] {
-			return fmt.Errorf("mcp.http.auth.principals lists a subject and client twice")
+			return errors.New("mcp.http.auth.principals lists a subject and client twice")
 		}
 		seen[key] = true
 	}
@@ -349,19 +350,19 @@ func (h MCPHTTP) validateAuth(dev bool, workspaceID string) error {
 
 func (p MCPPrincipal) validate(workspaceID string) error {
 	if p.Subject == "" || len(p.Subject) > mcpMaxStringField || len(p.ClientID) > mcpMaxStringField {
-		return fmt.Errorf("mcp.http.auth.principals: subject is required and bounded")
+		return errors.New("mcp.http.auth.principals: subject is required and bounded")
 	}
 	if err := domain.ValidateWorkspaceID(p.WorkspaceID); err != nil {
-		return fmt.Errorf("mcp.http.auth.principals: invalid workspace_id")
+		return errors.New("mcp.http.auth.principals: invalid workspace_id")
 	}
 	if workspaceID != "" && p.WorkspaceID != workspaceID {
-		return fmt.Errorf("mcp.http.auth.principals: workspace_id must be the configured workspace")
+		return errors.New("mcp.http.auth.principals: workspace_id must be the configured workspace")
 	}
 	if !domain.ValidClientActorID(p.ActorID) {
-		return fmt.Errorf("mcp.http.auth.principals: actor_id is required and must be a stable client actor id")
+		return errors.New("mcp.http.auth.principals: actor_id is required and must be a stable client actor id")
 	}
 	if p.Role != "agent" {
-		return fmt.Errorf("mcp.http.auth.principals: role must be agent: the MCP surface has no curator or reviewer tool")
+		return errors.New("mcp.http.auth.principals: role must be agent: the MCP surface has no curator or reviewer tool")
 	}
 	for _, scope := range p.Scopes {
 		known := false

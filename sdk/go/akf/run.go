@@ -78,7 +78,11 @@ func (r *Run) ExperienceDisabled() bool {
 func (c *Client) WithRun(ctx context.Context, opts RunOptions, fn func(ctx context.Context, run *Run) error) error {
 	id := opts.RunID
 	if id == "" {
-		id = "run-" + randomID()
+		suffix, err := randomID(OpSubmitEvents)
+		if err != nil {
+			return err
+		}
+		id = "run-" + suffix
 	}
 	if len(id) > 90 || !validID(id) {
 		return &Error{Op: string(OpSubmitEvents), Code: "invalid_request", Message: "run id must be 1 to 90 letters, digits, '.', '_', ':' or '-'"}
