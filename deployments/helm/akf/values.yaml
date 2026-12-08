@@ -195,8 +195,10 @@ factoryd:
   # stop sending it requests first. Uses the preStop sleep action, rendered
   # only on Kubernetes 1.30 or later. 0 disables it.
   preStopSleepSeconds: 5
-  # Above preStopSleepSeconds plus the in-process drain, which lasts up to
-  # about the request timeout (AKF_HTTP_REQUEST_TIMEOUT, 30s).
+  # Above preStopSleepSeconds plus the in-process drain. The drain lasts up to
+  # the longer of the /v1 request timeout (AKF_HTTP_REQUEST_TIMEOUT, 30s) and
+  # the MCP request timeout (mcp.http.request_timeout), plus 5s. Raise this if
+  # either timeout is set above about 50s.
   terminationGracePeriodSeconds: 60
 
 worker:
