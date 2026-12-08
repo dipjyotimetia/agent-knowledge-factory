@@ -43,26 +43,29 @@ func Test33AConfigLifecyclePolicy(t *testing.T) {
     - {id: dedupe, predicate: dedupe-key, pattern: "deduplicate by `+"`([A-Za-z]+)`"+`"}
   authority:
     - {id: r1, domain: banking, predicate: dedupe-key, sources: [contracts], precedence: 100}
+  graph_stop_entities: [customer]
 `)
 	if err != nil {
 		t.Fatal(err)
 	}
 	pol, err = cfg.Lifecycle.Policy()
-	if err != nil || !pol.Configured || pol.Lead().Hours() != 240 || pol.Version() == "" || len(pol.Patterns) != 1 || pol.Patterns[0].Regexp() == nil {
+	if err != nil || !pol.Configured || pol.Lead().Hours() != 240 || pol.Version() == "" || len(pol.Patterns) != 1 || pol.Patterns[0].Regexp() == nil ||
+		len(pol.GraphStopEntities) != 1 {
 		t.Fatalf("%+v %v", pol, err)
 	}
 }
 
 func Test33AConfigLifecycleRejectsBadPolicy(t *testing.T) {
 	for name, section := range map[string]string{
-		"unknown source": "lifecycle:\n  authority:\n    - {id: r, domain: d, predicate: p, sources: [nope], precedence: 1}\n",
-		"no precedence":  "lifecycle:\n  authority:\n    - {id: r, domain: d, predicate: p, sources: [contracts]}\n",
-		"no capture":     "lifecycle:\n  claim_patterns:\n    - {id: p, predicate: p, pattern: \"x\"}\n",
-		"bad duration":   "lifecycle:\n  review_lead: soon\n",
-		"too short lead": "lifecycle:\n  review_lead: 1h\n",
-		"bad owner":      "lifecycle:\n  default_owner: \"a b\"\n",
-		"bad owner rule": "lifecycle:\n  owners:\n    - {prefix: \"../x\", owner: o}\n",
-		"negative grace": "lifecycle:\n  critical_grace: -1h\n",
+		"unknown source":  "lifecycle:\n  authority:\n    - {id: r, domain: d, predicate: p, sources: [nope], precedence: 1}\n",
+		"no precedence":   "lifecycle:\n  authority:\n    - {id: r, domain: d, predicate: p, sources: [contracts]}\n",
+		"no capture":      "lifecycle:\n  claim_patterns:\n    - {id: p, predicate: p, pattern: \"x\"}\n",
+		"bad duration":    "lifecycle:\n  review_lead: soon\n",
+		"too short lead":  "lifecycle:\n  review_lead: 1h\n",
+		"bad owner":       "lifecycle:\n  default_owner: \"a b\"\n",
+		"bad owner rule":  "lifecycle:\n  owners:\n    - {prefix: \"../x\", owner: o}\n",
+		"negative grace":  "lifecycle:\n  critical_grace: -1h\n",
+		"bad stop entity": "lifecycle:\n  graph_stop_entities: [\"a b\"]\n",
 	} {
 		if _, err := loadYAML(t, base+section); err == nil {
 			t.Errorf("%s was accepted", name)

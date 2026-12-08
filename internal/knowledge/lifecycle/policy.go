@@ -86,6 +86,11 @@ type Policy struct {
 	// and enum values, owners, versions, must and never). Configured patterns
 	// still run either way.
 	Structured bool
+	// GraphStopEntities lists entity names that make no shares-entity edge
+	// (ADR 0024): an entity so common that joining on it would relate most
+	// of the knowledge, such as a domain-wide "customer". Compared without
+	// regard to case.
+	GraphStopEntities []string
 }
 
 // Lead returns the review lead time.
@@ -144,6 +149,14 @@ func (p *Policy) Prepare() error {
 			}
 		}
 	}
+	if len(p.GraphStopEntities) > MaxPatterns*2 {
+		return errors.New("lifecycle policy has too many graph stop entities")
+	}
+	for _, e := range p.GraphStopEntities {
+		if !entityRE.MatchString(e) {
+			return fmt.Errorf("graph stop entity %q is invalid", e)
+		}
+	}
 	for _, o := range p.Owners {
 		if o.Prefix == "" || strings.HasPrefix(o.Prefix, "/") || strings.Contains(o.Prefix, "..") || !tokenRE.MatchString(o.Owner) {
 			return fmt.Errorf("owner rule %q is invalid", o.Prefix)
@@ -185,6 +198,17 @@ func (p Policy) Version() string {
 		S   bool
 		Ver int
 	}{p.Configured, p.DefaultOwner, owners, p.Lead(), types, p.CriticalGrace, p.maxOverdue(), pats, rules, p.Structured, 1})
+	if len(p.GraphStopEntities) > 0 {
+		// Only a configured stop-list joins the version, so every policy
+		// without one keeps the version it had.
+		stop := make([]string, 0, len(p.GraphStopEntities))
+		for _, e := range p.GraphStopEntities {
+			stop = append(stop, strings.ToLower(e))
+		}
+		slices.Sort(stop)
+		extra, _ := json.Marshal(slices.Compact(stop))
+		raw = append(append(raw, "\ngraph-stop:"...), extra...)
+	}
 	sum := sha256.Sum256(raw)
 	return hex.EncodeToString(sum[:8])
 }

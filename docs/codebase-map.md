@@ -54,6 +54,7 @@ remove a package, update this file. A `*` marks a directory with its own
 | `internal/knowledge/sections` | Splits approved Markdown into stable, citable sections. |
 | `internal/knowledge/frontmatter` | YAML frontmatter of a Markdown file. |
 | `internal/knowledge/claims` | Typed claims and the explicit conflict rule. |
+| `internal/knowledge/graph` | Pure derivation of knowledge edges (links, supersession, shared entities) from the approved tree. |
 | `internal/knowledge/lifecycle` | Pure lifecycle metadata, authority policy and serving window. |
 | `internal/knowledge/dataaccess` | Structured data-access contracts. |
 | `internal/knowledge/importer` | Offline bulk import of local Markdown, HTML, text, docx and PDF into draft OKF concepts (`kfactory import`). |
