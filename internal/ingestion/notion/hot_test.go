@@ -1,7 +1,6 @@
 package notion_test
 
 import (
-	"context"
 	"errors"
 	"net/http"
 	"net/http/httptest"
@@ -39,7 +38,7 @@ func TestHotPageVersionSeparatesSameMinuteEdits(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	first, err := conn.Discover(context.Background(), ingestion.Scope{}, "", 10)
+	first, err := conn.Discover(t.Context(), ingestion.Scope{}, "", 10)
 	if err != nil || len(first.Changes) != 1 {
 		t.Fatalf("first discover: %+v %v", first, err)
 	}
@@ -48,23 +47,23 @@ func TestHotPageVersionSeparatesSameMinuteEdits(t *testing.T) {
 		t.Fatalf("hot page version has no digest: %q", v1)
 	}
 	text.Store("second draft, same minute")
-	second, err := conn.Discover(context.Background(), ingestion.Scope{}, "", 10)
+	second, err := conn.Discover(t.Context(), ingestion.Scope{}, "", 10)
 	if err != nil || len(second.Changes) != 1 {
 		t.Fatalf("second discover: %+v %v", second, err)
 	}
 	if second.Changes[0].Version == v1 {
 		t.Fatalf("same-minute edit kept version %q", v1)
 	}
-	if _, err := conn.Fetch(context.Background(), ingestion.ImmutableSourceRef{SourceID: "wiki", Location: "notion://page-1", Version: v1}); !errors.Is(err, ingestion.ErrVersionMoved) {
+	if _, err := conn.Fetch(t.Context(), ingestion.ImmutableSourceRef{SourceID: "wiki", Location: "notion://page-1", Version: v1}); !errors.Is(err, ingestion.ErrVersionMoved) {
 		t.Fatalf("stale hot version: %v", err)
 	}
-	snap, err := conn.Fetch(context.Background(), ingestion.ImmutableSourceRef{SourceID: "wiki", Location: "notion://page-1", Version: second.Changes[0].Version})
+	snap, err := conn.Fetch(t.Context(), ingestion.ImmutableSourceRef{SourceID: "wiki", Location: "notion://page-1", Version: second.Changes[0].Version})
 	if err != nil || snap.Version != second.Changes[0].Version || !strings.Contains(string(snap.Content), "second draft") {
 		t.Fatalf("fetch current: %+v %v", snap, err)
 	}
 	// Once the minute has passed the plain time is enough again.
 	now = now.Add(10 * time.Minute)
-	later, err := conn.Discover(context.Background(), ingestion.Scope{}, "", 10)
+	later, err := conn.Discover(t.Context(), ingestion.Scope{}, "", 10)
 	if err != nil || later.Changes[0].Version != "2026-12-02T10:00:00.000Z" {
 		t.Fatalf("settled version: %+v %v", later, err)
 	}

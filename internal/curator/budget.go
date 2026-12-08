@@ -138,8 +138,7 @@ func (e *ExhaustedError) Error() string { return "curator budget exhausted: " + 
 
 // IsExhausted extracts the reason from an ExhaustedError.
 func IsExhausted(err error) (string, bool) {
-	var e *ExhaustedError
-	if errors.As(err, &e) {
+	if e, ok := errors.AsType[*ExhaustedError](err); ok {
 		return e.Reason, true
 	}
 	return "", false

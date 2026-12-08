@@ -1,14 +1,16 @@
 package demo_test
 
 import (
+	"cmp"
 	"crypto/sha1" // #nosec G505 -- fixture content ids, not security
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"net/http"
 	"net/http/httptest"
-	"sort"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -113,7 +115,7 @@ func (f *demoGitHub) handle(w http.ResponseWriter, r *http.Request) {
 		for p, c := range files {
 			entries = append(entries, map[string]any{"path": p, "type": "blob", "sha": demoBlobSHA(c), "size": len(c)})
 		}
-		sort.Slice(entries, func(i, j int) bool { return entries[i]["path"].(string) < entries[j]["path"].(string) })
+		slices.SortFunc(entries, func(a, b map[string]any) int { return cmp.Compare(a["path"].(string), b["path"].(string)) })
 		_ = json.NewEncoder(w).Encode(map[string]any{"truncated": false, "tree": entries})
 	case strings.HasPrefix(path, base+"/compare/"):
 		f.compare(w, r, strings.TrimPrefix(path, base+"/compare/"))
@@ -161,7 +163,7 @@ func (f *demoGitHub) compare(w http.ResponseWriter, r *http.Request, spec string
 			paths = append(paths, p)
 		}
 	}
-	sort.Strings(paths)
+	slices.Sort(paths)
 	removed := map[string]string{}
 	for _, p := range paths {
 		if _, still := to[p]; !still {
@@ -213,9 +215,7 @@ func (f *demoGitHub) methodCounts() map[string]int {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	out := map[string]int{}
-	for k, v := range f.methods {
-		out[k] = v
-	}
+	maps.Copy(out, f.methods)
 	return out
 }
 

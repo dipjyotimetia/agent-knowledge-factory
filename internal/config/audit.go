@@ -1,9 +1,10 @@
 package config
 
 import (
+	"errors"
 	"fmt"
 	"regexp"
-	"sort"
+	"slices"
 	"strings"
 
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/secretref"
@@ -46,21 +47,21 @@ func (a Audit) Resolve(lookup Lookup) (Audit, error) {
 
 func (a Audit) validate() error {
 	if a.HMACKeyRef == "" && a.HMACKeyID != "" {
-		return fmt.Errorf("audit.hmac_key_id needs audit.hmac_key_ref")
+		return errors.New("audit.hmac_key_id needs audit.hmac_key_ref")
 	}
 	if a.HMACKeyRef != "" {
 		if !auditKeyID.MatchString(a.HMACKeyID) {
 			return fmt.Errorf("audit.hmac_key_id must match %s", auditKeyID)
 		}
 		if secretref.Validate(a.HMACKeyRef, AuditKeySchemes()...) != nil {
-			return fmt.Errorf("audit.hmac_key_ref must be env:NAME or file:/absolute/path")
+			return errors.New("audit.hmac_key_ref must be env:NAME or file:/absolute/path")
 		}
 	}
 	ids := make([]string, 0, len(a.VerifyKeyRefs))
 	for id := range a.VerifyKeyRefs {
 		ids = append(ids, id)
 	}
-	sort.Strings(ids)
+	slices.Sort(ids)
 	for _, id := range ids {
 		if !auditKeyID.MatchString(id) {
 			return fmt.Errorf("audit.verify_key_refs: key id %q must match %s", id, auditKeyID)

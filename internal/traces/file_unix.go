@@ -17,8 +17,8 @@ var errUnsafeFile = errors.New("trace import requires a readable regular file wi
 // replacement fails at openat, and a replacement with a FIFO cannot block.
 func ReadLocal(path string) ([]byte, error) {
 	base := "."
-	if strings.HasPrefix(path, "/") {
-		base, path = "/", strings.TrimPrefix(path, "/")
+	if after, ok := strings.CutPrefix(path, "/"); ok {
+		base, path = "/", after
 	}
 	parts := strings.Split(path, "/")
 	dir, err := unix.Open(base, unix.O_DIRECTORY|unix.O_RDONLY|unix.O_CLOEXEC, 0)

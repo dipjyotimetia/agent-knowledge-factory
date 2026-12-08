@@ -5,9 +5,10 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"fmt"
 	"net/url"
 	"regexp"
-	"sort"
+	"slices"
 	"strings"
 	"time"
 
@@ -122,7 +123,7 @@ func (s Store) Reconcile(ctx context.Context, cfg []config.Source) (RegisterResu
 		}
 		configured := map[string]bool{}
 		sorted := append([]config.Source(nil), cfg...)
-		sort.Slice(sorted, func(i, j int) bool { return sorted[i].ID < sorted[j].ID })
+		slices.SortFunc(sorted, func(a, b config.Source) int { return strings.Compare(a.ID, b.ID) })
 		now := s.now()
 		for _, src := range sorted {
 			if src.ID == "" {
@@ -208,10 +209,14 @@ func (s Store) Reconcile(ctx context.Context, cfg []config.Source) (RegisterResu
 		}
 		return err
 	})
-	return res, err
+	if err != nil {
+		return res, fmt.Errorf("reconcile sources: %w", err)
+	}
+	return res, nil
 }
 
 func configDigest(src config.Source, provider, ref string, scope []byte) string {
+	// cannot fail: the struct holds only strings, ints, bools, bytes and string maps.
 	raw, _ := json.Marshal(struct {
 		P, R, M, C string
 		S          []byte
@@ -254,7 +259,7 @@ func loadConnections(ctx context.Context, q queryer, workspace string, includeRe
 		permission_ttl_seconds, poll_interval_seconds, withdraw_on_delete, retired_at IS NOT NULL, scope
 		FROM source_connections WHERE workspace_id=$1 AND source_id IS NOT NULL AND ($2 OR retired_at IS NULL) ORDER BY source_id`, workspace, includeRetired)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("load connections: %w", err)
 	}
 	defer rows.Close()
 	var out []Connection
@@ -264,11 +269,11 @@ func loadConnections(ctx context.Context, q queryer, workspace string, includeRe
 		var raw []byte
 		if err := rows.Scan(&c.ID, &c.SourceID, &c.Provider, &c.ConnectionRef, &c.Mode, &c.Classification, &c.Shareable, &c.ShareableUntil,
 			&ttl, &poll, &c.WithdrawOnDelete, &c.Retired, &raw); err != nil {
-			return nil, err
+			return nil, fmt.Errorf("scan connection: %w", err)
 		}
 		c.TTL, c.PollInterval = time.Duration(ttl)*time.Second, time.Duration(poll)*time.Second
 		if err := json.Unmarshal(raw, &c.Scope); err != nil {
-			return nil, err
+			return nil, fmt.Errorf("decode connection scope: %w", err)
 		}
 		out = append(out, c)
 	}
@@ -283,7 +288,10 @@ func (s Store) Connections(ctx context.Context) ([]Connection, error) {
 		out, err = loadConnections(ctx, tx, s.Workspace, false)
 		return err
 	})
-	return out, err
+	if err != nil {
+		return nil, fmt.Errorf("list connections: %w", err)
+	}
+	return out, nil
 }
 
 var githubBlob = regexp.MustCompile(`^https://github\.com/([^/]+)/([^/]+)/blob/([0-9a-f]{40})/(.+)$`)
@@ -332,10 +340,8 @@ func Resolve(resource string, conns []Connection, known func(sourceID, location 
 			}
 		case "notion":
 			id := strings.TrimPrefix(location, "notion://")
-			for _, root := range c.Scope.Roots {
-				if root == id {
-					return Ref{SourceID: c.SourceID, Location: location}, true
-				}
+			if slices.Contains(c.Scope.Roots, id) {
+				return Ref{SourceID: c.SourceID, Location: location}, true
 			}
 			if c.Mode == "tracked" && known != nil && known(c.SourceID, location) {
 				return Ref{SourceID: c.SourceID, Location: location}, true
@@ -355,4 +361,37 @@ func Resolve(resource string, conns []Connection, known func(sourceID, location 
 		}
 	}
 	return Ref{}, false
+}
+
+// objectExists reports whether a source object is registered in the
+// workspace. A query error is returned, never read as "not registered".
+func objectExists(ctx context.Context, tx pgx.Tx, workspace, sourceID, location string) (bool, error) {
+	var ok bool
+	if err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM source_objects WHERE workspace_id=$1 AND source_id=$2 AND location=$3)`,
+		workspace, sourceID, location).Scan(&ok); err != nil {
+		return false, fmt.Errorf("look up source object: %w", err)
+	}
+	return ok, nil
+}
+
+// objectLookup adapts objectExists to Resolve's known callback. The first
+// query error is kept in err, and every lookup after it reports false, so a
+// caller checks err after each Resolve and fails closed.
+type objectLookup struct {
+	ctx       context.Context
+	tx        pgx.Tx
+	workspace string
+	err       error
+}
+
+func (l *objectLookup) known(sourceID, location string) bool {
+	if l.err != nil {
+		return false
+	}
+	ok, err := objectExists(l.ctx, l.tx, l.workspace, sourceID, location)
+	if err != nil {
+		l.err = err
+		return false
+	}
+	return ok
 }

@@ -146,7 +146,7 @@ func skillName(quote string) string {
 	var b strings.Builder
 	b.WriteString("steering")
 	n := 0
-	for _, field := range strings.Fields(strings.ToLower(quote)) {
+	for field := range strings.FieldsSeq(strings.ToLower(quote)) {
 		var word strings.Builder
 		for _, r := range field {
 			if unicode.IsLetter(r) || unicode.IsDigit(r) {

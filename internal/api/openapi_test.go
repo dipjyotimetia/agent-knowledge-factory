@@ -10,12 +10,12 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
-	"sort"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
 
-	"gopkg.in/yaml.v3"
+	"go.yaml.in/yaml/v3"
 )
 
 const specPath = "../../schemas/openapi.yaml"
@@ -124,8 +124,8 @@ func TestOpenAPICoversEveryRoute(t *testing.T) {
 			extra = append(extra, r)
 		}
 	}
-	sort.Strings(missing)
-	sort.Strings(extra)
+	slices.Sort(missing)
+	slices.Sort(extra)
 	if len(missing) > 0 {
 		t.Errorf("routes missing from schemas/openapi.yaml: %v", missing)
 	}
@@ -228,7 +228,7 @@ func TestOpenAPIErrorShapeMatchesServer(t *testing.T) {
 func dig(t *testing.T, doc map[string]any, ref string) map[string]any {
 	t.Helper()
 	cur := any(doc)
-	for _, part := range strings.Split(strings.TrimPrefix(ref, "#/"), "/") {
+	for part := range strings.SplitSeq(strings.TrimPrefix(ref, "#/"), "/") {
 		if part == "" {
 			continue
 		}

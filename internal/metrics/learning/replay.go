@@ -98,28 +98,35 @@ func (c replayCohort) caveats() []string {
 	return nil
 }
 
-// replayMetrics returns one success row per cohort and arm and one delta row
-// per cohort. Cohorts are never pooled, because pooling different datasets,
-// configurations or models would average unlike things.
-func (s *Service) replayMetrics(ctx context.Context, q *conn, w *window, comp *Completeness) (replayResults, error) {
-	var res replayResults
+// replayCohorts reads the replay cohorts, at most maxCohorts+1 of them. The
+// rows are closed before it returns, so the caller can query the same
+// transaction again.
+func replayCohorts(ctx context.Context, q *conn, w *window) ([]replayCohort, error) {
 	rows, err := q.rows(ctx, fmt.Sprintf(replayCohortSQL, maxCohorts+1), w.ws, w.from, w.to, w.asOf, w.release, w.task)
 	if err != nil {
-		return res, err
+		return nil, err
 	}
+	defer rows.Close()
 	var cohorts []replayCohort
 	for rows.Next() {
 		var c replayCohort
 		if err := rows.Scan(&c.dataset, &c.agent, &c.tool, &c.model, &c.mode, &c.runner, &c.comparisons, &c.pairs, &c.eligible, &c.invalid,
 			&c.basePass, &c.candPass, &c.improved, &c.regressed, &c.tiedPass, &c.tiedFail, &c.critCandidate, &c.critRelease, &c.safety); err != nil {
-			rows.Close()
-			return res, err
+			return nil, err
 		}
 		cohorts = append(cohorts, c)
 	}
-	rows.Close()
-	if err := rows.Err(); err != nil {
-		return res, err
+	return cohorts, rows.Err()
+}
+
+// replayMetrics returns one success row per cohort and arm and one delta row
+// per cohort. Cohorts are never pooled, because pooling different datasets,
+// configurations or models would average unlike things.
+func (s *Service) replayMetrics(ctx context.Context, q *conn, w *window, comp *Completeness) (replayResults, error) {
+	var res replayResults
+	cohorts, err := replayCohorts(ctx, q, w)
+	if err != nil {
+		return res, fmt.Errorf("replay cohorts: %w", err)
 	}
 	if len(cohorts) > maxCohorts {
 		cohorts = cohorts[:maxCohorts]
@@ -127,11 +134,11 @@ func (s *Service) replayMetrics(ctx context.Context, q *conn, w *window, comp *C
 	}
 	var comparisons, expected, observed int64
 	if err := q.row(ctx, replayMissingSQL, w.ws, w.from, w.to, w.asOf, w.release).Scan(&comparisons, &expected, &observed); err != nil {
-		return res, err
+		return res, fmt.Errorf("replay missing pairs: %w", err)
 	}
 	comp.Replay.Comparisons, comp.Replay.PairsObserved = comparisons, observed
 	if w.task == "" {
-		comp.Replay.PairsMissing = i64(max(expected-observed, 0))
+		comp.Replay.PairsMissing = new(max(expected-observed, 0))
 	}
 	for _, c := range cohorts {
 		res.criticalPairs.candidate += c.critCandidate
@@ -150,7 +157,7 @@ func (s *Service) replayMetrics(ctx context.Context, q *conn, w *window, comp *C
 		net := c.improved - c.regressed
 		m := w.replayRow(ReplayPairedDelta, c, net, c.eligible)
 		if c.eligible > 0 {
-			m.Value = f64(float64(net) * 100 / float64(c.eligible))
+			m.Value = new(float64(net) * 100 / float64(c.eligible))
 		}
 		m.Details = []Detail{
 			count("comparisons", c.comparisons), count("pairs", c.pairs), count("eligible_pairs", c.eligible), count("invalid_pairs", c.invalid),
@@ -176,7 +183,7 @@ func (s *Service) replayMetrics(ctx context.Context, q *conn, w *window, comp *C
 // replayRow builds a row of a replay cohort. The threshold is in pairs.
 func (w *window) replayRow(id string, c replayCohort, num, den int64) Metric {
 	def := definition(id)
-	m := Metric{ID: id, Name: def.Name, Evidence: c.evidence(), Unit: def.Unit, Numerator: i64(num), Denominator: i64(den), SampleSize: den,
+	m := Metric{ID: id, Name: def.Name, Evidence: c.evidence(), Unit: def.Unit, Numerator: new(num), Denominator: new(den), SampleSize: den,
 		Value: ratio(num, den), Cohort: c.key(), Caveats: c.caveats()}
 	m.Status, m.Reason = w.statusFor(den, w.cfg.MinReplayPairs)
 	return m
@@ -205,14 +212,14 @@ func (s *Service) criticalRegressions(ctx context.Context, q *conn, w *window, r
 		         WHERE r.workspace_id = $1 AND r.created_at >= $2 AND r.created_at < $3 AND r.created_at <= $4) x`,
 		w.ws, w.from, w.to, w.asOf).Scan(&receipts, &regressions, &promotedReceipts, &promoted)
 	if err != nil {
-		return Metric{}, err
+		return Metric{}, fmt.Errorf("critical regressions: %w", err)
 	}
 	def := definition(CriticalRegressions)
-	m := Metric{ID: def.ID, Name: def.Name, Evidence: def.Evidence, Unit: def.Unit, SampleSize: receipts, Numerator: i64(regressions)}
+	m := Metric{ID: def.ID, Name: def.Name, Evidence: def.Evidence, Unit: def.Unit, SampleSize: receipts, Numerator: new(regressions)}
 	if receipts == 0 {
 		m.Status, m.Reason = StatusInsufficientData, ReasonNoReceipts
 	} else {
-		m.Value, m.Status = f64(float64(regressions)), StatusOK
+		m.Value, m.Status = new(float64(regressions)), StatusOK
 	}
 	m.Details = []Detail{
 		count("candidate_receipts", receipts), count("promoted_release_receipts", promotedReceipts),
@@ -239,11 +246,11 @@ func (s *Service) unsafeExposure(ctx context.Context, q *conn, w *window, replay
 		       (SELECT count(*) FROM revocation_events WHERE workspace_id = $1 AND created_at >= $2 AND created_at < $3 AND created_at <= $4 AND affected_items > 0)`,
 		w.ws, w.from, w.to, w.asOf).Scan(&quarantines, &revocations)
 	if err != nil {
-		return Metric{}, err
+		return Metric{}, fmt.Errorf("unsafe exposure: %w", err)
 	}
 	total := replaySafety + quarantines + revocations
 	def := definition(UnsafeExposure)
-	m := Metric{ID: def.ID, Name: def.Name, Evidence: def.Evidence, Unit: def.Unit, Value: f64(float64(total)), Numerator: i64(total), SampleSize: total, Status: StatusOK}
+	m := Metric{ID: def.ID, Name: def.Name, Evidence: def.Evidence, Unit: def.Unit, Value: new(float64(total)), Numerator: new(total), SampleSize: total, Status: StatusOK}
 	m.Details = []Detail{
 		count("replay_candidate_safety_findings", replaySafety), count("release_quarantines_opened", quarantines),
 		count("revocations_with_affected_items", revocations),

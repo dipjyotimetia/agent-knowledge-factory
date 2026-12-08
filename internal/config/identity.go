@@ -1,6 +1,7 @@
 package config
 
 import (
+	"errors"
 	"fmt"
 	"regexp"
 	"strings"
@@ -171,7 +172,7 @@ func (o OIDC) validate(dev bool, workspaceID string) error {
 		return err
 	}
 	if o.Audience == "" || len(o.Audience) > identityMaxStringField {
-		return fmt.Errorf("identity.oidc.audience is required: the exact aud value issued for this control API")
+		return errors.New("identity.oidc.audience is required: the exact aud value issued for this control API")
 	}
 	for _, alg := range o.Algorithms {
 		if !oauthAlgorithms[alg] {
@@ -180,17 +181,17 @@ func (o OIDC) validate(dev bool, workspaceID string) error {
 	}
 	if o.ClockSkew != "" {
 		if d, err := time.ParseDuration(o.ClockSkew); err != nil || d < 0 || d > MCPMaxClockSkew {
-			return fmt.Errorf("identity.oidc.clock_skew must be between 0 and 5m")
+			return errors.New("identity.oidc.clock_skew must be between 0 and 5m")
 		}
 	}
 	if err := validateGroupClaims("identity.oidc.group_claims", o.GroupClaims); err != nil {
 		return err
 	}
 	if len(o.Principals) == 0 && len(o.GroupRoles) == 0 {
-		return fmt.Errorf("identity.oidc needs principals or group_roles: a verified subject is admitted only through an explicit mapping")
+		return errors.New("identity.oidc needs principals or group_roles: a verified subject is admitted only through an explicit mapping")
 	}
 	if len(o.Principals) > MCPMaxPrincipals {
-		return fmt.Errorf("identity.oidc.principals has too many entries")
+		return errors.New("identity.oidc.principals has too many entries")
 	}
 	seen := map[[2]string]bool{}
 	for _, p := range o.Principals {
@@ -199,7 +200,7 @@ func (o OIDC) validate(dev bool, workspaceID string) error {
 		}
 		key := [2]string{p.Subject, p.ClientID}
 		if seen[key] {
-			return fmt.Errorf("identity.oidc.principals lists a subject and client twice")
+			return errors.New("identity.oidc.principals lists a subject and client twice")
 		}
 		seen[key] = true
 		if len(o.GroupRoles) > 0 && strings.HasPrefix(strings.ToLower(p.ActorID), OIDCGroupActorPrefix) {
@@ -207,10 +208,10 @@ func (o OIDC) validate(dev bool, workspaceID string) error {
 		}
 	}
 	if len(o.GroupRoles) > 0 && workspaceID == "" {
-		return fmt.Errorf("identity.oidc.group_roles requires workspace.workspace_id: a group-admitted subject is bound to the process workspace")
+		return errors.New("identity.oidc.group_roles requires workspace.workspace_id: a group-admitted subject is bound to the process workspace")
 	}
 	if len(o.GroupRoles) > maxGroupMappings {
-		return fmt.Errorf("identity.oidc.group_roles has too many entries")
+		return errors.New("identity.oidc.group_roles has too many entries")
 	}
 	roles := map[string]string{}
 	for _, g := range o.GroupRoles {
@@ -230,16 +231,16 @@ func (o OIDC) validate(dev bool, workspaceID string) error {
 
 func (p OIDCPrincipal) validate(workspaceID string) error {
 	if p.Subject == "" || len(p.Subject) > identityMaxStringField || len(p.ClientID) > identityMaxStringField {
-		return fmt.Errorf("identity.oidc.principals: subject is required and bounded")
+		return errors.New("identity.oidc.principals: subject is required and bounded")
 	}
 	if err := domain.ValidateWorkspaceID(p.WorkspaceID); err != nil {
-		return fmt.Errorf("identity.oidc.principals: invalid workspace_id")
+		return errors.New("identity.oidc.principals: invalid workspace_id")
 	}
 	if workspaceID != "" && p.WorkspaceID != workspaceID {
-		return fmt.Errorf("identity.oidc.principals: workspace_id must be the configured workspace")
+		return errors.New("identity.oidc.principals: workspace_id must be the configured workspace")
 	}
 	if !domain.ValidClientActorID(p.ActorID) {
-		return fmt.Errorf("identity.oidc.principals: actor_id is required and must be a stable client actor id")
+		return errors.New("identity.oidc.principals: actor_id is required and must be a stable client actor id")
 	}
 	if !validRole(p.Role) {
 		return fmt.Errorf("identity.oidc.principals: role %q is not agent, curator, or reviewer", p.Role)
@@ -299,7 +300,7 @@ func validateGroupTags(field string, in []GroupTags) error {
 func (i Identity) checkOperator(id string) error {
 	for _, p := range i.OIDC.Principals {
 		if p.ActorID == id {
-			return fmt.Errorf("operator actor id must differ from every oidc principal actor id")
+			return errors.New("operator actor id must differ from every oidc principal actor id")
 		}
 	}
 	if len(i.OIDC.GroupRoles) > 0 && strings.HasPrefix(strings.ToLower(id), OIDCGroupActorPrefix) {
@@ -327,16 +328,16 @@ func (i Identity) checkGroupActorNamespace(tokens []Token) error {
 func (t Token) Window() (notBefore, expires time.Time, err error) {
 	if t.NotBefore != "" {
 		if notBefore, err = time.Parse(time.RFC3339, t.NotBefore); err != nil {
-			return time.Time{}, time.Time{}, fmt.Errorf("token not_before must be RFC 3339")
+			return time.Time{}, time.Time{}, errors.New("token not_before must be RFC 3339")
 		}
 	}
 	if t.ExpiresAt != "" {
 		if expires, err = time.Parse(time.RFC3339, t.ExpiresAt); err != nil {
-			return time.Time{}, time.Time{}, fmt.Errorf("token expires_at must be RFC 3339")
+			return time.Time{}, time.Time{}, errors.New("token expires_at must be RFC 3339")
 		}
 	}
 	if !notBefore.IsZero() && !expires.IsZero() && !notBefore.Before(expires) {
-		return time.Time{}, time.Time{}, fmt.Errorf("token not_before must be before expires_at")
+		return time.Time{}, time.Time{}, errors.New("token not_before must be before expires_at")
 	}
 	return notBefore, expires, nil
 }

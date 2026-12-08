@@ -67,7 +67,7 @@ func plainToMarkdown(text string) string {
 			cur = nil
 		}
 	}
-	for _, line := range strings.Split(cleanText(text), "\n") {
+	for line := range strings.SplitSeq(cleanText(text), "\n") {
 		line = strings.TrimSpace(strings.ReplaceAll(line, "\t", "    "))
 		if line == "" {
 			flush()
@@ -90,7 +90,7 @@ func docxToMarkdown(text string) string {
 			list = nil
 		}
 	}
-	for _, line := range strings.Split(text, "\n") {
+	for line := range strings.SplitSeq(text, "\n") {
 		switch {
 		case strings.HasPrefix(line, textextract.MarkHeading) && len(line) > len(textextract.MarkHeading):
 			level := int(line[len(textextract.MarkHeading)] - '0')
@@ -131,7 +131,7 @@ func stripMarkdownHTML(body string) (out string, changed bool) {
 func firstHeading(body string) string {
 	var any string
 	inFence := false
-	for _, line := range strings.Split(body, "\n") {
+	for line := range strings.SplitSeq(body, "\n") {
 		trimmed := strings.TrimSpace(line)
 		if strings.HasPrefix(trimmed, "```") || strings.HasPrefix(trimmed, "~~~") {
 			inFence = !inFence
@@ -170,10 +170,10 @@ func plainLine(s string) string {
 }
 
 // summary is the first paragraph of body that is not a heading, a fence or a
-// table, as plain text clipped to max runes.
-func summary(body string, max int) string {
+// table, as plain text clipped to limit runes.
+func summary(body string, limit int) string {
 	inFence := false
-	for _, para := range strings.Split(body, "\n\n") {
+	for para := range strings.SplitSeq(body, "\n\n") {
 		p := strings.TrimSpace(para)
 		if strings.HasPrefix(p, "```") || strings.HasPrefix(p, "~~~") {
 			inFence = strings.Count(p, "```")%2 == 1 || strings.Count(p, "~~~")%2 == 1
@@ -188,15 +188,15 @@ func summary(body string, max int) string {
 		if p == "" || strings.HasPrefix(p, "#") || strings.HasPrefix(p, "|") || strings.HasPrefix(p, "<") {
 			continue
 		}
-		return clip(plainLine(p), max)
+		return clip(plainLine(p), limit)
 	}
 	return ""
 }
 
-func clip(s string, max int) string {
+func clip(s string, limit int) string {
 	r := []rune(s)
-	if len(r) <= max {
+	if len(r) <= limit {
 		return s
 	}
-	return strings.TrimSpace(string(r[:max-3])) + "..."
+	return strings.TrimSpace(string(r[:limit-3])) + "..."
 }

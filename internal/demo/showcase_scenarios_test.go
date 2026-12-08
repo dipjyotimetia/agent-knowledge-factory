@@ -139,7 +139,7 @@ func Test38GCleanupDeletesOnlyDemoOwnedWorkspaces(t *testing.T) {
 // rows, while the installer, which only sets up and tears down, can.
 func Test38GApplicationRoleCannotReadAnotherWorkspace(t *testing.T) {
 	admin, app := testutil.OpenMigrated(t)
-	ctx := context.Background()
+	ctx := t.Context()
 	pool, err := pgxpool.New(ctx, testutil.AdminDSN())
 	if err != nil {
 		t.Fatal(err)

@@ -228,6 +228,7 @@ func needGeneration(req ControlRequest) error {
 
 // requestDigest is the canonical idempotency key. It excludes server time.
 func (c *Control) requestDigest(kind string, expected int64, sha, reason, note string, flags ...string) string {
+	// cannot fail: the value is strings, an int64 and a string slice.
 	raw, _ := json.Marshal(struct {
 		Workspace string   `json:"workspace"`
 		Kind      string   `json:"kind"`
@@ -465,7 +466,7 @@ func (s *Service) Status(ctx context.Context) (Status, error) {
 			Scan(&st.Proofs.Effective, &st.Proofs.Inactive, &st.Proofs.Invalidated)
 	})
 	if err != nil {
-		return st, err
+		return st, fmt.Errorf("publication status: %w", err)
 	}
 	if s.Forge != nil {
 		if _, head, err := s.Forge.Resolve(ctx); err != nil {
@@ -507,5 +508,5 @@ func (s *Service) GapEffective(ctx context.Context, gapID string) (bool, string,
 		effective, reason = effect == "effective", effect
 		return nil
 	})
-	return effective, reason, err
+	return effective, reason, wrapOp("gap effect", err)
 }

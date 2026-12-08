@@ -3,6 +3,7 @@ package demo_test
 import (
 	"errors"
 	"fmt"
+	"maps"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -162,9 +163,7 @@ func runScenarioF(t *testing.T, r *showRig) {
 	// stale when the operator acts.
 	staleTree := r.forge.Files()
 	staleTree["payments/payment-limits.md"] = r.tree["payments/payment-limits.md"]
-	for path, body := range r.branchFilesOf(2) {
-		staleTree[path] = body
-	}
+	maps.Copy(staleTree, r.branchFilesOf(2))
 	staleReceipt, evalErr := r.release.EvaluateCandidate(ctx, "", r1.SHA, staleTree)
 	staleOK := evalErr == nil && staleReceipt.Outcome == "passed"
 
@@ -266,9 +265,7 @@ func (r *showRig) branchFilesOf(number int) map[string]string {
 // of the release the operator rolled back to.
 func (r *showRig) remediationTree() map[string]string {
 	tree := map[string]string{}
-	for k, v := range r.tree {
-		tree[k] = v
-	}
+	maps.Copy(tree, r.tree)
 	return tree
 }
 

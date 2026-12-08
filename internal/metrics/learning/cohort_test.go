@@ -32,7 +32,7 @@ func Test36ADuplicateDeliveriesAndRetriesAreNotDoubleCounted(t *testing.T) {
 		}
 	})
 	var events int
-	err := twice.app.WithWorkspace(context.Background(), twice.ws, func(ctx context.Context, tx pgxTx) error {
+	err := twice.app.WithWorkspace(t.Context(), twice.ws, func(ctx context.Context, tx pgxTx) error {
 		return tx.QueryRow(ctx, `SELECT count(*) FROM experience_events WHERE run_id = 'r12'`).Scan(&events)
 	})
 	if err != nil || events != 2 {
@@ -155,7 +155,7 @@ func Test36DMissingCostIsNullNeverZero(t *testing.T) {
 
 	noTariff := r.service()
 	noTariff.Config.Tariff = nil
-	rep, err := noTariff.Compute(context.Background(), r.params(func(p *learning.Params) { p.TaskKind = "payment-reconciliation" }))
+	rep, err := noTariff.Compute(t.Context(), r.params(func(p *learning.Params) { p.TaskKind = "payment-reconciliation" }))
 	if err != nil {
 		t.Fatal(err)
 	}

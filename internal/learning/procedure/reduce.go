@@ -1,11 +1,12 @@
 package procedure
 
 import (
+	"cmp"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"regexp"
-	"sort"
+	"slices"
 	"time"
 
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/experience"
@@ -210,7 +211,7 @@ func shape(calls []call) ([]ActionShape, Exclusion) {
 		for _, a := range after[old] {
 			deps = append(deps, pos[a])
 		}
-		sort.Ints(deps)
+		slices.Sort(deps)
 		out[newIdx] = ActionShape{Index: newIdx, Tool: c.tool.Name, Purpose: c.tool.Purpose, ParamSchema: c.tool.ParamSchema, After: deps, Result: ResultOK}
 	}
 	return out, ""
@@ -238,12 +239,8 @@ func canonicalOrder(kept []call, after [][]int) []int {
 	}
 	var order []int
 	for len(ready) > 0 {
-		sort.SliceStable(ready, func(i, j int) bool {
-			ki, kj := actionKey(kept[ready[i]]), actionKey(kept[ready[j]])
-			if ki != kj {
-				return ki < kj
-			}
-			return ready[i] < ready[j]
+		slices.SortStableFunc(ready, func(a, b int) int {
+			return cmp.Or(cmp.Compare(actionKey(kept[a]), actionKey(kept[b])), cmp.Compare(a, b))
 		})
 		next := ready[0]
 		ready = ready[1:]

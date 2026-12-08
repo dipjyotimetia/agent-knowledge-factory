@@ -1,10 +1,12 @@
 package procedure
 
 import (
+	"cmp"
 	"fmt"
+	"maps"
 	"path"
 	"regexp"
-	"sort"
+	"slices"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -12,7 +14,7 @@ import (
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/curator"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/knowledge/skills"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/policy"
-	"gopkg.in/yaml.v3"
+	"go.yaml.in/yaml/v3"
 )
 
 // Abstain codes of deterministic synthesis. They are stable and low
@@ -98,7 +100,7 @@ func (s Synth) Synthesize(in curator.ProcedureInput) curator.ProcedureOutcome {
 			authoritative = append(authoritative, ev)
 		}
 	}
-	sort.SliceStable(authoritative, func(i, j int) bool { return authoritative[i].ID < authoritative[j].ID })
+	slices.SortStableFunc(authoritative, func(a, b curator.Evidence) int { return cmp.Compare(a.ID, b.ID) })
 	if len(authoritative) == 0 {
 		return abstain(curator.DecisionInsufficient, AbstainNoEvidence, "no authoritative source")
 	}
@@ -231,9 +233,9 @@ func (s Synth) update(in curator.ProcedureInput, target, body string, sources []
 	}
 	lines := strings.Split(strings.TrimRight(body, "\n"), "\n")
 	anchor := ""
-	for i := len(lines) - 1; i >= 0; i-- {
-		if strings.TrimSpace(lines[i]) != "" {
-			anchor = lines[i]
+	for _, line := range slices.Backward(lines) {
+		if strings.TrimSpace(line) != "" {
+			anchor = line
 			break
 		}
 	}
@@ -354,7 +356,7 @@ func rawSentences(content string) []rawSentence {
 			stripped = stripped[loc[1]:]
 		}
 		start, ticks := 0, false
-		for i := 0; i < len(stripped); i++ {
+		for i := range len(stripped) {
 			c := stripped[i]
 			switch {
 			case c == '`':
@@ -388,7 +390,7 @@ func skillsInTree(files map[string]string) []SkillSummary {
 			paths = append(paths, p)
 		}
 	}
-	sort.Strings(paths)
+	slices.Sort(paths)
 	prefix := curator.URIPrefix(files)
 	for _, p := range paths {
 		front, body := splitFront(files[p])
@@ -429,9 +431,7 @@ func splitFront(text string) (map[string]any, string) {
 // deterministic index the curator reads with.
 func (s Synth) checkDiscoverable(in curator.ProcedureInput, draft curator.Draft, target, slug string, v curator.ProcedureView) (curator.ProcedureOutcome, bool) {
 	files := make(map[string]string, len(in.Files)+1)
-	for k, val := range in.Files {
-		files[k] = val
-	}
+	maps.Copy(files, in.Files)
 	op := draft.Operations[0]
 	switch op.Op {
 	case "create":
@@ -461,7 +461,7 @@ func (s Synth) checkDiscoverable(in curator.ProcedureInput, draft curator.Draft,
 			negatives = append(negatives, title)
 		}
 	}
-	sort.Strings(negatives)
+	slices.Sort(negatives)
 	if len(negatives) > 12 {
 		negatives = negatives[:12]
 	}

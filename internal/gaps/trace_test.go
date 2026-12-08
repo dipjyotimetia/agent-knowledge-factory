@@ -18,7 +18,7 @@ import (
 
 func Test24TraceScopeExpiryAndRetention(t *testing.T) {
 	admin, app := testutil.OpenMigrated(t)
-	ctx := context.Background()
+	ctx := t.Context()
 	ws, other := "trace-"+uuid.NewString(), "trace-"+uuid.NewString()
 	for _, workspace := range []string{ws, other} {
 		if err := admin.CreateWorkspace(ctx, postgres.Workspace{ID: workspace, DisplayName: workspace, RetentionDays: 1}); err != nil {
@@ -107,7 +107,7 @@ func Test24TraceScopeExpiryAndRetention(t *testing.T) {
 	if doc, err := store.GetForInvestigation(ctx, ws, attempt); err != nil || len(doc.Turns) != 0 {
 		t.Fatalf("expired trace was visible: %v", err)
 	}
-	if err := app.EnforceRetention(ctx, ws); err != nil {
+	if err := app.EnforceRetention(ctx, ws, postgres.RetentionOptions{}); err != nil {
 		t.Fatal(err)
 	}
 	if err := app.WithWorkspace(ctx, ws, func(ctx context.Context, tx pgx.Tx) error {

@@ -20,6 +20,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/tls"
+	"crypto/x509"
 	"errors"
 	"fmt"
 	"io"
@@ -27,8 +28,10 @@ import (
 	"net/http"
 	"net/netip"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/dipjyotimetia/agent-knowledge-factory/sdk/go/akfsource"
@@ -53,12 +56,14 @@ const ListingMaxBytes = 8 << 20
 // the bounded number of retries.
 type RateLimitError struct{ RetryAfter time.Duration }
 
+// Error implements error.
 func (e *RateLimitError) Error() string { return "source provider rate limit" }
 
 // TransportError wraps a network failure without the URL, so it carries no
 // query string or token.
 type TransportError struct{ Reason string }
 
+// Error implements error. It holds only the fixed reason.
 func (e *TransportError) Error() string { return "source request failed: " + e.Reason }
 
 // Budget reserves one unit before every request attempt.
@@ -270,7 +275,7 @@ func (c *Client) Do(ctx context.Context, req Request) (*Response, error) {
 			if errors.Is(err, ErrNotAllowed) {
 				return nil, fmt.Errorf("%w: address", ErrNotAllowed)
 			}
-			if transient(err) && retries < c.p.MaxRetries {
+			if Transient(err) && retries < c.p.MaxRetries {
 				retries++
 				if err := c.p.Sleep(ctx, akfsource.BackoffDelay(retries, c.p.MaxBackoff)); err != nil {
 					return nil, err
@@ -303,7 +308,7 @@ func (c *Client) Do(ctx context.Context, req Request) (*Response, error) {
 			u = next
 			continue
 		case http.StatusTooManyRequests, http.StatusServiceUnavailable:
-			wait := retryAfter(resp.Header)
+			wait := akfsource.CapWait(retryAfter(resp.Header), c.p.MaxBackoff)
 			if retries >= c.p.MaxRetries {
 				if resp.StatusCode == http.StatusTooManyRequests {
 					return nil, &RateLimitError{RetryAfter: wait}
@@ -311,7 +316,6 @@ func (c *Client) Do(ctx context.Context, req Request) (*Response, error) {
 				return &Response{Status: resp.StatusCode, Header: resp.Header.Clone(), Body: body}, nil
 			}
 			retries++
-			wait = akfsource.CapWait(wait, c.p.MaxBackoff)
 			if err := c.p.Sleep(ctx, wait); err != nil {
 				return nil, err
 			}
@@ -355,7 +359,7 @@ func (c *Client) Post(ctx context.Context, req Request, payload []byte, contentT
 			if errors.Is(err, ErrNotAllowed) {
 				return nil, fmt.Errorf("%w: address", ErrNotAllowed)
 			}
-			if transient(err) && retries < c.p.MaxRetries {
+			if Transient(err) && retries < c.p.MaxRetries {
 				retries++
 				if err := c.p.Sleep(ctx, akfsource.BackoffDelay(retries, c.p.MaxBackoff)); err != nil {
 					return nil, err
@@ -370,14 +374,15 @@ func (c *Client) Post(ctx context.Context, req Request, payload []byte, contentT
 			return nil, readErr
 		}
 		if resp.StatusCode == http.StatusTooManyRequests || resp.StatusCode == http.StatusServiceUnavailable {
+			wait := akfsource.CapWait(retryAfter(resp.Header), c.p.MaxBackoff)
 			if retries >= c.p.MaxRetries {
 				if resp.StatusCode == http.StatusTooManyRequests {
-					return nil, &RateLimitError{RetryAfter: akfsource.CapWait(retryAfter(resp.Header), c.p.MaxBackoff)}
+					return nil, &RateLimitError{RetryAfter: wait}
 				}
 				return &Response{Status: resp.StatusCode, Header: resp.Header.Clone(), Body: body}, nil
 			}
 			retries++
-			if err := c.p.Sleep(ctx, akfsource.CapWait(retryAfter(resp.Header), c.p.MaxBackoff)); err != nil {
+			if err := c.p.Sleep(ctx, wait); err != nil {
 				return nil, err
 			}
 			continue
@@ -387,14 +392,22 @@ func (c *Client) Post(ctx context.Context, req Request, payload []byte, contentT
 }
 
 func (c *Client) readCapped(resp *http.Response) ([]byte, error) {
-	if resp.ContentLength > c.p.MaxBytes {
+	return ReadCapped(resp, c.p.MaxBytes)
+}
+
+// ReadCapped reads a response body of at most limit bytes. A larger body,
+// declared or actual, is ErrTooLarge. A read failure is a TransportError, so
+// it carries no URL. It does not close the body. It is for a caller that
+// drives its own requests through HTTPClient.
+func ReadCapped(resp *http.Response, limit int64) ([]byte, error) {
+	if resp.ContentLength > limit {
 		return nil, ErrTooLarge
 	}
-	body, err := io.ReadAll(io.LimitReader(resp.Body, c.p.MaxBytes+1))
+	body, err := io.ReadAll(io.LimitReader(resp.Body, limit+1))
 	if err != nil {
 		return nil, &TransportError{Reason: "read failed"}
 	}
-	if int64(len(body)) > c.p.MaxBytes {
+	if int64(len(body)) > limit {
 		return nil, ErrTooLarge
 	}
 	return body, nil
@@ -490,28 +503,36 @@ func loopbackName(host string) bool {
 }
 
 func hasDotDot(p string) bool {
-	for _, seg := range strings.Split(p, "/") {
-		if seg == ".." {
-			return true
-		}
-	}
-	return false
+	return slices.Contains(strings.Split(p, "/"), "..")
 }
 
-func transient(err error) bool {
+// Transient reports whether a transport error is worth one more attempt: a
+// timeout, a connection reset by the peer, or a connection closed before the
+// response was complete. It inspects the error chain, never its text.
+func Transient(err error) bool {
 	var ne net.Error
 	if errors.As(err, &ne) && ne.Timeout() {
 		return true
 	}
-	return errors.Is(err, io.ErrUnexpectedEOF) || strings.Contains(err.Error(), "connection reset") || strings.Contains(err.Error(), "EOF")
+	return errors.Is(err, syscall.ECONNRESET) || errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF)
 }
 
 func reason(err error) string {
-	var ne net.Error
+	var (
+		ne         net.Error
+		verify     *tls.CertificateVerificationError
+		unknownCA  x509.UnknownAuthorityError
+		hostname   x509.HostnameError
+		invalid    x509.CertificateInvalidError
+		record     tls.RecordHeaderError
+		alert      tls.AlertError
+		echRejects *tls.ECHRejectionError
+	)
 	switch {
 	case errors.As(err, &ne) && ne.Timeout():
 		return "timeout"
-	case strings.Contains(err.Error(), "certificate") || strings.Contains(err.Error(), "tls"):
+	case errors.As(err, &verify), errors.As(err, &unknownCA), errors.As(err, &hostname), errors.As(err, &invalid),
+		errors.As(err, &record), errors.As(err, &alert), errors.As(err, &echRejects):
 		return "tls"
 	}
 	return "network"

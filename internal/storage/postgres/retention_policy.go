@@ -1,8 +1,10 @@
 package postgres
 
 import (
+	"errors"
 	"fmt"
-	"sort"
+	"maps"
+	"slices"
 	"strings"
 )
 
@@ -65,12 +67,7 @@ func fixed(n int) func(int) int { return func(int) int { return n } }
 
 // RetentionClasses lists the class names an override may use.
 func RetentionClasses() []string {
-	out := make([]string, 0, len(classDefaults))
-	for name := range classDefaults {
-		out = append(out, name)
-	}
-	sort.Strings(out)
-	return out
+	return slices.Sorted(maps.Keys(classDefaults))
 }
 
 // RetentionPolicy is the per-class retention configuration.
@@ -103,7 +100,7 @@ func (p RetentionPolicy) Validate() error {
 		}
 	}
 	if p.KeepReleases < 0 || p.KeepReleases > 1000 {
-		return fmt.Errorf("retention: keep_releases must be between 0 and 1000")
+		return errors.New("retention: keep_releases must be between 0 and 1000")
 	}
 	return nil
 }

@@ -4,6 +4,7 @@ package reviewview
 
 import (
 	"context"
+	"fmt"
 
 	"github.com/jackc/pgx/v5"
 )
@@ -11,7 +12,7 @@ import (
 // ProposalsSQL lists recent proposals for a workspace.
 const ProposalsSQL = `
 		SELECT id::text, decision, approval_status, coalesce(git_pr_url, '')
-		FROM proposals ORDER BY created_at DESC LIMIT 50
+		FROM proposals ORDER BY created_at DESC, id DESC LIMIT 50
 	`
 
 // EvaluationsSQL returns public evaluation and publication summaries.
@@ -26,7 +27,7 @@ const EvaluationsSQL = `
                coalesce((results->1->>'Passed')::integer,0), coalesce((results->1->>'Failed')::integer,0),
                coalesce((results->1->>'CriticalRegressions')::integer,0),
                outcome,reason,git_sha,coalesce(proposal_id::text,''),created_at FROM publication_receipts
-    ) summaries ORDER BY created_at DESC LIMIT 50`
+    ) summaries ORDER BY created_at DESC, id DESC LIMIT 50`
 
 // Querier is the workspace-scoped database the reader uses.
 type Querier interface {
@@ -40,12 +41,20 @@ type Reader struct {
 
 // Proposals returns the proposal summary rows.
 func (r Reader) Proposals(ctx context.Context, workspaceID string) ([]map[string]any, error) {
-	return r.query(ctx, workspaceID, ProposalsSQL)
+	out, err := r.query(ctx, workspaceID, ProposalsSQL)
+	if err != nil {
+		return out, fmt.Errorf("list proposal summaries: %w", err)
+	}
+	return out, nil
 }
 
 // Evaluations returns the evaluation summary rows.
 func (r Reader) Evaluations(ctx context.Context, workspaceID string) ([]map[string]any, error) {
-	return r.query(ctx, workspaceID, EvaluationsSQL)
+	out, err := r.query(ctx, workspaceID, EvaluationsSQL)
+	if err != nil {
+		return out, fmt.Errorf("list evaluation summaries: %w", err)
+	}
+	return out, nil
 }
 
 func (r Reader) query(ctx context.Context, workspaceID, sql string) ([]map[string]any, error) {
@@ -56,13 +65,13 @@ func (r Reader) query(ctx context.Context, workspaceID, sql string) ([]map[strin
 			return err
 		}
 		defer rows.Close()
+		descs := rows.FieldDescriptions()
 		for rows.Next() {
 			values, err := rows.Values()
 			if err != nil {
 				return err
 			}
-			descs := rows.FieldDescriptions()
-			item := map[string]any{}
+			item := make(map[string]any, len(descs))
 			for i, desc := range descs {
 				item[string(desc.Name)] = values[i]
 			}

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"slices"
 	"strings"
 	"time"
 
@@ -79,7 +80,11 @@ type permission struct {
 	} `json:"grantedToIdentitiesV2"`
 }
 
+// authorize fetches a token when the cached one is missing or expired. The
+// lock is held across the request so concurrent callers fetch one token.
 func (c *Connector) authorize(ctx context.Context) error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
 	if c.token != "" && c.now().Before(c.exp) {
 		return nil
 	}
@@ -106,10 +111,7 @@ func (c *Connector) authorize(ctx context.Context) error {
 		return ingestion.ErrUnauthorized
 	}
 	c.token = tok.AccessToken
-	ttl := time.Duration(tok.ExpiresIn) * time.Second
-	if ttl < time.Minute {
-		ttl = time.Minute
-	}
+	ttl := max(time.Duration(tok.ExpiresIn)*time.Second, time.Minute)
 	c.exp = c.now().Add(ttl - 30*time.Second)
 	return nil
 }
@@ -163,9 +165,23 @@ func (c *Connector) scope() string {
 	return "https://graph.microsoft.com/.default"
 }
 
-func (c *Connector) siteID(ctx context.Context) (string, error) {
-	if c.cfg.SiteID != "" {
-		return c.cfg.SiteID, nil
+// bearer is the cached access token.
+func (c *Connector) bearer() string {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.token
+}
+
+// resolvedSite is the configured or resolved site id, or "".
+func (c *Connector) resolvedSite() string {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.siteID
+}
+
+func (c *Connector) resolveSite(ctx context.Context) (string, error) {
+	if site := c.resolvedSite(); site != "" {
+		return site, nil
 	}
 	link := c.cfg.BaseURL + "/sites/" + url.PathEscape(c.cfg.SiteHost) + ":/" + strings.TrimPrefix(c.cfg.SitePath, "/")
 	body, status, err := c.get(ctx, link)
@@ -178,7 +194,9 @@ func (c *Connector) siteID(ctx context.Context) (string, error) {
 	if err := json.Unmarshal(body, &site); err != nil || site.ID == "" {
 		return "", fmt.Errorf("%w: site", ingestion.ErrUnavailable)
 	}
-	c.cfg.SiteID = site.ID
+	c.mu.Lock()
+	c.siteID = site.ID
+	c.mu.Unlock()
 	return site.ID, nil
 }
 
@@ -201,7 +219,7 @@ func (c *Connector) listDrives(ctx context.Context, site string) ([]string, erro
 		allow[id] = true
 	}
 	var ids []string
-	c.drives = map[string]bool{}
+	drives := map[string]bool{}
 	for _, d := range page.Value {
 		if d.DriveType != "" && d.DriveType != "documentLibrary" {
 			continue
@@ -210,8 +228,11 @@ func (c *Connector) listDrives(ctx context.Context, site string) ([]string, erro
 			continue
 		}
 		ids = append(ids, d.ID)
-		c.drives[d.ID] = true
+		drives[d.ID] = true
 	}
+	c.mu.Lock()
+	c.drives = drives
+	c.mu.Unlock()
 	return ids, nil
 }
 
@@ -227,7 +248,7 @@ func (c *Connector) get(ctx context.Context, link string) ([]byte, int, error) {
 	if err != nil {
 		return nil, 0, fmt.Errorf("%w: url", ingestion.ErrNotAllowlisted)
 	}
-	resp, err := c.http.Do(ctx, safehttp.Request{URL: u, Bearer: c.token})
+	resp, err := c.http.Do(ctx, safehttp.Request{URL: u, Bearer: c.bearer()})
 	if err != nil {
 		return nil, 0, err
 	}
@@ -250,24 +271,18 @@ func (c *Connector) allowLocation(location string) error {
 	if !strings.HasPrefix(location, "sharepoint://") || strings.Contains(location, "..") {
 		return ingestion.ErrNotAllowlisted
 	}
+	c.mu.Lock()
+	drives, site := c.drives, c.siteID
+	c.mu.Unlock()
 	if drive, _, err := parseItem(location); err == nil {
-		if len(c.drives) > 0 && !c.drives[drive] {
+		if len(drives) > 0 && !drives[drive] {
 			return ingestion.ErrNotAllowlisted
 		}
-		if len(c.cfg.DriveIDs) > 0 {
-			ok := false
-			for _, id := range c.cfg.DriveIDs {
-				if id == drive {
-					ok = true
-				}
-			}
-			if !ok {
-				return ingestion.ErrNotAllowlisted
-			}
+		if len(c.cfg.DriveIDs) > 0 && !slices.Contains(c.cfg.DriveIDs, drive) {
+			return ingestion.ErrNotAllowlisted
 		}
 		return nil
 	}
-	site := c.cfg.SiteID
 	if site == "" {
 		site = c.cfg.SiteHost
 	}
@@ -286,11 +301,7 @@ func (c *Connector) download(ctx context.Context, raw string) ([]byte, error) {
 	if host == "" {
 		return nil, ingestion.ErrNotAllowlisted
 	}
-	client := safehttp.New(safehttp.Policy{
-		Hosts: []string{host}, AllowLoopback: c.cfg.AllowLoopback, MaxBytes: int64(c.cfg.MaxBytes),
-		Budget: c.cfg.Budget, Sleep: c.cfg.Sleep, MaxRetries: 2, MaxRedirects: 0,
-	})
-	resp, err := client.Do(ctx, safehttp.Request{URL: u})
+	resp, err := c.downloadClient(host).Do(ctx, safehttp.Request{URL: u})
 	if err != nil {
 		return nil, objectErr(0, err)
 	}
@@ -298,6 +309,26 @@ func (c *Connector) download(ctx context.Context, raw string) ([]byte, error) {
 		return nil, graphErr(resp.Status, nil)
 	}
 	return resp.Body, nil
+}
+
+// downloadClient returns the capped client for one download host, built on
+// first use. The policy names only that host, so a download URL cannot reach
+// another one.
+func (c *Connector) downloadClient(host string) *safehttp.Client {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if client, ok := c.downloads[host]; ok {
+		return client
+	}
+	client := safehttp.New(safehttp.Policy{
+		Hosts: []string{host}, AllowLoopback: c.cfg.AllowLoopback, MaxBytes: int64(c.cfg.MaxBytes),
+		Budget: c.cfg.Budget, Sleep: c.cfg.Sleep, MaxRetries: 2, MaxRedirects: 0,
+	})
+	if c.downloads == nil {
+		c.downloads = map[string]*safehttp.Client{}
+	}
+	c.downloads[host] = client
+	return client
 }
 
 func downloadHostOK(host string, allowed []string, loopback bool) bool {
@@ -352,12 +383,12 @@ func mimeOf(item driveItem) string {
 	return item.File.Mime
 }
 
-func extractFile(name, mime string, raw []byte, max int) (string, error) {
+func extractFile(name, mime string, raw []byte, limit int) (string, error) {
 	switch {
 	case strings.HasSuffix(strings.ToLower(name), ".docx") || strings.Contains(strings.ToLower(mime), "wordprocessingml"):
-		return ExtractDocx(raw, max)
+		return ExtractDocx(raw, limit)
 	case strings.HasSuffix(strings.ToLower(name), ".pdf") || mime == "application/pdf":
-		return ExtractPDF(raw, max)
+		return ExtractPDF(raw, limit)
 	default:
 		return "", fmt.Errorf("%w: unsupported type", ingestion.ErrContentRejected)
 	}

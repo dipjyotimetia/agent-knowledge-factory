@@ -2,7 +2,7 @@ package replay
 
 import (
 	"context"
-	"sort"
+	"slices"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -27,7 +27,7 @@ func resultsDigest(rep Report) string {
 	for _, r := range rep.Results {
 		parts = append(parts, r.CaseID+"/"+r.Arm+"/"+r.TaskOutcome+"/"+r.ArtifactDigest)
 	}
-	sort.Strings(parts)
+	slices.Sort(parts)
 	return mustDigest(parts)
 }
 
@@ -38,7 +38,7 @@ func Test35FRepeatedReplayIsIdempotent(t *testing.T) {
 	rec := &MemRecorder{}
 	runner := &countingRunner{}
 	run := func() Report {
-		rep, err := Harness{Runner: runner, Recorder: rec}.Run(context.Background(), ds, request(ds, "eval-idem"), side(ArmBaseline, treeKnowledge(t, "stale")), side(ArmCandidate, treeKnowledge(t, "reviewed")))
+		rep, err := Harness{Runner: runner, Recorder: rec}.Run(t.Context(), ds, request(ds, "eval-idem"), side(ArmBaseline, treeKnowledge(t, "stale")), side(ArmCandidate, treeKnowledge(t, "reviewed")))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -63,7 +63,7 @@ func Test35FCancellationAndRestartResumeWithoutRerunning(t *testing.T) {
 	uninterrupted := runPair(t, Harness{Runner: FixtureRunner{}}, ds, treeKnowledge(t, "stale"), treeKnowledge(t, "reviewed"))
 
 	rec := &MemRecorder{}
-	ctx, cancel := context.WithCancel(context.Background())
+	ctx, cancel := context.WithCancel(t.Context())
 	runner := &countingRunner{onRun: func(n int64) {
 		if n == 10 {
 			cancel()
@@ -78,7 +78,7 @@ func Test35FCancellationAndRestartResumeWithoutRerunning(t *testing.T) {
 		t.Fatalf("recorded %d trials", done)
 	}
 	resumed := &countingRunner{}
-	rep, err := Harness{Runner: resumed, Recorder: rec}.Run(context.Background(), ds, request(ds, "eval-resume"), side(ArmBaseline, treeKnowledge(t, "stale")), side(ArmCandidate, treeKnowledge(t, "reviewed")))
+	rep, err := Harness{Runner: resumed, Recorder: rec}.Run(t.Context(), ds, request(ds, "eval-resume"), side(ArmBaseline, treeKnowledge(t, "stale")), side(ArmCandidate, treeKnowledge(t, "reviewed")))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -99,16 +99,14 @@ func Test35FConcurrentCandidatesAreIndependent(t *testing.T) {
 	reports := make([]Report, 2)
 	releases := []string{"reviewed", "stale"}
 	for i := range releases {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
+		wg.Go(func() {
 			rep, err := Harness{Runner: FixtureRunner{}, Recorder: &MemRecorder{}}.Run(context.Background(), ds, request(ds, "eval-"+releases[i]),
 				side(ArmBaseline, treeKnowledge(t, "stale")), side(ArmCandidate, treeKnowledge(t, releases[i])))
 			if err != nil {
 				t.Error(err)
 			}
 			reports[i] = rep
-		}()
+		})
 	}
 	wg.Wait()
 	if reports[0].Paired.Improved != 13 || reports[1].Paired.Improved != 0 || reports[1].Paired.Regressed != 0 {

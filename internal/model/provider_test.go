@@ -29,7 +29,7 @@ func Test28EStatusErrorsAreTyped(t *testing.T) {
 	for _, status := range []int{http.StatusTooManyRequests, http.StatusServiceUnavailable, http.StatusUnauthorized} {
 		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(status) }))
 		p := &model.OpenAI{BaseURL: srv.URL, APIKey: "k", Model: "m", HTTP: srv.Client()}
-		_, err := p.Complete(context.Background(), model.Request{System: "s", User: "u"})
+		_, err := p.Complete(t.Context(), model.Request{System: "s", User: "u"})
 		srv.Close()
 		var pe curator.ProviderError
 		if !errors.As(err, &pe) || pe.ProviderStatus() != status {
@@ -45,7 +45,7 @@ func Test28EAdapterRefusesUnsafeRequests(t *testing.T) {
 		_, _ = w.Write(completion("{}"))
 	}))
 	t.Cleanup(srv.Close)
-	ctx := context.Background()
+	ctx := t.Context()
 	p := &model.OpenAI{BaseURL: srv.URL, APIKey: "k", Model: "m", HTTP: srv.Client()}
 	if _, err := p.Complete(ctx, model.Request{System: "s", User: "token = ghp_abcdefghijklmnopqrstuvwxyz0123456789"}); !errors.Is(err, model.ErrRefused) {
 		t.Fatalf("secret prompt: %v", err)
@@ -78,7 +78,7 @@ func Test28EAdapterDoesNotFollowRedirectsWithTheCredential(t *testing.T) {
 	}))
 	t.Cleanup(redirector.Close)
 	p := &model.OpenAI{BaseURL: redirector.URL, APIKey: "secret-key", Model: "m"}
-	_, err := p.Complete(context.Background(), model.Request{System: "s", User: "u"})
+	_, err := p.Complete(t.Context(), model.Request{System: "s", User: "u"})
 	var pe curator.ProviderError
 	if !errors.As(err, &pe) || pe.ProviderStatus() != http.StatusTemporaryRedirect || leaked.Load() != 0 {
 		t.Fatalf("redirect err=%v leaked=%d", err, leaked.Load())
@@ -94,13 +94,13 @@ func Test28EAdapterHonoursTheReservedOutputCap(t *testing.T) {
 	}))
 	t.Cleanup(srv.Close)
 	p := &model.OpenAI{BaseURL: srv.URL, APIKey: "k", Model: "m", HTTP: srv.Client()}
-	if _, err := p.Complete(context.Background(), model.Request{System: "s", User: "u", MaxTokens: 6000}); err != nil {
+	if _, err := p.Complete(t.Context(), model.Request{System: "s", User: "u", MaxTokens: 6000}); err != nil {
 		t.Fatal(err)
 	}
 	if sent["max_tokens"].(float64) != 6000 {
 		t.Fatalf("max_tokens = %v: the adapter changed the cap the curator reserved", sent["max_tokens"])
 	}
-	if _, err := p.Complete(context.Background(), model.Request{System: "s", User: "u", MaxTokens: 90000}); err != nil {
+	if _, err := p.Complete(t.Context(), model.Request{System: "s", User: "u", MaxTokens: 90000}); err != nil {
 		t.Fatal(err)
 	}
 	if sent["max_tokens"].(float64) != float64(curator.HardMaxOutputTokens) {
@@ -133,7 +133,7 @@ func Test28AAdapterDrivesTheCuratorThroughHTTP(t *testing.T) {
 	backend := &memBackend{ev: ev, files: map[string]string{"runbooks/labels.md": doc}}
 	c := &curator.Curator{Backend: backend, Ledger: curator.NewMemoryLedger(), Provider: &model.OpenAI{BaseURL: srv.URL, APIKey: "k", Model: "http-model", HTTP: srv.Client()},
 		Policy: curator.ModelPolicy{Enabled: true, AllowDataTransfer: true}}
-	dec, err := c.Investigate(context.Background(), curator.InvestigationContext{AttemptID: "a", WorkspaceID: "w", BaseReleaseID: "r", GapID: "g", PolicyVersion: "p",
+	dec, err := c.Investigate(t.Context(), curator.InvestigationContext{AttemptID: "a", WorkspaceID: "w", BaseReleaseID: "r", GapID: "g", PolicyVersion: "p",
 		AllowedSourceIDs: []string{"policy"}})
 	if err != nil {
 		t.Fatal(err)
@@ -145,7 +145,7 @@ func Test28AAdapterDrivesTheCuratorThroughHTTP(t *testing.T) {
 	srv.Close()
 	c2 := &curator.Curator{Backend: backend, Ledger: curator.NewMemoryLedger(), Provider: &model.OpenAI{BaseURL: srv.URL, APIKey: "k", Model: "m"},
 		Policy: curator.ModelPolicy{Enabled: true, AllowDataTransfer: true}, Sleep: func(context.Context, time.Duration) error { return nil }}
-	dec, err = c2.Investigate(context.Background(), curator.InvestigationContext{AttemptID: "a", WorkspaceID: "w", BaseReleaseID: "r", GapID: "g", PolicyVersion: "p",
+	dec, err = c2.Investigate(t.Context(), curator.InvestigationContext{AttemptID: "a", WorkspaceID: "w", BaseReleaseID: "r", GapID: "g", PolicyVersion: "p",
 		AllowedSourceIDs: []string{"policy"}})
 	if err != nil || dec.Actionable() || dec.AbstainReason != curator.ReasonModelUnavailable {
 		t.Fatalf("outage: %+v %v", dec, err)

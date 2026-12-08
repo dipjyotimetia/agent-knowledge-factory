@@ -51,9 +51,25 @@ type statusRecorder struct {
 // deadlines and flushing.
 func (r *statusRecorder) Unwrap() http.ResponseWriter { return r.ResponseWriter }
 
+// WriteHeader records the first final status only: net/http ignores (and
+// logs) a later call, so the client saw the first one. An informational 1xx
+// is not the final status.
 func (r *statusRecorder) WriteHeader(status int) {
-	r.status = status
+	if r.status == 0 && status >= http.StatusOK {
+		r.status = status
+	}
 	r.ResponseWriter.WriteHeader(status)
+}
+
+// Flush passes a flush through, so a streaming handler is not buffered by
+// the access log wrapper.
+func (r *statusRecorder) Flush() {
+	if r.status == 0 {
+		r.status = http.StatusOK
+	}
+	if f, ok := r.ResponseWriter.(http.Flusher); ok {
+		f.Flush()
+	}
 }
 
 func (r *statusRecorder) Write(p []byte) (int, error) {

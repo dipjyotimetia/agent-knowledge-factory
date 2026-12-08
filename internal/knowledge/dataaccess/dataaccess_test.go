@@ -436,7 +436,7 @@ func TestParameterSchemaSubsetIsBounded(t *testing.T) {
 	})
 	t.Run("size", func(t *testing.T) {
 		var props []string
-		for i := 0; i < 30; i++ {
+		for i := range 30 {
 			props = append(props, fmt.Sprintf("p%d: {type: string}", i))
 		}
 		r := dataaccess.CheckBundle(load(t, "data-access/p/a.md", mutate(t, kafkaPage, old, obj(strings.Join(props, ", ")))), registry(), policy())
@@ -603,7 +603,7 @@ func TestParseRejectsHostileShapes(t *testing.T) {
 
 func nest(n int) any {
 	var v any = "x"
-	for i := 0; i < n; i++ {
+	for range n {
 		v = map[string]any{"a": v}
 	}
 	return v

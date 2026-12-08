@@ -2,6 +2,7 @@ package sources
 
 import (
 	"context"
+	"fmt"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -75,5 +76,8 @@ func (s Store) Status(ctx context.Context) ([]Status, error) {
 		}
 		return rows.Err()
 	})
-	return out, err
+	if err != nil {
+		return nil, fmt.Errorf("source status: %w", err)
+	}
+	return out, nil
 }

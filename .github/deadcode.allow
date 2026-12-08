@@ -14,6 +14,7 @@ internal/curator/memledger.go MemoryLedger.attempt
 internal/curator/memledger.go NewMemoryLedger
 internal/demo/showcase/guard.go Guard
 internal/demo/showcase/guard.go localDSN
+internal/demo/showcase/guard.go localHost
 internal/demo/showcase/manifest.go Digest
 internal/demo/showcase/manifest.go LoadManifest
 internal/demo/showcase/manifest.go Manifest.Scenario
@@ -48,7 +49,6 @@ internal/learning/learningtest/learningtest.go Scenario.Actors
 internal/learning/learningtest/learningtest.go Scenario.Batches
 internal/learning/learningtest/learningtest.go Scenarios
 internal/learning/learningtest/learningtest.go SpanID
-internal/learning/learningtest/learningtest.go one
 internal/mcpserver/remote.go Remote.InFlight
 internal/mcpserver/remote.go Remote.Stats
 internal/metrics/learning/metricstest/fixture.go Config.Metrics
@@ -71,7 +71,6 @@ internal/metrics/learning/metricstest/seed.go Fixture.seedRetrieval
 internal/metrics/learning/metricstest/seed.go IDs.Resolve
 internal/metrics/learning/metricstest/seed.go digest
 internal/metrics/learning/metricstest/seed.go id
-internal/metrics/learning/metricstest/seed.go one
 internal/metrics/telemetry/telemetry.go Counter.Value
 internal/metrics/telemetry/telemetry.go Histogram.Count
 internal/metrics/telemetry/telemetry.go Registry.Series

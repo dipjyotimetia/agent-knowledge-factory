@@ -3,6 +3,7 @@ package mcpserver
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
@@ -61,5 +62,39 @@ func TestUncodedToolErrorIsInternalOnBothTransports(t *testing.T) {
 		if text := res.Content[0].(*mcp.TextContent).Text; text != want {
 			t.Fatalf("%s: %q", name, text)
 		}
+	}
+}
+
+// Tool errors are typed: the wire text is exactly "code: message", an unknown
+// code fails closed to internal_error, and a wrapper around a tool error (whose
+// text could quote input) never reaches the wire.
+func TestToolErrorIsTypedAndFailsClosed(t *testing.T) {
+	if got := toolErr("not_found", "gap not found").Error(); got != "not_found: gap not found" {
+		t.Fatalf("coded: %q", got)
+	}
+	if got := rejectedErr("gap", "secret_detected").Error(); got != "gap rejected: secret_detected" {
+		t.Fatalf("rejected: %q", got)
+	}
+	if got := toolErr("made_up", "detail").Error(); got != internalErrorText {
+		t.Fatalf("unknown code: %q", got)
+	}
+	wrapped := fmt.Errorf("input %q: %w", "AKIA-secret", toolErr("forbidden", "no"))
+	if got := redactRPCError(wrapped).Error(); got != "forbidden: no" {
+		t.Fatalf("wrapped tool error on stdio: %q", got)
+	}
+	if got := redactRPCError(errors.New("forbidden: AKIA-secret")).Error(); got != internalErrorText {
+		t.Fatalf("untyped coded text kept: %q", got)
+	}
+	handler := vetted(func(context.Context, *mcp.CallToolRequest, struct{}) (*mcp.CallToolResult, struct{}, error) {
+		return nil, struct{}{}, wrapped
+	})
+	if _, _, err := handler(t.Context(), nil, struct{}{}); err == nil || err.Error() != "forbidden: no" {
+		t.Fatalf("vetted kept the wrapper: %v", err)
+	}
+	plain := vetted(func(context.Context, *mcp.CallToolRequest, struct{}) (*mcp.CallToolResult, struct{}, error) {
+		return nil, struct{}{}, errors.New("pq: AKIA-secret")
+	})
+	if _, _, err := plain(t.Context(), nil, struct{}{}); err == nil || err.Error() != internalErrorText {
+		t.Fatalf("vetted kept an untyped error: %v", err)
 	}
 }

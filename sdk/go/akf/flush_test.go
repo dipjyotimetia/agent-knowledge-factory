@@ -66,12 +66,10 @@ func TestConcurrentFlushSendsEachEventOnce(t *testing.T) {
 	close(release)
 	// WithRun's own final flush is now racing the explicit calls below.
 	var wg sync.WaitGroup
-	for i := 0; i < 3; i++ {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
+	for range 3 {
+		wg.Go(func() {
 			_ = run.Flush(context.Background())
-		}()
+		})
 	}
 	wg.Wait()
 	if err := <-done; err != nil {

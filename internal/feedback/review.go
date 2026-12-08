@@ -3,6 +3,7 @@ package feedback
 import (
 	"context"
 	"errors"
+	"fmt"
 	"time"
 
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/audit"
@@ -70,18 +71,19 @@ func (s Store) Decide(ctx context.Context, who Reviewer, id string, d Decision) 
 		return Record{}, invalid(CodeInvalidDecision)
 	}
 	err := s.DB.WithWorkspace(ctx, who.WorkspaceID, func(ctx context.Context, tx pgx.Tx) error {
-		cur, screen, removed, runID, actor, err := s.lockCurrent(ctx, tx, who.WorkspaceID, id)
+		locked, err := s.lockCurrent(ctx, tx, who.WorkspaceID, id)
 		if err != nil {
 			return err
 		}
-		if d.Kind.Durable() && (screen != ScreenClean || removed) {
+		cur := locked.cur
+		if d.Kind.Durable() && (locked.screen != ScreenClean || locked.removed) {
 			return invalid(CodeInvalidDecision)
 		}
 		now := s.now()
 		next := Classification{Kind: d.Kind, Scope: d.Scope, Authority: cur.Authority, Status: StatusClassified, Classifier: who.classifier(),
 			Version: ClassifierVersion, DecidedBy: who.ActorID, ReasonCode: d.ReasonCode, Note: d.Note, ValidFrom: now, ValidUntil: d.ValidUntil,
 			Reason: "decision:" + d.ReasonCode, PolicyOwner: d.PolicyOwner, EvidenceDigest: cur.EvidenceDigest}
-		if err := scopeFor(&next, d, who.WorkspaceID, runID, actor); err != nil {
+		if err := scopeFor(&next, d, who.WorkspaceID, locked.runID, locked.actor); err != nil {
 			return err
 		}
 		if cur.Scope == ScopeTeam && next.Scope == ScopeWorkspace && d.ReasonCode != ReasonWorkspaceShareable {
@@ -116,7 +118,7 @@ func (s Store) Decide(ctx context.Context, who Reviewer, id string, d Decision) 
 		return err
 	})
 	if err != nil {
-		return Record{}, err
+		return Record{}, fmt.Errorf("decide feedback: %w", err)
 	}
 	return s.Get(ctx, who.WorkspaceID, id)
 }
@@ -157,10 +159,11 @@ func (s Store) Dismiss(ctx context.Context, who Reviewer, id, reasonCode, note s
 		return Record{}, invalid(CodeInvalidDecision)
 	}
 	err := s.DB.WithWorkspace(ctx, who.WorkspaceID, func(ctx context.Context, tx pgx.Tx) error {
-		cur, _, _, _, _, err := s.lockCurrent(ctx, tx, who.WorkspaceID, id)
+		locked, err := s.lockCurrent(ctx, tx, who.WorkspaceID, id)
 		if err != nil {
 			return err
 		}
+		cur := locked.cur
 		if cur.Status == StatusDismissed {
 			return nil
 		}
@@ -179,34 +182,46 @@ func (s Store) Dismiss(ctx context.Context, who Reviewer, id, reasonCode, note s
 		return err
 	})
 	if err != nil {
-		return Record{}, err
+		return Record{}, fmt.Errorf("dismiss feedback: %w", err)
 	}
 	return s.Get(ctx, who.WorkspaceID, id)
 }
 
+// lockedFeedback is a locked feedback row: its current classification and the
+// fields a decision needs.
+type lockedFeedback struct {
+	cur     Classification
+	screen  string
+	removed bool
+	runID   string
+	actor   string
+}
+
 // lockCurrent locks the feedback row and returns its current classification
 // and the fields a decision needs. A missing or foreign id is ErrNotFound.
-func (s Store) lockCurrent(ctx context.Context, tx pgx.Tx, ws, id string) (cur Classification, screen string, removed bool, run, actor string, err error) {
+func (s Store) lockCurrent(ctx context.Context, tx pgx.Tx, ws, id string) (lockedFeedback, error) {
+	var l lockedFeedback
+	cur := &l.cur
 	var kind, scope, authority, status, classifier string
 	var owner *string
-	err = tx.QueryRow(ctx, `SELECT f.screen, f.content_removed_at IS NOT NULL, coalesce(f.agent_run_id,''), f.actor_id,
+	err := tx.QueryRow(ctx, `SELECT f.screen, f.content_removed_at IS NOT NULL, coalesce(f.agent_run_id,''), f.actor_id,
 		c.seq, c.kind, c.scope, c.scope_id, c.valid_from, c.valid_until, c.authority, c.confidence_reason, c.status, c.classifier,
 		c.classifier_version, coalesce(c.decided_by,''), c.reason_code, c.note, c.policy_owner, c.evidence_digest
 		FROM feedback f JOIN feedback_current c ON (c.workspace_id,c.feedback_id)=(f.workspace_id,f.id)
 		WHERE f.workspace_id=$1 AND f.id::text=$2 FOR NO KEY UPDATE OF f`, ws, id).
-		Scan(&screen, &removed, &run, &actor, &cur.Seq, &kind, &scope, &cur.ScopeID, &cur.ValidFrom, &cur.ValidUntil, &authority, &cur.Reason, &status,
+		Scan(&l.screen, &l.removed, &l.runID, &l.actor, &cur.Seq, &kind, &scope, &cur.ScopeID, &cur.ValidFrom, &cur.ValidUntil, &authority, &cur.Reason, &status,
 			&classifier, &cur.Version, &cur.DecidedBy, &cur.ReasonCode, &cur.Note, &owner, &cur.EvidenceDigest)
 	if errors.Is(err, pgx.ErrNoRows) {
-		return cur, "", false, "", "", ErrNotFound
+		return lockedFeedback{}, ErrNotFound
 	}
 	if err != nil {
-		return cur, "", false, "", "", err
+		return lockedFeedback{}, fmt.Errorf("lock feedback: %w", err)
 	}
 	cur.Kind, cur.Scope, cur.Authority, cur.Status, cur.Classifier = Kind(kind), Scope(scope), Authority(authority), Status(status), Classifier(classifier)
 	if owner != nil {
 		cur.PolicyOwner = *owner
 	}
-	return cur, screen, removed, run, actor, nil
+	return l, nil
 }
 
 // reconcile moves the current status to what the links and the validity window
@@ -214,10 +229,11 @@ func (s Store) lockCurrent(ctx context.Context, tx pgx.Tx, ws, id string) (cur C
 // expired when the window closed. It writes a system row only when something
 // changes and never changes authority.
 func (s Store) reconcile(ctx context.Context, tx pgx.Tx, ws, id string, now time.Time) error {
-	cur, _, _, _, _, err := s.lockCurrent(ctx, tx, ws, id)
+	locked, err := s.lockCurrent(ctx, tx, ws, id)
 	if err != nil {
 		return err
 	}
+	cur := locked.cur
 	if cur.Status == StatusDismissed || cur.Status == StatusExpired || cur.Status == StatusNew {
 		return nil
 	}
@@ -278,8 +294,11 @@ func (s Store) ExpireDue(ctx context.Context, workspace string) (int, error) {
 			}
 			return rows.Err()
 		})
-		if err != nil || len(ids) == 0 {
-			return n, err
+		if err != nil {
+			return n, fmt.Errorf("select expired feedback: %w", err)
+		}
+		if len(ids) == 0 {
+			return n, nil
 		}
 		err = s.DB.WithWorkspace(ctx, workspace, func(ctx context.Context, tx pgx.Tx) error {
 			for _, id := range ids {
@@ -290,7 +309,7 @@ func (s Store) ExpireDue(ctx context.Context, workspace string) (int, error) {
 			return nil
 		})
 		if err != nil {
-			return n, err
+			return n, fmt.Errorf("reconcile expired feedback: %w", err)
 		}
 		n += len(ids)
 		if len(ids) < 50 {

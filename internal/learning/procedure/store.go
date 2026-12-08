@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"slices"
 	"time"
 
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/learning"
@@ -118,7 +119,10 @@ func (s Store) Get(ctx context.Context, id string) (Candidate, error) {
 		c, err = loadCandidate(ctx, tx, s.Workspace, id)
 		return err
 	})
-	return c, err
+	if err != nil {
+		return c, fmt.Errorf("get procedure candidate: %w", err)
+	}
+	return c, nil
 }
 
 // Counterexample is one run that argues against a pattern. It names the run and
@@ -170,7 +174,10 @@ func (s Store) Detail(ctx context.Context, id string) (Detail, error) {
 		d, err = loadDetail(ctx, tx, s.Workspace, id)
 		return err
 	})
-	return d, err
+	if err != nil {
+		return d, fmt.Errorf("procedure candidate detail: %w", err)
+	}
+	return d, nil
 }
 
 // candidateForGap finds the procedure candidate a gap was made from, through
@@ -181,7 +188,7 @@ func candidateForGap(ctx context.Context, tx pgx.Tx, workspace, gapID string) (s
 	err := tx.QueryRow(ctx, `SELECT l.candidate_id::text FROM candidate_gap_links l
 		JOIN procedure_candidates p ON (p.workspace_id,p.candidate_id)=(l.workspace_id,l.candidate_id)
 		LEFT JOIN gap_reports g ON (g.workspace_id,g.id)=(l.workspace_id,l.gap_id)
-		WHERE l.workspace_id=$1 AND (l.gap_id::text=$2 OR g.canonical_gap_id::text=$2) ORDER BY l.created_at LIMIT 1`, workspace, gapID).Scan(&id)
+		WHERE l.workspace_id=$1 AND (l.gap_id::text=$2 OR g.canonical_gap_id::text=$2) ORDER BY l.created_at, l.candidate_id LIMIT 1`, workspace, gapID).Scan(&id)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return "", nil
 	}
@@ -216,7 +223,10 @@ func (s Store) ResolveCounterexamples(ctx context.Context, id, operator, reason 
 	if isPrivilegeError(err) {
 		return 0, ErrOperatorRequired
 	}
-	return n, err
+	if err != nil {
+		return n, fmt.Errorf("resolve counterexamples: %w", err)
+	}
+	return n, nil
 }
 
 // ResolveReasons are the stable codes an operator may record.
@@ -225,12 +235,7 @@ func ResolveReasons() []string {
 }
 
 func validReason(code string) bool {
-	for _, r := range ResolveReasons() {
-		if r == code {
-			return true
-		}
-	}
-	return false
+	return slices.Contains(ResolveReasons(), code)
 }
 
 func errorf(format string, args ...any) error { return fmt.Errorf(format, args...) }

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net"
 	"time"
 
@@ -163,6 +164,15 @@ func (r *run) record(ctx context.Context, a Action) error {
 	return r.c.Ledger.Append(ctx, r.ic, a)
 }
 
+// recordStop records the row of a step that ends the run anyway. A failed
+// write is logged and does not change the stop: the run abstains either way,
+// and a lost lease also fails the decision write that follows.
+func (r *run) recordStop(ctx context.Context, a Action) {
+	if err := r.record(ctx, a); err != nil {
+		slog.WarnContext(ctx, "curator stop not recorded", "attempt", r.ic.AttemptID, "step", a.Step, "outcome", a.Outcome, "error_type", fmt.Sprintf("%T", err))
+	}
+}
+
 func (r *run) reserve(ctx context.Context, res Reservation) *ProposalDecision {
 	res.Now = r.c.now()
 	state, err := r.c.Ledger.Reserve(ctx, r.ic, res)
@@ -319,8 +329,7 @@ func classify(err error) providerClass {
 	case errors.Is(err, ErrUnavailable), errors.Is(err, context.DeadlineExceeded):
 		return classTransient
 	}
-	var ne net.Error
-	if errors.As(err, &ne) {
+	if _, ok := errors.AsType[net.Error](err); ok {
 		return classTransient
 	}
 	return classDenied
@@ -333,43 +342,85 @@ func (r *run) maxRetries() int {
 	return 2
 }
 
-// modelStep returns the next validated action. A completed step in the ledger
-// is replayed without a provider call and without a new reservation.
-func (r *run) modelStep(ctx context.Context, step int) (modelAction, *ProposalDecision, error) {
-	invalid, transient := 0, 0
+// modelTally counts a step's recorded model rows that did not end it.
+type modelTally struct {
+	invalid, transient, tries int
+}
+
+// replayModelStep reads the step's recorded model rows. done is true when a
+// recorded row ends the step: a stored action is returned as is, and a stored
+// denial or an unreadable action stops the run. Otherwise the tally says how
+// many tries were invalid or transient, so the step resumes where it was.
+func (r *run) replayModelStep(step int) (act modelAction, d *ProposalDecision, done bool, tally modelTally) {
 	for _, row := range r.rows[step] {
 		if row.Kind != KindModel {
 			continue
 		}
 		switch row.Outcome {
 		case OutcomeOK:
-			var act modelAction
 			if err := json.Unmarshal(row.Payload, &act); err != nil || act.Action == "" {
-				d := r.stop(ReasonReplay, "stored action cannot be replayed")
-				return modelAction{}, &d, nil
+				stop := r.stop(ReasonReplay, "stored action cannot be replayed")
+				return modelAction{}, &stop, true, tally
 			}
-			return act, nil, nil
+			return act, nil, true, tally
 		case OutcomeDenied:
 			// A recorded terminal denial ends the step the same way on replay. It
 			// is never retried with a fresh provider call.
-			d := r.stop(ReasonModelUnavailable, DetailProviderRefused)
+			stop := r.stop(ReasonModelUnavailable, DetailProviderRefused)
 			if row.Reason == ReasonUnsafeOutput {
-				d = r.stop(ReasonUnsafeOutput, "the reply matched a secret pattern")
+				stop = r.stop(ReasonUnsafeOutput, "the reply matched a secret pattern")
 			}
-			return modelAction{}, &d, nil
+			return modelAction{}, &stop, true, tally
 		case OutcomeInvalid:
-			invalid++
+			tally.invalid++
 		case OutcomeRateLimited, OutcomeUnavailable:
-			transient++
+			tally.transient++
 		}
 	}
-	tries := 0
 	for _, row := range r.rows[step] {
 		if row.Kind == KindModel {
-			tries++
+			tally.tries++
 		}
 	}
-	for try := tries; ; try++ {
+	return modelAction{}, nil, false, tally
+}
+
+// providerFailed releases the reservation of a failed provider call and
+// records the try. A refusal returns the decision that ends the run; a rate
+// limit or an outage returns neither, and the caller retries.
+func (r *run) providerFailed(ctx context.Context, row Action, key string, est int64, maxOut int, err error) (*ProposalDecision, error) {
+	state, serr := r.c.Ledger.Settle(ctx, r.ic, Settlement{Key: key, TokenDelta: est - (est + int64(maxOut))})
+	if serr != nil {
+		return nil, serr
+	}
+	r.state = state
+	class := classify(err)
+	row.InputTokens, row.Outcome = int(est), OutcomeUnavailable
+	if class == classRate {
+		row.Outcome = OutcomeRateLimited
+	}
+	if class == classDenied {
+		row.Outcome, row.Reason = OutcomeDenied, "provider-refused"
+	}
+	if rerr := r.record(ctx, row); rerr != nil {
+		return nil, rerr
+	}
+	if class == classDenied {
+		d := r.stop(ReasonModelUnavailable, DetailProviderRefused)
+		return &d, nil
+	}
+	return nil, nil
+}
+
+// modelStep returns the next validated action. A completed step in the ledger
+// is replayed without a provider call and without a new reservation.
+func (r *run) modelStep(ctx context.Context, step int) (modelAction, *ProposalDecision, error) {
+	replayed, stop, done, tally := r.replayModelStep(step)
+	if done {
+		return replayed, stop, nil
+	}
+	invalid, transient := tally.invalid, tally.transient
+	for try := tally.tries; ; try++ {
 		if invalid > 1 {
 			d := r.stop(ReasonInvalidOutput, "the provider did not return a valid action")
 			return modelAction{}, &d, nil
@@ -400,35 +451,15 @@ func (r *run) modelStep(ctx context.Context, step int) (modelAction, *ProposalDe
 		callCtx, cancel := context.WithTimeout(ctx, max(time.Millisecond, r.state.DeadlineAt.Sub(started)))
 		resp, err := r.c.Provider.Complete(callCtx, CompletionRequest{System: sys, User: usr, MaxTokens: maxOut})
 		cancel()
-		elapsed := time.Since(started).Milliseconds()
-		if elapsed < 0 {
-			elapsed = 0
-		}
+		elapsed := max(time.Since(started).Milliseconds(), 0)
 		inDigest := DigestOf(sys + usr)
 		if ctx.Err() != nil {
 			return modelAction{}, nil, ctx.Err()
 		}
 		row := Action{Step: step, Try: try, Kind: KindModel, Name: r.c.Provider.Name(), InputDigest: inDigest, DurationMS: elapsed}
 		if err != nil {
-			state, serr := r.c.Ledger.Settle(ctx, r.ic, Settlement{Key: key, TokenDelta: est - (est + int64(maxOut))})
-			if serr != nil {
-				return modelAction{}, nil, serr
-			}
-			r.state = state
-			class := classify(err)
-			row.InputTokens, row.Outcome = int(est), OutcomeUnavailable
-			if class == classRate {
-				row.Outcome = OutcomeRateLimited
-			}
-			if class == classDenied {
-				row.Outcome, row.Reason = OutcomeDenied, "provider-refused"
-			}
-			if rerr := r.record(ctx, row); rerr != nil {
-				return modelAction{}, nil, rerr
-			}
-			if class == classDenied {
-				d := r.stop(ReasonModelUnavailable, DetailProviderRefused)
-				return modelAction{}, &d, nil
+			if d, ferr := r.providerFailed(ctx, row, key, est, maxOut, err); ferr != nil || d != nil {
+				return modelAction{}, d, ferr
 			}
 			transient++
 			if transient > r.maxRetries() {
@@ -510,7 +541,7 @@ func (r *run) dispatch(ctx context.Context, step int, act modelAction) (Proposal
 		if r.fail != nil {
 			return ProposalDecision{}, false, r.fail
 		}
-		_ = r.record(ctx, Action{Step: step, Kind: KindTool, Name: tool.Name, Outcome: OutcomeExhausted, Reason: res.ReasonDetail})
+		r.recordStop(ctx, Action{Step: step, Kind: KindTool, Name: tool.Name, Outcome: OutcomeExhausted, Reason: res.ReasonDetail})
 		return *res, true, nil
 	}
 	switch tool.Name {
@@ -557,7 +588,7 @@ func (r *run) runTool(ctx context.Context, step int, tool Tool, args any, raw js
 				return ProposalDecision{}, false, r.fail
 			}
 			row.Outcome, row.Reason = OutcomeExhausted, d.ReasonDetail
-			_ = r.record(ctx, row)
+			r.recordStop(ctx, row)
 			return *d, true, nil
 		}
 	}

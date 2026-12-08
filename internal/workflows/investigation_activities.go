@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"maps"
 	"net"
 	"net/http"
@@ -30,6 +31,11 @@ import (
 	"go.temporal.io/sdk/temporal"
 )
 
+// InvestigationActivities are the activities of the investigation
+// workflows. Each step runs under a lease from Store, and errors leave through
+// safeActivityError so no forge, model or database detail reaches history.
+// Reminder (default 7 days) and ParkAfter (default 30 days) are the review
+// clock; PauseIntake stops the drain from enqueuing gaps.
 type InvestigationActivities struct {
 	Store       investigation.Store
 	Steps       Steps
@@ -37,6 +43,8 @@ type InvestigationActivities struct {
 	Reminder    time.Duration
 	ParkAfter   time.Duration
 	PauseIntake bool
+	// Now is the clock the review check reads. Nil uses time.Now.
+	Now func() time.Time
 	// Agentic is the bounded curator for attempts (KF-28). The prepare step
 	// refuses to run without it. A nil Provider leaves the configured
 	// deterministic extractors as the only proposal source.
@@ -48,6 +56,9 @@ type InvestigationActivities struct {
 	Escalation ReviewEscalation
 }
 
+// PrepareInvestigation runs the curator for the attempt and records its
+// proposal. It reports whether the decision is actionable, that is, whether
+// a pull request should be opened.
 func (a *InvestigationActivities) PrepareInvestigation(ctx context.Context, in investigation.Input) (bool, error) {
 	var actionableResult bool
 	err := a.executeStep(ctx, in, "prepare", func(ctx context.Context, lease investigation.Lease) error {
@@ -71,9 +82,9 @@ func (a *InvestigationActivities) PrepareInvestigation(ctx context.Context, in i
 			return err
 		}
 		actionableResult = actionable(prepared.Decision)
-		state, reason := "running", "prepared"
+		state, reason := investigation.StateRunning, "prepared"
 		if !actionableResult {
-			state, reason = "completed", investigation.ResultNoProposal
+			state, reason = investigation.StateCompleted, investigation.ResultNoProposal
 			if prepared.State == domain.StateTriaged && retryableAbstain(prepared.Proposal.Conflicts) {
 				reason = investigation.ResultTransient
 			}
@@ -83,6 +94,8 @@ func (a *InvestigationActivities) PrepareInvestigation(ctx context.Context, in i
 	return actionableResult, err
 }
 
+// OpenInvestigation opens, or adopts, the pull request of a prepared
+// proposal and moves the attempt to review.
 func (a *InvestigationActivities) OpenInvestigation(ctx context.Context, in investigation.Input) error {
 	return a.executeStep(ctx, in, "open", func(ctx context.Context, lease investigation.Lease) error {
 		if lease.Done {
@@ -106,7 +119,7 @@ func (a *InvestigationActivities) OpenInvestigation(ctx context.Context, in inve
 			}
 			return err
 		}
-		return a.Store.Finish(ctx, lease, "review", "awaiting-review", prepared.PropID)
+		return a.Store.Finish(ctx, lease, investigation.StateReview, "awaiting-review", prepared.PropID)
 	})
 }
 
@@ -293,7 +306,11 @@ func (a *InvestigationActivities) executeStep(ctx context.Context, in investigat
 	}
 	var appErr *temporal.ApplicationError
 	if ctx.Err() == nil && errors.As(safe, &appErr) {
-		_ = a.Store.Release(ctx, lease, appErr.Type(), appErr.NonRetryable())
+		// Releasing the lease is best effort: an unreleased lease expires and
+		// the retry acquires it again.
+		if err := a.Store.Release(ctx, lease, appErr.Type(), appErr.NonRetryable()); err != nil {
+			slog.WarnContext(ctx, "investigation lease not released", "attempt", in.AttemptID, "step", lease.Kind, "error_type", fmt.Sprintf("%T", err))
+		}
 		if !appErr.NonRetryable() && activity.IsActivity(ctx) {
 			delay := max(investigationRetryDelay(activity.GetInfo(ctx).Attempt), appErr.NextRetryDelay())
 			return temporal.NewApplicationErrorWithOptions(appErr.Message(), appErr.Type(),
@@ -320,6 +337,14 @@ func (a *InvestigationActivities) acquireLease(ctx context.Context, in investiga
 		case <-timer.C:
 		}
 	}
+}
+
+// now reads the activities' clock.
+func (a *InvestigationActivities) now() time.Time {
+	if a.Now != nil {
+		return a.Now()
+	}
+	return time.Now()
 }
 
 func investigationRetryDelay(attempt int32) time.Duration {
@@ -359,25 +384,46 @@ func safeActivityError(err error) error {
 			status.Status != http.StatusTooManyRequests && status.Status != http.StatusRequestTimeout && status.Status != http.StatusConflict {
 			return temporal.NewNonRetryableApplicationError("forge request rejected", "forge-rejected", nil)
 		}
-		if strings.Contains(err.Error(), "status 403") || strings.HasSuffix(err.Error(), ": 403") {
+		if permissionDenied(err) {
 			return temporal.NewNonRetryableApplicationError("forge or model permission denied", "permission", nil)
 		}
 		return temporal.NewApplicationError("investigation operation incomplete", "retryable")
 	}
 }
 
-func (a *InvestigationActivities) CancelInvestigation(ctx context.Context, in investigation.Input) error {
-	return a.endInvestigation(ctx, in, "cancelled")
+// permissionDenied reports whether err is an HTTP 403 refusal from the forge,
+// the model provider or a source. Typed errors are read by status. Producers
+// that only format the status into their message (source connectors,
+// embeddings, the GitHub App token and branch-protection reads) are still
+// matched by text until they expose a typed status.
+func permissionDenied(err error) bool {
+	if provider, ok := errors.AsType[curator.ProviderError](err); ok {
+		return provider.ProviderStatus() == http.StatusForbidden
+	}
+	if forge, ok := errors.AsType[*publish.HTTPError](err); ok {
+		return forge.Status == http.StatusForbidden
+	}
+	msg := err.Error()
+	return strings.Contains(msg, "status 403") || strings.HasSuffix(msg, ": 403")
 }
 
+// CancelInvestigation records that the attempt's workflow was cancelled.
+func (a *InvestigationActivities) CancelInvestigation(ctx context.Context, in investigation.Input) error {
+	return a.endInvestigation(ctx, in, investigation.StateCancelled)
+}
+
+// FailInvestigation records that the attempt's workflow failed.
 func (a *InvestigationActivities) FailInvestigation(ctx context.Context, in investigation.Input) error {
-	return a.endInvestigation(ctx, in, "failed")
+	return a.endInvestigation(ctx, in, investigation.StateFailed)
 }
 
 func (a *InvestigationActivities) endInvestigation(ctx context.Context, in investigation.Input, state string) error {
 	return safeActivityError(a.Store.End(ctx, in, state))
 }
 
+// CheckInvestigationReview reads the attempt's pull request and moves the
+// attempt on: completed on merge or decline, parked after ParkAfter, with a
+// reminder after Reminder. reject records a reviewer's rejection first.
 func (a *InvestigationActivities) CheckInvestigationReview(ctx context.Context, in investigation.Input, reject bool) (ReviewState, error) {
 	var out ReviewState
 	err := heartbeatWhile(ctx, 10*time.Second, func(ctx context.Context) error {
@@ -394,7 +440,7 @@ func (a *InvestigationActivities) checkInvestigationReview(ctx context.Context, 
 	if err != nil {
 		return out, safeActivityError(err)
 	}
-	if out.State != "review" && out.State != "parked" {
+	if out.State != investigation.StateReview && out.State != investigation.StateParked {
 		return out, nil
 	}
 	reminder, park := a.Reminder, a.ParkAfter
@@ -418,13 +464,13 @@ func (a *InvestigationActivities) checkInvestigationReview(ctx context.Context, 
 		return out, safeActivityError(err)
 	}
 	reject = reject || declined
-	elapsed := time.Since(out.ReviewAt)
-	if out.State == "review" && elapsed >= park {
-		err = a.Store.Transition(ctx, in, out.State, "parked", "review-expired")
+	elapsed := a.now().Sub(out.ReviewAt)
+	if out.State == investigation.StateReview && elapsed >= park {
+		err = a.Store.Transition(ctx, in, out.State, investigation.StateParked, "review-expired")
 		if err != nil {
 			return out, safeActivityError(err)
 		}
-		out.State = "parked"
+		out.State = investigation.StateParked
 	}
 	// A parked attempt still watches its pull request, so a later merge or
 	// close ends it exactly as a reviewed one would and releases the gap. A
@@ -433,7 +479,7 @@ func (a *InvestigationActivities) checkInvestigationReview(ctx context.Context, 
 	// takes precedence.
 	status, err := a.Steps.Publication.ReviewPR(ctx, review.ProposalID)
 	if err != nil {
-		if out.State == "parked" && !reject {
+		if out.State == investigation.StateParked && !reject {
 			return out, nil
 		}
 		return out, safeActivityError(err)
@@ -443,7 +489,7 @@ func (a *InvestigationActivities) checkInvestigationReview(ctx context.Context, 
 	// A parked pull request is never newly armed: with the opt-in on and no
 	// kill switch there is nothing to do for it. The kill switch and the
 	// opt-in turned off still disarm it.
-	parkedArmable := out.State == "parked" && a.Steps.AutoMerge.Enabled && !a.Steps.AutoMerge.Killed
+	parkedArmable := out.State == investigation.StateParked && a.Steps.AutoMerge.Enabled && !a.Steps.AutoMerge.Killed
 	if status.MergeSHA == "" && status.State != "closed" && !reject && !parkedArmable {
 		a.Steps.considerStoredAutoMerge(ctx, review.ProposalID, status.Number)
 	}
@@ -455,8 +501,8 @@ func (a *InvestigationActivities) checkInvestigationReview(ctx context.Context, 
 		if err != nil {
 			return out, safeActivityError(err)
 		}
-		err = a.Store.Transition(ctx, in, out.State, "completed", "merge-observed")
-		out.State = "completed"
+		err = a.Store.Transition(ctx, in, out.State, investigation.StateCompleted, "merge-observed")
+		out.State = investigation.StateCompleted
 		return out, safeActivityError(err)
 	}
 	if status.State == "closed" || reject {
@@ -487,8 +533,8 @@ func (a *InvestigationActivities) checkInvestigationReview(ctx context.Context, 
 		if err = a.disposeFeedback(ctx, in, review.ProposalID, feedback.DispositionRejected); err != nil {
 			return out, safeActivityError(err)
 		}
-		err = a.Store.Transition(ctx, in, out.State, "completed", "review-declined")
-		out.State = "completed"
+		err = a.Store.Transition(ctx, in, out.State, investigation.StateCompleted, "review-declined")
+		out.State = investigation.StateCompleted
 		return out, safeActivityError(err)
 	}
 	out.EscalateDue = a.Escalation.due(out.State, elapsed)
@@ -498,6 +544,8 @@ func (a *InvestigationActivities) checkInvestigationReview(ctx context.Context, 
 	return out, nil
 }
 
+// DrainInvestigationPage enqueues one page of open gaps, dispatches the
+// queue and returns the cursor of the next page, or "" when done.
 func (a *InvestigationActivities) DrainInvestigationPage(ctx context.Context, in DrainInvestigationsInput) (string, error) {
 	var next string
 	err := heartbeatWhile(ctx, 10*time.Second, func(ctx context.Context) error {
@@ -542,6 +590,7 @@ func (a *InvestigationActivities) drainInvestigationPage(ctx context.Context, in
 	return ids[len(ids)-1], nil
 }
 
+// RetainWorkspace enforces the workspace's data retention.
 func (a *InvestigationActivities) RetainWorkspace(ctx context.Context, workspace string) error {
 	return heartbeatWhile(ctx, 10*time.Second, func(ctx context.Context) error {
 		if workspace != a.Store.Workspace {

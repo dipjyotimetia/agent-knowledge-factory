@@ -1,7 +1,6 @@
 package retrieval_test
 
 import (
-	"context"
 	"errors"
 	"strings"
 	"testing"
@@ -27,7 +26,7 @@ func Test34ARelevantSectionsRankDeterministically(t *testing.T) {
 	svc := r.reader(retrieval.DefaultConfig())
 	e := r.engine(retrieval.ModeSections)
 	src := retrieval.PublishedSource(svc, r.ws)
-	ctx := context.Background()
+	ctx := t.Context()
 	for _, tc := range []struct{ query, uri, heading string }{
 		{"money.amount", "kb://t/fields", "Schema"},
 		{"KAFKA_VALUE_FORMAT", "kb://t/outbox", "Format"},
@@ -41,7 +40,7 @@ func Test34ARelevantSectionsRankDeterministically(t *testing.T) {
 		if len(first.Results) == 0 || first.Results[0].URI != tc.uri || first.Results[0].HeadingPath != tc.heading {
 			t.Fatalf("%q: results %+v", tc.query, first.Results)
 		}
-		for i := 0; i < 5; i++ {
+		for range 5 {
 			again, err := e.Search(ctx, src, retrieval.SearchRequest{Query: tc.query})
 			if err != nil {
 				t.Fatal(err)
@@ -71,7 +70,7 @@ func Test34AIdentifierHeadingAndTieBreakOrder(t *testing.T) {
 	})
 	e := r.engine(retrieval.ModeSections)
 	src := retrieval.PublishedSource(r.reader(retrieval.DefaultConfig()), r.ws)
-	ctx := context.Background()
+	ctx := t.Context()
 	res, err := e.Search(ctx, src, retrieval.SearchRequest{Query: "PaymentService.RetryPayment"})
 	if err != nil || len(res.Results) == 0 || res.Results[0].URI != "kb://t/c-exact" {
 		t.Fatalf("exact symbol first: %+v %v", res.Results, err)
@@ -93,7 +92,7 @@ func Test34ADomainAndTypeFiltersAreExact(t *testing.T) {
 	r.install(ledgerTree())
 	e := r.engine(retrieval.ModeSections)
 	src := retrieval.PublishedSource(r.reader(retrieval.DefaultConfig()), r.ws)
-	ctx := context.Background()
+	ctx := t.Context()
 	res, err := e.Search(ctx, src, retrieval.SearchRequest{Query: "limit rows days", Domain: "events"})
 	if err != nil {
 		t.Fatal(err)
@@ -135,7 +134,7 @@ func Test34ACitationSpansAreExact(t *testing.T) {
 	svc := r.reader(retrieval.DefaultConfig())
 	e := r.engine(retrieval.ModeSections)
 	src := retrieval.PublishedSource(svc, r.ws)
-	ctx := context.Background()
+	ctx := t.Context()
 	bundle, err := e.Context(ctx, src, retrieval.ContextRequest{Query: "money.amount occurredAt"})
 	if err != nil || len(bundle.Items) == 0 {
 		t.Fatalf("bundle %+v %v", bundle, err)
@@ -172,7 +171,7 @@ func Test34ACandidateBaselineAndActiveRankIdentically(t *testing.T) {
 	svc := r.reader(retrieval.DefaultConfig())
 	cand := r.candidate(svc, ledgerTree())
 	e := r.engine(retrieval.ModeSections)
-	ctx := context.Background()
+	ctx := t.Context()
 	sources := map[string]retrieval.Source{
 		"active":    retrieval.PublishedSource(svc, r.ws),
 		"baseline":  retrieval.EvaluationSource(svc.BaselineForEvaluation(r.ws, releaseID, sha)),

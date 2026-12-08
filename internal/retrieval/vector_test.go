@@ -125,7 +125,7 @@ func Test34EVectorFusionRecallsAParaphraseAndLabelsItself(t *testing.T) {
 	src := retrieval.PublishedSource(svc, r.ws)
 	f := newFake()
 	e := vectorEngine(f, "workspace-shareable-v1", false)
-	ctx := context.Background()
+	ctx := t.Context()
 	query := "ceiling for consumer transfers per day"
 	lexical, err := r.engine(retrieval.ModeSections).Search(ctx, src, retrieval.SearchRequest{Query: query})
 	if err != nil || contains(uris(lexical.Results), "kb://t/limits") {
@@ -172,7 +172,7 @@ func Test34EVectorUnavailableFallsBackOrFailsStrictly(t *testing.T) {
 	r.install(vectorTree())
 	svc := r.reader(retrieval.DefaultConfig())
 	src := retrieval.PublishedSource(svc, r.ws)
-	ctx := context.Background()
+	ctx := t.Context()
 	ready := newFake()
 	if _, _, err := vectorEngine(ready, "policy-v1", false).EmbedPending(ctx, src, 100); err != nil {
 		t.Fatal(err)
@@ -245,7 +245,7 @@ func Test34EEmbeddingCacheInvalidatesByVersionAndContent(t *testing.T) {
 	r.install(vectorTree())
 	svc := r.reader(retrieval.DefaultConfig())
 	src := retrieval.PublishedSource(svc, r.ws)
-	ctx := context.Background()
+	ctx := t.Context()
 	v1 := newFake()
 	e1 := vectorEngine(v1, "policy-v1", false)
 	first, _, err := e1.EmbedPending(ctx, src, 100)
@@ -297,7 +297,7 @@ func Test34EVectorPathHonoursWithdrawalBeforeFusion(t *testing.T) {
 	r.install(vectorTree())
 	svc := r.reader(retrieval.DefaultConfig())
 	src := retrieval.PublishedSource(svc, r.ws)
-	ctx := context.Background()
+	ctx := t.Context()
 	f := newFake()
 	e := vectorEngine(f, "policy-v1", false)
 	if _, _, err := e.EmbedPending(ctx, src, 100); err != nil {
@@ -347,7 +347,7 @@ func Test34EOnlyPgvectorMigrationCreatesTheExtension(t *testing.T) {
 			t.Fatal(err)
 		}
 		var code []string
-		for _, line := range strings.Split(string(raw), "\n") {
+		for line := range strings.SplitSeq(string(raw), "\n") {
 			if !strings.HasPrefix(strings.TrimSpace(line), "--") {
 				code = append(code, line)
 			}
@@ -371,7 +371,7 @@ func Test34EEmbeddingCacheIsWorkspaceScopedAndAppendOnly(t *testing.T) {
 	a, b := newRig(t), newRig(t)
 	a.install(vectorTree())
 	b.install(vectorTree())
-	ctx := context.Background()
+	ctx := t.Context()
 	if _, _, err := vectorEngine(newFake(), "policy-v1", false).EmbedPending(ctx, retrieval.PublishedSource(a.reader(retrieval.DefaultConfig()), a.ws), 100); err != nil {
 		t.Fatal(err)
 	}
@@ -403,10 +403,10 @@ func Test34DBenchmarkIncludesTheTestOnlyVectorMode(t *testing.T) {
 	src := retrieval.PublishedSource(svc, r.ws)
 	f := newFake()
 	e := vectorEngine(f, "bench-policy", false)
-	if _, _, err := e.EmbedPending(context.Background(), src, 1000); err != nil {
+	if _, _, err := e.EmbedPending(t.Context(), src, 1000); err != nil {
 		t.Fatal(err)
 	}
-	vec, err := evaluations.RunBenchmark(context.Background(), b, "vector (test double)", retriever(e, src, b.K, bodyOf(t, svc, r.ws)))
+	vec, err := evaluations.RunBenchmark(t.Context(), b, "vector (test double)", retriever(e, src, b.K, bodyOf(t, svc, r.ws)))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -427,9 +427,9 @@ func TestEmbedPendingAfterPagesPastWithheldSections(t *testing.T) {
 	r.install(vectorTree())
 	src := retrieval.PublishedSource(r.reader(retrieval.DefaultConfig()), r.ws)
 	e := vectorEngine(newFake(), "policy-v1", false)
-	ctx := context.Background()
+	ctx := t.Context()
 	stored, withheld, after := 0, 0, ""
-	for i := 0; i < 20; i++ {
+	for range 20 {
 		s, w, last, err := e.EmbedPendingAfter(ctx, src, after, 1)
 		if err != nil {
 			t.Fatal(err)
@@ -455,7 +455,7 @@ func TestExactVectorScanOrdersByDistance(t *testing.T) {
 	src := retrieval.PublishedSource(r.reader(retrieval.DefaultConfig()), r.ws)
 	f := newFake()
 	e := vectorEngine(f, "policy-v1", false)
-	ctx := context.Background()
+	ctx := t.Context()
 	if _, _, err := e.EmbedPending(ctx, src, 100); err != nil {
 		t.Fatal(err)
 	}

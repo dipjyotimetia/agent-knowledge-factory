@@ -33,6 +33,7 @@ func newChainRig(t *testing.T, ws string) *chainRig {
 		t.Fatal(err)
 	}
 	cleanup := func() {
+		// Also runs from t.Cleanup, after t.Context is cancelled.
 		_, _ = pool.Exec(context.Background(), "DELETE FROM audit_events WHERE workspace_id = $1", ws)
 		_, _ = pool.Exec(context.Background(), "DELETE FROM workspaces WHERE id = $1", ws)
 	}
@@ -46,7 +47,7 @@ func newChainRig(t *testing.T, ws string) *chainRig {
 
 func (r *chainRig) append(n int) {
 	r.t.Helper()
-	for i := 0; i < n; i++ {
+	for i := range n {
 		if err := r.app.WithWorkspace(context.Background(), r.ws, func(ctx context.Context, tx pgx.Tx) error {
 			_, err := audit.Append(ctx, tx, r.ws, audit.Event{Actor: "a", RequestID: "req", Action: "x", ObjectType: "t", ObjectID: "1", Details: map[string]any{"n": i}})
 			return err
@@ -127,7 +128,7 @@ func TestBlankedChainDoesNotVerify(t *testing.T) {
 func TestChainPositionIsUnique(t *testing.T) {
 	r := newChainRig(t, "audit-unique-seq")
 	r.append(2)
-	_, err := r.pool.Exec(context.Background(), `INSERT INTO audit_events(id, workspace_id, actor, request_id, action, object_type, object_id, prev_hash, event_hash, chain_seq)
+	_, err := r.pool.Exec(t.Context(), `INSERT INTO audit_events(id, workspace_id, actor, request_id, action, object_type, object_id, prev_hash, event_hash, chain_seq)
 		VALUES (gen_random_uuid(), $1, 'a', 'r', 'x', 't', '2', '', repeat('a', 64), 2)`, r.ws)
 	if err == nil || !strings.Contains(err.Error(), "audit_events_chain_seq_key") {
 		t.Fatalf("a duplicate chain position was stored: %v", err)
@@ -179,7 +180,7 @@ func TestUnhashedRowNeverVerifies(t *testing.T) {
 
 func TestOnlyHashVersion2IsStored(t *testing.T) {
 	r := newChainRig(t, "audit-version")
-	_, err := r.pool.Exec(context.Background(), `INSERT INTO audit_events(id, workspace_id, actor, request_id, action, object_type, object_id, prev_hash, event_hash, chain_seq, hash_version)
+	_, err := r.pool.Exec(t.Context(), `INSERT INTO audit_events(id, workspace_id, actor, request_id, action, object_type, object_id, prev_hash, event_hash, chain_seq, hash_version)
 		VALUES (gen_random_uuid(), $1, 'a', 'r', 'x', 't', '1', '', repeat('a', 64), 1, 1)`, r.ws)
 	if err == nil || !strings.Contains(err.Error(), "audit_events_hash_version_check") {
 		t.Fatalf("a version 1 row was stored: %v", err)
@@ -228,7 +229,7 @@ func TestCheckpointDetectsTruncationAndRewrite(t *testing.T) {
 	audit.Configure(testKeyring(t, "k1", "k1"))
 	r.append(3)
 	var cp audit.Checkpoint
-	ctx := context.Background()
+	ctx := t.Context()
 	if err := r.app.WithWorkspace(ctx, r.ws, func(ctx context.Context, tx pgx.Tx) error {
 		var err error
 		cp, err = audit.NewCheckpoint(ctx, tx, r.ws, time.Now())
@@ -268,7 +269,7 @@ func TestCheckpointDetectsUnkeyedRewrite(t *testing.T) {
 	r := newChainRig(t, "audit-checkpoint-rw")
 	r.append(2)
 	var cp audit.Checkpoint
-	ctx := context.Background()
+	ctx := t.Context()
 	if err := r.app.WithWorkspace(ctx, r.ws, func(ctx context.Context, tx pgx.Tx) error {
 		var err error
 		cp, err = audit.NewCheckpoint(ctx, tx, r.ws, time.Now())
@@ -295,7 +296,7 @@ func TestCheckpointDetectsUnkeyedRewrite(t *testing.T) {
 func TestNoRoleUpdatesAuditRows(t *testing.T) {
 	r := newChainRig(t, "audit-guard")
 	r.append(1)
-	ctx := context.Background()
+	ctx := t.Context()
 	// Even a superuser hits the trigger on UPDATE.
 	if _, err := r.pool.Exec(ctx, "UPDATE audit_events SET actor = 'evil' WHERE workspace_id = $1", r.ws); err == nil {
 		t.Fatal("superuser updated an audit row")
@@ -356,5 +357,32 @@ func TestSetupResolvesEnvReferences(t *testing.T) {
 	}
 	if err := audit.Setup(audit.KeyConfig{HMACKeyRef: "oauth:AKF_TEST_AUDIT_KEY", HMACKeyID: "k1"}, lookup); err == nil {
 		t.Fatal("an oauth reference was accepted for the audit key")
+	}
+}
+
+// A verify key under the signing key's id must not replace the signing key.
+func TestSetupRejectsVerifyKeyThatReplacesSigningKey(t *testing.T) {
+	t.Cleanup(func() { audit.Configure(nil) })
+	lookup := func(name string) string {
+		switch name {
+		case "AKF_TEST_AUDIT_KEY":
+			return strings.Repeat("s", 32)
+		case "AKF_TEST_OTHER_KEY":
+			return strings.Repeat("o", 32)
+		}
+		return ""
+	}
+	conflict := audit.KeyConfig{
+		HMACKeyRef:    "env:AKF_TEST_AUDIT_KEY",
+		HMACKeyID:     "k1",
+		VerifyKeyRefs: map[string]string{"k1": "env:AKF_TEST_OTHER_KEY"},
+	}
+	if err := audit.Setup(conflict, lookup); err == nil {
+		t.Fatal("a verify key replaced the signing key")
+	}
+	same := conflict
+	same.VerifyKeyRefs = map[string]string{"k1": "env:AKF_TEST_AUDIT_KEY", "k0": "env:AKF_TEST_OTHER_KEY"}
+	if err := audit.Setup(same, lookup); err != nil {
+		t.Fatalf("an identical reference was refused: %v", err)
 	}
 }

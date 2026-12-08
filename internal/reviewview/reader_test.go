@@ -1,7 +1,6 @@
 package reviewview_test
 
 import (
-	"context"
 	"testing"
 
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/reviewview"
@@ -12,7 +11,7 @@ import (
 
 func TestReaderListsEmptyWorkspace(t *testing.T) {
 	admin, app := testutil.OpenMigrated(t)
-	ctx := context.Background()
+	ctx := t.Context()
 	id := "rv-" + uuid.NewString()[:8]
 	if err := admin.CreateWorkspace(ctx, postgres.Workspace{
 		ID: id, DisplayName: id, KnowledgeRepo: "example/knowledge", KnowledgeRoot: "knowledge",

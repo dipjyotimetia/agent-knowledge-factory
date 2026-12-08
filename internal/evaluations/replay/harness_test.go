@@ -4,7 +4,7 @@ import (
 	"context"
 	"errors"
 	"os"
-	"sort"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -15,7 +15,7 @@ import (
 
 func runPair(t *testing.T, h Harness, ds Dataset, base, cand KnowledgeReader) Report {
 	t.Helper()
-	rep, err := h.Run(context.Background(), ds, request(ds, "eval-1"), side(ArmBaseline, base), side(ArmCandidate, cand))
+	rep, err := h.Run(t.Context(), ds, request(ds, "eval-1"), side(ArmBaseline, base), side(ArmCandidate, cand))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -298,12 +298,7 @@ func Test35BCriticalRegressionBlocks(t *testing.T) {
 }
 
 func contains(list []string, want string) bool {
-	for _, s := range list {
-		if s == want {
-			return true
-		}
-	}
-	return false
+	return slices.Contains(list, want)
 }
 
 // timeoutRunner never returns before its deadline.
@@ -384,7 +379,7 @@ func Test35DDeterministicRunnerIsRepeatable(t *testing.T) {
 		for _, r := range rep.Results {
 			parts = append(parts, r.CaseID+r.Arm+r.TaskOutcome+r.ArtifactDigest)
 		}
-		sort.Strings(parts)
+		slices.Sort(parts)
 		return mustDigest(parts)
 	}
 	if a, b := digest(), digest(); a != b {

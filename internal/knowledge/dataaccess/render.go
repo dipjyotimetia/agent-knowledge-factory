@@ -5,7 +5,7 @@ import (
 	"strings"
 
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/knowledge/frontmatter"
-	"gopkg.in/yaml.v3"
+	"go.yaml.in/yaml/v3"
 )
 
 // PagePath is the stable path of a contract in the knowledge repository. It

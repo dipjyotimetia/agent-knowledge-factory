@@ -14,7 +14,7 @@ var retrievalTables = []string{"knowledge_sections", "knowledge_embeddings"}
 // readable by the app role.
 func Test34FFreshInstallHasRetrievalObjects(t *testing.T) {
 	admin, app := testutil.OpenMigrated(t)
-	ctx := context.Background()
+	ctx := t.Context()
 	if err := admin.WithWorkspace(ctx, "none", func(ctx context.Context, tx pgx.Tx) error {
 		var forced int
 		if err := tx.QueryRow(ctx, `SELECT count(*) FROM pg_class WHERE relname = ANY($1) AND relrowsecurity AND relforcerowsecurity`, retrievalTables).Scan(&forced); err != nil || forced != len(retrievalTables) {

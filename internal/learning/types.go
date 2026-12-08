@@ -194,13 +194,7 @@ const (
 
 // Score is min(5, distinct_runs)*10 + severity_weight + correction_weight.
 func Score(distinctRuns int, sev Severity, correctionRuns int) int {
-	n := distinctRuns
-	if n > MaxScoredRuns {
-		n = MaxScoredRuns
-	}
-	if n < 0 {
-		n = 0
-	}
+	n := max(min(distinctRuns, MaxScoredRuns), 0)
 	score := n * RunWeight
 	switch sev {
 	case SeverityHigh:

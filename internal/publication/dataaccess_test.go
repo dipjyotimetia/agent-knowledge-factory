@@ -57,7 +57,7 @@ var pushes atomic.Int64
 // returns and the reason of the newest rejected receipt for the head.
 func (f *controlFixture) push(t *testing.T, mutate func(map[string]string)) (string, error) {
 	t.Helper()
-	ctx := context.Background()
+	ctx := t.Context()
 	files := f.forge.Files()
 	mutate(files)
 	head := f.forge.HumanCommit(files)
@@ -85,7 +85,7 @@ func Test32DPublishedContractIsServedAndWithdrawnWithItsSource(t *testing.T) {
 	// source enforcement on, which re-validates it against the registry and
 	// writes its reverse links.
 	f := sourceFixtureWith(t, map[string]string{contractPath: contractFile("policy", policyLoc, "2036-11-24")})
-	ctx := context.Background()
+	ctx := t.Context()
 	base := f.baseline(t)
 	uri := "kb://release/data-access/payments/pipeline-events"
 	item, err := f.svc.Index.Get(ctx, f.svc.Workspace, uri, "")
@@ -147,7 +147,7 @@ func Test32BGateRefusesUnregisteredOrNonShareableSourceRef(t *testing.T) {
 		{"unregistered connection", func(*testing.T, *controlFixture) {}, "ghost-source", policyLoc},
 		{"connection that is not the cited source", func(*testing.T, *controlFixture) {}, "other", policyLoc},
 		{"connection that is not shareable", func(t *testing.T, f *controlFixture) {
-			if err := f.admin.WithWorkspace(context.Background(), f.svc.Workspace, func(ctx context.Context, tx pgx.Tx) error {
+			if err := f.admin.WithWorkspace(t.Context(), f.svc.Workspace, func(ctx context.Context, tx pgx.Tx) error {
 				_, err := tx.Exec(ctx, `UPDATE source_connections SET workspace_shareable=false WHERE workspace_id=$1 AND source_id='other'`, f.svc.Workspace)
 				return err
 			}); err != nil {

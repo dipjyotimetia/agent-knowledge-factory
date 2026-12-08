@@ -3,8 +3,10 @@ package learning
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
-	"sort"
+	"maps"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -23,7 +25,7 @@ func JSON(r Report) ([]byte, error) {
 	enc := json.NewEncoder(&buf)
 	enc.SetIndent("", "  ")
 	if err := enc.Encode(r); err != nil {
-		return nil, err
+		return nil, fmt.Errorf("encode report: %w", err)
 	}
 	return buf.Bytes(), nil
 }
@@ -36,7 +38,7 @@ func Render(r Report, format string) ([]byte, error) {
 	case FormatMarkdown, "md":
 		return []byte(Markdown(r)), nil
 	}
-	return nil, fmt.Errorf("unknown format")
+	return nil, errors.New("unknown format")
 }
 
 // Num formats a value the way the JSON encoder does, and null as null. The
@@ -62,11 +64,7 @@ func CohortLabel(c map[string]string) string {
 	if len(c) == 0 {
 		return "-"
 	}
-	keys := make([]string, 0, len(c))
-	for k := range c {
-		keys = append(keys, k)
-	}
-	sort.Strings(keys)
+	keys := slices.Sorted(maps.Keys(c))
 	parts := make([]string, 0, len(keys))
 	for _, k := range keys {
 		v := c[k]

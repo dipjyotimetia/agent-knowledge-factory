@@ -75,7 +75,7 @@ func newRig(t *testing.T, tune ...func(*discovery.Settings)) *rig {
 	t.Helper()
 	admin, app := testutil.OpenMigrated(t)
 	ws := "learn-" + uuid.NewString()
-	if err := admin.CreateWorkspace(context.Background(), postgres.Workspace{ID: ws, DisplayName: ws}); err != nil {
+	if err := admin.CreateWorkspace(t.Context(), postgres.Workspace{ID: ws, DisplayName: ws}); err != nil {
 		t.Fatal(err)
 	}
 	r := &rig{admin: admin, app: app, ws: ws, expClock: &clock{at: learningtest.Base.Add(6 * time.Hour)},
@@ -116,7 +116,7 @@ func (r *rig) ingestRun(t *testing.T, run learningtest.Run, prefix string) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	res, err := r.exp.IngestNative(context.Background(), r.principal(run.Actor), raw)
+	res, err := r.exp.IngestNative(t.Context(), r.principal(run.Actor), raw)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -132,7 +132,7 @@ func (r *rig) drain(t *testing.T) discovery.ScanResult {
 	t.Helper()
 	var total discovery.ScanResult
 	for range 50 {
-		res, err := r.svc.Scan(context.Background())
+		res, err := r.svc.Scan(t.Context())
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -150,7 +150,7 @@ func (r *rig) drain(t *testing.T) discovery.ScanResult {
 
 func (r *rig) dispatch(t *testing.T) discovery.DispatchResult {
 	t.Helper()
-	res, err := r.svc.Dispatch(context.Background())
+	res, err := r.svc.Dispatch(t.Context())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -159,7 +159,7 @@ func (r *rig) dispatch(t *testing.T) discovery.DispatchResult {
 
 func (r *rig) list(t *testing.T, f discovery.ListFilter) []discovery.View {
 	t.Helper()
-	views, err := r.svc.List(context.Background(), f, experience.Cursor{}, 100)
+	views, err := r.svc.List(t.Context(), f, experience.Cursor{}, 100)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -169,7 +169,7 @@ func (r *rig) list(t *testing.T, f discovery.ListFilter) []discovery.View {
 // admin runs SQL as the installer for set-up that the runtime role cannot do.
 func (r *rig) exec(t *testing.T, query string, args ...any) {
 	t.Helper()
-	err := r.admin.WithWorkspace(context.Background(), r.ws, func(ctx context.Context, tx pgx.Tx) error {
+	err := r.admin.WithWorkspace(t.Context(), r.ws, func(ctx context.Context, tx pgx.Tx) error {
 		_, err := tx.Exec(ctx, query, args...)
 		return err
 	})
@@ -181,7 +181,7 @@ func (r *rig) exec(t *testing.T, query string, args ...any) {
 func (r *rig) count(t *testing.T, query string, args ...any) int {
 	t.Helper()
 	var n int
-	err := r.admin.WithWorkspace(context.Background(), r.ws, func(ctx context.Context, tx pgx.Tx) error {
+	err := r.admin.WithWorkspace(t.Context(), r.ws, func(ctx context.Context, tx pgx.Tx) error {
 		return tx.QueryRow(ctx, query, args...).Scan(&n)
 	})
 	if err != nil {
@@ -193,7 +193,7 @@ func (r *rig) count(t *testing.T, query string, args ...any) int {
 func (r *rig) text(t *testing.T, query string, args ...any) string {
 	t.Helper()
 	var s string
-	err := r.admin.WithWorkspace(context.Background(), r.ws, func(ctx context.Context, tx pgx.Tx) error {
+	err := r.admin.WithWorkspace(t.Context(), r.ws, func(ctx context.Context, tx pgx.Tx) error {
 		return tx.QueryRow(ctx, query, args...).Scan(&s)
 	})
 	if err != nil {
@@ -218,7 +218,7 @@ func byStatus(views []discovery.View, status learning.Status) []discovery.View {
 
 func gapDomain(t *testing.T, r *rig, id string) domain.Gap {
 	t.Helper()
-	gap, err := r.gaps.Status(context.Background(), r.ws, id)
+	gap, err := r.gaps.Status(t.Context(), r.ws, id)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -228,8 +228,6 @@ func gapDomain(t *testing.T, r *rig, id string) domain.Gap {
 type authPrincipal = auth.Principal
 type pgxTx = pgx.Tx
 
-func ptr[T any](v T) *T { return &v }
-
 // ingestEnvelopes submits raw envelopes as an actor.
 func ingestEnvelopes(t *testing.T, r *rig, actor string, envs []experience.Envelope) {
 	t.Helper()
@@ -237,7 +235,7 @@ func ingestEnvelopes(t *testing.T, r *rig, actor string, envs []experience.Envel
 	if err != nil {
 		t.Fatal(err)
 	}
-	res, err := r.exp.IngestNative(context.Background(), r.principal(actor), raw)
+	res, err := r.exp.IngestNative(t.Context(), r.principal(actor), raw)
 	if err != nil {
 		t.Fatal(err)
 	}

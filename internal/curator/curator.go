@@ -5,9 +5,11 @@ package curator
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"maps"
 	"regexp"
-	"sort"
+	"slices"
 	"strings"
 	"time"
 )
@@ -135,7 +137,7 @@ type Rule struct {
 // Validate rejects a rule whose patterns do not compile or capture nothing.
 func (r Rule) Validate() error {
 	if r.ID == "" {
-		return fmt.Errorf("extractor needs an id")
+		return errors.New("extractor needs an id")
 	}
 	for name, pattern := range map[string]string{"evidence_pattern": r.EvidencePattern, "knowledge_pattern": r.KnowledgePattern} {
 		if pattern == "" {
@@ -292,7 +294,7 @@ func Validate(req Request, prop Proposal) error {
 		return nil
 	}
 	if len(prop.Claims) == 0 {
-		return fmt.Errorf("update has no claim-to-evidence map")
+		return errors.New("update has no claim-to-evidence map")
 	}
 	if Structured(prop.Claims) {
 		// spans-v1: every claim carries verified spans. Token occurrence is
@@ -309,7 +311,7 @@ func Validate(req Request, prop Proposal) error {
 	cited := map[string]Evidence{}
 	for _, claim := range prop.Claims {
 		if strings.TrimSpace(claim.Claim) == "" || len(claim.EvidenceIDs) == 0 {
-			return fmt.Errorf("claim is missing evidence")
+			return errors.New("claim is missing evidence")
 		}
 		for _, id := range claim.EvidenceIDs {
 			ev, ok := byID[id]
@@ -359,37 +361,37 @@ func Validate(req Request, prop Proposal) error {
 
 func validateRetire(req Request, prop Proposal) error {
 	if len(prop.Edits) != 1 {
-		return fmt.Errorf("retire needs one tombstone edit")
+		return errors.New("retire needs one tombstone edit")
 	}
 	edit := prop.Edits[0]
 	have, ok := req.Files[edit.Path]
 	if !ok || have != edit.Old {
-		return fmt.Errorf("retire base does not match the pinned file")
+		return errors.New("retire base does not match the pinned file")
 	}
 	if strings.TrimSpace(edit.New) == "" || edit.New == edit.Old {
-		return fmt.Errorf("retire must rewrite the file into a tombstone")
+		return errors.New("retire must rewrite the file into a tombstone")
 	}
 	if strings.Contains(edit.New, "#!") {
-		return fmt.Errorf("tombstone contains a script")
+		return errors.New("tombstone contains a script")
 	}
 	if !strings.Contains(edit.New, "Last verified ") || !strings.Contains(edit.New, "Evaluation query:") {
-		return fmt.Errorf("tombstone has no last-verified stamp or evaluation query")
+		return errors.New("tombstone has no last-verified stamp or evaluation query")
 	}
 	reason := retireReasonOf(edit.New)
 	if reason == "" {
-		return fmt.Errorf("tombstone has no retire reason")
+		return errors.New("tombstone has no retire reason")
 	}
 	if isSkillPath(edit.Path) {
 		if !strings.Contains(edit.New, "x-akf-status: retired") {
-			return fmt.Errorf("retired skill is not marked retired")
+			return errors.New("retired skill is not marked retired")
 		}
 		return nil
 	}
 	if !strings.Contains(edit.New, "status: deprecated") {
-		return fmt.Errorf("retired concept is not deprecated")
+		return errors.New("retired concept is not deprecated")
 	}
 	if reason == RetireSuperseded && !strings.Contains(edit.New, "superseded_by:") {
-		return fmt.Errorf("superseded retire has no replacement")
+		return errors.New("superseded retire has no replacement")
 	}
 	return nil
 }
@@ -512,12 +514,7 @@ func applyRule(rule Rule, req Request, authoritative []Evidence, prop *Proposal)
 		}
 	}
 	changed := false
-	paths := make([]string, 0, len(req.Files))
-	for path := range req.Files {
-		paths = append(paths, path)
-	}
-	sort.Strings(paths)
-	for _, path := range paths {
+	for _, path := range slices.Sorted(maps.Keys(req.Files)) {
 		if req.Paths.CheckPath(path) != nil {
 			continue
 		}
@@ -551,11 +548,8 @@ func applyRule(rule Rule, req Request, authoritative []Evidence, prop *Proposal)
 func filterClass(in []Evidence, classes ...string) []Evidence {
 	var out []Evidence
 	for _, ev := range in {
-		for _, class := range classes {
-			if ev.Classification == class {
-				out = append(out, ev)
-				break
-			}
+		if slices.Contains(classes, ev.Classification) {
+			out = append(out, ev)
 		}
 	}
 	return out
@@ -570,7 +564,7 @@ var tokenRE = regexp.MustCompile("`([A-Za-z0-9_]+)`")
 // not accepted.
 func editIsGrounded(old, newText string, cited map[string]Evidence) error {
 	if strings.TrimSpace(newText) == "" {
-		return fmt.Errorf("replacement is empty")
+		return errors.New("replacement is empty")
 	}
 	if old == "" {
 		for _, token := range backtickTokens(newText) {
@@ -579,7 +573,7 @@ func editIsGrounded(old, newText string, cited map[string]Evidence) error {
 			}
 		}
 		if !containsEvidenceSentence(newText, cited) {
-			return fmt.Errorf("new skill does not contain a sentence from the cited evidence")
+			return errors.New("new skill does not contain a sentence from the cited evidence")
 		}
 		return nil
 	}
@@ -595,7 +589,7 @@ func editIsGrounded(old, newText string, cited map[string]Evidence) error {
 		return fmt.Errorf("replacement %q is not a sentence in the cited evidence", newText)
 	}
 	if len(strings.Fields(newText))+1 < len(strings.Fields(old)) {
-		return fmt.Errorf("replacement drops too much of the original sentence")
+		return errors.New("replacement drops too much of the original sentence")
 	}
 	return nil
 }
@@ -616,7 +610,7 @@ func sameWordsOutsideTokens(old, newText string) bool {
 func containsEvidenceSentence(newText string, cited map[string]Evidence) bool {
 	norm := strings.Join(strings.Fields(newText), " ")
 	for _, ev := range cited {
-		for _, line := range strings.Split(ev.Content, "\n") {
+		for line := range strings.SplitSeq(ev.Content, "\n") {
 			sentence := strings.Trim(strings.Join(strings.Fields(line), " "), ".")
 			if len(sentence) < 24 {
 				continue
@@ -644,7 +638,7 @@ func createSkill(prop *Proposal, req Request) error {
 			if ev.Classification != "contract" && ev.Classification != "policy" {
 				continue
 			}
-			for _, line := range strings.Split(ev.Content, "\n") {
+			for line := range strings.SplitSeq(ev.Content, "\n") {
 				if match := re.FindStringSubmatch(line); match != nil {
 					sentence, key = strings.TrimSpace(line), match[1]
 					ids = append(ids, ev.ID)

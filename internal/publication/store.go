@@ -26,16 +26,26 @@ import (
 )
 
 var (
+	// ErrUnmapped means a release request named a pull request or gap with no
+	// persisted mapping.
 	ErrUnmapped = errors.New("unmapped PR or gap")
+	// ErrIdentity means the repository, branch, installation or PR mapping does
+	// not match the configured publication identity.
 	ErrIdentity = errors.New("publication identity mismatch")
-	ErrHeld     = errors.New("publication is held")
-	ErrStale    = errors.New("publication lease or baseline changed")
+	// ErrHeld means the workspace publication hold is in force.
+	ErrHeld = errors.New("publication is held")
+	// ErrStale means the lease, baseline or staged candidate changed under the
+	// caller, which must re-read state before trying again.
+	ErrStale = errors.New("publication lease or baseline changed")
+	// ErrRejected means a candidate failed a release gate. Specific gates wrap it.
 	ErrRejected = errors.New("publication candidate rejected")
 	// ErrQuarantined is a rejection. A quarantined commit or its invalid content
 	// cannot be promoted until a reviewed remediation passes every gate.
 	ErrQuarantined = fmt.Errorf("%w: release or content is quarantined", ErrRejected)
 )
 
+// Service validates merged Git trees, runs the release gate and moves one
+// workspace's published pointer.
 type Service struct {
 	DB           *postgres.DB
 	Index        *index.Service
@@ -86,6 +96,7 @@ type testHooks struct {
 	beforePromoteCAS func()
 }
 
+// Request asks for a publication evaluation of the default-branch head.
 type Request struct {
 	Trigger       string
 	DeliveryID    string
@@ -110,12 +121,14 @@ type operation struct {
 	pending []quarantineRecord
 }
 
+// Baseline is the workspace's active release, generation and hold state.
 type Baseline struct {
 	SHA, ReleaseID string
 	Generation     int64
 	Held           bool
 }
 
+// Receipt is the recorded outcome of evaluating one tree against a baseline.
 type Receipt struct {
 	CandidateID string
 	Baseline
@@ -124,6 +137,8 @@ type Receipt struct {
 	Before, After                                                 evaluations.Report
 }
 
+// RequestRelease validates req and enqueues a durable publication operation.
+// It returns the operation ID.
 func (s *Service) RequestRelease(ctx context.Context, req Request) (string, error) {
 	if err := s.validRequest(req); err != nil {
 		return "", err
@@ -134,7 +149,7 @@ func (s *Service) RequestRelease(ctx context.Context, req Request) (string, erro
 		id, err = s.enqueueTx(ctx, tx, req)
 		return err
 	})
-	return id, err
+	return id, wrapOp("enqueue publication", err)
 }
 
 func (s *Service) validRequest(req Request) error {
@@ -210,13 +225,14 @@ func (s *Service) enqueueTx(ctx context.Context, tx pgx.Tx, req Request) (string
 	return id, err
 }
 
+// Baseline reads the workspace's active release, generation and hold.
 func (s *Service) Baseline(ctx context.Context) (Baseline, error) {
 	var base Baseline
 	err := s.DB.WithWorkspace(ctx, s.Workspace, func(ctx context.Context, tx pgx.Tx) error {
 		return tx.QueryRow(ctx, `SELECT published_sha,coalesce(active_release_id::text,''),publication_generation,publication_hold
             FROM workspaces WHERE id=$1`, s.Workspace).Scan(&base.SHA, &base.ReleaseID, &base.Generation, &base.Held)
 	})
-	return base, err
+	return base, wrapOp("read baseline", err)
 }
 
 // leaseDuration is how long a claim is exclusive. runDeadline bounds one run

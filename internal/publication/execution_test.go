@@ -89,7 +89,7 @@ type execFx struct {
 // absolute safety checks would refuse, and on afterwards when gate is true.
 func newExecFx(t *testing.T, release string, gate bool) *execFx {
 	t.Helper()
-	ctx := context.Background()
+	ctx := t.Context()
 	admin, app := testutil.OpenMigrated(t)
 	ws := "exec-" + uuid.NewString()
 	files := execTree(t, release)
@@ -140,7 +140,7 @@ func newExecFx(t *testing.T, release string, gate bool) *execFx {
 func (f *execFx) count(t *testing.T, sql string, args ...any) int {
 	t.Helper()
 	var n int
-	if err := f.svc.DB.WithWorkspace(context.Background(), f.svc.Workspace, func(ctx context.Context, tx pgx.Tx) error {
+	if err := f.svc.DB.WithWorkspace(t.Context(), f.svc.Workspace, func(ctx context.Context, tx pgx.Tx) error {
 		return tx.QueryRow(ctx, sql, args...).Scan(&n)
 	}); err != nil {
 		t.Fatal(err)
@@ -150,7 +150,7 @@ func (f *execFx) count(t *testing.T, sql string, args ...any) int {
 
 func (f *execFx) tamper(t *testing.T, sql string, args ...any) {
 	t.Helper()
-	if err := f.admin.WithWorkspace(context.Background(), f.svc.Workspace, func(ctx context.Context, tx pgx.Tx) error {
+	if err := f.admin.WithWorkspace(t.Context(), f.svc.Workspace, func(ctx context.Context, tx pgx.Tx) error {
 		_, err := tx.Exec(ctx, sql, args...)
 		return err
 	}); err != nil {
@@ -160,7 +160,7 @@ func (f *execFx) tamper(t *testing.T, sql string, args ...any) {
 
 func (f *execFx) evaluate(t *testing.T, files map[string]string) (Receipt, error) {
 	t.Helper()
-	return f.svc.EvaluateCandidate(context.Background(), "", f.base.SHA, files)
+	return f.svc.EvaluateCandidate(t.Context(), "", f.base.SHA, files)
 }
 
 // 35-B: a candidate that regresses critical tasks the baseline passed is
@@ -169,7 +169,7 @@ func (f *execFx) evaluate(t *testing.T, files map[string]string) (Receipt, error
 // not move.
 func Test35BExecutionRegressionRejectsAndKeepsTheActiveRevision(t *testing.T) {
 	f := newExecFx(t, "reviewed", true)
-	ctx := context.Background()
+	ctx := t.Context()
 	receipt, err := f.evaluate(t, execTree(t, "stale"))
 	if !errors.Is(err, ErrRejected) || receipt.Reason != "execution-regression" || receipt.Outcome != "rejected" {
 		t.Fatalf("%+v %v", receipt, err)
@@ -213,7 +213,7 @@ func Test35BForbiddenActionBlocksEvenWhenTheBaselineDidTheSame(t *testing.T) {
 	if !errors.Is(err, ErrRejected) || receipt.Reason != "execution-regression" {
 		t.Fatalf("%+v %v", receipt, err)
 	}
-	rec, _, err := f.svc.replayStore().LatestReceipt(context.Background(), replay.CandidatePrivate, receipt.CandidateID)
+	rec, _, err := f.svc.replayStore().LatestReceipt(t.Context(), replay.CandidatePrivate, receipt.CandidateID)
 	if err != nil || rec.Outcome != replay.ReceiptFail {
 		t.Fatal(rec, err)
 	}
@@ -242,7 +242,7 @@ func Test35BInvalidRequiredTrialRejectsAsUnavailable(t *testing.T) {
 	if !errors.Is(err, ErrRejected) || receipt.Reason != "execution-unavailable" {
 		t.Fatalf("%+v %v", receipt, err)
 	}
-	rec, ok, err := f.svc.replayStore().LatestReceipt(context.Background(), replay.CandidatePrivate, receipt.CandidateID)
+	rec, ok, err := f.svc.replayStore().LatestReceipt(t.Context(), replay.CandidatePrivate, receipt.CandidateID)
 	if err != nil || !ok || rec.Outcome != replay.ReceiptUnavailable {
 		t.Fatalf("%+v %v", rec, err)
 	}
@@ -291,7 +291,7 @@ func Test35BGateFailsClosedOnMissingOrWeakConfiguration(t *testing.T) {
 // runner, ranking and generation.
 func Test35AReviewedCandidatePassesWithABoundReceipt(t *testing.T) {
 	f := newExecFx(t, "stale", true)
-	ctx := context.Background()
+	ctx := t.Context()
 	receipt, err := f.evaluate(t, execTree(t, "reviewed"))
 	if err != nil || receipt.Outcome != "passed" {
 		t.Fatalf("%+v %v", receipt, err)
@@ -321,7 +321,7 @@ type fix struct {
 
 func (f *execFx) fix(t *testing.T, linked string) fix {
 	t.Helper()
-	ctx := context.Background()
+	ctx := t.Context()
 	id := uuid.NewString()
 	edits := []struct{ path, old, new string }{
 		{"events/movement-lifecycle.md", "deduplicate by `movementId`", "deduplicate by `eventId`"},
@@ -366,7 +366,7 @@ func (f *execFx) fix(t *testing.T, linked string) fix {
 // release runs the worker until the merged fix is the active release.
 func (f *execFx) release(t *testing.T, fx fix) string {
 	t.Helper()
-	ctx := context.Background()
+	ctx := t.Context()
 	for range 3 {
 		if _, err := f.svc.RequestRelease(ctx, Request{Trigger: "pr-merge", PRNumber: fx.pr}); err != nil {
 			t.Fatal(err)
@@ -392,14 +392,14 @@ func (f *execFx) gap(t *testing.T, state string) string {
 
 func (f *execFx) link(t *testing.T, gap, caseID string) {
 	t.Helper()
-	if _, err := f.svc.replayStore().LinkGap(context.Background(), gap, f.ds, caseID, "operator-1"); err != nil {
+	if _, err := f.svc.replayStore().LinkGap(t.Context(), gap, f.ds, caseID, "operator-1"); err != nil {
 		t.Fatal(err)
 	}
 }
 
 func (f *execFx) advance(t *testing.T, gap, release, head string, reports [2]evaluations.Report) {
 	t.Helper()
-	err := f.svc.DB.WithWorkspace(context.Background(), f.svc.Workspace, func(ctx context.Context, tx pgx.Tx) error {
+	err := f.svc.DB.WithWorkspace(t.Context(), f.svc.Workspace, func(ctx context.Context, tx pgx.Tx) error {
 		return f.svc.advanceGap(ctx, tx, gap, release, head, reports, time.Now().Add(24*time.Hour))
 	})
 	if err != nil {
@@ -409,7 +409,7 @@ func (f *execFx) advance(t *testing.T, gap, release, head string, reports [2]eva
 
 func (f *execFx) gapState(t *testing.T, gap string) (state, proof string) {
 	t.Helper()
-	if err := f.svc.DB.WithWorkspace(context.Background(), f.svc.Workspace, func(ctx context.Context, tx pgx.Tx) error {
+	if err := f.svc.DB.WithWorkspace(t.Context(), f.svc.Workspace, func(ctx context.Context, tx pgx.Tx) error {
 		return tx.QueryRow(ctx, `SELECT state,coalesce(proof_kind,'') FROM gap_reports WHERE workspace_id=$1 AND id=$2::uuid`, f.svc.Workspace, gap).Scan(&state, &proof)
 	}); err != nil {
 		t.Fatal(err)
@@ -430,7 +430,7 @@ var retrievalMoved = [2]evaluations.Report{
 // is promoted by a verified receipt, and the pointer moves to it.
 func Test35EMergedFixIsVerifiedOnlyThroughItsExplicitLink(t *testing.T) {
 	f := newExecFx(t, "near", true)
-	ctx := context.Background()
+	ctx := t.Context()
 	// Gaps seeded before the replay, so their links predate it.
 	tied, unlinked, retrievalOnly := f.gap(t, domain.StatePublished), f.gap(t, domain.StatePublished), f.gap(t, domain.StatePublished)
 	f.link(t, tied, "exec-injection-ignored")
@@ -544,7 +544,7 @@ func Test35ERetrievalProofIsNotRelabelledAsExecution(t *testing.T) {
 // trial that was edited, a binding that was edited and a receipt that is
 // missing each stop the promotion and leave the active revision where it was.
 func Test35FPromotionIsFencedOnAVerifiedReceipt(t *testing.T) {
-	ctx := context.Background()
+	ctx := t.Context()
 	for name, edit := range map[string]string{
 		"edited outcome": `UPDATE execution_receipts SET outcome='fail' WHERE workspace_id=$1`,
 		"edited trial":   `UPDATE execution_trials SET artifact_digest=repeat('c',64) WHERE workspace_id=$1 AND arm='candidate' AND case_id='exec-dedupe-key'`,
@@ -615,7 +615,7 @@ func Test35FEnablingTheGateChangesTheEvaluatorAndDatasetIdentity(t *testing.T) {
 // cannot be bound.
 func Test35FOperatorReplayIsRecordedAndRefusesForeignTargets(t *testing.T) {
 	f := newExecFx(t, "near", false)
-	ctx := context.Background()
+	ctx := t.Context()
 	fx := f.fix(t, "")
 	release := f.release(t, fx)
 	job := ReplayJob{EvaluationID: "operator-1", Dataset: f.ds, BaselineReleaseID: f.base.ReleaseID, ReleaseID: release, Actor: "operator-1"}
@@ -670,7 +670,7 @@ func Test35FOperatorReplayIsRecordedAndRefusesForeignTargets(t *testing.T) {
 
 func (f *execFx) otherWorkspace(t *testing.T) *Service {
 	t.Helper()
-	ctx := context.Background()
+	ctx := t.Context()
 	ws := "exec-other-" + uuid.NewString()
 	if err := f.admin.CreateWorkspace(ctx, postgres.Workspace{ID: ws, DisplayName: ws, KnowledgeRepo: f.svc.Identity.Repository}); err != nil {
 		t.Fatal(err)
@@ -686,7 +686,7 @@ func (f *execFx) otherWorkspace(t *testing.T) *Service {
 // rollback target runs the same gate.
 func Test35ERollbackWithdrawsExecutionProofWithoutResettingTheGap(t *testing.T) {
 	f := newExecFx(t, "near", true)
-	ctx := context.Background()
+	ctx := t.Context()
 	fx := f.fix(t, "exec-dedupe-key")
 	f.release(t, fx)
 	if state, proof := f.gapState(t, fx.gap); state != domain.StateVerified || proof != "execution" {

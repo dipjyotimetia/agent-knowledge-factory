@@ -28,12 +28,16 @@ type mcpBackend struct {
 
 	mu      sync.Mutex
 	session *mcp.ClientSession
+	// closes counts Close calls. A dial that started before a Close must not
+	// install its session after it.
+	closes uint64
 }
 
 func (b *mcpBackend) Close() error {
 	b.mu.Lock()
 	s := b.session
 	b.session = nil
+	b.closes++
 	b.mu.Unlock()
 	b.http.CloseIdleConnections()
 	if s != nil {
@@ -42,12 +46,19 @@ func (b *mcpBackend) Close() error {
 	return nil
 }
 
+// connect returns the shared session, dialling one when there is none. The
+// handshake runs without b.mu held, so a slow dial does not hold other calls
+// past their own contexts. When two calls dial at once the first to finish
+// wins and the other closes its duplicate session.
 func (b *mcpBackend) connect(ctx context.Context) (*mcp.ClientSession, error) {
 	b.mu.Lock()
-	defer b.mu.Unlock()
-	if b.session != nil {
-		return b.session, nil
+	if s := b.session; s != nil {
+		b.mu.Unlock()
+		return s, nil
 	}
+	closes := b.closes
+	b.mu.Unlock()
+
 	target := *b.base
 	target.Path = "/mcp"
 	client := mcp.NewClient(&mcp.Implementation{Name: "akf-go-sdk", Version: "1"}, nil)
@@ -57,7 +68,22 @@ func (b *mcpBackend) connect(ctx context.Context) (*mcp.ClientSession, error) {
 	if err != nil {
 		return nil, err
 	}
+
+	b.mu.Lock()
+	switch {
+	case b.closes != closes:
+		// The backend was closed while this call dialled.
+		b.mu.Unlock()
+		_ = s.Close() // best effort: the session was never used
+		return nil, mcp.ErrConnectionClosed
+	case b.session != nil:
+		winner := b.session
+		b.mu.Unlock()
+		_ = s.Close() // best effort: the duplicate was never used
+		return winner, nil
+	}
 	b.session = s
+	b.mu.Unlock()
 	return s, nil
 }
 
@@ -67,7 +93,7 @@ func (b *mcpBackend) drop(s *mcp.ClientSession) {
 		b.session = nil
 	}
 	b.mu.Unlock()
-	_ = s.Close()
+	_ = s.Close() // best effort: the session already failed and is replaced
 }
 
 func (b *mcpBackend) Call(ctx context.Context, op Op, in, out any) error {
@@ -116,8 +142,7 @@ func (b *mcpBackend) fail(ctx context.Context, op Op, holder *failureHolder, err
 	if ctx.Err() != nil {
 		return ctx.Err()
 	}
-	var rpc *jsonrpc.Error
-	if errors.As(err, &rpc) {
+	if rpc, ok := errors.AsType[*jsonrpc.Error](err); ok {
 		if op == OpSubmitEvents && rpc.Code == -32602 && strings.Contains(rpc.Message, "unknown tool") {
 			// The service registers experience.submit_events only when
 			// ingestion is on: REST answers the same state 503 experience_disabled.

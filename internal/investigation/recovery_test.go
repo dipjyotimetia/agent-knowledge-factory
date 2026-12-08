@@ -3,6 +3,7 @@ package investigation
 import (
 	"context"
 	"errors"
+	"slices"
 	"testing"
 
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/domain"
@@ -23,7 +24,7 @@ type recoveryFixture struct {
 func newRecoveryFixture(t *testing.T, maxConcurrent int) *recoveryFixture {
 	t.Helper()
 	admin, app := testutil.OpenMigrated(t)
-	ctx := context.Background()
+	ctx := t.Context()
 	ws := "recovery-" + uuid.NewString()
 	if err := admin.CreateWorkspace(ctx, postgres.Workspace{ID: ws, DisplayName: ws, KnowledgeRepo: "fixture/knowledge"}); err != nil {
 		t.Fatal(err)
@@ -82,7 +83,7 @@ func (f *recoveryFixture) attempt(id string) (state, result string) {
 // ended, so a configuration change cannot orphan it in a slot.
 func TestEndAndLiveWorkUnderAnOlderPolicyVersion(t *testing.T) {
 	f := newRecoveryFixture(t, 1)
-	ctx := context.Background()
+	ctx := t.Context()
 	if _, err := f.store.Enqueue(ctx, f.gap("alpha")); err != nil {
 		t.Fatal(err)
 	}
@@ -119,7 +120,7 @@ func TestEndAndLiveWorkUnderAnOlderPolicyVersion(t *testing.T) {
 // queues the attempt for dispatch.
 func TestRetryPendingPRReopensTheOpenStep(t *testing.T) {
 	f := newRecoveryFixture(t, 1)
-	ctx := context.Background()
+	ctx := t.Context()
 	gap := f.gap("beta")
 	if _, err := f.store.Enqueue(ctx, gap); err != nil {
 		t.Fatal(err)
@@ -194,7 +195,7 @@ func TestRetryPendingPRReopensTheOpenStep(t *testing.T) {
 // and a bounded number of times.
 func TestDrainRetriesTransientAbstentionsWithABound(t *testing.T) {
 	f := newRecoveryFixture(t, 4)
-	ctx := context.Background()
+	ctx := t.Context()
 	gap := f.gap("gamma")
 	page := func() bool {
 		t.Helper()
@@ -202,12 +203,7 @@ func TestDrainRetriesTransientAbstentionsWithABound(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		for _, id := range ids {
-			if id == gap {
-				return true
-			}
-		}
-		return false
+		return slices.Contains(ids, gap)
 	}
 	abstain := func() {
 		t.Helper()

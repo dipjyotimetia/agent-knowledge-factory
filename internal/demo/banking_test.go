@@ -53,7 +53,7 @@ func Test35EBankingCycleNeverVerifiesAGapByItsWords(t *testing.T) {
 }
 
 func bankingCycle(t *testing.T, link bool) {
-	ctx := context.Background()
+	ctx := t.Context()
 	admin, app := testutil.OpenMigrated(t)
 	operatorDB := testutil.OpenOperator(t)
 	ws := "banking-" + uuid.NewString()

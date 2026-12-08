@@ -3,6 +3,7 @@ package investigation
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strings"
 
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/curator"
@@ -12,20 +13,23 @@ import (
 	"github.com/jackc/pgx/v5"
 )
 
+// Evidence returns the attempt's pinned evidence. On first use it calls load
+// and stores what it returns, so a retry reads the same evidence. Evidence
+// whose source is no longer shareable fails with ErrSourceDenied.
 func (s Store) Evidence(ctx context.Context, in Input, load func(context.Context) ([]curator.Evidence, error)) ([]curator.Evidence, error) {
 	var ready bool
 	if err := s.DB.WithWorkspace(ctx, s.Workspace, func(ctx context.Context, tx pgx.Tx) error {
 		return tx.QueryRow(ctx, `SELECT evidence_ready FROM investigation_attempts WHERE (workspace_id,id)=($1,$2)`, s.Workspace, in.AttemptID).Scan(&ready)
 	}); err != nil {
-		return nil, err
+		return nil, fmt.Errorf("read evidence state: %w", err)
 	}
 	if !ready {
 		evidence, err := load(ctx)
 		if err != nil {
-			return nil, err
+			return nil, fmt.Errorf("load evidence: %w", err)
 		}
 		if err = s.writeEvidence(ctx, in, evidence); err != nil {
-			return nil, err
+			return nil, fmt.Errorf("write evidence: %w", err)
 		}
 	}
 	var out []curator.Evidence
@@ -57,7 +61,7 @@ func (s Store) Evidence(ctx context.Context, in Input, load func(context.Context
 		}
 		return rows.Err()
 	})
-	return out, err
+	return out, wrap("read evidence", err)
 }
 
 func (s Store) writeEvidence(ctx context.Context, in Input, evidence []curator.Evidence) error {
@@ -151,7 +155,7 @@ func (s Store) Feedback(ctx context.Context, in Input) ([]string, error) {
 		}
 		return rows.Err()
 	})
-	return out, err
+	return out, wrap("select attempt feedback", err)
 }
 
 func (s Store) releaseFeedback(ctx context.Context, tx pgx.Tx, id string) error {
@@ -180,5 +184,5 @@ func (s Store) FeedbackIDs(ctx context.Context, in Input) ([]string, error) {
 		}
 		return rows.Err()
 	})
-	return out, err
+	return out, wrap("list attempt feedback", err)
 }

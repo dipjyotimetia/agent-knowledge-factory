@@ -1,7 +1,6 @@
 package retrieval_test
 
 import (
-	"context"
 	"testing"
 
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/index"
@@ -13,7 +12,7 @@ import (
 // under simple only the exact word matches. Both the stored section vectors
 // and the item vectors follow the setting.
 func TestTextSearchConfigAppliesAtIndexAndQueryTime(t *testing.T) {
-	ctx := context.Background()
+	ctx := t.Context()
 	files := map[string]string{"a.md": page("Ledger payments", owned, "## Rule\n\nFailed ledger payments are retried nightly.")}
 	for _, tc := range []struct {
 		config        string

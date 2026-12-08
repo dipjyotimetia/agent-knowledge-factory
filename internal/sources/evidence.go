@@ -3,6 +3,8 @@ package sources
 import (
 	"context"
 	"errors"
+	"fmt"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
@@ -42,7 +44,7 @@ func EvidenceSnapshotTx(ctx context.Context, tx pgx.Tx, workspace string, in Evi
 		case errors.Is(err, pgx.ErrNoRows):
 			return "", ErrUnknownSource
 		default:
-			return "", err
+			return "", fmt.Errorf("look up evidence source: %w", err)
 		}
 	}
 	identity := "unregistered"
@@ -63,10 +65,10 @@ func EvidenceSnapshotTx(ctx context.Context, tx pgx.Tx, workspace string, in Evi
 			newID, workspace, in.Location, in.Digest, in.Revision, in.Content, class, identity)
 	}
 	if err != nil {
-		return "", err
+		return "", fmt.Errorf("store evidence snapshot: %w", err)
 	}
 	var id, digest, storedClass, content string
-	var purged any
+	var purged *time.Time
 	query := `SELECT id::text, digest, classification, content, purged_at FROM source_snapshots WHERE workspace_id=$1 AND location=$2 AND revision=$3 AND `
 	args := []any{workspace, in.Location, in.Revision}
 	if connection != nil {
@@ -76,7 +78,7 @@ func EvidenceSnapshotTx(ctx context.Context, tx pgx.Tx, workspace string, in Evi
 		query += `connection_id IS NULL`
 	}
 	if err := tx.QueryRow(ctx, query, args...).Scan(&id, &digest, &storedClass, &content, &purged); err != nil {
-		return "", err
+		return "", fmt.Errorf("read evidence snapshot: %w", err)
 	}
 	if digest != in.Digest || storedClass != class {
 		return "", ErrVersionConflict
@@ -84,7 +86,7 @@ func EvidenceSnapshotTx(ctx context.Context, tx pgx.Tx, workspace string, in Evi
 	switch {
 	case content == "" && purged == nil:
 		if _, err := tx.Exec(ctx, `UPDATE source_snapshots SET content=$3 WHERE workspace_id=$1 AND id=$2`, workspace, id, in.Content); err != nil {
-			return "", err
+			return "", fmt.Errorf("refill evidence snapshot: %w", err)
 		}
 	case content != "" && content != in.Content:
 		return "", ErrVersionConflict

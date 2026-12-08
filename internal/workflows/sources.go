@@ -143,7 +143,7 @@ func (a *SourceActivities) ScanSourceDrift(ctx context.Context, workspace string
 		return discovery.DriftResult{}, nil
 	}
 	var total discovery.DriftResult
-	for i := 0; i < 5; i++ {
+	for range 5 {
 		res, err := a.Drift.ScanDrift(ctx)
 		if err != nil {
 			return total, sourceError(err)

@@ -76,15 +76,13 @@ func (f *controlFixture) restart(t *testing.T) *Service {
 	return f.svc
 }
 
-func ptr(n int64) *int64 { return &n }
-
 func (f *controlFixture) req(generation int64, reason, sha string) ControlRequest {
-	return ControlRequest{ExpectedGeneration: ptr(generation), Reason: reason, SHA: sha}
+	return ControlRequest{ExpectedGeneration: new(generation), Reason: reason, SHA: sha}
 }
 
 func (f *controlFixture) baseline(t *testing.T) Baseline {
 	t.Helper()
-	base, err := f.svc.Baseline(context.Background())
+	base, err := f.svc.Baseline(t.Context())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -95,7 +93,7 @@ func (f *controlFixture) baseline(t *testing.T) Baseline {
 // queue until the workspace has promoted it.
 func (f *controlFixture) publish(t *testing.T, mutate func(map[string]string)) Baseline {
 	t.Helper()
-	ctx := context.Background()
+	ctx := t.Context()
 	files := f.forge.Files()
 	mutate(files)
 	head := f.forge.HumanCommit(files)
@@ -123,7 +121,7 @@ func blueBeta(files map[string]string) {
 func (f *controlFixture) count(t *testing.T, query string, args ...any) int {
 	t.Helper()
 	var n int
-	err := f.svc.DB.WithWorkspace(context.Background(), f.svc.Workspace, func(ctx context.Context, tx pgx.Tx) error {
+	err := f.svc.DB.WithWorkspace(t.Context(), f.svc.Workspace, func(ctx context.Context, tx pgx.Tx) error {
 		return tx.QueryRow(ctx, query, append([]any{f.svc.Workspace}, args...)...).Scan(&n)
 	})
 	if err != nil {
@@ -135,7 +133,7 @@ func (f *controlFixture) count(t *testing.T, query string, args ...any) int {
 // verifyAudit checks the hash chain from the runtime role.
 func (f *controlFixture) verifyAudit(t *testing.T) {
 	t.Helper()
-	err := f.svc.DB.WithWorkspace(context.Background(), f.svc.Workspace, func(ctx context.Context, tx pgx.Tx) error {
+	err := f.svc.DB.WithWorkspace(t.Context(), f.svc.Workspace, func(ctx context.Context, tx pgx.Tx) error {
 		return audit.Verify(ctx, tx, f.svc.Workspace)
 	})
 	if err != nil {
@@ -147,7 +145,7 @@ func (f *controlFixture) verifyAudit(t *testing.T) {
 // while held and the generation increments on the control actions only.
 func Test25ARollbackSurvivesRestartAndHeadAdvance(t *testing.T) {
 	f := newControlFixture(t)
-	ctx := context.Background()
+	ctx := t.Context()
 	shaA := f.base.SHA
 	b := f.publish(t, blueAlpha)
 	res, err := f.control.Rollback(ctx, f.req(b.Generation, "bad-release", shaA))
@@ -271,7 +269,7 @@ func Test25BPausedPromotionLosesToHoldAndRollback(t *testing.T) {
 			<-paused
 			var controlErr error
 			if action == "hold" {
-				_, controlErr = f.control.Hold(ctx, ControlRequest{Reason: "incident", ExpectedGeneration: ptr(current.Generation)})
+				_, controlErr = f.control.Hold(ctx, ControlRequest{Reason: "incident", ExpectedGeneration: new(current.Generation)})
 			} else {
 				_, controlErr = f.control.Rollback(ctx, f.req(current.Generation, "bad-release", shaA))
 			}
@@ -313,7 +311,7 @@ func Test25BPausedPromotionLosesToHoldAndRollback(t *testing.T) {
 // promotion count and the hold are consistent with one total order.
 func Test25BConcurrentPromotionsAndHoldSerialise(t *testing.T) {
 	f := newControlFixture(t)
-	ctx := context.Background()
+	ctx := t.Context()
 	files := f.forge.Files()
 	blueAlpha(files)
 	head := f.forge.HumanCommit(files)

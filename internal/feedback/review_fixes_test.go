@@ -2,7 +2,7 @@ package feedback_test
 
 import (
 	"context"
-	"sort"
+	"slices"
 	"strconv"
 	"testing"
 
@@ -14,7 +14,7 @@ import (
 // queued for a person and is not learnable.
 func TestModelTeamScopeIsNotWidenedToWorkspace(t *testing.T) {
 	r := newRig(t)
-	ctx := context.Background()
+	ctx := t.Context()
 	id := r.submit("agent-a", "kb://fixture/a", "Plain remark about how our payments team reads the doc.").ID
 	model := &fakeModel{out: feedback.ModelOutput{Kind: feedback.KindDomainCorrection, Scope: feedback.ScopeTeam}}
 	res, err := r.store.ClassifyPending(ctx, r.ws, model, on)
@@ -45,7 +45,7 @@ func (m *racingModel) Classify(ctx context.Context, in feedback.ModelInput) (fee
 // counted as classified by this pass.
 func TestModelCountersIgnoreRowsReclassifiedMeanwhile(t *testing.T) {
 	r := newRig(t)
-	ctx := context.Background()
+	ctx := t.Context()
 	id := r.submit("agent-a", "kb://fixture/a", "Plain remark about the doc.").ID
 	model := &racingModel{fakeModel: fakeModel{out: feedback.ModelOutput{Kind: feedback.KindDomainCorrection, Scope: feedback.ScopeWorkspace}}}
 	model.onCall = func() {
@@ -70,7 +70,7 @@ func TestLinkProposalKeepsCitedItemsBeyondTheCap(t *testing.T) {
 	for i := range 55 {
 		offered = append(offered, r.submit("agent-a", "kb://fixture/a", durable+" Variant "+strconv.Itoa(i)+".").ID)
 	}
-	sort.Strings(offered)
+	slices.Sort(offered)
 	cited := offered[len(offered)-1]
 	res := r.link(feedback.LinkInput{ProposalID: r.proposal(), Offered: offered, Cited: []string{cited}})
 	if res.Cited != 1 {
@@ -85,7 +85,7 @@ func TestLinkProposalKeepsCitedItemsBeyondTheCap(t *testing.T) {
 // fail the page: the event is already ingested.
 func TestIngestCorrectionsToleratesLateLinks(t *testing.T) {
 	r := newRig(t)
-	ctx := context.Background()
+	ctx := t.Context()
 	svc := experience.NewService(r.app, experienceConfig())
 	svc.Clock = r.clk.now
 	raw := `{"schema_version":1,"events":[` +

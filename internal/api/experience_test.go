@@ -349,7 +349,7 @@ func Test26CHTTPRunReadsAreActorScoped(t *testing.T) {
 	// A curator reads the workspace, paged by cursor.
 	var seen []string
 	cursor := ""
-	for page := 0; page < 5; page++ {
+	for page := range 5 {
 		path := "/v1/experience/runs?limit=1"
 		if cursor != "" {
 			path += "&cursor=" + cursor

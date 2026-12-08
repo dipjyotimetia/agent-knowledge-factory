@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -55,6 +56,7 @@ type RejectError struct {
 	Rules []string
 }
 
+// Error returns the rejection code.
 func (e *RejectError) Error() string { return "experience event rejected: " + e.Code }
 
 func reject(code string) *RejectError { return &RejectError{Code: code} }
@@ -112,7 +114,7 @@ func checkStructureDepth(raw []byte, limit int) error {
 	if err := walk(d, 0, limit); err != nil {
 		return err
 	}
-	if _, err := d.Token(); err != io.EOF {
+	if _, err := d.Token(); !errors.Is(err, io.EOF) {
 		return errors.New("trailing data")
 	}
 	return nil
@@ -377,12 +379,7 @@ func typeRules(ev *Event, env Envelope) *RejectError {
 	invalid := reject(ReasonInvalidField)
 	a := ev.Attributes
 	is := func(types ...EventType) bool {
-		for _, t := range types {
-			if ev.Type == t {
-				return true
-			}
-		}
-		return false
+		return slices.Contains(types, ev.Type)
 	}
 	switch {
 	case (len(ev.Refs) > 0) != is(TypeKnowledgeRetrieved, TypeKnowledgeUsed):

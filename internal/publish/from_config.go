@@ -1,6 +1,7 @@
 package publish
 
 import (
+	"errors"
 	"fmt"
 	"net/http"
 
@@ -16,7 +17,7 @@ func GitHubFromConfig(cfg config.Config, lookup func(string) string) (*GitHub, e
 		lookup = func(string) string { return "" }
 	}
 	if cfg.Workspace.KnowledgeOwner == "" || cfg.Workspace.KnowledgeRepo == "" {
-		return nil, fmt.Errorf("set workspace.knowledge_owner and workspace.knowledge_repo")
+		return nil, errors.New("set workspace.knowledge_owner and workspace.knowledge_repo")
 	}
 	limits, err := config.LoadForge(lookup)
 	if err != nil {

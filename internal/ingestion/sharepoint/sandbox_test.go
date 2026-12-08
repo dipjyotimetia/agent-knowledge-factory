@@ -31,7 +31,7 @@ func TestSandboxSharePointReadsASite(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), 90*time.Second)
 	defer cancel()
 	page, err := conn.Discover(ctx, ingestion.Scope{}, "", 20)
 	if err != nil {

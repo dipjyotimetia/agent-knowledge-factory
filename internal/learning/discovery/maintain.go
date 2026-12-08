@@ -3,7 +3,8 @@ package discovery
 import (
 	"context"
 	"errors"
-	"sort"
+	"fmt"
+	"slices"
 	"time"
 	"unicode"
 
@@ -47,7 +48,7 @@ func (s *Service) Expire(ctx context.Context) (ExpireResult, error) {
 		for kind := range s.Settings.KindWindows {
 			overrideKinds = append(overrideKinds, string(kind))
 		}
-		sort.Strings(overrideKinds)
+		slices.Sort(overrideKinds)
 		for _, kind := range overrideKinds {
 			overrideCutoffs = append(overrideCutoffs, now.Add(-s.Settings.WindowFor(learning.Kind(kind))-s.Settings.Grace))
 		}
@@ -100,7 +101,10 @@ func (s *Service) Expire(ctx context.Context) (ExpireResult, error) {
 		}
 		return nil
 	})
-	return res, err
+	if err != nil {
+		return res, fmt.Errorf("expire candidates: %w", err)
+	}
+	return res, nil
 }
 
 // DismissReasons are the stable codes an operator may record.
@@ -109,12 +113,7 @@ func DismissReasons() []string {
 }
 
 func validDismissReason(code string) bool {
-	for _, r := range DismissReasons() {
-		if r == code {
-			return true
-		}
-	}
-	return false
+	return slices.Contains(DismissReasons(), code)
 }
 
 // Dismiss records an operator decision that a candidate is not worth a gap.
@@ -168,7 +167,10 @@ func (s *Service) Dismiss(ctx context.Context, id, operator, reason, note string
 	if errors.As(err, &pgErr) && pgErr.Code == "42501" {
 		return ErrOperatorRequired
 	}
-	return err
+	if err != nil {
+		return fmt.Errorf("dismiss candidate: %w", err)
+	}
+	return nil
 }
 
 // Status is the operator view of the detector. Counts come from stored rows,
@@ -222,33 +224,22 @@ func (s *Service) Status(ctx context.Context) (Status, error) {
 		st.LagSeconds = max(int64(now.Sub(*backlog.OldestReceived).Seconds()), 0)
 	}
 	err = s.DB.WithWorkspace(ctx, s.WorkspaceID, func(ctx context.Context, tx pgx.Tx) error {
-		for query, into := range map[string]map[string]int64{
-			`SELECT status, count(*) FROM learning_candidates WHERE workspace_id=$1 GROUP BY status`: st.Candidates,
-			`SELECT kind, count(*) FROM learning_candidates WHERE workspace_id=$1 GROUP BY kind`:     st.CandidatesKind,
-			`SELECT state, count(*) FROM candidate_gap_links WHERE workspace_id=$1 GROUP BY state`:   st.Links,
+		for _, c := range []struct {
+			query string
+			into  map[string]int64
+		}{
+			{`SELECT status, count(*) FROM learning_candidates WHERE workspace_id=$1 GROUP BY status`, st.Candidates},
+			{`SELECT kind, count(*) FROM learning_candidates WHERE workspace_id=$1 GROUP BY kind`, st.CandidatesKind},
+			{`SELECT state, count(*) FROM candidate_gap_links WHERE workspace_id=$1 GROUP BY state`, st.Links},
 		} {
-			rows, err := tx.Query(ctx, query, s.WorkspaceID)
-			if err != nil {
-				return err
-			}
-			for rows.Next() {
-				var key string
-				var n int64
-				if err := rows.Scan(&key, &n); err != nil {
-					rows.Close()
-					return err
-				}
-				into[key] = n
-			}
-			rows.Close()
-			if err := rows.Err(); err != nil {
+			if err := countInto(ctx, tx, c.query, s.WorkspaceID, c.into); err != nil {
 				return err
 			}
 		}
 		return nil
 	})
 	if err != nil {
-		return st, err
+		return st, fmt.Errorf("count candidates and links: %w", err)
 	}
 	backlogGaps, remaining, err := s.backlog(ctx)
 	if err != nil {
@@ -266,4 +257,22 @@ func ParseFilter(status, kind string) (ListFilter, error) {
 		return ListFilter{}, ErrInvalidInput
 	}
 	return f, nil
+}
+
+// countInto runs a "key, count" query and stores each row in into.
+func countInto(ctx context.Context, tx pgx.Tx, query, workspace string, into map[string]int64) error {
+	rows, err := tx.Query(ctx, query, workspace)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var key string
+		var n int64
+		if err := rows.Scan(&key, &n); err != nil {
+			return err
+		}
+		into[key] = n
+	}
+	return rows.Err()
 }

@@ -1,12 +1,13 @@
 package retrieval
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
 	"path"
 	"regexp"
-	"sort"
+	"slices"
 	"strings"
 	"unicode"
 
@@ -62,7 +63,7 @@ func (e Engine) Context(ctx context.Context, src Source, req ContextRequest) (Co
 	}
 	r, err := e.rank(ctx, src, req.Query, req.Types, req.Domain, req.TaskKind, req.ReleaseSessionID)
 	if err != nil {
-		return ContextBundle{}, err
+		return ContextBundle{}, fmt.Errorf("rank context: %w", err)
 	}
 	b := ContextBundle{
 		ReleaseSHA: r.release.SHA, ReleaseID: r.release.ID, ReleaseSessionID: r.release.SessionID,
@@ -99,11 +100,11 @@ func (e Engine) Context(ctx context.Context, src Source, req ContextRequest) (Co
 			continue
 		}
 		if err := a.considerWithCaveats(ctx, caveats, c.hit, ReasonMatch); err != nil {
-			return ContextBundle{}, err
+			return ContextBundle{}, fmt.Errorf("assemble context: %w", err)
 		}
 	}
 	if err := e.references(ctx, src, a, req); err != nil {
-		return ContextBundle{}, err
+		return ContextBundle{}, fmt.Errorf("context references: %w", err)
 	}
 	a.finish(src.PolicyVersion())
 	return a.bundle, e.record(ctx, src, req.Query, a)
@@ -211,7 +212,7 @@ func (c *caveatReader) read(ctx context.Context, uris []string) error {
 		c.got[h.URI] = append(c.got[h.URI], h)
 	}
 	for _, u := range uris {
-		sort.SliceStable(c.got[u], func(i, j int) bool { return c.got[u][i].Ordinal < c.got[u][j].Ordinal })
+		slices.SortStableFunc(c.got[u], func(a, b index.SectionHit) int { return cmp.Compare(a.Ordinal, b.Ordinal) })
 	}
 	return nil
 }
@@ -268,10 +269,8 @@ type assembler struct {
 const widestStatus = StatusConflicting
 
 func appendUnique(list []string, v string) []string {
-	for _, x := range list {
-		if x == v {
-			return list
-		}
+	if slices.Contains(list, v) {
+		return list
 	}
 	return append(list, v)
 }
@@ -288,7 +287,7 @@ func (a *assembler) item(h index.SectionHit, reason string) ContextItem {
 			}
 		}
 	}
-	sort.Strings(warnings)
+	slices.Sort(warnings)
 	// Text stays the exact cited bytes. A section cut from a code block larger
 	// than a section carries the fence lines a reader renders around it.
 	before, after := sections.Wrap(h.Text, h.Fence)
@@ -454,7 +453,7 @@ func (e Engine) references(ctx context.Context, src Source, a *assembler, req Co
 			}
 		}
 	}
-	sort.Strings(uris)
+	slices.Sort(uris)
 	if len(uris) > maxReferences {
 		a.omitted += len(uris) - maxReferences
 		uris = uris[:maxReferences]
@@ -511,8 +510,8 @@ func resolveLink(prefix, dir, target string) (string, bool) {
 		target = target[:i]
 	}
 	var clean string
-	if strings.HasPrefix(target, "/") {
-		clean = path.Clean(strings.TrimPrefix(target, "/"))
+	if after, ok := strings.CutPrefix(target, "/"); ok {
+		clean = path.Clean(after)
 	} else {
 		clean = path.Clean(path.Join(dir, target))
 	}
@@ -556,12 +555,12 @@ func (a *assembler) finish(policyVersion string) {
 			b.Warnings = appendUnique(b.Warnings, "no-supported-context")
 		}
 	}
-	sort.Strings(b.Warnings)
+	slices.Sort(b.Warnings)
 	b.OmittedCount = a.omitted
 	// BudgetUsed is the estimate of the bundle that carries it: find the value
 	// that is its own estimate.
 	n := 0
-	for i := 0; i < 4; i++ {
+	for range 4 {
 		b.BudgetUsed = n
 		m := jsonTokens(*b)
 		if m == n {

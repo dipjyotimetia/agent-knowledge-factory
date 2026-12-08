@@ -51,7 +51,7 @@ func (s Store) CuratorScope(ctx context.Context, in Input) (experience, feedback
 		}
 		return rows.Err()
 	})
-	return experience, feedback, err
+	return experience, feedback, wrap("read curator scope", err)
 }
 
 // EvidenceSnapshots maps each attempt evidence id to its snapshot id.
@@ -75,7 +75,7 @@ func (s Store) EvidenceSnapshots(ctx context.Context, in Input) (map[string]stri
 		}
 		return rows.Err()
 	})
-	return out, err
+	return out, wrap("read evidence snapshots", err)
 }
 
 // ReadExperience returns a sanitised summary of one event linked to the gap.
@@ -107,7 +107,7 @@ func (s Store) ReadExperience(ctx context.Context, in Input, id string) (curator
 		view.KnowledgeURIs, err = experience.EventKnowledgeURIs(ctx, tx, s.Workspace, id, 10)
 		return err
 	})
-	return view, err
+	return view, wrap("read experience", err)
 }
 
 // ReadFeedback returns one feedback observation reserved for the attempt with
@@ -132,7 +132,7 @@ func (s Store) ReadFeedback(ctx context.Context, in Input, id string) (curator.F
 		}
 		return err
 	})
-	return view, err
+	return view, wrap("read feedback", err)
 }
 
 // WithdrawnPaths lists the files of a release that must not reach a model:
@@ -152,5 +152,5 @@ func (s Store) WithdrawnPaths(ctx context.Context, releaseID string) ([]string, 
 		out, err = index.WithdrawnPaths(ctx, tx, s.Workspace, releaseID)
 		return err
 	})
-	return out, err
+	return out, wrap("list withdrawn paths", err)
 }

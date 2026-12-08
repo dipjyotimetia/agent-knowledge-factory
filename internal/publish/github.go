@@ -73,7 +73,7 @@ func (g *GitHub) BranchFiles(ctx context.Context, branch string) (map[string]str
 // from WithTreeCache, a Git tree already read is not downloaded again.
 func (g *GitHub) Tree(ctx context.Context, sha string) (map[string]string, error) {
 	if !validSHA(sha) {
-		return nil, fmt.Errorf("refusing to read a tree that is not a commit SHA")
+		return nil, errors.New("refusing to read a tree that is not a commit SHA")
 	}
 	commit, err := g.getJSON(ctx, http.MethodGet, g.repoPath("/git/commits/"+sha), nil)
 	if err != nil {

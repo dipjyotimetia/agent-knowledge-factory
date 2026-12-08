@@ -53,7 +53,7 @@ func flakyServer(t *testing.T, failures int32, respond func(http.ResponseWriter)
 
 func TestGETRetriesServerErrorsWithBackoff(t *testing.T) {
 	client, calls, sleeps := flakyServer(t, 2, func(w http.ResponseWriter) { w.WriteHeader(http.StatusBadGateway) })
-	head, err := client.DefaultHead(context.Background())
+	head, err := client.DefaultHead(t.Context())
 	if err != nil || head != strings.Repeat("a", 40) || calls.Load() != 3 {
 		t.Fatalf("head=%q err=%v calls=%d", head, err, calls.Load())
 	}
@@ -67,12 +67,12 @@ func TestGETGivesUpAfterMaxRetries(t *testing.T) {
 	client, calls, _ := flakyServer(t, 100, func(w http.ResponseWriter) { w.WriteHeader(http.StatusServiceUnavailable) })
 	client.Limits = config.Forge{MaxRetries: 2}
 	var httpErr *HTTPError
-	if _, err := client.DefaultHead(context.Background()); !errors.As(err, &httpErr) || httpErr.Status != http.StatusServiceUnavailable || calls.Load() != 3 {
+	if _, err := client.DefaultHead(t.Context()); !errors.As(err, &httpErr) || httpErr.Status != http.StatusServiceUnavailable || calls.Load() != 3 {
 		t.Fatalf("err=%v calls=%d", err, calls.Load())
 	}
 	client.Limits = config.Forge{RetriesDisabled: true}
 	calls.Store(0)
-	if _, err := client.DefaultHead(context.Background()); err == nil || calls.Load() != 1 {
+	if _, err := client.DefaultHead(t.Context()); err == nil || calls.Load() != 1 {
 		t.Fatalf("retries disabled: err=%v calls=%d", err, calls.Load())
 	}
 }
@@ -82,7 +82,7 @@ func TestRateLimitHonoursRetryAfter(t *testing.T) {
 		w.Header().Set("Retry-After", "7")
 		w.WriteHeader(http.StatusTooManyRequests)
 	})
-	if _, err := client.DefaultHead(context.Background()); err != nil || calls.Load() != 2 {
+	if _, err := client.DefaultHead(t.Context()); err != nil || calls.Load() != 2 {
 		t.Fatalf("err=%v calls=%d", err, calls.Load())
 	}
 	if delays := sleeps.all(); len(delays) != 1 || delays[0] != 7*time.Second {
@@ -97,7 +97,7 @@ func TestSecondaryRateLimitWaitsForReset(t *testing.T) {
 		w.Header().Set("X-RateLimit-Reset", strconv.FormatInt(reset, 10))
 		w.WriteHeader(http.StatusForbidden)
 	})
-	if _, err := client.DefaultHead(context.Background()); err != nil || calls.Load() != 2 {
+	if _, err := client.DefaultHead(t.Context()); err != nil || calls.Load() != 2 {
 		t.Fatalf("err=%v calls=%d", err, calls.Load())
 	}
 	if delays := sleeps.all(); len(delays) != 1 || delays[0] != 21*time.Second {
@@ -108,7 +108,7 @@ func TestSecondaryRateLimitWaitsForReset(t *testing.T) {
 		w.WriteHeader(http.StatusForbidden)
 		_, _ = w.Write([]byte(`{"message":"You have exceeded a secondary rate limit."}`))
 	})
-	if _, err := client.DefaultHead(context.Background()); err != nil || calls.Load() != 2 || sleeps.all()[0] != secondaryLimitWait {
+	if _, err := client.DefaultHead(t.Context()); err != nil || calls.Load() != 2 || sleeps.all()[0] != secondaryLimitWait {
 		t.Fatalf("err=%v calls=%d delays=%v", err, calls.Load(), sleeps.all())
 	}
 }
@@ -118,14 +118,14 @@ func TestPermissionDeniedAndLongWaitsAreNotRetried(t *testing.T) {
 		w.WriteHeader(http.StatusForbidden)
 		_, _ = w.Write([]byte(`{"message":"Resource not accessible by integration"}`))
 	})
-	if _, err := client.DefaultHead(context.Background()); err == nil || calls.Load() != 1 {
+	if _, err := client.DefaultHead(t.Context()); err == nil || calls.Load() != 1 {
 		t.Fatalf("plain 403 retried: err=%v calls=%d", err, calls.Load())
 	}
 	client, calls, sleeps := flakyServer(t, 1, func(w http.ResponseWriter) {
 		w.Header().Set("Retry-After", "3600")
 		w.WriteHeader(http.StatusTooManyRequests)
 	})
-	if _, err := client.DefaultHead(context.Background()); err == nil || calls.Load() != 1 || len(sleeps.all()) != 0 {
+	if _, err := client.DefaultHead(t.Context()); err == nil || calls.Load() != 1 || len(sleeps.all()) != 0 {
 		t.Fatalf("wait past MaxRetryWait: err=%v calls=%d sleeps=%v", err, calls.Load(), sleeps.all())
 	}
 }
@@ -133,7 +133,7 @@ func TestPermissionDeniedAndLongWaitsAreNotRetried(t *testing.T) {
 func TestRetryWaitStopsOnContextCancel(t *testing.T) {
 	client, calls, _ := flakyServer(t, 100, func(w http.ResponseWriter) { w.WriteHeader(http.StatusBadGateway) })
 	client.sleep = nil
-	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
+	ctx, cancel := context.WithTimeout(t.Context(), 50*time.Millisecond)
 	defer cancel()
 	start := time.Now()
 	if _, err := client.DefaultHead(ctx); !errors.Is(err, context.DeadlineExceeded) || time.Since(start) > 2*time.Second {
@@ -149,7 +149,7 @@ func TestPOSTIsNeverRetried(t *testing.T) {
 			w.Header().Set("Retry-After", "1")
 			w.WriteHeader(status)
 		})
-		_, err := client.getJSON(context.Background(), http.MethodPost, client.repoPath("/pulls"), map[string]string{"title": "t"})
+		_, err := client.getJSON(t.Context(), http.MethodPost, client.repoPath("/pulls"), map[string]string{"title": "t"})
 		if err == nil || calls.Load() != 1 || len(sleeps.all()) != 0 {
 			t.Fatalf("status %d: err=%v calls=%d", status, err, calls.Load())
 		}

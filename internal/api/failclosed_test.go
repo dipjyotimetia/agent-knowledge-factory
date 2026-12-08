@@ -41,7 +41,7 @@ func Test37G_AuthlessControlAPIDeniesEveryProtectedRoute(t *testing.T) {
 	}
 	// Health stays open for the process manager.
 	rec := httptest.NewRecorder()
-	h.ServeHTTP(rec, httptest.NewRequest("GET", "/healthz", nil))
+	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/healthz", nil))
 	if rec.Code != http.StatusOK {
 		t.Fatalf("healthz = %d", rec.Code)
 	}
@@ -52,7 +52,7 @@ func Test37E_ReadyzReportsMCPStatus(t *testing.T) {
 	srv := api.New(nil, readyFunc(func(context.Context) error { return nil }), nil, nil)
 	read := func() map[string]string {
 		rec := httptest.NewRecorder()
-		srv.Handler().ServeHTTP(rec, httptest.NewRequest("GET", "/readyz", nil))
+		srv.Handler().ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/readyz", nil))
 		var body map[string]string
 		if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
 			t.Fatal(err)

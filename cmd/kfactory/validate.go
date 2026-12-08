@@ -1,6 +1,7 @@
 package main
 
 import (
+	"errors"
 	"fmt"
 	"path/filepath"
 
@@ -67,7 +68,7 @@ checks them against the workspace's registered sources.`,
 				}
 			}
 			if !ok {
-				return fmt.Errorf("validation failed")
+				return errors.New("validation failed")
 			}
 			fmt.Fprintf(cmd.OutOrStdout(), "valid: %d concepts, %d skills, %d data-access contracts\n",
 				len(bundle.Concepts), len(loaded), len(contracts.Contracts))

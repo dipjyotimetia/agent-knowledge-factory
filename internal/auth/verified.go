@@ -58,8 +58,7 @@ func unavailable(reason string) error { return &TokenError{Reason: reason, kind:
 
 // Reason returns the stable reason of a verification error.
 func Reason(err error) string {
-	var te *TokenError
-	if errors.As(err, &te) {
+	if te, ok := errors.AsType[*TokenError](err); ok {
 		return te.Reason
 	}
 	return "unknown"

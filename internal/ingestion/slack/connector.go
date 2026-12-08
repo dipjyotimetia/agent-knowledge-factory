@@ -129,7 +129,7 @@ func (c *Connector) call(ctx context.Context, method string, q url.Values) (enve
 	u.RawQuery = q.Encode()
 	resp, err := c.client.Do(ctx, safehttp.Request{URL: &u, Bearer: c.cfg.Token, Header: http.Header{"Accept": {"application/json"}}})
 	if err != nil {
-		return envelope{}, mapErr(err)
+		return envelope{}, ingestion.MapTransportErr(err)
 	}
 	switch {
 	case resp.Status == http.StatusUnauthorized:
@@ -171,21 +171,6 @@ func (c *Connector) call(ctx context.Context, method string, q url.Values) (enve
 // denial, as it did when it was ErrNotFound.
 var errChannelGone = fmt.Errorf("%w: channel not readable", ingestion.ErrUnauthorized)
 
-func mapErr(err error) error {
-	var rl *safehttp.RateLimitError
-	switch {
-	case errors.As(err, &rl):
-		return ingestion.ErrRateLimited
-	case errors.Is(err, safehttp.ErrNotAllowed):
-		return fmt.Errorf("%w: %w", ingestion.ErrNotAllowlisted, err)
-	case errors.Is(err, safehttp.ErrTooLarge):
-		return fmt.Errorf("%w: response size", ingestion.ErrContentRejected)
-	case errors.Is(err, ingestion.ErrBudgetExhausted), errors.Is(err, context.Canceled), errors.Is(err, context.DeadlineExceeded):
-		return err
-	}
-	return fmt.Errorf("%w: %w", ingestion.ErrUnavailable, err)
-}
-
 func (c *Connector) location(ts string) string { return "slack://" + c.cfg.Channel + "/" + ts }
 
 func (c *Connector) readMessage(ctx context.Context, ts string) (message, error) {
@@ -209,7 +194,7 @@ func (c *Connector) readMessage(ctx context.Context, ts string) (message, error)
 func (c *Connector) readReply(ctx context.Context, ts string) (message, error) {
 	cursor := ""
 	seen := map[string]struct{}{}
-	for pages := 0; pages < 50; pages++ {
+	for range 50 {
 		q := url.Values{"channel": {c.cfg.Channel}, "ts": {ts}, "limit": {"200"}}
 		if cursor != "" {
 			q.Set("cursor", cursor)
@@ -245,7 +230,7 @@ func (c *Connector) listReplies(ctx context.Context, threadTS, oldest string, li
 	var out []message
 	cursor := ""
 	seen := map[string]struct{}{}
-	for pages := 0; pages < 50; pages++ {
+	for range 50 {
 		q := url.Values{"channel": {c.cfg.Channel}, "ts": {threadTS}, "limit": {strconv.Itoa(limit)}}
 		if oldest != "" {
 			q.Set("oldest", oldest)
@@ -279,7 +264,7 @@ func (c *Connector) listReplies(ctx context.Context, threadTS, oldest string, li
 // only when a whole scan finishes. A page cursor and max-seen live only
 // inside a scan.
 type cursor struct {
-	hw, page, max string
+	hw, page, maxTS string
 }
 
 func parseCursor(raw ingestion.Cursor) (cursor, error) {
@@ -290,13 +275,13 @@ func parseCursor(raw ingestion.Cursor) (cursor, error) {
 	if len(parts) != 3 {
 		return cursor{}, ingestion.ErrNotAllowlisted
 	}
-	cur := cursor{hw: parts[0], max: parts[2]}
+	cur := cursor{hw: parts[0], maxTS: parts[2]}
 	page, err := url.QueryUnescape(parts[1])
 	if err != nil {
 		return cursor{}, ingestion.ErrNotAllowlisted
 	}
 	cur.page = page
-	for _, ts := range []string{cur.hw, cur.max} {
+	for _, ts := range []string{cur.hw, cur.maxTS} {
 		if ts != "" && ts != "0" && !tsPattern.MatchString(ts) {
 			return cursor{}, ingestion.ErrNotAllowlisted
 		}
@@ -304,7 +289,7 @@ func parseCursor(raw ingestion.Cursor) (cursor, error) {
 	return cur, nil
 }
 
-func (c cursor) String() string { return c.hw + ";" + url.QueryEscape(c.page) + ";" + c.max }
+func (c cursor) String() string { return c.hw + ";" + url.QueryEscape(c.page) + ";" + c.maxTS }
 
 func tsFloat(ts string) float64 {
 	f, _ := strconv.ParseFloat(ts, 64)
@@ -376,8 +361,9 @@ func (c *Connector) Discover(ctx context.Context, _ ingestion.Scope, raw ingesti
 	if err != nil {
 		return ingestion.ChangePage{}, err
 	}
-	out := ingestion.ChangePage{Full: false, ListsAll: false}
-	maxSeen := cur.max
+	// Full and ListsAll stay false: history is never a complete listing.
+	out := ingestion.ChangePage{}
+	maxSeen := cur.maxTS
 	seen := map[string]struct{}{}
 	add := func(m message) {
 		if tsPattern.MatchString(m.TS) {
@@ -415,7 +401,7 @@ func (c *Connector) Discover(ctx context.Context, _ ingestion.Scope, raw ingesti
 	}
 	if env.HasMore && env.Meta.Next != "" {
 		out.More = true
-		out.Next = ingestion.Cursor(cursor{hw: cur.hw, page: env.Meta.Next, max: maxSeen}.String())
+		out.Next = ingestion.Cursor(cursor{hw: cur.hw, page: env.Meta.Next, maxTS: maxSeen}.String())
 		return out, nil
 	}
 	newHW := laterTS(cur.hw, maxSeen)
@@ -537,20 +523,12 @@ func (c *Connector) Permissions(ctx context.Context, _ ingestion.SourceRef) (ing
 	state := ingestion.PermissionState{CheckedAt: c.now()}
 	env, err := c.call(ctx, "conversations.info", url.Values{"channel": {c.cfg.Channel}})
 	switch {
-	case err == nil && (env.Channel.IsExtShared || env.Channel.IsPendingExtShared || env.Channel.IsShared):
+	case err != nil:
+		return ingestion.ClassifyPermission(state, err, errors.Is(err, ingestion.ErrNotFound) || errors.Is(err, errChannelGone))
+	case env.Channel.IsExtShared || env.Channel.IsPendingExtShared || env.Channel.IsShared:
 		state.Status, state.Proof, state.Code = ingestion.PermissionDenied, ingestion.ProofProvider, "externally-shared"
-	case err == nil:
-		state.Status, state.Proof, state.Code = ingestion.PermissionGranted, ingestion.ProofNone, "reachable"
-	case errors.Is(err, ingestion.ErrRateLimited), errors.Is(err, ingestion.ErrBudgetExhausted),
-		errors.Is(err, context.Canceled), errors.Is(err, context.DeadlineExceeded):
-		// Transient: never a denial, whatever else the error wraps.
-		return state, err
-	case errors.Is(err, ingestion.ErrNotFound), errors.Is(err, errChannelGone):
-		state.Status, state.Proof, state.Code = ingestion.PermissionDenied, ingestion.ProofProvider, "not-found"
-	case errors.Is(err, ingestion.ErrUnauthorized):
-		return state, err
 	default:
-		state.Status, state.Proof, state.Code = ingestion.PermissionUnknown, ingestion.ProofNone, "unreachable"
+		state.Status, state.Proof, state.Code = ingestion.PermissionGranted, ingestion.ProofNone, "reachable"
 	}
 	return state, nil
 }

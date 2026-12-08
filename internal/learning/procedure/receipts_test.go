@@ -1,7 +1,6 @@
 package procedure_test
 
 import (
-	"context"
 	"os"
 	"testing"
 	"time"
@@ -28,7 +27,7 @@ func setApproval(t *testing.T, r *rig, id, approval string) {
 
 func receipt(t *testing.T, r *rig) *procedure.Receipt {
 	t.Helper()
-	d, err := r.store.Detail(context.Background(), r.list(t)[0].ID)
+	d, err := r.store.Detail(t.Context(), r.list(t)[0].ID)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -45,7 +44,7 @@ func Test30EReceiptFollowsTheProposalFromProposalToMerge(t *testing.T) {
 	r.drain(t)
 	r.dispatch(t)
 	gapID := r.starter.calls()[0]
-	ctx := context.Background()
+	ctx := t.Context()
 	now := r.discClock.now()
 	res, err := r.store.SyncReceipts(ctx, now)
 	if err != nil || res.Created != 1 {
@@ -117,7 +116,7 @@ func Test30EReviewerRejectionAndAbstentionProduceNoSkill(t *testing.T) {
 			r.drain(t)
 			r.dispatch(t)
 			proposalFor(t, r, r.starter.calls()[0], tc.decision, tc.approval)
-			if _, err := r.store.SyncReceipts(context.Background(), r.discClock.now()); err != nil {
+			if _, err := r.store.SyncReceipts(t.Context(), r.discClock.now()); err != nil {
 				t.Fatal(err)
 			}
 			if rc := receipt(t, r); rc.Status != tc.want {
@@ -164,12 +163,12 @@ func Test30CEligibleCandidateRecordsOverlappingApprovedSkills(t *testing.T) {
 	}
 	r.ingest(t, mk("a", 10), mk("b", 20), mk("c", 30))
 	r.drain(t)
-	d, err := r.store.Detail(context.Background(), r.list(t)[0].ID)
+	d, err := r.store.Detail(t.Context(), r.list(t)[0].ID)
 	if err != nil || len(d.ExistingSkillRefs) != 1 || d.ExistingSkillRefs[0] != "kb://banking/skills/movement-event-dedupe" {
 		t.Fatalf("existing refs = %+v %v", d.ExistingSkillRefs, err)
 	}
 	r.dispatch(t)
-	gap, err := r.gaps.Status(context.Background(), r.ws, r.starter.calls()[0])
+	gap, err := r.gaps.Status(t.Context(), r.ws, r.starter.calls()[0])
 	if err != nil {
 		t.Fatal(err)
 	}

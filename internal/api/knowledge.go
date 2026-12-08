@@ -157,8 +157,7 @@ func (s *Server) context(w http.ResponseWriter, r *http.Request) {
 	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxContextBody))
 	dec.DisallowUnknownFields()
 	if err := dec.Decode(&req); err != nil {
-		var tooLarge *http.MaxBytesError
-		if errors.As(err, &tooLarge) {
+		if _, ok := errors.AsType[*http.MaxBytesError](err); ok {
 			writeCoded(w, http.StatusRequestEntityTooLarge, "payload_too_large", "request body is too large")
 			return
 		}

@@ -2,6 +2,7 @@ package dataaccess
 
 import (
 	"fmt"
+	"strconv"
 	"strings"
 )
 
@@ -44,7 +45,7 @@ func (c Contract) NormativeFields() []Field {
 	}
 	collectEnums(c.Access.ParameterSchema, p+"access.parameter_schema", &out)
 	if c.Freshness.MaxAgeSeconds != nil {
-		add(p+"freshness.max_age_seconds", fmt.Sprint(*c.Freshness.MaxAgeSeconds))
+		add(p+"freshness.max_age_seconds", strconv.Itoa(*c.Freshness.MaxAgeSeconds))
 	}
 	add(p+"validation.contract_ref", c.Validation.ContractRef)
 	add(p+"validation.revision", c.Validation.Revision)

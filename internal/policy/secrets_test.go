@@ -117,3 +117,19 @@ func TestSecretRuleCoverage(t *testing.T) {
 		}
 	}
 }
+
+func TestHasSecretAgreesWithScanSecrets(t *testing.T) {
+	for _, text := range []string{
+		"plain text",
+		"[redacted]",
+		"token=abcdefgh12345678",
+		"the key is AKIAIOSFODNN7EXAMPLE",
+	} {
+		if got, want := HasSecret(text), len(ScanSecrets("f", text)) > 0; got != want {
+			t.Errorf("HasSecret(%q)=%v, ScanSecrets found %v", text, got, want)
+		}
+	}
+	if !HasSecret("the key is AKIAIOSFODNN7EXAMPLE") {
+		t.Error("an access key was not detected")
+	}
+}

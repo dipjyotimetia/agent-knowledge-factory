@@ -13,9 +13,12 @@
 package telemetry
 
 import (
+	"bytes"
+	"cmp"
 	"fmt"
 	"io"
-	"sort"
+	"maps"
+	"slices"
 	"strings"
 	"sync"
 )
@@ -111,7 +114,7 @@ func (g *Gauge) Set(v float64, values ...string) {
 // NewHistogram registers a histogram with ascending bucket upper bounds.
 func (r *Registry) NewHistogram(name, help string, bounds []float64, labels ...Label) *Histogram {
 	b := append([]float64(nil), bounds...)
-	sort.Float64s(b)
+	slices.Sort(b)
 	return &Histogram{r.add(name, help, labels, b)}
 }
 
@@ -152,6 +155,9 @@ func (c *Counter) Add(n uint64, values ...string) {
 
 // Value returns the count of one series. It is for tests.
 func (c *Counter) Value(values ...string) uint64 {
+	if c == nil {
+		return 0
+	}
 	c.i.mu.Lock()
 	defer c.i.mu.Unlock()
 	return c.i.resolve(values).n
@@ -176,6 +182,9 @@ func (h *Histogram) Observe(v float64, values ...string) {
 
 // Count returns the number of observations of one series. It is for tests.
 func (h *Histogram) Count(values ...string) uint64 {
+	if h == nil {
+		return 0
+	}
 	h.i.mu.Lock()
 	defer h.i.mu.Unlock()
 	return h.i.resolve(values).n
@@ -202,7 +211,7 @@ func (r *Registry) WriteText(w io.Writer) error {
 	r.mu.Lock()
 	instruments := append([]*instrument(nil), r.instruments...)
 	r.mu.Unlock()
-	sort.Slice(instruments, func(a, b int) bool { return instruments[a].name < instruments[b].name })
+	slices.SortFunc(instruments, func(a, b *instrument) int { return cmp.Compare(a.name, b.name) })
 	for _, i := range instruments {
 		if err := i.write(w); err != nil {
 			return err
@@ -211,7 +220,17 @@ func (r *Registry) WriteText(w io.Writer) error {
 	return nil
 }
 
+// write renders the instrument into a buffer under its lock and writes the
+// buffer after unlocking, so a slow scraper never blocks Add or Observe.
 func (i *instrument) write(w io.Writer) error {
+	var buf bytes.Buffer
+	i.render(&buf)
+	_, err := w.Write(buf.Bytes())
+	return err
+}
+
+// render formats the instrument. The caller must not hold i.mu.
+func (i *instrument) render(buf *bytes.Buffer) {
 	i.mu.Lock()
 	defer i.mu.Unlock()
 	kind := "counter"
@@ -220,39 +239,23 @@ func (i *instrument) write(w io.Writer) error {
 	} else if i.bounds != nil {
 		kind = "histogram"
 	}
-	if _, err := fmt.Fprintf(w, "# HELP %s %s\n# TYPE %s %s\n", i.name, i.help, i.name, kind); err != nil {
-		return err
-	}
-	keys := make([]string, 0, len(i.series))
-	for k := range i.series {
-		keys = append(keys, k)
-	}
-	sort.Strings(keys)
-	for _, k := range keys {
+	fmt.Fprintf(buf, "# HELP %s %s\n# TYPE %s %s\n", i.name, i.help, i.name, kind)
+	for _, k := range slices.Sorted(maps.Keys(i.series)) {
 		s := i.series[k]
 		labels := i.labelText(s.values, "")
 		if i.gauge {
-			if _, err := fmt.Fprintf(w, "%s%s %g\n", i.name, labels, s.sum); err != nil {
-				return err
-			}
+			fmt.Fprintf(buf, "%s%s %g\n", i.name, labels, s.sum)
 			continue
 		}
 		if i.bounds == nil {
-			if _, err := fmt.Fprintf(w, "%s%s %d\n", i.name, labels, s.n); err != nil {
-				return err
-			}
+			fmt.Fprintf(buf, "%s%s %d\n", i.name, labels, s.n)
 			continue
 		}
 		for n, bound := range i.bounds {
-			if _, err := fmt.Fprintf(w, "%s_bucket%s %d\n", i.name, i.labelText(s.values, fmt.Sprintf("le=%q", fmt.Sprint(bound))), s.buckets[n]); err != nil {
-				return err
-			}
+			fmt.Fprintf(buf, "%s_bucket%s %d\n", i.name, i.labelText(s.values, fmt.Sprintf("le=%q", fmt.Sprint(bound))), s.buckets[n])
 		}
-		if _, err := fmt.Fprintf(w, "%s_bucket%s %d\n%s_sum%s %g\n%s_count%s %d\n", i.name, i.labelText(s.values, `le="+Inf"`), s.n, i.name, labels, s.sum, i.name, labels, s.n); err != nil {
-			return err
-		}
+		fmt.Fprintf(buf, "%s_bucket%s %d\n%s_sum%s %g\n%s_count%s %d\n", i.name, i.labelText(s.values, `le="+Inf"`), s.n, i.name, labels, s.sum, i.name, labels, s.n)
 	}
-	return nil
 }
 
 func (i *instrument) labelText(values []string, extra string) string {

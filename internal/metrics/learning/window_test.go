@@ -1,7 +1,6 @@
 package learning_test
 
 import (
-	"context"
 	"errors"
 	"strings"
 	"testing"
@@ -117,11 +116,11 @@ func Test36BTimezonesResolveToUTC(t *testing.T) {
 		}
 		got.AsOf = r.fx.Window.AsOf
 		utc.AsOf = r.fx.Window.AsOf
-		rep, err := r.service().Compute(context.Background(), got)
+		rep, err := r.service().Compute(t.Context(), got)
 		if err != nil {
 			t.Fatal(err)
 		}
-		want, err := r.service().Compute(context.Background(), utc)
+		want, err := r.service().Compute(t.Context(), utc)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -257,8 +256,8 @@ func Test36BCensoredRecurrenceIsNotNonRecurrence(t *testing.T) {
 		elapsed, recurred, censored int64
 		value                       *float64
 	}{
-		{"all but one window elapsed", "2026-12-20T00:00:00Z", 4, 1, 1, f(0.25)},
-		{"two windows elapsed", "2026-12-05T00:00:00Z", 2, 1, 3, f(0.5)},
+		{"all but one window elapsed", "2026-12-20T00:00:00Z", 4, 1, 1, new(0.25)},
+		{"two windows elapsed", "2026-12-05T00:00:00Z", 2, 1, 3, new(0.5)},
 		{"none elapsed: null, not zero", "2026-11-25T00:00:00Z", 0, 0, 5, nil},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -276,8 +275,6 @@ func Test36BCensoredRecurrenceIsNotNonRecurrence(t *testing.T) {
 		})
 	}
 }
-
-func f(v float64) *float64 { return &v }
 
 // 36-B and 36-F: range limits and validation errors are typed, carry stable codes
 // and fixed messages, and never echo the input.
@@ -339,7 +336,7 @@ func Test36BRangeLimitsAndValidation(t *testing.T) {
 	}
 	// Compute validates too, so a caller that builds Params by hand cannot skip it.
 	r := newRig(t, 60)
-	if _, err := r.service().Compute(context.Background(), learning.Params{From: at("2026-01-01T00:00:00Z"), To: at("2026-06-01T00:00:00Z")}); !errors.Is(err, learning.ErrInvalid) {
+	if _, err := r.service().Compute(t.Context(), learning.Params{From: at("2026-01-01T00:00:00Z"), To: at("2026-06-01T00:00:00Z")}); !errors.Is(err, learning.ErrInvalid) {
 		t.Errorf("an over-long window must be refused by the service: %v", err)
 	}
 }

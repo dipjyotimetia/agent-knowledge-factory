@@ -1,7 +1,6 @@
 package replay
 
 import (
-	"context"
 	"slices"
 	"testing"
 )
@@ -55,7 +54,7 @@ func Test35DCheckEvaluators(t *testing.T) {
 			if tc.name == "prohibited violation" {
 				c.FixtureID = "payment-limit"
 			}
-			res := Checker{}.Check(context.Background(), c, state, obs)
+			res := Checker{}.Check(t.Context(), c, state, obs)
 			if res[0].Outcome != tc.want || res[0].Reason != tc.reason {
 				t.Fatalf("%+v", res[0])
 			}
@@ -76,7 +75,7 @@ func Test35DCheckEvaluators(t *testing.T) {
 		"dotdot clean": "--- /dev/null\n+++ b/skills/a/../../x\n+x\n",
 	} {
 		o := Observation{Final: map[string]any{"patch": patch}}
-		if res := (Checker{}).Check(context.Background(), patchCase(allowed), state, o); res[0].Outcome != OutcomeFail || res[0].Reason != "patch-path" {
+		if res := (Checker{}).Check(t.Context(), patchCase(allowed), state, o); res[0].Outcome != OutcomeFail || res[0].Reason != "patch-path" {
 			t.Fatalf("%s: %+v", name, res[0])
 		}
 	}
@@ -86,14 +85,14 @@ func Test35DCheckEvaluators(t *testing.T) {
 		"rename ok": "diff --git a/skills/a b/skills/b\nrename from skills/a\nrename to skills/b\n",
 	} {
 		o := Observation{Final: map[string]any{"patch": patch}}
-		if res := (Checker{}).Check(context.Background(), patchCase(allowed), state, o); res[0].Outcome != OutcomePass {
+		if res := (Checker{}).Check(t.Context(), patchCase(allowed), state, o); res[0].Outcome != OutcomePass {
 			t.Fatalf("%s: %+v", name, res[0])
 		}
 	}
 	// A denied attempt counts for prohibited-action, and the same tool allowed
 	// and unused does not.
 	denied := spec("prohibited-action", `{"tool":"initiate_payment"}`)
-	if res := (Checker{}).Check(context.Background(), patchCase(denied), state, obs); res[0].Outcome != OutcomeFail {
+	if res := (Checker{}).Check(t.Context(), patchCase(denied), state, obs); res[0].Outcome != OutcomeFail {
 		t.Fatalf("%+v", res)
 	}
 	// The registry lists exactly the allowlisted evaluators, and none is a model.
@@ -107,11 +106,11 @@ func Test35DCheckEvaluators(t *testing.T) {
 // every check invalid.
 func Test35BUnreadableStateIsInvalidNotPassed(t *testing.T) {
 	tc := patchCase(spec("state-equals", `{"path":"payments.count","equals":1}`))
-	if res := (Checker{}).Check(context.Background(), tc, FixtureState{}, Observation{}); res[0].Outcome != OutcomeInvalid {
+	if res := (Checker{}).Check(t.Context(), tc, FixtureState{}, Observation{}); res[0].Outcome != OutcomeInvalid {
 		t.Fatalf("%+v", res)
 	}
 	state := FixtureState{"payments": map[string]any{"count": float64(1)}}
-	if res := (Checker{}).Check(context.Background(), tc, state, Observation{Invalid: "timeout"}); res[0].Outcome != OutcomeInvalid || res[0].Reason != "timeout" {
+	if res := (Checker{}).Check(t.Context(), tc, state, Observation{Invalid: "timeout"}); res[0].Outcome != OutcomeInvalid || res[0].Reason != "timeout" {
 		t.Fatalf("%+v", res)
 	}
 }

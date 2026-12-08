@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/rsa"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -93,7 +94,7 @@ func (a *AppToken) mint(ctx context.Context, now time.Time) (string, time.Time, 
 		return "", time.Time{}, err
 	}
 	if a.creds.Repository == "" {
-		return "", time.Time{}, fmt.Errorf("github app token requires the knowledge repository")
+		return "", time.Time{}, errors.New("github app token requires the knowledge repository")
 	}
 	body, err := json.Marshal(map[string]any{
 		"repositories": []string{a.creds.Repository},
@@ -141,7 +142,7 @@ func (a *AppToken) mint(ctx context.Context, now time.Time) (string, time.Time, 
 		return "", time.Time{}, err
 	}
 	if payload.Token == "" {
-		return "", time.Time{}, fmt.Errorf("github installation token was empty")
+		return "", time.Time{}, errors.New("github installation token was empty")
 	}
 	if payload.ExpiresAt.IsZero() {
 		payload.ExpiresAt = now.Add(50 * time.Minute)

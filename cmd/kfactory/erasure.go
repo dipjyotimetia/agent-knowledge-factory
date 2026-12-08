@@ -8,7 +8,7 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"sort"
+	"slices"
 	"strings"
 
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/config"
@@ -147,7 +147,7 @@ func printErasure(out io.Writer, rep erasure.Report) {
 	for k := range rep.Counts {
 		keys = append(keys, k)
 	}
-	sort.Strings(keys)
+	slices.Sort(keys)
 	for _, k := range keys {
 		fmt.Fprintf(out, "removed %s %d\n", k, rep.Counts[k])
 	}
@@ -238,7 +238,7 @@ func newErasureApply() *cobra.Command {
 			for k := range res.Counts {
 				keys = append(keys, k)
 			}
-			sort.Strings(keys)
+			slices.Sort(keys)
 			for _, k := range keys {
 				fmt.Fprintf(cmd.OutOrStdout(), "removed %s %d\n", k, res.Counts[k])
 			}

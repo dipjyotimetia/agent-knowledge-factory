@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
+	"fmt"
 	"strings"
 	"time"
 
@@ -130,7 +131,10 @@ func (s Store) Submit(ctx context.Context, sub Submission) (Ack, error) {
 		ack, err = s.insert(ctx, tx, row)
 		return err
 	})
-	return ack, err
+	if err != nil {
+		return ack, fmt.Errorf("submit feedback: %w", err)
+	}
+	return ack, nil
 }
 
 func cleanHints(h Hints) (Hints, error) {
@@ -173,7 +177,7 @@ func (s Store) checkRelease(ctx context.Context, tx pgx.Tx, r newRow) error {
 	var known bool
 	if err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM knowledge_releases WHERE workspace_id=$1 AND git_sha=$2)
 		OR EXISTS(SELECT 1 FROM workspaces WHERE id=$1 AND published_sha=$2 AND $2 <> '')`, r.ws, r.revision).Scan(&known); err != nil {
-		return err
+		return fmt.Errorf("check feedback release: %w", err)
 	}
 	if known {
 		return nil
@@ -205,7 +209,7 @@ func (s Store) checkRunOwner(ctx context.Context, tx pgx.Tx, r newRow) error {
 		err = tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM gap_reports WHERE workspace_id=$1 AND agent_run_id=$2 AND agent_id LIKE 'actor:%' AND agent_id<>'actor:'||$3)`,
 			r.ws, r.run, r.actor).Scan(&other)
 		if err != nil {
-			return err
+			return fmt.Errorf("check run owner: %w", err)
 		}
 	}
 	if other {
@@ -242,7 +246,7 @@ func (s Store) insert(ctx context.Context, tx pgx.Tx, r newRow) (Ack, error) {
 	if expires == nil {
 		var days int
 		if err := tx.QueryRow(ctx, `SELECT retention_days FROM workspaces WHERE id=$1`, r.ws).Scan(&days); err != nil {
-			return Ack{}, err
+			return Ack{}, fmt.Errorf("read retention days: %w", err)
 		}
 		t := now.Add(time.Duration(days) * 24 * time.Hour)
 		expires = &t
@@ -254,7 +258,7 @@ func (s Store) insert(ctx context.Context, tx pgx.Tx, r newRow) (Ack, error) {
 		id, r.ws, r.uri, r.revision, r.text, r.run, now, r.actor, r.role, string(r.channel), event, digest, r.screen,
 		r.hints.Kind, r.hints.Scope, r.hints.ScopeID, parseHintTime(r.hints), expires)
 	if err != nil {
-		return Ack{}, err
+		return Ack{}, fmt.Errorf("insert feedback: %w", err)
 	}
 	if tag.RowsAffected() == 0 {
 		var have, status string
@@ -280,7 +284,10 @@ func (s Store) insert(ctx context.Context, tx pgx.Tx, r newRow) (Ack, error) {
 	_, err = audit.Append(ctx, tx, r.ws, audit.Event{Actor: r.actor, Action: "feedback-received", ObjectType: "feedback", ObjectID: id,
 		Details: map[string]any{"channel": string(r.channel), "role": r.role, "kind": string(res.Kind), "scope": string(res.Scope),
 			"status": string(res.Status), "screen": r.screen}})
-	return Ack{ID: id, Status: res.Status}, err
+	if err != nil {
+		return Ack{ID: id, Status: res.Status}, fmt.Errorf("audit feedback: %w", err)
+	}
+	return Ack{ID: id, Status: res.Status}, nil
 }
 
 // appendClass adds the next classification row. Appends are serialised per
@@ -288,13 +295,13 @@ func (s Store) insert(ctx context.Context, tx pgx.Tx, r newRow) (Ack, error) {
 // never skips a row that commits late.
 func (s Store) appendClass(ctx context.Context, tx pgx.Tx, ws, id string, c Classification) (int, error) {
 	if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtext($1))`, "feedback-class:"+ws); err != nil {
-		return 0, err
+		return 0, fmt.Errorf("lock feedback classifications: %w", err)
 	}
 	var seq int
 	var last *time.Time
 	if err := tx.QueryRow(ctx, `SELECT coalesce(max(seq),0)+1, (SELECT max(created_at) FROM feedback_classifications WHERE workspace_id=$1)
 		FROM feedback_classifications WHERE workspace_id=$1 AND feedback_id=$2`, ws, id).Scan(&seq, &last); err != nil {
-		return 0, err
+		return 0, fmt.Errorf("read classification sequence: %w", err)
 	}
 	at := s.now()
 	if last != nil && !at.After(*last) {
@@ -308,7 +315,10 @@ func (s Store) appendClass(ctx context.Context, tx pgx.Tx, ws, id string, c Clas
 		VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,NULLIF($14,''),$15,$16,NULLIF($17,''),$18,$19)`,
 		ws, id, seq, string(c.Kind), string(c.Scope), c.ScopeID, c.ValidFrom.UTC(), c.ValidUntil, string(c.Authority), c.Reason, string(c.Status),
 		string(c.Classifier), c.Version, c.DecidedBy, c.ReasonCode, c.Note, c.PolicyOwner, c.EvidenceDigest, at)
-	return seq, err
+	if err != nil {
+		return seq, fmt.Errorf("insert feedback classification: %w", err)
+	}
+	return seq, nil
 }
 
 // PublishedRelease returns the workspace's active published revision. It is the
@@ -321,5 +331,8 @@ func (s Store) PublishedRelease(ctx context.Context, workspace string) (string, 
 	err := s.DB.WithWorkspace(ctx, workspace, func(ctx context.Context, tx pgx.Tx) error {
 		return tx.QueryRow(ctx, `SELECT published_sha FROM workspaces WHERE id=$1`, workspace).Scan(&sha)
 	})
-	return sha, err
+	if err != nil {
+		return sha, fmt.Errorf("read published release: %w", err)
+	}
+	return sha, nil
 }

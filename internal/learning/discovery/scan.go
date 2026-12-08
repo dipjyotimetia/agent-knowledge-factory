@@ -4,7 +4,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"sort"
+	"maps"
+	"slices"
 	"time"
 
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/audit"
@@ -49,6 +50,12 @@ type runWork struct {
 	obs     []hookObs
 }
 
+// Maintainer is a feedback source with periodic upkeep. Scan calls Maintain
+// before it reads the feedback stream.
+type Maintainer interface {
+	Maintain(ctx context.Context) error
+}
+
 type hookObs struct {
 	hook Hook
 	v    any
@@ -57,12 +64,7 @@ type hookObs struct {
 // hookOrder returns the hook kinds in a fixed order, so the work done in one
 // transaction never depends on map iteration.
 func (s *Service) hookOrder() []learning.Kind {
-	kinds := make([]learning.Kind, 0, len(s.Hooks))
-	for k := range s.Hooks {
-		kinds = append(kinds, k)
-	}
-	sort.Slice(kinds, func(i, j int) bool { return kinds[i] < kinds[j] })
-	return kinds
+	return slices.Sorted(maps.Keys(s.Hooks))
 }
 
 // Scan reads the next bounded part of the experience stream and updates
@@ -75,11 +77,8 @@ func (s *Service) Scan(ctx context.Context) (res ScanResult, err error) {
 	if err != nil {
 		return res, err
 	}
-	// Claim conflicts (KF-33) become candidates on the same cadence as
-	// experience. A page of conflicts is bounded and the call is idempotent.
-	if _, cerr := s.ScanConflicts(ctx); cerr != nil && !errors.Is(cerr, ErrDisabled) {
-		return res, fmt.Errorf("conflict scan: %w", cerr)
-	}
+	// The experience page has committed, so AfterScan runs whatever the later
+	// steps do. Their error, if any, takes precedence over its error.
 	if s.AfterScan != nil {
 		defer func() {
 			if after := s.AfterScan(ctx); after != nil && err == nil {
@@ -87,10 +86,15 @@ func (s *Service) Scan(ctx context.Context) (res ScanResult, err error) {
 			}
 		}()
 	}
-	if s.Feedback == nil {
-		return res, err
+	// Claim conflicts (KF-33) become candidates on the same cadence as
+	// experience. A page of conflicts is bounded and the call is idempotent.
+	if _, cerr := s.ScanConflicts(ctx); cerr != nil && !errors.Is(cerr, ErrDisabled) {
+		return res, fmt.Errorf("conflict scan: %w", cerr)
 	}
-	if m, ok := s.Feedback.(interface{ Maintain(context.Context) error }); ok {
+	if s.Feedback == nil {
+		return res, nil
+	}
+	if m, ok := s.Feedback.(Maintainer); ok {
 		if err := m.Maintain(ctx); err != nil {
 			return res, fmt.Errorf("feedback upkeep: %w", err)
 		}
@@ -114,7 +118,7 @@ func (s *Service) scanExperience(ctx context.Context) (ScanResult, error) {
 	if err != nil {
 		return res, fmt.Errorf("load checkpoint: %w", err)
 	}
-	for page := 0; page < MaxPagesPerScan; page++ {
+	for range MaxPagesPerScan {
 		events, err := s.Experience.ListEvents(ctx, s.WorkspaceID, cp.Cursor, 100, experience.EventFilter{})
 		if err != nil {
 			return res, fmt.Errorf("read events: %w", err)
@@ -481,7 +485,7 @@ func (s *Service) createCandidate(ctx context.Context, tx pgx.Tx, g learning.Gro
 		return "", err
 	}
 	id := uuid.NewString()
-	for attempt := 0; attempt < 8; attempt++ {
+	for range 8 {
 		tag, err := tx.Exec(ctx, `INSERT INTO learning_candidates(workspace_id,id,detector_version,kind,signature,family,task_kind,failure_class,entity,
 			observed_release,window_start,first_seen,last_seen,severity,status,prior_candidate_id,created_at,updated_at)
 			VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$11,$11,$12,'observed',NULLIF($13,'')::uuid,$14,$14)
@@ -496,7 +500,7 @@ func (s *Service) createCandidate(ctx context.Context, tx pgx.Tx, g learning.Gro
 		}
 		start = start.Add(time.Microsecond)
 	}
-	return "", fmt.Errorf("candidate window start collision")
+	return "", errors.New("candidate window start collision")
 }
 
 // priorCandidate links a new candidate to recurrence history: the newest
@@ -603,13 +607,11 @@ func (s *Service) reevaluate(ctx context.Context, tx pgx.Tx, open *openCandidate
 }
 
 func withReason(reasons []string, reason string) []string {
-	for _, r := range reasons {
-		if r == reason {
-			return reasons
-		}
+	if slices.Contains(reasons, reason) {
+		return reasons
 	}
-	out := append(append([]string{}, reasons...), reason)
-	sort.Strings(out)
+	out := append(slices.Clone(reasons), reason)
+	slices.Sort(out)
 	return out
 }
 
@@ -632,11 +634,7 @@ next:
 // candidate a signal already touched is evaluated again, so evidence that came
 // later in the page (a counterexample) is never missed.
 func (s *Service) reevaluateChanged(ctx context.Context, tx pgx.Tx, changed map[string]struct{}, now time.Time, counters map[string]int64) error {
-	sigs := make([]string, 0, len(changed))
-	for sig := range changed {
-		sigs = append(sigs, sig)
-	}
-	sort.Strings(sigs)
+	sigs := slices.Sorted(maps.Keys(changed))
 	for _, sig := range sigs {
 		open, err := s.openCandidate(ctx, tx, sig)
 		if err != nil {

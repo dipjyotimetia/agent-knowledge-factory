@@ -70,3 +70,21 @@ func TestStatusRecorderUnwrapsForResponseController(t *testing.T) {
 		t.Fatalf("flush through the recorder: err %v flushed %v", err, inner.Flushed)
 	}
 }
+
+// The logged status is the one the client saw: the first final status, not a
+// later superfluous WriteHeader or an informational 1xx.
+func TestStatusRecorderKeepsFirstStatus(t *testing.T) {
+	inner := httptest.NewRecorder()
+	rec := &statusRecorder{ResponseWriter: inner}
+	rec.WriteHeader(http.StatusEarlyHints)
+	rec.WriteHeader(http.StatusCreated)
+	rec.WriteHeader(http.StatusInternalServerError)
+	if rec.status != http.StatusCreated {
+		t.Fatalf("status %d", rec.status)
+	}
+	var flusher http.Flusher = rec
+	flusher.Flush()
+	if !inner.Flushed {
+		t.Fatal("Flush did not reach the inner writer")
+	}
+}

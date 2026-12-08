@@ -1,7 +1,6 @@
 package notion_test
 
 import (
-	"context"
 	"errors"
 	"net/http"
 	"net/http/httptest"
@@ -20,11 +19,11 @@ func TestForbiddenIsNotVanished(t *testing.T) {
 	}))
 	defer srv.Close()
 	conn := testConn(t, srv, "page-1", true)
-	_, err := conn.Fetch(context.Background(), ingestion.ImmutableSourceRef{Location: "notion://page-1", Version: "2026-11-01T00:00:00.000Z"})
+	_, err := conn.Fetch(t.Context(), ingestion.ImmutableSourceRef{Location: "notion://page-1", Version: "2026-11-01T00:00:00.000Z"})
 	if !errors.Is(err, ingestion.ErrUnauthorized) || errors.Is(err, ingestion.ErrNotFound) {
 		t.Fatalf("fetch: %v", err)
 	}
-	state, err := conn.Permissions(context.Background(), ingestion.SourceRef{Location: "notion://page-1"})
+	state, err := conn.Permissions(t.Context(), ingestion.SourceRef{Location: "notion://page-1"})
 	if err != nil || state.Status != ingestion.PermissionDenied {
 		t.Fatalf("permissions: %+v %v", state, err)
 	}
@@ -40,7 +39,7 @@ func TestForbiddenRetryAfterIsNotDenial(t *testing.T) {
 	}))
 	defer srv.Close()
 	conn := testConn(t, srv, "page-1", true)
-	state, err := conn.Permissions(context.Background(), ingestion.SourceRef{Location: "notion://page-1"})
+	state, err := conn.Permissions(t.Context(), ingestion.SourceRef{Location: "notion://page-1"})
 	if !errors.Is(err, ingestion.ErrRateLimited) || state.Status == ingestion.PermissionDenied {
 		t.Fatalf("permissions: %+v %v", state, err)
 	}

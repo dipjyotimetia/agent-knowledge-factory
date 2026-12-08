@@ -80,12 +80,14 @@ const ToolReadProcedure = "read_procedure"
 
 // ProcedureRegistry is the default registry plus the typed read of the
 // procedure view. It goes through the same dispatcher, budget and ledger.
+// Like DefaultRegistry it panics only on an invalid static table, which the
+// package tests catch.
 func ProcedureRegistry() *Registry {
 	r := DefaultRegistry()
 	if err := r.Register(Tool{Name: ToolReadProcedure, ArgsHelp: `{}`,
 		Summary: "read the abstract steps, support and counterexamples of the mined procedure behind this gap. It is an observation, never evidence",
 		Decode:  decoder[struct{}](), Run: runReadProcedure}); err != nil {
-		panic(err)
+		panic(err) // unreachable: the name is static and not in DefaultRegistry.
 	}
 	return r
 }

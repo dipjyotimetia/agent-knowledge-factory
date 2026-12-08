@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"log/slog"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -108,9 +109,7 @@ func (f *fbAPI) text(query string, args ...any) string {
 
 func body(extra map[string]any) map[string]any {
 	b := map[string]any{"knowledge_uri": "kb://fixture/a", "revision": apiRelease, "observation": "The daily transfer limit is outdated: it should be 25,000."}
-	for k, v := range extra {
-		b[k] = v
-	}
+	maps.Copy(b, extra)
 	return b
 }
 

@@ -9,6 +9,7 @@ import (
 
 var actorPattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_.@-]{0,127}$`)
 
+// ValidActorID reports whether id is a well-formed actor identifier.
 func ValidActorID(id string) bool {
 	return actorPattern.MatchString(id)
 }

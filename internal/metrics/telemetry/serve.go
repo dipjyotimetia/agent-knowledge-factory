@@ -5,6 +5,7 @@ import (
 	"crypto/subtle"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log/slog"
 	"net"
 	"net/http"
@@ -54,8 +55,8 @@ func Handler(r *Registry, token string, health Health) http.Handler {
 	mux := healthMux(health)
 	mux.HandleFunc("GET /metrics", func(w http.ResponseWriter, req *http.Request) {
 		if token != "" {
-			got := strings.TrimPrefix(req.Header.Get("Authorization"), "Bearer ")
-			if subtle.ConstantTimeCompare([]byte(got), []byte(token)) != 1 {
+			got, ok := strings.CutPrefix(req.Header.Get("Authorization"), "Bearer ")
+			if !ok || subtle.ConstantTimeCompare([]byte(got), []byte(token)) != 1 {
 				w.Header().Set("WWW-Authenticate", "Bearer")
 				http.Error(w, "unauthorized", http.StatusUnauthorized)
 				return
@@ -63,7 +64,10 @@ func Handler(r *Registry, token string, health Health) http.Handler {
 		}
 		w.Header().Set("Content-Type", "text/plain; version=0.0.4; charset=utf-8")
 		w.Header().Set("Cache-Control", "no-store")
-		_ = r.WriteText(w)
+		if err := r.WriteText(w); err != nil {
+			// The status is already sent; the scraper sees a truncated body.
+			slog.DebugContext(req.Context(), "metrics write", "err", err)
+		}
 	})
 	return mux
 }
@@ -98,7 +102,7 @@ func writeStatus(w http.ResponseWriter, status int, body map[string]string) {
 	w.Header().Set("Content-Type", "application/json")
 	w.Header().Set("Cache-Control", "no-store")
 	w.WriteHeader(status)
-	_ = json.NewEncoder(w).Encode(body)
+	_ = json.NewEncoder(w).Encode(body) // the status is sent; a failed write means the client left
 }
 
 // Serve runs the scrape listener until ctx ends. An empty address does
@@ -110,8 +114,7 @@ func Serve(ctx context.Context, log *slog.Logger, addr, token string, health Hea
 	if err := CheckAddress(addr, token); err != nil {
 		return err
 	}
-	listen(ctx, log, "metrics", addr, Handler(Default, token, health), token != "")
-	return nil
+	return listen(ctx, log, "metrics", addr, Handler(Default, token, health), token != "")
 }
 
 // ServeHealth runs a listener with /healthz and /readyz only until ctx ends.
@@ -124,22 +127,33 @@ func ServeHealth(ctx context.Context, log *slog.Logger, addr string, health Heal
 	if _, _, err := net.SplitHostPort(addr); err != nil {
 		return err
 	}
-	listen(ctx, log, "health", addr, HealthHandler(health), false)
-	return nil
+	return listen(ctx, log, "health", addr, HealthHandler(health), false)
 }
 
-func listen(ctx context.Context, log *slog.Logger, name, addr string, handler http.Handler, authenticated bool) {
-	server := &http.Server{Addr: addr, Handler: handler, ReadHeaderTimeout: 5 * time.Second}
-	go func() { // #nosec G118 -- the process context is already cancelled; shutdown needs its own deadline
-		<-ctx.Done()
-		shutdownCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-		defer cancel()
-		_ = server.Shutdown(shutdownCtx)
-	}()
+// listen binds addr now, so a port in use fails the caller, then serves until
+// ctx ends.
+func listen(ctx context.Context, log *slog.Logger, name, addr string, handler http.Handler, authenticated bool) error {
+	var lc net.ListenConfig
+	ln, err := lc.Listen(ctx, "tcp", addr)
+	if err != nil {
+		return fmt.Errorf("%s listen: %w", name, err)
+	}
+	server := &http.Server{Handler: handler, ReadHeaderTimeout: 5 * time.Second}
 	go func() {
-		log.Info(name+" listening", "addr", addr, "authenticated", authenticated)
-		if err := server.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
-			log.Error(name+" listen", "err", err)
+		<-ctx.Done()
+		// ctx is already cancelled; shutdown keeps its values but needs its
+		// own deadline.
+		shutdownCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+		defer cancel()
+		if err := server.Shutdown(shutdownCtx); err != nil {
+			log.Warn(name+" shutdown", "err", err)
 		}
 	}()
+	log.Info(name+" listening", "addr", ln.Addr().String(), "authenticated", authenticated)
+	go func() {
+		if err := server.Serve(ln); err != nil && !errors.Is(err, http.ErrServerClosed) {
+			log.Error(name+" serve", "err", err)
+		}
+	}()
+	return nil
 }

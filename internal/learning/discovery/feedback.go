@@ -23,7 +23,7 @@ const FeedbackDetectorName = "feedback"
 // feedback is not learnable, so it simply waits for a person.
 func (s *Service) scanFeedback(ctx context.Context, now time.Time, res *ScanResult) error {
 	window := now.Add(-s.Settings.Window)
-	for page := 0; page < MaxPagesPerScan; page++ {
+	for range MaxPagesPerScan {
 		var cp Checkpoint
 		err := s.DB.WithWorkspace(ctx, s.WorkspaceID, func(ctx context.Context, tx pgx.Tx) error {
 			var err error

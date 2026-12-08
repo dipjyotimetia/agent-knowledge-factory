@@ -2,6 +2,7 @@ package procedure
 
 import (
 	"context"
+	"fmt"
 
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/curator"
 	"github.com/jackc/pgx/v5"
@@ -23,7 +24,10 @@ func (s Store) ViewForGap(ctx context.Context, gapID string) (view curator.Proce
 		view, found = ToView(c), true
 		return nil
 	})
-	return view, found, err
+	if err != nil {
+		return view, found, fmt.Errorf("procedure view for gap: %w", err)
+	}
+	return view, found, nil
 }
 
 // IsProcedureGap reports whether a gap was made from a procedure candidate.
@@ -34,7 +38,10 @@ func (s Store) IsProcedureGap(ctx context.Context, gapID string) (bool, error) {
 		found = id != ""
 		return err
 	})
-	return found, err
+	if err != nil {
+		return found, fmt.Errorf("find procedure gap: %w", err)
+	}
+	return found, nil
 }
 
 // ToView converts a candidate to the curator's view of it.

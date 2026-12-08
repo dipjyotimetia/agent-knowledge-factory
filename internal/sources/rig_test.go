@@ -255,7 +255,7 @@ func newRig(t *testing.T) *rig {
 	t.Helper()
 	admin, app := testutil.OpenMigrated(t)
 	ws := "src-" + uuid.NewString()
-	if err := admin.CreateWorkspace(context.Background(), postgres.Workspace{ID: ws, DisplayName: ws}); err != nil {
+	if err := admin.CreateWorkspace(t.Context(), postgres.Workspace{ID: ws, DisplayName: ws}); err != nil {
 		t.Fatal(err)
 	}
 	return &rig{t: t, admin: admin, app: app, ws: ws, now: time.Now().UTC()}
@@ -320,10 +320,10 @@ func trackedGitHub(f *fakeGitHub, id string) config.Source {
 
 func mustSync(t *testing.T, s *sources.Syncer, id string) sources.Result {
 	t.Helper()
-	if _, err := s.Reconcile(context.Background(), s.Sources); err != nil {
+	if _, err := s.Reconcile(t.Context(), s.Sources); err != nil {
 		t.Fatal(err)
 	}
-	res, err := s.SyncSource(context.Background(), id, "test")
+	res, err := s.SyncSource(t.Context(), id, "test")
 	if err != nil {
 		t.Fatalf("sync: %v (%+v)", err, res)
 	}

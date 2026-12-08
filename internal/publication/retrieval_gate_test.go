@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"testing"
@@ -21,7 +22,7 @@ func gateBenchmark(t *testing.T) string {
 	all := []string{"kb://release/alpha", "kb://release/beta", "kb://release/gamma"}
 	kinds := []string{evaluations.KindIdentifier, evaluations.KindParaphrase, evaluations.KindAmbiguous, evaluations.KindStale, evaluations.KindMultiDomain}
 	b := evaluations.Benchmark{Version: 1, Name: "gate-fixture", Corpus: ".", Clock: "2026-11-30T00:00:00Z", K: 5}
-	for i := 0; i < 30; i++ {
+	for i := range 30 {
 		split := evaluations.SplitDev
 		if i%2 == 1 {
 			split = evaluations.SplitHeldOut
@@ -51,13 +52,11 @@ func gateBenchmark(t *testing.T) string {
 // edit passes with it.
 func Test34DGateRejectsABenchmarkRegressionOfTheCandidate(t *testing.T) {
 	svc, base, files := publicationFixture(t)
-	ctx := context.Background()
+	ctx := t.Context()
 	svc.RetrievalCasesPath = gateBenchmark(t)
 
 	same := map[string]string{}
-	for k, v := range files {
-		same[k] = v
-	}
+	maps.Copy(same, files)
 	same["alpha.md"] += "\nA harmless trailing note.\n"
 	if receipt, err := svc.EvaluateCandidate(ctx, "", base.SHA, same); err != nil || receipt.Outcome != "passed" {
 		t.Fatalf("a harmless edit was rejected: %+v %v", receipt, err)
@@ -134,15 +133,13 @@ func Test34DGateScoresBothSidesWithTheConfiguredRanking(t *testing.T) {
 	svc.Retrieval = retrieval.Engine{Config: cfg}
 	svc.Index.SectionBytes = cfg.SectionBytes
 	svc.RetrievalCasesPath = gateBenchmark(t)
-	ctx := context.Background()
+	ctx := t.Context()
 	shrunk := map[string]string{"index.md": files["index.md"], "alpha.md": files["alpha.md"]}
 	if receipt, err := svc.EvaluateCandidate(ctx, "", base.SHA, shrunk); !errors.Is(err, ErrRejected) || receipt.Reason != "critical-retrieval" {
 		t.Fatalf("section ranking: %+v %v", receipt, err)
 	}
 	same := map[string]string{}
-	for k, v := range files {
-		same[k] = v
-	}
+	maps.Copy(same, files)
 	if receipt, err := svc.EvaluateCandidate(ctx, "", base.SHA, same); err != nil || receipt.Outcome != "passed" {
 		t.Fatalf("an unchanged tree: %+v %v", receipt, err)
 	}

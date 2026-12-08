@@ -148,7 +148,7 @@ func TestListDTOsCoverServerResponses(t *testing.T) {
 		t.Fatal(err)
 	}
 	get := func(path string) []byte {
-		req, _ := http.NewRequest("GET", r.srv.URL+path, nil)
+		req, _ := http.NewRequest(http.MethodGet, r.srv.URL+path, nil)
 		req.Header.Set("Authorization", "Bearer rest-a")
 		resp, err := r.srv.Client().Do(req)
 		if err != nil {

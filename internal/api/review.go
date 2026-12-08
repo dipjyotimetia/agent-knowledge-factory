@@ -30,10 +30,10 @@ func (s *Server) review(w http.ResponseWriter, r *http.Request) {
 		key string
 		sql string
 	}{
-		{"gaps", `SELECT id::text, state, summary FROM gap_reports ORDER BY created_at DESC LIMIT 50`},
+		{"gaps", `SELECT id::text, state, summary FROM gap_reports ORDER BY created_at DESC, id DESC LIMIT 50`},
 		{"proposals", reviewview.ProposalsSQL},
 		{"evaluations", reviewview.EvaluationsSQL},
-		{"evidence", `SELECT id::text, classification, verification_state, location FROM evidence_links ORDER BY created_at DESC LIMIT 50`},
+		{"evidence", `SELECT id::text, classification, verification_state, location FROM evidence_links ORDER BY created_at DESC, id DESC LIMIT 50`},
 	}
 	for _, query := range queries {
 		rowsOut, err := s.reviewRows(r, principal.WorkspaceID, query.sql)

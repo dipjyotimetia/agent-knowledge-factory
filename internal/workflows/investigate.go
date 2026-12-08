@@ -10,11 +10,18 @@ import (
 	"go.temporal.io/sdk/workflow"
 )
 
+// Signals of InvestigateGapWorkflow.
 const (
-	SignalResume        = "resume-investigation"
+	// SignalResume wakes the review wait for an immediate check.
+	SignalResume = "resume-investigation"
+	// SignalAttemptReview carries a reviewer's decision; true requests the
+	// rejection of the attempt's proposal.
 	SignalAttemptReview = "investigation-review"
 )
 
+// InvestigationRun is the input of InvestigateGapWorkflow. ReviewOnly skips
+// preparation and opening and only watches the pull request.
+// RejectRequested carries a pending rejection across continue-as-new.
 type InvestigationRun struct {
 	Input           investigation.Input
 	ReviewOnly      bool
@@ -24,6 +31,9 @@ type InvestigationRun struct {
 	EscalatedAt time.Time
 }
 
+// ReviewState is the result of CheckInvestigationReview: the attempt state
+// (see the investigation.State constants), when review started and whether a
+// reminder was sent.
 type ReviewState struct {
 	State    string
 	ReviewAt time.Time
@@ -111,7 +121,7 @@ func InvestigateGapWorkflow(ctx workflow.Context, run InvestigationRun) error {
 		if err := workflow.ExecuteActivity(ctx, activities.CheckInvestigationReview, run.Input, run.RejectRequested).Get(ctx, &review); err == nil {
 			failures = 0
 			run.RejectRequested = false
-			if review.State == "completed" || review.State == "cancelled" || review.State == "failed" {
+			if review.State == investigation.StateCompleted || review.State == investigation.StateCancelled || review.State == investigation.StateFailed {
 				return nil
 			}
 			if review.EscalateDue && !run.EscalatedAt.Equal(review.ReviewAt) {
@@ -164,6 +174,8 @@ func failInvestigation(ctx workflow.Context, in investigation.Input, cause error
 	return cause
 }
 
+// DrainInvestigationsInput is the input of DrainInvestigationsWorkflow:
+// the workspace and the gap cursor to continue after.
 type DrainInvestigationsInput struct {
 	WorkspaceID string
 	After       string

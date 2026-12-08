@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -84,10 +85,8 @@ func (b *fakeBackend) Evidence(_ context.Context, ic curator.InvestigationContex
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	b.evidenceReads++
-	for _, allowed := range ic.AllowedSourceIDs {
-		if allowed == id {
-			return b.evidence[id], nil
-		}
+	if slices.Contains(ic.AllowedSourceIDs, id) {
+		return b.evidence[id], nil
 	}
 	return curator.Evidence{}, curator.ErrDenied
 }

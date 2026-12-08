@@ -65,8 +65,7 @@ func (s *Server) postExperienceEvents(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	raw, err := io.ReadAll(http.MaxBytesReader(w, r.Body, limit))
-	var tooLarge *http.MaxBytesError
-	if errors.As(err, &tooLarge) {
+	if _, ok := errors.AsType[*http.MaxBytesError](err); ok {
 		writeCoded(w, http.StatusRequestEntityTooLarge, "payload_too_large", "experience batch is too large")
 		return
 	}

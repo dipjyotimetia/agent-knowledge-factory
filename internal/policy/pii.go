@@ -1,8 +1,9 @@
 package policy
 
 import (
+	"cmp"
 	"regexp"
-	"sort"
+	"slices"
 	"strings"
 )
 
@@ -99,7 +100,7 @@ func FindPII(text string) []PIIMatch {
 			}
 		}
 	}
-	sort.Slice(out, func(i, j int) bool { return out[i].Start < out[j].Start })
+	slices.SortFunc(out, func(a, b PIIMatch) int { return cmp.Compare(a.Start, b.Start) })
 	return out
 }
 
@@ -117,7 +118,7 @@ func ScanPII(field, text string) []Finding {
 			out = append(out, Finding{Rule: m.Kind, Field: field})
 		}
 	}
-	sort.Slice(out, func(i, j int) bool { return out[i].Rule < out[j].Rule })
+	slices.SortFunc(out, func(a, b Finding) int { return cmp.Compare(a.Rule, b.Rule) })
 	return out
 }
 
@@ -205,7 +206,7 @@ func isolated(s string, start, end int) bool {
 
 func digitsOf(s string) string {
 	var b strings.Builder
-	for i := 0; i < len(s); i++ {
+	for i := range len(s) {
 		if isDigit(s[i]) {
 			b.WriteByte(s[i])
 		}
@@ -408,7 +409,7 @@ func findDNIs(text string) [][2]int {
 			num = "2" + num[1:]
 		}
 		n := 0
-		for i := 0; i < len(num); i++ {
+		for i := range len(num) {
 			n = n*10 + int(num[i]-'0')
 		}
 		if dniLetters[n%23] == s[len(s)-1] {
@@ -433,7 +434,7 @@ var verhoeffP = [8][10]int{
 
 func verhoeffValid(digits string) bool {
 	c := 0
-	for i := 0; i < len(digits); i++ {
+	for i := range len(digits) {
 		c = verhoeffD[c][verhoeffP[i%8][int(digits[len(digits)-1-i]-'0')]]
 	}
 	return c == 0

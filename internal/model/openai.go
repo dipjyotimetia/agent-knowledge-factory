@@ -9,9 +9,11 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"net/http"
 	"net/url"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/config"
@@ -20,6 +22,7 @@ import (
 	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/metric"
+	"go.opentelemetry.io/otel/metric/noop"
 )
 
 var _ curator.Completer = (*OpenAI)(nil)
@@ -185,18 +188,25 @@ func (o *OpenAI) Complete(ctx context.Context, req Request) (Response, error) {
 
 // tokenUsage follows the OpenTelemetry gen_ai.client.token.usage convention.
 // Attributes carry the token type and the configured model id, never content.
-var tokenUsage, _ = otel.Meter("akf").Int64Histogram("gen_ai.client.token.usage",
-	metric.WithUnit("{token}"), metric.WithDescription("Input and output tokens used by model calls."))
+// It is created on first use. If the meter refuses the instrument, usage is
+// not recorded: a metric must never fail a model call.
+var tokenUsage = sync.OnceValue(func() metric.Int64Histogram {
+	h, err := otel.Meter("akf").Int64Histogram("gen_ai.client.token.usage",
+		metric.WithUnit("{token}"), metric.WithDescription("Input and output tokens used by model calls."))
+	if err != nil {
+		slog.Warn("model token usage metric unavailable", "error", err)
+		return noop.Int64Histogram{}
+	}
+	return h
+})
 
 func (o *OpenAI) recordUsage(ctx context.Context, input, output int) {
-	if tokenUsage == nil {
-		return
-	}
+	usage := tokenUsage()
 	for kind, n := range map[string]int{"input": input, "output": output} {
 		if n <= 0 {
 			continue
 		}
-		tokenUsage.Record(ctx, int64(n), metric.WithAttributes(
+		usage.Record(ctx, int64(n), metric.WithAttributes(
 			attribute.String("gen_ai.token.type", kind),
 			attribute.String("gen_ai.request.model", o.Name()),
 		))

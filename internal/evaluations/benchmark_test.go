@@ -20,7 +20,7 @@ func benchmarkOf(cases ...BenchmarkCase) Benchmark {
 func filler(n int) []BenchmarkCase {
 	kinds := []string{KindIdentifier, KindParaphrase, KindAmbiguous, KindStale, KindMultiDomain, KindNoAnswer}
 	var out []BenchmarkCase
-	for i := 0; i < n; i++ {
+	for i := range n {
 		kind := kinds[i%len(kinds)]
 		split := SplitDev
 		if i%2 == 0 {
@@ -58,7 +58,7 @@ func Test34DMetricsAreExactWithDenominators(t *testing.T) {
 		"q3": {URIs: []string{"f"}},
 		"q4": {},
 	}
-	rep, err := RunBenchmark(context.Background(), b, "unit", func(_ context.Context, c BenchmarkCase) (Observation, error) {
+	rep, err := RunBenchmark(t.Context(), b, "unit", func(_ context.Context, c BenchmarkCase) (Observation, error) {
 		if o, ok := answers[c.ID]; ok {
 			return o, nil
 		}
@@ -112,11 +112,11 @@ func Test34DMetricsAreExactWithDenominators(t *testing.T) {
 func TestPercentileIsNearestRank(t *testing.T) {
 	data := []int64{1, 2, 3, 4, 5, 6, 7, 8, 9, 10}
 	for p, want := range map[int]int64{50: 5, 95: 10, 10: 1, 100: 10} {
-		if got := percentile(data, p); got != want {
+		if got := Percentile(data, p); got != want {
 			t.Fatalf("p%d = %d, want %d", p, got, want)
 		}
 	}
-	if percentile(nil, 50) != 0 {
+	if Percentile(nil, 50) != 0 {
 		t.Fatal("empty percentile")
 	}
 }

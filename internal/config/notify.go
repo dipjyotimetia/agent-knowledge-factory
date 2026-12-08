@@ -1,6 +1,7 @@
 package config
 
 import (
+	"errors"
 	"fmt"
 	"net/url"
 	"regexp"
@@ -53,7 +54,7 @@ func (n Notifications) Settings() (time.Duration, int, error) {
 	if n.Interval != "" {
 		d, err := time.ParseDuration(n.Interval)
 		if err != nil || d < time.Second || d > time.Hour {
-			return 0, 0, fmt.Errorf("notifications.interval must be a duration between 1s and 1h")
+			return 0, 0, errors.New("notifications.interval must be a duration between 1s and 1h")
 		}
 		interval = d
 	}
@@ -62,7 +63,7 @@ func (n Notifications) Settings() (time.Duration, int, error) {
 		attempts = 10
 	}
 	if attempts < 1 || attempts > 50 {
-		return 0, 0, fmt.Errorf("notifications.max_attempts must be 1 to 50")
+		return 0, 0, errors.New("notifications.max_attempts must be 1 to 50")
 	}
 	return interval, attempts, nil
 }
@@ -73,12 +74,12 @@ func (n Notifications) Validate() error {
 		return err
 	}
 	if len(n.Webhooks) > 20 {
-		return fmt.Errorf("notifications allows at most 20 webhooks")
+		return errors.New("notifications allows at most 20 webhooks")
 	}
 	seen := map[string]bool{}
 	for _, hook := range n.Webhooks {
 		if !notifyName.MatchString(hook.Name) || seen[hook.Name] {
-			return fmt.Errorf("notifications.webhooks names must be unique lowercase identifiers")
+			return errors.New("notifications.webhooks names must be unique lowercase identifiers")
 		}
 		seen[hook.Name] = true
 		if secretref.Validate(hook.Secret, NotifySecretSchemes()...) != nil {

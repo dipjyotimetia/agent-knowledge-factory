@@ -1,7 +1,6 @@
 package publication
 
 import (
-	"context"
 	"errors"
 	"fmt"
 	"strings"
@@ -14,7 +13,7 @@ import (
 
 func (f *controlFixture) withdraw(t *testing.T, uri string) governance.WithdrawResult {
 	t.Helper()
-	res, err := governance.Store{DB: f.ops.DB, Workspace: f.svc.Workspace}.Withdraw(context.Background(),
+	res, err := governance.Store{DB: f.ops.DB, Workspace: f.svc.Workspace}.Withdraw(t.Context(),
 		governance.WithdrawRequest{URI: uri, Reason: "incident", Actor: "ops-alice"})
 	if err != nil {
 		t.Fatal(err)
@@ -27,7 +26,7 @@ func (f *controlFixture) withdraw(t *testing.T, uri string) governance.WithdrawR
 // installs the release and the withdrawn item stays denied.
 func Test33DWithdrawalFencesAPendingPromotion(t *testing.T) {
 	f := newControlFixture(t)
-	ctx := context.Background()
+	ctx := t.Context()
 	files := f.forge.Files()
 	blueBeta(files)
 	head := f.forge.HumanCommit(files)
@@ -69,11 +68,11 @@ func Test33DWithdrawalFencesAPendingPromotion(t *testing.T) {
 // publishAfterWithdrawal drains the queue for the head already committed.
 func (f *controlFixture) publishAfterWithdrawal(t *testing.T) Baseline {
 	t.Helper()
-	ctx := context.Background()
+	ctx := t.Context()
 	if _, err := f.svc.RequestRelease(ctx, Request{Trigger: "reconcile"}); err != nil {
 		t.Fatal(err)
 	}
-	for i := 0; i < 5; i++ {
+	for range 5 {
 		done, err := f.svc.Process(ctx)
 		if !done {
 			break
@@ -89,7 +88,7 @@ func (f *controlFixture) publishAfterWithdrawal(t *testing.T) Baseline {
 // refused and the pointer stays where it was.
 func Test33DRollbackToAReleaseWithAWithdrawnItemIsRefused(t *testing.T) {
 	f := newControlFixture(t)
-	ctx := context.Background()
+	ctx := t.Context()
 	a := f.base
 	b := f.publish(t, blueAlpha)
 	f.withdraw(t, "kb://release/beta")
@@ -114,7 +113,7 @@ func Test33DRollbackToAReleaseWithAWithdrawnItemIsRefused(t *testing.T) {
 // the promotion transaction, and the history is kept.
 func Test33DPromotionOfChangedTextLiftsTheWithdrawal(t *testing.T) {
 	f := newControlFixture(t)
-	ctx := context.Background()
+	ctx := t.Context()
 	f.withdraw(t, "kb://release/alpha")
 	f.publish(t, blueBeta) // unrelated work promotes and does not lift
 	if n := f.count(t, `SELECT count(*) FROM knowledge_withdrawals WHERE workspace_id=$1 AND active`); n != 1 {
@@ -142,7 +141,7 @@ func Test33DPromotionOfChangedTextLiftsTheWithdrawal(t *testing.T) {
 // restores the text promotes without serving that item.
 func Test33DLiftedWithdrawalStillDeniesTheWithdrawnText(t *testing.T) {
 	f := newControlFixture(t)
-	ctx := context.Background()
+	ctx := t.Context()
 	a := f.base
 	f.withdraw(t, "kb://release/alpha")
 	b := f.publish(t, blueAlpha) // remediation lifts the withdrawal
@@ -184,7 +183,7 @@ func Test33EReleaseGateChecksLifecycleMetadata(t *testing.T) {
 		t.Helper()
 		files := f.forge.Files()
 		mutate(files)
-		return f.svc.EvaluateCandidate(context.Background(), "", f.base.SHA, files)
+		return f.svc.EvaluateCandidate(t.Context(), "", f.base.SHA, files)
 	}
 	for name, tc := range map[string]func(map[string]string){
 		"cycle": func(m map[string]string) {
@@ -247,7 +246,7 @@ func Test30DReleaseGateAppliesTheMinedSkillRules(t *testing.T) {
 		f := newControlFixture(t)
 		files := f.forge.Files()
 		files["skills/bare-skill/SKILL.md"] = fmt.Sprintf(skill, tags)
-		return f.svc.EvaluateCandidate(context.Background(), "", f.base.SHA, files)
+		return f.svc.EvaluateCandidate(t.Context(), "", f.base.SHA, files)
 	}
 	if receipt, err := evaluate(t, "tags: [procedure-mining]\n"); !errors.Is(err, ErrRejected) || receipt.Reason != "invalid-procedure-skill" {
 		t.Fatalf("mined skill: reason %q err %v", receipt.Reason, err)

@@ -22,7 +22,7 @@ func (f fixtureInstallation) Token(context.Context) (string, error) {
 }
 
 func Test22CompleteImmutableTreeAndUnsafeSubtree(t *testing.T) {
-	ctx := context.Background()
+	ctx := t.Context()
 	sha := strings.Repeat("a", 40)
 	root := strings.Repeat("b", 40)
 	subtree := strings.Repeat("c", 40)
@@ -66,7 +66,7 @@ func Test22CompleteImmutableTreeAndUnsafeSubtree(t *testing.T) {
 }
 
 func Test22ForgeIdentityExactPRAndAncestry(t *testing.T) {
-	ctx := context.Background()
+	ctx := t.Context()
 	base := strings.Repeat("a", 40)
 	head := strings.Repeat("b", 40)
 	var installed atomic.Bool
@@ -123,7 +123,7 @@ func Test22ForgeIdentityExactPRAndAncestry(t *testing.T) {
 }
 
 func TestPinnedPullRecoversOnlyAnIdenticalRequest(t *testing.T) {
-	ctx := context.Background()
+	ctx := t.Context()
 	prHead, base, tree := strings.Repeat("a", 40), strings.Repeat("b", 40), strings.Repeat("c", 40)
 	current := strings.Repeat("d", 40)
 	content := "pinned content"
@@ -218,7 +218,7 @@ func TestAllowedGitHubCalls(t *testing.T) {
 			}
 		})
 	}
-	if _, err := (&GitHub{Owner: "acme", Repo: "knowledge"}).CreatePullRequest(context.Background(), Request{Branch: "curator/1", Files: map[string]string{"a.md": "x"}}); err == nil || !strings.Contains(err.Error(), "pinned base required") {
+	if _, err := (&GitHub{Owner: "acme", Repo: "knowledge"}).CreatePullRequest(t.Context(), Request{Branch: "curator/1", Files: map[string]string{"a.md": "x"}}); err == nil || !strings.Contains(err.Error(), "pinned base required") {
 		t.Fatalf("unpinned create: %v", err)
 	}
 }

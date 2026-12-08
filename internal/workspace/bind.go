@@ -9,8 +9,9 @@ import "errors"
 // ErrRefused means the process is bound to a different workspace.
 var ErrRefused = errors.New("workspace refused")
 
-// Allows reports whether got is the workspace this process serves.
-// An unbound process allows every id. A bound process allows only that id.
+// Allows returns nil when got is the workspace this process serves and
+// ErrRefused otherwise. An unbound process allows every id. A bound process
+// allows only that id.
 func Allows(bound, got string) error {
 	if bound == "" || got == bound {
 		return nil

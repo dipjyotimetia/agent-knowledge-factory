@@ -1,10 +1,11 @@
 package governance
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
-	"sort"
+	"slices"
 
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/audit"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/index"
@@ -73,12 +74,16 @@ func (s Store) Scan(ctx context.Context) (ScanResult, error) {
 				res.Truncated = true
 				break
 			}
-			items = append(items, buildItem(it.URI, it.Path, it.ItemType, it.Body, it.Metadata, it.Digest, links[it.URI]))
+			item, err := buildItem(it.URI, it.Path, it.ItemType, it.Body, it.Metadata, it.Digest, links[it.URI])
+			if err != nil {
+				return err
+			}
+			items = append(items, item)
 		}
 		return nil
 	})
 	if err != nil {
-		return res, err
+		return res, wrapErr("governance scan load", err)
 	}
 	res.ReleaseID, res.Items = releaseID, len(items)
 	if s.AfterLoad != nil {
@@ -104,7 +109,7 @@ func (s Store) Scan(ctx context.Context) (ScanResult, error) {
 		extra := claims.Similar(ctx, all, s.Vectorizer, s.SimilarMin)
 		conflicts = append(conflicts, extra...)
 		summary.Conflicts += len(extra)
-		sort.Slice(conflicts, func(i, j int) bool { return conflicts[i].Signature < conflicts[j].Signature })
+		slices.SortFunc(conflicts, func(a, b claims.Conflict) int { return cmp.Compare(a.Signature, b.Signature) })
 	}
 	res.Summary = summary
 	version := s.Policy.Version()
@@ -142,7 +147,7 @@ func (s Store) Scan(ctx context.Context) (ScanResult, error) {
 			}
 			res.Tasks += tasks
 		}
-		sort.Strings(signatures)
+		slices.Sort(signatures)
 		// A truncated scan did not read every served item, so a conflict whose
 		// items were not all read may still be present. Only conflicts whose
 		// items were all read can be resolved as no longer present.
@@ -163,7 +168,7 @@ func (s Store) Scan(ctx context.Context) (ScanResult, error) {
 		}
 		return nil
 	})
-	return res, err
+	return res, wrapErr("governance scan record", err)
 }
 
 func (s Store) upsertConflict(ctx context.Context, tx pgx.Tx, releaseID, version string, c claims.Conflict, owners map[string]string) (opened bool, tasks int, err error) {
@@ -175,7 +180,7 @@ func (s Store) upsertConflict(ctx context.Context, tx pgx.Tx, releaseID, version
 			ownerSet = append(ownerSet, o)
 		}
 	}
-	sort.Strings(ownerSet)
+	slices.Sort(ownerSet)
 	if c.Targets == nil {
 		c.Targets = []string{}
 	}
@@ -304,9 +309,13 @@ func loadLinks(ctx context.Context, tx pgx.Tx, workspace, releaseID string) (map
 	return out, rows.Err()
 }
 
-func buildItem(uri, path, itemType, body string, raw []byte, digest string, links []claims.SourceRef) scanItem {
+// buildItem turns a served item into scan input. Metadata that is not a JSON
+// object fails the scan: guessing its scope or validity could hide a conflict.
+func buildItem(uri, path, itemType, body string, raw []byte, digest string, links []claims.SourceRef) (scanItem, error) {
 	var meta map[string]json.RawMessage
-	_ = json.Unmarshal(raw, &meta)
+	if err := json.Unmarshal(raw, &meta); err != nil {
+		return scanItem{}, fmt.Errorf("governance scan: item metadata %s: %w", uri, err)
+	}
 	it := claims.Item{URI: uri, Path: path, ItemType: itemType, Body: body, Sources: links, ContentDigest: digest, Meta: lifecycle.Metadata{URI: uri, Scope: lifecycle.ScopeWorkspace}}
 	owner := ""
 	if block, ok := meta["lifecycle"]; ok {
@@ -326,5 +335,5 @@ func buildItem(uri, path, itemType, body string, raw []byte, digest string, link
 			}
 		}
 	}
-	return scanItem{uri: uri, path: path, itemType: itemType, owner: owner, item: it}
+	return scanItem{uri: uri, path: path, itemType: itemType, owner: owner, item: it}, nil
 }

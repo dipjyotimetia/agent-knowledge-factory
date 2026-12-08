@@ -1,9 +1,11 @@
 package learning
 
 import (
+	"cmp"
 	"context"
+	"errors"
 	"fmt"
-	"sort"
+	"slices"
 )
 
 // runCounts are the counts of one cohort of completed runs. Every count is of
@@ -95,11 +97,11 @@ var groupKeys = map[string]string{"": "''::text", ByTaskKind: "task_kind", ByRel
 func (s *Service) runCohort(ctx context.Context, q *conn, w *window, by string) ([]runCounts, error) {
 	key, ok := groupKeys[by]
 	if !ok {
-		return nil, fmt.Errorf("unknown breakdown")
+		return nil, errors.New("unknown breakdown")
 	}
 	rows, err := q.rows(ctx, fmt.Sprintf(runCohortSQL, key, maxGroups+1), w.ws, w.from, w.to, w.asOf, w.task, w.release)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("run cohorts: %w", err)
 	}
 	defer rows.Close()
 	var out []runCounts
@@ -145,7 +147,7 @@ func sumRuns(groups []runCounts) runCounts {
 func (s *Service) runMetrics(ctx context.Context, q *conn, w *window, comp *Completeness) (runResults, error) {
 	totals, err := s.runCohort(ctx, q, w, "")
 	if err != nil {
-		return runResults{}, err
+		return runResults{}, fmt.Errorf("run totals: %w", err)
 	}
 	t := sumRuns(totals)
 	var groups []runCounts
@@ -178,9 +180,9 @@ func (s *Service) runMetrics(ctx context.Context, q *conn, w *window, comp *Comp
 	res.recurring.Breakdown = w.breakdownOf(groups, func(c runCounts) (int64, int64) { return c.RecurringFailed, c.Known })
 
 	res.correction = w.rate(HumanCorrectionRate, t.Corrected, t.Eligible, w.cfg.MinSample)
-	per100 := Detail{Name: "correction_events_per_100_runs", Unit: "events_per_100_runs", Value: nil, Numerator: i64(t.CorrectionEvents), Denominator: i64(t.Eligible)}
+	per100 := Detail{Name: "correction_events_per_100_runs", Unit: "events_per_100_runs", Value: nil, Numerator: new(t.CorrectionEvents), Denominator: new(t.Eligible)}
 	if t.Eligible > 0 {
-		per100.Value = f64(float64(t.CorrectionEvents) * 100 / float64(t.Eligible))
+		per100.Value = new(float64(t.CorrectionEvents) * 100 / float64(t.Eligible))
 	}
 	res.correction.Details = []Detail{
 		count("runs_with_classified_correction", t.Corrected), count("runs_with_correction_events", t.CorrectionRuns),
@@ -202,7 +204,7 @@ func (w *window) breakdownOf(groups []runCounts, pick func(runCounts) (int64, in
 		return nil
 	}
 	b := &Breakdown{By: w.breakdown, MinGroup: w.cfg.SuppressBreakdownBelow, Groups: []Group{}}
-	sort.Slice(groups, func(i, j int) bool { return groups[i].Key < groups[j].Key })
+	slices.SortFunc(groups, func(a, b runCounts) int { return cmp.Compare(a.Key, b.Key) })
 	for _, g := range groups {
 		num, den := pick(g)
 		if den == 0 {

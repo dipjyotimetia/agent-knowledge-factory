@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 
@@ -26,12 +27,12 @@ func newGapsList() *cobra.Command {
 		Use:   "list",
 		Short: "List gap reports for a workspace",
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			svc, id, err := openGaps(configPath, workspace)
+			svc, id, err := openGaps(cmd.Context(), configPath, workspace)
 			if err != nil {
 				return err
 			}
 			defer svc.DB.Close()
-			list, err := svc.List(context.Background(), id)
+			list, err := svc.List(cmd.Context(), id)
 			if err != nil {
 				return err
 			}
@@ -53,12 +54,12 @@ func newGapsShow() *cobra.Command {
 		Short: "Show one gap and the submissions linked to its investigation",
 		Args:  cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			svc, id, err := openGaps(configPath, workspace)
+			svc, id, err := openGaps(cmd.Context(), configPath, workspace)
 			if err != nil {
 				return err
 			}
 			defer svc.DB.Close()
-			canonical, related, err := svc.Linked(context.Background(), id, args[0])
+			canonical, related, err := svc.Linked(cmd.Context(), id, args[0])
 			if err != nil {
 				return err
 			}
@@ -79,7 +80,7 @@ func newGapsTriage() *cobra.Command {
 		Short: "Move a new gap to triaged",
 		Args:  cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			svc, id, err := openGaps(configPath, workspace)
+			svc, id, err := openGaps(cmd.Context(), configPath, workspace)
 			if err != nil {
 				return err
 			}
@@ -87,7 +88,7 @@ func newGapsTriage() *cobra.Command {
 			if reason == "" {
 				reason = "triaged from the CLI"
 			}
-			gap, err := svc.Transition(context.Background(), id, args[0], domain.StateTriaged, "cli", reason)
+			gap, err := svc.Transition(cmd.Context(), id, args[0], domain.StateTriaged, "cli", reason)
 			if err != nil {
 				return err
 			}
@@ -115,7 +116,7 @@ func newGapsReport() *cobra.Command {
 			if err := json.Unmarshal(raw, &report); err != nil {
 				return err
 			}
-			svc, id, err := openGaps(configPath, workspace)
+			svc, id, err := openGaps(cmd.Context(), configPath, workspace)
 			if err != nil {
 				return err
 			}
@@ -124,7 +125,7 @@ func newGapsReport() *cobra.Command {
 				report.WorkspaceID = id
 			}
 			if report.WorkspaceID != id {
-				return fmt.Errorf("gap report workspace mismatch")
+				return errors.New("gap report workspace mismatch")
 			}
 			if agent == "" {
 				agent = "cli"
@@ -164,8 +165,8 @@ func newGapsReport() *cobra.Command {
 	return cmd
 }
 
-func openGaps(configPath, workspace string) (*gaps.Service, string, error) {
-	svc, id, err := openIndex(configPath, workspace)
+func openGaps(ctx context.Context, configPath, workspace string) (*gaps.Service, string, error) {
+	svc, id, err := openIndex(ctx, configPath, workspace)
 	if err != nil {
 		return nil, "", err
 	}

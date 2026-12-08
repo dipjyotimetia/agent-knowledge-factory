@@ -3,6 +3,7 @@ package dataaccess
 import (
 	"fmt"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 )
@@ -86,10 +87,8 @@ func (p Policy) Check() error {
 
 func (p Policy) tool(name string) (Tool, bool) {
 	for _, spec := range providerSpecs {
-		for _, t := range spec.tools {
-			if t == name {
-				return Tool{Name: name, Provider: spec.name, Permissions: spec.permissions}, true
-			}
+		if slices.Contains(spec.tools, name) {
+			return Tool{Name: name, Provider: spec.name, Permissions: spec.permissions}, true
 		}
 	}
 	for _, t := range p.OperatorTools {

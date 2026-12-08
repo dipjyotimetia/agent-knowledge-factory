@@ -94,32 +94,32 @@ func Test31GTrackedFixtureProducesOneDriftCandidate(t *testing.T) {
 	mustSync(t, s, "kb")
 	// One approved item cites a.md at A. Nothing cites b.md.
 	r.release(map[string][]string{"kb://synthetic/a": {"https://github.com/acme/docs/blob/" + a + "/docs/a.md"}})
-	if links, err := r.store().LinksFor(context.Background(), r.activeRelease(), ""); err != nil || len(links) != 1 || links[0].SourceID != "kb" || links[0].Location != loc+"docs/a.md" {
+	if links, err := r.store().LinksFor(t.Context(), r.activeRelease(), ""); err != nil || len(links) != 1 || links[0].SourceID != "kb" || links[0].Location != loc+"docs/a.md" {
 		t.Fatalf("links: %+v %v", links, err)
 	}
 
 	svc := discovery.New(r.app, r.ws, config.Learning{DiscoveryEnabled: true})
 	svc.Clock = r.clock
 	// Nothing has changed since the release, and first sight is not drift.
-	if res, err := svc.ScanDrift(context.Background()); err != nil || res.CandidatesCreated != 0 {
+	if res, err := svc.ScanDrift(t.Context()); err != nil || res.CandidatesCreated != 0 {
 		t.Fatalf("initial scan: %+v %v", res, err)
 	}
 	f.point("main", b)
 	if res := mustSync(t, s, "kb"); res.Outcome != "complete" {
 		t.Fatalf("sync: %+v", res)
 	}
-	res, err := svc.ScanDrift(context.Background())
+	res, err := svc.ScanDrift(t.Context())
 	if err != nil {
 		t.Fatal(err)
 	}
 	if res.CandidatesCreated != 1 || res.BecameEligible != 1 || res.Unlinked < 1 {
 		t.Fatalf("drift scan: %+v", res)
 	}
-	again, err := svc.ScanDrift(context.Background())
+	again, err := svc.ScanDrift(t.Context())
 	if err != nil || again.ChangesRead != 0 || again.CandidatesCreated != 0 {
 		t.Fatalf("a repeat scan must be a no-op: %+v %v", again, err)
 	}
-	list, err := svc.List(context.Background(), discovery.ListFilter{Kind: learning.KindDrift}, experience.Cursor{}, 10)
+	list, err := svc.List(t.Context(), discovery.ListFilter{Kind: learning.KindDrift}, experience.Cursor{}, 10)
 	if err != nil || len(list) != 1 {
 		t.Fatalf("drift candidates: %+v %v", list, err)
 	}
@@ -127,7 +127,7 @@ func Test31GTrackedFixtureProducesOneDriftCandidate(t *testing.T) {
 	if c.Status != learning.StatusEligible || c.Entity != "kb://synthetic/a" || c.FailureClass != learning.ReasonSourceChanged || c.Scope != discovery.DriftTask {
 		t.Fatalf("candidate: %+v", c.Candidate)
 	}
-	detail, err := svc.Get(context.Background(), c.ID)
+	detail, err := svc.Get(t.Context(), c.ID)
 	if err != nil || len(detail.Drift) != 1 {
 		t.Fatalf("detail: %+v %v", detail, err)
 	}
@@ -144,7 +144,7 @@ func Test31GTrackedFixtureProducesOneDriftCandidate(t *testing.T) {
 	// It is a hypothesis: by default no gap is created and nothing is rewritten.
 	starter := &recordingStarter{}
 	svc.Gaps, svc.Starter = gaps.NewService(r.app), starter
-	disp, err := svc.Dispatch(context.Background())
+	disp, err := svc.Dispatch(t.Context())
 	if err != nil || disp.Claimed != 0 || len(starter.started) != 0 {
 		t.Fatalf("a drift candidate acted on its own: %+v %v", disp, err)
 	}
@@ -169,10 +169,10 @@ func Test31GDriftCandidateUsesTheSharedGapOutbox(t *testing.T) {
 	svc.Clock = r.clock
 	starter := &recordingStarter{}
 	svc.Gaps, svc.Starter = gaps.NewService(r.app), starter
-	if res, err := svc.ScanDrift(context.Background()); err != nil || res.CandidatesCreated != 1 {
+	if res, err := svc.ScanDrift(t.Context()); err != nil || res.CandidatesCreated != 1 {
 		t.Fatalf("scan: %+v %v", res, err)
 	}
-	disp, err := svc.Dispatch(context.Background())
+	disp, err := svc.Dispatch(t.Context())
 	if err != nil || disp.Claimed != 1 || disp.Created != 1 || disp.Started != 1 || len(starter.started) != 1 {
 		t.Fatalf("dispatch: %+v %v", disp, err)
 	}
@@ -257,7 +257,7 @@ func Test31GPinnedBankingSourceStillWorks(t *testing.T) {
 	if again.Changes != 0 || again.Snapshots != 0 {
 		t.Fatalf("a pinned source changed on a repeat sync: %+v", again)
 	}
-	if d, err := (sources.Access{DB: r.app, Workspace: r.ws}).Decide(context.Background(), sources.Ref{SourceID: "distributed-systems", Location: res2loc}); err != nil || !d.Allowed {
+	if d, err := (sources.Access{DB: r.app, Workspace: r.ws}).Decide(t.Context(), sources.Ref{SourceID: "distributed-systems", Location: res2loc}); err != nil || !d.Allowed {
 		t.Fatalf("decision: %+v %v", d, err)
 	}
 }
@@ -279,14 +279,14 @@ func Test31EWithdrawnItemsAreHiddenFromTheCurator(t *testing.T) {
 		"kb://synthetic/c": {},
 	})
 	store := investigation.Store{DB: r.app, Workspace: r.ws}
-	if got, err := store.WithdrawnPaths(context.Background(), release); err != nil || len(got) != 0 {
+	if got, err := store.WithdrawnPaths(t.Context(), release); err != nil || len(got) != 0 {
 		t.Fatalf("before: %v %v", got, err)
 	}
-	if _, err := r.store().Revoke(context.Background(), sources.RevokeRequest{SourceID: "kb", Location: loc + "docs/a.md", Kind: sources.KindPermissionChange,
+	if _, err := r.store().Revoke(t.Context(), sources.RevokeRequest{SourceID: "kb", Location: loc + "docs/a.md", Kind: sources.KindPermissionChange,
 		Reason: "object-permission-change", Actor: "ops", Purge: true}); err != nil {
 		t.Fatal(err)
 	}
-	got, err := store.WithdrawnPaths(context.Background(), release)
+	got, err := store.WithdrawnPaths(t.Context(), release)
 	if err != nil || len(got) != 1 || got[0] != "a.md" {
 		t.Fatalf("after the object was revoked: %v %v", got, err)
 	}

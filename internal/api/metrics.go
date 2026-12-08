@@ -53,8 +53,7 @@ func (s *Server) learningMetrics(w http.ResponseWriter, r *http.Request) {
 	params, err := learningmetrics.ParseParams(q.Get("from"), q.Get("to"), q.Get("task_kind"), q.Get("release"), q.Get("breakdown"), s.Metrics.Clock())
 	if err != nil {
 		result = "invalid"
-		var bad *learningmetrics.InvalidError
-		if errors.As(err, &bad) {
+		if bad, ok := errors.AsType[*learningmetrics.InvalidError](err); ok {
 			writeCoded(w, http.StatusBadRequest, bad.Code, bad.Message)
 			return
 		}
@@ -79,8 +78,7 @@ func (s *Server) learningMetrics(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) metricsError(w http.ResponseWriter, err error, result *string) {
-	var bad *learningmetrics.InvalidError
-	if errors.As(err, &bad) {
+	if bad, ok := errors.AsType[*learningmetrics.InvalidError](err); ok {
 		*result = "invalid"
 		writeCoded(w, http.StatusBadRequest, bad.Code, bad.Message)
 		return

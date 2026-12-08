@@ -5,6 +5,7 @@ import (
 	"compress/zlib"
 	"errors"
 	"fmt"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -190,9 +191,9 @@ func TestPDFUnsafeNames(t *testing.T) {
 	}
 }
 
-func mustRefuse(t *testing.T, name string, raw []byte, max int) {
+func mustRefuse(t *testing.T, name string, raw []byte, limit int) {
 	t.Helper()
-	if got, err := textextract.PDF(raw, max); !errors.Is(err, textextract.ErrRejected) {
+	if got, err := textextract.PDF(raw, limit); !errors.Is(err, textextract.ErrRejected) {
 		t.Errorf("%s: not refused: %q %v", name, got, err)
 	}
 }
@@ -269,7 +270,7 @@ func TestPDFFakeStreamKeywordRefused(t *testing.T) {
 func TestPDFStreamCountBounded(t *testing.T) {
 	small := zlibStream(t, "BT (x) Tj ET")
 	var pairs []string
-	for i := 0; i < 1100; i++ {
+	for range 1100 {
 		pairs = append(pairs, "/Filter /FlateDecode", small)
 	}
 	mustRefuse(t, "too many streams", pdfWithDicts(pairs...), 1<<20)
@@ -286,7 +287,7 @@ func TestPDFStreamCountBounded(t *testing.T) {
 	mustRefuse(t, "empty pairs", []byte(b.String()), 1<<20)
 	near := zlibStream(t, strings.Repeat("a", 2000))
 	pairs = pairs[:0]
-	for i := 0; i < 500; i++ {
+	for range 500 {
 		pairs = append(pairs, "/Filter /FlateDecode", near[:len(near)-6])
 	}
 	mustRefuse(t, "failing streams", pdfWithDicts(pairs...), 1<<20)
@@ -489,7 +490,7 @@ func TestPDFXRefStreamWithPredictorAccepted(t *testing.T) {
 	content := zlibStream(t, "BT /F1 12 Tf (Daily limit 500) Tj ET")
 	objstm := zlibStream(t, "4 0 5 40 << /Type /Page /Parent 2 0 R /Contents 3 0 R >> << /Type /Pages /Kids [1 0 R] /Count 1 >>")
 	var rows []byte
-	for i := 0; i < 8; i++ {
+	for i := range 8 {
 		rows = append(rows, 1, byte(i), byte(i*7), 0)
 	}
 	xref := zlibStream(t, string(pngUp(rows, 4)))
@@ -530,12 +531,12 @@ func TestPDFStreamWordIsNotKeyword(t *testing.T) {
 	xmp := `<x:xmpmeta><dc:description>Set in Bitstream Vera Sans for downstream readers</dc:description></x:xmpmeta>`
 	cases := map[string][]byte{
 		"info title": []byte("%PDF-1.4\n1 0 obj << /Title (Data streaming upstream guide) >> endobj\n" +
-			"2 0 obj << /Length " + fmt.Sprint(len(content)) + " /Filter /FlateDecode >> stream\n" + content + "\nendstream endobj\n%%EOF\n"),
+			"2 0 obj << /Length " + strconv.Itoa(len(content)) + " /Filter /FlateDecode >> stream\n" + content + "\nendstream endobj\n%%EOF\n"),
 		"base font": []byte("%PDF-1.4\n1 0 obj << /Type /Font /BaseFont /AAAAAA+BitstreamVeraSans-Roman >> endobj\n" +
-			"2 0 obj << /Length " + fmt.Sprint(len(content)) + " /Filter /FlateDecode >> stream\n" + content + "\nendstream endobj\n%%EOF\n"),
+			"2 0 obj << /Length " + strconv.Itoa(len(content)) + " /Filter /FlateDecode >> stream\n" + content + "\nendstream endobj\n%%EOF\n"),
 		"xmp metadata": pdfWithDicts("/Type /Metadata /Subtype /XML", xmp, "/Filter /FlateDecode", content),
 		"string and name": []byte("%PDF-1.4\n1 0 obj << /T (stream) /N /stream >> endobj\n" +
-			"2 0 obj << /Length " + fmt.Sprint(len(content)) + " /Filter /FlateDecode >> stream\n" + content + "\nendstream endobj\n%%EOF\n"),
+			"2 0 obj << /Length " + strconv.Itoa(len(content)) + " /Filter /FlateDecode >> stream\n" + content + "\nendstream endobj\n%%EOF\n"),
 	}
 	for name, raw := range cases {
 		got, err := textextract.PDF(raw, 1<<20)

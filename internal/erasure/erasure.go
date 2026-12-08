@@ -18,7 +18,7 @@ import (
 	"errors"
 	"fmt"
 	"regexp"
-	"sort"
+	"slices"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -217,7 +217,7 @@ func collect(ctx context.Context, tx pgx.Tx, found targets, table, query string,
 	}
 	if len(keys) > 0 {
 		found[table] = append(found[table], keys...)
-		sort.Strings(found[table])
+		slices.Sort(found[table])
 	}
 	return keys, nil
 }

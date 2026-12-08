@@ -24,11 +24,13 @@ type mapping struct {
 	proposal         curator.Proposal
 }
 
+// RecordMapping binds proposal id to the pull request the forge opened for it.
+// An existing mapping must match exactly, otherwise it returns ErrIdentity.
 func (s *Service) RecordMapping(ctx context.Context, id, base string, result publish.Result) error {
 	if result.Number < 1 || result.Branch == "" || result.HeadSHA == "" || base == "" {
 		return ErrIdentity
 	}
-	return s.DB.WithWorkspace(ctx, s.Workspace, func(ctx context.Context, tx pgx.Tx) error {
+	err := s.DB.WithWorkspace(ctx, s.Workspace, func(ctx context.Context, tx pgx.Tx) error {
 		tag, err := tx.Exec(ctx, `UPDATE proposals SET forge_repository=$3,forge_installation=$4,forge_base_branch=$5,
             forge_base_sha=$6,git_pr_number=$7,git_branch=$8,head_sha=$9,git_pr_url=$10,approval_status='open'
             WHERE workspace_id=$1 AND id=$2 AND (forge_repository IS NULL OR
@@ -39,6 +41,7 @@ func (s *Service) RecordMapping(ctx context.Context, id, base string, result pub
 		}
 		return err
 	})
+	return wrapOp("record PR mapping", err)
 }
 
 func (s *Service) getMapping(ctx context.Context, id string) (mapping, error) {
@@ -380,8 +383,10 @@ func (s *Service) advanceGap(ctx context.Context, tx pgx.Tx, id, release, head s
 	return nil
 }
 
+// PinProposal records the base SHA a proposal was prepared against. A
+// different base already pinned returns ErrStale.
 func (s *Service) PinProposal(ctx context.Context, id, base string) error {
-	return s.DB.WithWorkspace(ctx, s.Workspace, func(ctx context.Context, tx pgx.Tx) error {
+	err := s.DB.WithWorkspace(ctx, s.Workspace, func(ctx context.Context, tx pgx.Tx) error {
 		tag, err := tx.Exec(ctx, `UPDATE proposals SET forge_base_sha=$3 WHERE workspace_id=$1 AND id=$2
             AND (forge_base_sha IS NULL OR forge_base_sha=$3)`, s.Workspace, id, base)
 		if err == nil && tag.RowsAffected() != 1 {
@@ -389,6 +394,7 @@ func (s *Service) PinProposal(ctx context.Context, id, base string) error {
 		}
 		return err
 	})
+	return wrapOp("pin proposal base", err)
 }
 
 // ReviewPR resolves the forge state of the exact persisted PR mapping.

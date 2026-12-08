@@ -157,7 +157,7 @@ func Wrap(text, fence string) (before, after string) {
 		before = fence + "\n"
 		f.Line(fence)
 	}
-	for _, ln := range strings.Split(text, "\n") {
+	for ln := range strings.SplitSeq(text, "\n") {
 		f.Line(strings.TrimSuffix(ln, "\r"))
 	}
 	if f.n > 0 {

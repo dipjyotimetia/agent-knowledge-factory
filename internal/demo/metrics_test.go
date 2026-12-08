@@ -109,13 +109,13 @@ func Test36FDemoReportsMeasuredFixtureOutcomes(t *testing.T) {
 		t.Fatal("the fixture must be labelled synthetic")
 	}
 	ws := "banking-metrics-" + uuid.NewString()
-	if err := admin.CreateWorkspace(context.Background(), postgres.Workspace{ID: ws, DisplayName: "Banking metrics fixture", RetentionDays: 60}); err != nil {
+	if err := admin.CreateWorkspace(t.Context(), postgres.Workspace{ID: ws, DisplayName: "Banking metrics fixture", RetentionDays: 60}); err != nil {
 		t.Fatal(err)
 	}
 	ids := fx.Seed(t, admin, app, ws)
 	svc := learningmetrics.New(app, ws, fx.Config.Metrics())
 	svc.Now = func() time.Time { return fx.Window.AsOf }
-	rep, err := svc.Compute(context.Background(), learningmetrics.Params{From: fx.Window.From, To: fx.Window.To})
+	rep, err := svc.Compute(t.Context(), learningmetrics.Params{From: fx.Window.From, To: fx.Window.To})
 	if err != nil {
 		t.Fatal(err)
 	}

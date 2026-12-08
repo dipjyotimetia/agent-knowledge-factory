@@ -16,7 +16,7 @@ import (
 // unreviewed pull requests starve new work.
 func TestStartsCountsOnlyRunningAttemptsAgainstTheLimit(t *testing.T) {
 	admin, app := testutil.OpenMigrated(t)
-	ctx := context.Background()
+	ctx := t.Context()
 	ws := "queue-" + uuid.NewString()
 	if err := admin.CreateWorkspace(ctx, postgres.Workspace{ID: ws, DisplayName: ws, KnowledgeRepo: "fixture/knowledge"}); err != nil {
 		t.Fatal(err)

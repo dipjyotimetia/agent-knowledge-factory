@@ -32,7 +32,7 @@ type fbRig struct {
 func newFBRig(t *testing.T) *fbRig {
 	t.Helper()
 	admin, app := testutil.OpenMigrated(t)
-	ctx := context.Background()
+	ctx := t.Context()
 	ws := "fbk-" + uuid.NewString()
 	if err := admin.CreateWorkspace(ctx, postgres.Workspace{ID: ws, DisplayName: ws, KnowledgeRepo: "fixture/knowledge"}); err != nil {
 		t.Fatal(err)
@@ -167,7 +167,7 @@ func (r *fbRig) propose(in Input, cited []string, paths, digests []string) feedb
 // of the selection returns the same set and a retry of the link adds nothing.
 func Test29AConcurrentAttemptsReceiveOnlyRelevantFeedback(t *testing.T) {
 	r := newFBRig(t)
-	ctx := context.Background()
+	ctx := t.Context()
 	a, b := r.gap("alpha"), r.gap("beta")
 	fa := r.submit("agent-a", "alpha", durableText+"alpha")
 	fb := r.submit("agent-b", "beta", durableText+"beta")
@@ -233,7 +233,7 @@ func Test29AConcurrentAttemptsReceiveOnlyRelevantFeedback(t *testing.T) {
 // attempt's proposal still cites it on the same evidence.
 func Test29ERejectedFeedbackIsReusedOnlyWithNewAuthoritativeEvidence(t *testing.T) {
 	r := newFBRig(t)
-	ctx := context.Background()
+	ctx := t.Context()
 	first := r.gap("alpha")
 	f := r.submit("agent-a", "alpha", durableText+"alpha")
 	r.evidence(first, "sha256:d1", "contract")
@@ -305,7 +305,7 @@ func Test29ERejectedFeedbackIsReusedOnlyWithNewAuthoritativeEvidence(t *testing.
 // attempt may select the same feedback again.
 func Test29ARequeueSupersedesLinksAndReleasesFeedback(t *testing.T) {
 	r := newFBRig(t)
-	ctx := context.Background()
+	ctx := t.Context()
 	in := r.gap("alpha")
 	f := r.submit("agent-a", "alpha", durableText+"alpha")
 	r.evidence(in, "sha256:d1", "contract")

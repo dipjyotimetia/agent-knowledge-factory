@@ -2,13 +2,14 @@ package curator
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"regexp"
-	"sort"
+	"slices"
 	"strings"
 	"unicode/utf8"
 
@@ -151,12 +152,14 @@ type abstainArgs struct {
 	Note   string `json:"note"`
 }
 
-// DefaultRegistry registers the KF-28 actions.
+// DefaultRegistry registers the KF-28 actions. It panics only if the static
+// tool table below is invalid (a bad name, a missing decoder or runner, or a
+// duplicate), which the package tests catch, so it cannot panic at run time.
 func DefaultRegistry() *Registry {
 	r := NewRegistry()
 	must := func(t Tool) {
 		if err := r.Register(t); err != nil {
-			panic(err)
+			panic(err) // unreachable: the table is static and tested.
 		}
 	}
 	must(Tool{Name: ToolSearchKnowledge, ArgsHelp: `{"query":string,"type":"concept|skill|data-access|","limit":1-8}`,
@@ -450,7 +453,7 @@ func NewKnowledgeIndex(base BaseView) *KnowledgeIndex {
 			paths = append(paths, p)
 		}
 	}
-	sort.Strings(paths)
+	slices.Sort(paths)
 	for _, p := range paths {
 		body := base.Files[p]
 		meta := frontmatter(body)
@@ -505,11 +508,11 @@ func (k *KnowledgeIndex) Search(query, kind string, limit int) []KnowledgeHit {
 			hits = append(hits, scored{i, score, max(first, 0)})
 		}
 	}
-	sort.SliceStable(hits, func(a, b int) bool {
-		if hits[a].score != hits[b].score {
-			return hits[a].score > hits[b].score
+	slices.SortStableFunc(hits, func(a, b scored) int {
+		if c := cmp.Compare(b.score, a.score); c != 0 {
+			return c
 		}
-		return k.docs[hits[a].doc].path < k.docs[hits[b].doc].path
+		return cmp.Compare(k.docs[a.doc].path, k.docs[b.doc].path)
 	})
 	if len(hits) > limit {
 		hits = hits[:limit]

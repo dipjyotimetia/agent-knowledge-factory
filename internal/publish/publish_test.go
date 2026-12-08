@@ -1,7 +1,6 @@
 package publish_test
 
 import (
-	"context"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -16,26 +15,26 @@ import (
 )
 
 func TestPublisherCannotMerge(t *testing.T) {
-	typ := reflect.TypeOf((*publish.Publisher)(nil)).Elem()
-	for i := 0; i < typ.NumMethod(); i++ {
-		if strings.Contains(strings.ToLower(typ.Method(i).Name), "merge") {
-			t.Fatalf("publisher method %s can merge", typ.Method(i).Name)
+	typ := reflect.TypeFor[publish.Publisher]()
+	for method := range typ.Methods() {
+		if strings.Contains(strings.ToLower(method.Name), "merge") {
+			t.Fatalf("publisher method %s can merge", method.Name)
 		}
 	}
 	repo := publish.NewMemory("old", map[string]string{"a.md": "old"})
 	var publisher publish.Publisher = repo
-	if _, err := publisher.CreatePullRequest(context.Background(), publish.Request{
+	if _, err := publisher.CreatePullRequest(t.Context(), publish.Request{
 		Title: "update", Body: "evidence", Branch: "curator/gap", Files: map[string]string{"a.md": "new"},
 	}); err == nil || !strings.Contains(err.Error(), "pinned base required") {
 		t.Fatalf("unpinned request err = %v", err)
 	}
-	result, err := publisher.CreatePullRequest(context.Background(), publish.Request{
+	result, err := publisher.CreatePullRequest(t.Context(), publish.Request{
 		ExpectedBase: "old", Title: "update", Body: "evidence", Branch: "curator/gap", Files: map[string]string{"a.md": "new"},
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	head, err := publisher.DefaultHead(context.Background())
+	head, err := publisher.DefaultHead(t.Context())
 	if err != nil || head != "old" {
 		t.Fatalf("default head changed before a human merge: %s %v", head, err)
 	}
@@ -43,7 +42,7 @@ func TestPublisherCannotMerge(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	head, err = publisher.DefaultHead(context.Background())
+	head, err = publisher.DefaultHead(t.Context())
 	if err != nil || head != merged || head == "old" {
 		t.Fatalf("head after human merge = %s", head)
 	}
@@ -61,7 +60,7 @@ func TestGitHubClientRequiresPinnedBase(t *testing.T) {
 	}))
 	t.Cleanup(srv.Close)
 	client := &publish.GitHub{BaseURL: srv.URL, Owner: "acme", Repo: "knowledge", Token: "token", HTTP: srv.Client()}
-	_, err := client.CreatePullRequest(context.Background(), publish.Request{
+	_, err := client.CreatePullRequest(t.Context(), publish.Request{
 		Title: "t", Body: "b", Branch: "curator/1", Files: map[string]string{"skills/a/SKILL.md": "hello"},
 	})
 	if err == nil || !strings.Contains(err.Error(), "pinned base required") {
@@ -70,7 +69,7 @@ func TestGitHubClientRequiresPinnedBase(t *testing.T) {
 	if called {
 		t.Fatal("unpinned request reached GitHub")
 	}
-	head, err := client.DefaultHead(context.Background())
+	head, err := client.DefaultHead(t.Context())
 	if err != nil || head != "abc" {
 		t.Fatalf("default head = %s %v", head, err)
 	}
@@ -103,7 +102,7 @@ func TestDefaultBranchIsConfigurable(t *testing.T) {
 	}))
 	t.Cleanup(srv.Close)
 	client := &publish.GitHub{BaseURL: srv.URL, Owner: "acme", Repo: "knowledge", Branch: "trunk", Token: "token", HTTP: srv.Client()}
-	if _, err := client.DefaultHead(context.Background()); err != nil {
+	if _, err := client.DefaultHead(t.Context()); err != nil {
 		t.Fatal(err)
 	}
 	if !sawRef {
@@ -111,7 +110,7 @@ func TestDefaultBranchIsConfigurable(t *testing.T) {
 	}
 	_ = sawBase
 	client.Branch = "../main"
-	if _, err := client.DefaultHead(context.Background()); err == nil {
+	if _, err := client.DefaultHead(t.Context()); err == nil {
 		t.Fatal("expected an invalid branch to fail")
 	}
 }

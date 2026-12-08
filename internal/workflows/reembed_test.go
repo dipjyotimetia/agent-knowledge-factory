@@ -1,7 +1,6 @@
 package workflows
 
 import (
-	"context"
 	"errors"
 	"testing"
 
@@ -11,12 +10,12 @@ import (
 
 func TestEmbedBatchRefusesAnotherWorkspace(t *testing.T) {
 	a := &ReembedActivities{BoundWorkspace: "banking-demo"}
-	_, err := a.EmbedBatch(context.Background(), ReembedInput{WorkspaceID: "other-demo"})
+	_, err := a.EmbedBatch(t.Context(), ReembedInput{WorkspaceID: "other-demo"})
 	var app *temporal.ApplicationError
 	if !errors.As(err, &app) || app.Type() != "workspace_refused" || !errors.Is(err, workspace.ErrRefused) {
 		t.Fatalf("%v", err)
 	}
-	progress, err := a.EmbedBatch(context.Background(), ReembedInput{WorkspaceID: "banking-demo"})
+	progress, err := a.EmbedBatch(t.Context(), ReembedInput{WorkspaceID: "banking-demo"})
 	if err != nil || !progress.Done {
 		t.Fatalf("%+v %v", progress, err)
 	}

@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/url"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -93,7 +94,7 @@ func (c *Connector) get(ctx context.Context, path string, q url.Values) (*safeht
 	}
 	resp, err := c.client.Do(ctx, safehttp.Request{URL: &u, Bearer: c.cfg.Token, Header: http.Header{"Notion-Version": {"2022-06-28"}, "Accept": {"application/json"}}})
 	if err != nil {
-		return nil, mapErr(err)
+		return nil, ingestion.MapTransportErr(err)
 	}
 	switch {
 	case resp.Status == http.StatusOK:
@@ -123,29 +124,7 @@ func (c *Connector) get(ctx context.Context, path string, q url.Values) (*safeht
 // denial, as it did when 403 was mapped to ErrNotFound.
 var errForbidden = fmt.Errorf("%w: forbidden", ingestion.ErrUnauthorized)
 
-func mapErr(err error) error {
-	var rl *safehttp.RateLimitError
-	switch {
-	case errors.As(err, &rl):
-		return ingestion.ErrRateLimited
-	case errors.Is(err, safehttp.ErrNotAllowed):
-		return fmt.Errorf("%w: %w", ingestion.ErrNotAllowlisted, err)
-	case errors.Is(err, safehttp.ErrTooLarge):
-		return fmt.Errorf("%w: response size", ingestion.ErrContentRejected)
-	case errors.Is(err, ingestion.ErrBudgetExhausted), errors.Is(err, context.Canceled), errors.Is(err, context.DeadlineExceeded):
-		return err
-	}
-	return fmt.Errorf("%w: %w", ingestion.ErrUnavailable, err)
-}
-
-func (c *Connector) isRoot(id string) bool {
-	for _, r := range c.cfg.Roots {
-		if r == id {
-			return true
-		}
-	}
-	return false
-}
+func (c *Connector) isRoot(id string) bool { return slices.Contains(c.cfg.Roots, id) }
 
 func (c *Connector) location(id string) string { return "notion://" + id }
 
@@ -436,21 +415,10 @@ func (c *Connector) Permissions(ctx context.Context, ref ingestion.SourceRef) (i
 	if err != nil {
 		return state, err
 	}
-	_, err = c.get(ctx, "/v1/pages/"+url.PathEscape(id), nil)
-	switch {
-	case err == nil:
-		state.Status, state.Proof, state.Code = ingestion.PermissionGranted, ingestion.ProofNone, "reachable"
-	case errors.Is(err, ingestion.ErrRateLimited), errors.Is(err, ingestion.ErrBudgetExhausted),
-		errors.Is(err, context.Canceled), errors.Is(err, context.DeadlineExceeded):
-		// Transient: never a denial, whatever else the error wraps.
-		return state, err
-	case errors.Is(err, ingestion.ErrNotFound), errors.Is(err, errForbidden):
-		state.Status, state.Proof, state.Code = ingestion.PermissionDenied, ingestion.ProofProvider, "not-found"
-	case errors.Is(err, ingestion.ErrUnauthorized):
-		return state, err
-	default:
-		state.Status, state.Proof, state.Code = ingestion.PermissionUnknown, ingestion.ProofNone, "unreachable"
+	if _, err = c.get(ctx, "/v1/pages/"+url.PathEscape(id), nil); err != nil {
+		return ingestion.ClassifyPermission(state, err, errors.Is(err, ingestion.ErrNotFound) || errors.Is(err, errForbidden))
 	}
+	state.Status, state.Proof, state.Code = ingestion.PermissionGranted, ingestion.ProofNone, "reachable"
 	return state, nil
 }
 

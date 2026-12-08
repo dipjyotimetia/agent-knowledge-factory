@@ -3,6 +3,7 @@ package discovery
 import (
 	"context"
 	"errors"
+	"fmt"
 	"time"
 
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/learning"
@@ -156,14 +157,17 @@ func (s *Service) ScanDrift(ctx context.Context) (DriftResult, error) {
 			s.WorkspaceID, DriftDetectorName, learning.DetectorVersion, last.recorded, last.id, len(changes), now)
 		return err
 	})
-	return res, err
+	if err != nil {
+		return res, fmt.Errorf("scan drift: %w", err)
+	}
+	return res, nil
 }
 
 func affectedItems(ctx context.Context, tx pgx.Tx, workspace, releaseID, source, location string) ([]string, error) {
 	rows, err := tx.Query(ctx, `SELECT DISTINCT knowledge_uri FROM knowledge_source_links WHERE workspace_id=$1 AND release_id=$2 AND source_id=$3 AND location=$4
 		ORDER BY knowledge_uri`, workspace, releaseID, source, location)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("read affected items: %w", err)
 	}
 	defer rows.Close()
 	var out []string
@@ -206,7 +210,10 @@ func (s *Service) recordDrift(ctx context.Context, tx pgx.Tx, signature string, 
 	_, err = tx.Exec(ctx, `INSERT INTO learning_candidate_drift(workspace_id,candidate_id,change_id,source_id,location,change_kind,old_version,new_version,old_digest,new_digest,detail)
 		VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11) ON CONFLICT DO NOTHING`,
 		s.WorkspaceID, candidate, c.id, c.source, c.location, c.kind, c.prevVersion, c.version, c.prevDigest, c.digest, c.detail)
-	return err
+	if err != nil {
+		return fmt.Errorf("insert candidate drift: %w", err)
+	}
+	return nil
 }
 
 // DriftView is the safe metadata of one change behind a drift candidate.
@@ -225,7 +232,7 @@ func driftDetails(ctx context.Context, tx pgx.Tx, workspace, candidate string) (
 	rows, err := tx.Query(ctx, `SELECT source_id, location, change_kind, old_version, new_version, old_digest, new_digest, detail
 		FROM learning_candidate_drift WHERE workspace_id=$1 AND candidate_id=$2 ORDER BY created_at, change_id LIMIT 50`, workspace, candidate)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("read drift details: %w", err)
 	}
 	defer rows.Close()
 	var out []DriftView

@@ -209,10 +209,10 @@ func (r *showRig) searchHas(query, uri string) bool {
 // for one path.
 func changedLines(before, after string) (added, removed int) {
 	old := map[string]int{}
-	for _, l := range strings.Split(before, "\n") {
+	for l := range strings.SplitSeq(before, "\n") {
 		old[l]++
 	}
-	for _, l := range strings.Split(after, "\n") {
+	for l := range strings.SplitSeq(after, "\n") {
 		if old[l] > 0 {
 			old[l]--
 		} else {

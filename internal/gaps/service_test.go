@@ -3,6 +3,7 @@ package gaps_test
 import (
 	"context"
 	"errors"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -20,7 +21,7 @@ import (
 
 func TestDedupeIdempotencySecretAndTransition(t *testing.T) {
 	admin, app := testutil.OpenMigrated(t)
-	ctx := context.Background()
+	ctx := t.Context()
 	resetGaps(t, "banking-demo", "other-demo")
 	if err := admin.CreateWorkspace(ctx, postgres.Workspace{ID: "banking-demo", DisplayName: "Banking", KnowledgeRepo: "knowledge"}); err != nil {
 		t.Fatal(err)
@@ -95,7 +96,7 @@ func TestDedupeIdempotencySecretAndTransition(t *testing.T) {
 
 func TestConcurrentDuplicate(t *testing.T) {
 	admin, app := testutil.OpenMigrated(t)
-	ctx := context.Background()
+	ctx := t.Context()
 	resetGaps(t, "banking-demo")
 	if err := admin.CreateWorkspace(ctx, postgres.Workspace{ID: "banking-demo", DisplayName: "Banking", KnowledgeRepo: "knowledge"}); err != nil {
 		t.Fatal(err)
@@ -135,7 +136,7 @@ func TestConcurrentDuplicate(t *testing.T) {
 
 func TestAgentSeesOnlyItsGapsAndSharedCanonical(t *testing.T) {
 	admin, app := testutil.OpenMigrated(t)
-	ctx := context.Background()
+	ctx := t.Context()
 	resetGaps(t, "banking-demo")
 	if err := admin.CreateWorkspace(ctx, postgres.Workspace{ID: "banking-demo", DisplayName: "Banking", KnowledgeRepo: "knowledge"}); err != nil {
 		t.Fatal(err)
@@ -186,7 +187,7 @@ func TestAgentSeesOnlyItsGapsAndSharedCanonical(t *testing.T) {
 
 func idsOf(t *testing.T, svc *gaps.Service, agent string) []string {
 	t.Helper()
-	items, err := svc.ListForAgent(context.Background(), "banking-demo", agent, experience.Cursor{}, 0)
+	items, err := svc.ListForAgent(t.Context(), "banking-demo", agent, experience.Cursor{}, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -207,12 +208,7 @@ func containsAll(ids []string, want ...string) bool {
 }
 
 func contains(ids []string, id string) bool {
-	for _, item := range ids {
-		if item == id {
-			return true
-		}
-	}
-	return false
+	return slices.Contains(ids, id)
 }
 
 func sampleReport(eventID string) domain.GapReport {
@@ -232,7 +228,7 @@ func sampleReport(eventID string) domain.GapReport {
 
 func resetGaps(t *testing.T, ids ...string) {
 	t.Helper()
-	ctx := context.Background()
+	ctx := t.Context()
 	pool, err := pgxpool.New(ctx, testutil.AdminDSN())
 	if err != nil {
 		t.Fatal(err)
@@ -260,7 +256,7 @@ func resetGaps(t *testing.T, ids ...string) {
 // principal.
 func Test29GapsServiceFeedbackUsesThePrincipal(t *testing.T) {
 	admin, app := testutil.OpenMigrated(t)
-	ctx := context.Background()
+	ctx := t.Context()
 	resetGaps(t, "feedback-intake", "feedback-intake-b")
 	for _, id := range []string{"feedback-intake", "feedback-intake-b"} {
 		if err := admin.CreateWorkspace(ctx, postgres.Workspace{ID: id, DisplayName: id, KnowledgeRepo: "k", PublishedSHA: "abc12345"}); err != nil {

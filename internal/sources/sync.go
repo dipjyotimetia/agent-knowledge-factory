@@ -4,7 +4,9 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"sort"
+	"fmt"
+	"log/slog"
+	"slices"
 	"strings"
 	"time"
 
@@ -76,7 +78,7 @@ func (s *Syncer) SourceIDs() []string {
 			ids = append(ids, src.ID)
 		}
 	}
-	sort.Strings(ids)
+	slices.Sort(ids)
 	return ids
 }
 
@@ -114,7 +116,7 @@ func (b *runBudget) Reserve(ctx context.Context) error {
 // checkpoint. force ignores each source's poll interval.
 func (s *Syncer) SyncAll(ctx context.Context, trigger string, force bool) ([]Result, error) {
 	if _, err := s.Reconcile(ctx, s.Sources); err != nil {
-		return nil, err
+		return nil, fmt.Errorf("reconcile sources: %w", err)
 	}
 	var out []Result
 	for _, id := range s.SourceIDs() {
@@ -234,10 +236,12 @@ func (s *Syncer) SyncSource(ctx context.Context, sourceID, trigger string) (Resu
 	}
 	if !src.WorkspaceShareable {
 		res.Outcome, res.Code = "skipped", "not-shareable"
-		_ = s.DB.WithWorkspace(ctx, s.Workspace, func(ctx context.Context, tx pgx.Tx) error {
+		if err := s.DB.WithWorkspace(ctx, s.Workspace, func(ctx context.Context, tx pgx.Tx) error {
 			_, err := tx.Exec(ctx, `UPDATE source_sync_requests SET state='done' WHERE workspace_id=$1 AND source_id=$2 AND state='pending'`, s.Workspace, sourceID)
 			return err
-		})
+		}); err != nil {
+			return res, fmt.Errorf("close sync requests: %w", err)
+		}
 		return res, nil
 	}
 	runID := uuid.NewString()
@@ -246,14 +250,14 @@ func (s *Syncer) SyncSource(ctx context.Context, sourceID, trigger string) (Resu
 			s.Workspace, runID, sourceID, trigger, src.RequestLimit())
 		return err
 	}); err != nil {
-		return res, err
+		return res, fmt.Errorf("start sync run: %w", err)
 	}
 	// Only requests that existed before the scan began are covered by it. One
 	// that arrives mid-run stays pending for the next run.
 	covered, err := s.pendingRequests(ctx, sourceID)
 	if err != nil {
 		res.Outcome, res.Code = "failed", "internal"
-		_ = s.finishRun(context.WithoutCancel(ctx), runID, sourceID, nil, &res)
+		s.finishRunBestEffort(ctx, runID, sourceID, nil, &res)
 		return res, nil
 	}
 	budget := &runBudget{s: s, runID: runID}
@@ -261,7 +265,7 @@ func (s *Syncer) SyncSource(ctx context.Context, sourceID, trigger string) (Resu
 	defer func() {
 		if !finished {
 			res.Requests = budget.used
-			_ = s.finishRun(context.WithoutCancel(ctx), runID, sourceID, covered, &res)
+			s.finishRunBestEffort(ctx, runID, sourceID, covered, &res)
 		}
 	}()
 	// A configured credential that is malformed, unset or empty fails the run
@@ -342,6 +346,7 @@ func (s *Syncer) checkPermission(ctx context.Context, src config.Source, conn Co
 			return err
 		})
 		if err != nil {
+			slog.Default().ErrorContext(ctx, "source revocation failed", "source", src.ID, "err", err)
 			res.Outcome, res.Code = "failed", "internal"
 		}
 		return true
@@ -354,7 +359,10 @@ func (s *Syncer) checkPermission(ctx context.Context, src config.Source, conn Co
 			until, perr := src.ShareableExpiry()
 			if perr != nil || until.IsZero() || !until.After(now) {
 				res.Outcome, res.Code = "revoked", "attestation-expired"
-				s.revokeOnce(ctx, src.ID, KindShareabilityWithdrawn, "attestation-expired")
+				if err := s.revokeOnce(ctx, src.ID, KindShareabilityWithdrawn, "attestation-expired"); err != nil {
+					slog.Default().ErrorContext(ctx, "source revocation failed", "source", src.ID, "err", err)
+					res.Outcome, res.Code = "failed", "internal"
+				}
 				return true
 			}
 			proof = ingestion.ProofAttestation
@@ -381,8 +389,9 @@ func (s *Syncer) checkPermission(ctx context.Context, src config.Source, conn Co
 // noteFailure records a failed check on the access state, which keeps its
 // last proof and its own expiry, and on the checkpoint, which is what status
 // reports.
+// It is best effort: the run has already failed, so an error is logged.
 func (s *Syncer) noteFailure(ctx context.Context, sourceID, code string, at time.Time) {
-	_ = s.DB.WithWorkspace(context.WithoutCancel(ctx), s.Workspace, func(ctx context.Context, tx pgx.Tx) error {
+	err := s.DB.WithWorkspace(context.WithoutCancel(ctx), s.Workspace, func(ctx context.Context, tx pgx.Tx) error {
 		if err := NoteFailureTx(ctx, tx, s.Workspace, sourceID, code, at); err != nil {
 			return err
 		}
@@ -391,14 +400,31 @@ func (s *Syncer) noteFailure(ctx context.Context, sourceID, code string, at time
 			consecutive_failures=source_checkpoints.consecutive_failures+1,last_scan_at=$4,updated_at=$4`, s.Workspace, sourceID, code, at)
 		return err
 	})
+	if err != nil {
+		slog.Default().ErrorContext(ctx, "record source failure", "source", sourceID, "code", code, "err", err)
+	}
 }
 
-func (s *Syncer) revokeOnce(ctx context.Context, sourceID, kind, reason string) {
-	_ = s.DB.WithWorkspace(ctx, s.Workspace, func(ctx context.Context, tx pgx.Tx) error {
+// finishRunBestEffort closes a run on a path that has no error to return.
+// It ignores cancellation of ctx so the run row is still closed, and logs a
+// failure instead of dropping it.
+func (s *Syncer) finishRunBestEffort(ctx context.Context, runID, sourceID string, covered []string, res *Result) {
+	if err := s.finishRun(context.WithoutCancel(ctx), runID, sourceID, covered, res); err != nil {
+		slog.Default().ErrorContext(ctx, "finish source sync run", "source", sourceID, "run", runID, "err", err)
+	}
+}
+
+// revokeOnce revokes a source unless it is already denied. A failure to read
+// the access state or to revoke is returned, never treated as "already denied".
+func (s *Syncer) revokeOnce(ctx context.Context, sourceID, kind, reason string) error {
+	return s.DB.WithWorkspace(ctx, s.Workspace, func(ctx context.Context, tx pgx.Tx) error {
 		var state string
 		err := tx.QueryRow(ctx, `SELECT state FROM source_access_state WHERE workspace_id=$1 AND source_id=$2`, s.Workspace, sourceID).Scan(&state)
-		if err == nil && state == "deny" {
+		switch {
+		case err == nil && state == "deny":
 			return nil
+		case err != nil && !errors.Is(err, pgx.ErrNoRows):
+			return fmt.Errorf("read access state: %w", err)
 		}
 		_, err = RevokeTx(ctx, tx, s.Workspace, RevokeRequest{SourceID: sourceID, Kind: kind, Reason: reason, Actor: "source-sync", Purge: true})
 		return err
@@ -592,7 +618,9 @@ func (s *Syncer) lookup(ctx context.Context, sourceID, connectionID string, loca
 				return err
 			}
 			sn.SourceID, sn.Content = sourceID, []byte(content)
-			_ = json.Unmarshal(meta, &sn.Metadata)
+			if err := json.Unmarshal(meta, &sn.Metadata); err != nil {
+				return fmt.Errorf("decode snapshot metadata: %w", err)
+			}
 			snaps[sn.Location+"\x00"+sn.Version] = sn
 		}
 		return rows.Err()
@@ -753,7 +781,7 @@ func (s *Syncer) applyOne(ctx context.Context, tx pgx.Tx, src config.Source, con
 			return seen()
 		}
 		snapID := uuid.NewSHA1(uuid.NameSpaceURL, []byte(s.Workspace+"/"+conn.ID+"/"+ch.Location+"/"+ch.Version)).String()
-		meta, _ := json.Marshal(snap.Metadata)
+		meta, _ := json.Marshal(snap.Metadata) // cannot fail: Metadata holds only strings, ints, bools and a string map
 		if len(meta) > 3000 {
 			meta = []byte("{}")
 		}
@@ -768,9 +796,9 @@ func (s *Syncer) applyOne(ctx context.Context, tx pgx.Tx, src config.Source, con
 		if proof != "provider" && proof != "attestation" {
 			proof = "none"
 		}
-		var fetched any
+		var fetched *time.Time
 		if !snap.FetchedAt.IsZero() {
-			fetched = snap.FetchedAt
+			fetched = &snap.FetchedAt
 		}
 		tag, err := tx.Exec(ctx, `INSERT INTO source_snapshots(id,workspace_id,connection_id,location,digest,revision,observed_at,acl,content,classification,source_id,identity_state,
 			original_digest,permission_status,permission_proof,provider_metadata,fetched_at,batch_id)

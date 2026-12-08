@@ -1,6 +1,7 @@
 package config
 
 import (
+	"errors"
 	"fmt"
 	"regexp"
 	"strings"
@@ -66,7 +67,7 @@ var privilegedTokens = map[string]struct{}{
 
 // PrivilegedTool reports whether a tool name carries a privileged token.
 func PrivilegedTool(name string) bool {
-	for _, tok := range strings.Split(NormalizeToolName(name), "_") {
+	for tok := range strings.SplitSeq(NormalizeToolName(name), "_") {
 		if _, bad := privilegedTokens[tok]; bad {
 			return true
 		}
@@ -108,10 +109,10 @@ func (l Learning) validateProcedure() error {
 	if l.ProcedureWindow != "" {
 		d, err := time.ParseDuration(l.ProcedureWindow)
 		if err != nil {
-			return fmt.Errorf("learning procedure_window must be a duration")
+			return errors.New("learning procedure_window must be a duration")
 		}
 		if d < time.Hour || d > ProcedureMaxWindow {
-			return fmt.Errorf("learning procedure_window must be between 1h and 720h")
+			return errors.New("learning procedure_window must be between 1h and 720h")
 		}
 	}
 	if l.ProcedureMaxPerDay < 0 || l.ProcedureMaxPerDay > ProcedureMaxPerDay {

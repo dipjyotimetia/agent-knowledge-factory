@@ -84,7 +84,7 @@ func newRig(t *testing.T, tune ...func(*config.Learning)) *rig {
 	t.Helper()
 	admin, app := testutil.OpenMigrated(t)
 	ws := "proc-" + uuid.NewString()
-	if err := admin.CreateWorkspace(context.Background(), postgres.Workspace{ID: ws, DisplayName: ws}); err != nil {
+	if err := admin.CreateWorkspace(t.Context(), postgres.Workspace{ID: ws, DisplayName: ws}); err != nil {
 		t.Fatal(err)
 	}
 	r := &rig{admin: admin, app: app, ws: ws, expClock: &clock{at: learningtest.Base.Add(6 * time.Hour)},
@@ -121,7 +121,7 @@ func (r *rig) ingest(t *testing.T, runs ...learningtest.Run) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		res, err := r.exp.IngestNative(context.Background(), r.principal(run.Actor), raw)
+		res, err := r.exp.IngestNative(t.Context(), r.principal(run.Actor), raw)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -136,7 +136,7 @@ func (r *rig) ingest(t *testing.T, runs ...learningtest.Run) {
 func (r *rig) drain(t *testing.T) {
 	t.Helper()
 	for range 50 {
-		res, err := r.svc.Scan(context.Background())
+		res, err := r.svc.Scan(t.Context())
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -149,7 +149,7 @@ func (r *rig) drain(t *testing.T) {
 
 func (r *rig) dispatch(t *testing.T) discovery.DispatchResult {
 	t.Helper()
-	res, err := r.svc.Dispatch(context.Background())
+	res, err := r.svc.Dispatch(t.Context())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -158,7 +158,7 @@ func (r *rig) dispatch(t *testing.T) discovery.DispatchResult {
 
 func (r *rig) list(t *testing.T) []discovery.View {
 	t.Helper()
-	views, err := r.svc.List(context.Background(), discovery.ListFilter{Kind: learning.KindProcedureOpportunity}, experience.Cursor{}, 100)
+	views, err := r.svc.List(t.Context(), discovery.ListFilter{Kind: learning.KindProcedureOpportunity}, experience.Cursor{}, 100)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -168,7 +168,7 @@ func (r *rig) list(t *testing.T) []discovery.View {
 func (r *rig) count(t *testing.T, query string, args ...any) int {
 	t.Helper()
 	var n int
-	err := r.admin.WithWorkspace(context.Background(), r.ws, func(ctx context.Context, tx pgx.Tx) error {
+	err := r.admin.WithWorkspace(t.Context(), r.ws, func(ctx context.Context, tx pgx.Tx) error {
 		return tx.QueryRow(ctx, query, args...).Scan(&n)
 	})
 	if err != nil {
@@ -179,7 +179,7 @@ func (r *rig) count(t *testing.T, query string, args ...any) int {
 
 func (r *rig) exec(t *testing.T, query string, args ...any) {
 	t.Helper()
-	err := r.admin.WithWorkspace(context.Background(), r.ws, func(ctx context.Context, tx pgx.Tx) error {
+	err := r.admin.WithWorkspace(t.Context(), r.ws, func(ctx context.Context, tx pgx.Tx) error {
 		_, err := tx.Exec(ctx, query, args...)
 		return err
 	})
@@ -191,7 +191,7 @@ func (r *rig) exec(t *testing.T, query string, args ...any) {
 func (r *rig) text(t *testing.T, query string, args ...any) string {
 	t.Helper()
 	var s string
-	err := r.admin.WithWorkspace(context.Background(), r.ws, func(ctx context.Context, tx pgx.Tx) error {
+	err := r.admin.WithWorkspace(t.Context(), r.ws, func(ctx context.Context, tx pgx.Tx) error {
 		return tx.QueryRow(ctx, query, args...).Scan(&s)
 	})
 	if err != nil {

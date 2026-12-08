@@ -4,7 +4,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"sort"
+	"log/slog"
+	"slices"
 	"strings"
 	"time"
 
@@ -61,7 +62,10 @@ func (s *Service) Dispatch(ctx context.Context) (DispatchResult, error) {
 		return res, err
 	}
 	res.Backlog, res.QuotaRemaining, err = s.backlog(ctx)
-	return res, err
+	if err != nil {
+		return res, fmt.Errorf("dispatch backlog: %w", err)
+	}
+	return res, nil
 }
 
 // Claim links eligible gap-creating candidates to pending outbox rows, best
@@ -153,7 +157,10 @@ func (s *Service) Claim(ctx context.Context) (int, error) {
 		}
 		return nil
 	})
-	return claimed, err
+	if err != nil {
+		return claimed, fmt.Errorf("claim candidates: %w", err)
+	}
+	return claimed, nil
 }
 
 // ClientEventID is the idempotency key of the gap created for a candidate.
@@ -166,7 +173,7 @@ func (s *Service) gapKinds() []string {
 			out = append(out, string(kind))
 		}
 	}
-	sort.Strings(out)
+	slices.Sort(out)
 	return out
 }
 
@@ -245,7 +252,10 @@ func (s *Service) openLinks(ctx context.Context) ([]link, error) {
 		}
 		return rows.Err()
 	})
-	return out, err
+	if err != nil {
+		return out, fmt.Errorf("list open links: %w", err)
+	}
+	return out, nil
 }
 
 func (s *Service) createGap(ctx context.Context, l *link, res *DispatchResult) error {
@@ -260,17 +270,22 @@ func (s *Service) createGap(ctx context.Context, l *link, res *DispatchResult) e
 			if ctx.Err() != nil {
 				return ctx.Err()
 			}
+			logFailure(ctx, l.candidate, "report-failed", err)
 			return s.recordFailure(ctx, *l, "report-failed", false, res)
 		}
 		report = built
 	}
 	if err := domain.ValidateReport(report); err != nil {
+		logFailure(ctx, l.candidate, "rejected-invalid", err)
 		return s.recordFailure(ctx, *l, "rejected-invalid", true, res)
 	}
 	effect := ""
 	if l.recurrence != "" && s.Effects != nil {
+		// The effect is a label on the link. Without it the gap is still filed.
 		if _, reason, err := s.Effects.GapEffective(ctx, l.recurrence); err == nil {
 			effect = reason
+		} else {
+			slog.Default().WarnContext(ctx, "learning dispatch: recurrence effect unavailable", "candidate", l.candidate, "err", err)
 		}
 	}
 	principal := auth.Principal{WorkspaceID: s.WorkspaceID, ActorID: domain.DetectorActor}
@@ -282,6 +297,7 @@ func (s *Service) createGap(ctx context.Context, l *link, res *DispatchResult) e
 		if errors.Is(err, gaps.ErrSecret) {
 			return s.recordFailure(ctx, *l, "rejected-secret", true, res)
 		}
+		logFailure(ctx, l.candidate, "transient", err)
 		return s.recordFailure(ctx, *l, "transient", false, res)
 	}
 	target := gap.ID
@@ -302,7 +318,7 @@ func (s *Service) createGap(ctx context.Context, l *link, res *DispatchResult) e
 		return err
 	})
 	if err != nil {
-		return err
+		return fmt.Errorf("record created gap: %w", err)
 	}
 	l.state, l.gap = "created", target
 	res.Created++
@@ -314,13 +330,17 @@ func (s *Service) startGap(ctx context.Context, l link, res *DispatchResult) err
 	if target == "" {
 		return nil
 	}
-	if canonical, err := s.canonicalGap(ctx, target); err == nil && canonical != "" {
+	// Without the canonical id the investigation starts on the gap itself.
+	if canonical, err := s.canonicalGap(ctx, target); err != nil {
+		slog.Default().WarnContext(ctx, "learning dispatch: canonical gap lookup failed", "candidate", l.candidate, "err", err)
+	} else if canonical != "" {
 		target = canonical
 	}
 	if err := s.Starter.StartInvestigation(ctx, target); err != nil {
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
+		logFailure(ctx, l.candidate, "start-failed", err)
 		return s.recordFailure(ctx, l, "start-failed", false, res)
 	}
 	now := s.now()
@@ -341,7 +361,16 @@ func (s *Service) canonicalGap(ctx context.Context, gapID string) (string, error
 		return tx.QueryRow(ctx, `SELECT coalesce(canonical_gap_id, id)::text FROM gap_reports WHERE workspace_id=$1 AND id=$2`,
 			s.WorkspaceID, gapID).Scan(&id)
 	})
-	return id, err
+	if err != nil {
+		return id, fmt.Errorf("canonical gap: %w", err)
+	}
+	return id, nil
+}
+
+// logFailure logs the error behind a fixed failure code. Only the code is
+// stored on the link; the error text stays in the process log.
+func logFailure(ctx context.Context, candidate, code string, err error) {
+	slog.Default().WarnContext(ctx, "learning dispatch failed", "candidate", candidate, "code", code, "err", err)
 }
 
 // recordFailure counts an attempt. A permanent rejection, or too many failed
@@ -392,7 +421,10 @@ func (s *Service) backlog(ctx context.Context) (backlog, remaining int, err erro
 		remaining = max(s.Settings.MaxNewGaps-used, 0)
 		return nil
 	})
-	return backlog, remaining, err
+	if err != nil {
+		return backlog, remaining, fmt.Errorf("read gap quota: %w", err)
+	}
+	return backlog, remaining, nil
 }
 
 // BuildReport builds the gap for a candidate. Every field comes from typed

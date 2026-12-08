@@ -3,7 +3,8 @@ package audit
 import (
 	"errors"
 	"fmt"
-	"sort"
+	"maps"
+	"slices"
 	"sync/atomic"
 
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/secretref"
@@ -80,14 +81,12 @@ func Setup(cfg KeyConfig, lookup func(string) string) error {
 	keys := map[string][]byte{}
 	refs := map[string]string{cfg.HMACKeyID: cfg.HMACKeyRef}
 	for id, ref := range cfg.VerifyKeyRefs {
+		if id == cfg.HMACKeyID && ref != cfg.HMACKeyRef {
+			return fmt.Errorf("audit key %q: verify key reference conflicts with the signing key reference", id)
+		}
 		refs[id] = ref
 	}
-	ids := make([]string, 0, len(refs))
-	for id := range refs {
-		ids = append(ids, id)
-	}
-	sort.Strings(ids)
-	for _, id := range ids {
+	for _, id := range slices.Sorted(maps.Keys(refs)) {
 		secret, err := secretref.Resolve(refs[id], lookup, secretref.SchemeEnv, secretref.SchemeFile)
 		if err != nil {
 			return fmt.Errorf("audit key %q: %w", id, err)

@@ -2,12 +2,14 @@ package showcase
 
 import (
 	"bytes"
+	"cmp"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
-	"sort"
+	"slices"
+	"strconv"
 	"strings"
 )
 
@@ -472,7 +474,7 @@ func intStr(v *int64) string {
 	if v == nil {
 		return "null"
 	}
-	return fmt.Sprint(*v)
+	return strconv.FormatInt(*v, 10)
 }
 
 func floatStr(v *float64) string {
@@ -485,5 +487,5 @@ func floatStr(v *float64) string {
 // SortChecks orders checks by ID so a report does not depend on the order
 // concurrent steps finished in.
 func SortChecks(c []Check) {
-	sort.SliceStable(c, func(i, j int) bool { return c[i].ID < c[j].ID })
+	slices.SortStableFunc(c, func(a, b Check) int { return cmp.Compare(a.ID, b.ID) })
 }

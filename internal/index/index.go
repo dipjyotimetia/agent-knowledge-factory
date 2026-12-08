@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -82,6 +83,7 @@ func NewFixture(db *postgres.DB) *Service {
 	return svc
 }
 
+// ErrInvalidBundle means a knowledge tree could not be built into an index.
 var ErrInvalidBundle = errors.New("invalid knowledge bundle")
 
 var errDirectPublication = errors.New("direct index publication is disabled")
@@ -165,7 +167,7 @@ func (s *Service) Reindex(ctx context.Context, workspaceID, sha, root string) er
 		return err
 	}
 	if !bundle.Conformant() {
-		return fmt.Errorf("knowledge bundle is not conformant")
+		return errors.New("knowledge bundle is not conformant")
 	}
 	if err := s.checkContracts(bundle); err != nil {
 		return err
@@ -481,10 +483,7 @@ func (s *Service) queryHits(ctx context.Context, scope readScope, rawQuery strin
 		if _, err := tx.Exec(ctx, `SELECT set_config('pg_trgm.similarity_threshold','0.2',true)`); err != nil {
 			return err
 		}
-		over := limit * 3
-		if over > 60 {
-			over = 60
-		}
+		over := min(limit*3, 60)
 		rows, err := tx.Query(ctx, lexicalSearchSQL(), append(scope.args(), filter.Type, query, over, likePatterns(idents), s.now(), filter.Domain)...)
 		if err != nil {
 			return err
@@ -809,10 +808,8 @@ func expandQuery(query string) string {
 }
 
 func appendUnique(list []string, value string) []string {
-	for _, item := range list {
-		if item == value {
-			return list
-		}
+	if slices.Contains(list, value) {
+		return list
 	}
 	return append(list, value)
 }

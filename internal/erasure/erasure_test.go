@@ -27,7 +27,7 @@ func setup(t *testing.T) rig {
 	t.Helper()
 	admin, app := testutil.OpenMigrated(t)
 	r := rig{admin: admin, app: app, op: testutil.OpenOperator(t), ws: "erase-" + uuid.NewString()[:8]}
-	if err := admin.CreateWorkspace(context.Background(), postgres.Workspace{ID: r.ws, DisplayName: r.ws, KnowledgeRepo: "fixture/knowledge"}); err != nil {
+	if err := admin.CreateWorkspace(t.Context(), postgres.Workspace{ID: r.ws, DisplayName: r.ws, KnowledgeRepo: "fixture/knowledge"}); err != nil {
 		t.Fatal(err)
 	}
 	return r
@@ -35,7 +35,7 @@ func setup(t *testing.T) rig {
 
 func (r rig) exec(t *testing.T, query string, args ...any) {
 	t.Helper()
-	if err := r.admin.WithWorkspace(context.Background(), r.ws, func(ctx context.Context, tx pgx.Tx) error {
+	if err := r.admin.WithWorkspace(t.Context(), r.ws, func(ctx context.Context, tx pgx.Tx) error {
 		_, err := tx.Exec(ctx, query, append([]any{r.ws}, args...)...)
 		return err
 	}); err != nil {
@@ -46,7 +46,7 @@ func (r rig) exec(t *testing.T, query string, args ...any) {
 func (r rig) count(t *testing.T, query string, args ...any) int {
 	t.Helper()
 	var n int
-	if err := r.admin.WithWorkspace(context.Background(), r.ws, func(ctx context.Context, tx pgx.Tx) error {
+	if err := r.admin.WithWorkspace(t.Context(), r.ws, func(ctx context.Context, tx pgx.Tx) error {
 		return tx.QueryRow(ctx, query, append([]any{r.ws}, args...)...).Scan(&n)
 	}); err != nil {
 		t.Fatal(err)
@@ -83,7 +83,7 @@ func (r rig) seedTerm(t *testing.T) (queryID string) {
 
 func TestTermErasurePurgesAndReportsQuotes(t *testing.T) {
 	r := setup(t)
-	ctx := context.Background()
+	ctx := t.Context()
 	r.seedTerm(t)
 	req := erasure.Request{Term: subject, Reason: "data-subject-request", Actor: "ops"}
 
@@ -152,7 +152,7 @@ func TestTermErasurePurgesAndReportsQuotes(t *testing.T) {
 
 func TestErasureRefusedUnderLegalHold(t *testing.T) {
 	r := setup(t)
-	ctx := context.Background()
+	ctx := t.Context()
 	if _, err := r.op.SetLegalHold(ctx, r.ws, true, "litigation", "ops"); err != nil {
 		t.Fatal(err)
 	}
@@ -171,7 +171,7 @@ func TestErasureInputValidation(t *testing.T) {
 		{Term: subject, Reason: "Bad Reason", Actor: "ops"},
 		{Reason: "takedown", Actor: "ops"},
 	} {
-		if _, err := erasure.Apply(context.Background(), r.op, r.ws, req); !errors.Is(err, erasure.ErrInput) {
+		if _, err := erasure.Apply(t.Context(), r.op, r.ws, req); !errors.Is(err, erasure.ErrInput) {
 			t.Fatalf("%+v: %v", req, err)
 		}
 	}
@@ -179,7 +179,7 @@ func TestErasureInputValidation(t *testing.T) {
 
 func TestLedgerExportReappliesAfterRestore(t *testing.T) {
 	r := setup(t)
-	ctx := context.Background()
+	ctx := t.Context()
 	queryID := r.seedTerm(t)
 	if _, err := erasure.Apply(ctx, r.op, r.ws, erasure.Request{Term: subject, Reason: "data-subject-request", Actor: "ops"}); err != nil {
 		t.Fatal(err)
@@ -217,7 +217,7 @@ func TestLedgerExportReappliesAfterRestore(t *testing.T) {
 
 func TestSourceObjectErasureRevokesAndReapplies(t *testing.T) {
 	r := setup(t)
-	ctx := context.Background()
+	ctx := t.Context()
 	r.exec(t, `INSERT INTO source_connections(id,workspace_id,provider,scope,credential_ref,source_id) VALUES (gen_random_uuid(),$1,'github','{}','','docs')`)
 	snap := uuid.NewString()
 	r.exec(t, `INSERT INTO source_snapshots(id,workspace_id,location,digest,revision,observed_at,content,source_id)
@@ -251,7 +251,7 @@ func TestSourceObjectErasureRevokesAndReapplies(t *testing.T) {
 
 func TestTermErasureScrubsExperienceCorrectionText(t *testing.T) {
 	r := setup(t)
-	ctx := context.Background()
+	ctx := t.Context()
 	corrected, attributed, other := uuid.NewString(), uuid.NewString(), uuid.NewString()
 	insert := `INSERT INTO experience_events(workspace_id,id,actor_id,client_event_id,run_id,schema_version,event_type,sequence,occurred_at,received_at,
 		source,correction_text,attributes,payload_digest,expires_at)
@@ -300,7 +300,7 @@ func (r rig) seedRun(t *testing.T, run string, started, completed string) {
 
 func (r rig) reduce(t *testing.T, run string) {
 	t.Helper()
-	if err := r.admin.WithWorkspace(context.Background(), r.ws, func(ctx context.Context, tx pgx.Tx) error {
+	if err := r.admin.WithWorkspace(t.Context(), r.ws, func(ctx context.Context, tx pgx.Tx) error {
 		return experience.ReduceRunTx(ctx, tx, r.ws, "agent", run, time.Now())
 	}); err != nil {
 		t.Fatal(err)
@@ -310,7 +310,7 @@ func (r rig) reduce(t *testing.T, run string) {
 func (r rig) summary(t *testing.T, run string) string {
 	t.Helper()
 	var out string
-	if err := r.admin.WithWorkspace(context.Background(), r.ws, func(ctx context.Context, tx pgx.Tx) error {
+	if err := r.admin.WithWorkspace(t.Context(), r.ws, func(ctx context.Context, tx pgx.Tx) error {
 		return tx.QueryRow(ctx, `SELECT agent_version||'|'||model||'|'||tool_config_version||'|'||active_revision||'|'||coalesce(check_ref,'')||'|'||
 			outcome||'|'||outcome_source FROM experience_run_summaries WHERE workspace_id=$1 AND run_id=$2`, r.ws, run).Scan(&out)
 	}); err != nil {
@@ -321,7 +321,7 @@ func (r rig) summary(t *testing.T, run string) string {
 
 func TestTermErasureScrubsRunSummaries(t *testing.T) {
 	r := setup(t)
-	ctx := context.Background()
+	ctx := t.Context()
 	const scrubbed = "unknown|unknown|unknown|unknown||failure|agent_reported"
 	r.seedRun(t, "run-hit", `{"agent_version":"1.0","model":"jane-q-example-ft"}`, `{"check_ref":"ci/jane-q-example","check_outcome":"success"}`)
 	r.seedRun(t, "run-miss", `{"agent_version":"1.0","model":"base"}`, `{"check_ref":"ci/42","check_outcome":"success"}`)
@@ -391,7 +391,7 @@ func TestTermErasureScrubsRunSummaries(t *testing.T) {
 // events cannot rebuild the term into the summary.
 func TestReapplyScrubsRestoredEventsOfListedRuns(t *testing.T) {
 	r := setup(t)
-	ctx := context.Background()
+	ctx := t.Context()
 	const started, completed = `{"agent_version":"jane-q-example-agent"}`, `{"check_ref":"ci/jane-q-example","check_outcome":"success"}`
 	r.seedRun(t, "run-expired", started, completed)
 	r.exec(t, `DELETE FROM experience_events WHERE workspace_id=$1 AND run_id='run-expired'`)
@@ -417,7 +417,7 @@ func TestReapplyScrubsRestoredEventsOfListedRuns(t *testing.T) {
 
 func TestTermErasureIgnoresAttributeNames(t *testing.T) {
 	r := setup(t)
-	ctx := context.Background()
+	ctx := t.Context()
 	r.seedRun(t, "run-1", `{"agent_version":"1.0","model":"base","tool_config_version":"t1"}`, `{"check_ref":"ci/1","check_outcome":"success"}`)
 	// Attribute names are schema, not content.
 	for _, term := range []string{"model", "version", "check_ref"} {

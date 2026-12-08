@@ -1,7 +1,6 @@
 package embeddings
 
 import (
-	"context"
 	"testing"
 
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/config"
@@ -17,7 +16,7 @@ func TestBuildInstrumentsProvider(t *testing.T) {
 	}
 	before := telemetry.EmbeddingRequests.Value("hash", "ok")
 	texts := telemetry.EmbeddingTexts.Value("hash")
-	if _, err := engine.Embedder.Embed(context.Background(), []string{"a", "b"}); err != nil {
+	if _, err := engine.Embedder.Embed(t.Context(), []string{"a", "b"}); err != nil {
 		t.Fatal(err)
 	}
 	if telemetry.EmbeddingRequests.Value("hash", "ok") != before+1 || telemetry.EmbeddingTexts.Value("hash") != texts+2 {

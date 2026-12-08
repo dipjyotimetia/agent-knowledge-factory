@@ -6,6 +6,7 @@ import (
 	"crypto/tls"
 	"errors"
 	"flag"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"os"
@@ -71,36 +72,42 @@ func openDatabases(ctx context.Context, cfg config.Config, log *slog.Logger) (*p
 			}
 			log.Warn("serving with the same database role used for migrations; set AKF_INSTALLER_DATABASE_URL so the API role is not a superuser")
 		} else {
-			installer, err := postgres.Open(ctx, cfg.InstallerDatabaseURL)
+			installer, err := postgres.OpenInstaller(ctx, cfg.InstallerDatabaseURL)
 			if err != nil {
-				return nil, err
+				return nil, fmt.Errorf("open installer database: %w", err)
 			}
-			installer.Installer = true
 			migrateErr := installer.Migrate(ctx, migrations.Files)
 			if migrateErr == nil {
 				migrateErr = installer.GrantAppRole(ctx, "akf_app")
 			}
 			installer.Close()
 			if migrateErr != nil {
-				return nil, migrateErr
+				return nil, fmt.Errorf("migrate: %w", migrateErr)
 			}
 		}
 	}
 	app, err := postgres.OpenWith(ctx, cfg.DatabaseURL, postgres.Options{MaxConns: cfg.Database.MaxConns, StatementTimeout: cfg.Database.StatementTimeout})
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("open database: %w", err)
 	}
 	if err := app.CheckUnprivileged(ctx); err != nil && !cfg.Dev {
 		app.Close()
-		return nil, err
+		return nil, fmt.Errorf("check api role: %w", err)
 	}
 	if migrate != "0" && cfg.InstallerDatabaseURL == "" && cfg.Dev {
-		app.Installer = true
-		if err := app.Migrate(ctx, migrations.Files); err != nil {
+		// Dev only: migrate through a short-lived installer pool on the same
+		// URL, so the serving pool is never the installer.
+		installer, err := postgres.OpenInstaller(ctx, cfg.DatabaseURL)
+		if err != nil {
 			app.Close()
-			return nil, err
+			return nil, fmt.Errorf("open installer database: %w", err)
 		}
-		app.Installer = false
+		err = installer.Migrate(ctx, migrations.Files)
+		installer.Close()
+		if err != nil {
+			app.Close()
+			return nil, fmt.Errorf("migrate: %w", err)
+		}
 	}
 	return app, nil
 }
@@ -114,38 +121,88 @@ func main() {
 	if !levelOK {
 		log.Warn("AKF_LOG_LEVEL is not debug, info, warn or error; logging at info")
 	}
-	cfg, err := config.Load(*configPath, os.Getenv)
-	if err != nil {
-		log.Error("config", "err", err)
+	// run returns instead of exiting so its deferred closes (signal handler,
+	// telemetry flush, database pool) run before the process exits.
+	if err := run(log, *configPath, *mcpMode); err != nil {
+		logStartError(log, err)
 		os.Exit(1)
+	}
+}
+
+// startError carries the log message of the step that failed, so main logs
+// the same line the step logged before it exited the process itself.
+type startError struct {
+	msg string
+	err error
+}
+
+func (e *startError) Error() string {
+	if e.err == nil {
+		return e.msg
+	}
+	return e.msg + ": " + e.err.Error()
+}
+
+func (e *startError) Unwrap() error { return e.err }
+
+// fail tags err with the log message of its step.
+func fail(msg string, err error) error { return &startError{msg: msg, err: err} }
+
+// logStartError logs err under its step's message, or under "factoryd" when
+// it carries none.
+func logStartError(log *slog.Logger, err error) {
+	var se *startError
+	switch {
+	case !errors.As(err, &se):
+		log.Error("factoryd", "err", err)
+	case se.err == nil:
+		log.Error(se.msg)
+	default:
+		log.Error(se.msg, "err", se.err)
+	}
+}
+
+// otelFlushTimeout bounds the telemetry flush at exit, which runs after the
+// process context has been cancelled.
+const otelFlushTimeout = 5 * time.Second
+
+// run wires and serves factoryd until the process is signalled. Every return
+// runs the deferred cleanup; a non-nil error makes main exit with status 1.
+func run(log *slog.Logger, configPath string, mcpMode bool) error {
+	cfg, err := config.Load(configPath, os.Getenv)
+	if err != nil {
+		return fail("config", err)
 	}
 	if cfg.Dev {
 		logDevMode(log)
 	}
 	if err := checkProduction(cfg); err != nil {
-		log.Error("config", "err", err)
-		os.Exit(1)
+		return fail("config", err)
 	}
 	for _, warning := range cfg.Warnings {
 		log.Warn(warning)
 	}
 	if err := audit.Setup(audit.KeyConfig(cfg.Audit), os.Getenv); err != nil {
-		log.Error("audit key", "err", err)
-		os.Exit(1)
+		return fail("audit key", err)
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
 	stopOTEL, err := otelx.Start(ctx, "factoryd")
 	if err != nil {
-		log.Error("opentelemetry", "err", err)
-		os.Exit(1)
+		return fail("opentelemetry", err)
 	}
-	defer func() { _ = stopOTEL(context.Background()) }()
+	defer func() {
+		// ctx is cancelled by now; the flush needs its own bounded deadline.
+		flushCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), otelFlushTimeout)
+		defer cancel()
+		if err := stopOTEL(flushCtx); err != nil {
+			log.Warn("opentelemetry shutdown", "err", err)
+		}
+	}()
 
 	appDB, err := openDatabases(ctx, cfg, log)
 	if err != nil {
-		log.Error("database", "err", err)
-		os.Exit(1)
+		return fail("database", err)
 	}
 	if appDB != nil {
 		defer appDB.Close()
@@ -159,14 +216,12 @@ func main() {
 		go telemetry.WatchPool(ctx, 15*time.Second, appDB.PoolSnapshot)
 	}
 	if err := telemetry.Serve(ctx, log, os.Getenv("AKF_METRICS_ADDR"), os.Getenv("AKF_METRICS_TOKEN"), metricsHealth); err != nil {
-		log.Error("metrics endpoint", "err", err)
-		os.Exit(1)
+		return fail("metrics endpoint", err)
 	}
 
 	authn, err := auth.New(cfg.Tokens)
 	if err != nil {
-		log.Error("auth", "err", err)
-		os.Exit(1)
+		return fail("auth", err)
 	}
 	var reader api.WorkspaceReader
 	var ready api.ReadyCheck
@@ -180,16 +235,14 @@ func main() {
 		var ranking retrieval.Config
 		knowledge, ranking, err = retrieval.NewIndex(appDB, os.Getenv)
 		if err != nil {
-			log.Error("search configuration", "err", err)
-			os.Exit(1)
+			return fail("search configuration", err)
 		}
 		// Lexical search stays the default. A configured provider is attached
 		// here and is not called unless the mode fuses vectors and a data
 		// policy is set.
 		engine, err := embeddings.Build(cfg.Embeddings, ranking, os.Getenv)
 		if err != nil {
-			log.Error("embeddings", "err", err)
-			os.Exit(1)
+			return fail("embeddings", err)
 		}
 		timed = instrumentRetrieval(retrieval.NewPublic(knowledge, engine))
 	}
@@ -197,8 +250,7 @@ func main() {
 	apiServer.BoundWorkspace = cfg.Workspace.ID
 	apiServer.SetRequestTimeout(cfg.HTTP.RequestTimeout)
 	if err := configureIdentity(ctx, log, cfg, apiServer); err != nil {
-		log.Error("identity", "err", err)
-		os.Exit(1)
+		return fail("identity", err)
 	}
 	if knowledge != nil {
 		apiServer.SetKnowledge(knowledge.Published())
@@ -212,8 +264,7 @@ func main() {
 	if appDB != nil && cfg.Workspace.ID != "" {
 		pub, disabled, err := wirePublication(cfg, appDB, knowledge, os.Getenv)
 		if err != nil {
-			log.Error("publication wiring failed", "err", err)
-			os.Exit(1)
+			return fail("publication wiring failed", err)
 		}
 		if disabled {
 			log.Warn("publication disabled: webhook answers 503")
@@ -245,8 +296,7 @@ func main() {
 	if temporalCfg.Address != "" && appDB != nil {
 		temporalClient, err := workflows.Dial(temporalCfg)
 		if err != nil {
-			log.Error("temporal", "err", err)
-			os.Exit(1)
+			return fail("temporal", err)
 		}
 		defer temporalClient.Close()
 		apiServer.Reviews = runtime.NewReviews(temporalClient, cfg, appDB)
@@ -267,8 +317,7 @@ func main() {
 		}
 		var buildErr error
 		if remote, buildErr = buildRemoteMCP(ctx, log, cfg, in); buildErr != nil {
-			log.Error("remote mcp", "err", buildErr)
-			os.Exit(1)
+			return fail("remote mcp", buildErr)
 		}
 	}
 	apiServer.SetMCPStatus(remote.Status)
@@ -278,16 +327,14 @@ func main() {
 		tlsCert, tlsKey = remote.TLSCert, remote.TLSKey
 	}
 
-	if *mcpMode {
+	if mcpMode {
 		if cfg.Workspace.ID == "" {
-			log.Error("mcp requires workspace.workspace_id in config")
-			os.Exit(1)
+			return fail("mcp requires workspace.workspace_id in config", nil)
 		}
 		if knowledge == nil || appDB == nil {
 			// Search and context read the published index: without the
 			// database there is nothing to serve.
-			log.Error("mcp requires the database: set AKF_DATABASE_URL")
-			os.Exit(1)
+			return fail("mcp requires the database: set AKF_DATABASE_URL", nil)
 		}
 		mcpServer := mcpserver.New(mcpserver.Deps{
 			WorkspaceID: cfg.Workspace.ID,
@@ -300,23 +347,34 @@ func main() {
 			Logger:      log,
 		})
 		// The HTTP server stops when stdio ends or the process is signalled, and
-		// main waits for its graceful shutdown before the deferred closes run.
+		// run waits for its graceful shutdown before the deferred closes run.
+		// A listener that fails stops stdio too, as the process used to exit.
 		httpCtx, stopHTTP := context.WithCancel(ctx)
+		mcpCtx, stopMCP := context.WithCancel(ctx)
+		defer stopMCP()
 		served := make(chan struct{})
+		var httpErr error
 		go func() {
 			defer close(served)
-			serveHTTP(httpCtx, log, cfg.HTTPAddr, handler, tlsCert, tlsKey, timeoutsFor(cfg))
+			if httpErr = serveHTTP(httpCtx, log, cfg.HTTPAddr, handler, tlsCert, tlsKey, timeoutsFor(cfg)); httpErr != nil {
+				stopMCP()
+			}
 		}()
-		err := mcpServer.Run(ctx, mcpserver.RedactingTransport(&mcp.StdioTransport{}))
+		err := mcpServer.Run(mcpCtx, mcpserver.RedactingTransport(&mcp.StdioTransport{}))
 		stopHTTP()
 		<-served
-		if err != nil && ctx.Err() == nil {
-			log.Error("mcp", "err", err)
-			os.Exit(1)
+		if httpErr != nil {
+			return fail("listen", httpErr)
 		}
-		return
+		if err != nil && ctx.Err() == nil {
+			return fail("mcp", err)
+		}
+		return nil
 	}
-	serveHTTP(ctx, log, cfg.HTTPAddr, handler, tlsCert, tlsKey, timeoutsFor(cfg))
+	if err := serveHTTP(ctx, log, cfg.HTTPAddr, handler, tlsCert, tlsKey, timeoutsFor(cfg)); err != nil {
+		return fail("listen", err)
+	}
+	return nil
 }
 
 // checkProduction refuses a configuration that would serve a degraded API
@@ -390,8 +448,9 @@ func newHTTPServer(addr string, handler http.Handler, t httpTimeouts) *http.Serv
 // serveHTTP serves until ctx ends, then blocks until in-flight requests have
 // drained (or t.Drain passes), so the caller's deferred database close and
 // telemetry flush run after the last handler. When tlsCert and tlsKey are set
-// factoryd terminates TLS itself (mcp.http.tls.mode server).
-func serveHTTP(ctx context.Context, log *slog.Logger, addr string, handler http.Handler, tlsCert, tlsKey string, t httpTimeouts) {
+// factoryd terminates TLS itself (mcp.http.tls.mode server). It returns the
+// listener's error; a shutdown that misses its deadline is logged.
+func serveHTTP(ctx context.Context, log *slog.Logger, addr string, handler http.Handler, tlsCert, tlsKey string, t httpTimeouts) error {
 	server := newHTTPServer(addr, handler, t)
 	shutdownDone := make(chan struct{})
 	stopWatch := make(chan struct{})
@@ -405,7 +464,9 @@ func serveHTTP(ctx context.Context, log *slog.Logger, addr string, handler http.
 		}
 		shutdownCtx, cancel := context.WithTimeout(context.Background(), t.Drain)
 		defer cancel()
-		_ = server.Shutdown(shutdownCtx)
+		if err := server.Shutdown(shutdownCtx); err != nil {
+			log.Warn("http shutdown", "err", err)
+		}
 	}()
 	log.Info("listening", "addr", addr, "tls", tlsCert != "")
 	var err error
@@ -415,11 +476,12 @@ func serveHTTP(ctx context.Context, log *slog.Logger, addr string, handler http.
 		err = server.ListenAndServe()
 	}
 	if err != nil && !errors.Is(err, http.ErrServerClosed) {
-		log.Error("listen", "err", err)
-		os.Exit(1)
+		// The deferred close(stopWatch) ends the watcher without a Shutdown.
+		return err
 	}
 	// ListenAndServe returns as soon as Shutdown starts; wait for it to finish.
 	<-shutdownDone
+	return nil
 }
 
 // logHandler returns a JSON handler when format is "json" and text otherwise.

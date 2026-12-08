@@ -3,7 +3,7 @@ package feedback
 import (
 	"crypto/sha256"
 	"encoding/hex"
-	"sort"
+	"slices"
 	"strings"
 	"unicode/utf8"
 )
@@ -97,9 +97,9 @@ func DiffFile(path, stage, from string, fromOK bool, to string, toOK bool) []Cha
 	for i := range dp {
 		dp[i] = make([]int, len(mb)+1)
 	}
-	for i := len(ma) - 1; i >= 0; i-- {
+	for i, m := range slices.Backward(ma) {
 		for j := len(mb) - 1; j >= 0; j-- {
-			if ma[i] == mb[j] {
+			if m == mb[j] {
 				dp[i][j] = dp[i+1][j+1] + 1
 			} else {
 				dp[i][j] = max(dp[i+1][j], dp[i][j+1])
@@ -160,7 +160,7 @@ func newChange(path, stage, kind string, removed, added []string) Change {
 // absent from a tree is an empty file there.
 func DiffTrees(from, to map[string]string, paths []string, stage string) []Change {
 	sorted := append([]string(nil), paths...)
-	sort.Strings(sorted)
+	slices.Sort(sorted)
 	var out []Change
 	for i, p := range sorted {
 		if i > 0 && p == sorted[i-1] {

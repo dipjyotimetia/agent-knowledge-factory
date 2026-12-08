@@ -86,11 +86,11 @@ type Deliverer struct {
 // metadata addresses, a 10s timeout and a capped response.
 func New(db *postgres.DB, workspace string, cfg config.Notifications, lookup func(string) string) (*Deliverer, error) {
 	if err := cfg.Validate(); err != nil {
-		return nil, err
+		return nil, fmt.Errorf("notifications: %w", err)
 	}
 	interval, attempts, err := cfg.Settings()
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("notifications: %w", err)
 	}
 	subs := make([]Subscriber, 0, len(cfg.Webhooks))
 	for _, hook := range cfg.Webhooks {
@@ -123,6 +123,7 @@ func newDeliverer(db *postgres.DB, workspace string, subs []Subscriber, attempts
 // HMAC-SHA256 of timestamp + "." + body.
 func Sign(secret []byte, timestamp string, body []byte) string {
 	mac := hmac.New(sha256.New, secret)
+	// cannot fail: hash.Hash.Write never returns an error.
 	_, _ = mac.Write([]byte(timestamp))
 	_, _ = mac.Write([]byte{'.'})
 	_, _ = mac.Write(body)
@@ -198,12 +199,12 @@ func (d *Deliverer) Tick(ctx context.Context) (int, error) {
 		return err
 	})
 	if err != nil {
-		return 0, err
+		return 0, fmt.Errorf("claim notification deliveries: %w", err)
 	}
 	for _, c := range due {
 		status, reason := d.deliver(ctx, byName[c.subscriber], c.payload)
 		if err := d.record(ctx, c, status, reason); err != nil {
-			return len(due), err
+			return len(due), fmt.Errorf("record notification delivery: %w", err)
 		}
 	}
 	return len(due), nil
@@ -246,6 +247,8 @@ func (d *Deliverer) deliver(ctx context.Context, sub Subscriber, payload Payload
 			return 0, "transport"
 		}
 	}
+	// Draining and closing are best effort: the status is already known, and
+	// a failure only costs the connection's reuse.
 	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, maxResponseBytes))
 	_ = resp.Body.Close()
 	if resp.StatusCode >= 200 && resp.StatusCode < 300 {

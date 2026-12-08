@@ -47,7 +47,7 @@ func TestNormalizeTagsDropsNamesAndCaps(t *testing.T) {
 		t.Fatal("a caller was granted the fail-closed tag")
 	}
 	wide := make([]string, 0, MaxAuthzTags+1)
-	for i := 0; i < MaxAuthzTags+1; i++ {
+	for i := range MaxAuthzTags + 1 {
 		wide = append(wide, "g"+itoa(i))
 	}
 	if got := NormalizeTags(wide); len(got) != 1 || got[0] != TagACLUnknown {

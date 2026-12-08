@@ -48,9 +48,73 @@ var serverCodes = map[string]bool{
 	"rate_limited": true, "invalid_request": true, "revision_changed": true, "internal_error": true,
 }
 
-// serverError reports whether text is an error the server wrote: a stable
-// code, a refused input ("gap rejected: code"), or the fixed workspace
-// mismatch. None of them carries caller input.
+// toolError is an error the server wrote for the wire: a stable code and a
+// fixed message ("code: message"), a refused input ("<noun> rejected: code"),
+// or the fixed workspace mismatch. Its text never carries caller input. Only
+// the constructors below make one, so errors.As finding a *toolError means its
+// text is safe to send.
+type toolError struct {
+	// prefix is a code from serverCodes or "<noun> rejected". It is empty only
+	// for errWorkspaceMismatch.
+	prefix string
+	msg    string
+}
+
+func (e *toolError) Error() string {
+	if e.prefix == "" {
+		return e.msg
+	}
+	return e.prefix + ": " + e.msg
+}
+
+// errInternal is the tool error for a fault that is not the caller's.
+var errInternal error = &toolError{prefix: "internal_error", msg: "the request could not be processed"}
+
+// toolErr is a tool error with a stable code. A code that is not in
+// serverCodes (sdk/go/akf would not know it) fails closed to errInternal.
+func toolErr(code, msg string) error {
+	if !serverCodes[code] {
+		return errInternal
+	}
+	return &toolError{prefix: code, msg: msg}
+}
+
+// rejectedErr is a refused input of noun (gap, experience or feedback).
+// detail starts with the rejection code.
+func rejectedErr(noun, detail string) error {
+	return &toolError{prefix: noun + " rejected", msg: detail}
+}
+
+// errWorkspaceMismatch is the fixed answer when the model names a workspace
+// other than the caller's.
+var errWorkspaceMismatch error = &toolError{msg: "workspace does not match this server"}
+
+// vetted wraps a tool handler so every error it returns is a *toolError with
+// no wrapper around it (a wrapper's text could hold caller input). A handler
+// error with no *toolError in its chain becomes errInternal before the library
+// turns it into text. A *jsonrpc.Error passes unchanged: the library sends it
+// as a protocol error and redactSchemaErrors drops its data.
+func vetted[In, Out any](h mcp.ToolHandlerFor[In, Out]) mcp.ToolHandlerFor[In, Out] {
+	return func(ctx context.Context, req *mcp.CallToolRequest, in In) (*mcp.CallToolResult, Out, error) {
+		res, out, err := h(ctx, req, in)
+		if err == nil {
+			return res, out, nil
+		}
+		if _, ok := errors.AsType[*jsonrpc.Error](err); ok {
+			return res, out, err
+		}
+		if te, ok := errors.AsType[*toolError](err); ok {
+			return res, out, te
+		}
+		return res, out, errInternal
+	}
+}
+
+// serverError reports whether text has the shape of an error the server
+// wrote (see toolError). It is the check on tool results: the library turns a
+// handler's error into text before the middleware sees it, and writes its own
+// argument errors as text, so only the text is left to inspect. vetted has
+// already replaced every handler error that was not a *toolError.
 func serverError(text string) bool {
 	for _, noun := range []string{"gap", "experience", "feedback"} {
 		if strings.HasPrefix(text, noun+" rejected: ") {
@@ -148,8 +212,8 @@ func boundedInts[T any](fields map[string]float64) *jsonschema.Schema {
 		if p == nil || p.Type != "integer" {
 			panic("mcpserver: no integer field " + name)
 		}
-		lo, max := 0.0, hi
-		p.Minimum, p.Maximum = &lo, &max
+		lo, upper := 0.0, hi
+		p.Minimum, p.Maximum = &lo, &upper
 	}
 	return s
 }
@@ -190,12 +254,12 @@ func redactRPCError(err error) error {
 	if _, ok := err.(*jsonrpc.Error); ok { //nolint:errorlint // deliberate: see comment above
 		return err
 	}
-	if serverError(err.Error()) {
-		return err
+	// A server-written error is sent without any wrapper around it.
+	if te, ok := errors.AsType[*toolError](err); ok {
+		return te
 	}
 	code := int64(jsonrpc.CodeInternalError)
-	var wrapped *jsonrpc.Error
-	if errors.As(err, &wrapped) {
+	if wrapped, ok := errors.AsType[*jsonrpc.Error](err); ok {
 		code = wrapped.Code
 	}
 	if code == jsonrpc.CodeInvalidParams {

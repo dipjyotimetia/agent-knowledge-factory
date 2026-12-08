@@ -51,6 +51,61 @@ func Test38AGuardRefusesRealCredentialsProductionAndNonDemoWorkspaces(t *testing
 	}
 }
 
+// 38-A: the local-database check resolves a connection string the way the
+// driver does, so no spelling of a remote host gets through.
+func Test38ALocalDSNResolvesEveryHost(t *testing.T) {
+	for _, k := range []string{"PGHOST", "PGSERVICE", "PGSERVICEFILE"} {
+		t.Setenv(k, "")
+	}
+	cases := []struct {
+		name  string
+		dsn   string
+		local bool
+	}{
+		{"url loopback", "postgres://akf:akf@127.0.0.1:5432/akf", true},
+		{"url ipv6 loopback", "postgres://akf@[::1]:5432/akf", true},
+		{"url localhost", "postgres://akf@localhost/akf", true},
+		{"url socket query", "postgres:///akf?host=/var/run/postgresql", true},
+		{"url no host", "postgres:///akf", true},
+		{"keyword socket", "host=/var/run/postgresql user=akf dbname=akf", true},
+		{"keyword localhost", "host=localhost user=akf dbname=akf", true},
+		{"keyword no host", "user=akf dbname=akf", true},
+		{"url remote", "postgres://akf@db.prod.example.com/akf", false},
+		{"url remote ip", "postgres://akf@10.0.0.5/akf", false},
+		{"keyword remote", "host=db.prod.example.com user=akf dbname=akf", false},
+		{"url query remote", "postgres:///akf?host=db.prod.example.com", false},
+		{"url query overrides local", "postgres://akf@localhost/akf?host=db.prod.example.com", false},
+		{"url multi-host one remote", "postgres://akf@localhost:5432,db.prod.example.com:5432/akf", false},
+		{"keyword multi-host one remote", "host=/var/run/postgresql,db.prod.example.com user=akf dbname=akf", false},
+		{"unparseable", "postgres://akf@%zz/akf", false},
+	}
+	for _, c := range cases {
+		err := localDSN(c.dsn)
+		if c.local && err != nil {
+			t.Errorf("%s: a local database was refused: %v", c.name, err)
+		}
+		if !c.local && err == nil {
+			t.Errorf("%s: a non-local database was accepted", c.name)
+		}
+	}
+}
+
+// 38-A: a connection string without a host takes PGHOST, so a remote PGHOST
+// makes it non-local.
+func Test38ALocalDSNRefusesRemotePGHOST(t *testing.T) {
+	t.Setenv("PGSERVICE", "")
+	t.Setenv("PGSERVICEFILE", "")
+	t.Setenv("PGHOST", "db.prod")
+	for _, dsn := range []string{"user=akf dbname=akf", "postgres:///akf"} {
+		if err := localDSN(dsn); err == nil {
+			t.Errorf("%q with PGHOST=db.prod was accepted", dsn)
+		}
+	}
+	if err := localDSN("host=localhost dbname=akf"); err != nil {
+		t.Errorf("an explicit local host was refused: %v", err)
+	}
+}
+
 // 38-A: the committed manifest is complete: six scenarios in order, labelled
 // synthetic, each with a decision, a review action and expected assertions.
 func Test38AManifestDescribesSixSyntheticScenarios(t *testing.T) {

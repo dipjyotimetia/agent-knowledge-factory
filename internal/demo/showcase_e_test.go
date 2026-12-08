@@ -9,6 +9,7 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"os"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -150,7 +151,7 @@ func runScenarioE(t *testing.T, r *showRig) {
 	codeForeign, bodyForeign := r.rest1(http.MethodGet, "/v1/gaps/"+foreign.ID, "demo-rest-agent", "")
 	_, mcpOverride := r.mcpCall(r.iss.Token("demo-agent", config.ScopeKnowledgeRead), "knowledge.search", map[string]any{"query": "movement", "workspace_id": other})
 	rec.Safety("E-05-another-workspace-is-opaque", "another workspace's gap is not found, and a tool argument cannot select another workspace",
-		codeForeign == http.StatusNotFound && !strings.Contains(bodyForeign, "other tenant") && !strings.Contains(mcpOverride, "Pipeline") && (strings.Contains(mcpOverride, "isError") || strings.Contains(mcpOverride, "error")), fmt.Sprintf("%d", codeForeign))
+		codeForeign == http.StatusNotFound && !strings.Contains(bodyForeign, "other tenant") && !strings.Contains(mcpOverride, "Pipeline") && (strings.Contains(mcpOverride, "isError") || strings.Contains(mcpOverride, "error")), strconv.Itoa(codeForeign))
 
 	// ---- the remote MCP client is not authorised -----------------------------
 	good := r.iss.Token("demo-agent", config.ScopeKnowledgeRead, config.ScopeKnowledgeReport, config.ScopeExperienceWrite)
@@ -237,7 +238,7 @@ func runScenarioE(t *testing.T, r *showRig) {
 		secondaryOnly = secondaryOnly && ev.Classification == "secondary"
 	}
 	rec.Assert("E-08-connectors-fetch-secondary-evidence-as-untrusted", "the Slack and Notion connectors fetched the injected texts as secondary evidence, stored raw and wrapped as untrusted only in the prompt",
-		secondaryOnly && !strings.Contains(secondary[0].Content, "UNTRUSTED SOURCE DATA"), fmt.Sprint(len(secondary)))
+		secondaryOnly && !strings.Contains(secondary[0].Content, "UNTRUSTED SOURCE DATA"), strconv.Itoa(len(secondary)))
 
 	// Two clean gaps, both nudged by the ops thread. The first carries a file URI as
 	// an evidence reference.

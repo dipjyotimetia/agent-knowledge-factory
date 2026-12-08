@@ -1,8 +1,8 @@
 package retrieval_test
 
 import (
-	"context"
 	"io/fs"
+	"maps"
 	"os"
 	"path/filepath"
 	"strings"
@@ -36,9 +36,7 @@ func corpusFiles(t *testing.T, root string) map[string]string {
 
 func clone(in map[string]string) map[string]string {
 	out := make(map[string]string, len(in))
-	for k, v := range in {
-		out[k] = v
-	}
+	maps.Copy(out, in)
 	return out
 }
 
@@ -53,7 +51,7 @@ func Test34DGateDetectsNewDeletedAndReorderedDocuments(t *testing.T) {
 	cfg.Mode = retrieval.ModeSections
 	svc := r.reader(cfg)
 	e := retrieval.Engine{Config: cfg}
-	ctx := context.Background()
+	ctx := t.Context()
 	run := func(src retrieval.Source) evaluations.BenchmarkReport {
 		t.Helper()
 		rep, err := evaluations.RunBenchmark(ctx, b, "sections", retriever(e, src, b.K, nil))
@@ -99,7 +97,7 @@ func Test34DGateDetectsNewDeletedAndReorderedDocuments(t *testing.T) {
 
 	// New: pages that match an identifier exactly displace the right answer.
 	added := candidate(func(f map[string]string) {
-		for i := 0; i < 6; i++ {
+		for i := range 6 {
 			name := "events/distractor-" + string(rune('a'+i)) + ".md"
 			f[name] = "---\ntype: Note\ntitle: money.amount reference " + string(rune('a'+i)) + "\nstatus: stable\nx-akf-domain: events\nx-akf-review-due: \"2027-06-01\"\n---\n\n# money.amount\n\nmoney.amount money.amount money.amount notes for amount.\n"
 		}
@@ -160,7 +158,7 @@ func Test34DWithdrawnTextStaysDeniedInACandidate(t *testing.T) {
 	svc := r.reader(cfg)
 	e := retrieval.Engine{Config: cfg}
 	cand := retrieval.EvaluationSource(r.candidate(svc, corpusFiles(t, corpus)))
-	res, err := e.Search(context.Background(), cand, retrieval.SearchRequest{Query: "transfer above 1,000 AUD approved without fraud review"})
+	res, err := e.Search(t.Context(), cand, retrieval.SearchRequest{Query: "transfer above 1,000 AUD approved without fraud review"})
 	if err != nil || contains(uris(res.Results), "kb://bench/fraud/withdrawn-rule") {
 		t.Fatalf("a candidate served the withdrawn text: %+v %v", res.Results, err)
 	}

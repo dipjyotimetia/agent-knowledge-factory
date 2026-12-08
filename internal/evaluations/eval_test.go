@@ -52,7 +52,7 @@ func TestDatasetAndBeforeAfter(t *testing.T) {
 	if kinds["documentation-gap"] < 10 || kinds["contradiction"] != 5 || kinds["negative"] != 5 {
 		t.Fatalf("kinds = %v", kinds)
 	}
-	decisions, err := evaluations.RunDecisions(context.Background(), cases)
+	decisions, err := evaluations.RunDecisions(t.Context(), cases)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -61,7 +61,7 @@ func TestDatasetAndBeforeAfter(t *testing.T) {
 	}
 
 	admin, app := testutil.OpenMigrated(t)
-	ctx := context.Background()
+	ctx := t.Context()
 	reset(t, "banking-demo")
 	root := filepath.Join(repoRoot(t), "examples/banking/fixture-knowledge")
 	if err := admin.CreateWorkspace(ctx, postgres.Workspace{ID: "banking-demo", DisplayName: "Banking", KnowledgeRepo: "knowledge", KnowledgeRoot: root}); err != nil {
@@ -145,7 +145,7 @@ func TestProvesATargetedImprovement(t *testing.T) {
 
 func reset(t *testing.T, id string) {
 	t.Helper()
-	ctx := context.Background()
+	ctx := t.Context()
 	pool, err := pgxpool.New(ctx, testutil.AdminDSN())
 	if err != nil {
 		t.Fatal(err)

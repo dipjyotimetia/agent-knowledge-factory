@@ -180,8 +180,7 @@ func Test25LiveRollbackSurvivesWorkerRestartAndResume(t *testing.T) {
 	workflowStarted := func() bool {
 		t.Helper()
 		_, err := c.DescribeWorkflow(ctx, investigation.WorkflowID(attempt), "")
-		var missing *serviceerror.NotFound
-		if errors.As(err, &missing) {
+		if _, ok := errors.AsType[*serviceerror.NotFound](err); ok {
 			return false
 		}
 		if err != nil {

@@ -73,9 +73,11 @@ func TestRejectsBadNameEscapeAndRunsNothing(t *testing.T) {
 
 func diagnostics(skill *skills.Skill) string {
 	out := ""
+	var outSb76 strings.Builder
 	for _, d := range skill.Diagnostics {
-		out += d.Message + "\n"
+		outSb76.WriteString(d.Message + "\n")
 	}
+	out += outSb76.String()
 	return out
 }
 

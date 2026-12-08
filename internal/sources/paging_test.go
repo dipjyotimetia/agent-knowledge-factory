@@ -52,7 +52,7 @@ func Test31BNotionPaginationAndInterruptionRetriesExactly(t *testing.T) {
 		t.Fatal("the checkpoint did not advance past the committed page")
 	}
 
-	second, err := s.SyncSource(context.Background(), "wiki", "test")
+	second, err := s.SyncSource(t.Context(), "wiki", "test")
 	if err != nil || second.Outcome != "complete" {
 		t.Fatalf("resume: %+v %v", second, err)
 	}
@@ -73,13 +73,13 @@ func Test31BNotionPaginationAndInterruptionRetriesExactly(t *testing.T) {
 	}
 
 	// A repeat scan lists the same pages and records nothing: dedup by version.
-	third, err := s.SyncSource(context.Background(), "wiki", "test")
+	third, err := s.SyncSource(t.Context(), "wiki", "test")
 	if err != nil || third.Changes != 0 || third.Snapshots != 0 {
 		t.Fatalf("idle scan: %+v %v", third, err)
 	}
 	// An edit is a new immutable version, and the old one stays.
 	f.put("kid-2", "root-1", "2026-12-01T00:00:00Z", "edited body")
-	fourth, err := s.SyncSource(context.Background(), "wiki", "test")
+	fourth, err := s.SyncSource(t.Context(), "wiki", "test")
 	if err != nil || fourth.Changes != 1 || fourth.Snapshots != 1 {
 		t.Fatalf("edit scan: %+v %v", fourth, err)
 	}
@@ -89,7 +89,7 @@ func Test31BNotionPaginationAndInterruptionRetriesExactly(t *testing.T) {
 	// An archived page is a confirmed deletion by its owner: tombstone, and the
 	// retained body is purged.
 	f.archive("kid-3")
-	if _, err := s.SyncSource(context.Background(), "wiki", "test"); err != nil {
+	if _, err := s.SyncSource(t.Context(), "wiki", "test"); err != nil {
 		t.Fatal(err)
 	}
 	if got := r.objectState("wiki", "notion://kid-3"); got != "deleted" {
@@ -118,7 +118,7 @@ func Test31BSlackOverlapDedupesAndNeverInfersDeletion(t *testing.T) {
 	f.add(slackMessage{TS: "1700000004.000100", Text: "new message"})
 	f.edit("1700000002.000100", "message 2 edited", "1700000009.000100")
 	f.remove("1700000001.000100")
-	second, err := s.SyncSource(context.Background(), "chat", "test")
+	second, err := s.SyncSource(t.Context(), "chat", "test")
 	if err != nil || second.Outcome != "complete" {
 		t.Fatalf("second scan: %+v %v", second, err)
 	}
@@ -136,7 +136,7 @@ func Test31BSlackOverlapDedupesAndNeverInfersDeletion(t *testing.T) {
 	}
 	// An explicit tombstone is a deletion, and Slack withdraws on delete.
 	f.tombstone("1700000003.000100")
-	if _, err := s.SyncSource(context.Background(), "chat", "test"); err != nil {
+	if _, err := s.SyncSource(t.Context(), "chat", "test"); err != nil {
 		t.Fatal(err)
 	}
 	if got := r.objectState("chat", "slack://C1/1700000003.000100"); got != "deleted" {
@@ -172,12 +172,12 @@ func Test31BSlackThreadRepliesArePinnedSeparately(t *testing.T) {
 	if !strings.Contains(meta, `"parent"`) || !strings.Contains(meta, "1700000001.000100") {
 		t.Fatalf("reply metadata = %s", meta)
 	}
-	second, err := s.SyncSource(context.Background(), "chat", "test")
+	second, err := s.SyncSource(t.Context(), "chat", "test")
 	if err != nil || second.Changes != 0 || second.Snapshots != 0 {
 		t.Fatalf("rescan: %+v %v", second, err)
 	}
 	f.tombstoneReply("1700000001.000100", "1700000002.000100")
-	if _, err := s.SyncSource(context.Background(), "chat", "test"); err != nil {
+	if _, err := s.SyncSource(t.Context(), "chat", "test"); err != nil {
 		t.Fatal(err)
 	}
 	if got := r.objectState("chat", reply); got != "deleted" {
@@ -228,7 +228,7 @@ func Test31BRateLimitBackoffIsBoundedAndSkipsNothing(t *testing.T) {
 	}
 
 	f.setLaterPageLimit(0)
-	res, err := s.SyncSource(context.Background(), "wiki", "test")
+	res, err := s.SyncSource(t.Context(), "wiki", "test")
 	if err != nil || res.Outcome != "complete" {
 		t.Fatalf("after the limit lifted: %+v %v", res, err)
 	}

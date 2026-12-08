@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"io"
 	"log/slog"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"strconv"
@@ -321,9 +322,7 @@ func (t transport) RoundTrip(req *http.Request) (*http.Response, error) {
 			req.Header.Set("Authorization", "Bearer "+tok)
 		}
 	}
-	for k, v := range t.headers {
-		req.Header[k] = v
-	}
+	maps.Copy(req.Header, t.headers)
 	return t.base.RoundTrip(req)
 }
 

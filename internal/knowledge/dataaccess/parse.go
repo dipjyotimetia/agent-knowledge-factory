@@ -5,7 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"regexp"
-	"sort"
+	"slices"
 	"time"
 )
 
@@ -79,8 +79,7 @@ func Parse(raw any) (Contract, []Finding) {
 }
 
 func typeError(err error) string {
-	var ute *json.UnmarshalTypeError
-	if errors.As(err, &ute) {
+	if ute, ok := errors.AsType[*json.UnmarshalTypeError](err); ok {
 		field := ute.Field
 		if !pathSafe(field) {
 			field = "?"
@@ -103,7 +102,7 @@ func unknownKeys(m map[string]any, allowed []string, path string) []Finding {
 	for k := range m {
 		keys = append(keys, k)
 	}
-	sort.Strings(keys)
+	slices.Sort(keys)
 	var out []Finding
 	for _, k := range keys {
 		if ok[k] {

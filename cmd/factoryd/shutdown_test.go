@@ -27,18 +27,19 @@ func TestServeHTTPWaitsForInFlightRequests(t *testing.T) {
 		<-release
 		_, _ = io.WriteString(w, "done")
 	})
-	ctx, cancel := context.WithCancel(context.Background())
+	ctx, cancel := context.WithCancel(t.Context())
 	returned := make(chan struct{})
+	var serveErr error
 	go func() {
 		defer close(returned)
-		serveHTTP(ctx, slog.New(slog.NewTextHandler(io.Discard, nil)), addr, handler, "", "", httpTimeouts{Read: 5 * time.Second, Drain: 5 * time.Second})
+		serveErr = serveHTTP(ctx, slog.New(slog.NewTextHandler(io.Discard, nil)), addr, handler, "", "", httpTimeouts{Read: 5 * time.Second, Drain: 5 * time.Second})
 	}()
 
 	body := make(chan string, 1)
 	go func() {
 		var resp *http.Response
 		var err error
-		for i := 0; i < 100; i++ { // the listener may need a moment
+		for range 100 { // the listener may need a moment
 			resp, err = http.Get("http://" + addr + "/")
 			if err == nil {
 				break
@@ -69,6 +70,9 @@ func TestServeHTTPWaitsForInFlightRequests(t *testing.T) {
 	case <-returned:
 	case <-time.After(5 * time.Second):
 		t.Fatal("serveHTTP did not return after the request finished")
+	}
+	if serveErr != nil {
+		t.Fatalf("serveHTTP: %v", serveErr)
 	}
 	if got := <-body; got != "done" {
 		t.Fatalf("in-flight request was cut: %q", got)

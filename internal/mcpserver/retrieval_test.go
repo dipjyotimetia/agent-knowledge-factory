@@ -3,6 +3,7 @@ package mcpserver_test
 import (
 	"context"
 	"encoding/json"
+	"maps"
 	"os"
 	"path/filepath"
 	"strings"
@@ -254,9 +255,7 @@ func Test34BMCPContextTakesNoRevisionOrCandidate(t *testing.T) {
 	r.reindex("d1", tree())
 	for _, extra := range []map[string]any{{"revision": "d1"}, {"candidate_id": uuid.NewString()}, {"release_id": uuid.NewString()}, {"workspace_id": "other-workspace"}} {
 		args := map[string]any{"query": "money.amount"}
-		for k, v := range extra {
-			args[k] = v
-		}
+		maps.Copy(args, extra)
 		if _, res, err := r.call("knowledge.context", args); err == nil && (res == nil || !res.IsError) {
 			t.Fatalf("knowledge.context accepted %v", extra)
 		}

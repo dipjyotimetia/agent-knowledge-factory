@@ -1,7 +1,6 @@
 package model_test
 
 import (
-	"context"
 	"errors"
 	"net/http"
 	"net/http/httptest"
@@ -25,7 +24,7 @@ func TestOpenAIAdapterParsesUsage(t *testing.T) {
 	}))
 	t.Cleanup(srv.Close)
 	provider := &model.OpenAI{BaseURL: srv.URL, APIKey: "test-key", Model: "fake-model", HTTP: srv.Client()}
-	got, err := provider.Complete(context.Background(), model.Request{System: "s", User: "dedupe", MaxTokens: 200})
+	got, err := provider.Complete(t.Context(), model.Request{System: "s", User: "dedupe", MaxTokens: 200})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -45,11 +44,11 @@ func TestOpenAIRecordsTokenUsageMetric(t *testing.T) {
 	}))
 	t.Cleanup(srv.Close)
 	provider := &model.OpenAI{BaseURL: srv.URL, APIKey: "test-key", Model: "fake-model", HTTP: srv.Client()}
-	if _, err := provider.Complete(context.Background(), model.Request{System: "s", User: "u"}); err != nil {
+	if _, err := provider.Complete(t.Context(), model.Request{System: "s", User: "u"}); err != nil {
 		t.Fatal(err)
 	}
 	var rm metricdata.ResourceMetrics
-	if err := reader.Collect(context.Background(), &rm); err != nil {
+	if err := reader.Collect(t.Context(), &rm); err != nil {
 		t.Fatal(err)
 	}
 	sums := map[string]int64{}
@@ -82,11 +81,11 @@ func TestOpenAIRefusesPersonalDataUnlessAllowed(t *testing.T) {
 	t.Cleanup(srv.Close)
 	req := model.Request{System: "s", User: "Refund jane.doe@example.test, card 4111 1111 1111 1111", MaxTokens: 10}
 	provider := &model.OpenAI{BaseURL: srv.URL, APIKey: "k", Model: "m", HTTP: srv.Client()}
-	if _, err := provider.Complete(context.Background(), req); !errors.Is(err, model.ErrRefused) || calls != 0 {
+	if _, err := provider.Complete(t.Context(), req); !errors.Is(err, model.ErrRefused) || calls != 0 {
 		t.Fatalf("personal data was sent: err=%v calls=%d", err, calls)
 	}
 	provider.AllowPersonalData = true
-	if _, err := provider.Complete(context.Background(), req); err != nil || calls != 1 {
+	if _, err := provider.Complete(t.Context(), req); err != nil || calls != 1 {
 		t.Fatalf("allowed prompt: err=%v calls=%d", err, calls)
 	}
 }
@@ -99,11 +98,11 @@ func TestOpenAIRefusesAHostOutsideTheAllowlist(t *testing.T) {
 	}))
 	t.Cleanup(srv.Close)
 	provider := &model.OpenAI{BaseURL: srv.URL, APIKey: "k", Model: "m", HTTP: srv.Client(), AllowedHosts: []string{"api.openai.com"}}
-	if _, err := provider.Complete(context.Background(), model.Request{System: "s", User: "u"}); !errors.Is(err, model.ErrRefused) || calls != 0 {
+	if _, err := provider.Complete(t.Context(), model.Request{System: "s", User: "u"}); !errors.Is(err, model.ErrRefused) || calls != 0 {
 		t.Fatalf("host outside the allowlist was called: err=%v calls=%d", err, calls)
 	}
 	provider.AllowedHosts = []string{"127.0.0.1"}
-	if _, err := provider.Complete(context.Background(), model.Request{System: "s", User: "u"}); err != nil || calls != 1 {
+	if _, err := provider.Complete(t.Context(), model.Request{System: "s", User: "u"}); err != nil || calls != 1 {
 		t.Fatalf("allowed host: err=%v calls=%d", err, calls)
 	}
 }

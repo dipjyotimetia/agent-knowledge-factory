@@ -33,7 +33,7 @@ func (m *mergeRecorder) RequestNonSkillAutoMerge(_ context.Context, req publish.
 // reads the real source revisions.
 func TestStoredAutoMergePinsTheEvaluatedHeadAndStoredSources(t *testing.T) {
 	admin, app := testutil.OpenMigrated(t)
-	ctx := context.Background()
+	ctx := t.Context()
 	ws := "automerge-" + uuid.NewString()
 	if err := admin.CreateWorkspace(ctx, postgres.Workspace{ID: ws, DisplayName: ws, KnowledgeRepo: "fixture/knowledge"}); err != nil {
 		t.Fatal(err)
@@ -98,7 +98,7 @@ func TestStoredAutoMergePinsTheEvaluatedHeadAndStoredSources(t *testing.T) {
 // stored retry forwards the proposal's risk and acknowledgement list.
 func TestAutoMergeBlocksWithdrawnAndQuarantinedPathsAndForwardsRisk(t *testing.T) {
 	admin, app := testutil.OpenMigrated(t)
-	ctx := context.Background()
+	ctx := t.Context()
 	ws := "automerge-block-" + uuid.NewString()
 	if err := admin.CreateWorkspace(ctx, postgres.Workspace{ID: ws, DisplayName: ws, KnowledgeRepo: "fixture/knowledge"}); err != nil {
 		t.Fatal(err)
@@ -160,7 +160,7 @@ func (f failingDB) WithWorkspace(context.Context, string, func(context.Context, 
 // pull request whose body lacks the mandatory guidance, and whose request
 // digest a later retry would not match.
 func TestReviewNoteErrorStopsThePullRequest(t *testing.T) {
-	ctx := context.Background()
+	ctx := t.Context()
 	if note, err := (&Steps{DB: failingDB{pgx.ErrNoRows}, attemptID: "a"}).reviewNote(ctx); err != nil || note != "" {
 		t.Fatalf("no procedure decision: %q %v", note, err)
 	}
@@ -180,5 +180,30 @@ func TestReviewNoteErrorStopsThePullRequest(t *testing.T) {
 	}
 	if _, ferr := repo.BranchFiles(ctx, "curator/prop-1"); ferr == nil {
 		t.Fatal("a pull request was opened without its review note")
+	}
+}
+
+// unreadableDB fails every transaction, as a database outage would.
+type unreadableDB struct{}
+
+func (unreadableDB) WithWorkspace(context.Context, string, func(context.Context, pgx.Tx) error) error {
+	return errors.New("database unavailable")
+}
+
+// With the opt-in off, an audit log that cannot be read does not count as
+// "never armed": the forge is still asked to disarm, with the kill switch,
+// which only ever disables.
+func TestUnreadableAutoMergeStateStillDisarms(t *testing.T) {
+	forge := &mergeRecorder{Memory: publish.NewMemory("base", map[string]string{"guide.md": "text\n"})}
+	steps := &Steps{Workspace: "ws", DB: unreadableDB{}, Publisher: forge}
+	if err := steps.disarmAutoMerge(t.Context(), uuid.NewString(), 7); err != nil {
+		t.Fatal(err)
+	}
+	if len(forge.got) != 1 || !forge.got[0].Policy.Killed || forge.got[0].Number != 7 {
+		t.Fatalf("disarm asked %+v, want one kill-switch request", forge.got)
+	}
+	steps.considerAutoMerge(t.Context(), Prepared{PropID: uuid.NewString()}, 8, "head", true)
+	if len(forge.got) != 2 || !forge.got[1].Policy.Killed || forge.got[1].Number != 8 {
+		t.Fatalf("an unreadable audit log skipped the disarm: %+v", forge.got)
 	}
 }

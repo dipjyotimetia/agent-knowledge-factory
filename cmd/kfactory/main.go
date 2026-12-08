@@ -3,10 +3,13 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"os"
+	"os/signal"
 	"strings"
+	"syscall"
 
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/audit"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/buildinfo"
@@ -18,7 +21,10 @@ import (
 )
 
 func main() {
-	if err := newRoot().Execute(); err != nil {
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	err := newRoot().ExecuteContext(ctx)
+	stop()
+	if err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
 	}
@@ -62,10 +68,10 @@ func newInit() *cobra.Command {
 			}
 			cfg, err := config.Load(configPath, os.Getenv)
 			if err != nil {
-				return err
+				return fmt.Errorf("load config: %w", err)
 			}
 			if err := audit.Setup(audit.KeyConfig(cfg.Audit), os.Getenv); err != nil {
-				return err
+				return fmt.Errorf("audit key: %w", err)
 			}
 			for _, warning := range cfg.Warnings {
 				slog.Warn(warning)
@@ -82,24 +88,23 @@ func newInit() *cobra.Command {
 				dsn = cfg.DatabaseURL
 			}
 			if dsn == "" {
-				return fmt.Errorf("set AKF_INSTALLER_DATABASE_URL")
+				return errors.New("set AKF_INSTALLER_DATABASE_URL")
 			}
-			ctx := context.Background()
-			db, err := postgres.Open(ctx, dsn)
+			ctx := cmd.Context()
+			db, err := postgres.OpenInstaller(ctx, dsn)
 			if err != nil {
-				return err
+				return fmt.Errorf("open database: %w", err)
 			}
 			defer db.Close()
-			db.Installer = true
 			if err := db.Migrate(ctx, migrations.Files); err != nil {
-				return err
+				return fmt.Errorf("migrate: %w", err)
 			}
 			// factoryd does the same on start when it migrates with a separate
 			// installer role. A deployment that sets AKF_MIGRATE_ON_START=0
 			// relies on init for the runtime grants.
 			if cfg.InstallerDatabaseURL != "" {
 				if err := db.GrantAppRole(ctx, "akf_app"); err != nil {
-					return err
+					return fmt.Errorf("grant app role: %w", err)
 				}
 			}
 			display := cfg.Workspace.DisplayName
@@ -121,7 +126,7 @@ func newInit() *cobra.Command {
 				RetentionDays: cfg.Workspace.RetentionDays,
 			})
 			if err != nil {
-				return err
+				return fmt.Errorf("ensure workspace: %w", err)
 			}
 			if !created {
 				if len(changed) > 0 {

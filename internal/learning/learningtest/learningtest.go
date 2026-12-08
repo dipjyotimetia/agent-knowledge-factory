@@ -10,7 +10,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
-	"sort"
+	"slices"
 	"time"
 
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/experience"
@@ -121,8 +121,6 @@ var Base = time.Date(2026, 11, 2, 9, 0, 0, 0, time.UTC)
 // Revision is a commit-shaped release used by the fixtures.
 const Revision = "3f2a9c1d5b7e4a60918c2d4e6f8a0b1c3d5e7f90"
 
-func one(n int64) *int64 { return &n }
-
 // Envelopes expands the run into native events. prefix keeps client event IDs
 // unique across scenarios that share a database.
 func (r Run) Envelopes(prefix string) []experience.Envelope {
@@ -149,8 +147,8 @@ func (r Run) Envelopes(prefix string) []experience.Envelope {
 	add := func(kind experience.EventType, tag string, fill func(*experience.Envelope)) {
 		s, when := next()
 		env := experience.Envelope{
-			SchemaVersion: one(1), ClientEventID: fmt.Sprintf("%s-%s-%d", runID, tag, s), RunID: runID,
-			EventType: kind, OccurredAt: when, Sequence: one(s),
+			SchemaVersion: new(int64(1)), ClientEventID: fmt.Sprintf("%s-%s-%d", runID, tag, s), RunID: runID,
+			EventType: kind, OccurredAt: when, Sequence: new(s),
 		}
 		if fill != nil {
 			fill(&env)
@@ -183,7 +181,7 @@ func (r Run) Envelopes(prefix string) []experience.Envelope {
 			e.SpanID, e.ParentSpanID = SpanID(st.Span), SpanID(st.Parent)
 		})
 	}
-	for n := 0; n < r.Corrections; n++ {
+	for range r.Corrections {
 		add(experience.TypeHumanCorrected, "corr", func(e *experience.Envelope) { e.CorrectionText = r.CorrectionText })
 	}
 	if r.Outcome != "" {
@@ -229,7 +227,7 @@ func (s Scenario) Actors() []string {
 	for a := range seen {
 		out = append(out, a)
 	}
-	sort.Strings(out)
+	slices.Sort(out)
 	return out
 }
 

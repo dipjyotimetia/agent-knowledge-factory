@@ -2,12 +2,14 @@ package workflows
 
 import (
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
 	"unicode/utf8"
 
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/curator"
+	"github.com/dipjyotimetia/agent-knowledge-factory/internal/model"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/publish"
 	"go.temporal.io/sdk/temporal"
 )
@@ -81,6 +83,28 @@ func TestRateLimitIsRetryableAndPermissionIsNot(t *testing.T) {
 	refused := safeActivityError(&publish.HTTPError{Method: "POST", Status: 403})
 	if !errors.As(refused, &app) || !app.NonRetryable() {
 		t.Fatalf("permission 403: %v", refused)
+	}
+}
+
+// A 403 is recognised by its typed status, also when wrapped, and a typed
+// status other than 403 is not taken for one.
+func TestPermissionDeniedReadsTypedStatus(t *testing.T) {
+	cases := []struct {
+		err  error
+		want bool
+	}{
+		{fmt.Errorf("curate: %w", &model.StatusError{Status: 403}), true},
+		{&model.StatusError{Status: 500}, false},
+		{fmt.Errorf("open: %w", &publish.HTTPError{Method: "POST", Status: 403}), true},
+		{&publish.HTTPError{Method: "GET", Status: 404}, false},
+		{errors.New("github installation token: 403"), true},
+		{errors.New("load evidence: contents: status 403: unauthorized"), true},
+		{errors.New("database unavailable"), false},
+	}
+	for _, c := range cases {
+		if got := permissionDenied(c.err); got != c.want {
+			t.Errorf("permissionDenied(%v) = %v, want %v", c.err, got, c.want)
+		}
 	}
 }
 

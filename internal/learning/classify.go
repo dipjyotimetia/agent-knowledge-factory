@@ -2,7 +2,7 @@ package learning
 
 import (
 	"regexp"
-	"sort"
+	"slices"
 	"strings"
 
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/experience"
@@ -71,13 +71,7 @@ func hasAny(set map[string]struct{}, toks []string) bool {
 
 func hasAll(toks []string, want ...string) bool {
 	for _, w := range want {
-		found := false
-		for _, t := range toks {
-			if t == w {
-				found = true
-				break
-			}
-		}
+		found := slices.Contains(toks, w)
 		if !found {
 			return false
 		}
@@ -219,7 +213,7 @@ func Analyse(run Run) Analysis {
 	for uri := range chosen {
 		a.Entities = append(a.Entities, uri)
 	}
-	sort.Strings(a.Entities)
+	slices.Sort(a.Entities)
 	if len(a.Entities) > MaxEntitiesPerRun {
 		a.Entities = a.Entities[:MaxEntitiesPerRun]
 	}

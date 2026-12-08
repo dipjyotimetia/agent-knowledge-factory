@@ -203,7 +203,7 @@ func Load(root string, opt Options) (*Bundle, error) {
 		}
 		switch name {
 		case "index.md":
-			bundle.readIndex(rel, path, body)
+			bundle.readIndex(rel, body)
 		case "log.md":
 			bundle.readLog(rel, body)
 		default:
@@ -217,8 +217,8 @@ func Load(root string, opt Options) (*Bundle, error) {
 	return bundle, nil
 }
 
-func (b *Bundle) readIndex(rel, path string, raw []byte) {
-	fm, body, has := splitFrontmatter(string(raw))
+func (b *Bundle) readIndex(rel string, raw []byte) {
+	fm, _, has := splitFrontmatter(string(raw))
 	if rel != "index.md" {
 		if has {
 			b.Diagnostics = append(b.Diagnostics, Diagnostic{
@@ -246,8 +246,6 @@ func (b *Bundle) readIndex(rel, path string, raw []byte) {
 	if prefix := scalarString(meta["x-akf-uri-prefix"]); prefix != "" {
 		b.URIPrefix = strings.TrimRight(prefix, "/")
 	}
-	_ = body
-	_ = path
 }
 
 func (b *Bundle) readLog(rel string, raw []byte) {
@@ -258,7 +256,7 @@ func (b *Bundle) readLog(rel string, raw []byte) {
 		return
 	}
 	dateHeading := regexp.MustCompile(`^##\s+(\S+)\s*$`)
-	for _, line := range strings.Split(string(raw), "\n") {
+	for line := range strings.SplitSeq(string(raw), "\n") {
 		m := dateHeading.FindStringSubmatch(line)
 		if m == nil {
 			continue
@@ -675,7 +673,7 @@ func headings(body string) []string {
 	var out []string
 	// Fenced code is not scanned: a shell "# comment" is not a heading.
 	var fence sections.Fence
-	for _, line := range strings.Split(body, "\n") {
+	for line := range strings.SplitSeq(body, "\n") {
 		line = strings.TrimSuffix(line, "\r")
 		if fence.Line(line) {
 			continue
@@ -709,8 +707,8 @@ func resolvePath(root, fromFile, ref string) (string, string) {
 		return ref, "url"
 	}
 	var joined string
-	if strings.HasPrefix(ref, "/") {
-		joined = filepath.Join(root, filepath.FromSlash(strings.TrimPrefix(ref, "/")))
+	if after, ok := strings.CutPrefix(ref, "/"); ok {
+		joined = filepath.Join(root, filepath.FromSlash(after))
 	} else {
 		joined = filepath.Join(filepath.Dir(fromFile), filepath.FromSlash(ref))
 	}

@@ -3,7 +3,7 @@ package retrieval
 import (
 	"context"
 	"errors"
-	"sort"
+	"slices"
 
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/index"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/policy"
@@ -117,7 +117,7 @@ func (e Engine) fuse(ctx context.Context, src Source, sq index.SectionQuery, que
 		}
 		vector = append(vector, section{hit: h.SectionHit, score: round6(cos), vec: cos})
 	}
-	sort.SliceStable(vector, func(i, j int) bool { return less(vector[i], vector[j]) })
+	slices.SortStableFunc(vector, compareSections)
 	if len(vector) > cfg.Pool {
 		vector = vector[:cfg.Pool]
 	}
@@ -141,7 +141,7 @@ func (e Engine) fuse(ctx context.Context, src Source, sq index.SectionQuery, que
 		s.score = round6(s.score)
 		out = append(out, *s)
 	}
-	sort.SliceStable(out, func(i, j int) bool { return less(out[i], out[j]) })
+	slices.SortStableFunc(out, compareSections)
 	return out, warnings, nil
 }
 

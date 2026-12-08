@@ -8,7 +8,8 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
-	"sort"
+	"maps"
+	"slices"
 	"sync"
 )
 
@@ -73,9 +74,7 @@ type pull struct {
 // NewMemory returns a forge whose default branch is sha and files.
 func NewMemory(sha string, files map[string]string) *Memory {
 	copied := map[string]string{}
-	for k, v := range files {
-		copied[k] = v
-	}
+	maps.Copy(copied, files)
 	if sha == "" {
 		sha = digest(copied)
 	}
@@ -110,9 +109,7 @@ func (m *Memory) CreatePullRequest(_ context.Context, req Request) (Result, erro
 	}
 	m.next++
 	full := clone(m.files)
-	for k, v := range req.Files {
-		full[k] = v
-	}
+	maps.Copy(full, req.Files)
 	head := fixtureCommit(m.head, full, fmt.Sprint("PR-", m.next))
 	m.snapshots[head] = full
 	m.prs[m.next] = &pull{number: m.next, branch: req.Branch, files: clone(req.Files), head: head, base: m.head}
@@ -164,9 +161,7 @@ func (m *Memory) Revise(number int, path, body string) error {
 	}
 	pr.files[path] = body
 	full := clone(m.snapshots[pr.base])
-	for k, v := range pr.files {
-		full[k] = v
-	}
+	maps.Copy(full, pr.files)
 	pr.head = fixtureCommit(pr.head, full, "review")
 	m.snapshots[pr.head] = full
 	return nil
@@ -189,9 +184,7 @@ func (m *Memory) HumanMerge(number int) (string, error) {
 		return "", fmt.Errorf("pull request %d not found", number)
 	}
 	overlay := clone(pr.files)
-	for path, body := range overlay {
-		m.files[path] = body
-	}
+	maps.Copy(m.files, overlay)
 	pr.merged = true
 	previous := m.head
 	m.head = fixtureCommit(previous, m.files, pr.head)
@@ -205,20 +198,13 @@ func (m *Memory) HumanMerge(number int) (string, error) {
 
 func clone(in map[string]string) map[string]string {
 	out := map[string]string{}
-	for k, v := range in {
-		out[k] = v
-	}
+	maps.Copy(out, in)
 	return out
 }
 
 func digest(files map[string]string) string {
-	keys := make([]string, 0, len(files))
-	for k := range files {
-		keys = append(keys, k)
-	}
-	sort.Strings(keys)
 	h := sha256.New()
-	for _, k := range keys {
+	for _, k := range slices.Sorted(maps.Keys(files)) {
 		_, _ = h.Write([]byte(k))
 		_, _ = h.Write([]byte{0})
 		_, _ = h.Write([]byte(files[k]))

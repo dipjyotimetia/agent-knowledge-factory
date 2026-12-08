@@ -14,10 +14,13 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"strings"
+	"sync"
 	"unicode/utf8"
 
+	"github.com/dipjyotimetia/agent-knowledge-factory/internal/ingestion/safehttp"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/policy"
 	"github.com/dipjyotimetia/agent-knowledge-factory/sdk/go/akfsource"
 )
@@ -81,10 +84,19 @@ type Budget interface {
 	Reserve(ctx context.Context) error
 }
 
+// BudgetFunc adapts a reserve function to Budget.
+type BudgetFunc func(context.Context) error
+
+// Reserve implements Budget.
+func (f BudgetFunc) Reserve(ctx context.Context) error { return f(ctx) }
+
 // CountBudget is an in-memory Budget. Zero or negative limits reserve nothing.
+// It is safe for concurrent use.
 type CountBudget struct {
 	Limit int
-	used  int
+
+	mu   sync.Mutex
+	used int
 }
 
 // Reserve implements Budget.
@@ -92,6 +104,8 @@ func (b *CountBudget) Reserve(ctx context.Context) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
 	if b.used >= b.Limit {
 		return ErrBudgetExhausted
 	}
@@ -100,15 +114,66 @@ func (b *CountBudget) Reserve(ctx context.Context) error {
 }
 
 // Used is the number of reservations made.
-func (b *CountBudget) Used() int { return b.used }
+func (b *CountBudget) Used() int {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.used
+}
+
+// MapTransportErr maps an error from safehttp.Client to the shared
+// sentinels. A rate limit is ErrRateLimited, a policy refusal
+// ErrNotAllowlisted, an oversized response ErrContentRejected. Budget
+// exhaustion and context errors pass through unchanged. Anything else is
+// ErrUnavailable wrapping the cause, which safehttp keeps free of URLs and
+// tokens.
+func MapTransportErr(err error) error {
+	var rl *safehttp.RateLimitError
+	switch {
+	case err == nil:
+		return nil
+	case errors.As(err, &rl):
+		return ErrRateLimited
+	case errors.Is(err, safehttp.ErrNotAllowed):
+		return fmt.Errorf("%w: %w", ErrNotAllowlisted, err)
+	case errors.Is(err, safehttp.ErrTooLarge):
+		return fmt.Errorf("%w: response size", ErrContentRejected)
+	case errors.Is(err, ErrBudgetExhausted), errors.Is(err, context.Canceled), errors.Is(err, context.DeadlineExceeded):
+		return err
+	}
+	return fmt.Errorf("%w: %w", ErrUnavailable, err)
+}
+
+// ClassifyPermission turns the failed probe of a Permissions call into a
+// state. err must be non-nil. denied reports whether err is the provider's
+// confirmed refusal (a not-found or forbidden answer for this credential).
+//
+// The order is the contract: a transient or local failure (rate limit,
+// budget, cancellation) is returned as an error and is never a denial,
+// whatever else it wraps, because two denials in a row purge the source. A
+// confirmed refusal is PermissionDenied. Any other ErrUnauthorized is
+// returned. Everything else is PermissionUnknown, which also denies.
+func ClassifyPermission(state PermissionState, err error, denied bool) (PermissionState, error) {
+	switch {
+	case errors.Is(err, ErrRateLimited), errors.Is(err, ErrBudgetExhausted),
+		errors.Is(err, context.Canceled), errors.Is(err, context.DeadlineExceeded):
+		return state, err
+	case denied:
+		state.Status, state.Proof, state.Code = PermissionDenied, ProofProvider, "not-found"
+		return state, nil
+	case errors.Is(err, ErrUnauthorized):
+		return state, err
+	}
+	state.Status, state.Proof, state.Code = PermissionUnknown, ProofNone, "unreachable"
+	return state, nil
+}
 
 // Sanitize applies the content policy to fetched bytes. Content that contains
 // a credential is rejected so it is never stored, hashed into a receipt or
 // sent to a model. NUL bytes and invalid UTF-8 are rejected, and content is
 // only ever treated as data.
-func Sanitize(raw []byte, max int) (clean []byte, originalDigest, digest string, err error) {
-	if max > 0 && len(raw) > max {
-		return nil, "", "", fmt.Errorf("%w: larger than %d bytes", ErrContentRejected, max)
+func Sanitize(raw []byte, limit int) (clean []byte, originalDigest, digest string, err error) {
+	if limit > 0 && len(raw) > limit {
+		return nil, "", "", fmt.Errorf("%w: larger than %d bytes", ErrContentRejected, limit)
 	}
 	text := string(raw)
 	if strings.ContainsRune(text, 0) || !utf8.Valid(raw) {

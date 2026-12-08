@@ -44,7 +44,7 @@ func TestAppTokenUsesInstallationExchange(t *testing.T) {
 		BaseURL: srv.URL, AppID: "123", InstallationID: "99", PrivateKeyPEM: string(pemBytes),
 		Repository: "knowledge", HTTP: srv.Client(),
 	})
-	token, err := source.Token(context.Background())
+	token, err := source.Token(t.Context())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -68,7 +68,7 @@ func TestAppTokenUsesInstallationExchange(t *testing.T) {
 	if !reflect.DeepEqual(sawBody["repositories"], []any{"knowledge"}) || !reflect.DeepEqual(sawBody["permissions"], wantPerms) {
 		t.Fatalf("mint body = %#v", sawBody)
 	}
-	again, err := source.Token(context.Background())
+	again, err := source.Token(t.Context())
 	if err != nil || again != token {
 		t.Fatalf("cached token = %s err=%v", again, err)
 	}
@@ -90,7 +90,7 @@ func TestAppTokenRefusesMissingPermission(t *testing.T) {
 		BaseURL: srv.URL, AppID: "123", InstallationID: "99", PrivateKeyPEM: string(pemBytes),
 		Repository: "knowledge", HTTP: srv.Client(),
 	})
-	_, err = source.Token(context.Background())
+	_, err = source.Token(t.Context())
 	if err == nil || !strings.Contains(err.Error(), "lacks") {
 		t.Fatalf("err = %v", err)
 	}
@@ -119,15 +119,13 @@ func TestAppTokenMintsOnceForConcurrentCallers(t *testing.T) {
 	var done sync.WaitGroup
 	errCh := make(chan error, 10)
 	for range 10 {
-		done.Add(1)
-		go func() {
-			defer done.Done()
+		done.Go(func() {
 			ready.Wait()
-			token, err := source.Token(context.Background())
+			token, err := source.Token(t.Context())
 			if err != nil || token != "ghs_shared" {
 				errCh <- err
 			}
-		}()
+		})
 	}
 	ready.Done()
 	done.Wait()
@@ -149,7 +147,7 @@ func TestGitHubClientTimesOutAHungServer(t *testing.T) {
 		BaseURL: srv.URL, Owner: "acme", Repo: "knowledge", Branch: "main", Token: "token",
 		HTTP: &http.Client{Timeout: 50 * time.Millisecond},
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), time.Second)
 	defer cancel()
 	if _, err := client.DefaultHead(ctx); err == nil {
 		t.Fatal("hung github call returned")

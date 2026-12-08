@@ -1,7 +1,6 @@
 package publish
 
 import (
-	"context"
 	"encoding/json"
 	"errors"
 	"io"
@@ -37,7 +36,7 @@ func TestGitHubRequestReviewersOnlyOnOpenCuratorPR(t *testing.T) {
 	}))
 	t.Cleanup(srv.Close)
 	gh := &GitHub{BaseURL: srv.URL, Owner: "acme", Repo: "knowledge", Token: "token", HTTP: srv.Client()}
-	ctx := context.Background()
+	ctx := t.Context()
 
 	if err := gh.RequestReviewers(ctx, ReviewerRequest{Number: 7}); err != nil || writes != 0 {
 		t.Fatalf("empty request wrote: %v %d", err, writes)
@@ -61,7 +60,7 @@ func TestGitHubRequestReviewersOnlyOnOpenCuratorPR(t *testing.T) {
 
 func TestMemoryRequestReviewers(t *testing.T) {
 	m := NewMemory(strings.Repeat("b", 40), map[string]string{"a.md": "x"})
-	ctx := context.Background()
+	ctx := t.Context()
 	if err := m.RequestReviewers(ctx, ReviewerRequest{Number: 1, Reviewers: []string{"alice"}}); !errors.Is(err, ErrNotReviewable) {
 		t.Fatalf("missing PR: %v", err)
 	}

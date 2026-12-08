@@ -88,7 +88,7 @@ func TestSplitBoundsSectionCountAndIgnoresBlankBodies(t *testing.T) {
 		t.Fatalf("heading without text: %v", got)
 	}
 	var b strings.Builder
-	for i := 0; i < MaxSections+50; i++ {
+	for range MaxSections + 50 {
 		b.WriteString("# h\n\ntext\n\n")
 	}
 	if got := Split(b.String(), 0); len(got) != MaxSections {

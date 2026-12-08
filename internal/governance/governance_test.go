@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -49,7 +50,7 @@ func conflictingTree() map[string]string {
 func Test33AOverlappingValuesMakeOneConflictAndOneGap(t *testing.T) {
 	r := newRig(t, testPolicy(t))
 	r.install(conflictingTree())
-	ctx := context.Background()
+	ctx := t.Context()
 	res, err := r.store().Scan(ctx)
 	if err != nil || res.Items != 3 || res.Opened != 1 || res.Seen != 1 {
 		t.Fatalf("scan %+v %v", res, err)
@@ -94,7 +95,7 @@ func Test33AOverlappingValuesMakeOneConflictAndOneGap(t *testing.T) {
 	if err != nil || cres.CandidatesCreated != 1 || cres.BecameEligible != 1 {
 		t.Fatalf("conflict scan %+v %v", cres, err)
 	}
-	for i := 0; i < 2; i++ {
+	for range 2 {
 		if again, err := svc.ScanConflicts(ctx); err != nil || again.Read != 0 {
 			t.Fatalf("repeat conflict scan %+v %v", again, err)
 		}
@@ -131,7 +132,7 @@ func Test33BEscalationOpensOwnerTaskAndRewritesNothing(t *testing.T) {
 		"a.md": note("A", owned+"x-akf-entity: ledger\n", "Consumers must deduplicate by `eventId`.", contractDoc),
 		"b.md": note("B", "x-akf-owner: team-b\nx-akf-domain: payments\nx-akf-entity: ledger\n", "Consumers must deduplicate by `movementId`.", contractDoc),
 	})
-	ctx := context.Background()
+	ctx := t.Context()
 	if _, err := r.store().Scan(ctx); err != nil {
 		t.Fatal(err)
 	}
@@ -180,7 +181,7 @@ func Test33BEscalationOpensOwnerTaskAndRewritesNothing(t *testing.T) {
 func Test33AResolvedConflictRetiresUnlinkedCandidate(t *testing.T) {
 	r := newRig(t, testPolicy(t))
 	r.install(conflictingTree())
-	ctx := context.Background()
+	ctx := t.Context()
 	if _, err := r.store().Scan(ctx); err != nil {
 		t.Fatal(err)
 	}
@@ -214,7 +215,7 @@ func Test33CSchedulerReviewTasksAndExpiry(t *testing.T) {
 		"expires.md": note("Expires", owned+"x-akf-valid-until: 2026-06-03\n", "Expires."),
 		"legacy.md":  note("Legacy", "", "No lifecycle metadata."),
 	})
-	ctx := context.Background()
+	ctx := t.Context()
 	res, err := r.store().Schedule(ctx)
 	if err != nil || res.TasksOpened != 1 || res.ReviewDue != 1 || res.Overdue != 0 || res.Expired != 0 {
 		t.Fatalf("%+v %v", res, err)
@@ -284,12 +285,7 @@ func Test33CSchedulerReviewTasksAndExpiry(t *testing.T) {
 }
 
 func contains(list []string, want string) bool {
-	for _, v := range list {
-		if v == want {
-			return true
-		}
-	}
-	return false
+	return slices.Contains(list, want)
 }
 
 // 33-C: an item that was never reviewed by a person has no last_reviewed, and
@@ -299,7 +295,7 @@ func Test33CIndexingNeverSetsLastReviewed(t *testing.T) {
 	r.install(map[string]string{"n.md": note("N", owned, "Never reviewed.")})
 	r.advance(90 * 24 * time.Hour)
 	r.install(map[string]string{"n.md": note("N", owned, "Never reviewed.")})
-	got, err := r.reader().Get(context.Background(), r.ws, "kb://t/n", "")
+	got, err := r.reader().Get(t.Context(), r.ws, "kb://t/n", "")
 	if err != nil || got.LastReviewed != "" || got.Lifecycle == nil || got.Lifecycle.LastReviewed != "" {
 		t.Fatalf("%+v %v", got, err)
 	}
@@ -316,7 +312,7 @@ func Test33CStaleCriticalIsDeniedOrdinaryWarned(t *testing.T) {
 		"crit.md": note("Critical rule", owned+"x-akf-criticality: critical\nx-akf-review-due: 2026-06-05\n", "Critical rule text."),
 		"ord.md":  note("Ordinary rule", owned+"x-akf-review-due: 2026-06-05\n", "Ordinary rule text."),
 	})
-	ctx := context.Background()
+	ctx := t.Context()
 	if got := r.searchURIs("rule"); len(got) != 2 {
 		t.Fatalf("before the review date: %v", got)
 	}
@@ -341,7 +337,7 @@ func Test33DWithdrawalDeniesEveryReadPath(t *testing.T) {
 		"bad.md":  note("Bad guidance", owned, "Bad guidance says use the old topic."),
 		"good.md": note("Good guidance", owned, "Good guidance says use the new topic."),
 	})
-	ctx := context.Background()
+	ctx := t.Context()
 	if got := r.searchURIs("guidance"); len(got) != 2 {
 		t.Fatalf("before: %v", got)
 	}
@@ -441,7 +437,7 @@ func Test33DWithdrawalDeniesEveryReadPath(t *testing.T) {
 func Test33DRemediationLiftsOnlyAChangedText(t *testing.T) {
 	r := newRig(t, testPolicy(t))
 	r.install(map[string]string{"bad.md": note("Bad guidance", owned, "Bad guidance says use the old topic.")})
-	ctx := context.Background()
+	ctx := t.Context()
 	if _, err := r.operator().Withdraw(ctx, governance.WithdrawRequest{URI: "kb://t/bad", Reason: "incident", Actor: "ops"}); err != nil {
 		t.Fatal(err)
 	}
@@ -502,7 +498,7 @@ func Test33DRemediationLiftsOnlyAChangedText(t *testing.T) {
 func Test33DSourceRevocationIsRecordedInTheLifecycleHistory(t *testing.T) {
 	r := newRig(t, testPolicy(t))
 	r.install(conflictingTree())
-	ctx := context.Background()
+	ctx := t.Context()
 	if _, err := (sources.Store{DB: r.app, Workspace: r.ws, Now: r.clock}).Revoke(ctx, sources.RevokeRequest{SourceID: "wiki", Kind: sources.KindOperator, Reason: "operator-revoked", Actor: "ops"}); err != nil {
 		t.Fatal(err)
 	}
@@ -528,14 +524,12 @@ func Test33FConcurrentScansAreIdempotent(t *testing.T) {
 	gate := make(chan struct{})
 	var wg sync.WaitGroup
 	errs := make(chan error, workers)
-	for i := 0; i < workers; i++ {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
+	for range workers {
+		wg.Go(func() {
 			<-gate
 			_, err := r.store().Scan(context.Background())
 			errs <- err
-		}()
+		})
 	}
 	close(gate)
 	wg.Wait()
@@ -566,13 +560,13 @@ func Test33FScanOfAReleaseThatChangedIsRefused(t *testing.T) {
 	r.install(conflictingTree())
 	s := r.store()
 	s.AfterLoad = func() { r.install(map[string]string{"x.md": note("X", owned, "X.")}) }
-	if _, err := s.Scan(context.Background()); !errors.Is(err, governance.ErrStale) {
+	if _, err := s.Scan(t.Context()); !errors.Is(err, governance.ErrStale) {
 		t.Fatalf("scan of a replaced release: %v", err)
 	}
 	if n := r.count(`SELECT count(*) FROM claim_conflicts WHERE workspace_id=$1`); n != 0 {
 		t.Fatalf("a refused scan wrote %d conflicts", n)
 	}
-	if res, err := r.store().Scan(context.Background()); err != nil || res.Seen != 0 || res.Items != 1 {
+	if res, err := r.store().Scan(t.Context()); err != nil || res.Seen != 0 || res.Items != 1 {
 		t.Fatalf("%+v %v", res, err)
 	}
 }
@@ -582,7 +576,7 @@ func Test33FScanOfAReleaseThatChangedIsRefused(t *testing.T) {
 func Test33FMissingPolicyFailsClosed(t *testing.T) {
 	r := newRig(t, lifecycle.Policy{Patterns: testPolicy(t).Patterns})
 	r.install(conflictingTree())
-	ctx := context.Background()
+	ctx := t.Context()
 	if _, err := r.store().Scan(ctx); err != nil {
 		t.Fatal(err)
 	}
@@ -605,7 +599,7 @@ func Test33FNarrowOrUnknownScopeIsNotServed(t *testing.T) {
 		"ws.md":   note("WS", owned+"x-akf-scope: workspace\n", "Scoped guidance."),
 		"old.md":  note("Old", owned, "Scoped guidance."),
 	})
-	ctx := context.Background()
+	ctx := t.Context()
 	if _, err := r.reader().Get(ctx, r.ws, "kb://t/team", ""); !errors.Is(err, index.ErrNotFound) {
 		t.Fatalf("narrow scope served: %v", err)
 	}
@@ -641,7 +635,7 @@ func Test33FNarrowOrUnknownScopeIsNotServed(t *testing.T) {
 func Test33FCrossWorkspaceIsolation(t *testing.T) {
 	a := newRig(t, testPolicy(t))
 	a.install(conflictingTree())
-	ctx := context.Background()
+	ctx := t.Context()
 	if _, err := a.store().Scan(ctx); err != nil {
 		t.Fatal(err)
 	}
@@ -699,7 +693,7 @@ func Test33FSecretValuesNeverReachStorage(t *testing.T) {
 		"a.md": note("A", owned+"x-akf-entity: ledger\n", "The token is "+secret+"."),
 		"b.md": note("B", owned+"x-akf-entity: ledger\n", "The token is other."),
 	})
-	res, err := r.store().Scan(context.Background())
+	res, err := r.store().Scan(t.Context())
 	if err != nil || res.Stats.RejectedSecret != 1 || res.Seen != 0 {
 		t.Fatalf("%+v %v", res, err)
 	}
@@ -716,7 +710,7 @@ func Test33FSecretValuesNeverReachStorage(t *testing.T) {
 func Test33DCandidateReadsDenyOnlyTheUnchangedText(t *testing.T) {
 	r := newRig(t, testPolicy(t))
 	r.install(map[string]string{"bad.md": note("Bad guidance", owned, "Bad guidance says use the old topic.")})
-	ctx := context.Background()
+	ctx := t.Context()
 	if _, err := r.operator().Withdraw(ctx, governance.WithdrawRequest{URI: "kb://t/bad", Reason: "incident", Actor: "ops"}); err != nil {
 		t.Fatal(err)
 	}
@@ -747,7 +741,7 @@ func Test33DCandidateReadsDenyOnlyTheUnchangedText(t *testing.T) {
 func Test33FTruncatedScanKeepsUnreadConflictsOpen(t *testing.T) {
 	r := newRig(t, testPolicy(t))
 	r.install(conflictingTree())
-	ctx := context.Background()
+	ctx := t.Context()
 	if res, err := r.store().Scan(ctx); err != nil || res.Opened != 1 || res.Truncated {
 		t.Fatalf("full scan %+v %v", res, err)
 	}
@@ -776,7 +770,7 @@ func Test33CTruncatedScheduleKeepsUnreadTasksOpen(t *testing.T) {
 		"far.md":  note("Far", owned+"x-akf-review-due: 2026-12-01\n", "Far due."),
 		"soon.md": note("Soon", owned+"x-akf-review-due: 2026-06-10\n", "Soon due."),
 	})
-	ctx := context.Background()
+	ctx := t.Context()
 	if res, err := r.store().Schedule(ctx); err != nil || res.TasksOpened != 1 || res.Truncated {
 		t.Fatalf("%+v %v", res, err)
 	}

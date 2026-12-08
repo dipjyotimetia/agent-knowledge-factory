@@ -2,6 +2,7 @@ package experience
 
 import (
 	"context"
+	"fmt"
 
 	"github.com/jackc/pgx/v5"
 )
@@ -19,7 +20,10 @@ func RunCitesRevision(ctx context.Context, tx pgx.Tx, workspace, runID, actor, r
 	var ok bool
 	err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM experience_run_summaries WHERE workspace_id=$1 AND run_id=$2 AND actor_id=$3
 		AND ($4 = ANY(knowledge_revisions) OR active_revision=$4))`, workspace, runID, actor, revision).Scan(&ok)
-	return ok, err
+	if err != nil {
+		return ok, fmt.Errorf("read run revisions: %w", err)
+	}
+	return ok, nil
 }
 
 // ForeignRun reports whether the run is recorded as owned by an actor other
@@ -28,7 +32,10 @@ func ForeignRun(ctx context.Context, tx pgx.Tx, workspace, runID, actor string) 
 	var foreign bool
 	err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM experience_run_summaries WHERE workspace_id=$1 AND run_id=$2 AND actor_id<>$3)`,
 		workspace, runID, actor).Scan(&foreign)
-	return foreign, err
+	if err != nil {
+		return foreign, fmt.Errorf("read run owner: %w", err)
+	}
+	return foreign, nil
 }
 
 // RunOwners returns the owning actor of each recorded run among runIDs. A run
@@ -41,7 +48,7 @@ func RunOwners(ctx context.Context, tx pgx.Tx, workspace string, runIDs []string
 	rows, err := tx.Query(ctx, `SELECT run_id, actor_id FROM experience_run_summaries WHERE workspace_id=$1 AND run_id = ANY($2::text[])`,
 		workspace, runIDs)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("read run owners: %w", err)
 	}
 	defer rows.Close()
 	for rows.Next() {
@@ -73,7 +80,7 @@ func SummarizeEvent(ctx context.Context, tx pgx.Tx, workspace, eventID string) (
 	err := tx.QueryRow(ctx, `SELECT event_type,outcome,task_kind,tool_name,error_code,correction_text IS NOT NULL FROM experience_events
             WHERE workspace_id=$1 AND id::text=$2`, workspace, eventID).Scan(&s.EventType, &outcome, &task, &tool, &code, &s.HasCorrection)
 	if err != nil {
-		return EventSummary{}, err
+		return EventSummary{}, fmt.Errorf("summarize event: %w", err)
 	}
 	s.Outcome, s.TaskKind, s.ToolName, s.ErrorCode = deref(outcome), deref(task), deref(tool), deref(code)
 	return s, nil
@@ -85,7 +92,7 @@ func EventKnowledgeURIs(ctx context.Context, tx pgx.Tx, workspace, eventID strin
 	rows, err := tx.Query(ctx, `SELECT knowledge_uri FROM experience_knowledge_links WHERE workspace_id=$1 AND event_id::text=$2 ORDER BY ordinal LIMIT $3`,
 		workspace, eventID, limit)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("list event knowledge: %w", err)
 	}
 	defer rows.Close()
 	var out []string
