@@ -99,8 +99,8 @@ func (w WebhookIngest) Accept(ctx context.Context, workspace, sourceID, timestam
 		}
 		return WebhookResult{}, fmt.Errorf("source webhook store: %w", err)
 	}
-	secret := Credential(secretRef, w.Lookup)
-	if secret == "" || !hmac.Equal([]byte(SignEvent(secret, timestamp, body)), []byte(signature)) {
+	secret, err := Credential(secretRef, w.Lookup)
+	if err != nil || secret == "" || !hmac.Equal([]byte(SignEvent(secret, timestamp, body)), []byte(signature)) {
 		return WebhookResult{}, ErrWebhookRejected
 	}
 	event, err := decodeWebhook(body)

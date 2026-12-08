@@ -4,10 +4,9 @@ import (
 	"errors"
 	"fmt"
 	"sort"
-	"strings"
 	"sync/atomic"
 
-	"github.com/dipjyotimetia/agent-knowledge-factory/sdk/go/akfsource"
+	"github.com/dipjyotimetia/agent-knowledge-factory/internal/secretref"
 )
 
 // minKeyBytes is the shortest HMAC key accepted: 256 bits.
@@ -69,7 +68,8 @@ type KeyConfig struct {
 	VerifyKeyRefs map[string]string
 }
 
-// Setup resolves the env:NAME references of cfg and configures the process
+// Setup resolves the env:NAME or file:/absolute/path references of cfg
+// through internal/secretref and configures the process
 // keyring. A configured reference whose variable is empty or short fails, so a
 // process never silently falls back to unkeyed hashes.
 func Setup(cfg KeyConfig, lookup func(string) string) error {
@@ -88,15 +88,11 @@ func Setup(cfg KeyConfig, lookup func(string) string) error {
 	}
 	sort.Strings(ids)
 	for _, id := range ids {
-		ref, err := akfsource.ParseSecretRef(refs[id])
-		if err != nil || ref.Kind != akfsource.SecretEnv {
-			return fmt.Errorf("audit key %q: reference must be env:NAME", id)
+		secret, err := secretref.Resolve(refs[id], lookup, secretref.SchemeEnv, secretref.SchemeFile)
+		if err != nil {
+			return fmt.Errorf("audit key %q: %w", id, err)
 		}
-		value := strings.TrimSpace(lookup(akfsource.EnvKey(ref)))
-		if value == "" {
-			return fmt.Errorf("audit key %q: %s is not set", id, akfsource.EnvKey(ref))
-		}
-		keys[id] = []byte(value)
+		keys[id] = []byte(secret.Reveal())
 	}
 	k, err := NewKeyring(cfg.HMACKeyID, keys)
 	if err != nil {

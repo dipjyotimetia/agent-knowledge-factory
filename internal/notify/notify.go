@@ -23,12 +23,12 @@ import (
 	"net/http"
 	"net/url"
 	"strconv"
-	"strings"
 	"time"
 
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/config"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/ingestion/safehttp"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/metrics/telemetry"
+	"github.com/dipjyotimetia/agent-knowledge-factory/internal/secretref"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/storage/postgres"
 	"github.com/jackc/pgx/v5"
 )
@@ -98,12 +98,11 @@ func New(db *postgres.DB, workspace string, cfg config.Notifications, lookup fun
 		if err != nil {
 			return nil, fmt.Errorf("notifications.webhooks[%s].url is invalid", hook.Name)
 		}
-		name, _ := strings.CutPrefix(hook.Secret, "env:")
-		secret := lookup(name)
-		if secret == "" {
-			return nil, fmt.Errorf("notifications.webhooks[%s].secret %s is unset", hook.Name, name)
+		secret, err := secretref.Resolve(hook.Secret, lookup, config.NotifySecretSchemes()...)
+		if err != nil {
+			return nil, fmt.Errorf("notifications.webhooks[%s].secret: %w", hook.Name, err)
 		}
-		subs = append(subs, Subscriber{Name: hook.Name, URL: u, secret: []byte(secret)})
+		subs = append(subs, Subscriber{Name: hook.Name, URL: u, secret: []byte(secret.Reveal())})
 	}
 	return newDeliverer(db, workspace, subs, attempts, interval, false), nil
 }

@@ -82,7 +82,10 @@ func EvidenceFromConfig(ctx context.Context, cfg config.Config, lookup func(stri
 		if src.SourceMode() == "tracked" {
 			continue
 		}
-		token := sources.Credential(src.CredentialRef, lookup)
+		token, err := sources.Credential(src.CredentialRef, lookup)
+		if err != nil {
+			return nil, fmt.Errorf("source %s credential: %w", src.ID, err)
+		}
 		switch src.Provider {
 		case "notion":
 			if len(src.Paths) == 0 {

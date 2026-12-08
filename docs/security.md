@@ -13,9 +13,30 @@ Read ADR 0003 before enabling a real organization.
 | Operator identity and database URL | `operator.actor_id` or `AKF_OPERATOR_ID`, and `AKF_OPERATOR_DATABASE_URL` as the `akf_operator` role | Be supplied by a client, a bearer token, an MCP tool or a command-line flag |
 | GitHub read token | `env:GITHUB_READONLY_TOKEN` reference | Write to any repository |
 | Notion, Slack and SharePoint read credentials | `env:NAME` or `oauth:NAME` reference in `sources[].credential_ref` | Be stored, logged, put in a URL, sent to another origin or appear in workflow history |
-| GitHub App private key | `env:GITHUB_APP_PRIVATE_KEY` reference | Merge a skill or a script, merge while non-skill auto-merge is off or killed, or write outside the knowledge repository |
+| GitHub App private key | `publication.github.private_key_ref`, default `env:GITHUB_APP_PRIVATE_KEY`; `file:/path` for a mounted key | Merge a skill or a script, merge while non-skill auto-merge is off or killed, or write outside the knowledge repository |
+| Model API key | `curation.model.credential_ref`, default `env:AKF_MODEL_API_KEY` | Enable a model by itself, or be sent anywhere but the pinned provider host |
 
 The sample Compose password `akf` is a local default. Do not reuse it, and do not commit a filled-in `.env`.
+
+### Secret references
+
+Every outbound or shared secret in configuration is a reference, resolved by one package, `internal/secretref`. A reference names where the secret lives, never the secret:
+
+- `env:NAME` reads the process environment variable `NAME`.
+- `oauth:NAME` reads `AKF_OAUTH_NAME`, which a process may fill from a local secret store at start.
+- `file:/absolute/path` reads a mounted file (for example a Kubernetes secret volume). The path must be absolute and clean; the file must be a regular file of at most 64 KiB.
+
+Names follow the connector SDK grammar (`[A-Za-z_][A-Za-z0-9_]{0,63}`). A literal secret is refused everywhere, and a refusal never repeats the rejected text. A resolved value has surrounding whitespace trimmed, so a mounted file may end in a newline; an unset or empty value is an error that names the reference, never the value. The resolved value is a type whose string, `%#v`, `slog` and JSON/text forms are `[REDACTED]`.
+
+Each field accepts only the schemes it needs:
+
+| Field | Schemes |
+|---|---|
+| `sources[].credential_ref`, `sources[].webhook_secret_ref` | `env`, `oauth` (the `source_connections` constraints store the same grammar) |
+| `embeddings.credential_ref`, `notifications.webhooks[].secret`, `audit.hmac_key_ref`, `audit.verify_key_refs` | `env`, `file` |
+| `curation.model.credential_ref` (default `env:AKF_MODEL_API_KEY`), `publication.github.private_key_ref` (default `env:GITHUB_APP_PRIVATE_KEY`) | `env`, `file` |
+
+A source whose `credential_ref` is set but resolves to nothing fails its sync with `credential-unavailable` before any provider request; it is never read anonymously. Leave `credential_ref` empty for a public read. `GITHUB_APP_ID`, `GITHUB_APP_INSTALLATION_ID` and the local stand-in `GITHUB_APP_TOKEN` are still plain variables.
 
 ### Control API identity (ADR 0013)
 
@@ -338,7 +359,7 @@ Off unless `notifications.webhooks` lists a subscriber. See [the runbook](runboo
 
 - **What is sent.** `{event, notification_id, workspace_id, release_sha, generation, published_at}`. No knowledge text, title, URI, actor, source or gap identifier. A notification is a hint to re-read: Git and the published pointer stay the source of truth, and a consumer must not treat a webhook as proof of publication.
 - **Written with the release.** The outbox row is inserted in the promotion transaction, after the published pointer moves, so a notification exists exactly when a release was promoted and never for a rolled-back attempt. Operator rollback and quarantine do not notify.
-- **Signed.** `X-AKF-Signature-256: sha256=<hex HMAC-SHA256(secret, timestamp + "." + body)>` with `X-AKF-Timestamp` (Unix seconds) and `X-AKF-Delivery` (the notification id, stable across retries for idempotency). The secret is an `env:NAME` reference resolved at worker start; a missing value stops the worker. It is never stored, logged or sent. Receivers should reject a timestamp more than five minutes old and compare signatures in constant time.
+- **Signed.** `X-AKF-Signature-256: sha256=<hex HMAC-SHA256(secret, timestamp + "." + body)>` with `X-AKF-Timestamp` (Unix seconds) and `X-AKF-Delivery` (the notification id, stable across retries for idempotency). The secret is an `env:NAME` or `file:/path` reference resolved at worker start; a missing value stops the worker. It is never stored, logged or sent. Receivers should reject a timestamp more than five minutes old and compare signatures in constant time.
 - **Hardened transport.** Deliveries go through `internal/ingestion/safehttp`: https only, only the hosts of the configured URLs, every resolved address must be public (loopback, private, link-local and metadata addresses are refused at connect time, so DNS rebinding cannot reach them), no proxy environment, no redirects at all, a 10 s timeout and a 64 KiB response cap. Delivery errors are recorded as short codes (`status`, `timeout`, `transport`, `refused`) and never include the URL, a header or the body.
 - **Isolation and state.** `release_notifications` and `release_notification_deliveries` carry `workspace_id` with forced row-level security. Delivery state is keyed by the subscriber's configured name, never its URL. Rows older than 30 days are pruned.
 - **Known limits.** Delivery is at least once: a crash between sending and recording repeats a delivery, so receivers must dedupe on `X-AKF-Delivery`. Order across releases is not guaranteed. A subscriber added later receives only notifications from the last seven days.
@@ -419,7 +440,7 @@ Publication indexes only bytes it has checked against Git object IDs.
 
 See [ADR 0012](adr/0012-audit-integrity.md) and [the audit runbook](runbooks/audit.md).
 
-- **Versioned, optionally keyed chain.** Each `audit_events` row records `hash_version` and `hash_key_id`. Every row is hashed. Version 2, the only version, hashes a length-prefixed encoding of the workspace, `chain_seq`, id, `request_id`, `created_at`, actor, action, object, revision, canonical details, previous hash and key id. With `audit.hmac_key_ref` (an `env:NAME` reference, at least 32 bytes) the hash is HMAC-SHA256; without it, SHA-256. `audit.verify_key_refs` keeps retired keys for verification. A configured key that is unset or short stops the process at start.
+- **Versioned, optionally keyed chain.** Each `audit_events` row records `hash_version` and `hash_key_id`. Every row is hashed. Version 2, the only version, hashes a length-prefixed encoding of the workspace, `chain_seq`, id, `request_id`, `created_at`, actor, action, object, revision, canonical details, previous hash and key id. With `audit.hmac_key_ref` (an `env:NAME` or `file:/path` reference, at least 32 bytes) the hash is HMAC-SHA256; without it, SHA-256. `audit.verify_key_refs` keeps retired keys for verification. A configured key that is unset or short stops the process at start.
 - **No silent pass.** `Verify` requires every row to be hashed and the rows to run `chain_seq` 1..N with each `prev_hash` linking to the row before. An unhashed row fails. Blanking every hash, blanking some, removing a middle row or renumbering rows all fail. `(workspace_id, chain_seq)` is unique, so two rows cannot claim the same position. Once a keyed row appears, every later row must be keyed, so a writer without the key cannot rewrite the tail as unkeyed rows. A row whose key is not configured fails with `ErrUnknownKey`, not as a pass.
 - **What the database cannot prove.** Anyone who can write to the database can delete the newest rows, and, without the HMAC key, rewrite and re-hash the whole chain. External anchoring covers this: `kfactory audit checkpoint` verifies the chain and prints its head (workspace, `chain_seq`, `event_hash`, time, HMAC under the current key, or `mac_alg: none` without a key). Operators store the output in write-once (object-lock) storage. `kfactory audit verify --checkpoint <file>` fails with a checkpoint mismatch when the checkpointed row is missing or carries another hash. Rows written after the last checkpoint are protected only by the in-database rules until the next checkpoint. The HMAC key lives with the application, so a holder of the key can forge checkpoints; the write-once store, not the MAC, is the anchor.
 - **Immutability.** `GrantAppRole` gives the runtime role SELECT and INSERT only. A trigger refuses UPDATE of an audit row for every role, including a superuser, and refuses DELETE except for a superuser tearing down a workspace (the foreign key to `workspaces` does not cascade). The operator role has no exemption: no Go code updates or deletes audit rows. A superuser can still disable triggers, which only a checkpoint detects.

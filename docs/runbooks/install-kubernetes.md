@@ -70,7 +70,7 @@ kubectl -n akf create secret generic akf-runtime \
   --from-literal=AKF_AGENT_TOKEN='<random value of at least 32 bytes>'
 ```
 
-Every key of `env.extraSecret` becomes an environment variable of the same name. Add `TEMPORAL_API_KEY` for Temporal Cloud, and the variable an `env:` reference names, for example `AKF_AUDIT_HMAC_KEY` for `audit.hmac_key_ref: env:AKF_AUDIT_HMAC_KEY`. The migration job gets the same variables, so `kfactory init` resolves the same references. Optional Secrets: `env.embeddingSecret` (key `key`) for an embeddings provider, and `metrics.tokenSecret` (key `token`) when `metrics.enabled` is set.
+Every key of `env.extraSecret` becomes an environment variable of the same name. Add `TEMPORAL_API_KEY` for Temporal Cloud, and the variable an `env:` reference names, for example `AKF_AUDIT_HMAC_KEY` for `audit.hmac_key_ref: env:AKF_AUDIT_HMAC_KEY`. To mount a secret as a file instead (with `extraVolumes` and `extraVolumeMounts`), point the reference at it, for example `publication.github.private_key_ref: file:/run/secrets/akf/github-app.pem` or `audit.hmac_key_ref: file:/run/secrets/akf/audit-key`; see [secret references](../security.md#secret-references) for the fields that accept `file:`. The migration job gets the same variables, so `kfactory init` resolves the same references. Optional Secrets: `env.embeddingSecret` (key `key`) for an embeddings provider, and `metrics.tokenSecret` (key `token`) when `metrics.enabled` is set.
 
 ## 3. Values
 

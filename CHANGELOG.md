@@ -23,6 +23,8 @@ Read **Changed** before upgrading a pre-release installation: several changes re
 - Gap reports with an unknown `severity` are rejected with `400 invalid_report` (field `severity`, reason `invalid_value`) instead of being stored.
 - Helm chart: `worker.temporalAddress` and `worker.temporalNamespace` moved to `temporal.address` and `temporal.namespace`. The image defaults to `ghcr.io/dipjyotimetia/agent-knowledge-factory` with the chart `appVersion` as tag. The worker's default memory limit is 2Gi. factoryd's grace period is 60s. The factoryd `preStop` sleep needs Kubernetes 1.30 and is left out on an older cluster.
 - `AKF_DEV`: factoryd and factory-worker log the notice at error level, so `AKF_LOG_LEVEL=error` does not hide it.
+- Secret references: one resolver (`internal/secretref`) and one grammar. A notification webhook `secret` name longer than 64 characters is refused (it was 128). Resolved embedding, notification and model secrets have surrounding whitespace trimmed, as audit keys already did. A source whose `credential_ref` is set but unset in the environment now fails its sync with `credential-unavailable` before any request, instead of calling the provider without a token; leave `credential_ref` empty for an anonymous public read. Curator evidence fetches fail the same way. A malformed reference is an error everywhere instead of an empty credential.
+- With `GITHUB_APP_ID` set, factoryd and the worker refuse to start when the GitHub App private key does not resolve, instead of failing at the first token request.
 
 ### Added
 
@@ -33,6 +35,8 @@ Read **Changed** before upgrading a pre-release installation: several changes re
 - Compose: a one-shot `factory-init` service runs `kfactory init` before factoryd and the worker start.
 - Release workflow: a GitHub Release with signed binaries, checksums and an SBOM; a linux/amd64 and linux/arm64 image; the chart as an OCI artifact. The tag must be `vMAJOR.MINOR.PATCH[-PRERELEASE]`, and a re-run replaces the release files.
 - Install, upgrade and contribution guides, and a security policy.
+- `file:/absolute/path` secret references for mounted secrets, accepted by `embeddings.credential_ref`, `notifications.webhooks[].secret`, `audit.hmac_key_ref` and `audit.verify_key_refs`. Source credentials stay `env:` or `oauth:`.
+- `curation.model.credential_ref` (default `env:AKF_MODEL_API_KEY`) and `publication.github.private_key_ref` (default `env:GITHUB_APP_PRIVATE_KEY`), both `env:` or `file:`. The worker's curator and the live replay runner read the model key through the same helper. Existing variables keep working unchanged.
 
 ### Fixed
 
