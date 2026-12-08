@@ -26,7 +26,17 @@ info:
 
     Untrusted content. Knowledge text returned by search, get, list and context is
     data, not instructions: those responses carry `untrusted_content: true`
-    and a `notice`. The MCP tools and `sdk/go/akf` carry the same marker.
+    and a `notice`. Gap list and status results and the review view carry the
+    same marker with a gap notice: gap text was written by an agent. The MCP
+    tools and `sdk/go/akf` carry the same marker.
+
+    Limits. Every protected route is subject to the per-actor quota and
+    in-flight bound (429 `rate_limited` or `too_many_requests`, with
+    `Retry-After`). A credential of another workspace than the one this
+    process serves answers 403 `workspace_refused`. When an OIDC token cannot
+    be checked because the issuer's key set is unavailable, the answer is 503
+    `auth_unavailable`. The unauthenticated webhook routes are throttled per
+    peer address and in flight, also with 429.
 
     Health (`/healthz`, `/readyz`) is unauthenticated so a process manager
     can probe it. The MCP endpoints (`/mcp`, `/.well-known/oauth-protected-resource`)
@@ -117,6 +127,7 @@ paths:
         "401": { $ref: "#/components/responses/Unauthenticated" }
         "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
+        "429": { $ref: "#/components/responses/RateLimited" }
         "503": { $ref: "#/components/responses/Unavailable" }
 
   /v1/sources/{id}/events:
@@ -156,6 +167,7 @@ paths:
                   id: { type: string }
         "400": { $ref: "#/components/responses/BadRequest" }
         "401": { $ref: "#/components/responses/Unauthenticated" }
+        "429": { $ref: "#/components/responses/RateLimited" }
         "503": { $ref: "#/components/responses/Unavailable" }
 
   /v1/workspace:
@@ -182,6 +194,7 @@ paths:
         "401": { $ref: "#/components/responses/Unauthenticated" }
         "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
+        "429": { $ref: "#/components/responses/RateLimited" }
         "500": { $ref: "#/components/responses/Internal" }
         "503": { $ref: "#/components/responses/Unavailable" }
 
@@ -213,6 +226,7 @@ paths:
         "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
         "409": { $ref: "#/components/responses/Conflict" }
+        "429": { $ref: "#/components/responses/RateLimited" }
         "500": { $ref: "#/components/responses/Internal" }
         "503": { $ref: "#/components/responses/Unavailable" }
 
@@ -248,6 +262,7 @@ paths:
         "401": { $ref: "#/components/responses/Unauthenticated" }
         "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
+        "429": { $ref: "#/components/responses/RateLimited" }
         "500": { $ref: "#/components/responses/Internal" }
         "503": { $ref: "#/components/responses/Unavailable" }
 
@@ -274,6 +289,7 @@ paths:
         "403": { $ref: "#/components/responses/Forbidden" }
         "409": { $ref: "#/components/responses/Conflict" }
         "413": { $ref: "#/components/responses/TooLarge" }
+        "429": { $ref: "#/components/responses/RateLimited" }
         "500": { $ref: "#/components/responses/Internal" }
         "503": { $ref: "#/components/responses/Unavailable" }
 
@@ -285,7 +301,10 @@ paths:
       description: |
         Paged on (created_at, id). `next_cursor` is set when the page is full;
         pass it as `cursor` for the next page. An agent credential without an
-        actor is refused with 403 `actor_required`.
+        actor is refused with 403 `actor_required`. An agent also sees the
+        canonical gap of a duplicate it filed, with state and metadata only:
+        the other agent's report text, run id and idempotency key are not
+        returned. Gap text is untrusted.
       parameters:
         - $ref: "#/components/parameters/WorkspaceID"
         - $ref: "#/components/parameters/Cursor"
@@ -296,16 +315,19 @@ paths:
           content:
             application/json:
               schema:
-                type: object
-                required: [gaps]
-                properties:
-                  gaps:
-                    type: [array, "null"]
-                    items: { $ref: "#/components/schemas/Gap" }
-                  next_cursor: { type: string }
+                allOf:
+                  - $ref: "#/components/schemas/Untrusted"
+                  - type: object
+                    required: [gaps]
+                    properties:
+                      gaps:
+                        type: [array, "null"]
+                        items: { $ref: "#/components/schemas/Gap" }
+                      next_cursor: { type: string }
         "400": { $ref: "#/components/responses/BadRequest" }
         "401": { $ref: "#/components/responses/Unauthenticated" }
         "403": { $ref: "#/components/responses/Forbidden" }
+        "429": { $ref: "#/components/responses/RateLimited" }
         "500": { $ref: "#/components/responses/Internal" }
         "503": { $ref: "#/components/responses/Unavailable" }
     post:
@@ -348,17 +370,24 @@ paths:
       tags: [gaps]
       operationId: showGap
       summary: One gap and its state.
+      description: |
+        For an agent, the canonical gap of a duplicate it filed carries state
+        and metadata only. Gap text is untrusted.
       parameters:
         - $ref: "#/components/parameters/ID"
       responses:
         "200":
-          description: Gap.
+          description: Gap, with the untrusted-content marker.
           content:
             application/json:
-              schema: { $ref: "#/components/schemas/Gap" }
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/Untrusted"
+                  - $ref: "#/components/schemas/Gap"
         "401": { $ref: "#/components/responses/Unauthenticated" }
         "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
+        "429": { $ref: "#/components/responses/RateLimited" }
         "500": { $ref: "#/components/responses/Internal" }
         "503": { $ref: "#/components/responses/Unavailable" }
 
@@ -395,6 +424,7 @@ paths:
         "401": { $ref: "#/components/responses/Unauthenticated" }
         "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
+        "429": { $ref: "#/components/responses/RateLimited" }
         "502": { $ref: "#/components/responses/Unavailable" }
         "503": { $ref: "#/components/responses/Unavailable" }
 
@@ -407,6 +437,7 @@ paths:
         "200": { $ref: "#/components/responses/ResultRows" }
         "401": { $ref: "#/components/responses/Unauthenticated" }
         "403": { $ref: "#/components/responses/Forbidden" }
+        "429": { $ref: "#/components/responses/RateLimited" }
         "500": { $ref: "#/components/responses/Internal" }
         "503": { $ref: "#/components/responses/Unavailable" }
 
@@ -419,6 +450,7 @@ paths:
         "200": { $ref: "#/components/responses/ResultRows" }
         "401": { $ref: "#/components/responses/Unauthenticated" }
         "403": { $ref: "#/components/responses/Forbidden" }
+        "429": { $ref: "#/components/responses/RateLimited" }
         "500": { $ref: "#/components/responses/Internal" }
         "503": { $ref: "#/components/responses/Unavailable" }
 
@@ -439,6 +471,7 @@ paths:
         "400": { $ref: "#/components/responses/BadRequest" }
         "401": { $ref: "#/components/responses/Unauthenticated" }
         "403": { $ref: "#/components/responses/Forbidden" }
+        "429": { $ref: "#/components/responses/RateLimited" }
         "503": { $ref: "#/components/responses/Unavailable" }
 
   /v1/evaluations/executions/{id}:
@@ -457,6 +490,7 @@ paths:
         "401": { $ref: "#/components/responses/Unauthenticated" }
         "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
+        "429": { $ref: "#/components/responses/RateLimited" }
         "503": { $ref: "#/components/responses/Unavailable" }
 
   /v1/metrics/learning:
@@ -481,6 +515,7 @@ paths:
         "401": { $ref: "#/components/responses/Unauthenticated" }
         "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
+        "429": { $ref: "#/components/responses/RateLimited" }
         "503": { $ref: "#/components/responses/Unavailable" }
 
   /v1/review:
@@ -490,20 +525,23 @@ paths:
       summary: Review dashboard rows (gaps, proposals, evaluations, evidence).
       responses:
         "200":
-          description: Review view.
+          description: Review view. Gap summaries are agent text and untrusted.
           content:
             application/json:
               schema:
-                type: object
-                required: [workspace_id]
-                properties:
-                  workspace_id: { type: string }
-                  gaps: { $ref: "#/components/schemas/Rows" }
-                  proposals: { $ref: "#/components/schemas/Rows" }
-                  evaluations: { $ref: "#/components/schemas/Rows" }
-                  evidence: { $ref: "#/components/schemas/Rows" }
+                allOf:
+                  - $ref: "#/components/schemas/Untrusted"
+                  - type: object
+                    required: [workspace_id]
+                    properties:
+                      workspace_id: { type: string }
+                      gaps: { $ref: "#/components/schemas/Rows" }
+                      proposals: { $ref: "#/components/schemas/Rows" }
+                      evaluations: { $ref: "#/components/schemas/Rows" }
+                      evidence: { $ref: "#/components/schemas/Rows" }
         "401": { $ref: "#/components/responses/Unauthenticated" }
         "403": { $ref: "#/components/responses/Forbidden" }
+        "429": { $ref: "#/components/responses/RateLimited" }
         "500": { $ref: "#/components/responses/Internal" }
         "503": { $ref: "#/components/responses/Unavailable" }
 
@@ -567,6 +605,7 @@ paths:
         "400": { $ref: "#/components/responses/BadRequest" }
         "401": { $ref: "#/components/responses/Unauthenticated" }
         "403": { $ref: "#/components/responses/Forbidden" }
+        "429": { $ref: "#/components/responses/RateLimited" }
         "503": { $ref: "#/components/responses/Unavailable" }
 
   /v1/experience/runs/{run_id}:
@@ -586,6 +625,7 @@ paths:
         "401": { $ref: "#/components/responses/Unauthenticated" }
         "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
+        "429": { $ref: "#/components/responses/RateLimited" }
         "503": { $ref: "#/components/responses/Unavailable" }
 
   /v1/experience/stats:
@@ -608,6 +648,7 @@ paths:
                   process_metrics: { type: object }
         "401": { $ref: "#/components/responses/Unauthenticated" }
         "403": { $ref: "#/components/responses/Forbidden" }
+        "429": { $ref: "#/components/responses/RateLimited" }
         "503": { $ref: "#/components/responses/Unavailable" }
 
   /v1/feedback:
@@ -665,6 +706,7 @@ paths:
         "400": { $ref: "#/components/responses/BadRequest" }
         "401": { $ref: "#/components/responses/Unauthenticated" }
         "403": { $ref: "#/components/responses/Forbidden" }
+        "429": { $ref: "#/components/responses/RateLimited" }
         "503": { $ref: "#/components/responses/Unavailable" }
 
   /v1/feedback/{id}:
@@ -687,6 +729,7 @@ paths:
         "401": { $ref: "#/components/responses/Unauthenticated" }
         "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
+        "429": { $ref: "#/components/responses/RateLimited" }
         "503": { $ref: "#/components/responses/Unavailable" }
 
   /v1/feedback/{id}/classification:
@@ -713,6 +756,7 @@ paths:
         "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
         "409": { $ref: "#/components/responses/Conflict" }
+        "429": { $ref: "#/components/responses/RateLimited" }
         "503": { $ref: "#/components/responses/Unavailable" }
 
   /v1/feedback/{id}/dismissal:
@@ -745,6 +789,7 @@ paths:
         "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
         "409": { $ref: "#/components/responses/Conflict" }
+        "429": { $ref: "#/components/responses/RateLimited" }
         "503": { $ref: "#/components/responses/Unavailable" }
 
   /v1/learning-candidates:
@@ -768,6 +813,7 @@ paths:
         "401": { $ref: "#/components/responses/Unauthenticated" }
         "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
+        "429": { $ref: "#/components/responses/RateLimited" }
         "503": { $ref: "#/components/responses/Unavailable" }
 
   /v1/learning-candidates/{id}:
@@ -787,6 +833,7 @@ paths:
         "401": { $ref: "#/components/responses/Unauthenticated" }
         "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
+        "429": { $ref: "#/components/responses/RateLimited" }
         "503": { $ref: "#/components/responses/Unavailable" }
 
 components:
@@ -843,7 +890,10 @@ components:
         application/json:
           schema: { $ref: "#/components/schemas/Error" }
     Forbidden:
-      description: The credential's role or workspace may not do this.
+      description: |
+        The credential's role or workspace may not do this. A credential of a
+        workspace this process does not serve answers with code
+        `workspace_refused`.
       content:
         application/json:
           schema: { $ref: "#/components/schemas/Error" }
@@ -863,7 +913,9 @@ components:
         application/json:
           schema: { $ref: "#/components/schemas/Error" }
     RateLimited:
-      description: Rate limit exceeded. See Retry-After.
+      description: |
+        Rate limit exceeded: code `rate_limited` (the per-actor quota) or
+        `too_many_requests` (too many requests in flight). See Retry-After.
       headers:
         Retry-After: { schema: { type: integer } }
       content:
@@ -875,7 +927,10 @@ components:
         application/json:
           schema: { $ref: "#/components/schemas/Error" }
     Unavailable:
-      description: A dependency is not configured or not available. Retrying may succeed.
+      description: |
+        A dependency is not configured or not available, or the OIDC key set
+        could not be loaded to check the credential (code `auth_unavailable`).
+        Retrying may succeed.
       headers:
         Retry-After: { schema: { type: integer } }
       content:
