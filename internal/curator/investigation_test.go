@@ -345,11 +345,11 @@ func Test28DBudgetIsEnforcedBeforeEachCall(t *testing.T) {
 		l := curator.NewMemoryLedger()
 		ic := curator.InvestigationContext{AttemptID: "a", WorkspaceID: "w"}
 		now := time.Now()
-		if _, err := l.Begin(context.Background(), ic, now); err != nil {
+		if _, err := l.Begin(t.Context(), ic, now); err != nil {
 			t.Fatal(err)
 		}
 		for range 3 {
-			if _, err := l.Reserve(context.Background(), ic, curator.Reservation{Key: "model:1", ModelCalls: 1, Tokens: 100, Now: now}); err != nil {
+			if _, err := l.Reserve(t.Context(), ic, curator.Reservation{Key: "model:1", ModelCalls: 1, Tokens: 100, Now: now}); err != nil {
 				t.Fatal(err)
 			}
 		}
@@ -388,7 +388,7 @@ func Test28DRetriesAreCountedAndRestartResumes(t *testing.T) {
 	})
 	t.Run("restart-resumes-safely", func(t *testing.T) {
 		r := newRig(t)
-		ctx, cancel := context.WithCancel(context.Background())
+		ctx, cancel := context.WithCancel(t.Context())
 		defer cancel()
 		first := &scripted{name: "fake-model", steps: []step{
 			reply(act("read_evidence", map[string]any{"id": "labelling-policy"})),
@@ -398,7 +398,7 @@ func Test28DRetriesAreCountedAndRestartResumes(t *testing.T) {
 		if _, err := r.cur.Investigate(ctx, r.ic); !errors.Is(err, context.Canceled) {
 			t.Fatalf("a cancelled investigation returned %v", err)
 		}
-		if _, ok, _ := r.ledger.Decision(context.Background(), r.ic); ok {
+		if _, ok, _ := r.ledger.Decision(t.Context(), r.ic); ok {
 			t.Fatal("cancellation stored a decision")
 		}
 		if st := r.ledger.State(r.ic); st.Used.ModelCalls != 2 {
@@ -406,7 +406,7 @@ func Test28DRetriesAreCountedAndRestartResumes(t *testing.T) {
 		}
 		second := &scripted{name: "fake-model", steps: []step{reply(act("propose_patch", validDraft()))}}
 		r.cur.Provider = second
-		dec, err := r.cur.Investigate(context.Background(), r.ic)
+		dec, err := r.cur.Investigate(t.Context(), r.ic)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -423,7 +423,7 @@ func Test28DRetriesAreCountedAndRestartResumes(t *testing.T) {
 		// A decision is final. A third run returns it without a call.
 		third := &scripted{name: "fake-model"}
 		r.cur.Provider = third
-		again, err := r.cur.Investigate(context.Background(), r.ic)
+		again, err := r.cur.Investigate(t.Context(), r.ic)
 		if err != nil || again.Digest() != dec.Digest() || third.callCount() != 0 {
 			t.Fatalf("repeat run: %v calls=%d", err, third.callCount())
 		}
@@ -506,19 +506,19 @@ func Test28EProviderFailuresNeverProduceEdits(t *testing.T) {
 	})
 	t.Run("cancellation-is-an-error-not-an-abstention", func(t *testing.T) {
 		r := newRig(t)
-		ctx, cancel := context.WithCancel(context.Background())
+		ctx, cancel := context.WithCancel(t.Context())
 		r.provider.steps = []step{{beforeReturn: cancel, text: act("propose_patch", validDraft())}}
 		_, err := r.cur.Investigate(ctx, r.ic)
 		if !errors.Is(err, context.Canceled) {
 			t.Fatalf("err = %v", err)
 		}
-		if _, ok, _ := r.ledger.Decision(context.Background(), r.ic); ok {
+		if _, ok, _ := r.ledger.Decision(t.Context(), r.ic); ok {
 			t.Fatal("a cancelled attempt stored a decision")
 		}
 	})
 	t.Run("sleep-honours-cancellation", func(t *testing.T) {
 		r := newRig(t)
-		ctx, cancel := context.WithCancel(context.Background())
+		ctx, cancel := context.WithCancel(t.Context())
 		r.cur.Sleep = func(ctx context.Context, _ time.Duration) error { cancel(); return ctx.Err() }
 		r.provider.steps = []step{{err: statusErr(429)}}
 		if _, err := r.cur.Investigate(ctx, r.ic); !errors.Is(err, context.Canceled) {

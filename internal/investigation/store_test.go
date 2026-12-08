@@ -18,7 +18,7 @@ import (
 
 func Test23InterleavedEvidenceAndExpiredLease(t *testing.T) {
 	admin, app := testutil.OpenMigrated(t)
-	ctx := context.Background()
+	ctx := t.Context()
 	ws := "lease-" + uuid.NewString()
 	if err := admin.CreateWorkspace(ctx, postgres.Workspace{ID: ws, DisplayName: ws, KnowledgeRepo: "fixture/knowledge"}); err != nil {
 		t.Fatal(err)
@@ -175,7 +175,7 @@ func Test23InterleavedEvidenceAndExpiredLease(t *testing.T) {
 
 func markGapProposalReady(t *testing.T, store Store, gap string) {
 	t.Helper()
-	if err := store.DB.WithWorkspace(context.Background(), store.Workspace, func(ctx context.Context, tx pgx.Tx) error {
+	if err := store.DB.WithWorkspace(t.Context(), store.Workspace, func(ctx context.Context, tx pgx.Tx) error {
 		_, err := tx.Exec(ctx, `UPDATE gap_reports SET state='proposal-ready' WHERE workspace_id=$1 AND id=$2`, store.Workspace, gap)
 		return err
 	}); err != nil {

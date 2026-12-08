@@ -1,7 +1,6 @@
 package workflows_test
 
 import (
-	"context"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -22,7 +21,7 @@ func TestNotionSourceIsAllowlistedAndPinned(t *testing.T) {
 	}))
 	defer srv.Close()
 	host := strings.TrimPrefix(strings.TrimPrefix(srv.URL, "https://"), "http://")
-	got, err := workflows.EvidenceFromConfig(context.Background(), config.Config{Dev: true, Sources: []config.Source{{
+	got, err := workflows.EvidenceFromConfig(t.Context(), config.Config{Dev: true, Sources: []config.Source{{
 		ID: "notes", Provider: "notion", BaseURL: srv.URL, Paths: []string{"page-1"}, AllowHosts: []string{host},
 	}}}, func(string) string { return "" })
 	if err != nil {

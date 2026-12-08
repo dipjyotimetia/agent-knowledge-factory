@@ -28,7 +28,7 @@ type ReviewEscalation struct {
 const auditActionReviewEscalated = "review-sla-escalated"
 
 func (e ReviewEscalation) due(state string, elapsed time.Duration) bool {
-	return e.After > 0 && state == "review" && elapsed >= e.After
+	return e.After > 0 && state == investigation.StateReview && elapsed >= e.After
 }
 
 // EscalateInvestigationReview runs once when a pull request has waited past
@@ -48,7 +48,7 @@ func (a *InvestigationActivities) EscalateInvestigationReview(ctx context.Contex
 	if err != nil {
 		return safeActivityError(err)
 	}
-	if !a.Escalation.due(review.State, time.Since(review.At)) || !review.At.Equal(reviewAt) {
+	if !a.Escalation.due(review.State, a.now().Sub(review.At)) || !review.At.Equal(reviewAt) {
 		return nil
 	}
 	revision := review.At.UTC().Format(time.RFC3339Nano)

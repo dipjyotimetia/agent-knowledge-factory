@@ -1,7 +1,6 @@
 package publish
 
 import (
-	"context"
 	"encoding/base64"
 	"encoding/json"
 	"io"
@@ -146,12 +145,12 @@ func TestRequestNonSkillAutoMergeGates(t *testing.T) {
 
 	off := base
 	off.Policy.Enabled = false
-	got, err := gh.RequestNonSkillAutoMerge(context.Background(), off)
+	got, err := gh.RequestNonSkillAutoMerge(t.Context(), off)
 	if err != nil || got.Action != "refused" || got.Reason != "disabled" || sawGraph != "" {
 		t.Fatalf("disabled = %+v %v graph=%s", got, err, sawGraph)
 	}
 
-	got, err = gh.RequestNonSkillAutoMerge(context.Background(), base)
+	got, err = gh.RequestNonSkillAutoMerge(t.Context(), base)
 	if err != nil || got.Action != "enabled" || got.Reason != "gates-passed" || got.Files != 1 {
 		t.Fatalf("enabled = %+v %v", got, err)
 	}
@@ -167,14 +166,14 @@ func TestRequestNonSkillAutoMergeGates(t *testing.T) {
 	sawGraph = ""
 	unpinned := base
 	unpinned.HeadSHA = ""
-	got, err = gh.RequestNonSkillAutoMerge(context.Background(), unpinned)
+	got, err = gh.RequestNonSkillAutoMerge(t.Context(), unpinned)
 	if err != nil || got.Action != "refused" || got.Reason != "head-unpinned" || sawGraph != "" {
 		t.Fatalf("unpinned = %+v %v graph=%s", got, err, sawGraph)
 	}
 
 	// A rename deletes its previous path: moving a skill out of skills/ is a deletion.
 	listed = []map[string]string{{"filename": "events/note.md", "previous_filename": "skills/deploy/SKILL.md", "status": "renamed"}}
-	got, err = gh.RequestNonSkillAutoMerge(context.Background(), base)
+	got, err = gh.RequestNonSkillAutoMerge(t.Context(), base)
 	if err != nil || got.Action != "refused" || got.Reason != "deletion" || sawGraph != "" {
 		t.Fatalf("rename = %+v %v graph=%s", got, err, sawGraph)
 	}
@@ -182,7 +181,7 @@ func TestRequestNonSkillAutoMergeGates(t *testing.T) {
 
 	// Turning the opt-in off disarms a pull request that is already armed.
 	armed = map[string]any{"merge_method": "squash"}
-	got, err = gh.RequestNonSkillAutoMerge(context.Background(), off)
+	got, err = gh.RequestNonSkillAutoMerge(t.Context(), off)
 	if err != nil || got.Action != "disabled" || !strings.Contains(sawGraph, "disablePullRequestAutoMerge") {
 		t.Fatalf("opt-out of an armed PR = %+v %v graph=%s", got, err, sawGraph)
 	}
@@ -193,12 +192,12 @@ func TestRequestNonSkillAutoMergeGates(t *testing.T) {
 	sawGraph = ""
 	moved := base
 	moved.HeadSHA = strings.Repeat("b", 40)
-	got, err = gh.RequestNonSkillAutoMerge(context.Background(), moved)
+	got, err = gh.RequestNonSkillAutoMerge(t.Context(), moved)
 	if err != nil || got.Action != "disabled" || got.Reason != "stale-head" || !strings.Contains(sawGraph, "disablePullRequestAutoMerge") {
 		t.Fatalf("moved head of an armed PR = %+v %v graph=%s", got, err, sawGraph)
 	}
 	sawGraph = ""
-	got, err = gh.RequestNonSkillAutoMerge(context.Background(), unpinned)
+	got, err = gh.RequestNonSkillAutoMerge(t.Context(), unpinned)
 	if err != nil || got.Action != "disabled" || got.Reason != "head-unpinned" || !strings.Contains(sawGraph, "disablePullRequestAutoMerge") {
 		t.Fatalf("unpinned armed PR = %+v %v graph=%s", got, err, sawGraph)
 	}
@@ -207,7 +206,7 @@ func TestRequestNonSkillAutoMergeGates(t *testing.T) {
 	sawGraph = ""
 	killed := base
 	killed.Policy.Killed = true
-	got, err = gh.RequestNonSkillAutoMerge(context.Background(), killed)
+	got, err = gh.RequestNonSkillAutoMerge(t.Context(), killed)
 	if err != nil || got.Reason != "kill-switch" || got.Action != "refused" || sawGraph != "" {
 		t.Fatalf("kill = %+v %v graph=%s", got, err, sawGraph)
 	}
@@ -241,24 +240,24 @@ func TestAutoMergeRulesRejectBypassAndBlanketOwners(t *testing.T) {
 	okSrv := serve("never", owners, rules)
 	t.Cleanup(okSrv.Close)
 	gh := &GitHub{BaseURL: okSrv.URL, Owner: "acme", Repo: "knowledge", HTTP: okSrv.Client()}
-	if err := gh.VerifyPublicationRules(context.Background(), RulesPolicy{AutoMergeNonSkill: true}); err != nil {
+	if err := gh.VerifyPublicationRules(t.Context(), RulesPolicy{AutoMergeNonSkill: true}); err != nil {
 		t.Fatal(err)
 	}
-	if err := gh.VerifyNoBypass(context.Background()); err != nil {
+	if err := gh.VerifyNoBypass(t.Context()); err != nil {
 		t.Fatal(err)
 	}
 	bad := serve("always", owners, rules)
 	t.Cleanup(bad.Close)
 	gh.BaseURL = bad.URL
 	gh.HTTP = bad.Client()
-	if err := gh.VerifyPublicationRules(context.Background(), RulesPolicy{AutoMergeNonSkill: true}); err == nil {
+	if err := gh.VerifyPublicationRules(t.Context(), RulesPolicy{AutoMergeNonSkill: true}); err == nil {
 		t.Fatal("bypass was accepted")
 	}
 	blanket := serve("never", "* @humans\n", rules)
 	t.Cleanup(blanket.Close)
 	gh.BaseURL = blanket.URL
 	gh.HTTP = blanket.Client()
-	if err := gh.VerifyPublicationRules(context.Background(), RulesPolicy{AutoMergeNonSkill: true}); err == nil {
+	if err := gh.VerifyPublicationRules(t.Context(), RulesPolicy{AutoMergeNonSkill: true}); err == nil {
 		t.Fatal("blanket CODEOWNERS was accepted")
 	}
 }

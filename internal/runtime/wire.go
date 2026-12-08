@@ -41,16 +41,19 @@ func (r reviews) Signal(ctx context.Context, gapID string, signal workflows.Revi
 	}
 	attempt, err := r.attempts.Review(ctx, gapID)
 	if err != nil {
-		return err
+		return fmt.Errorf("review signal: %w", err)
 	}
-	return r.client.SignalWorkflow(ctx, investigation.WorkflowID(attempt), "", workflows.SignalAttemptReview, signal.Rejected)
+	if err := r.client.SignalWorkflow(ctx, investigation.WorkflowID(attempt), "", workflows.SignalAttemptReview, signal.Rejected); err != nil {
+		return fmt.Errorf("signal review workflow: %w", err)
+	}
+	return nil
 }
 
 // NewPublication wires intake and the worker to the same release configuration.
 func NewPublication(cfg config.Config, db *postgres.DB, knowledge *index.Service, lookup func(string) string) (*publication.Service, error) {
 	forge, err := publish.GitHubFromConfig(cfg, lookup)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("forge: %w", err)
 	}
 	branch := cfg.Workspace.DefaultBranch
 	if branch == "" {
@@ -62,26 +65,26 @@ func NewPublication(cfg config.Config, db *postgres.DB, knowledge *index.Service
 	}
 	contracts, err := cfg.DataAccess.Policy()
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("data access policy: %w", err)
 	}
 	// The index validates contracts when it stages a candidate, with the same
 	// policy the release gate uses.
 	knowledge.DataAccess = contracts
 	life, err := cfg.Lifecycle.Policy()
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("lifecycle policy: %w", err)
 	}
 	knowledge.Lifecycle = life
 	// The gate ranks the candidate and the baseline with the configuration that
 	// will serve the release.
 	ranking, err := retrieval.FromEnv(lookup)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("retrieval ranking: %w", err)
 	}
 	ranking.Apply(knowledge)
 	engine, err := embeddings.Build(cfg.Embeddings, ranking, lookup)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("embeddings: %w", err)
 	}
 	execution, err := ExecutionGate(cfg, lookup)
 	if err != nil {
@@ -102,12 +105,14 @@ func NewPublication(cfg config.Config, db *postgres.DB, knowledge *index.Service
 
 // NewInvestigationStore binds queue claims to the workspace and curation policy.
 func NewInvestigationStore(cfg config.Config, db *postgres.DB) investigation.Store {
+	// cannot fail: config.Source and config.Curation hold only strings,
+	// integers, booleans, string maps, slices and structs, with no floats
+	// or custom marshalers.
 	raw, _ := json.Marshal(struct {
 		Sources  []config.Source
 		Curation config.Curation
 	}{cfg.Sources, cfg.Curation})
 	return investigation.Store{DB: db, Workspace: cfg.Workspace.ID, PolicyVersion: publication.Digest(raw), MaxConcurrent: cfg.Curation.MaxInvestigations}
-
 }
 
 // NewSyncer builds the source syncer for a workspace. Credentials are read
@@ -127,7 +132,7 @@ func NewSyncer(cfg config.Config, db *postgres.DB, lookup func(string) string) *
 func NewGovernance(cfg config.Config, db *postgres.DB) (governance.Store, error) {
 	life, err := cfg.Lifecycle.Policy()
 	if err != nil {
-		return governance.Store{}, err
+		return governance.Store{}, fmt.Errorf("lifecycle policy: %w", err)
 	}
 	return governance.Store{DB: db, Workspace: cfg.Workspace.ID, Policy: life}, nil
 }
@@ -141,7 +146,7 @@ func NewGovernance(cfg config.Config, db *postgres.DB) (governance.Store, error)
 func ExecutionGate(cfg config.Config, lookup func(string) string) (publication.ExecutionGate, error) {
 	e := cfg.ExecutionReplay
 	if err := e.Validate(cfg.Curation.Model); err != nil {
-		return publication.ExecutionGate{}, err
+		return publication.ExecutionGate{}, fmt.Errorf("execution replay: %w", err)
 	}
 	if !e.Enabled {
 		return publication.ExecutionGate{}, nil
@@ -190,7 +195,7 @@ func ModelRunner(cfg config.Config, lookup func(string) string) (replay.ModelRun
 func NewReplay(cfg config.Config, db *postgres.DB, lookup func(string) string) (*publication.Service, error) {
 	knowledge, ranking, err := retrieval.NewIndex(db, lookup)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("retrieval index: %w", err)
 	}
 	policyDigest, err := releasePolicyDigest(cfg)
 	if err != nil {
@@ -224,7 +229,7 @@ func releasePolicyDigest(cfg config.Config) (string, error) {
 		Lifecycle  *config.Lifecycle  `json:",omitempty"`
 	}{cfg.Sources, cfg.Curation.Rules, dataPolicy, lifecyclePolicy})
 	if err != nil {
-		return "", err
+		return "", fmt.Errorf("release policy digest: %w", err)
 	}
 	return publication.Digest(raw), nil
 }

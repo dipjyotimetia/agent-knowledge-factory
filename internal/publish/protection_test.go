@@ -1,7 +1,6 @@
 package publish
 
 import (
-	"context"
 	"encoding/json"
 	"errors"
 	"net/http"
@@ -55,7 +54,7 @@ func TestVerifyNoBypass(t *testing.T) {
 			}))
 			t.Cleanup(srv.Close)
 			gh := &GitHub{BaseURL: srv.URL, Owner: "acme", Repo: "knowledge", Token: "token", HTTP: srv.Client()}
-			err := gh.VerifyNoBypass(context.Background())
+			err := gh.VerifyNoBypass(t.Context())
 			if tc.missing {
 				if !errors.Is(err, ErrUnprotected) {
 					t.Fatalf("err = %v", err)

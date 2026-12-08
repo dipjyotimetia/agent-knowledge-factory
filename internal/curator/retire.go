@@ -1,6 +1,7 @@
 package curator
 
 import (
+	"errors"
 	"fmt"
 	"path"
 	"strings"
@@ -198,7 +199,7 @@ func tombstoneSkill(original string, spec RetireSpec) (string, error) {
 		name = path.Base(path.Dir(spec.Path))
 	}
 	if name == "" || name == "." || name == "/" {
-		return "", fmt.Errorf("skill name")
+		return "", errors.New("skill name")
 	}
 	stamp := spec.LastVerified.UTC().Format(time.RFC3339)
 	var b strings.Builder

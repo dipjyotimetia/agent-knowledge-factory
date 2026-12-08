@@ -62,7 +62,7 @@ func Test30DGateAppliesTheMinedSkillRulesToProcedureGaps(t *testing.T) {
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
-			err := c.steps.vetProcedureSkills(context.Background(), c.prepared, loaded, root)
+			err := c.steps.vetProcedureSkills(t.Context(), c.prepared, loaded, root)
 			if (err != nil) != c.fails {
 				t.Fatalf("err = %v, fails = %v", err, c.fails)
 			}
@@ -74,7 +74,7 @@ func Test30DGateAppliesTheMinedSkillRulesToProcedureGaps(t *testing.T) {
 	// A skill that declares itself mined is held to the rules wherever it comes from.
 	tagged := strings.Replace(bareSkill, "description: A short skill.", "description: A short skill.\ntags: [procedure-mining]", 1)
 	root, loaded = writeSkill(t, tagged)
-	if err := (&Steps{}).vetProcedureSkills(context.Background(), Prepared{GapID: "g2"}, loaded, root); err == nil {
+	if err := (&Steps{}).vetProcedureSkills(t.Context(), Prepared{GapID: "g2"}, loaded, root); err == nil {
 		t.Fatal("a mined skill that breaks the rules passed the gate")
 	}
 }
@@ -120,7 +120,7 @@ func Test30DPrepareVetsTheProposedSkillTree(t *testing.T) {
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
-			err := c.steps.vetProposedSkills(context.Background(), c.prepared)
+			err := c.steps.vetProposedSkills(t.Context(), c.prepared)
 			if (err != nil) != c.fails {
 				t.Fatalf("err = %v, fails = %v", err, c.fails)
 			}
@@ -138,11 +138,11 @@ func (failingProcedures) IsProcedureGap(context.Context, string) (bool, error) {
 // returned for the activity to retry, never turned into insufficient evidence.
 func Test30DPrepareVetRetriesATransientError(t *testing.T) {
 	prepared := Prepared{GapID: "g1", Proposal: curator.Proposal{Edits: []curator.Edit{{Path: "skills/bare-skill/SKILL.md", New: bareSkill}}}}
-	err := (&Steps{Procedures: failingProcedures{}}).vetProposedSkills(context.Background(), prepared)
+	err := (&Steps{Procedures: failingProcedures{}}).vetProposedSkills(t.Context(), prepared)
 	if err == nil || errors.Is(err, errInvalidProcedureSkill) {
 		t.Fatalf("a transient error was classified as an invalid skill: %v", err)
 	}
-	err = (&Steps{Procedures: fakeProcedures{true}}).vetProposedSkills(context.Background(), prepared)
+	err = (&Steps{Procedures: fakeProcedures{true}}).vetProposedSkills(t.Context(), prepared)
 	if !errors.Is(err, errInvalidProcedureSkill) {
 		t.Fatalf("an invalid mined skill was not classified: %v", err)
 	}

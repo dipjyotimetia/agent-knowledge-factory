@@ -5,9 +5,10 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"net/http"
 	"net/url"
-	"sort"
+	"slices"
 	"strings"
 )
 
@@ -82,12 +83,7 @@ func (g *GitHub) VerifyPublicationRules(ctx context.Context, policy RulesPolicy)
 	if len(ids) == 0 {
 		return fmt.Errorf("%w: no ruleset", ErrUnprotected)
 	}
-	ordered := make([]int64, 0, len(ids))
-	for id := range ids {
-		ordered = append(ordered, id)
-	}
-	sort.Slice(ordered, func(i, j int) bool { return ordered[i] < ordered[j] })
-	for _, id := range ordered {
+	for _, id := range slices.Sorted(maps.Keys(ids)) {
 		raw, status, err := g.requestRaw(ctx, http.MethodGet, g.repoPath(fmt.Sprintf("/rulesets/%d", id)), nil)
 		if err != nil {
 			return err

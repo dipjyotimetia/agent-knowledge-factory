@@ -130,14 +130,14 @@ func TestOpenRejectsProviderTokenBeforePullRequest(t *testing.T) {
 			Edits:    []curator.Edit{{Path: "guide.md", Old: "clean text", New: "clean text " + token}},
 		},
 	}
-	err := (&InvestigationActivities{}).ensurePull(context.Background(), *steps, prepared, investigation.Input{GapID: "gap-1", AttemptID: "prop-1"})
+	err := (&InvestigationActivities{}).ensurePull(t.Context(), *steps, prepared, investigation.Input{GapID: "gap-1", AttemptID: "prop-1"})
 	if err == nil || !errors.Is(err, publication.ErrRejected) || !strings.Contains(err.Error(), "github-app-token") {
 		t.Fatalf("err = %v", err)
 	}
 	if strings.Contains(err.Error(), token) {
 		t.Fatal("rejection included the token")
 	}
-	if _, ferr := repo.BranchFiles(context.Background(), "curator/prop-1"); ferr == nil {
+	if _, ferr := repo.BranchFiles(t.Context(), "curator/prop-1"); ferr == nil {
 		t.Fatal("fixture forge holds a pull request")
 	}
 }

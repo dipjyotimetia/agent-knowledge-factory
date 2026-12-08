@@ -173,6 +173,8 @@ func (m *MemoryLedger) State(ic InvestigationContext) BudgetState {
 
 // Rows returns every appended action, for tests.
 func (m *MemoryLedger) Rows(ic InvestigationContext) []Action {
+	// cannot fail: the in-memory Actions never returns an error and ignores
+	// its context.
 	rows, _ := m.Actions(context.Background(), ic)
 	return rows
 }

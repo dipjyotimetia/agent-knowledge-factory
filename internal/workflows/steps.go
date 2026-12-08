@@ -4,11 +4,13 @@
 package workflows
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
-	"sort"
+	"log/slog"
+	"slices"
 	"strings"
 	"unicode/utf8"
 
@@ -125,7 +127,7 @@ func (s *Steps) Prepare(ctx context.Context, gapID string) (Prepared, error) {
 		return s.loadPrepared(ctx, gap)
 	}
 	if s.MaxSourceFetches > 0 && len(s.Evidence) > s.MaxSourceFetches {
-		return Prepared{}, fmt.Errorf("source fetch budget exceeded")
+		return Prepared{}, errors.New("source fetch budget exceeded")
 	}
 	base, files, err := s.proposalCorpus(ctx)
 	if err != nil {
@@ -406,7 +408,7 @@ func (s *Steps) considerAutoMerge(ctx context.Context, prepared Prepared, number
 	if s == nil || number <= 0 {
 		return
 	}
-	if !s.AutoMerge.Enabled && !s.autoMergeArmed(ctx, prepared.PropID) {
+	if !s.AutoMerge.Enabled && !s.mayBeArmed(ctx, prepared.PropID) {
 		return
 	}
 	if s.autoMergeBarred(ctx, prepared.PropID) {
@@ -414,8 +416,12 @@ func (s *Steps) considerAutoMerge(ctx context.Context, prepared Prepared, number
 		// evaluation, is never armed. With the opt-in on, GitHub may hold
 		// an arm the audit log does not show (a lost response), so the
 		// disarm is always tried; with it off, only one armed earlier.
-		if s.AutoMerge.Enabled || s.autoMergeArmed(ctx, prepared.PropID) {
-			_ = s.disarmAutoMerge(ctx, prepared.PropID, number)
+		if s.AutoMerge.Enabled || s.mayBeArmed(ctx, prepared.PropID) {
+			// A failed disarm is audited by disarmAutoMerge, and the review
+			// check tries again; the open itself goes ahead.
+			if err := s.disarmAutoMerge(ctx, prepared.PropID, number); err != nil {
+				slog.WarnContext(ctx, "auto-merge disarm failed", "proposal", prepared.PropID, "pr", number, "error_type", fmt.Sprintf("%T", err))
+			}
 		}
 		return
 	}
@@ -458,7 +464,7 @@ func (s *Steps) considerStoredAutoMerge(ctx context.Context, proposalID string, 
 	}
 	// With the opt-in off only a pull request this proposal armed needs the
 	// forge (to disarm it); anything else would audit a refusal every check.
-	if !s.AutoMerge.Enabled && !s.autoMergeArmed(ctx, proposalID) {
+	if !s.AutoMerge.Enabled && !s.mayBeArmed(ctx, proposalID) {
 		return
 	}
 	var decision, head, risk string
@@ -496,13 +502,14 @@ func (s *Steps) considerStoredAutoMerge(ctx context.Context, proposalID string, 
 
 // disarmAutoMerge turns GitHub auto-merge off on a pull request a reviewer
 // rejected. It asks the forge with the kill-switch policy, which only ever
-// disables. A disarm, or a failure to disarm, is audited. Nothing is returned:
-// the rejection goes ahead either way.
+// disables, so asking for a pull request that is not armed changes nothing.
+// A disarm, or a failure to disarm, is audited. A failure is also returned,
+// joined with any audit failure, so the review check can fail and retry.
 func (s *Steps) disarmAutoMerge(ctx context.Context, proposalID string, number int) error {
 	if s == nil || number <= 0 {
 		return nil
 	}
-	if !s.AutoMerge.Enabled && !s.autoMergeArmed(ctx, proposalID) {
+	if !s.AutoMerge.Enabled && !s.mayBeArmed(ctx, proposalID) {
 		return nil
 	}
 	merger, ok := s.Publisher.(nonSkillMerger)
@@ -585,20 +592,16 @@ func (s *Steps) withdrawnOrQuarantined(ctx context.Context) func(string) bool {
 				return true
 			}
 		}
-		for _, q := range quarantined {
-			if q == p {
-				return true
-			}
-		}
-		return false
+		return slices.Contains(quarantined, p)
 	}
 }
 
 // autoMergeArmed reports whether the audit log shows auto-merge enabled for
 // the proposal and not disabled since. It is read only when the opt-in is off.
-func (s *Steps) autoMergeArmed(ctx context.Context, proposalID string) bool {
+// Callers that act on the answer use mayBeArmed, which fails safe.
+func (s *Steps) autoMergeArmed(ctx context.Context, proposalID string) (bool, error) {
 	if s.DB == nil || s.Workspace == "" || proposalID == "" {
-		return false
+		return false, nil
 	}
 	var armed bool
 	err := s.DB.WithWorkspace(ctx, s.Workspace, func(ctx context.Context, tx pgx.Tx) error {
@@ -607,11 +610,31 @@ func (s *Steps) autoMergeArmed(ctx context.Context, proposalID string) bool {
 			AND action IN ('non-skill-auto-merge-enabled','non-skill-auto-merge-disabled')
 			ORDER BY created_at DESC, id DESC LIMIT 1), false)`, s.Workspace, proposalID).Scan(&armed)
 	})
-	return err == nil && armed
+	if err != nil {
+		return false, fmt.Errorf("read auto-merge state: %w", err)
+	}
+	return armed, nil
 }
 
+// mayBeArmed reports whether the proposal's pull request may have auto-merge
+// enabled. A failed read counts as armed, so the caller still asks the forge
+// to disarm it: the kill-switch request only ever disables, and disabling a
+// pull request that is not armed changes nothing.
+func (s *Steps) mayBeArmed(ctx context.Context, proposalID string) bool {
+	armed, err := s.autoMergeArmed(ctx, proposalID)
+	if err != nil {
+		slog.WarnContext(ctx, "auto-merge state unreadable; treating as armed", "proposal", proposalID, "error_type", fmt.Sprintf("%T", err))
+		return true
+	}
+	return armed
+}
+
+// auditAutoMerge records an auto-merge outcome. It is best effort: a failed
+// write is logged and the caller goes on, as the forge already acted.
 func (s *Steps) auditAutoMerge(ctx context.Context, proposalID string, res publish.AutoMergeResult) {
-	_ = s.auditAutoMergeErr(ctx, proposalID, res)
+	if err := s.auditAutoMergeErr(ctx, proposalID, res); err != nil {
+		slog.WarnContext(ctx, "auto-merge audit not written", "proposal", proposalID, "action", res.Action, "reason", res.Reason, "error_type", fmt.Sprintf("%T", err))
+	}
 }
 
 func (s *Steps) auditAutoMergeErr(ctx context.Context, proposalID string, res publish.AutoMergeResult) error {
@@ -879,7 +902,7 @@ func proposalEdits(prepared Prepared) (map[string]string, string, error) {
 	}
 	for _, path := range order {
 		list := hunks[path]
-		sort.Slice(list, func(i, j int) bool { return list[i].start > list[j].start })
+		slices.SortFunc(list, func(a, b hunk) int { return cmp.Compare(b.start, a.start) })
 		body := prepared.Files[path]
 		next := len(body)
 		for _, h := range list {

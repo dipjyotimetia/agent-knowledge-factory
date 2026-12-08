@@ -1,7 +1,6 @@
 package curator
 
 import (
-	"context"
 	"errors"
 	"testing"
 )
@@ -36,7 +35,7 @@ func TestSuggestedEditObeysThePathPolicy(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			edit := tc.edit
-			prop, err := Propose(context.Background(), Request{Category: "stale-instruction", Suggested: &edit, Files: files,
+			prop, err := Propose(t.Context(), Request{Category: "stale-instruction", Suggested: &edit, Files: files,
 				Evidence: evidence, Paths: tc.paths, StrictSuggested: true})
 			if err != nil {
 				t.Fatal(err)

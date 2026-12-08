@@ -35,7 +35,7 @@ func TestSandboxPinnedPullRequest(t *testing.T) {
 		Owner: owner, Repo: repo, Branch: branch, Installation: mustEnv(t, "GITHUB_APP_INSTALLATION_ID"),
 		Tokens: app, HTTP: &http.Client{Timeout: 30 * time.Second},
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Minute)
 	defer cancel()
 	head, err := gh.DefaultHead(ctx)
 	if err != nil {

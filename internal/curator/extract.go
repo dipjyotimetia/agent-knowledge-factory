@@ -45,7 +45,7 @@ func (r *run) extract(ctx context.Context) (ProposalDecision, bool, error) {
 	row := Action{Step: -1, Kind: KindExtract, Name: "rules", InputDigest: DigestOf(g.ID), EvidenceIDs: ids}
 	if err != nil {
 		row.Outcome, row.Reason = OutcomeRejected, "extractor-error"
-		_ = r.record(ctx, row)
+		r.recordStop(ctx, row)
 		return r.stop(ReasonValidation, "extractor-error"), true, nil
 	}
 	dec := r.fromProposal(prop, evs)

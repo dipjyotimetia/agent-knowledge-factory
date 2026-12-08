@@ -1,10 +1,12 @@
 package curator
 
 import (
+	"cmp"
 	"fmt"
+	"maps"
 	"path"
 	"regexp"
-	"sort"
+	"slices"
 	"strings"
 	"time"
 
@@ -49,12 +51,7 @@ func checkDataAccess(env GroundEnv, edits []Edit, quotesByEdit [][]string) *Viol
 		reg, pol = gate.Registry, gate.Policy
 	}
 	result, quotes := applyEditSet(env.Files, edits, quotesByEdit)
-	paths := make([]string, 0, len(result))
-	for p := range result {
-		paths = append(paths, p)
-	}
-	sort.Strings(paths)
-	for _, p := range paths {
+	for _, p := range slices.Sorted(maps.Keys(result)) {
 		text := result[p]
 		_, hasBlock, _ := blockPresence(text)
 		concept, _, isConcept := okf.ParseConcept(p, []byte(text), pol.Now)
@@ -125,7 +122,7 @@ func duplicateContractIDs(base, changed map[string]string, pol dataaccess.Policy
 			paths = append(paths, p)
 		}
 	}
-	sort.Strings(paths)
+	slices.Sort(paths)
 	owner := map[string]string{}
 	for _, p := range paths {
 		concept, _, ok := okf.ParseConcept(p, []byte(final[p]), pol.Now)
@@ -177,7 +174,7 @@ func applyEditSet(files map[string]string, edits []Edit, quotesByEdit [][]string
 			out[p] = created
 			continue
 		}
-		sort.Slice(hunks, func(i, j int) bool { return hunks[i].at > hunks[j].at })
+		slices.SortFunc(hunks, func(a, b hunk) int { return cmp.Compare(b.at, a.at) })
 		for _, h := range hunks {
 			if h.at >= 0 {
 				text = text[:h.at] + h.new + text[h.at+len(h.old):]
@@ -246,7 +243,7 @@ func synthesizeDataAccess(prop *Proposal, req Request, authoritative []Evidence)
 		byID[id] = c
 		order = append(order, id)
 	}
-	sort.Strings(order)
+	slices.Sort(order)
 	lim := DefaultLimits()
 	if len(order) > lim.MaxClaims {
 		return "too-many-descriptors"
@@ -498,7 +495,7 @@ func findContract(files map[string]string, id string) (string, string, bool) {
 			paths = append(paths, p)
 		}
 	}
-	sort.Strings(paths)
+	slices.Sort(paths)
 	for _, p := range paths {
 		concept, _, ok := okf.ParseConcept(p, []byte(files[p]), time.Time{})
 		if !ok || !dataaccess.IsDataAccess(concept) {

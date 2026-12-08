@@ -4,7 +4,7 @@ import (
 	"fmt"
 	"path"
 	"regexp"
-	"sort"
+	"slices"
 	"strings"
 	"unicode/utf8"
 
@@ -708,12 +708,7 @@ func quoted(sentence string, wholeQuoted []string) bool {
 	if len(trimmed) < 12 {
 		return false
 	}
-	for _, q := range wholeQuoted {
-		if q == trimmed {
-			return true
-		}
-	}
-	return false
+	return slices.Contains(wholeQuoted, trimmed)
 }
 
 // tokenSwap accepts a sentence that differs from a removed sentence only in
@@ -809,6 +804,6 @@ func AckSentences(claims []Claim) []string {
 	for _, c := range claims {
 		out = append(out, c.Ack...)
 	}
-	sort.Strings(out)
+	slices.Sort(out)
 	return out
 }

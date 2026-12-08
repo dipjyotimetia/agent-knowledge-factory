@@ -64,7 +64,7 @@ func TestReviewSLAOffDoesNotEscalate(t *testing.T) {
 
 func TestEscalateInvestigationReviewAuditsOnce(t *testing.T) {
 	admin, app := testutil.OpenMigrated(t)
-	ctx := context.Background()
+	ctx := t.Context()
 	ws := "escalate-" + uuid.NewString()
 	if err := admin.CreateWorkspace(ctx, postgres.Workspace{ID: ws, DisplayName: ws, KnowledgeRepo: "fixture/knowledge"}); err != nil {
 		t.Fatal(err)

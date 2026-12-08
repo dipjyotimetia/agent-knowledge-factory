@@ -8,7 +8,8 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
-	"sort"
+	"maps"
+	"slices"
 	"sync"
 )
 
@@ -212,13 +213,8 @@ func clone(in map[string]string) map[string]string {
 }
 
 func digest(files map[string]string) string {
-	keys := make([]string, 0, len(files))
-	for k := range files {
-		keys = append(keys, k)
-	}
-	sort.Strings(keys)
 	h := sha256.New()
-	for _, k := range keys {
+	for _, k := range slices.Sorted(maps.Keys(files)) {
 		_, _ = h.Write([]byte(k))
 		_, _ = h.Write([]byte{0})
 		_, _ = h.Write([]byte(files[k]))

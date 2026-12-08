@@ -31,7 +31,7 @@ type fixture struct {
 func newFixture(t *testing.T) *fixture {
 	admin, app := testutil.OpenMigrated(t)
 	ws := "notify-" + uuid.NewString()
-	if err := admin.CreateWorkspace(context.Background(), postgres.Workspace{ID: ws, DisplayName: ws, KnowledgeRepo: "fixture/knowledge"}); err != nil {
+	if err := admin.CreateWorkspace(t.Context(), postgres.Workspace{ID: ws, DisplayName: ws, KnowledgeRepo: "fixture/knowledge"}); err != nil {
 		t.Fatal(err)
 	}
 	return &fixture{t: t, admin: admin, app: app, ws: ws}
@@ -89,7 +89,7 @@ func TestDeliversSignedReleaseNotificationOnce(t *testing.T) {
 	t.Cleanup(srv.Close)
 	d := newDeliverer(f.app, f.ws, []Subscriber{subscriber(t, "consumers", srv.URL+"/hook")}, 3, time.Second, true)
 	id := f.publish(sha, 7)
-	ctx := context.Background()
+	ctx := t.Context()
 	if n, err := d.Tick(ctx); err != nil || n != 1 {
 		t.Fatalf("tick %d %v", n, err)
 	}
@@ -125,7 +125,7 @@ func TestFailedDeliveryBacksOffThenFails(t *testing.T) {
 	t.Cleanup(srv.Close)
 	d := newDeliverer(f.app, f.ws, []Subscriber{subscriber(t, "flaky", srv.URL+"/hook")}, 2, time.Second, true)
 	id := f.publish(strings.Repeat("b", 40), 3)
-	ctx := context.Background()
+	ctx := t.Context()
 	if _, err := d.Tick(ctx); err != nil {
 		t.Fatal(err)
 	}
@@ -163,7 +163,7 @@ func TestPrivateAddressIsRefused(t *testing.T) {
 	https := strings.Replace(srv.URL, "http://", "https://", 1)
 	d := newDeliverer(f.app, f.ws, []Subscriber{subscriber(t, "internal", https+"/hook")}, 5, time.Second, false)
 	id := f.publish(strings.Repeat("c", 40), 1)
-	if _, err := d.Tick(context.Background()); err != nil {
+	if _, err := d.Tick(t.Context()); err != nil {
 		t.Fatal(err)
 	}
 	if state, _, reason, _ := f.delivery(id, "internal"); state != "pending" || reason != "refused" || hits.Load() != 0 {
@@ -208,7 +208,7 @@ func TestNewResolvesSecretReferences(t *testing.T) {
 func TestOutboxIsWorkspaceIsolated(t *testing.T) {
 	f := newFixture(t)
 	f.publish(strings.Repeat("d", 40), 1)
-	ctx := context.Background()
+	ctx := t.Context()
 	var forced, seen int
 	if err := f.app.WithWorkspace(ctx, "other-"+uuid.NewString(), func(ctx context.Context, tx pgx.Tx) error {
 		if err := tx.QueryRow(ctx, `SELECT count(*) FROM pg_class WHERE relname IN ('release_notifications','release_notification_deliveries')

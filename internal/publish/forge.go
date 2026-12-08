@@ -9,11 +9,12 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
 	"net/url"
 	"path"
 	"regexp"
-	"sort"
+	"slices"
 	"strings"
 	"sync"
 	"unicode/utf8"
@@ -23,19 +24,28 @@ import (
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/config"
 )
 
+// ErrStaleBase means the default branch moved past the base a change was
+// built on.
 var ErrStaleBase = errors.New("forge default head advanced")
+
+// ErrUnsafeTree means a Git tree was truncated or holds a path, mode or blob
+// the curator must not read.
 var ErrUnsafeTree = errors.New("incomplete or unsafe Git tree")
 var shaPattern = regexp.MustCompile(`^[a-f0-9]{40}$`)
 var curatorBranch = regexp.MustCompile(`^curator/[0-9a-f-]{36}$`)
 
 func validSHA(sha string) bool { return shaPattern.MatchString(sha) }
 
+// Identity is the repository, App installation and default branch a forge
+// is bound to.
 type Identity struct {
 	Repository   string
 	Installation string
 	Branch       string
 }
 
+// PullRequest is a pull request as the forge reports it. State is open or
+// closed; MergeSHA is set once it was merged.
 type PullRequest struct {
 	Result
 	BaseSHA  string
@@ -43,6 +53,8 @@ type PullRequest struct {
 	State    string
 }
 
+// Forge is a Publisher that can also resolve its identity and default head,
+// read a pull request and compare commits.
 type Forge interface {
 	Publisher
 	Resolve(context.Context) (Identity, string, error)
@@ -50,6 +62,7 @@ type Forge interface {
 	IsAncestor(context.Context, string, string) (bool, error)
 }
 
+// Resolve returns the repository identity and the default branch head.
 func (g *GitHub) Resolve(ctx context.Context) (Identity, string, error) {
 	branch, err := g.branch()
 	if err != nil {
@@ -107,6 +120,7 @@ func (g *GitHub) verifyInstallationRepository(ctx context.Context, name string, 
 	return errors.New("repository is outside the configured GitHub App installation")
 }
 
+// PullRequest reads one pull request.
 func (g *GitHub) PullRequest(ctx context.Context, number int) (PullRequest, error) {
 	item, err := g.getJSON(ctx, http.MethodGet, g.repoPath(fmt.Sprintf("/pulls/%d", number)), nil)
 	if err != nil {
@@ -149,6 +163,8 @@ func (g *GitHub) parsePull(item map[string]any) (PullRequest, error) {
 	return pr, nil
 }
 
+// IsAncestor reports whether ancestor is an ancestor of descendant, or the
+// same commit.
 func (g *GitHub) IsAncestor(ctx context.Context, ancestor, descendant string) (bool, error) {
 	if !validSHA(ancestor) || !validSHA(descendant) {
 		return false, errors.New("invalid ancestry commits")
@@ -167,18 +183,15 @@ func (g *GitHub) IsAncestor(ctx context.Context, ancestor, descendant string) (b
 
 // TreeDigest binds path and bytes independently of map iteration order.
 func TreeDigest(files map[string]string) string {
-	names := make([]string, 0, len(files))
-	for name := range files {
-		names = append(names, name)
-	}
-	sort.Strings(names)
 	hash := sha256.New()
-	for _, name := range names {
+	for _, name := range slices.Sorted(maps.Keys(files)) {
 		_, _ = fmt.Fprintf(hash, "%d:%s%d:%s", len(name), name, len(files[name]), files[name])
 	}
 	return hex.EncodeToString(hash.Sum(nil))
 }
 
+// SafeTreePath reports whether name is a clean, relative repository path
+// with no traversal, .git segment or control or separator characters.
 func SafeTreePath(name string) bool {
 	if name == "" || len(name) > 512 || !utf8.ValidString(name) || path.Clean(name) != name || strings.HasPrefix(name, "/") || strings.ContainsAny(name, "\\:\x00\r\n") {
 		return false
@@ -375,12 +388,14 @@ func blobMatches(body, sha string, size int) bool {
 	return hex.EncodeToString(hash.Sum(nil)) == sha
 }
 
+// Resolve returns the fixture identity and head.
 func (m *Memory) Resolve(context.Context) (Identity, string, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	return Identity{"fixture/knowledge", "fixture", "main"}, m.head, nil
 }
 
+// PullRequest returns a fixture pull request.
 func (m *Memory) PullRequest(_ context.Context, number int) (PullRequest, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -395,6 +410,7 @@ func (m *Memory) PullRequest(_ context.Context, number int) (PullRequest, error)
 	return result, nil
 }
 
+// IsAncestor walks the fixture's parent chain.
 func (m *Memory) IsAncestor(_ context.Context, ancestor, descendant string) (bool, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()

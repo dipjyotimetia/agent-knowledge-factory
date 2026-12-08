@@ -1,7 +1,6 @@
 package workflows_test
 
 import (
-	"context"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -35,14 +34,14 @@ func Test28DFetchBudgetIsCheckedBeforeAnyRequest(t *testing.T) {
 		sources = append(sources, config.Source{ID: id, Provider: "notion", BaseURL: srv.URL, Paths: []string{"page-" + id}, AllowHosts: []string{host}})
 	}
 	cfg := config.Config{Dev: true, Sources: sources, Curation: config.Curation{MaxSourceFetches: 2}}
-	if _, err := workflows.EvidenceFromConfig(context.Background(), cfg, nil); err == nil || !strings.Contains(err.Error(), "fetch budget") {
+	if _, err := workflows.EvidenceFromConfig(t.Context(), cfg, nil); err == nil || !strings.Contains(err.Error(), "fetch budget") {
 		t.Fatalf("over-budget plan: %v", err)
 	}
 	if hits.Load() != 0 {
 		t.Fatalf("%d requests left the process before the budget check", hits.Load())
 	}
 	cfg.Curation.MaxSourceFetches = 6
-	got, err := workflows.EvidenceFromConfig(context.Background(), cfg, nil)
+	got, err := workflows.EvidenceFromConfig(t.Context(), cfg, nil)
 	if err != nil || len(got) != 3 || hits.Load() != 6 {
 		t.Fatalf("within budget: %d items, %d hits, %v", len(got), hits.Load(), err)
 	}
@@ -93,7 +92,7 @@ curation:
 	if err != nil || len(rules) != 1 {
 		t.Fatalf("configured rules: %+v %v", rules, err)
 	}
-	prop, err := curator.Propose(context.Background(), curator.Request{
+	prop, err := curator.Propose(t.Context(), curator.Request{
 		Category: "stale-instruction", Summary: "retry limit", Observed: "docs say 5", Expected: "contract says 3", Rules: rules,
 		Files: map[string]string{"ops/retries.md": "Note that retries are limited to `5` attempts for the sync job.\n"},
 		Evidence: []curator.Evidence{{ID: "contract", Location: "github://acme/ops/contracts/retries.md", Revision: strings.Repeat("a", 40),

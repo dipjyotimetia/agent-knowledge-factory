@@ -239,7 +239,7 @@ func treeClient(t *testing.T, f *fakeTreeForge) *GitHub {
 
 func TestTreeFromTarballVerifiesEveryBlobWithOneDownload(t *testing.T) {
 	f := newFakeTreeForge(corpus())
-	files, err := treeClient(t, f).Tree(context.Background(), f.commit)
+	files, err := treeClient(t, f).Tree(t.Context(), f.commit)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -254,7 +254,7 @@ func TestTreeFromTarballVerifiesEveryBlobWithOneDownload(t *testing.T) {
 func TestTreeTruncatedListingWalksSubtreesAndUsesTarball(t *testing.T) {
 	f := newFakeTreeForge(corpus())
 	f.truncated = true
-	files, err := treeClient(t, f).Tree(context.Background(), f.commit)
+	files, err := treeClient(t, f).Tree(t.Context(), f.commit)
 	if err != nil || TreeDigest(files) != TreeDigest(f.files) {
 		t.Fatalf("tree = %v %v", files, err)
 	}
@@ -275,7 +275,7 @@ func TestTreeTamperedTarballBlobIsNeverAccepted(t *testing.T) {
 		return entries
 	}
 	client := treeClient(t, f)
-	files, err := client.Tree(context.Background(), f.commit)
+	files, err := client.Tree(t.Context(), f.commit)
 	if err != nil || files["notes/alpha.md"] != "alpha body\n" {
 		t.Fatalf("tampered bytes accepted or refetch failed: %q %v", files["notes/alpha.md"], err)
 	}
@@ -284,7 +284,7 @@ func TestTreeTamperedTarballBlobIsNeverAccepted(t *testing.T) {
 	}
 	// The blob API answer is checked too.
 	f.blobOverride = map[string]string{gitBlobID("alpha body\n"): "ALPHA BODY\n"}
-	if _, err := client.Tree(context.Background(), f.commit); !errors.Is(err, ErrUnsafeTree) {
+	if _, err := client.Tree(t.Context(), f.commit); !errors.Is(err, ErrUnsafeTree) {
 		t.Fatalf("tampered blob accepted: %v", err)
 	}
 }
@@ -329,7 +329,7 @@ func TestTreeRejectsUnsafeTarballEntries(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			f := newFakeTreeForge(corpus())
 			f.tarball = func(root string) []tarEntry { return mutate(root, f.goodArchive(root)) }
-			if files, err := treeClient(t, f).Tree(context.Background(), f.commit); !errors.Is(err, ErrUnsafeTree) {
+			if files, err := treeClient(t, f).Tree(t.Context(), f.commit); !errors.Is(err, ErrUnsafeTree) {
 				t.Fatalf("accepted: %v %v", files, err)
 			}
 		})
@@ -347,7 +347,7 @@ func TestTreeWrongCommitInArchiveRejected(t *testing.T) {
 	}))
 	defer server.Close()
 	client := &GitHub{BaseURL: server.URL, Owner: "fixture", Repo: "knowledge", HTTP: server.Client()}
-	if _, err := client.Tree(context.Background(), f.commit); !errors.Is(err, ErrUnsafeTree) {
+	if _, err := client.Tree(t.Context(), f.commit); !errors.Is(err, ErrUnsafeTree) {
 		t.Fatalf("archive of another commit accepted: %v", err)
 	}
 }
@@ -366,7 +366,7 @@ func TestTreeFallsBackToBoundedBlobReads(t *testing.T) {
 			if name == "disabled" {
 				client.Limits.DisableTarball = true
 			}
-			files, err := client.Tree(context.Background(), f.commit)
+			files, err := client.Tree(t.Context(), f.commit)
 			if err != nil || TreeDigest(files) != TreeDigest(f.files) {
 				t.Fatalf("fallback tree = %v %v", files, err)
 			}
@@ -393,7 +393,7 @@ func TestTreeArchiveSizeCapFallsBack(t *testing.T) {
 	}))
 	defer server.Close()
 	client := &GitHub{BaseURL: server.URL, Owner: "fixture", Repo: "knowledge", HTTP: server.Client(), Limits: config.Forge{MaxTreeBytes: 1024}}
-	files, err := client.Tree(context.Background(), f.commit)
+	files, err := client.Tree(t.Context(), f.commit)
 	if err != nil || files["a.md"] != "small" || f.count("blob") != 1 {
 		t.Fatalf("tree=%v err=%v blobs=%d", files, err, f.count("blob"))
 	}
@@ -408,7 +408,7 @@ func TestTreeCapsAreConfigurable(t *testing.T) {
 	} {
 		client := treeClient(t, f)
 		client.Limits = limits
-		if _, err := client.Tree(context.Background(), f.commit); !errors.Is(err, ErrUnsafeTree) {
+		if _, err := client.Tree(t.Context(), f.commit); !errors.Is(err, ErrUnsafeTree) {
 			t.Fatalf("%s cap not applied: %v", name, err)
 		}
 	}
@@ -418,7 +418,7 @@ func TestTreeCapsAreConfigurable(t *testing.T) {
 		big[fmt.Sprintf("n/%04d.md", i)] = fmt.Sprintf("body %d\n", i)
 	}
 	large := newFakeTreeForge(big)
-	files, err := treeClient(t, large).Tree(context.Background(), large.commit)
+	files, err := treeClient(t, large).Tree(t.Context(), large.commit)
 	if err != nil || len(files) != len(big) || large.count("blob") != 0 {
 		t.Fatalf("large tree: %d files, %v, blobs=%d", len(files), err, large.count("blob"))
 	}
@@ -427,7 +427,7 @@ func TestTreeCapsAreConfigurable(t *testing.T) {
 func TestTreeCacheReadsEachTreeOncePerRun(t *testing.T) {
 	f := newFakeTreeForge(corpus())
 	client := treeClient(t, f)
-	ctx := WithTreeCache(context.Background())
+	ctx := WithTreeCache(t.Context())
 	first, err := client.Tree(ctx, f.commit)
 	if err != nil {
 		t.Fatal(err)
@@ -441,7 +441,7 @@ func TestTreeCacheReadsEachTreeOncePerRun(t *testing.T) {
 		t.Fatalf("tarball=%d tree=%d", f.count("tarball"), f.count("tree"))
 	}
 	// Without the cache context every call reads again.
-	if _, err := client.Tree(context.Background(), f.commit); err != nil || f.count("tarball") != 2 {
+	if _, err := client.Tree(t.Context(), f.commit); err != nil || f.count("tarball") != 2 {
 		t.Fatalf("uncached read: %v tarball=%d", err, f.count("tarball"))
 	}
 }
@@ -481,7 +481,7 @@ func TestTarballRedirectAllowlist(t *testing.T) {
 	}))
 	defer server.Close()
 	client := &GitHub{BaseURL: server.URL, Owner: "fixture", Repo: "knowledge", HTTP: server.Client()}
-	files, err := client.Tree(context.Background(), f.commit)
+	files, err := client.Tree(t.Context(), f.commit)
 	if err != nil || len(files) != len(f.files) || f.count("blob") != len(f.files) {
 		t.Fatalf("redirect fallback: %v %v blobs=%d", files, err, f.count("blob"))
 	}
@@ -498,7 +498,7 @@ func TestBranchFilesReadsBlobsWithoutTarball(t *testing.T) {
 	}))
 	defer server.Close()
 	client := &GitHub{BaseURL: server.URL, Owner: "fixture", Repo: "knowledge", HTTP: server.Client()}
-	files, err := client.BranchFiles(context.Background(), branch)
+	files, err := client.BranchFiles(t.Context(), branch)
 	if err != nil || files["a.md"] != "a" || f.count("tarball") != 0 {
 		t.Fatalf("branch files %v %v tarball=%d", files, err, f.count("tarball"))
 	}

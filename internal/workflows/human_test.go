@@ -35,7 +35,7 @@ func newHumanRig(t *testing.T) *humanRig {
 	t.Helper()
 	admin, app := testutil.OpenMigrated(t)
 	ws := "human-" + uuid.NewString()
-	if err := admin.CreateWorkspace(context.Background(), postgres.Workspace{ID: ws, DisplayName: ws, KnowledgeRepo: "fixture/knowledge", PublishedSHA: "abc00001"}); err != nil {
+	if err := admin.CreateWorkspace(t.Context(), postgres.Workspace{ID: ws, DisplayName: ws, KnowledgeRepo: "fixture/knowledge", PublishedSHA: "abc00001"}); err != nil {
 		t.Fatal(err)
 	}
 	repo := publish.NewMemory("abc00001", map[string]string{skill: before, "index.md": "# index\n"})
@@ -103,7 +103,7 @@ func (r *humanRig) count(query string, args ...any) int {
 // marked merged.
 func Test29DHumanEditIsCapturedOnceAndMarksFeedbackMerged(t *testing.T) {
 	r := newHumanRig(t)
-	ctx := context.Background()
+	ctx := t.Context()
 	opened, proposal := r.open()
 	ack, err := r.store.Submit(ctx, feedback.Submission{WorkspaceID: r.ws, Principal: auth.Principal{WorkspaceID: r.ws, Role: auth.RoleAgent, ActorID: "agent-a"}, Channel: feedback.ChannelMCP,
 		KnowledgeURI: "kb://fixture/dedupe", Revision: "abc00001", Observation: "The dedupe key is outdated: it should be eventId."})
@@ -154,7 +154,7 @@ func Test29DHumanEditIsCapturedOnceAndMarksFeedbackMerged(t *testing.T) {
 // follow-up of its own.
 func Test29DUnchangedMergeStartsNoFollowUp(t *testing.T) {
 	r := newHumanRig(t)
-	ctx := context.Background()
+	ctx := t.Context()
 	opened, _ := r.open()
 	merged, err := r.repo.HumanMerge(opened.Number)
 	if err != nil {
@@ -171,7 +171,7 @@ func Test29DUnchangedMergeStartsNoFollowUp(t *testing.T) {
 // 29-D: a rejected proposal releases its feedback without consuming it.
 func Test29ERejectedProposalReleasesFeedback(t *testing.T) {
 	r := newHumanRig(t)
-	ctx := context.Background()
+	ctx := t.Context()
 	_, proposal := r.open()
 	ack, err := r.store.Submit(ctx, feedback.Submission{WorkspaceID: r.ws, Principal: auth.Principal{WorkspaceID: r.ws, Role: auth.RoleAgent, ActorID: "agent-a"}, Channel: feedback.ChannelMCP,
 		KnowledgeURI: "kb://fixture/dedupe", Revision: "abc00001", Observation: "The dedupe key is outdated: it should be eventId."})

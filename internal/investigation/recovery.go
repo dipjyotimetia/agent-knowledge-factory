@@ -46,7 +46,7 @@ func (s Store) Live(ctx context.Context, after string) ([]LiveAttempt, error) {
 		}
 		return rows.Err()
 	})
-	return out, err
+	return out, wrap("list live attempts", err)
 }
 
 // EndStranded ends running attempts that are not dispatched and are pinned
@@ -61,7 +61,7 @@ func (s Store) Live(ctx context.Context, after string) ([]LiveAttempt, error) {
 // drain under the current policy. Each attempt is re-checked under its row
 // lock before it is ended.
 func (s Store) EndStranded(ctx context.Context) error {
-	return s.DB.WithWorkspace(ctx, s.Workspace, func(ctx context.Context, tx pgx.Tx) error {
+	return wrap("end stranded attempts", s.DB.WithWorkspace(ctx, s.Workspace, func(ctx context.Context, tx pgx.Tx) error {
 		queued, err := tx.Query(ctx, `UPDATE investigation_attempts SET state='cancelled',result='policy-changed',ended_at=now()
             WHERE (workspace_id,id) IN (SELECT workspace_id,id FROM investigation_attempts
                 WHERE workspace_id=$1 AND state='queued' AND policy_version<>$2 ORDER BY id LIMIT $3 FOR UPDATE SKIP LOCKED)
@@ -109,12 +109,12 @@ func (s Store) EndStranded(ctx context.Context) error {
 			return err
 		}
 		for _, in := range stranded {
-			if err := s.endTx(ctx, tx, in, "failed"); err != nil {
+			if err := s.endTx(ctx, tx, in, StateFailed); err != nil {
 				return err
 			}
 		}
 		return nil
-	})
+	}))
 }
 
 // StrandedAfter is how long after its promotion an undispatched running
@@ -144,23 +144,23 @@ func (s Store) lockDispatch(ctx context.Context, tx pgx.Tx, a LiveAttempt) (bool
 // is still the dispatch the caller observed. An attempt retried or
 // redispatched since then is left alone.
 func (s Store) EndDispatch(ctx context.Context, a LiveAttempt, state string) error {
-	if state != "cancelled" && state != "failed" {
+	if state != StateCancelled && state != StateFailed {
 		return ErrMismatch
 	}
-	return s.DB.WithWorkspace(ctx, s.Workspace, func(ctx context.Context, tx pgx.Tx) error {
+	return wrap("end dispatched attempt", s.DB.WithWorkspace(ctx, s.Workspace, func(ctx context.Context, tx pgx.Tx) error {
 		same, err := s.lockDispatch(ctx, tx, a)
 		if err != nil || !same {
 			return err
 		}
 		return s.endTx(ctx, tx, a.Input, state)
-	})
+	}))
 }
 
 // Redispatch clears the dispatch of an attempt whose workflow Temporal does
 // not know, so Dispatch starts it again. Its steps are idempotent in the
 // operation ledger, and an attempt in review or parked restarts review-only.
 func (s Store) Redispatch(ctx context.Context, a LiveAttempt) error {
-	return s.DB.WithWorkspace(ctx, s.Workspace, func(ctx context.Context, tx pgx.Tx) error {
+	return wrap("redispatch attempt", s.DB.WithWorkspace(ctx, s.Workspace, func(ctx context.Context, tx pgx.Tx) error {
 		same, err := s.lockDispatch(ctx, tx, a)
 		if err != nil || !same {
 			return err
@@ -170,7 +170,7 @@ func (s Store) Redispatch(ctx context.Context, a LiveAttempt) error {
 		}
 		_, err = audit.Append(ctx, tx, s.Workspace, audit.Event{Actor: "investigation", Action: "attempt-redispatch", ObjectType: "attempt", ObjectID: a.AttemptID})
 		return err
-	})
+	}))
 }
 
 // RetryPendingPR is the operator's way out of a gap blocked by a pending
@@ -274,5 +274,5 @@ func (s Store) RetryPendingPR(ctx context.Context, gap string) (Input, error) {
 		_, err = audit.Append(ctx, tx, s.Workspace, audit.Event{Actor: "operator", Action: "attempt-pr-retry", ObjectType: "attempt", ObjectID: id})
 		return err
 	})
-	return in, err
+	return in, wrap("retry pending pull request", err)
 }
