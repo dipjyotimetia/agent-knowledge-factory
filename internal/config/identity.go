@@ -357,3 +357,20 @@ func checkTokenWindow(t Token, dev bool, warnings *[]string) error {
 	}
 	return nil
 }
+
+// separateAudiences refuses a configuration in which the control API (/v1)
+// and the remote MCP endpoint accept tokens from the same issuer for the same
+// audience. /v1 gates on role only; MCP also enforces a scope per tool. With a
+// shared issuer and audience, a token an operator limited to knowledge:read
+// for MCP would be accepted on /v1 with every right of its role. Give /v1 its
+// own audience (identity.oidc.audience).
+func separateAudiences(id Identity, mcp MCPHTTP) error {
+	if !id.OIDC.Enabled || !mcp.Enabled || mcp.Auth.Mode != MCPAuthOAuth {
+		return nil
+	}
+	sameIssuer := strings.TrimRight(id.OIDC.Issuer, "/") == strings.TrimRight(mcp.Auth.Issuer, "/")
+	if sameIssuer && id.OIDC.Audience == mcp.AudienceValue() {
+		return errors.New("identity.oidc and mcp.http.auth share issuer and audience: an MCP token limited by scope would be accepted on /v1 with full role rights; set identity.oidc.audience to a value issued only for the control API")
+	}
+	return nil
+}

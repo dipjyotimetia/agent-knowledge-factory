@@ -56,6 +56,10 @@ tried first, then an OIDC access token when `identity.oidc` is enabled.
   workspace and the actor `oidc-<subject>` (hashed when the subject is not a
   valid actor id); groups that map to two different roles reject the token.
   Configured actor ids may not start with `oidc-` while `group_roles` is set.
+  `/v1` gates on role and does not read the token's scopes, so startup is
+  refused when `identity.oidc` and an OAuth `mcp.http.auth` share issuer and
+  audience: a token limited by scope for MCP would otherwise carry its full
+  role on `/v1`. Give `/v1` an audience of its own.
 - **Groups to tags** (`identity.oidc.group_tags`, `mcp.http.auth.group_tags`).
   Each mapped group adds its configured tags to the principal. An unmapped
   group grants nothing, and a raw claim value is never used as a role or a tag.
