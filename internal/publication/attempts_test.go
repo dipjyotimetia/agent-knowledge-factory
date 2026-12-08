@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/dipjyotimetia/agent-knowledge-factory/internal/metrics/telemetry"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/publish"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/storage/postgres"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/testutil"
@@ -226,5 +227,25 @@ func TestTerminalWriteIsFencedByLeaseTokenNotExpiry(t *testing.T) {
 	}
 	if state != "validating" {
 		t.Fatalf("stale worker overwrote the newer claimant: state=%s", state)
+	}
+}
+
+// An operation that ends superseded ("release already current") is counted as
+// superseded, not as a promotion.
+func TestSupersededOperationIsNotCountedAsPromoted(t *testing.T) {
+	f := newControlFixture(t)
+	ctx := t.Context()
+	promoted, superseded := telemetry.PublicationOperations.Value("operator", "promoted"), telemetry.PublicationOperations.Value("operator", "superseded")
+	if _, err := f.svc.RequestRelease(ctx, Request{Trigger: "operator"}); err != nil {
+		t.Fatal(err)
+	}
+	if done, err := f.svc.Process(ctx); !done || err != nil {
+		t.Fatalf("process: %t %v", done, err)
+	}
+	if got := telemetry.PublicationOperations.Value("operator", "promoted"); got != promoted {
+		t.Fatalf("promoted %d -> %d", promoted, got)
+	}
+	if got := telemetry.PublicationOperations.Value("operator", "superseded"); got != superseded+1 {
+		t.Fatalf("superseded %d -> %d", superseded, got)
 	}
 }

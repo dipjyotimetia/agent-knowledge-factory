@@ -656,8 +656,12 @@ func (s *Service) Process(ctx context.Context) (bool, error) {
 	cancel()
 	ctx, cancelFinish := context.WithTimeout(context.WithoutCancel(ctx), finishTimeout)
 	defer cancelFinish()
-	if err == nil {
+	switch {
+	case err == nil:
 		telemetry.PublicationOperations.Inc(op.trigger, "promoted")
+		return true, nil
+	case errors.Is(err, errSuperseded):
+		telemetry.PublicationOperations.Inc(op.trigger, "superseded")
 		return true, nil
 	}
 	state, reason, result := "queued", "transient-error", "retry"
@@ -697,6 +701,18 @@ func (s *Service) Process(ctx context.Context) (bool, error) {
 	return true, err
 }
 
+// errSuperseded is returned by process when the operation finished as
+// superseded (nothing to promote), so the metric does not count it promoted.
+var errSuperseded = errors.New("publication operation superseded")
+
+// supersede finishes the operation as superseded and reports it.
+func (s *Service) supersede(ctx context.Context, op operation, reason string) error {
+	if err := s.finish(ctx, op, "superseded", reason); err != nil {
+		return err
+	}
+	return errSuperseded
+}
+
 func (s *Service) process(ctx context.Context, op operation) error {
 	head, err := s.head(ctx)
 	if err != nil {
@@ -716,7 +732,7 @@ func (s *Service) process(ctx context.Context, op operation) error {
 			return err
 		}
 		if pr.State != "open" {
-			return s.finish(ctx, op, "superseded", "PR already closed")
+			return s.supersede(ctx, op, "PR already closed")
 		}
 		files, err := s.Forge.Tree(ctx, pr.HeadSHA)
 		if err != nil {
@@ -725,7 +741,7 @@ func (s *Service) process(ctx context.Context, op operation) error {
 		if _, err = s.evaluate(ctx, op, op.proposal, base, pr.HeadSHA, files); err != nil {
 			return err
 		}
-		return s.finish(ctx, op, "superseded", "revised PR validated")
+		return s.supersede(ctx, op, "revised PR validated")
 	}
 	if base.ReleaseID != "" && base.SHA != "" {
 		ancestor, err := s.Forge.IsAncestor(ctx, base.SHA, head)
@@ -757,7 +773,7 @@ func (s *Service) process(ctx context.Context, op operation) error {
 						return err
 					}
 				}
-				return s.finish(ctx, op, "superseded", "release already current")
+				return s.supersede(ctx, op, "release already current")
 			}
 		}
 	}
