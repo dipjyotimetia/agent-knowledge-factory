@@ -1,0 +1,343 @@
+# ADR 0024: Graph expansion over the approved release (GraphRAG-style context)
+
+**Status:** Proposed
+**Date:** 2026-12-08
+**Amends (if accepted):** [ADR 0002](0002-knowledge-storage.md) (the "no graph database" decision is kept, and a derived edge table is added beside the index) and [ADR 0006](0006-retrieval-sections-and-vector.md) (context assembly gains a bounded, gated expansion step)
+
+## Context
+
+Agents use `knowledge.context` and `POST /v1/context` for context engineering:
+a bounded, cited bundle of whole sections from the active release
+(`internal/retrieval/context.go`). Ranking finds sections that match the query
+text. It does not find knowledge that is *related* to a match but shares few of
+its words. Examples from the banking fixture:
+
+- A concept about movement-event deduplication matches "dedup key". The Avro
+  contract that defines `eventId`, and the data-access page for the movements
+  topic, use different words and do not rank.
+- A procedure (Agent Skill) for a test names a service. The concept page with
+  that service's invariants is not linked from the selected section, so it is
+  not followed.
+
+The usual GraphRAG answer is to extract entities and relationships, store them
+as a graph, and expand retrieval along it, sometimes with community summaries
+written by a model. Several of those pieces conflict with the hard rules in
+`AGENTS.md` and with earlier ADRs:
+
+- Git is the source of truth for approved knowledge (ADR 0002). A graph that a
+  model infers, and that a reviewer never saw, would be unreviewed knowledge.
+- Visibility is decided before ranking by one SQL fragment
+  (`internal/index/servable.go`, ADR 0006 decision 3, ADR 0023). An expansion
+  that reads a neighbour without that fragment would let withdrawn,
+  quarantined, revoked or out-of-window items back into a bundle.
+- Context assembly calls no model and has no cache (ADR 0006 decision 4).
+- A ranking change is adopted only after a held-out gain on the benchmark, and
+  the ranking configuration's digest is bound into every release-gate receipt
+  (ADR 0006 decision 6, ADR 0011 decision 3).
+- Under forced row-level security, PostgreSQL does not use GIN indexes for the
+  full-text and trigram operators on the app role (ADR 0018 decision 4). Any
+  new read has to stay bounded without them.
+
+### What the repository already has
+
+The data already has graph shape. Retrieval does not traverse it:
+
+| Structure | Where | Used today for |
+|---|---|---|
+| Markdown links between items | `okf.Item.Links` (`internal/knowledge/okf/okf.go`), `linkPattern` and `references()` in `context.go` | One hop at query time, only to `skill` and `data-access` targets, at most `maxReferences = 8`, parsed from the selected section text by regex on every request |
+| Typed claims (entity, predicate, value, scope) | `knowledge_claims` (migration 007), `internal/knowledge/claims` | Conflict detection (`internal/governance/scan.go`). Written after promotion, keyed by `release_id`, so a private candidate has none |
+| Item → source provenance | `knowledge_source_links` (migration 005) | Revocation, drift and the visibility check |
+| Item → successor | `knowledge_items.superseded_by` | Filtering only |
+| Data-access contract → source | `data_access.source_ref` in item metadata | Revocation |
+| Run → item | `experience_knowledge_links` (migration 006) | Learning signals. These rows are agent observations, not approved knowledge |
+
+Two constraints follow from how the index works:
+
+1. Index rows hang off `knowledge_items`, which is keyed by `(workspace_id, uri,
+   git_sha)`. `insertDocs` (`internal/index/index.go`) writes items, the search
+   row and sections in one transaction, for a published SHA or a
+   `candidate:<id>` revision. Anything keyed the same way follows staging,
+   promotion, rollback and pruning without new code.
+2. `knowledge_claims` is release-scoped and written by a later governance scan.
+   The release gate's `EvaluationSource` reads a private candidate that has no
+   release row yet, so claims as they are stored today cannot be used to rank a
+   candidate and its baseline the same way.
+
+## Decision
+
+Add **graph expansion** as a deterministic, bounded, opt-in step of context
+assembly. It walks a derived edge table that the index writes from the
+approved Git tree. No graph database, no model and no new process are added.
+Default retrieval is unchanged until a held-out benchmark shows a gain.
+
+### 1. Edges are derived at index time from the tree, and hang off items
+
+Add `knowledge_edges` to `migrations/003_knowledge_index.sql` while the
+baseline is still editable (before `v0.1.0`), or as `009_knowledge_edges.sql`
+after it:
+
+```sql
+CREATE TABLE knowledge_edges (
+    workspace_id text NOT NULL REFERENCES workspaces (id),
+    knowledge_item_id uuid NOT NULL,           -- the source item (one revision)
+    ordinal integer NOT NULL CHECK (ordinal BETWEEN 0 AND 9999),
+    kind text NOT NULL CHECK (kind IN ('links-to', 'shares-entity', 'implements', 'reads', 'supersedes')),
+    target_uri text NOT NULL CHECK (length(target_uri) BETWEEN 1 AND 1000),
+    -- The section of the source item the edge was found in, or '' when the
+    -- edge comes from frontmatter or a contract. Lets a citation point at it.
+    section_id text NOT NULL DEFAULT '' CHECK (section_id = '' OR section_id ~ '^s[0-9]{1,4}-[a-f0-9]{12}$'),
+    -- For shares-entity: a digest of (domain, entity). Never the text.
+    key_digest text NOT NULL DEFAULT '' CHECK (key_digest ~ '^[a-f0-9]{0,64}$'),
+    PRIMARY KEY (workspace_id, knowledge_item_id, ordinal),
+    FOREIGN KEY (workspace_id, knowledge_item_id)
+        REFERENCES knowledge_items (workspace_id, id) ON DELETE CASCADE
+);
+CREATE INDEX knowledge_edges_target ON knowledge_edges (workspace_id, target_uri);
+CREATE INDEX knowledge_edges_key ON knowledge_edges (workspace_id, key_digest) WHERE key_digest <> '';
+```
+
+- Edges are keyed by the source item's row, so they belong to exactly one
+  revision, like `knowledge_sections`. A private candidate gets its own edges
+  when `StageCandidate` runs `insertDocs`, and the release gate can rank
+  candidate and baseline with the same code. Pruning a release cascades.
+- The target is a **URI, not a row id**. Whether the target is served is
+  decided at read time by the visibility fragment (decision 3), never at write
+  time.
+- It is a forced-RLS tenant table: add it to `008_row_level_security.sql` (or
+  the new migration) and grant `SELECT, INSERT, DELETE` to `akf_app` in
+  `GrantAppRole` (`internal/storage/postgres/db.go`). `internal/sources/acl_test.go`
+  already fails when a tenant table is missing from RLS.
+- Each item writes at most `MaxEdgesPerItem = 64` edges. Extra edges are
+  dropped in a stable order and counted in an index warning, so one large page
+  cannot grow the table without bound.
+
+### 2. Edge kinds and where each comes from
+
+Every edge is a pure function of the Git tree and the workspace's lifecycle
+policy at index time. A pure package `internal/knowledge/graph` computes them
+from the documents `loadDocs` already builds, so `kfactory validate` and the
+index agree.
+
+| Kind | Source | Rule |
+|---|---|---|
+| `links-to` | `okf.Link` with `Kind == "bundle"`, and links inside `SKILL.md` | Resolved to an item URI the same way `resolveLink` does today. A link to a path that is not an item writes no edge. URL and external links write no edge |
+| `implements` | A skill's links to concepts, and a concept's links to skills | `links-to` that crosses concept → skill or skill → concept. Kept separate so the policy can weigh "how to do it" apart from "what is true" |
+| `reads` | A data-access contract's `source_ref` and a concept's link to a data-access page | Links a concept or skill to the contract an agent needs to read current data |
+| `supersedes` | `superseded_by` frontmatter | Written as metadata only. Expansion never follows it to an older item. It only lets a bundle say "replaces X" |
+| `shares-entity` | Deterministic claims from `claims.Extract` with origin `contract`, `pattern` or `declared` | Two items of the same revision with the same `(domain, entity)` group. Stored as one edge per item with `key_digest`, so the join is `key_digest = key_digest` and the number of rows is linear, not quadratic |
+
+Claims with origin `model` never create an edge. A model proposal is a lead
+without authority (the `knowledge_claims` check already says this), and an edge
+would turn it into retrieval behaviour.
+
+`claims.Extract` is pure and already runs in governance. Calling it at index
+time only adds the `(domain, entity)` digest per item. It does not write
+`knowledge_claims` or change the governance scan.
+
+### 3. Expansion reads neighbours through the same visibility statement
+
+Add a section-pool mode `"neighbours"` to `index.SectionQuery`, beside
+`match`, `refs`, `caveats` and `all`:
+
+1. The read runs inside the same `REPEATABLE READ` transaction and read scope as
+   the ranked pool (`postgres.WithWorkspaceRead`, ADR 0018). It uses the same
+   `release_session_id` and returns `ErrRevisionChanged` on a moved release,
+   like `references()` and the caveat reader.
+2. Seeds are the items of the sections the assembler took with reason `match`.
+3. One statement takes the edges of the seeds and, for `shares-entity`, the
+   other items of the same revision that carry the same `key_digest`. It then
+   joins the target URIs back to `knowledge_items` of the **same** revision and
+   applies `itemServedSQL`, `releaseServableSQL`, approval, stability and
+   supersession, before any row leaves the database. An edge to a withdrawn,
+   revoked, out-of-scope, expired or quarantined item returns nothing.
+4. Depth is **one hop** in the first version. A second hop is a recursive CTE
+   with `depth <= 2` and a row limit. It needs its own benchmark result before
+   it is enabled, because the number of rows grows quickly with each hop.
+5. The read returns at most `NeighbourPool = 50` sections: the first section of
+   each neighbour, plus sections that match the query text in that neighbour,
+   scored with the same `lexicalScore`.
+
+### 4. Assembly: neighbours compete for the budget, they never replace matches
+
+In `Engine.Context`, after the `match` loop and before `references()`:
+
+- A neighbour enters with a new reason, `ReasonRelated = "related"`, and with
+  the edge kind and the seed URI in its citation. An agent can then tell "this
+  matched" apart from "this is linked from what matched".
+- Neighbour score is
+  `graph_weight × edge_weight[kind] × seed_score + lexical_score(neighbour)`. It
+  is rounded with `round6`, and ties break by URI and ordinal, as today.
+- Neighbours share `maxContextSections`, the token budget and `maxPerItem` with
+  matches. They are considered **after** every match candidate, so expansion can
+  only fill budget that matches left. A bundle with expansion on can be no
+  worse on the match-only metrics.
+- Caveats come with a neighbour through the existing `considerWithCaveats`
+  path. A neighbour whose caveats are incomplete is left out with the existing
+  warning.
+- `references()` stays as it is for compatibility. With expansion on, a link
+  that the edge table already covers is not read twice: the `seen` map already
+  removes duplicates by `(uri, section)`.
+- `knowledge.search` does not change. Expansion is a context-assembly feature.
+  Search results stay a ranked list of matches.
+
+### 5. Configuration and the ranking identity
+
+Extend `retrieval.Config` (`internal/retrieval/config.go`):
+
+```go
+// Graph is off at its zero value and then left out of Config.Digest.
+Graph GraphConfig `json:"graph,omitempty"`
+
+type GraphConfig struct {
+    Weight     float64            `json:"weight,omitempty"`      // 0..10, 0 = off
+    Depth      int                `json:"depth,omitempty"`       // 1 (2 needs its own result)
+    Kinds      map[string]float64 `json:"kinds,omitempty"`       // per-kind weight, 0..1
+    MaxRelated int                `json:"max_related,omitempty"` // <= maxContextSections
+}
+```
+
+- At zero the field is left out of `Config.Digest`, like the freshness and
+  authority weights (ADR 0018 decision 7), so existing receipts and default
+  rankings do not change.
+- When it is set, it joins the digest and therefore the evaluator digest of
+  every release-gate receipt, so a receipt bound to a ranking without
+  expansion is not reused for one with it. `RankingVersion` is **not** bumped:
+  `Config.Digest` hashes it with the configuration, so a bump would change
+  the digest of every workspace, including those with expansion off. The
+  `omitempty` graph block is what tells the two rankings apart.
+- The environment variables are `SEARCH_GRAPH_WEIGHT`, `SEARCH_GRAPH_DEPTH` and
+  `SEARCH_GRAPH_KINDS`. `Validate` refuses NaN, values out of range and unknown
+  kinds, as it does for the other weights.
+- Expansion works in `sections`, `vector` and `hybrid-rrf` modes. In `lexical`
+  mode (whole items) it is refused at startup, because there is no section to
+  expand from.
+
+### 6. Adoption is gated by the benchmark
+
+Expansion is shipped **off**. An operator turns it on for a workspace only
+after:
+
+1. The retrieval benchmark (`examples/banking/tests/retrieval-cases.json`, run
+   by `Test34DBenchmarkReport`) gains labelled **relational** cases. In these,
+   the correct page shares few words with the query and is reachable by an
+   edge. Their held-out split must be written before tuning.
+2. On the held-out split, with expansion on against off: critical recall@k and
+   MRR do not fall, at least one of them rises strictly, forbidden exposure stays
+   zero, and the no-answer false positive rate does not rise. This is the ADR 0006
+   decision 6 rule plus the strict-gain rule of ADR 0011 decision 3.
+3. The bundle precision proxy does not fall. This is the share of bundle
+   sections that are labelled relevant. Expansion adds text, and adding text
+   that is not relevant is the main way context engineering gets worse.
+4. Context latency at p50 and p95 on 15,000 sections (the ADR 0018 measurement)
+   is reported. Expansion adds one statement per context call.
+
+The same benchmark runs as part of candidate evaluation, so a knowledge change
+that breaks an edge-dependent case is caught at the release gate like any other
+regression.
+
+### 7. What is explicitly not decided here
+
+- **No graph database or extension.** No Neo4j or Apache AGE. A recursive CTE
+  over one indexed table is enough for one or two hops on a release of
+  thousands of items. Anything else needs its own ADR, and it would have to
+  meet the same RLS, snapshot and visibility rules.
+- **No model-written community summaries.** Summaries of clusters would be
+  model text that no reviewer approved. If they are wanted later, the curator
+  can propose them as ordinary OKF concepts through the normal evidence, PR and
+  human-merge path. They would then be approved knowledge like any other page.
+- **No graph from experience or feedback.** `experience_knowledge_links` and
+  feedback are hypotheses. They can propose an edge (a missing link) to the
+  curator through the existing gap path. They never write `knowledge_edges`.
+- **No new MCP tool for graph traversal.** If agents need to browse the graph
+  (for example `knowledge.neighbours`), that is a separate change. It must carry
+  `untrusted_content` and `Notice` on both transports and in `sdk/go/akf`, use
+  `retrieval.Public` only, and come with its own security review.
+
+## Consequences
+
+### Positive
+
+- `knowledge.context` can return the contract, skill or data-access page that a
+  matched concept depends on, even when it shares no words with the query. This
+  is the core benefit of GraphRAG, without an unreviewed graph.
+- Every edge can be traced to a line in Git (a link, a frontmatter field or a
+  deterministic claim span). A reviewer who changes a link in a PR changes the
+  graph, and the release gate measures the effect.
+- Candidate and baseline are expanded by the same code over their own edges, so
+  receipts stay comparable.
+- The per-request regex parse of section text in `references()` can later be
+  replaced by an indexed lookup.
+
+### Negative and risks
+
+- **Index cost.** One more insert batch per item (at most 64 rows) in
+  `insertDocs`, inside the staging transaction. Staging time goes up by the
+  same proportion. Staging locks only the candidate (ADR 0018 decision 2), so
+  searches do not wait for it.
+- **Read cost.** One more statement per context call while expansion is on.
+  `shares-entity` joins on `key_digest`. A very common entity (for example a
+  domain-wide "customer") can fan out. The per-query pool bound limits the
+  rows, but such a key should be excluded by a stop-list in the lifecycle
+  policy, and the benchmark should include it.
+- **Budget pressure.** Related sections take budget that further matches could
+  have used. Decision 4 orders them after all matches. The precision proxy in
+  decision 6 is what shows whether the trade is worth it.
+- **Prompt-injection surface.** A neighbour is text that the query did not ask
+  for. It is still approved, release-pinned and marked untrusted, like any
+  fragment. Expansion does not change the trust of what is returned. It does
+  widen what can be returned for a given query, so the adversarial scenario in
+  `make demo-v2` should include a page that is reachable only by an edge.
+- **Schema change.** Before `v0.1.0` the table goes into the baseline, and
+  anyone running from `main` must recreate their database. After `v0.1.0` it is
+  an additive migration, and the next publication fills it. Until then, an
+  active release has no edges, and expansion adds nothing, with a
+  `graph-index-incomplete` warning, the way the vector path reports
+  `vector-index-incomplete`.
+
+### Neutral
+
+- `deadcode`: new exported helpers that only tests reach go into
+  `.github/deadcode.allow` in the same change.
+- Docs to update with the implementation: `docs/runbooks/retrieval.md`
+  (configuration and benchmark), `docs/architecture.md` (retrieval and context
+  assembly), `docs/codebase-map.md` (`internal/knowledge/graph`),
+  `docs/security.md` (retrieval and context), `schemas/openapi.yaml` (the
+  `related` reason and the citation fields of `POST /v1/context`), and the MCP
+  tool description of `knowledge.context`.
+- No new process and no new external edge, so the architecture diagram source
+  does not need to be regenerated.
+
+## Implementation plan
+
+Each step is one pull request and leaves `make check` green:
+
+1. `internal/knowledge/graph`: pure edge derivation from `okf.Bundle`, skills,
+   contracts and `claims.Extract`. Table tests on the banking fixture,
+   including links outside the bundle, broken links, the per-item cap and
+   `model`-origin claims, which must produce no edge.
+2. Schema, RLS, grant and `insertDocs` writing edges. Tests show edges follow
+   staging, promotion, rollback and pruning, and RLS isolation between
+   workspaces.
+3. The `neighbours` section-pool mode in `internal/index/sections.go`. Tests show
+   that every reason an item is not served also hides it as a neighbour:
+   withdrawal, revocation, tags, quarantine, lifecycle window, data-access
+   expiry, scope and another workspace. Snapshot tests show a release move
+   during the read gives `revision_changed`.
+4. `GraphConfig`, digest and assembler changes. Tests
+   show that at zero weight bundles and `Config.Digest` are byte-identical to
+   today on `retrieval-cases.json`.
+5. Relational benchmark cases, the held-out report and the precision proxy. Then
+   one of two outcomes: record the result and leave expansion off, or record the
+   gain and document the operator setting. The outcome is written as an
+   `Update` section of this ADR.
+
+## Alternatives considered
+
+| Alternative | Why not |
+|---|---|
+| A graph database (Neo4j) next to PostgreSQL | It adds a second store that must follow promotion, rollback, revocation and RLS exactly like the index. That duplicates the one visibility statement ADR 0023 consolidated. ADR 0002 already decided against it |
+| Apache AGE (a graph extension in PostgreSQL) | It needs a superuser-created extension, and its Cypher functions would have to be shown leakproof under forced RLS. One or two hops do not need it |
+| LLM entity and relationship extraction (classic GraphRAG) | The resulting graph is model output that no reviewer approved, and it adds a model call at index time. It conflicts with "context is assembled, not generated" and with how claim authority works |
+| Use `knowledge_claims` directly at query time | It is release-scoped and written after promotion, so a private candidate has none, and candidate and baseline could not be ranked the same way |
+| Only widen `references()` to all item types | It is the cheapest change, but it stays one hop over links in the selected text and cannot express shared entities. It is still a fallback if decision 6 shows no gain for `shares-entity` |
+| Make vector search (`hybrid-rrf`) the default instead | It addresses wording mismatch, not structural relations. The two are complementary, and the vector path has its own unmet adoption gate (ADR 0011) |
