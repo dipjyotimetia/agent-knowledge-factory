@@ -1,7 +1,6 @@
 package retrieval_test
 
 import (
-	"context"
 	"errors"
 	"testing"
 
@@ -13,7 +12,7 @@ func listAll(t *testing.T, p *retrieval.Public, ws string, req retrieval.ListReq
 	t.Helper()
 	var got []string
 	for range 20 {
-		page, err := p.List(context.Background(), ws, req)
+		page, err := p.List(t.Context(), ws, req)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -55,12 +54,12 @@ func Test34BListUsesTheSameVisibilityAsEveryRead(t *testing.T) {
 	}
 	for _, bad := range []retrieval.ListRequest{{Limit: 65}, {Limit: -1}, {Type: "secret"},
 		{Cursor: "\x00"}, {Cursor: "kb://t/\xff"}, {Cursor: "not-a-uri"}, {Cursor: "kb://t/a b"}} {
-		if _, err := p.List(context.Background(), r.ws, bad); !errors.Is(err, retrieval.ErrInvalid) {
+		if _, err := p.List(t.Context(), r.ws, bad); !errors.Is(err, retrieval.ErrInvalid) {
 			t.Fatalf("%+v: %v", bad, err)
 		}
 	}
 	r.exec(`UPDATE workspaces SET retrieval_unavailable=true WHERE id=$1`, r.ws)
-	if _, err := p.List(context.Background(), r.ws, retrieval.ListRequest{}); !errors.Is(err, index.ErrUnavailable) {
+	if _, err := p.List(t.Context(), r.ws, retrieval.ListRequest{}); !errors.Is(err, index.ErrUnavailable) {
 		t.Fatalf("a disabled release was listed: %v", err)
 	}
 }

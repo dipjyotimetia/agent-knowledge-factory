@@ -190,9 +190,9 @@ func TestPDFUnsafeNames(t *testing.T) {
 	}
 }
 
-func mustRefuse(t *testing.T, name string, raw []byte, max int) {
+func mustRefuse(t *testing.T, name string, raw []byte, limit int) {
 	t.Helper()
-	if got, err := textextract.PDF(raw, max); !errors.Is(err, textextract.ErrRejected) {
+	if got, err := textextract.PDF(raw, limit); !errors.Is(err, textextract.ErrRejected) {
 		t.Errorf("%s: not refused: %q %v", name, got, err)
 	}
 }

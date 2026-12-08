@@ -51,7 +51,7 @@ func gateBenchmark(t *testing.T) string {
 // edit passes with it.
 func Test34DGateRejectsABenchmarkRegressionOfTheCandidate(t *testing.T) {
 	svc, base, files := publicationFixture(t)
-	ctx := context.Background()
+	ctx := t.Context()
 	svc.RetrievalCasesPath = gateBenchmark(t)
 
 	same := map[string]string{}
@@ -134,7 +134,7 @@ func Test34DGateScoresBothSidesWithTheConfiguredRanking(t *testing.T) {
 	svc.Retrieval = retrieval.Engine{Config: cfg}
 	svc.Index.SectionBytes = cfg.SectionBytes
 	svc.RetrievalCasesPath = gateBenchmark(t)
-	ctx := context.Background()
+	ctx := t.Context()
 	shrunk := map[string]string{"index.md": files["index.md"], "alpha.md": files["alpha.md"]}
 	if receipt, err := svc.EvaluateCandidate(ctx, "", base.SHA, shrunk); !errors.Is(err, ErrRejected) || receipt.Reason != "critical-retrieval" {
 		t.Fatalf("section ranking: %+v %v", receipt, err)

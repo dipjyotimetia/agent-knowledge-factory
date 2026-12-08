@@ -2,7 +2,7 @@ package retrieval
 
 import (
 	"regexp"
-	"sort"
+	"slices"
 	"strings"
 	"unicode"
 	"unicode/utf8"
@@ -59,7 +59,7 @@ func symbols(query string) []string {
 			break
 		}
 	}
-	sort.Strings(out)
+	slices.Sort(out)
 	return out
 }
 

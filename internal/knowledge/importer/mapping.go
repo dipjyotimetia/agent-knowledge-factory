@@ -2,9 +2,10 @@ package importer
 
 import (
 	"bytes"
+	"cmp"
 	"fmt"
 	"os"
-	"sort"
+	"slices"
 	"strings"
 
 	"gopkg.in/yaml.v3"
@@ -76,7 +77,7 @@ func resolve(m *Mapping, flags Assignment, source string) Assignment {
 	layers := []Assignment{}
 	if m != nil {
 		rules := append([]Rule(nil), m.Rules...)
-		sort.SliceStable(rules, func(i, j int) bool { return len(rules[i].Match) > len(rules[j].Match) })
+		slices.SortStableFunc(rules, func(a, b Rule) int { return cmp.Compare(len(b.Match), len(a.Match)) })
 		for _, r := range rules {
 			if strings.HasPrefix(source, r.Match) {
 				layers = append(layers, r.Assignment)

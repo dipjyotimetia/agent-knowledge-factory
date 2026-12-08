@@ -15,7 +15,7 @@ import (
 // capture then neither links the merge nor overwrites the rejection.
 func TestReconcileMatchLeavesADeclinedProposal(t *testing.T) {
 	f := newControlFixture(t)
-	ctx := context.Background()
+	ctx := t.Context()
 	release := f.baseline(t).ReleaseID
 	id := uuid.NewString()
 	f.tamper(t, `INSERT INTO proposals(id,workspace_id,gap_ids,risk_level,approval_status,decision) VALUES($2,$1,ARRAY[]::uuid[],'low','rejected','update')`, id)

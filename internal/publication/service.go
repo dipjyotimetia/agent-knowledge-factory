@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"maps"
 	"os"
 	"path/filepath"
@@ -34,14 +35,34 @@ import (
 
 var shaPattern = regexp.MustCompile(`^[a-f0-9]{40}$`)
 
+// EvidenceSet is the evidence a release candidate cites.
 type EvidenceSet []curator.Evidence
 
+// Digest returns the lowercase hex SHA-256 of data.
 func Digest(data []byte) string {
 	digest := sha256.Sum256(data)
 	return hex.EncodeToString(digest[:])
 }
 
 func candidateKey(id string) string { return "candidate:" + id }
+
+// wrapOp adds the operation name to a non-nil error and keeps nil as nil.
+// Sentinels such as ErrStale stay matchable with errors.Is.
+func wrapOp(op string, err error) error {
+	if err == nil {
+		return nil
+	}
+	return fmt.Errorf("%s: %w", op, err)
+}
+
+// dropCandidate removes a staged private index. Cleanup is best effort:
+// retention removes anything left behind, so a failure is logged, not returned.
+func (s *Service) dropCandidate(ctx context.Context, candidateID string) {
+	ctx = context.WithoutCancel(ctx)
+	if err := s.Index.DropCandidate(ctx, s.Workspace, candidateID); err != nil {
+		slog.WarnContext(ctx, "publication: drop staged candidate failed", "workspace", s.Workspace, "candidate", candidateID, "error", err)
+	}
+}
 
 func (s *Service) head(ctx context.Context) (string, error) {
 	identity, head, err := s.Forge.Resolve(ctx)
@@ -311,7 +332,7 @@ func (s *Service) evaluate(ctx context.Context, op operation, proposal string, b
 	keep := false
 	defer func() {
 		if !keep {
-			_ = s.Index.DropCandidate(context.WithoutCancel(ctx), s.Workspace, receipt.CandidateID)
+			s.dropCandidate(ctx, receipt.CandidateID)
 		}
 	}()
 	if base.ReleaseID != "" && base.SHA != "" {
@@ -706,7 +727,7 @@ func (s *Service) process(ctx context.Context, op operation) error {
 	release, err := s.promote(ctx, op, receipt.CandidateID, base.Generation)
 	if err != nil {
 		if !errors.Is(err, ErrStale) {
-			_ = s.Index.DropCandidate(context.WithoutCancel(ctx), s.Workspace, receipt.CandidateID)
+			s.dropCandidate(ctx, receipt.CandidateID)
 		}
 		return err
 	}

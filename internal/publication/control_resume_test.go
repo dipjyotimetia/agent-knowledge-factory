@@ -30,7 +30,7 @@ type controlEventRow struct{ kind, outcome, code, actor string }
 func (f *controlFixture) events(t *testing.T) []controlEventRow {
 	t.Helper()
 	var out []controlEventRow
-	err := f.svc.DB.WithWorkspace(context.Background(), f.svc.Workspace, func(ctx context.Context, tx pgx.Tx) error {
+	err := f.svc.DB.WithWorkspace(t.Context(), f.svc.Workspace, func(ctx context.Context, tx pgx.Tx) error {
 		rows, err := tx.Query(ctx, `SELECT kind,outcome,outcome_code,actor FROM publication_control_events WHERE workspace_id=$1 ORDER BY seq`, f.svc.Workspace)
 		if err != nil {
 			return err
@@ -57,7 +57,7 @@ func (f *controlFixture) rolledBack(t *testing.T) (a, b Baseline) {
 	b = f.publish(t, blueAlpha)
 	req := f.req(b.Generation, "bad-release", f.base.SHA)
 	req.QuarantinePrevious = true
-	if _, err := f.control.Rollback(context.Background(), req); err != nil {
+	if _, err := f.control.Rollback(t.Context(), req); err != nil {
 		t.Fatal(err)
 	}
 	return f.baseline(t), b
@@ -67,7 +67,7 @@ func (f *controlFixture) rolledBack(t *testing.T) (a, b Baseline) {
 // still carries quarantined content. Both leave the workspace held.
 func Test25EResumeRejectsStaleGenerationAndQuarantinedHead(t *testing.T) {
 	f := newControlFixture(t)
-	ctx := context.Background()
+	ctx := t.Context()
 	held, b := f.rolledBack(t)
 	if _, err := f.control.Resume(ctx, f.req(held.Generation-1, "remediation-reviewed", "")); !errors.Is(err, ErrGeneration) {
 		t.Fatalf("stale generation: %v", err)
@@ -101,7 +101,7 @@ func Test25EResumeRejectsStaleGenerationAndQuarantinedHead(t *testing.T) {
 // previous release active until the queued operation promotes it.
 func Test25EResumePromotesReviewedRemediation(t *testing.T) {
 	f := newControlFixture(t)
-	ctx := context.Background()
+	ctx := t.Context()
 	held, b := f.rolledBack(t)
 	remediation := f.commit(func(files map[string]string) {
 		restoreAlpha(files)
@@ -149,7 +149,7 @@ func Test25EResumePromotesReviewedRemediation(t *testing.T) {
 // 25-E: a head that fails evaluation keeps the workspace held.
 func Test25EFailedEvaluationStaysHeld(t *testing.T) {
 	f := newControlFixture(t)
-	ctx := context.Background()
+	ctx := t.Context()
 	held, _ := f.rolledBack(t)
 	f.commit(redAlpha)
 	res, err := f.control.Resume(ctx, f.req(held.Generation, "remediation-reviewed", ""))
@@ -169,7 +169,7 @@ func Test25EFailedEvaluationStaysHeld(t *testing.T) {
 // rejects the operation and re-enters held in the same transaction.
 func Test25EWorkerReentersHoldWhenResumedEvaluationFails(t *testing.T) {
 	f := newControlFixture(t)
-	ctx := context.Background()
+	ctx := t.Context()
 	held, _ := f.rolledBack(t)
 	f.commit(func(files map[string]string) {
 		restoreAlpha(files)
@@ -204,7 +204,7 @@ func Test25EWorkerReentersHoldWhenResumedEvaluationFails(t *testing.T) {
 // clearing needs a passing validation of the quarantined commit itself.
 func Test25EUnresolvedQuarantineAndClear(t *testing.T) {
 	f := newControlFixture(t)
-	ctx := context.Background()
+	ctx := t.Context()
 	b := f.publish(t, blueAlpha)
 	forge := &treeFailForge{Memory: f.forge, mu: map[string]bool{b.SHA: true}}
 	f.useForge(forge)
@@ -244,7 +244,7 @@ func Test25EUnresolvedQuarantineAndClear(t *testing.T) {
 // 25-E: clearing requires the quarantined commit itself to pass every gate.
 func Test25EClearQuarantineNeedsPassingValidation(t *testing.T) {
 	f := newControlFixture(t)
-	ctx := context.Background()
+	ctx := t.Context()
 	bad := f.commit(redAlpha)
 	if _, err := f.control.Quarantine(ctx, f.req(f.base.Generation, "bad-release", bad)); err != nil {
 		t.Fatal(err)
@@ -267,7 +267,7 @@ func Test25EClearQuarantineNeedsPassingValidation(t *testing.T) {
 func Test25EBootstrapResumeInstallsFirstVerifiedRelease(t *testing.T) {
 	svc, _ := heldPublicationService(t)
 	admin, _ := testutil.OpenMigrated(t)
-	ctx := context.Background()
+	ctx := t.Context()
 	f := &controlFixture{svc: svc, forge: svc.Forge.(*publish.Memory), admin: admin}
 	f.ops = f.operatorService(t, svc.Forge)
 	operator, err := NewOperator("ops-alice")

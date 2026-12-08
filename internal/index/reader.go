@@ -12,12 +12,16 @@ import (
 // PublishedReader is the retrieval capability for agent-facing surfaces.
 type PublishedReader struct{ service *Service }
 
+// Published returns the reader for the workspace's active release.
 func (s *Service) Published() PublishedReader { return PublishedReader{service: s} }
 
+// Search runs an item-level search against the active release.
 func (r PublishedReader) Search(ctx context.Context, workspace, query, itemType string, limit int) ([]Hit, error) {
 	return r.SearchRevision(ctx, workspace, query, itemType, limit, "")
 }
 
+// SearchRevision runs an item-level search against the active release. A
+// non-empty revision names the release the caller expects.
 func (r PublishedReader) SearchRevision(ctx context.Context, workspace, query, itemType string, limit int, revision string) ([]Hit, error) {
 	hits, _, err := r.service.queryHits(ctx, readScope{workspace: workspace, kind: "published", revision: revision, fixture: r.service.fixture}, query, Filter{Type: itemType}, limit, true)
 	return hits, err
@@ -49,6 +53,7 @@ func (s *Service) Search(ctx context.Context, workspace, query, itemType string,
 	return s.Published().Search(ctx, workspace, query, itemType, limit)
 }
 
+// Get returns one published item. See PublishedReader.Get.
 func (s *Service) Get(ctx context.Context, workspace, uri, revision string) (Item, error) {
 	return s.Published().Get(ctx, workspace, uri, revision)
 }
@@ -60,6 +65,7 @@ type EvaluationReader struct {
 	scope   readScope
 }
 
+// Search runs an item-level search against the bound candidate or release.
 func (r EvaluationReader) Search(ctx context.Context, query string, limit int) ([]Hit, error) {
 	hits, _, err := r.service.queryHits(ctx, r.scope, query, Filter{}, limit, false)
 	return hits, err
@@ -70,6 +76,7 @@ func (r EvaluationReader) SearchFiltered(ctx context.Context, query string, filt
 	return r.service.queryHits(ctx, r.scope, query, filter, limit, false)
 }
 
+// Get returns one item from the bound candidate or release.
 func (r EvaluationReader) Get(ctx context.Context, uri string) (Item, error) {
 	return r.service.get(ctx, r.scope, uri)
 }
@@ -196,6 +203,8 @@ func (s *Service) StageCandidate(ctx context.Context, workspace, id, operation, 
 	return EvaluationReader{service: s, scope: scope}, nil
 }
 
+// DropCandidate removes a staged private candidate index. An ID that is not a
+// canonical UUID returns ErrNotFound.
 func (s *Service) DropCandidate(ctx context.Context, workspace, id string) error {
 	key, err := candidateRevision(id)
 	if err != nil {
@@ -204,6 +213,8 @@ func (s *Service) DropCandidate(ctx context.Context, workspace, id string) error
 	return s.dropStage(ctx, workspace, key)
 }
 
+// FixtureForEvaluation binds a reader to one fixture revision for tests and
+// evaluation tooling.
 func (s *Service) FixtureForEvaluation(workspace, revision string) EvaluationReader {
 	return EvaluationReader{service: s, scope: readScope{workspace: workspace, kind: "fixture", revision: revision,
 		fixture: s.fixture && !strings.HasPrefix(revision, "candidate:")}}

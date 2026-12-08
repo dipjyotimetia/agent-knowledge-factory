@@ -13,6 +13,7 @@ package governance
 import (
 	"context"
 	"errors"
+	"fmt"
 	"regexp"
 	"time"
 
@@ -122,4 +123,13 @@ func recordEvent(ctx context.Context, tx pgx.Tx, workspace, policyVersion string
 		ON CONFLICT (workspace_id, dedupe_key) WHERE dedupe_key IS NOT NULL DO NOTHING`,
 		workspace, uuid.NewString(), ev.URI, ev.Kind, ev.From, ev.To, ev.Reason, ev.Actor, ev.ReleaseID, ev.SourceID, policyVersion, gen, dedupe)
 	return err == nil && tag.RowsAffected() == 1, err
+}
+
+// wrapErr adds the operation name to a non-nil error and keeps nil as nil.
+// Sentinels stay matchable with errors.Is.
+func wrapErr(op string, err error) error {
+	if err == nil {
+		return nil
+	}
+	return fmt.Errorf("%s: %w", op, err)
 }

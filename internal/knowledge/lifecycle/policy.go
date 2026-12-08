@@ -1,12 +1,14 @@
 package lifecycle
 
 import (
+	"cmp"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"regexp"
-	"sort"
+	"slices"
 	"strings"
 	"time"
 )
@@ -105,7 +107,7 @@ func (p Policy) maxOverdue() time.Duration {
 // must not be used: callers treat the failure as missing policy.
 func (p *Policy) Prepare() error {
 	if len(p.Patterns) > MaxPatterns || len(p.Authority) > MaxRules {
-		return fmt.Errorf("lifecycle policy has too many patterns or rules")
+		return errors.New("lifecycle policy has too many patterns or rules")
 	}
 	seen := map[string]bool{}
 	for i := range p.Patterns {
@@ -148,7 +150,7 @@ func (p *Policy) Prepare() error {
 		}
 	}
 	if p.DefaultOwner != "" && !tokenRE.MatchString(p.DefaultOwner) {
-		return fmt.Errorf("default_owner is invalid")
+		return errors.New("default_owner is invalid")
 	}
 	return nil
 }
@@ -158,17 +160,18 @@ func (p *Policy) Prepare() error {
 // against the policy that made it.
 func (p Policy) Version() string {
 	owners := append([]OwnerRule(nil), p.Owners...)
-	sort.Slice(owners, func(i, j int) bool { return owners[i].Prefix < owners[j].Prefix })
+	slices.SortFunc(owners, func(a, b OwnerRule) int { return cmp.Compare(a.Prefix, b.Prefix) })
 	rules := append([]AuthorityRule(nil), p.Authority...)
 	for i := range rules {
 		rules[i].Sources = append([]string(nil), rules[i].Sources...)
-		sort.Strings(rules[i].Sources)
+		slices.Sort(rules[i].Sources)
 	}
-	sort.Slice(rules, func(i, j int) bool { return rules[i].ID < rules[j].ID })
+	slices.SortFunc(rules, func(a, b AuthorityRule) int { return cmp.Compare(a.ID, b.ID) })
 	pats := append([]ClaimPattern(nil), p.Patterns...)
-	sort.Slice(pats, func(i, j int) bool { return pats[i].ID < pats[j].ID })
+	slices.SortFunc(pats, func(a, b ClaimPattern) int { return cmp.Compare(a.ID, b.ID) })
 	types := append([]string(nil), p.CriticalTypes...)
-	sort.Strings(types)
+	slices.Sort(types)
+	// cannot fail: the value holds only strings, ints, bools and durations.
 	raw, _ := json.Marshal(struct {
 		C   bool
 		O   string

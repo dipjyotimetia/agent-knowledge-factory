@@ -19,7 +19,7 @@ func Test34FExistingRetrievalEvaluationIsNotRegressed(t *testing.T) {
 	}
 	r := newRig(t)
 	r.installDir(filepath.Join(repoRoot(t), "examples/banking/fixture-knowledge"))
-	ctx := context.Background()
+	ctx := t.Context()
 	run := func(mode retrieval.Mode) evaluations.Report {
 		t.Helper()
 		cfg := retrieval.DefaultConfig()

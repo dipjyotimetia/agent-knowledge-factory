@@ -19,7 +19,7 @@ func TestPromotionWritesReleaseNotificationOutbox(t *testing.T) {
 	b := f.publish(t, blueAlpha)
 	var sha, release string
 	var generation int64
-	if err := f.svc.DB.WithWorkspace(context.Background(), f.svc.Workspace, func(ctx context.Context, tx pgx.Tx) error {
+	if err := f.svc.DB.WithWorkspace(t.Context(), f.svc.Workspace, func(ctx context.Context, tx pgx.Tx) error {
 		return tx.QueryRow(ctx, `SELECT git_sha,release_id::text,generation FROM release_notifications WHERE workspace_id=$1`,
 			f.svc.Workspace).Scan(&sha, &release, &generation)
 	}); err != nil {

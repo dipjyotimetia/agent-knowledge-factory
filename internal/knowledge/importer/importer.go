@@ -12,6 +12,7 @@
 package importer
 
 import (
+	"cmp"
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
@@ -21,7 +22,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
-	"sort"
+	"slices"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -425,7 +426,7 @@ func discover(opt Options, rep *Report) ([]candidate, []*os.Root, error) {
 			return nil, roots, err
 		}
 	}
-	sort.SliceStable(out, func(i, j int) bool { return out[i].source < out[j].source })
+	slices.SortStableFunc(out, func(a, b candidate) int { return cmp.Compare(a.source, b.source) })
 	return out, roots, nil
 }
 
@@ -450,10 +451,14 @@ func formatOf(name string) (string, bool) {
 	return "", false
 }
 
-// read opens a candidate through its root and reads at most max bytes. The
+// read opens a candidate through its root and reads at most limit bytes. The
 // final path component is checked again with Lstat so a file swapped for a
 // symlink after the walk is not followed.
-func read(c candidate, max int64) ([]byte, *Skip) {
+//
+// It returns a *Skip rather than an error on purpose: every failure here is a
+// per-file outcome that the import reports and moves past, never one that
+// stops the run, and a Skip carries the reason code the report needs.
+func read(c candidate, limit int64) ([]byte, *Skip) {
 	info, err := c.root.Lstat(c.name)
 	if err != nil {
 		return nil, &Skip{Source: c.source, Reason: "read-error"}
@@ -464,20 +469,20 @@ func read(c candidate, max int64) ([]byte, *Skip) {
 	if !info.Mode().IsRegular() {
 		return nil, &Skip{Source: c.source, Reason: "not-regular"}
 	}
-	if info.Size() > max {
-		return nil, &Skip{Source: c.source, Reason: "too-large", Detail: fmt.Sprintf("more than %d bytes", max)}
+	if info.Size() > limit {
+		return nil, &Skip{Source: c.source, Reason: "too-large", Detail: fmt.Sprintf("more than %d bytes", limit)}
 	}
 	f, err := c.root.Open(c.name)
 	if err != nil {
 		return nil, &Skip{Source: c.source, Reason: "read-error"}
 	}
 	defer f.Close()
-	raw, err := io.ReadAll(io.LimitReader(f, max+1))
+	raw, err := io.ReadAll(io.LimitReader(f, limit+1))
 	if err != nil {
 		return nil, &Skip{Source: c.source, Reason: "read-error"}
 	}
-	if int64(len(raw)) > max {
-		return nil, &Skip{Source: c.source, Reason: "too-large", Detail: fmt.Sprintf("more than %d bytes", max)}
+	if int64(len(raw)) > limit {
+		return nil, &Skip{Source: c.source, Reason: "too-large", Detail: fmt.Sprintf("more than %d bytes", limit)}
 	}
 	return raw, nil
 }
@@ -595,7 +600,7 @@ func ruleNames(findings []policy.Finding) string {
 			names = append(names, f.Rule)
 		}
 	}
-	sort.Strings(names)
+	slices.Sort(names)
 	return strings.Join(names, ",")
 }
 
@@ -629,6 +634,6 @@ func redact(body string) (string, []string) {
 	for r := range seen {
 		rules = append(rules, r)
 	}
-	sort.Strings(rules)
+	slices.Sort(rules)
 	return strings.Join(lines, "\n"), rules
 }

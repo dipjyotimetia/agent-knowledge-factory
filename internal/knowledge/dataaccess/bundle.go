@@ -1,8 +1,9 @@
 package dataaccess
 
 import (
+	"cmp"
 	"fmt"
-	"sort"
+	"slices"
 	"time"
 
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/knowledge/okf"
@@ -87,7 +88,7 @@ func CheckBundle(b *okf.Bundle, reg Registry, pol Policy) Report {
 	var r Report
 	owners := map[string]string{}
 	concepts := append([]okf.Concept(nil), b.Concepts...)
-	sort.Slice(concepts, func(i, j int) bool { return concepts[i].Path < concepts[j].Path })
+	slices.SortFunc(concepts, func(a, b okf.Concept) int { return cmp.Compare(a.Path, b.Path) })
 	for _, c := range concepts {
 		if !IsDataAccess(c) {
 			if _, has := c.Extensions[FrontmatterKey]; has {
@@ -148,7 +149,7 @@ func ResourcesOf(b *okf.Bundle) []string {
 			}
 		}
 	}
-	sort.Strings(out)
+	slices.Sort(out)
 	return out
 }
 

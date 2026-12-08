@@ -4,7 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"regexp"
-	"sort"
+	"slices"
 	"strings"
 	"time"
 )
@@ -386,7 +386,7 @@ func (v *run) notes(p string) {
 		for name := range ex.Parameters {
 			names = append(names, name)
 		}
-		sort.Strings(names)
+		slices.Sort(names)
 		for _, name := range names {
 			s, isStr := ex.Parameters[name].(string)
 			switch {
@@ -428,7 +428,7 @@ func (v *run) scan() {
 			for k := range t {
 				keys = append(keys, k)
 			}
-			sort.Strings(keys)
+			slices.Sort(keys)
 			for _, k := range keys {
 				child := path + "." + k
 				if !safeName.MatchString(k) {

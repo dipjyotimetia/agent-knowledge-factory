@@ -82,6 +82,7 @@ func NewFixture(db *postgres.DB) *Service {
 	return svc
 }
 
+// ErrInvalidBundle means a knowledge tree could not be built into an index.
 var ErrInvalidBundle = errors.New("invalid knowledge bundle")
 
 var errDirectPublication = errors.New("direct index publication is disabled")
@@ -165,7 +166,7 @@ func (s *Service) Reindex(ctx context.Context, workspaceID, sha, root string) er
 		return err
 	}
 	if !bundle.Conformant() {
-		return fmt.Errorf("knowledge bundle is not conformant")
+		return errors.New("knowledge bundle is not conformant")
 	}
 	if err := s.checkContracts(bundle); err != nil {
 		return err

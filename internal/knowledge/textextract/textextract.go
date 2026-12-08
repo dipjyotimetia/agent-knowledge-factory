@@ -18,7 +18,7 @@ import (
 	"unicode/utf8"
 )
 
-// DefaultMax is the cap used when a caller passes a non-positive max.
+// DefaultMax is the cap used when a caller passes a non-positive limit.
 const DefaultMax = 1 << 20
 
 // MaxDocxEntries bounds the number of entries in a docx zip.
@@ -43,18 +43,18 @@ func reject(reason string) error { return &RejectedError{Reason: reason} }
 var docxName = regexp.MustCompile(`^word/(document|header[0-9]*|footer[0-9]*)\.xml$`)
 
 // HTML renders page HTML as text. script and style contents are dropped. The
-// result is capped at max bytes.
-func HTML(raw string, max int) (string, error) {
-	if max <= 0 {
-		max = DefaultMax
+// result is capped at limit bytes.
+func HTML(raw string, limit int) (string, error) {
+	if limit <= 0 {
+		limit = DefaultMax
 	}
-	if len(raw) > max*8 {
+	if len(raw) > limit*8 {
 		return "", reject("html")
 	}
 	var b strings.Builder
 	i := 0
 	skip := ""
-	for i < len(raw) && b.Len() < max {
+	for i < len(raw) && b.Len() < limit {
 		if raw[i] == '<' {
 			end := strings.IndexByte(raw[i:], '>')
 			if end < 0 {
@@ -85,8 +85,8 @@ func HTML(raw string, max int) (string, error) {
 				next = len(raw) - i
 			}
 			chunk := decodeEntities(raw[i : i+next])
-			if b.Len()+len(chunk) > max {
-				cut := max - b.Len()
+			if b.Len()+len(chunk) > limit {
+				cut := limit - b.Len()
 				for cut > 0 && !utf8.RuneStart(chunk[cut]) {
 					cut--
 				}
@@ -130,24 +130,24 @@ func decodeEntities(s string) string {
 
 // Docx reads paragraph text from a docx zip. It refuses a zip with too many
 // entries, a path that escapes, an entry whose compression ratio looks like a
-// zip bomb, or an uncompressed size above max.
-func Docx(raw []byte, max int) (string, error) {
-	return docx(raw, max, false)
+// zip bomb, or an uncompressed size above limit.
+func Docx(raw []byte, limit int) (string, error) {
+	return docx(raw, limit, false)
 }
 
 // DocxMarkdown is Docx with light structure: a paragraph styled Title or
 // HeadingN becomes an ATX heading and a numbered or bulleted paragraph becomes
 // a list item. Every other rule, bound and refusal is the same as Docx.
 // Paragraph text is returned as is; the caller escapes Markdown.
-func DocxMarkdown(raw []byte, max int) (string, error) {
-	return docx(raw, max, true)
+func DocxMarkdown(raw []byte, limit int) (string, error) {
+	return docx(raw, limit, true)
 }
 
-func docx(raw []byte, max int, markdown bool) (string, error) {
-	if max <= 0 {
-		max = DefaultMax
+func docx(raw []byte, limit int, markdown bool) (string, error) {
+	if limit <= 0 {
+		limit = DefaultMax
 	}
-	if len(raw) > max {
+	if len(raw) > limit {
 		return "", reject("docx")
 	}
 	zr, err := zip.NewReader(bytes.NewReader(raw), int64(len(raw)))
@@ -162,14 +162,14 @@ func docx(raw []byte, max int, markdown bool) (string, error) {
 		if !docxName.MatchString(f.Name) || strings.Contains(f.Name, "..") {
 			continue
 		}
-		if f.UncompressedSize64 > uint64(max) || (len(f.Name) > 0 && f.CompressedSize64 > 0 && f.UncompressedSize64/f.CompressedSize64 > maxDocxRatio) {
+		if f.UncompressedSize64 > uint64(limit) || (len(f.Name) > 0 && f.CompressedSize64 > 0 && f.UncompressedSize64/f.CompressedSize64 > maxDocxRatio) {
 			return "", reject("docx size")
 		}
 		rc, err := f.Open()
 		if err != nil {
 			return "", reject("docx")
 		}
-		chunk, err := readLimited(rc, max-b.Len())
+		chunk, err := readLimited(rc, limit-b.Len())
 		_ = rc.Close()
 		if err != nil {
 			return "", err
@@ -180,7 +180,7 @@ func docx(raw []byte, max int, markdown bool) (string, error) {
 		}
 		b.WriteString(text)
 		b.WriteByte('\n')
-		if b.Len() >= max {
+		if b.Len() >= limit {
 			break
 		}
 	}
@@ -363,7 +363,7 @@ func hexVal(c byte) (byte, bool) {
 // PDF pulls the text shown by Tj, TJ, ' and " in a small PDF. A file with
 // script, launch, embedded-file, external-file or encryption markers is
 // refused. Every stream is classified by every /Filter in its dictionary
-// region: Flate streams must inflate cleanly within max bytes in total, and a
+// region: Flate streams must inflate cleanly within limit bytes in total, and a
 // PNG or TIFF predictor is undone and both forms are scanned; image-only
 // filters (DCT, JPX, CCITTFax, JBIG2) are skipped on an image XObject only;
 // unfiltered streams are read as they are. Any other filter, an indirect
@@ -372,11 +372,11 @@ func hexVal(c byte) (byte, bool) {
 // could not be scanned. Strings are read as single bytes: CID fonts and
 // ToUnicode maps are not interpreted, and a string that is not clean text is
 // dropped.
-func PDF(raw []byte, max int) (string, error) {
-	if max <= 0 {
-		max = DefaultMax
+func PDF(raw []byte, limit int) (string, error) {
+	if limit <= 0 {
+		limit = DefaultMax
 	}
-	if len(raw) > max {
+	if len(raw) > limit {
 		return "", reject("pdf")
 	}
 	if pdfUnsafe(raw) {
@@ -384,7 +384,7 @@ func PDF(raw []byte, max int) (string, error) {
 	}
 	payload := raw
 	if bytes.Contains(raw, []byte("stream")) {
-		decoded, err := inflatePDF(raw, max)
+		decoded, err := inflatePDF(raw, limit)
 		if err != nil {
 			return "", err
 		}
@@ -393,7 +393,7 @@ func PDF(raw []byte, max int) (string, error) {
 			return "", reject("unsafe pdf")
 		}
 	}
-	text := pdfText(payload, max)
+	text := pdfText(payload, limit)
 	text = strings.TrimSpace(text)
 	if text == "" {
 		return "", reject("empty pdf")
@@ -422,11 +422,11 @@ var (
 // they are, image streams left out. It is refused when a stream has no
 // endstream, a filter it cannot read or a skippable filter on something that
 // is not an image, when a Flate stream does not inflate cleanly or its
-// predictor parameters cannot be read, when the inflated total passes max,
+// predictor parameters cannot be read, when the inflated total passes limit,
 // when there are more than maxPDFStreams streams, or when streams exist and
 // none yields bytes. The bytes recovered from a broken Flate stream are
 // scanned first, so an unsafe one is reported as such.
-func inflatePDF(raw []byte, max int) ([]byte, error) {
+func inflatePDF(raw []byte, limit int) ([]byte, error) {
 	var out bytes.Buffer
 	rest := raw
 	streams, inflated := 0, 0
@@ -484,7 +484,7 @@ func inflatePDF(raw []byte, max int) ([]byte, error) {
 		// budget, and every layer is scanned.
 		data := chunk
 		for range layers {
-			next, err := inflateStream(data, max-inflated)
+			next, err := inflateStream(data, limit-inflated)
 			if err != nil {
 				if pdfUnsafe(next) {
 					return nil, reject("unsafe pdf")
@@ -1041,16 +1041,16 @@ func inflateStream(chunk []byte, limit int) ([]byte, error) {
 // strings of its array joined (the numbers between them are kerning). Each
 // operator ends a line. A string that is the operand of any other operator,
 // such as a dictionary value, is not written.
-func pdfText(data []byte, max int) string {
+func pdfText(data []byte, limit int) string {
 	var b strings.Builder
 	var operand, arr, lastArr []byte
 	haveOperand, inArr, haveArr := false, false, false
 	emit := func(s []byte) {
-		if len(s) == 0 || b.Len() >= max {
+		if len(s) == 0 || b.Len() >= limit {
 			return
 		}
-		if b.Len()+len(s) > max {
-			cut := max - b.Len()
+		if b.Len()+len(s) > limit {
+			cut := limit - b.Len()
 			for cut > 0 && !utf8.RuneStart(s[cut]) {
 				cut--
 			}
@@ -1059,7 +1059,7 @@ func pdfText(data []byte, max int) string {
 		b.Write(s)
 		b.WriteByte('\n')
 	}
-	for i := 0; i < len(data) && b.Len() < max; {
+	for i := 0; i < len(data) && b.Len() < limit; {
 		c := data[i]
 		switch {
 		case c == '(' || (c == '<' && (i+1 >= len(data) || data[i+1] != '<')):
@@ -1239,15 +1239,15 @@ func pdfCleanText(s []byte) bool {
 	return true
 }
 
-func readLimited(r io.Reader, max int) ([]byte, error) {
-	if max < 0 {
-		max = 0
+func readLimited(r io.Reader, limit int) ([]byte, error) {
+	if limit < 0 {
+		limit = 0
 	}
-	buf, err := io.ReadAll(io.LimitReader(r, int64(max)+1))
+	buf, err := io.ReadAll(io.LimitReader(r, int64(limit)+1))
 	if err != nil {
 		return nil, reject("read")
 	}
-	if len(buf) > max {
+	if len(buf) > limit {
 		return nil, reject("size")
 	}
 	return buf, nil

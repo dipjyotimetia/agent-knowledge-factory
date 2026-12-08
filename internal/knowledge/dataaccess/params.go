@@ -3,7 +3,7 @@ package dataaccess
 import (
 	"math"
 	"regexp"
-	"sort"
+	"slices"
 	"strings"
 )
 
@@ -74,7 +74,7 @@ func (c *schemaCheck) node(n map[string]any, path string, depth int, root bool) 
 	for k := range n {
 		keys = append(keys, k)
 	}
-	sort.Strings(keys)
+	slices.Sort(keys)
 	for _, k := range keys {
 		if !allowedKeywords[k] {
 			name := "?"
@@ -128,7 +128,7 @@ func (c *schemaCheck) only(n map[string]any, path string, allowed ...string) {
 			keys = append(keys, k)
 		}
 	}
-	sort.Strings(keys)
+	slices.Sort(keys)
 	for _, k := range keys {
 		c.add("schema-keyword", path+"."+k, "the keyword does not apply to this type")
 	}
@@ -152,7 +152,7 @@ func (c *schemaCheck) object(n map[string]any, path string, depth int) {
 	for name := range props {
 		names = append(names, name)
 	}
-	sort.Strings(names)
+	slices.Sort(names)
 	for _, name := range names {
 		child := path + ".properties." + name
 		switch {
@@ -324,6 +324,6 @@ func PropertyNames(schema map[string]any) []string {
 		}
 	}
 	walk(schema)
-	sort.Strings(out)
+	slices.Sort(out)
 	return out
 }

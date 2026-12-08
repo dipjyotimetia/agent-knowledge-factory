@@ -1,14 +1,13 @@
 package publication
 
 import (
-	"context"
 	"errors"
 	"testing"
 )
 
 func (f *controlFixture) reconcileOnce(t *testing.T) error {
 	t.Helper()
-	ctx := context.Background()
+	ctx := t.Context()
 	if _, err := f.svc.RequestRelease(ctx, Request{Trigger: "reconcile"}); err != nil {
 		t.Fatal(err)
 	}
@@ -32,7 +31,7 @@ func (f *controlFixture) gateRuns(t *testing.T) (receipts, evaluations, candidat
 // inputs change or an operator resumes.
 func TestReconcileDoesNotRepeatTheGateForAHeldHead(t *testing.T) {
 	f := newControlFixture(t)
-	ctx := context.Background()
+	ctx := t.Context()
 	b := f.publish(t, blueAlpha)
 	if _, err := f.control.Rollback(ctx, f.req(b.Generation, "bad-release", f.base.SHA)); err != nil {
 		t.Fatal(err)
@@ -113,10 +112,10 @@ func TestReconcileDoesNotRepeatTheGateForARejectedHead(t *testing.T) {
 	}
 	r1++
 	// An explicit request still runs the whole gate.
-	if _, err := f.svc.RequestRelease(context.Background(), Request{Trigger: "operator"}); err != nil {
+	if _, err := f.svc.RequestRelease(t.Context(), Request{Trigger: "operator"}); err != nil {
 		t.Fatal(err)
 	}
-	if done, err := f.svc.Process(context.Background()); !done || !errors.Is(err, ErrRejected) {
+	if done, err := f.svc.Process(t.Context()); !done || !errors.Is(err, ErrRejected) {
 		t.Fatalf("operator request: %t %v", done, err)
 	}
 	if r, _, _ := f.gateRuns(t); r != r1+1 {

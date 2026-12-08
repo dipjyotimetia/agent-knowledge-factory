@@ -209,7 +209,7 @@ func Test33BModelProposalsAreLeadsWithoutRank(t *testing.T) {
 	pol := policy(t, rule)
 	it := item("kb://x/wiki", "ledger", "Deduplicate with the field eventId when consuming.", "", contract)
 	quote := "Deduplicate with the field eventId"
-	got, st := claims.ExtractModel(context.Background(), it, pol, fakeModel{out: []claims.Proposal{
+	got, st := claims.ExtractModel(t.Context(), it, pol, fakeModel{out: []claims.Proposal{
 		{Predicate: "dedupe-key", Value: "eventId", Quote: quote, Uncertainty: "low", Rank: 9999},
 		{Predicate: "dedupe-key", Value: "eventId", Quote: "not in the item eventId"},
 		{Predicate: "invented", Value: "eventId", Quote: quote},

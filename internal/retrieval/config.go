@@ -18,6 +18,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strconv"
 	"strings"
@@ -132,17 +133,17 @@ func (c Config) Validate() error {
 		return fmt.Errorf("section bytes must be %d..%d", sections.MinMaxBytes, sections.MaxMaxBytes)
 	}
 	if c.Pool < 10 || c.Pool > 500 {
-		return fmt.Errorf("pool must be 10..500")
+		return errors.New("pool must be 10..500")
 	}
 	// Bounds are written as "inside the range" and negated, so NaN, which
 	// compares false with everything, is refused rather than accepted.
 	if !(c.MinCoverage >= 0 && c.MinCoverage <= 1) {
-		return fmt.Errorf("min coverage must be 0..1")
+		return errors.New("min coverage must be 0..1")
 	}
 	w := c.Weights
 	for _, v := range []float64{w.Lexical, w.Title, w.Identifier, w.Coverage, w.TaskKind, w.Freshness, w.Authority} {
 		if !(v >= 0 && v <= 10) {
-			return fmt.Errorf("weights must be 0..10")
+			return errors.New("weights must be 0..10")
 		}
 	}
 	if c.TextSearchConfig == index.DefaultTextSearchConfig {
@@ -152,10 +153,10 @@ func (c Config) Validate() error {
 		return err
 	}
 	if c.RRFK < 1 || c.RRFK > 1000 {
-		return fmt.Errorf("rrf k must be 1..1000")
+		return errors.New("rrf k must be 1..1000")
 	}
 	if !(c.VectorMinCosine >= -1 && c.VectorMinCosine <= 1) || c.VectorScanCap < 1 || c.VectorScanCap > 5000 {
-		return fmt.Errorf("vector bounds are invalid")
+		return errors.New("vector bounds are invalid")
 	}
 	return nil
 }
@@ -164,10 +165,16 @@ func (c Config) Validate() error {
 // version. A gate receipt binds it, so a receipt does not carry over a change
 // of ranking.
 func (c Config) Digest() string {
-	raw, _ := json.Marshal(struct {
+	raw, err := json.Marshal(struct {
 		Version string `json:"version"`
 		Config
 	}{RankingVersion, c})
+	if err != nil {
+		// Only a non-finite float fails to encode, and Validate refuses those.
+		// Hash the Go syntax instead so two invalid configurations never share
+		// a digest.
+		raw = fmt.Appendf(nil, "invalid/%#v", c)
+	}
 	sum := sha256.Sum256(raw)
 	return hex.EncodeToString(sum[:])
 }

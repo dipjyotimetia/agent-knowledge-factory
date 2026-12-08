@@ -41,7 +41,7 @@ func snapWorkspace(t *testing.T) (*postgres.DB, *postgres.DB, string) {
 	t.Helper()
 	admin, app := testutil.OpenMigrated(t)
 	ws := "snap-" + uuid.NewString()
-	if err := admin.CreateWorkspace(context.Background(), postgres.Workspace{ID: ws, DisplayName: ws}); err != nil {
+	if err := admin.CreateWorkspace(t.Context(), postgres.Workspace{ID: ws, DisplayName: ws}); err != nil {
 		t.Fatal(err)
 	}
 	return admin, app, ws

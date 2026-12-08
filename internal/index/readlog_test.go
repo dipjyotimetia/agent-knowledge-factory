@@ -22,7 +22,7 @@ func TestReadsAreAttributedInQueryLogs(t *testing.T) {
 	reset(t, ws)
 	mustWorkspace(t, admin, postgres.Workspace{ID: ws, DisplayName: "Read log", KnowledgeRepo: "k", KnowledgeRoot: root})
 	svc := index.NewFixture(app)
-	ctx := context.Background()
+	ctx := t.Context()
 	if err := svc.Reindex(ctx, ws, "fixture-sha", root); err != nil {
 		t.Fatal(err)
 	}

@@ -100,6 +100,7 @@ type Feedback struct {
 	ValidUntil    string `json:"valid_until,omitempty"`
 }
 
+// ErrInvalidTraceRef means a gap report's trace_ref is not a valid reference.
 var ErrInvalidTraceRef = errors.New("invalid trace_ref")
 
 // Reasons a gap report field is rejected. They are fixed words: a ReportError

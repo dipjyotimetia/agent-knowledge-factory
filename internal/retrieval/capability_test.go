@@ -59,7 +59,7 @@ func Test34ALegacyItemWithoutSectionsIsServedAndLabelled(t *testing.T) {
 	svc := r.reader(retrieval.DefaultConfig())
 	src := retrieval.PublishedSource(svc, r.ws)
 	e := r.engine(retrieval.ModeSections)
-	ctx := context.Background()
+	ctx := t.Context()
 	indexed, err := e.Search(ctx, src, retrieval.SearchRequest{Query: "retail daily limit"})
 	if err != nil || len(indexed.Results) == 0 || contains(indexed.Results[0].Warnings, "sections-not-indexed") {
 		t.Fatalf("an indexed item: %+v %v", indexed.Results, err)

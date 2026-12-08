@@ -33,7 +33,7 @@ func sourceFixture(t *testing.T) *controlFixture { return sourceFixtureWith(t, n
 // or a mapped proposal.
 func sourceFixtureWith(t *testing.T, extra map[string]string) *controlFixture {
 	t.Helper()
-	ctx := context.Background()
+	ctx := t.Context()
 	svc, files := heldPublicationService(t)
 	forge := svc.Forge.(*publish.Memory)
 	files["beta.md"] = strings.ReplaceAll(files["beta.md"], policyLoc, otherLoc)
@@ -96,7 +96,7 @@ func (f *controlFixture) store() sources.Store {
 
 func (f *controlFixture) allow(t *testing.T, id string, ttl time.Duration) {
 	t.Helper()
-	if err := f.svc.DB.WithWorkspace(context.Background(), f.svc.Workspace, func(ctx context.Context, tx pgx.Tx) error {
+	if err := f.svc.DB.WithWorkspace(t.Context(), f.svc.Workspace, func(ctx context.Context, tx pgx.Tx) error {
 		return sources.SetAllowTx(ctx, tx, f.svc.Workspace, id, "provider", "ok", time.Now().UTC(), time.Now().UTC().Add(ttl))
 	}); err != nil {
 		t.Fatal(err)
@@ -108,7 +108,7 @@ func (f *controlFixture) revoke(t *testing.T, req sources.RevokeRequest) sources
 	if req.Kind == "" {
 		req.Kind, req.Reason, req.Actor, req.Purge = sources.KindOperator, "test-revocation", "ops-alice", true
 	}
-	res, err := f.store().Revoke(context.Background(), req)
+	res, err := f.store().Revoke(t.Context(), req)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -122,7 +122,7 @@ func (f *controlFixture) get(uri string) error {
 
 func (f *controlFixture) hits(t *testing.T) map[string]bool {
 	t.Helper()
-	hits, err := f.svc.Index.Search(context.Background(), f.svc.Workspace, "pipeline protocol", "", 10)
+	hits, err := f.svc.Index.Search(t.Context(), f.svc.Workspace, "pipeline protocol", "", 10)
 	if err != nil {
 		t.Fatalf("search: %v", err)
 	}
@@ -137,7 +137,7 @@ func (f *controlFixture) hits(t *testing.T) map[string]bool {
 func Test31EReleaseInstallsReverseLinks(t *testing.T) {
 	f := sourceFixture(t)
 	base := f.baseline(t)
-	links, err := f.store().LinksFor(context.Background(), base.ReleaseID, "")
+	links, err := f.store().LinksFor(t.Context(), base.ReleaseID, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -159,7 +159,7 @@ func Test31EReleaseInstallsReverseLinks(t *testing.T) {
 	if n := f.count(t, `SELECT count(*) FROM release_source_manifests WHERE workspace_id=$1 AND release_id=$2::uuid AND state='complete'`, base.ReleaseID); n != 1 {
 		t.Fatalf("manifests = %d", n)
 	}
-	items, err := f.store().ItemsFromSource(context.Background(), base.ReleaseID, "policy", "")
+	items, err := f.store().ItemsFromSource(t.Context(), base.ReleaseID, "policy", "")
 	if err != nil || len(items) != 2 {
 		t.Fatalf("items from policy: %v %v", items, err)
 	}
@@ -213,7 +213,7 @@ func Test31ERevocationWhileActiveWithdrawsOnlyAffectedItems(t *testing.T) {
 // call and no cache.
 func Test31EUnknownAndExpiredPermissionDeny(t *testing.T) {
 	f := sourceFixture(t)
-	ctx := context.Background()
+	ctx := t.Context()
 	expire := func(sql string) {
 		t.Helper()
 		if err := f.admin.WithWorkspace(ctx, f.svc.Workspace, func(ctx context.Context, tx pgx.Tx) error {
@@ -263,7 +263,7 @@ func Test31EUnknownAndExpiredPermissionDeny(t *testing.T) {
 // source is rejected with a stable reason.
 func Test31ERevocationFencesStagedPromotion(t *testing.T) {
 	f := sourceFixture(t)
-	ctx := context.Background()
+	ctx := t.Context()
 	before := f.baseline(t)
 	files := f.forge.Files()
 	files["gamma.md"] = strings.ReplaceAll(files["gamma.md"], "`teal`", "`blue`")
@@ -320,7 +320,7 @@ func Test31ERevocationFencesStagedPromotion(t *testing.T) {
 // whether the source or only one object was revoked, and the revoked items
 // stay withdrawn in the release that is active.
 func Test31ERollbackCannotReintroduceRevokedSources(t *testing.T) {
-	ctx := context.Background()
+	ctx := t.Context()
 	t.Run("source", func(t *testing.T) {
 		f := sourceFixture(t)
 		r0 := f.base.SHA
@@ -371,13 +371,13 @@ func Test31ERevokedObjectStaysRevokedForReleasesLinkedLater(t *testing.T) {
 	f := sourceFixture(t)
 	r0 := f.base.SHA
 	f.revoke(t, sources.RevokeRequest{SourceID: "policy", Location: policyLoc, Kind: sources.KindPermissionChange, Reason: "object-permission-change", Actor: "source-sync", Purge: true})
-	if err := f.admin.WithWorkspace(context.Background(), f.svc.Workspace, func(ctx context.Context, tx pgx.Tx) error {
+	if err := f.admin.WithWorkspace(t.Context(), f.svc.Workspace, func(ctx context.Context, tx pgx.Tx) error {
 		_, err := tx.Exec(ctx, `UPDATE source_objects SET state='active' WHERE workspace_id=$1 AND source_id='policy'`, f.svc.Workspace)
 		return err
 	}); err != nil {
 		t.Fatal(err)
 	}
-	_, err := f.control.Rollback(context.Background(), f.req(f.baseline(t).Generation, "incident", r0))
+	_, err := f.control.Rollback(t.Context(), f.req(f.baseline(t).Generation, "incident", r0))
 	if got := targetCode(t, err); got != "source-revoked" {
 		t.Fatalf("rollback to an unlinked release over a revoked object: %q", got)
 	}
@@ -389,7 +389,7 @@ func (f *controlFixture) forgetLinks(t *testing.T, releaseID string) {
 		`DELETE FROM knowledge_source_links WHERE workspace_id=$1 AND release_id=$2::uuid`,
 		`DELETE FROM release_source_manifests WHERE workspace_id=$1 AND release_id=$2::uuid`,
 	} {
-		if err := f.admin.WithWorkspace(context.Background(), f.svc.Workspace, func(ctx context.Context, tx pgx.Tx) error {
+		if err := f.admin.WithWorkspace(t.Context(), f.svc.Workspace, func(ctx context.Context, tx pgx.Tx) error {
 			_, err := tx.Exec(ctx, sql, f.svc.Workspace, releaseID)
 			return err
 		}); err != nil {
@@ -403,7 +403,7 @@ func (f *controlFixture) forgetLinks(t *testing.T, releaseID string) {
 // retrieval is disabled. It is never guessed, and never reconstructed from Git.
 func Test31EIncompleteLinksHoldTheWorkspaceAndDisableRetrieval(t *testing.T) {
 	f := sourceFixture(t)
-	ctx := context.Background()
+	ctx := t.Context()
 	active := f.baseline(t)
 	f.forgetLinks(t, active.ReleaseID)
 	// One item also cites something no registered source claims.

@@ -203,7 +203,7 @@ func Load(root string, opt Options) (*Bundle, error) {
 		}
 		switch name {
 		case "index.md":
-			bundle.readIndex(rel, path, body)
+			bundle.readIndex(rel, body)
 		case "log.md":
 			bundle.readLog(rel, body)
 		default:
@@ -217,8 +217,8 @@ func Load(root string, opt Options) (*Bundle, error) {
 	return bundle, nil
 }
 
-func (b *Bundle) readIndex(rel, path string, raw []byte) {
-	fm, body, has := splitFrontmatter(string(raw))
+func (b *Bundle) readIndex(rel string, raw []byte) {
+	fm, _, has := splitFrontmatter(string(raw))
 	if rel != "index.md" {
 		if has {
 			b.Diagnostics = append(b.Diagnostics, Diagnostic{
@@ -246,8 +246,6 @@ func (b *Bundle) readIndex(rel, path string, raw []byte) {
 	if prefix := scalarString(meta["x-akf-uri-prefix"]); prefix != "" {
 		b.URIPrefix = strings.TrimRight(prefix, "/")
 	}
-	_ = body
-	_ = path
 }
 
 func (b *Bundle) readLog(rel string, raw []byte) {

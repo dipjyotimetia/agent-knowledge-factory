@@ -102,7 +102,7 @@ func TestEmbeddingSimilarityEscalatesAndDoesNotReplaceDetect(t *testing.T) {
 		item("kb://x/b", "ledger", "Callers must not retry with the same key.", ""),
 		item("kb://x/c", "billing", "The status is `open`.", ""))
 	same, _ := claims.Detect(all)
-	extra := claims.Similar(context.Background(), all, closeVec{}, 0.9)
+	extra := claims.Similar(t.Context(), all, closeVec{}, 0.9)
 	if len(same) != 0 {
 		t.Fatalf("must and never are different predicates: %+v", same)
 	}
@@ -112,7 +112,7 @@ func TestEmbeddingSimilarityEscalatesAndDoesNotReplaceDetect(t *testing.T) {
 	if len(extra[0].Targets) != 0 {
 		t.Fatal("similarity is not a correction")
 	}
-	if again := claims.Similar(context.Background(), all, nil, 0); again != nil {
+	if again := claims.Similar(t.Context(), all, nil, 0); again != nil {
 		t.Fatal("nil vectorizer ran")
 	}
 }

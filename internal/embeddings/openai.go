@@ -82,15 +82,10 @@ func (o OpenAICompatible) Embed(ctx context.Context, texts []string) ([][]float3
 	if batch <= 0 {
 		batch = 16
 	}
-	if batch > 64 {
-		batch = 64
-	}
+	batch = min(batch, 64)
 	out := make([][]float32, 0, len(texts))
 	for start := 0; start < len(texts); start += batch {
-		end := start + batch
-		if end > len(texts) {
-			end = len(texts)
-		}
+		end := min(start+batch, len(texts))
 		part, err := o.post(ctx, endpoint, texts[start:end])
 		if err != nil {
 			return nil, err

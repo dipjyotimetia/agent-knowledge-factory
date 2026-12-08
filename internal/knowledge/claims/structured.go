@@ -5,9 +5,11 @@ import "github.com/dipjyotimetia/agent-knowledge-factory/internal/knowledge/life
 // builtin is the structured claim shapes. They run only when the policy asks
 // for them, so a workspace that configured "deduplicate by" and "status is"
 // keeps today's claims until it opts in.
-var builtin []lifecycle.ClaimPattern
+var builtin = mustPreparePatterns()
 
-func init() {
+// mustPreparePatterns compiles the built-in shapes. They are constants, so a
+// failure is a programming error and panics at package initialization.
+func mustPreparePatterns() []lifecycle.ClaimPattern {
 	pol := lifecycle.Policy{Patterns: []lifecycle.ClaimPattern{
 		{ID: "numeric-limit", Predicate: "numeric-limit", Pattern: `(?i)\b(?:at most|no more than|maximum of|limit of|up to)\s+(\d+(?:\.\d+)?)`},
 		{ID: "status-value", Predicate: "status", Pattern: "(?i)\\bstatus is\\s+`([A-Za-z0-9_-]+)`", Normalize: "lower"},
@@ -20,7 +22,7 @@ func init() {
 	if err := pol.Prepare(); err != nil {
 		panic("structured claim patterns: " + err.Error())
 	}
-	builtin = pol.Patterns
+	return pol.Patterns
 }
 
 func builtinPatterns() []lifecycle.ClaimPattern { return builtin }
