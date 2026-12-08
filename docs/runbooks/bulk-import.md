@@ -9,7 +9,12 @@ decision is [ADR 0021](../adr/0021-bulk-import.md).
 The command is an offline converter. It never writes to Git, pushes, opens a
 pull request, calls a model, fetches a URL or runs anything it reads. You
 review the output, commit it on a branch and open a pull request. Publication
-then validates the merged tree like any other change.
+then validates the merged tree like any other change, with one rule for drafts:
+a `status: draft` item that carries `x-akf-import` is not served, so the
+release gate (and the bootstrap release) does not require it to cite an
+authoritative source. Promoting it to `stable` is a change like any other: the
+reviewer adds a registered `sources` entry, or the release is rejected with
+`claim-evidence`.
 
 ## What it does
 

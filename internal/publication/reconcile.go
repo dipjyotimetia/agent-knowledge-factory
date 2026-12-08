@@ -13,6 +13,7 @@ import (
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/curator"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/domain"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/evaluations"
+	"github.com/dipjyotimetia/agent-knowledge-factory/internal/knowledge/okf"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/publish"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
@@ -244,6 +245,11 @@ func (s *Service) checkMergeEvidence(ctx context.Context, base Baseline, head st
 	}
 	for name, body := range files {
 		if body == expected[name] || knownText[body] || name == "index.md" || name == "log.md" {
+			continue
+		}
+		// An import draft is not served: it is grounded when a reviewed
+		// change promotes it to stable, which this check then sees.
+		if concept, _, ok := okf.ParseConcept(name, []byte(body), time.Time{}); ok && importDraft(concept) {
 			continue
 		}
 		edit := curator.Edit{Path: name, Old: expected[name], New: body}

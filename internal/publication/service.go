@@ -20,6 +20,7 @@ import (
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/evaluations"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/index"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/knowledge/dataaccess"
+	"github.com/dipjyotimetia/agent-knowledge-factory/internal/knowledge/importer"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/knowledge/lifecycle"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/knowledge/okf"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/knowledge/skills"
@@ -317,8 +318,11 @@ func (s *Service) evaluate(ctx context.Context, op operation, proposal string, b
 		// At bootstrap every concept must be grounded. A skill that cites
 		// sources must cite an authoritative one; a skill that cites none is
 		// procedure text with no source to ground it, as before.
+		// An ADR 0021 import draft is not served, so it needs no grounding
+		// until a reviewed change promotes it to stable.
 		isSkill := i >= conceptCount
-		if base.ReleaseID == "" && !grounded && (!isSkill || len(list) > 0) {
+		exempt := (isSkill && len(list) == 0) || (!isSkill && importDraft(bundle.Concepts[i]))
+		if base.ReleaseID == "" && !grounded && !exempt {
 			return reject("claim-evidence")
 		}
 	}
@@ -429,6 +433,18 @@ func (s *Service) evaluate(ctx context.Context, op operation, proposal string, b
 	}
 	keep = op.retain || (op.id != "" && op.trigger != "pr-head")
 	return receipt, nil
+}
+
+// importDraft reports whether a concept is an ADR 0021 bulk-import draft:
+// status draft with the importer's provenance block. A draft is never served,
+// so the release gate does not require it to be grounded. Promoting it to
+// stable is a change like any other and must be grounded then.
+func importDraft(c okf.Concept) bool {
+	if c.Status != importer.Status || c.StatusUnknown {
+		return false
+	}
+	_, ok := c.Extensions[importer.KeyImport].(map[string]any)
+	return ok
 }
 
 // recordPublishEval stores the gate result for this publish. The proposal
