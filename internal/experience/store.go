@@ -464,6 +464,14 @@ func attachRefs(ctx context.Context, tx pgx.Tx, workspace string, events []Store
 	return rows.Err()
 }
 
+// ReduceRunTx recomputes one run summary from the run's stored events in the
+// caller's transaction. Erasure calls it after scrubbing event attributes, so
+// the summary holds what a later reduction of the same events would. A run
+// with no events left is not written.
+func ReduceRunTx(ctx context.Context, tx pgx.Tx, workspace, actor, run string, now time.Time) error {
+	return reduceRun(ctx, tx, workspace, actor, run, now)
+}
+
 func reduceRun(ctx context.Context, tx pgx.Tx, workspace, actor, run string, now time.Time) error {
 	events, err := loadEvents(ctx, tx, workspace, `SELECT `+eventColumns+` FROM experience_events e WHERE e.workspace_id=$1 AND e.run_id=$2 AND e.actor_id=$3`,
 		workspace, run, actor)

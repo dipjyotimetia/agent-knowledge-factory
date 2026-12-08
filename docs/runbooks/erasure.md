@@ -13,16 +13,19 @@ One transaction:
 | Target | Effect |
 |---|---|
 | source object | Revokes the object through the source revocation path (links revoked for every release, object recorded as revoked, generation advanced, snapshot bodies purged, gap provenance resting on them rejected). Deletes embeddings of sections of items that cite it and curator payloads of attempts that used its snapshots. |
-| term | Empties snapshot bodies that contain it (purge receipt `erasure`), deletes query logs, traces and curator payloads that contain it, removes feedback text that contains it, clears the correction text and attributes of experience events that contain it (the event itself is kept; only the operator role may change it), deletes embeddings of sections that contain it. |
+| term | Empties snapshot bodies that contain it (purge receipt `erasure`), deletes query logs, traces and curator payloads that contain it, removes feedback text that contains it, clears the correction text and attributes of experience events that contain it (the event itself is kept; only the operator role may change it), reduces the run summaries of those runs again from the scrubbed events (start attributes become `unknown`, the check reference is removed and the outcome falls back to the agent-reported one), scrubs the same summary columns in place for a run whose events are already gone, deletes embeddings of sections that contain it. |
 
 Matching is case-insensitive substring matching on the stored text (JSON text for
-payloads). A term must be at least 4 characters. An erasure that matches more than
+curator payloads and traces). Experience event attributes are matched on their
+values only, not their names, so a term such as `model` or `version` does not
+match every event. A term must be at least 4 characters. An erasure that matches more than
 10,000 rows of one table is refused and changes nothing: narrow the term.
 
 It then records an `erasure_requests` row and an `erasure-applied` audit event.
 The row holds the kind, a per-row salt, `sha256(salt || kind || 0x1f || value)`
 (the term lower-cased; a source object as `source_id 0x1f location`), the reason
-code, the actor, the row keys it touched (ids and section digests) and counts. It
+code, the actor, the row keys it touched (ids, run ids of scrubbed run summaries
+and section digests) and counts. It
 never holds the value. Ledger rows are immutable except `reapplied_at`, which only the operator role sets, and are never deleted.
 The digest lets someone who already knows the value confirm it was erased; a
 short or guessable value can be confirmed by brute force, so treat the ledger as
@@ -92,6 +95,7 @@ kfactory erasure apply --config <config> --workspace <id> --file erasure-ledger.
 ```
 
 `apply` inserts any missing ledger rows (same ids and digests), deletes or
-scrubs the recorded row keys again and, for a source object, finds the object
+scrubs the recorded row keys again (run summaries are reduced again after their
+events are scrubbed; only summaries that changed are counted) and, for a source object, finds the object
 whose salted digest matches and revokes it again. It is idempotent and audited
 (`erasure-reapplied`). It does not need the original value.
