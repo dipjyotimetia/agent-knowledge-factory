@@ -1,7 +1,8 @@
 // Package frontmatter splits and decodes the YAML frontmatter of a Markdown
-// file. The OKF bundle reader and the Agent Skills reader share it, so the two
-// cannot disagree about where frontmatter ends or what YAML it may hold. It
-// decodes data only: no tag is resolved to code and nothing is executed.
+// file. The OKF bundle reader, the Agent Skills reader, the curator and the
+// data-access renderer share it, so they cannot disagree about where
+// frontmatter starts or ends or what YAML it may hold. It decodes data only:
+// no tag is resolved to code and nothing is executed.
 package frontmatter
 
 import (
@@ -10,69 +11,81 @@ import (
 	"gopkg.in/yaml.v3"
 )
 
-// Opens reports whether text starts with a frontmatter delimiter line. A
-// leading UTF-8 byte order mark and blank lines before the delimiter are
-// tolerated: an editor that adds either must not turn a concept into an
-// untyped file that silently leaves the release.
+const bom = "\ufeff"
+
+// Opens reports whether text starts a frontmatter block: a "---" line at the
+// start, after an optional UTF-8 byte order mark. Such a block that is never
+// closed is an error to the bundle reader. Blank lines before the delimiter
+// are tolerated too, so an editor that adds them does not turn a concept into
+// an untyped file, but only when the block is closed: after blank lines an
+// unclosed "---" is a horizontal rule, not frontmatter.
 func Opens(text string) bool {
-	return opens(skipLead(text))
+	if opens(strings.TrimPrefix(text, bom)) {
+		return true
+	}
+	_, _, _, ok := Bounds(text)
+	return ok
 }
 
 func opens(text string) bool {
 	return strings.HasPrefix(text, "---\n") || strings.HasPrefix(text, "---\r\n")
 }
 
-// skipLead drops a leading byte order mark and, when a delimiter line follows
-// them, any blank lines before it. Text that does not then open frontmatter
-// is returned without the byte order mark only.
-func skipLead(text string) string {
-	text = strings.TrimPrefix(text, "\ufeff")
-	rest := text
-	for {
-		end := strings.IndexByte(rest, '\n')
-		if end < 0 || strings.TrimRight(rest[:end], " \t\r") != "" {
-			break
+// Bounds locates the frontmatter of text by byte offsets into text itself, so
+// a caller that verifies spans against the stored bytes keeps exact offsets.
+// The frontmatter lines are text[fmStart:fmEnd] (fmEnd is the start of the
+// closing "---" line, so the last line keeps its newline) and the body is
+// text[bodyStart:], always a suffix of text. ok is false when text has no
+// closed frontmatter block.
+func Bounds(text string) (fmStart, fmEnd, bodyStart int, ok bool) {
+	lead := 0
+	if strings.HasPrefix(text, bom) {
+		lead = len(bom)
+	}
+	rest := text[lead:]
+	if !opens(rest) {
+		for {
+			end := strings.IndexByte(rest, '\n')
+			if end < 0 || strings.TrimRight(rest[:end], " \t\r") != "" {
+				break
+			}
+			lead += end + 1
+			rest = rest[end+1:]
 		}
-		rest = rest[end+1:]
+		if !opens(rest) {
+			return 0, 0, 0, false
+		}
 	}
-	if opens(rest) {
-		return rest
-	}
-	return text
-}
-
-// Split returns the frontmatter and the body of text. has is false when text
-// does not open with a "---" line (after an optional byte order mark and
-// blank lines) or the block is never closed. The closing "---" line may end in
-// "\n", "\r\n" or the end of the file.
-func Split(text string) (fm, body string, has bool) {
-	if !Opens(text) {
-		return "", text, false
-	}
-	text = skipLead(text)
-	start := strings.IndexByte(text, '\n') + 1
-	for pos := start; pos <= len(text); {
-		end := strings.IndexByte(text[pos:], '\n')
-		next := len(text) + 1
-		line := text[pos:]
+	start := strings.IndexByte(rest, '\n') + 1
+	for pos := start; pos <= len(rest); {
+		end := strings.IndexByte(rest[pos:], '\n')
+		next := len(rest)
+		line := rest[pos:]
 		if end >= 0 {
-			line = text[pos : pos+end]
+			line = rest[pos : pos+end]
 			next = pos + end + 1
 		}
 		if strings.TrimSuffix(line, "\r") == "---" {
-			fm = text[start:pos]
-			fm = strings.TrimSuffix(strings.TrimSuffix(fm, "\n"), "\r")
-			if next > len(text) {
-				return fm, "", true
-			}
-			return fm, text[next:], true
+			return lead + start, lead + pos, lead + next, true
 		}
 		if end < 0 {
 			break
 		}
 		pos = next
 	}
-	return "", text, false
+	return 0, 0, 0, false
+}
+
+// Split returns the frontmatter and the body of text. has is false when text
+// has no closed frontmatter block (see Opens); body is then text unchanged.
+// The closing "---" line may end in "\n", "\r\n" or the end of the file.
+func Split(text string) (fm, body string, has bool) {
+	fmStart, fmEnd, bodyStart, ok := Bounds(text)
+	if !ok {
+		return "", text, false
+	}
+	fm = strings.TrimSuffix(strings.TrimSuffix(text[fmStart:fmEnd], "\n"), "\r")
+	return fm, text[bodyStart:], true
 }
 
 // Parse decodes frontmatter that must be a YAML mapping. It refuses duplicate

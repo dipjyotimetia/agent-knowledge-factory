@@ -179,6 +179,24 @@ func TestHeadingClosingSequence(t *testing.T) {
 	}
 }
 
+// A backtick run indented four or more spaces is indented code, not a fence
+// opener or closer (CommonMark allows at most three spaces), so a heading
+// after it is still a heading, and inside a fence it does not close it.
+func TestSplitIgnoresDeeplyIndentedFenceLines(t *testing.T) {
+	for _, body := range []string{
+		"# Run\n\n    ```\n    code\n\n# After\n\ntext\n",
+		"# Run\n\n   ```sh\n    ```\n# not a heading\n```\n\n# After\n\ntext\n",
+	} {
+		var paths []string
+		for _, s := range Split(body, 0) {
+			paths = append(paths, s.HeadingPath)
+		}
+		if strings.Join(paths, "|") != "Run|After" {
+			t.Fatalf("%q: heading paths = %q", body, paths)
+		}
+	}
+}
+
 // A fence closes only on the marker that opened it: "~~~" inside a backtick
 // block is code, and a heading-like line after it is still code.
 func TestSplitTracksTheFenceMarker(t *testing.T) {

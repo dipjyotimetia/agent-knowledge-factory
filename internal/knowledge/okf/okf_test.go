@@ -199,6 +199,37 @@ func TestBOMAndLeadingBlankLinesKeepTheConcept(t *testing.T) {
 	}
 }
 
+// A note that starts with blank lines and a "---" horizontal rule that is
+// never closed has no frontmatter: it is a warning, not an unclosed block that
+// fails the bundle. At byte 0 an unclosed delimiter is still an error.
+func TestLeadingRuleAfterBlankLinesIsNotFrontmatter(t *testing.T) {
+	root := t.TempDir()
+	mustWrite(t, filepath.Join(root, "index.md"), "---\nokf_version: \"0.3\"\n---\n\n# Index\n")
+	mustWrite(t, filepath.Join(root, "notes.md"), "\n\n---\n\nSome notes under a rule.\n")
+	bundle, err := okf.Load(root, okf.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bundle.Conformant() {
+		t.Fatalf("a leading rule failed the bundle: %+v", bundle.Diagnostics)
+	}
+	warned := false
+	for _, d := range bundle.Diagnostics {
+		warned = warned || (d.Path == "notes.md" && d.Severity == okf.SeverityWarning)
+	}
+	if !warned {
+		t.Fatalf("no warning for the untyped note: %+v", bundle.Diagnostics)
+	}
+	mustWrite(t, filepath.Join(root, "broken.md"), "---\ntype: Note\n\nNever closed.\n")
+	bundle, err = okf.Load(root, okf.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if bundle.Conformant() {
+		t.Fatal("an unclosed block at byte 0 was accepted")
+	}
+}
+
 func concept(t *testing.T, bundle *okf.Bundle, id string) okf.Concept {
 	t.Helper()
 	for _, c := range bundle.Concepts {

@@ -649,4 +649,14 @@ func TestRenderedPageRoundTripsAndKeepsTheContract(t *testing.T) {
 	if dataaccess.StripBlock(body, "data_access") != body {
 		t.Fatal("a body line was treated as frontmatter")
 	}
+	// A page saved with a byte order mark is read as the bundle reader reads
+	// it, and the range is an offset into the stored bytes.
+	bom := "\ufeff" + text
+	start, end, ok = dataaccess.Block(bom, "data_access")
+	if !ok || bom[start:end] != text[start-3:end-3] {
+		t.Fatalf("block range with a byte order mark is wrong: %v %q", ok, bom[start:end])
+	}
+	if stripped := dataaccess.StripBlock(bom, "data_access"); !strings.HasPrefix(stripped, "\ufeff---\n") || strings.Contains(stripped, "kafka.consume") {
+		t.Fatalf("the contract block was not stripped from a page with a byte order mark:\n%s", stripped)
+	}
 }

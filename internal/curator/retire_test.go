@@ -15,6 +15,27 @@ func conceptPage() string {
 	return "---\ntype: Reference\ntitle: Payment limits\ndescription: The 2024 limit.\nstatus: stable\nx-akf-owner: payments\n---\n\nA payment above the limit is rejected.\n"
 }
 
+// A page saved with a byte order mark is read through the shared frontmatter
+// reader everywhere the curator looks at frontmatter, and offsets stay offsets
+// into the stored bytes.
+func TestFrontmatterWithByteOrderMark(t *testing.T) {
+	doc := "\xef\xbb\xbf" + conceptPage()
+	if got := frontScalar(doc, "title"); got != "Payment limits" {
+		t.Fatalf("title = %q", got)
+	}
+	if got := frontmatter(doc)["x-akf-owner"]; got != "payments" {
+		t.Fatalf("owner = %q", got)
+	}
+	at := strings.Index(doc, "status: stable")
+	if !frontSentences(doc, "status: stable\n", at)["status: stable"] {
+		t.Fatal("a frontmatter line was not recognised at its stored offset")
+	}
+	body := strings.Index(doc, "A payment above")
+	if len(frontSentences(doc, "A payment above the limit is rejected.\n", body)) != 0 {
+		t.Fatal("a body line was treated as frontmatter")
+	}
+}
+
 func skillPage() string {
 	return "---\nname: payment-retry\ndescription: Retry a payment after a transient failure.\n---\n\n# Steps\n\n1. Read the receipt.\n"
 }

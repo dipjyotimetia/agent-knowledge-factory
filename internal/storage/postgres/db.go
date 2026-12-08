@@ -458,36 +458,68 @@ type Workspace struct {
 }
 
 // EnsureWorkspace creates the workspace, or confirms that the stored one
-// names the same knowledge repository and root. It reports whether a row was
-// created. `kfactory init` runs on every install and upgrade, so a workspace
-// that already exists is not an error; one that points somewhere else is.
-func (db *DB) EnsureWorkspace(ctx context.Context, ws Workspace) (bool, error) {
+// names the same knowledge repository (compared case-insensitively, as
+// publication does) and root. It reports whether a row was created.
+// `kfactory init` runs on every install and upgrade, so a workspace that
+// already exists is not an error; one that points somewhere else is.
+//
+// On an existing workspace it applies a changed display name, and a changed
+// retention window when ws.RetentionDays is set (zero keeps the stored one),
+// and returns one line per change ("retention_days 30 -> 90"). It never
+// changes the repository, root, published pointer or any control state. A
+// legal hold does not block the change: while it is set, retention deletes
+// nothing whatever the window.
+func (db *DB) EnsureWorkspace(ctx context.Context, ws Workspace) (created bool, changed []string, err error) {
 	if !db.Installer {
-		return false, errors.New("create workspace requires the installer database connection")
+		return false, nil, errors.New("create workspace requires the installer database connection")
 	}
-	if ws.RetentionDays == 0 {
-		ws.RetentionDays = 30
+	retention := ws.RetentionDays
+	if retention == 0 {
+		retention = 30
 	}
-	tag, err := db.pool.Exec(ctx, `
-		INSERT INTO workspaces (
-			id, display_name, knowledge_repo, knowledge_root, published_sha, retention_days
-		) VALUES ($1, $2, $3, $4, $5, $6)
-		ON CONFLICT (id) DO NOTHING
-	`, ws.ID, ws.DisplayName, ws.KnowledgeRepo, ws.KnowledgeRoot, ws.PublishedSHA, ws.RetentionDays)
+	err = pgx.BeginFunc(ctx, db.pool, func(tx pgx.Tx) error {
+		tag, err := tx.Exec(ctx, `
+			INSERT INTO workspaces (
+				id, display_name, knowledge_repo, knowledge_root, published_sha, retention_days
+			) VALUES ($1, $2, $3, $4, $5, $6)
+			ON CONFLICT (id) DO NOTHING
+		`, ws.ID, ws.DisplayName, ws.KnowledgeRepo, ws.KnowledgeRoot, ws.PublishedSHA, retention)
+		if err != nil {
+			return fmt.Errorf("insert workspace: %w", err)
+		}
+		if tag.RowsAffected() == 1 {
+			created = true
+			return nil
+		}
+		var repo, root, display string
+		var days int
+		if err := tx.QueryRow(ctx, `SELECT knowledge_repo, knowledge_root, display_name, retention_days FROM workspaces WHERE id = $1 FOR UPDATE`,
+			ws.ID).Scan(&repo, &root, &display, &days); err != nil {
+			return fmt.Errorf("read workspace: %w", err)
+		}
+		if !strings.EqualFold(repo, ws.KnowledgeRepo) || root != ws.KnowledgeRoot {
+			return fmt.Errorf("workspace %s already exists with knowledge repository %q and root %q; the configuration names %q and %q", ws.ID, repo, root, ws.KnowledgeRepo, ws.KnowledgeRoot)
+		}
+		if ws.DisplayName != "" && ws.DisplayName != display {
+			changed = append(changed, fmt.Sprintf("display_name %q -> %q", display, ws.DisplayName))
+			display = ws.DisplayName
+		}
+		if ws.RetentionDays != 0 && ws.RetentionDays != days {
+			changed = append(changed, fmt.Sprintf("retention_days %d -> %d", days, ws.RetentionDays))
+			days = ws.RetentionDays
+		}
+		if len(changed) == 0 {
+			return nil
+		}
+		if _, err := tx.Exec(ctx, `UPDATE workspaces SET display_name = $2, retention_days = $3 WHERE id = $1`, ws.ID, display, days); err != nil {
+			return fmt.Errorf("update workspace: %w", err)
+		}
+		return nil
+	})
 	if err != nil {
-		return false, fmt.Errorf("insert workspace: %w", err)
+		return false, nil, err
 	}
-	if tag.RowsAffected() == 1 {
-		return true, nil
-	}
-	var repo, root string
-	if err := db.pool.QueryRow(ctx, `SELECT knowledge_repo, knowledge_root FROM workspaces WHERE id = $1`, ws.ID).Scan(&repo, &root); err != nil {
-		return false, fmt.Errorf("read workspace: %w", err)
-	}
-	if repo != ws.KnowledgeRepo || root != ws.KnowledgeRoot {
-		return false, fmt.Errorf("workspace %s already exists with knowledge repository %q and root %q; the configuration names %q and %q", ws.ID, repo, root, ws.KnowledgeRepo, ws.KnowledgeRoot)
-	}
-	return false, nil
+	return created, changed, nil
 }
 
 // CreateWorkspace inserts a tenant. Only the installer connection may call it.

@@ -113,7 +113,7 @@ func newInit() *cobra.Command {
 			if repo == "" {
 				repo = "knowledge-" + id
 			}
-			created, err := db.EnsureWorkspace(ctx, postgres.Workspace{
+			created, changed, err := db.EnsureWorkspace(ctx, postgres.Workspace{
 				ID:            id,
 				DisplayName:   display,
 				KnowledgeRepo: repo,
@@ -124,6 +124,10 @@ func newInit() *cobra.Command {
 				return err
 			}
 			if !created {
+				if len(changed) > 0 {
+					fmt.Fprintf(cmd.OutOrStdout(), "workspace %s already initialized; updated %s\n", id, strings.Join(changed, ", "))
+					return nil
+				}
 				fmt.Fprintf(cmd.OutOrStdout(), "workspace %s already initialized\n", id)
 				return nil
 			}

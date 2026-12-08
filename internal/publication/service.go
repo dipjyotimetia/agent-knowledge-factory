@@ -715,11 +715,16 @@ func (s *Service) process(ctx context.Context, op operation) error {
 }
 
 // reconcileRecheck is how long a scheduled reconcile reuses an earlier
-// terminal result for the same head and inputs. Inputs the receipt does not
-// bind (source registrations, fetched evidence, review dates) are picked up at
-// most this late; an operator release request, a push or a resume evaluates at
-// once.
-const reconcileRecheck = 6 * time.Hour
+// passed-while-held result for the same head and inputs. A rejection is
+// reused for reconcileRecheckRejected only, because a head rejected while
+// evidence was briefly unavailable (source-access, claim-evidence) should heal
+// soon. Inputs the receipt does not bind (source registrations, fetched
+// evidence, review dates) are picked up at most this late; an operator release
+// request, a push or a resume evaluates at once.
+const (
+	reconcileRecheck         = 6 * time.Hour
+	reconcileRecheckRejected = 30 * time.Minute
+)
 
 // alreadyEvaluated ends a scheduled reconcile without running the release gate
 // again when a recent receipt for the same head, baseline, generation, policy,
@@ -737,13 +742,14 @@ func (s *Service) alreadyEvaluated(ctx context.Context, base Baseline, head stri
 		dataset = ""
 	}
 	var outcome string
+	var recent bool
 	err = s.DB.WithWorkspace(ctx, s.Workspace, func(ctx context.Context, tx pgx.Tx) error {
-		return tx.QueryRow(ctx, `SELECT outcome FROM publication_receipts WHERE workspace_id=$1
+		return tx.QueryRow(ctx, `SELECT outcome, created_at > now() - make_interval(secs => $9) FROM publication_receipts WHERE workspace_id=$1
             AND operation_id IS NOT NULL AND proposal_id IS NULL AND git_sha=$2 AND baseline_sha=$3 AND generation=$4
             AND policy_digest=$5 AND dataset_digest=$6 AND evaluator_digest=$7
             AND created_at > now() - make_interval(secs => $8)
             ORDER BY created_at DESC LIMIT 1`, s.Workspace, head, base.SHA, base.Generation, s.PolicyDigest, dataset,
-			s.evaluator(), reconcileRecheck.Seconds()).Scan(&outcome)
+			s.evaluator(), reconcileRecheck.Seconds(), reconcileRecheckRejected.Seconds()).Scan(&outcome, &recent)
 	})
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil
@@ -752,7 +758,7 @@ func (s *Service) alreadyEvaluated(ctx context.Context, base Baseline, head stri
 		return err
 	}
 	switch {
-	case outcome == "rejected":
+	case outcome == "rejected" && recent:
 		return fmt.Errorf("%w: head already rejected with these inputs", ErrRejected)
 	case outcome == "passed" && base.Held:
 		return fmt.Errorf("%w: head already validated", ErrHeld)

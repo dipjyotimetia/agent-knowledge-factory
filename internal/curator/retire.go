@@ -7,6 +7,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	fmtext "github.com/dipjyotimetia/agent-knowledge-factory/internal/knowledge/frontmatter"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/policy"
 )
 
@@ -223,16 +224,16 @@ func frontScalar(doc, key string) string {
 	return ""
 }
 
-func splitFront(doc string) (string, string, bool) {
-	if !strings.HasPrefix(doc, "---\n") {
-		return "", doc, false
+// splitFront returns the frontmatter lines of doc and the byte offset in doc
+// just past the closing "---", through the shared frontmatter reader, so a
+// byte order mark or blank lines before the block are handled as everywhere
+// else and offsets stay offsets into the stored bytes.
+func splitFront(doc string) (fm string, end int, ok bool) {
+	start, stop, _, ok := fmtext.Bounds(doc)
+	if !ok {
+		return "", 0, false
 	}
-	rest := doc[4:]
-	end := strings.Index(rest, "\n---")
-	if end < 0 {
-		return "", doc, false
-	}
-	return rest[:end], rest[end+4:], true
+	return doc[start:stop], stop + len("---"), true
 }
 
 func unquoteYAML(v string) string {
