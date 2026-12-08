@@ -42,6 +42,20 @@ curl --fail --silent --show-error http://localhost:8080/healthz
 
 The stack starts `factoryd`, `factory-worker`, Temporal, and the databases. Temporal UI is at <http://localhost:8088>. See the [local development runbook](docs/runbooks/local-development.md) to initialize the workspace, attach an MCP client, and stop the stack.
 
+Compose has no GitHub credentials, so it cannot publish knowledge and search answers 503 until something is published. To see the whole loop without GitHub, run the [banking demo](#banking-demo) tests below; they use an in-memory forge.
+
+### First search on a real installation
+
+Search returns only a published release, and every new workspace starts held. The path from nothing to an agent's first search:
+
+1. PostgreSQL with the `vector` and `pg_trgm` extensions, the `akf_app` runtime role and an installer role.
+2. Temporal, reachable from the factory.
+3. A GitHub knowledge repository, a GitHub App installed on it, and a default-branch ruleset the App cannot bypass ([GitHub App runbook](docs/runbooks/github-app.md)).
+4. Install the chart, or run the binaries, with the workspace id, the repository and the App credentials. The migration job runs `kfactory init` ([install on Kubernetes](docs/runbooks/install-kubernetes.md)).
+5. `kfactory index --bootstrap` queues a held bootstrap. The worker validates the default branch.
+6. An operator inspects the receipt and runs `kfactory publication resume` from a workstation ([publication runbook](docs/runbooks/publication.md)).
+7. An agent searches with its bearer token: `GET /v1/search?q=...`, or `knowledge.search` over MCP.
+
 For local builds and tests, the repository uses Go 1.27.4 in CI, PostgreSQL 19 with pgvector for integration tests, and golangci-lint v2.15.0 for linting. After configuring the test database as described in the runbook, run `make test`. Use `make build` to build the three binaries into `bin/`.
 
 ## Banking demo
@@ -64,6 +78,8 @@ The [documentation index](docs/README.md) lists every guide and runbook by area.
 
 - [Codebase map](docs/codebase-map.md) for one line per package, and [AGENTS.md](AGENTS.md) for contributor and agent rules.
 - [Operations guide](docs/operations-guide.md) for environment variables, workspace setup, CLI commands, and HTTP endpoints.
+- [Install on Kubernetes](docs/runbooks/install-kubernetes.md) and [upgrade](docs/runbooks/upgrade.md) for the Helm chart in `deployments/helm/akf`.
+- [Contributing](CONTRIBUTING.md), [security policy](SECURITY.md) and the [changelog](CHANGELOG.md).
 - [Bulk import runbook](docs/runbooks/bulk-import.md) to seed a knowledge checkout from existing Markdown, HTML, text, docx and PDF files as draft concepts (`kfactory import`), for review in one pull request.
 - [OpenAPI 3.1 spec](schemas/openapi.yaml) for every `/v1` route, its auth scheme, request and response shapes and the single error shape (`code`, `message`, `request_id`).
 - [Release notifications](docs/runbooks/release-notifications.md) (signed webhooks when a release publishes) and the [review SLA](docs/runbooks/review-sla.md) (escalation of a pull request waiting for review). Both are off unless configured.

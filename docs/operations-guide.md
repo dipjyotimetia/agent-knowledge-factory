@@ -17,7 +17,7 @@ MCP, `POST /v1/gaps` and `kfactory gaps report` store gaps and enqueue canonical
 ## 2. Prerequisites
 
 - Go 1.27.4. The module language version is 1.26.0.
-- PostgreSQL 19 with pgvector for the factory database. `make test` and Compose use Postgres 19. Temporal's own database in Compose is also Postgres 19 ([ADR 0022](adr/0022-postgresql-19-and-ann-recall.md)).
+- PostgreSQL 19 with the `vector` (pgvector) and `pg_trgm` extensions for the factory database. `make test` and Compose use Postgres 19. Temporal's own database in Compose is also Postgres 19 ([ADR 0022](adr/0022-postgresql-19-and-ann-recall.md)). Older versions are untested ([PostgreSQL version](#postgresql-version)).
 - Docker, only for `make dev-up`.
 - golangci-lint v2.15.0 for `make lint`.
 - A separate GitHub repository for approved knowledge. The banking repository `dipjyotimetia/distributed-systems` is read-only evidence. The factory does not write to it.
@@ -144,7 +144,11 @@ go run ./cmd/kfactory init --workspace banking-demo
 
 ### PostgreSQL version
 
-The factory runs on PostgreSQL 19 with pgvector 0.8.7 or later ([ADR 0022](adr/0022-postgresql-19-and-ann-recall.md)). Raise `maintenance_work_mem` before any HNSW rebuild (`REINDEX INDEX CONCURRENTLY knowledge_ann_embeddings_hnsw`).
+The factory runs on PostgreSQL 19 with pgvector 0.8.7 or later ([ADR 0022](adr/0022-postgresql-19-and-ann-recall.md)). PostgreSQL 19 is the only version CI and the release gate test. Older major versions are untested: the schema uses no SQL that only PostgreSQL 19 has, and the full suite has been observed to pass on PostgreSQL 16 with pgvector outside CI, but that is not part of CI and is not a support statement. On an older server the text-search configurations added in 19 (`esperanto`, `estonian`, `polish`) are refused.
+
+The database needs the extensions `vector` (pgvector) and `pg_trgm`. `migrations/001_foundation.sql` runs `CREATE EXTENSION IF NOT EXISTS` for both, so the installer role must be allowed to create them, or an administrator creates them first; `vector` is not a trusted extension. The installer role also creates `akf_operator` without a login when it is missing, and grants `akf_app` to it. `akf_app` must exist before the first migration. The [install runbook](runbooks/install-kubernetes.md#1-postgresql) has the SQL.
+
+Raise `maintenance_work_mem` before any HNSW rebuild (`REINDEX INDEX CONCURRENTLY knowledge_ann_embeddings_hnsw`).
 
 PostgreSQL 19 compresses new TOAST data with LZ4 by default and adds `esperanto`, `estonian` and `polish` to the text-search configurations `SEARCH_TEXT_SEARCH_CONFIG` accepts. Use SCRAM, not MD5, password authentication for the app and operator roles.
 
@@ -231,7 +235,7 @@ export TEMPORAL_TLS_CA=/path/to/ca.pem
 export TEMPORAL_TLS_SERVER_NAME=<frontend-name>
 ```
 
-`TEMPORAL_TLS_CERT` and `TEMPORAL_TLS_KEY` must both be set or both be empty. Those values are file paths. `TEMPORAL_TLS_CA` is a PEM file of CA certificates. `TEMPORAL_TLS_SERVER_NAME` is the TLS server name. `factoryd`, `kfactory`, and `factory-worker` share this dial.
+`TEMPORAL_TLS_CERT` and `TEMPORAL_TLS_KEY` must both be set or both be empty. Those values are file paths. `TEMPORAL_TLS_CA` is a PEM file of CA certificates. `TEMPORAL_TLS_SERVER_NAME` is the TLS server name. `factoryd`, `kfactory`, and `factory-worker` share this dial. factoryd dials at start when `TEMPORAL_ADDRESS` is set and exits if it cannot; without it, reviewer actions answer 503. The Helm chart sets the same Temporal variables on both Deployments (`temporal.*`).
 
 Run one `factory-worker` (or more) against the same task queue, with `AKF_DATABASE_URL`, `AKF_CONFIG`, and the GitHub App environment set. The worker exits if `workspace.knowledge_owner` or `workspace.knowledge_repo` is empty.
 
@@ -262,9 +266,10 @@ Process environment overrides the YAML file passed with `-config`, `--config`, o
 |---|---|---|---|
 | `AKF_CONFIG` | YAML config path | empty, flags still work | `examples/banking/config.yaml` |
 | `AKF_HTTP_ADDR` | HTTP listen address | `:8080`, or `http_addr` in YAML | `:8080` |
-| `AKF_DEV` | Load `dev_tokens` from YAML | off | `1` only on a laptop |
+| `AKF_DEV` | Load `dev_tokens` from YAML and relax the development-only checks (role check, branch ruleset opt-out, loopback hosts, plain-http MCP on loopback). factoryd, factory-worker and kfactory log a warning at startup when it is on | off | `1` only on a laptop |
 | `AKF_WORKSPACE_ID` | The one workspace this process serves. Must equal `workspace.workspace_id` when both are set ([one process per workspace](runbooks/one-workspace.md)) | `workspace.workspace_id` | `banking-demo` |
 | `AKF_LOG_FORMAT` | `json` writes JSON logs to stderr from factoryd and factory-worker. Anything else is text | `text` | `json` |
+| `AKF_LOG_LEVEL` | Lowest level factoryd and factory-worker log: `debug`, `info`, `warn` or `error`. Any other value logs at `info` and the process logs a warning | `info` | `warn` |
 | `OTEL_EXPORTER_OTLP_ENDPOINT` | OTLP/HTTP collector for traces and metrics. Empty disables export. Standard `OTEL_*` variables apply | unset | `http://otel-collector:4318` |
 | `CURATION_INTERVAL` | Go duration of the worker's curation drain schedule | `24h` | `6h` |
 | `AKF_EMBEDDINGS_PROVIDER` | Embeddings provider, `hash` (deterministic, local) or `openai` (OpenAI-compatible). Overrides `embeddings.provider`. Empty disables embeddings | empty | `openai` |
@@ -336,7 +341,7 @@ Process environment overrides the YAML file passed with `-config`, `--config`, o
 | `AKF_MIGRATE_ON_START` | factoryd applies migrations from the installer URL. `0` leaves that to `kfactory init` | `1` | `1` |
 | `AKF_REQUIRE_LIVE` | Test-only. `1` fails a live Temporal test that would otherwise skip | unset | `1` in the CI temporal job |
 
-The Helm chart sets `AKF_HEALTH_ADDR` on the worker (`worker.healthPort`) and points the worker's startup, liveness and readiness probes at it. factoryd's probes use the API port. `worker.replicaCount`, `factoryd.autoscaling`, `*.pdb`, `topologySpread` and per-component `resources` are in `values.yaml`. `metrics.enabled` sets `AKF_METRICS_ADDR` and needs `metrics.tokenSecret`, a secret that holds the scrape token; `metrics.serviceMonitor.enabled` and `metrics.prometheusRule.enabled` install a ServiceMonitor (bearer auth from the same secret) and the alert rules of `deployments/monitoring/prometheus-rules.yaml`. SLOs and alert responses are in [SLOs and alerts](runbooks/slo.md).
+The Helm chart sets `AKF_HEALTH_ADDR` on the worker (`worker.healthPort`) and points the worker's startup, liveness and readiness probes at it. factoryd's probes use the API port, over HTTPS when `factoryd.probeScheme` is `HTTPS` (factoryd terminating TLS with `mcp.http.tls.mode: server`). `logFormat` and `logLevel` set `AKF_LOG_FORMAT` and `AKF_LOG_LEVEL`. `temporal.*` sets the `TEMPORAL_*` variables on factoryd and the worker; factoryd needs them for reviewer actions. `extraVolumes` and `extraVolumeMounts` mount Temporal mTLS files, the MCP TLS certificate or a CA bundle into factoryd, the worker and the migration job. `worker.replicaCount`, `factoryd.autoscaling`, `*.pdb`, `topologySpread`, `ingress`, `serviceAccount`, `imagePullSecrets`, `podAnnotations`, `podLabels` and per-component `resources` are in `values.yaml`. factoryd waits `factoryd.preStopSleepSeconds` (5) before SIGTERM so endpoints drain, within `factoryd.terminationGracePeriodSeconds` (60); the worker's grace period is 120s. The [install runbook](runbooks/install-kubernetes.md) lists the required values. `metrics.enabled` sets `AKF_METRICS_ADDR` and needs `metrics.tokenSecret`, a secret that holds the scrape token; `metrics.serviceMonitor.enabled` and `metrics.prometheusRule.enabled` install a ServiceMonitor (bearer auth from the same secret) and the alert rules of `deployments/monitoring/prometheus-rules.yaml`. SLOs and alert responses are in [SLOs and alerts](runbooks/slo.md).
 
 The Helm chart exposes the embedding key as `AKF_EMBEDDINGS_API_KEY` (from `env.embeddingSecret`). Point the config at it with `embeddings.credential_ref: env:AKF_EMBEDDINGS_API_KEY`; any other `env:NAME` works if the secret provides that name.
 
@@ -488,7 +493,7 @@ curl -s localhost:8080/readyz
 
 `/healthz` and `/readyz` are unauthenticated. `/readyz` fails until Postgres answers.
 
-Compose sets `AKF_DEV=1` and mounts the repo at `/workspace`, with `AKF_CONFIG=/workspace/examples/banking/config.yaml`. The sample dev tokens in that file are `dev-agent-banking` and `dev-curator-banking`. They are refused when `AKF_DEV` is off.
+Compose sets `AKF_DEV=1` and mounts the repo at `/workspace`, with `AKF_CONFIG=/workspace/examples/banking/config.yaml`. The sample dev tokens in that file are `dev-agent-banking` and `dev-curator-banking`. They are refused when `AKF_DEV` is off. The worker also gets `AKF_REQUIRE_BRANCH_RULESET=0` so it becomes ready without a GitHub App; publication cannot read the knowledge repository without one (see the [local development runbook](runbooks/local-development.md#compose)). factoryd and the worker restart until Temporal accepts connections.
 
 Initialize once, from the host, against the published Postgres port:
 
@@ -854,7 +859,7 @@ Workflows: `.github/workflows/ci.yml`, `.github/workflows/security.yml`, `.githu
 |---|---|---|
 | `test` | `ci.yml` | `pgvector/pgvector:pg19` service. golangci-lint v2.15.0, `go vet`, `deadcode` v0.53.0 diffed against `.github/deadcode.allow`, `go test -race -count=1 -p 1 ./...`. `AKF_TEST_ADMIN_DSN` is `postgres://akf:akf@127.0.0.1:5432/akf?sslmode=disable`. |
 | `secrets` | `ci.yml` | gitleaks 8.30.0 `detect --redact --verbose --exit-code 1` on the full history. `.gitleaks.toml` allowlists only the local sample token `dev-agent-banking` in this guide. |
-| `helm` | `ci.yml` | `helm lint` and `helm template` of `deployments/helm/akf`. |
+| `helm` | `ci.yml` | Checks that `deployments/helm/akf/files/prometheus-rules.yaml` is identical to `deployments/monitoring/prometheus-rules.yaml`, runs `helm lint --strict` and `helm template` of `deployments/helm/akf` with `ci/minimal-values.yaml` and with `ci/full-values.yaml` (every optional feature on), and checks that a render without `workspaceId` fails. `make helm-check` runs the same locally. |
 | `sast` | `ci.yml` | gosec v2.30.0, `-fmt text -quiet ./...`. |
 | `sbom` | `ci.yml` | `anchore/sbom-action` SPDX JSON, uploaded as an artifact. |
 | `temporal` | `ci.yml` | Postgres 19 plus Temporal auto-setup 1.29.1 with `DB=postgres12`. Temporal shares the job's Postgres. Waits until port 7233 accepts a connection, then `go test -race -count=1 -p 1 -timeout 30m -run 'Live|Test23RestartDuringBankingReviewAndReplay' ./internal/demo/` with `AKF_REQUIRE_LIVE=1`, which fails the job if a live test skips. |
@@ -870,7 +875,7 @@ Release runs on tags `v*`. A `verify` job first requires the tag to be an ancest
 cosign sign-blob --yes --bundle dist/factoryd.bundle dist/factoryd
 ```
 
-The same form is used for `factory-worker` and `kfactory`. The job has `id-token: write` for keyless signing. Artifacts upload as `factory-binaries`, including the `.bundle` files. The same job builds `deployments/Dockerfile`, pushes `ghcr.io/<repository>:<tag>` with provenance and an SBOM, and signs the image digest with `cosign sign`. The CI SBOM is the SPDX artifact from the `sbom` job, not a file the release job attaches.
+The same form is used for `factory-worker` and `kfactory`. The job also writes `dist/sbom.spdx.json` (SPDX) and `dist/SHA256SUMS`, and signs the checksums the same way. The job has `id-token: write` for keyless signing. The same job builds `deployments/Dockerfile` for linux/amd64 and linux/arm64, pushes `ghcr.io/<repository>:<tag>` with provenance and an SBOM, and signs the image digest with `cosign sign`. It then packages the chart with version `<tag without v>` and appVersion `<tag>` and pushes it to `oci://ghcr.io/<owner>/charts/akf`. Files upload as the `factory-binaries` artifact. A last job, `github-release`, the only one with `contents: write`, attaches them (binaries for linux/amd64, `.bundle` files, `.version` files, checksums, SBOM and the chart archive) to a GitHub Release for the tag. A tag with a `-` is marked a pre-release.
 
 ## 11. Security checklist
 
@@ -898,7 +903,7 @@ These are settings outside this repository that the code checks or depends on. D
 - [ ] Make every static bearer token at least 32 bytes. Shorter tokens are refused unless `AKF_DEV` is on.
 - [ ] Mark the Temporal CI job required after it is green.
 - [ ] For the sandbox workflow, set `RUN_GITHUB_SANDBOX=true`, the App secrets, `SANDBOX_ADMIN_TOKEN`, the Notion and Slack read secrets, and the `SANDBOX_*` repository variables (section 10). `SANDBOX_ADMIN_TOKEN` is not the App token. It closes the trial pull request and deletes the curator branch.
-- [ ] Grant the release workflow packages write so it can push `ghcr.io/<owner>/<repo>:<tag>`.
+- [ ] Grant the release workflow packages write so it can push `ghcr.io/<owner>/<repo>:<tag>` and the chart to `ghcr.io/<owner>/charts/akf`, and allow GitHub Actions to create releases (the `github-release` job uses `contents: write`).
 
 ## 12. Troubleshooting
 
@@ -936,7 +941,7 @@ These are settings outside this repository that the code checks or depends on. D
 
 ## 13. Known limitations and deferred work
 
-Shipped here: a Helm chart (`deployments/helm/akf`: factoryd, factory-worker, a Service, a ConfigMap and a pre-install migration job, with optional PDBs, a factoryd HPA, a metrics Service, ServiceMonitor and PrometheusRule), stdio MCP, the control API, Postgres full text, GitHub, Notion and Slack read-only sources with incremental sync, drift candidates and revocation (KF-31), structured data-access contracts (KF-32), knowledge lifecycle, claim authority and withdrawal (KF-33), configured deterministic extractors plus an optional bounded model investigation (OpenAI-compatible), pull requests without merge, evaluation gates, hash-chained audit, retention, export, and Temporal Cloud API-key or mTLS dialing.
+Shipped here: a Helm chart (`deployments/helm/akf`: factoryd, factory-worker, a Service, a ConfigMap and a pre-install and pre-upgrade migration job, with an optional Ingress, ServiceAccount, PDBs, a factoryd HPA, a metrics Service, ServiceMonitor and PrometheusRule; see the [install](runbooks/install-kubernetes.md) and [upgrade](runbooks/upgrade.md) runbooks), stdio MCP, the control API, Postgres full text, GitHub, Notion and Slack read-only sources with incremental sync, drift candidates and revocation (KF-31), structured data-access contracts (KF-32), knowledge lifecycle, claim authority and withdrawal (KF-33), configured deterministic extractors plus an optional bounded model investigation (OpenAI-compatible), pull requests without merge, evaluation gates, hash-chained audit, retention, export, and Temporal Cloud API-key or mTLS dialing.
 
 OTLP export of traces and metrics is off until `OTEL_EXPORTER_OTLP_ENDPOINT` is set ([one process per workspace](runbooks/one-workspace.md)). Experience import reads a local OTLP/JSON file given with `--file`; there is no collector. Search stays full text unless `SEARCH_MODE` selects another mode (see [Retrieval](runbooks/retrieval.md)). pgvector is required: the baseline migration runs `CREATE EXTENSION vector` and creates `knowledge_ann_embeddings`, so the database must offer the extension (Compose and CI use the `pgvector/pgvector:pg19` image). Lexical search stays the default, and the vector path only answers when an embeddings provider is configured.
 

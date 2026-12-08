@@ -9,18 +9,22 @@ transaction.
   workspaces, audit and read logs, erasure ledger), sources, knowledge index,
   agents and feedback, publication, curation and learning, lifecycle and
   replay, then row-level security. Each file depends only on earlier files.
-  Until the first deployment they may be edited in place, and a table belongs
-  in the file of its subsystem. From the first deployment on, never edit a file
-  that has been merged: each applied file is checksummed, and a changed file
+- The baseline is frozen at the first tagged release, `v0.1.0`. Until that
+  tag exists, 001 to 008 may be edited in place, and a table belongs in the
+  file of its subsystem; anyone running from `main` must recreate their
+  database after such an edit. From `v0.1.0` on, never edit a file that is in
+  a tagged release: each applied file is checksummed, and a changed file
   fails startup with "changed after it was applied".
-- A schema change after the first deployment is a new file with the next
-  number (`009_<name>.sql` after `008_row_level_security.sql`). A name lower
-  than the highest applied one fails as out of order.
+- A schema change after `v0.1.0` is a new file with the next number
+  (`009_<name>.sql` after `008_row_level_security.sql`). A name lower than the
+  highest applied one fails as out of order. The pre-upgrade job applies it
+  while the previous release still serves, so it must be additive (expand,
+  then contract in a later release). See `docs/runbooks/upgrade.md`.
 - Tables with workspace data use row-level security, ENABLEd and FORCEd. The
   app and operator roles are not superusers and do not bypass RLS.
   `008_row_level_security.sql` lists every tenant table of the baseline; before
-  the first deployment add a new one there with its policy, afterwards in the
-  new file that creates it.
+  `v0.1.0` add a new one there with its policy, afterwards in the new file
+  that creates it.
 - Role grants live in Go, in `GrantAppRole` (`internal/storage/postgres/db.go`),
   not in the SQL files. A new table needs a grant there, or the app role
   cannot use it.
