@@ -8,7 +8,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"sort"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/audit"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/curator"
@@ -467,6 +469,33 @@ func (s *Steps) considerStoredAutoMerge(ctx context.Context, proposalID string, 
 	s.considerAutoMerge(ctx, Prepared{PropID: proposalID, Decision: decision, Proposal: prop}, number, head, s.Publication != nil)
 }
 
+// disarmAutoMerge turns GitHub auto-merge off on a pull request a reviewer
+// rejected. It asks the forge with the kill-switch policy, which only ever
+// disables. A disarm, or a failure to disarm, is audited. Nothing is returned:
+// the rejection goes ahead either way.
+func (s *Steps) disarmAutoMerge(ctx context.Context, proposalID string, number int) {
+	if s == nil || number <= 0 {
+		return
+	}
+	if !s.AutoMerge.Enabled && !s.autoMergeArmed(ctx, proposalID) {
+		return
+	}
+	merger, ok := s.Publisher.(nonSkillMerger)
+	if !ok {
+		return
+	}
+	res, err := merger.RequestNonSkillAutoMerge(ctx, publish.AutoMergeRequest{Policy: publish.AutoMergePolicy{Killed: true}, Number: number})
+	switch {
+	case err != nil:
+		res = publish.AutoMergeResult{Action: "refused", Reason: "disarm-failed", Number: number}
+	case res.Action != "disabled":
+		return
+	default:
+		res.Reason = "review-declined"
+	}
+	s.auditAutoMerge(ctx, proposalID, res)
+}
+
 // withdrawnOrQuarantined reads the persisted withdrawals and quarantines and
 // returns a predicate over repository paths. A path is blocked when an active
 // withdrawal names its knowledge URI, when an open quarantine lists it as
@@ -615,7 +644,43 @@ func (s *Steps) reviewNote(ctx context.Context) (string, error) {
 	return "Procedure review. " + summary + "\n\n" + procedureReviewText + "\n\n", nil
 }
 
+// prTitle is "Knowledge: " and the first claim, clipped on a character
+// boundary to the forge's title limit. A title that fits is unchanged, so the
+// request digest of an attempt opened earlier stays the same.
+func prTitle(prop curator.Proposal) string {
+	title := "Knowledge: " + prop.Claims[0].Claim
+	if len(title) <= publish.MaxTitleBytes {
+		return title
+	}
+	return clipUTF8(title, publish.MaxTitleBytes-3) + "..."
+}
+
+// clipUTF8 returns at most n bytes of s without splitting a character.
+func clipUTF8(s string, n int) string {
+	if len(s) <= n {
+		return s
+	}
+	for n > 0 && !utf8.RuneStart(s[n]) {
+		n--
+	}
+	return s[:n]
+}
+
+const diffTruncated = "\n[diff truncated: the pull request's changed files hold the full change]\n"
+
+// prBodyWith builds the pull request body. A diff that would push the body
+// past the forge's limit is cut with a note: the real change is the pull
+// request's own diff. A body that fits is unchanged.
 func prBodyWith(prop curator.Proposal, diff, note string) string {
+	head := prBodyHead(prop, note)
+	const open, closing = "\n```\n", "```\n"
+	if room := publish.MaxBodyBytes - len(head) - len(open) - len(closing); len(diff) > room {
+		diff = clipUTF8(diff, max(0, room-len(diffTruncated))) + diffTruncated
+	}
+	return clipUTF8(head+open+diff+closing, publish.MaxBodyBytes)
+}
+
+func prBodyHead(prop curator.Proposal, note string) string {
 	var b strings.Builder
 	b.WriteString("Curator proposal. A human must merge this. The curator cannot merge a skill, a script, or any change while non-skill auto-merge is off or a gate fails.\n")
 	if !curator.SignOffRequired(prop) {
@@ -636,9 +701,6 @@ func prBodyWith(prop curator.Proposal, diff, note string) string {
 			fmt.Fprintf(&b, "- [ ] %s\n", sentence)
 		}
 	}
-	b.WriteString("\n```\n")
-	b.WriteString(diff)
-	b.WriteString("```\n")
 	return b.String()
 }
 
@@ -650,15 +712,25 @@ func (s *Steps) proposalCorpus(ctx context.Context) (string, map[string]string, 
 	return s.loadCorpus(ctx)
 }
 
+// proposalEdits applies the edits to the pinned tree. Every hunk is located
+// in the pinned file, where the grounding check validated it, and the hunks
+// of one file are spliced from the end, so one hunk's new text can never move
+// or capture another hunk.
 func proposalEdits(prepared Prepared) (map[string]string, string, error) {
+	type hunk struct {
+		start, end int
+		text       string
+	}
 	files := map[string]string{}
+	hunks := map[string][]hunk{}
+	var order []string
 	var diff strings.Builder
 	for _, edit := range prepared.Proposal.Edits {
 		body, ok := prepared.Files[edit.Path]
-		if previous, exists := files[edit.Path]; exists {
-			body, ok = previous, true
-		}
 		if edit.Old == "" && !ok {
+			if _, dup := files[edit.Path]; dup {
+				return nil, "", fmt.Errorf("%s is created twice", edit.Path)
+			}
 			files[edit.Path] = edit.New
 			fmt.Fprintf(&diff, "--- /dev/null\n+++ b/%s\n+%s\n", edit.Path, edit.New)
 			continue
@@ -666,8 +738,29 @@ func proposalEdits(prepared Prepared) (map[string]string, string, error) {
 		if !ok {
 			return nil, "", fmt.Errorf("missing %s", edit.Path)
 		}
-		files[edit.Path] = strings.Replace(body, edit.Old, edit.New, 1)
+		start := strings.Index(body, edit.Old)
+		if edit.Old == "" || start < 0 || strings.Count(body, edit.Old) != 1 {
+			return nil, "", fmt.Errorf("hunk does not match exactly one place in %s", edit.Path)
+		}
+		if _, seen := hunks[edit.Path]; !seen {
+			order = append(order, edit.Path)
+		}
+		hunks[edit.Path] = append(hunks[edit.Path], hunk{start: start, end: start + len(edit.Old), text: edit.New})
 		fmt.Fprintf(&diff, "--- a/%s\n+++ b/%s\n-%s\n+%s\n", edit.Path, edit.Path, edit.Old, edit.New)
+	}
+	for _, path := range order {
+		list := hunks[path]
+		sort.Slice(list, func(i, j int) bool { return list[i].start > list[j].start })
+		body := prepared.Files[path]
+		next := len(body)
+		for _, h := range list {
+			if h.end > next {
+				return nil, "", fmt.Errorf("hunks overlap in %s", path)
+			}
+			body = body[:h.start] + h.text + body[h.end:]
+			next = h.start
+		}
+		files[path] = body
 	}
 	return files, diff.String(), nil
 }

@@ -132,8 +132,13 @@ func (a *InvestigationActivities) ensurePull(ctx context.Context, steps Steps, p
 	full := maps.Clone(prepared.Files)
 	maps.Copy(full, edits)
 	req := publish.Request{ExpectedBase: prepared.BaseSHA, TreeDigest: publish.TreeDigest(full), Branch: "curator/" + in.AttemptID,
-		Files: edits, Title: "Knowledge: " + prepared.Proposal.Claims[0].Claim, Body: prBodyWith(prepared.Proposal, diff, note)}
+		Files: edits, Title: prTitle(prepared.Proposal), Body: prBodyWith(prepared.Proposal, diff, note)}
 	if err := scanPullRequest(req.Title, req.Body, req.Files); err != nil {
+		return err
+	}
+	// Everything the forge would refuse without a call is refused here,
+	// before the reservation records that a pull request may exist.
+	if err := publish.CheckRequestText(req); err != nil {
 		return err
 	}
 	raw, err := json.Marshal(req)
@@ -258,7 +263,7 @@ func (a *InvestigationActivities) executeStep(ctx context.Context, in investigat
 	if ctx.Err() == nil && errors.As(safe, &appErr) {
 		_ = a.Store.Release(ctx, lease, appErr.Type(), appErr.NonRetryable())
 		if !appErr.NonRetryable() && activity.IsActivity(ctx) {
-			delay := investigationRetryDelay(activity.GetInfo(ctx).Attempt)
+			delay := max(investigationRetryDelay(activity.GetInfo(ctx).Attempt), appErr.NextRetryDelay())
 			return temporal.NewApplicationErrorWithOptions(appErr.Message(), appErr.Type(),
 				temporal.ApplicationErrorOptions{NextRetryDelay: delay})
 		}
@@ -286,7 +291,7 @@ func (a *InvestigationActivities) acquireLease(ctx context.Context, in investiga
 }
 
 func investigationRetryDelay(attempt int32) time.Duration {
-	delay := time.Second * time.Duration(1<<min(3, max(0, attempt-1)))
+	delay := min(30*time.Second, time.Second*time.Duration(1<<min(5, max(0, attempt-1))))
 	var bytes [2]byte
 	if _, err := rand.Read(bytes[:]); err == nil {
 		delay += time.Duration(binary.LittleEndian.Uint16(bytes[:])%500) * time.Millisecond
@@ -310,6 +315,13 @@ func safeActivityError(err error) error {
 			return temporal.NewApplicationError("retryable investigation operation", "retryable")
 		}
 		var status *publish.HTTPError
+		if errors.As(err, &status) && status.RateLimited {
+			// A primary or secondary rate limit passes. Wait at least what the
+			// forge asked for, and at least 30 seconds, but no more than ten
+			// minutes per retry.
+			return temporal.NewApplicationErrorWithOptions("forge rate limited", "rate-limited",
+				temporal.ApplicationErrorOptions{NextRetryDelay: min(max(status.RetryAfter, 30*time.Second), 10*time.Minute)})
+		}
 		if errors.As(err, &status) && status.Status >= 400 && status.Status < 500 &&
 			status.Status != http.StatusTooManyRequests && status.Status != http.StatusRequestTimeout && status.Status != http.StatusConflict {
 			return temporal.NewNonRetryableApplicationError("forge request rejected", "forge-rejected", nil)
@@ -367,13 +379,16 @@ func (a *InvestigationActivities) checkInvestigationReview(ctx context.Context, 
 		}
 		out.State = "parked"
 	}
-	// Publication reconciles external merges while routine review checks are parked.
-	// An explicit rejection still checks the forge so a merge takes precedence.
-	if out.State == "parked" && !reject {
-		return out, nil
-	}
+	// A parked attempt still watches its pull request, so a later merge or
+	// close ends it exactly as a reviewed one would and releases the gap. A
+	// forge error on a routine parked check is not a failure: the next check
+	// tries again. An explicit rejection still checks the forge so a merge
+	// takes precedence.
 	status, err := a.Steps.Publication.ReviewPR(ctx, review.ProposalID)
 	if err != nil {
+		if out.State == "parked" && !reject {
+			return out, nil
+		}
 		return out, safeActivityError(err)
 	}
 	// Called with the opt-in off as well, so a pull request armed before an
@@ -394,6 +409,12 @@ func (a *InvestigationActivities) checkInvestigationReview(ctx context.Context, 
 		return out, safeActivityError(err)
 	}
 	if status.State == "closed" || reject {
+		if status.State != "closed" {
+			// A rejected pull request stays open on the forge. Disarm GitHub
+			// auto-merge so it cannot merge and publish later. Best effort: the
+			// outcome is audited and never blocks the rejection.
+			a.Steps.disarmAutoMerge(ctx, review.ProposalID, status.Number)
+		}
 		current, err := a.Steps.Gaps.Status(ctx, in.WorkspaceID, in.GapID)
 		if err != nil {
 			return out, safeActivityError(err)
