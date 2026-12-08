@@ -152,7 +152,12 @@ Add a section-pool mode `"neighbours"` to `index.SectionQuery`, beside
    revoked, out-of-scope, expired or quarantined item returns nothing.
 4. Depth is **one hop** in the first version. A second hop is a recursive CTE
    with `depth <= 2` and a row limit. It needs its own benchmark result before
-   it is enabled, because the number of rows grows quickly with each hop.
+   it is enabled, because the number of rows grows quickly with each hop. The
+   CTE carries a cycle guard (the path of URIs visited, and a step to a URI
+   already on the path is not taken), so `a → b → a` adds nothing. The read
+   runs under a transaction-local `statement_timeout`, so a fan-out that the
+   row limit does not catch fails that one context call instead of holding the
+   snapshot.
 5. The read returns at most `NeighbourPool = 50` sections: the first section of
    each neighbour, plus sections that match the query text in that neighbour,
    scored with the same `lexicalScore`.
@@ -237,10 +242,26 @@ regression.
 
 ### 7. What is explicitly not decided here
 
-- **No graph database or extension.** No Neo4j or Apache AGE. A recursive CTE
-  over one indexed table is enough for one or two hops on a release of
-  thousands of items. Anything else needs its own ADR, and it would have to
-  meet the same RLS, snapshot and visibility rules.
+- **No graph database or extension.** No Neo4j or Apache AGE. Both were
+  evaluated on their merits, not only excluded by ADR 0002 (see Alternatives
+  considered). The deciding facts are relational: visibility
+  (`itemServedSQL`, `releaseServableSQL`) must be applied in the same
+  `REPEATABLE READ` snapshot as the ranked pool and with the same
+  `release_session_id` (ADR 0018); edges keyed by the item row cascade through
+  staging, promotion, rollback and pruning like `knowledge_sections`; the app
+  role is `NOSUPERUSER NOBYPASSRLS`; CI and Compose pin the
+  `pgvector/pgvector:pg19` image; and the Helm chart takes an external
+  database URL. A recursive CTE over one indexed table is enough for one or
+  two hops on a release of thousands of items. If a graph store is ever
+  forced, Apache AGE is the preferred fallback, because it stays in the same
+  database and the same transaction. Neo4j is ruled out because it cannot share
+  the snapshot. Revisit this decision only on one of these triggers: a depth
+  greater than 2 that shows a benchmark gain, a need for graph analytics
+  (communities, centrality, paths), millions of edges per release, or
+  traversal across releases. The first step on a trigger is PostgreSQL's own
+  SQL/PGQ (`GRAPH_TABLE`) over the same tables, before any extension.
+  Anything else needs its own ADR, and it would have to meet the same RLS,
+  snapshot and visibility rules.
 - **No model-written community summaries.** Summaries of clusters would be
   model text that no reviewer approved. If they are wanted later, the curator
   can propose them as ordinary OKF concepts through the normal evidence, PR and
@@ -335,8 +356,8 @@ Each step is one pull request and leaves `make check` green:
 
 | Alternative | Why not |
 |---|---|
-| A graph database (Neo4j) next to PostgreSQL | It adds a second store that must follow promotion, rollback, revocation and RLS exactly like the index. That duplicates the one visibility statement ADR 0023 consolidated. ADR 0002 already decided against it |
-| Apache AGE (a graph extension in PostgreSQL) | It needs a superuser-created extension, and its Cypher functions would have to be shown leakproof under forced RLS. One or two hops do not need it |
+| A graph database (Neo4j) next to PostgreSQL | It cannot share the `REPEATABLE READ` transaction of the ranked pool or its `release_session_id`, so a neighbour could come from a different release than the matches, or from one that a revocation or quarantine already closed. It also needs a dual write that must follow staging, promotion, rollback, revocation and pruning exactly like the index (duplicating the one visibility statement ADR 0023 consolidated), a new network edge and a new secret, and it adds a Cypher injection surface. ADR 0002 already decided against it |
+| Apache AGE (a graph extension in PostgreSQL) | It is not in the pinned `pgvector/pgvector:pg19` image and is not offered by every managed PostgreSQL. For a non-superuser role it needs `LOAD` or a preload setting and `ag_catalog` on the search path. Its label tables have no foreign key or cascade to `knowledge_items`, so edges would not follow staging, promotion and pruning by themselves, and row-level security on those tables is unproven. One or two hops do not need it. It stays the preferred fallback if a graph store is ever forced, because it keeps the read in the same database and transaction (see decision 7) |
 | LLM entity and relationship extraction (classic GraphRAG) | The resulting graph is model output that no reviewer approved, and it adds a model call at index time. It conflicts with "context is assembled, not generated" and with how claim authority works |
 | Use `knowledge_claims` directly at query time | It is release-scoped and written after promotion, so a private candidate has none, and candidate and baseline could not be ranked the same way |
 | Only widen `references()` to all item types | It is the cheapest change, but it stays one hop over links in the selected text and cannot express shared entities. It is still a fallback if decision 6 shows no gain for `shares-entity` |
