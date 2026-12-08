@@ -10,25 +10,40 @@ rollback, resume, quarantine) is in the [rollback and recovery runbook](rollback
   unreviewed pull request does not starve new work. A schedule skips a tick if
   its previous run is in progress. The drain pages 50 gaps at a time and
   continues as new after up to 10 pages. Retention runs in a separate workflow.
-- A transient abstention (the attempt completed with no proposal, for example
-  because the model was unavailable) leaves the gap triaged. The drain offers
-  it again once the last attempt is at least an hour old, up to three attempts
-  per gap. After that the gap waits for an operator.
-- Every five minutes the worker reconciles live attempts with Temporal. An
-  attempt whose workflow is gone, failed, timed out or completed without
-  recording an end is ended `failed`; one whose workflow was cancelled or
-  terminated is ended `cancelled`. Either frees its slot and the gap. A
-  workflow ID can be reused only after a failed run, so a dispatch never
-  replaces a run that is still going.
+- An attempt that infrastructure cut short (the provider stayed unavailable or
+  rate limited, or the wall time ran out) completes with result
+  `no-proposal-transient` and leaves the gap triaged. The drain offers it again
+  once that attempt ended at least an hour ago, up to three attempts per gap.
+  An exhausted token or call budget or a provider refusal also leaves the gap
+  triaged, but it would repeat, so the drain does not retry it. Either way an
+  operator can start another attempt with `kfactory curate --gap <gap-id>`.
+- Every five minutes the worker reconciles every live attempt with Temporal.
+  An attempt whose workflow failed, timed out or completed without recording
+  an end is ended `failed`; one whose workflow was cancelled or terminated is
+  ended `cancelled`. Either frees its slot and the gap. An attempt whose
+  workflow Temporal does not know (a wiped development server, or a worker
+  pointed at another namespace) is not ended: its dispatch is cleared, the
+  audit log records `attempt-redispatch`, and the next dispatch starts its
+  workflow again. Its steps are idempotent, and an attempt in review or parked
+  restarts review-only. Reconciliation acts only on the dispatch it listed, so
+  an attempt retried or dispatched again in the meantime is left alone. A
+  failure on one attempt does not stop the others.
 - The worker records a reminder in the audit log after seven days and parks the
   attempt after 30 days by default. Parked attempts keep the PR, and the worker
   still checks it hourly: a merge completes the attempt and a close or reject
-  ends it, exactly as in review. Use `kfactory curate --resume <attempt-id>` to
-  resume an exact parked review. The command fails if every running slot is in
-  use. An externally merged PR remains recoverable by publication while its
+  ends it, exactly as in review. A forge error on a routine parked check is not
+  a failure; the next check tries again. A parked pull request is never newly
+  armed for auto-merge. Use `kfactory curate --resume <attempt-id>` to resume an
+  exact parked review. The command fails if every running slot is in use. An
+  externally merged PR remains recoverable by publication while its
   investigation is parked.
 - A rejected review also disables GitHub auto-merge on the open pull request
-  when non-skill auto-merge is on or was armed, so it cannot merge later.
+  when non-skill auto-merge is on or was armed, so it cannot merge later. The
+  rejection completes only after that succeeds. A failed disable is audited
+  (`non-skill-auto-merge-refused`, reason `disarm-failed`) and the next hourly
+  check tries again; after 24 failed checks the attempt ends
+  `pending-pr-failed`, the gap stays blocked, and the PR may still be armed:
+  disable auto-merge on it by hand.
 - Curator budget reservations (`curator_budgets`) and PR requests are written
   before their external calls. An interrupted model call stays counted, and a
   retry takes a new reservation within the attempt's budget. The PR title and
@@ -39,15 +54,29 @@ rollback, resume, quarantine) is in the [rollback and recovery runbook](rollback
   If retries exhaust while a PR may exist, the attempt ends `pending-pr-*` and
   the system blocks a fresh attempt for that gap. Inspect the saved operation
   and branch, then run `kfactory curate --gap <gap-id>`: it reopens that
-  attempt's open step, which adopts the PR on the deterministic branch or opens
-  it. The command fails if a running slot is not free. A confirmed stale-base
-  preflight waits for a new release and requeues the gap.
+  attempt's open step. The step asks GitHub for the PR on the attempt's
+  deterministic branch first and adopts it even if a release has landed since;
+  only when there is none and the base has moved does it treat the base as
+  stale and requeue the gap. Until the step has run, ending the attempt keeps
+  the gap blocked. The command fails if a running slot is not free, and fails
+  with "pinned to an older curation policy" when the configuration changed
+  since the attempt was prepared (see below).
 - Expired activity leases can be reclaimed. The database fences writes made
   with a previous token. Source bodies linked to a live attempt are retained
   while it is active or parked. Retention clears expired bodies once all linked
   attempts are terminal and keeps the digest links for provenance.
 - Drain outstanding investigations before changing the pinned source or
-  curation configuration. The new policy version rejects new work pinned to a
-  different configuration. An attempt already in review, parked or orphaned
-  keeps its pinned policy version: it can still be reviewed, reminded, parked,
-  resumed and ended, and reconciliation can end it.
+  curation configuration. Every curation step (prepare, open) runs only under
+  the current policy version. An attempt pinned to an older version:
+  - in review or parked keeps watching its PR under its own version. It can be
+    found for a reject, reminded, parked, resumed, and a merge is captured and
+    published; reconciliation can end or redispatch it.
+  - running and dispatched continues until its next curation step, which is
+    refused; the workflow then ends it `failed` (or `pending-pr-failed` if a PR
+    may exist).
+  - running but not dispatched (for example after a redispatch) is ended
+    `failed` by the next reconciliation, since it could never be dispatched.
+  - ended `pending-pr-*` cannot be retried with `kfactory curate --gap` under
+    the new configuration, because its open step could open a PR the new
+    policy never vetted. Restore the configuration it was prepared with to
+    retry it.

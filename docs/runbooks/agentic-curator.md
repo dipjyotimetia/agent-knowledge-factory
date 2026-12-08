@@ -85,7 +85,7 @@ type Completer interface {
 
 ### Cost
 
-Cost is bounded by `max_tokens` per attempt, `max_model_calls` per attempt and `curation.max_investigations` concurrent attempts. With the defaults an attempt spends at most about 8000 tokens. Each attempt records its counts in `curator_budgets`, so cost per decision can be read from SQL:
+Cost is bounded by `max_tokens` per attempt, `max_model_calls` per attempt and `curation.max_investigations` concurrent attempts. With the defaults an attempt spends at most about 8000 tokens. The drain starts another attempt on its own only when infrastructure cut the last one short: the provider stayed unavailable or rate limited, or the wall time ran out (attempt result `no-proposal-transient`). That happens at most three times per gap, each at least an hour after the previous attempt ended, so a gap costs at most three attempt budgets without an operator. An exhausted token or call budget, or a provider refusal, would repeat, so it returns the gap to `triaged` but is not retried automatically: `kfactory curate --gap` starts another attempt. Each attempt records its counts in `curator_budgets`, so cost per decision can be read from SQL:
 
 ```sql
 SELECT d.decision, d.method, d.abstain_reason, b.model_calls, b.tokens_committed
