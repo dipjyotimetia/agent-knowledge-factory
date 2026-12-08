@@ -16,11 +16,16 @@ import (
 // an unknown tool and an unknown resource repeat the name or URI, and a params
 // decode failure quotes the whole params object. This file keeps all of them
 // to fixed text. The server's own errors start with a stable code and never
-// carry input, so a tool error that does not is the library's and is replaced
-// (an allow-list, not a list of known library messages).
+// carry input. A tool error that does not start with one is replaced: with
+// invalid_request when it is the library's argument error, otherwise with
+// internal_error. Neither keeps any of the original text.
 
-// schemaErrorText replaces any tool error that is not one of the server's.
+// schemaErrorText replaces the library's error for arguments that fail the
+// input schema or the typed decode.
 const schemaErrorText = "invalid_request: the arguments do not match the tool's input schema"
+
+// internalErrorText replaces any other error that is not one of the server's.
+const internalErrorText = "internal_error: the request could not be processed"
 
 // paramsErrorText replaces a JSON-RPC error the library built from params it
 // could not decode.
@@ -72,7 +77,14 @@ func redactSchemaErrors(next mcp.MethodHandler) mcp.MethodHandler {
 	return func(ctx context.Context, method string, req mcp.Request) (mcp.Result, error) {
 		res, err := next(ctx, method, req)
 		if call, ok := res.(*mcp.CallToolResult); ok && err == nil && call != nil && call.IsError && !callIsServerError(call) {
-			call.Content = []mcp.Content{&mcp.TextContent{Text: schemaErrorText}}
+			text := schemaErrorText
+			if !callIsArgumentError(call) {
+				// A server fault without a code (a future handler error, a
+				// library output failure) is not the caller's: answer it as
+				// internal_error, with no detail, as the stdio transport does.
+				text = internalErrorText
+			}
+			call.Content = []mcp.Content{&mcp.TextContent{Text: text}}
 			call.StructuredContent = nil
 		}
 		var rpc *jsonrpc.Error
@@ -85,6 +97,23 @@ func redactSchemaErrors(next mcp.MethodHandler) mcp.MethodHandler {
 		}
 		return res, err
 	}
+}
+
+// argumentErrorPrefixes start the library's errors for arguments that fail
+// the input schema or the typed decode into the tool's input struct.
+var argumentErrorPrefixes = []string{`validating "arguments"`, "json: ", "unmarshaling arguments: "}
+
+func callIsArgumentError(call *mcp.CallToolResult) bool {
+	for _, c := range call.Content {
+		if t, ok := c.(*mcp.TextContent); ok {
+			for _, prefix := range argumentErrorPrefixes {
+				if strings.HasPrefix(t.Text, prefix) {
+					return true
+				}
+			}
+		}
+	}
+	return false
 }
 
 func callIsServerError(call *mcp.CallToolResult) bool {
@@ -165,7 +194,7 @@ func redactRPCError(err error) error {
 	if code == jsonrpc.CodeInvalidParams {
 		return &jsonrpc.Error{Code: code, Message: paramsErrorText}
 	}
-	return &jsonrpc.Error{Code: code, Message: "internal_error: the request could not be processed"}
+	return &jsonrpc.Error{Code: code, Message: internalErrorText}
 }
 
 // paramsDecoders decode a request's params exactly as the library does (its
