@@ -307,8 +307,14 @@ func (db *DB) GrantAppRole(ctx context.Context, role string) error {
 			workspaces, source_connections, source_snapshots, knowledge_items,
 			knowledge_search_index, agent_runs, gap_reports, gap_events,
 			evidence_links, proposals, validation_runs, evaluation_cases,
-			evaluation_runs, feedback, webhook_deliveries, query_logs
+			evaluation_runs, feedback, webhook_deliveries
 		TO akf_app`,
+		// Read attribution is append-only for the runtime role: retention and
+		// erasure delete rows, nothing rewrites one. The REVOKE clears an UPDATE
+		// grant an earlier build gave; the query_logs_guard trigger refuses
+		// UPDATE for every role.
+		"GRANT SELECT, INSERT, DELETE ON query_logs TO akf_app",
+		"REVOKE UPDATE ON query_logs FROM akf_app",
 		// The audit log is append-only for the runtime role: no UPDATE or DELETE.
 		"GRANT SELECT, INSERT ON audit_events TO akf_app",
 		"GRANT SELECT, INSERT, UPDATE ON publication_operations TO akf_app",

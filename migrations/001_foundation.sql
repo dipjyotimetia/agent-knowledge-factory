@@ -176,6 +176,17 @@ CREATE TABLE query_logs (
 );
 CREATE INDEX query_logs_by_time ON query_logs (workspace_id, created_at);
 
+-- Read attribution is never rewritten: the trigger refuses UPDATE for every
+-- role, and GrantAppRole withholds UPDATE from the runtime role. Retention and
+-- erasure remove whole rows with DELETE.
+CREATE FUNCTION query_logs_guard() RETURNS trigger
+LANGUAGE plpgsql AS $$
+BEGIN
+    RAISE EXCEPTION 'query log records are immutable' USING ERRCODE = '42501';
+END $$;
+CREATE TRIGGER query_logs_guard BEFORE UPDATE ON query_logs
+    FOR EACH ROW EXECUTE FUNCTION query_logs_guard();
+
 -- ===========================================================================
 -- Retention: the erasure ledger
 -- ===========================================================================

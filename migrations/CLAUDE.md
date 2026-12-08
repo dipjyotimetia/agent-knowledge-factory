@@ -33,6 +33,9 @@ transaction.
   every role and DELETE for all but a superuser. Do not add an update or
   delete path. Every row is hash version 2 (`audit_events_hash_version_check`);
   there is no legacy or unhashed row.
+- `query_logs` (read attribution) is append-only too: `GrantAppRole` withholds
+  UPDATE and the `query_logs_guard` trigger refuses it for every role.
+  Retention and erasure delete whole rows.
 
 Test: any package that calls `testutil.OpenMigrated` applies every migration,
 for example `go test -count=1 ./internal/storage/postgres/` (needs PostgreSQL).
