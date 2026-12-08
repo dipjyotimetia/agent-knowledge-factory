@@ -31,7 +31,7 @@ func TestServeHTTPWaitsForInFlightRequests(t *testing.T) {
 	returned := make(chan struct{})
 	go func() {
 		defer close(returned)
-		serveHTTP(ctx, slog.New(slog.NewTextHandler(io.Discard, nil)), addr, handler, "", "", 5*time.Second)
+		serveHTTP(ctx, slog.New(slog.NewTextHandler(io.Discard, nil)), addr, handler, "", "", httpTimeouts{Read: 5 * time.Second, Drain: 5 * time.Second})
 	}()
 
 	body := make(chan string, 1)

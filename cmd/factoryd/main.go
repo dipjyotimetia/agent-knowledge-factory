@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"strings"
 	"syscall"
 	"time"
 
@@ -116,6 +117,10 @@ func main() {
 	}
 	if cfg.Dev {
 		log.Warn("AKF_DEV is enabled; development tokens are accepted and must not be used in production")
+	}
+	if err := checkProduction(cfg); err != nil {
+		log.Error("config", "err", err)
+		os.Exit(1)
 	}
 	for _, warning := range cfg.Warnings {
 		log.Warn(warning)
@@ -246,6 +251,7 @@ func main() {
 	var remote *remoteMCP
 	if cfg.MCP.HTTP.Enabled {
 		in := remoteInputs{Start: startFn, Authn: authn}
+		in.SharedLimit, in.SharedInflight = apiServer.ActorLimits()
 		if knowledge != nil {
 			in.Reader, in.Retrieval = knowledge.Published(), timed
 		}
@@ -295,7 +301,7 @@ func main() {
 		served := make(chan struct{})
 		go func() {
 			defer close(served)
-			serveHTTP(httpCtx, log, cfg.HTTPAddr, handler, tlsCert, tlsKey, cfg.HTTP.ReadTimeout)
+			serveHTTP(httpCtx, log, cfg.HTTPAddr, handler, tlsCert, tlsKey, timeoutsFor(cfg))
 		}()
 		err := mcpServer.Run(ctx, &mcp.StdioTransport{})
 		stopHTTP()
@@ -306,31 +312,83 @@ func main() {
 		}
 		return
 	}
-	serveHTTP(ctx, log, cfg.HTTPAddr, handler, tlsCert, tlsKey, cfg.HTTP.ReadTimeout)
+	serveHTTP(ctx, log, cfg.HTTPAddr, handler, tlsCert, tlsKey, timeoutsFor(cfg))
 }
 
-func newHTTPServer(addr string, handler http.Handler, readTimeout time.Duration) *http.Server {
+// checkProduction refuses a configuration that would serve a degraded API
+// outside AKF_DEV: no database (every store answers 503), no bound workspace,
+// or a configured token whose token_env is unset (that credential silently
+// stops working). In development these stay warnings.
+func checkProduction(cfg config.Config) error {
+	if cfg.Dev {
+		return nil
+	}
+	var problems []string
+	if cfg.DatabaseURL == "" {
+		problems = append(problems, "AKF_DATABASE_URL is empty")
+	}
+	if cfg.Workspace.ID == "" {
+		problems = append(problems, "workspace.workspace_id (AKF_WORKSPACE_ID) is empty")
+	}
+	for _, env := range cfg.UnsetTokenEnvs {
+		problems = append(problems, "token_env "+env+" is unset")
+	}
+	if len(problems) > 0 {
+		return errors.New("refusing to start outside AKF_DEV: " + strings.Join(problems, "; "))
+	}
+	return nil
+}
+
+// httpTimeouts are the server-level bounds derived from the request timeouts.
+type httpTimeouts struct {
+	Read  time.Duration
+	Write time.Duration
+	// Drain bounds how long in-flight requests may finish after a stop signal.
+	Drain time.Duration
+}
+
+// drainSlack and writeSlack are added to the longest request timeout: a
+// request that is allowed to run for its full timeout can still write its
+// answer, and is not cut by shutdown.
+const (
+	drainSlack = 5 * time.Second
+	writeSlack = 10 * time.Second
+)
+
+// timeoutsFor derives the server bounds from the /v1 request timeout and, when
+// the remote MCP endpoint is on, its request timeout. A zero /v1 request
+// timeout (no per-request deadline) leaves WriteTimeout off.
+func timeoutsFor(cfg config.Config) httpTimeouts {
+	longest := cfg.HTTP.RequestTimeout
+	if cfg.MCP.HTTP.Enabled {
+		longest = max(longest, cfg.MCP.HTTP.Timeout())
+	}
+	t := httpTimeouts{Read: cfg.HTTP.ReadTimeout, Drain: longest + drainSlack}
+	if cfg.HTTP.RequestTimeout > 0 {
+		t.Write = longest + writeSlack
+	}
+	return t
+}
+
+func newHTTPServer(addr string, handler http.Handler, t httpTimeouts) *http.Server {
 	return &http.Server{
 		Addr:              addr,
 		Handler:           handler,
-		ReadTimeout:       readTimeout,
+		ReadTimeout:       t.Read,
 		ReadHeaderTimeout: 5 * time.Second,
+		WriteTimeout:      t.Write,
 		IdleTimeout:       2 * time.Minute,
 		MaxHeaderBytes:    64 << 10,
 		TLSConfig:         &tls.Config{MinVersion: tls.VersionTLS12},
 	}
 }
 
-// shutdownTimeout bounds how long in-flight requests may drain after a stop
-// signal.
-const shutdownTimeout = 5 * time.Second
-
 // serveHTTP serves until ctx ends, then blocks until in-flight requests have
-// drained (or shutdownTimeout passes), so the caller's deferred database close
-// and telemetry flush run after the last handler. When tlsCert and tlsKey are
-// set factoryd terminates TLS itself (mcp.http.tls.mode server).
-func serveHTTP(ctx context.Context, log *slog.Logger, addr string, handler http.Handler, tlsCert, tlsKey string, readTimeout time.Duration) {
-	server := newHTTPServer(addr, handler, readTimeout)
+// drained (or t.Drain passes), so the caller's deferred database close and
+// telemetry flush run after the last handler. When tlsCert and tlsKey are set
+// factoryd terminates TLS itself (mcp.http.tls.mode server).
+func serveHTTP(ctx context.Context, log *slog.Logger, addr string, handler http.Handler, tlsCert, tlsKey string, t httpTimeouts) {
+	server := newHTTPServer(addr, handler, t)
 	shutdownDone := make(chan struct{})
 	stopWatch := make(chan struct{})
 	defer close(stopWatch)
@@ -341,7 +399,7 @@ func serveHTTP(ctx context.Context, log *slog.Logger, addr string, handler http.
 		case <-stopWatch:
 			return
 		}
-		shutdownCtx, cancel := context.WithTimeout(context.Background(), shutdownTimeout)
+		shutdownCtx, cancel := context.WithTimeout(context.Background(), t.Drain)
 		defer cancel()
 		_ = server.Shutdown(shutdownCtx)
 	}()

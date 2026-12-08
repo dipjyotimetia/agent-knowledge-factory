@@ -785,6 +785,10 @@ type Config struct {
 	Review               Review
 	Notifications        Notifications
 	Warnings             []string
+	// UnsetTokenEnvs names the token_env variables that were unset, so their
+	// tokens were skipped. factoryd refuses to start with any outside AKF_DEV;
+	// the worker and kfactory, which load the same file, only warn.
+	UnsetTokenEnvs []string
 }
 
 type fileConfig struct {
@@ -1037,12 +1041,12 @@ func Load(path string, lookup Lookup) (Config, error) {
 		}
 	}
 	var warnings []string
-	tokens, err := resolveTokens(file.Tokens, lookup, cfg.Dev, &warnings)
+	tokens, err := resolveTokens(file.Tokens, lookup, cfg.Dev, &warnings, &cfg.UnsetTokenEnvs)
 	if err != nil {
 		return Config{}, err
 	}
 	if cfg.Dev {
-		devTokens, err := resolveTokens(file.DevTokens, lookup, true, &warnings)
+		devTokens, err := resolveTokens(file.DevTokens, lookup, true, &warnings, &cfg.UnsetTokenEnvs)
 		if err != nil {
 			return Config{}, err
 		}
@@ -1086,7 +1090,7 @@ func sameWorkspace(bound string, tokens []Token) error {
 	return nil
 }
 
-func resolveTokens(in []Token, lookup Lookup, dev bool, warnings *[]string) ([]Token, error) {
+func resolveTokens(in []Token, lookup Lookup, dev bool, warnings, unset *[]string) ([]Token, error) {
 	out := make([]Token, 0, len(in))
 	for _, token := range in {
 		resolved := token
@@ -1100,6 +1104,7 @@ func resolveTokens(in []Token, lookup Lookup, dev bool, warnings *[]string) ([]T
 			resolved.Token = lookup(token.TokenEnv)
 			if resolved.Token == "" {
 				*warnings = append(*warnings, fmt.Sprintf("token for %s/%s skipped: %s is unset", token.WorkspaceID, token.Role, token.TokenEnv))
+				*unset = append(*unset, token.TokenEnv)
 				continue
 			}
 		}
@@ -1122,6 +1127,11 @@ func resolveTokens(in []Token, lookup Lookup, dev bool, warnings *[]string) ([]T
 		}
 		if err := checkTokenWindow(resolved, dev, warnings); err != nil {
 			return nil, err
+		}
+		if resolved.Role == "agent" && resolved.ActorID == "" {
+			// Gap reports and gap reads are keyed by actor: without one this
+			// credential is refused with actor_required on those routes.
+			*warnings = append(*warnings, fmt.Sprintf("agent token for %s has no actor_id: its gap reports and gap reads are refused (actor_required)", resolved.WorkspaceID))
 		}
 		out = append(out, resolved)
 	}

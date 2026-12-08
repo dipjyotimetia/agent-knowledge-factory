@@ -10,6 +10,7 @@ import (
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/auth"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/config"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/mcpserver"
+	"github.com/dipjyotimetia/agent-knowledge-factory/internal/ratelimit"
 )
 
 // remoteInputs are the stores the remote MCP endpoint reads and writes. They
@@ -23,6 +24,10 @@ type remoteInputs struct {
 	Start      func(context.Context, string) error
 	// Authn holds the static bearer tokens. It is used only in development.
 	Authn *auth.Authenticator
+	// SharedLimit and SharedInflight are the control API's per-actor budget,
+	// spent by tool calls too. Nil when identity.rate_limit is off.
+	SharedLimit    *ratelimit.Limiter
+	SharedInflight *ratelimit.Gate
 }
 
 // remoteMCP is the mounted Streamable HTTP endpoint.
@@ -80,7 +85,7 @@ func buildRemoteMCP(ctx context.Context, log *slog.Logger, cfg config.Config, in
 	})
 	remote, err := mcpserver.NewRemoteHandler(mcpserver.RemoteOptions{
 		Server: server, Config: h, Dev: cfg.Dev, Verifier: verifier, Ready: ready, Logger: log,
-		BoundWorkspace: cfg.Workspace.ID,
+		BoundWorkspace: cfg.Workspace.ID, SharedLimit: in.SharedLimit, SharedInflight: in.SharedInflight,
 	})
 	if err != nil {
 		return nil, err
