@@ -50,8 +50,15 @@ fails. Handlers keep their inline role checks as a second line.
 `/v1` is limited per authenticated actor (`identity.rate_limit`: on by default,
 600 requests a minute and 32 in flight). Past either bound the answer is 429
 with `Retry-After`. The limiter is the one remote MCP uses
-(`internal/ratelimit`). An unauthenticated request is refused before it is
-counted.
+(`internal/ratelimit`), and factoryd hands remote MCP the same buckets, so a
+tool call spends from the actor's `/v1` budget too. An unauthenticated request
+is refused before it is counted.
+
+Gap reports and gap reads are keyed by one agent identity, `gaps.AgentKey`:
+`actor:<actor_id>` from the credential. An agent credential without an actor
+is refused with 403 `actor_required` on HTTP and remote MCP; only stdio, a
+trusted local binding, falls back to its configured agent id. A malformed gap
+id answers not found, as a missing or another actor's gap does.
 
 ## Gates that must stay red on failure
 
