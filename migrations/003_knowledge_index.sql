@@ -34,8 +34,10 @@ CREATE TABLE knowledge_items (
 );
 -- No GIN index for the full-text and trigram operators: under FORCE ROW LEVEL
 -- SECURITY they are not leakproof, so PostgreSQL never uses one on the app or
--- operator role, and no superuser path runs them (ADR 0018, decision 4). A
--- search reads the rows of one revision through this index instead.
+-- operator role. The service never runs them as a superuser; only
+-- `kfactory search` may, when it falls back to the installer connection, with
+-- the same results (ADR 0018, decision 4). A search reads the rows of one
+-- revision through this index instead, which bounds the scan either way.
 CREATE INDEX knowledge_items_workspace_sha_idx ON knowledge_items (workspace_id, git_sha);
 
 -- Derived and rebuildable. Search reads this table, filtered to the workspace
