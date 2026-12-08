@@ -899,9 +899,9 @@ var reportSchema = map[string]any{
 			"type":        []string{"object", "null"},
 			"description": "optional change you suggest. It is stored with the gap, and the curator uses it only when evidence grounds it",
 			"properties": map[string]any{
-				"path": map[string]any{"type": "string", "description": "knowledge path, at most 512 bytes"},
-				"old":  map[string]any{"type": "string", "description": "text to replace, at most 8000 bytes"},
-				"new":  map[string]any{"type": "string", "description": "replacement text, at most 8000 bytes"},
+				"path": map[string]any{"type": "string", "description": "knowledge path, required, at most 500 bytes"},
+				"old":  map[string]any{"type": "string", "description": "text to replace, at most 4000 bytes"},
+				"new":  map[string]any{"type": "string", "description": "replacement text, required, at most 4000 bytes"},
 			},
 			"additionalProperties": false,
 		},

@@ -221,11 +221,15 @@ func ValidateReport(report GapReport) error {
 		for _, f := range []struct {
 			name, value string
 			max         int
+			required    bool
 		}{
-			{"suggested_edit.path", edit.Path, MaxSuggestedPath},
-			{"suggested_edit.old", edit.Old, MaxSuggestedText},
-			{"suggested_edit.new", edit.New, MaxSuggestedText},
+			{"suggested_edit.path", edit.Path, MaxSuggestedPath, true},
+			{"suggested_edit.old", edit.Old, MaxSuggestedText, false},
+			{"suggested_edit.new", edit.New, MaxSuggestedText, true},
 		} {
+			if f.required && f.value == "" {
+				return reportError(f.name, ReasonRequired)
+			}
 			if len(f.value) > f.max {
 				return reportError(f.name, ReasonTooLong)
 			}
@@ -234,9 +238,10 @@ func ValidateReport(report GapReport) error {
 	return nil
 }
 
-// Bounds of a suggested edit, in bytes. The edit is stored with the gap and
-// read by the curator, so it is bounded like the other free-text fields.
+// Bounds of a suggested edit, in bytes, as schemas/gap-report.schema.json
+// publishes them. The edit is stored with the gap and read by the curator, so
+// it is bounded like the other free-text fields. Path and new are required.
 const (
-	MaxSuggestedPath = 512
-	MaxSuggestedText = 8000
+	MaxSuggestedPath = 500
+	MaxSuggestedText = 4000
 )

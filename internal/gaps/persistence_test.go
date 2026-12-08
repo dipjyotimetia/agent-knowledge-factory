@@ -67,14 +67,25 @@ func TestSuggestedEditIsScannedAndBounded(t *testing.T) {
 		}
 	}
 	for field, edit := range map[string]domain.SuggestedEdit{
-		"suggested_edit.path": {Path: strings.Repeat("p", domain.MaxSuggestedPath+1)},
-		"suggested_edit.old":  {Path: "a.md", Old: strings.Repeat("o", domain.MaxSuggestedText+1)},
+		"suggested_edit.path": {Path: strings.Repeat("p", domain.MaxSuggestedPath+1), New: "x"},
+		"suggested_edit.old":  {Path: "a.md", Old: strings.Repeat("o", domain.MaxSuggestedText+1), New: "x"},
 		"suggested_edit.new":  {Path: "a.md", New: strings.Repeat("n", domain.MaxSuggestedText+1)},
 	} {
 		report := reportIn(ws, "long-"+field)
 		report.Suggested = &edit
 		var invalid *domain.ReportError
 		if _, err := svc.ReportAs(ctx, report, "", alice); !errors.As(err, &invalid) || invalid.Field != field || invalid.Reason != domain.ReasonTooLong {
+			t.Fatalf("%s: %v", field, err)
+		}
+	}
+	for field, edit := range map[string]domain.SuggestedEdit{
+		"suggested_edit.path": {New: "x"},
+		"suggested_edit.new":  {Path: "a.md"},
+	} {
+		report := reportIn(ws, "empty-"+field)
+		report.Suggested = &edit
+		var invalid *domain.ReportError
+		if _, err := svc.ReportAs(ctx, report, "", alice); !errors.As(err, &invalid) || invalid.Field != field || invalid.Reason != domain.ReasonRequired {
 			t.Fatalf("%s: %v", field, err)
 		}
 	}
