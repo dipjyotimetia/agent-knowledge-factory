@@ -42,6 +42,13 @@ var (
 	ErrTooLarge = errors.New("source response exceeds the byte limit")
 )
 
+// ListingMaxBytes caps a provider listing or metadata response (a Git tree,
+// a compare, a Graph delta page). Listings grow with the size of the
+// repository or library, not with one document, so they get their own fixed
+// bound instead of the per-document cap. A connector reads document content
+// with a client capped at the per-document limit.
+const ListingMaxBytes = 8 << 20
+
 // RateLimitError is returned when the provider kept asking to slow down after
 // the bounded number of retries.
 type RateLimitError struct{ RetryAfter time.Duration }

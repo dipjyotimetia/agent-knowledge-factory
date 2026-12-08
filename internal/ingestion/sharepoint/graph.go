@@ -114,11 +114,53 @@ func (c *Connector) authorize(ctx context.Context) error {
 	return nil
 }
 
-func (c *Connector) tokenEndpoint() string {
-	if base, err := url.Parse(c.cfg.BaseURL); err == nil && base.Hostname() != "" && base.Hostname() != "graph.microsoft.com" {
-		return base.Scheme + "://" + base.Host + "/oauth2/v2.0/token"
+// loginHosts maps each Microsoft Graph host to the login authority of its
+// cloud: global, US Government (GCC High and DoD) and China (21Vianet).
+var loginHosts = map[string]string{
+	"graph.microsoft.com":             "login.microsoftonline.com",
+	"graph.microsoft.us":              "login.microsoftonline.us",
+	"dod-graph.microsoft.us":          "login.microsoftonline.us",
+	"microsoftgraph.chinacloudapi.cn": "login.chinacloudapi.cn",
+}
+
+// authority returns the login host and the Graph host for base. A Graph host
+// that is not a known Microsoft cloud is refused, so the client credential is
+// never posted to it. A loopback base is the test fixture, which serves its
+// own token endpoint, and is accepted only when loopback is allowed.
+func authority(base string, loopback bool) (login, graph string, err error) {
+	u, err := url.Parse(base)
+	if err != nil || u.Hostname() == "" {
+		return "", "", fmt.Errorf("%w: graph base url", ingestion.ErrNotAllowlisted)
 	}
-	return "https://login.microsoftonline.com/" + url.PathEscape(c.cfg.TenantID) + "/oauth2/v2.0/token"
+	host := strings.ToLower(u.Hostname())
+	if l, ok := loginHosts[host]; ok && u.Port() == "" {
+		return l, host, nil
+	}
+	if loopback && (host == "127.0.0.1" || host == "localhost" || host == "::1") {
+		return u.Host, u.Host, nil
+	}
+	return "", "", fmt.Errorf("%w: graph host is not a known Microsoft cloud", ingestion.ErrNotAllowlisted)
+}
+
+func (c *Connector) tokenEndpoint() string {
+	if _, ok := loginHosts[c.graph]; !ok {
+		// The loopback fixture serves the token endpoint on its own host.
+		scheme := "https"
+		if base, err := url.Parse(c.cfg.BaseURL); err == nil && base.Scheme != "" {
+			scheme = base.Scheme
+		}
+		return scheme + "://" + c.login + "/oauth2/v2.0/token"
+	}
+	return "https://" + c.login + "/" + url.PathEscape(c.cfg.TenantID) + "/oauth2/v2.0/token"
+}
+
+// scope is the Graph resource of the configured cloud. The fixture uses the
+// global one.
+func (c *Connector) scope() string {
+	if _, ok := loginHosts[c.graph]; ok {
+		return "https://" + c.graph + "/.default"
+	}
+	return "https://graph.microsoft.com/.default"
 }
 
 func (c *Connector) siteID(ctx context.Context) (string, error) {
@@ -250,7 +292,7 @@ func (c *Connector) download(ctx context.Context, raw string) ([]byte, error) {
 	})
 	resp, err := client.Do(ctx, safehttp.Request{URL: u})
 	if err != nil {
-		return nil, graphErr(0, err)
+		return nil, objectErr(0, err)
 	}
 	if resp.Status != http.StatusOK {
 		return nil, graphErr(resp.Status, nil)

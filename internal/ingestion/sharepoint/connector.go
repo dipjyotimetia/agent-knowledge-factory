@@ -46,8 +46,15 @@ type ConnectorConfig struct {
 
 // Connector implements the source contract for one SharePoint site.
 type Connector struct {
-	cfg    ConnectorConfig
-	http   *safehttp.Client
+	cfg ConnectorConfig
+	// http reads Graph JSON (listings, item metadata, site pages) under
+	// safehttp.ListingMaxBytes. File bytes are read by download under
+	// MaxBytes.
+	http *safehttp.Client
+	// login is the token authority host and graph the Graph host the token
+	// is scoped to.
+	login  string
+	graph  string
 	token  string
 	exp    time.Time
 	drives map[string]bool
@@ -64,8 +71,12 @@ func NewConnector(cfg ConnectorConfig) (*Connector, error) {
 	if cfg.BaseURL == "" {
 		cfg.BaseURL = "https://graph.microsoft.com/v1.0"
 	}
+	login, graph, err := authority(cfg.BaseURL, cfg.AllowLoopback)
+	if err != nil {
+		return nil, err
+	}
 	if len(cfg.Hosts) == 0 {
-		cfg.Hosts = []string{"graph.microsoft.com", "login.microsoftonline.com"}
+		cfg.Hosts = []string{graph, login}
 	}
 	if cfg.MaxBytes <= 0 {
 		cfg.MaxBytes = 1 << 20
@@ -74,10 +85,10 @@ func NewConnector(cfg ConnectorConfig) (*Connector, error) {
 		cfg.Auth = "client_secret"
 	}
 	client := safehttp.New(safehttp.Policy{
-		Hosts: cfg.Hosts, AllowLoopback: cfg.AllowLoopback, MaxBytes: int64(cfg.MaxBytes),
+		Hosts: cfg.Hosts, AllowLoopback: cfg.AllowLoopback, MaxBytes: safehttp.ListingMaxBytes,
 		Budget: cfg.Budget, Sleep: cfg.Sleep, MaxRetries: 2,
 	})
-	return &Connector{cfg: cfg, http: client}, nil
+	return &Connector{cfg: cfg, http: client, login: login, graph: graph}, nil
 }
 
 func (c *Connector) now() time.Time {
@@ -276,10 +287,27 @@ func (c *Connector) discoverPages(ctx context.Context, site string, st syncCurso
 		return ingestion.ChangePage{}, fmt.Errorf("%w: pages", ingestion.ErrUnavailable)
 	}
 	out := ingestion.ChangePage{Full: st.Full}
+	// Like the drive path, a response with more entries than limit is
+	// resumed at an offset into the same link, so no page is dropped (and
+	// then inferred deleted by a full scan).
+	skipped := 0
 	for _, p := range page.Value {
-		if len(out.Changes) >= limit {
-			break
+		if skipped < st.Offset {
+			skipped++
+			continue
 		}
+		if len(out.Changes) >= limit {
+			st.Offset = skipped
+			st.Next = link
+			out.More = true
+			next, err := encodeCursor(st)
+			if err != nil {
+				return ingestion.ChangePage{}, err
+			}
+			out.Next = next
+			return out, nil
+		}
+		skipped++
 		version := p.ETag
 		if version == "" {
 			version = p.Modified
@@ -292,6 +320,7 @@ func (c *Connector) discoverPages(ctx context.Context, site string, st syncCurso
 			Kind: ingestion.ChangeUpsert, ObservedAt: c.now(), ContentID: version,
 		})
 	}
+	st.Offset = 0
 	if page.Next != "" {
 		if err := c.allowLink(page.Next); err != nil {
 			return ingestion.ChangePage{}, err
@@ -380,7 +409,7 @@ func (c *Connector) fetchItem(ctx context.Context, ref ingestion.ImmutableSource
 	}
 	body, status, err := c.get(ctx, c.cfg.BaseURL+"/drives/"+url.PathEscape(drive)+"/items/"+url.PathEscape(item))
 	if err != nil || status != http.StatusOK {
-		return ingestion.Snapshot{}, graphErr(status, err)
+		return ingestion.Snapshot{}, objectErr(status, err)
 	}
 	var got driveItem
 	if err := json.Unmarshal(body, &got); err != nil {
@@ -390,7 +419,11 @@ func (c *Connector) fetchItem(ctx context.Context, ref ingestion.ImmutableSource
 		return ingestion.Snapshot{}, ingestion.ErrVersionMoved
 	}
 	if got.DownloadURL == "" {
-		return ingestion.Snapshot{}, fmt.Errorf("%w: download", ingestion.ErrUnavailable)
+		// Graph returns no download URL for some items (for example a file
+		// the app cannot download). That is a property of this version, so
+		// it is a per-object reject, not an outage that would hold the
+		// checkpoint for every later run.
+		return ingestion.Snapshot{}, fmt.Errorf("%w: no download url", ingestion.ErrContentRejected)
 	}
 	raw, err := c.download(ctx, got.DownloadURL)
 	if err != nil {
@@ -408,7 +441,7 @@ func (c *Connector) fetchPage(ctx context.Context, site string, ref ingestion.Im
 	link := c.cfg.BaseURL + "/sites/" + url.PathEscape(site) + "/pages/" + url.PathEscape(pageID) + "/microsoft.graph.sitePage?$expand=canvasLayout"
 	body, status, err := c.get(ctx, link)
 	if err != nil || status != http.StatusOK {
-		return ingestion.Snapshot{}, graphErr(status, err)
+		return ingestion.Snapshot{}, objectErr(status, err)
 	}
 	var page sitePage
 	if err := json.Unmarshal(body, &page); err != nil {
@@ -508,6 +541,17 @@ func (c *Connector) itemTags(ctx context.Context, drive, item string) ([]string,
 }
 
 var _ akfsource.Connector = (*Connector)(nil)
+
+// objectErr is graphErr for a request about one object. A response over the
+// byte cap is a property of that object's version, so it is a per-object
+// content rejection that lets the page commit. A listing keeps graphErr, so
+// an oversized listing page stops the source and the checkpoint stays put.
+func objectErr(status int, err error) error {
+	if errors.Is(err, safehttp.ErrTooLarge) {
+		return fmt.Errorf("%w: larger than the byte limit", ingestion.ErrContentRejected)
+	}
+	return graphErr(status, err)
+}
 
 func graphErr(status int, err error) error {
 	var limited *safehttp.RateLimitError
