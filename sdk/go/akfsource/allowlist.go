@@ -55,29 +55,66 @@ func (a Allowlist) AllowsPath(path string) bool {
 }
 
 // AllowsRoot reports whether location is a configured root or sits under one.
-// An empty root list allows every location. A root ending in "/" is a prefix.
-// Any other root matches that location, a location under "root/", or a
-// location that ends with "://root" or "/root".
+// An empty root list allows every location.
+//
+// A root is matched only at the start of the object part of a location, never
+// somewhere inside it: for "scheme://rest" the provider prefix (the scheme and
+// the container segments the provider puts first, see containerSegments) is
+// skipped, and the root must equal the rest or be followed by "/". So root
+// "docs/a.md" allows "github://o/r/docs/a.md" and "github://o/r/docs/a.md/x"
+// but not "github://o/r/x/docs/a.md". A root that names a scheme
+// ("github://o/r/docs/") is matched against the whole location, which also
+// pins the container. A root ending in "/" is a prefix. A location without a
+// scheme is matched from its start.
 func (a Allowlist) AllowsRoot(location string) bool {
 	if len(a.Roots) == 0 {
 		return true
 	}
+	object := objectPart(location)
 	for _, root := range a.Roots {
 		if root == "" {
 			continue
 		}
-		switch {
-		case location == root:
-			return true
-		case strings.HasSuffix(root, "/") && strings.HasPrefix(location, root):
-			return true
-		case strings.HasPrefix(location, root+"/"):
-			return true
-		case strings.HasSuffix(location, "://"+root) || strings.HasSuffix(location, "/"+root):
-			return true
-		case strings.Contains(location, "/"+root+"/"):
+		target := object
+		if strings.Contains(root, "://") {
+			target = location
+		}
+		if underRoot(target, root) {
 			return true
 		}
 	}
 	return false
+}
+
+// containerSegments is the number of leading segments after "scheme://" that
+// name a container rather than an object: owner and repository for GitHub,
+// the collection ("drives" or "sites") for SharePoint, the channel for Slack.
+// A scheme not listed has none.
+var containerSegments = map[string]int{"github": 2, "sharepoint": 1, "slack": 1}
+
+// objectPart is location without its provider prefix. A location that does
+// not have as many segments as its provider's prefix has no object part.
+func objectPart(location string) string {
+	scheme, rest, ok := strings.Cut(location, "://")
+	if !ok {
+		return location
+	}
+	for range containerSegments[strings.ToLower(scheme)] {
+		_, after, found := strings.Cut(rest, "/")
+		if !found {
+			return ""
+		}
+		rest = after
+	}
+	return rest
+}
+
+func underRoot(target, root string) bool {
+	if target == "" {
+		return false
+	}
+	if strings.HasSuffix(root, "/") {
+		return strings.HasPrefix(target, root) || target == strings.TrimSuffix(root, "/")
+	}
+	return target == root || strings.HasPrefix(target, root+"/")
 }
