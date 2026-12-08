@@ -2,6 +2,7 @@ package index
 
 import (
 	"context"
+	"errors"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -162,7 +163,7 @@ func PublishedReadable(ctx context.Context, tx pgx.Tx, workspace, itemType strin
 	if sha == "" {
 		var published string
 		err := tx.QueryRow(ctx, readScopeSQL+`SELECT coalesce(scope.sha, '') FROM scope`, scope.args()...).Scan(&published)
-		if err != nil && err != pgx.ErrNoRows {
+		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
 			return "", nil, err
 		}
 		sha = published

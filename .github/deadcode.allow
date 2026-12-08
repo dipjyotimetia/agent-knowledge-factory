@@ -96,12 +96,6 @@ internal/publish/reviewers.go Memory.RequestReviewers
 internal/publish/reviewers.go Memory.RequestedReviewers
 internal/ratelimit/ratelimit.go Gate.Total
 internal/retrieval/engine.go NewEngine
-internal/secretref/secretref.go Secret.GoString
-internal/secretref/secretref.go Secret.IsZero
-internal/secretref/secretref.go Secret.LogValue
-internal/secretref/secretref.go Secret.MarshalJSON
-internal/secretref/secretref.go Secret.MarshalText
-internal/secretref/secretref.go Secret.String
 internal/sources/access.go Access.Decide
 internal/testutil/db.go AdminDSN
 internal/testutil/db.go AppDSN

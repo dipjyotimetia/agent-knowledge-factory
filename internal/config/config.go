@@ -326,7 +326,7 @@ type ModelConfig struct {
 	BaseURL           string `yaml:"base_url" json:"base_url"`
 	Name              string `yaml:"name" json:"name"`
 	// CredentialRef names the API key: env:NAME or file:/absolute/path.
-	// Empty means DefaultModelCredentialRef.
+	// Empty means DefaultModelKeyRef.
 	CredentialRef string `yaml:"credential_ref" json:"credential_ref,omitempty"`
 	// AllowPersonalData lets text that policy.FindPII matches reach the
 	// provider. Off by default: the curator masks it and the client refuses a
@@ -337,9 +337,9 @@ type ModelConfig struct {
 	AllowedHosts []string `yaml:"allowed_hosts" json:",omitempty"`
 }
 
-// DefaultModelCredentialRef is the model API key reference when
+// DefaultModelKeyRef is the model API key reference when
 // curation.model.credential_ref is unset.
-const DefaultModelCredentialRef = "env:AKF_MODEL_API_KEY"
+const DefaultModelKeyRef = "env:AKF_MODEL_API_KEY"
 
 func modelKeySchemes() []string { return []string{secretref.SchemeEnv, secretref.SchemeFile} }
 
@@ -347,7 +347,7 @@ func modelKeySchemes() []string { return []string{secretref.SchemeEnv, secretref
 // be nil.
 func (m *ModelConfig) ModelCredentialRef() string {
 	if m == nil || m.CredentialRef == "" {
-		return DefaultModelCredentialRef
+		return DefaultModelKeyRef
 	}
 	return m.CredentialRef
 }
