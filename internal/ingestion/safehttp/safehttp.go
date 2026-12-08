@@ -66,6 +66,11 @@ type TransportError struct{ Reason string }
 // Error implements error. It holds only the fixed reason.
 func (e *TransportError) Error() string { return "source request failed: " + e.Reason }
 
+// NewTransportError classifies a network failure of a caller that drives its
+// own requests through HTTPClient. The result keeps only a fixed reason
+// (timeout, tls or network), never the URL, query or token of err.
+func NewTransportError(err error) *TransportError { return &TransportError{Reason: reason(err)} }
+
 // Budget reserves one unit before every request attempt.
 type Budget interface {
 	Reserve(ctx context.Context) error
