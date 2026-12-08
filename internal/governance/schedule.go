@@ -140,7 +140,7 @@ func (s Store) Schedule(ctx context.Context) (ScheduleResult, error) {
 		res.TasksClosed = closed
 		return err
 	})
-	return res, err
+	return res, wrapErr("governance schedule", err)
 }
 
 func (s Store) closeTasks(ctx context.Context, tx pgx.Tx, current map[string]lifecycle.Stored, truncated bool, version, releaseID string, lead time.Duration) (int, error) {

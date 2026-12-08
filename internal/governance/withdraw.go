@@ -3,6 +3,7 @@ package governance
 import (
 	"context"
 	"errors"
+	"fmt"
 
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/audit"
 	"github.com/google/uuid"
@@ -89,7 +90,7 @@ func (s Store) Withdraw(ctx context.Context, req WithdrawRequest) (WithdrawResul
 			Details: map[string]any{"reason": req.Reason, "in_active_release": res.InActiveRelease, "generation_before": generation, "generation_after": after}})
 		return err
 	})
-	return res, err
+	return res, wrapErr("withdraw knowledge", err)
 }
 
 // LiftTx lifts every active withdrawal that the release stored under itemKey
@@ -109,7 +110,7 @@ func LiftTx(ctx context.Context, tx pgx.Tx, workspace, releaseID, itemKey, polic
 		  AND (w.source_id IS NULL OR source_access_allowed(w.workspace_id, w.source_id, ''))
 		ORDER BY w.knowledge_uri`, workspace, itemKey)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("lift withdrawals: %w", err)
 	}
 	type lift struct{ id, uri string }
 	var list []lift
@@ -117,27 +118,27 @@ func LiftTx(ctx context.Context, tx pgx.Tx, workspace, releaseID, itemKey, polic
 		var l lift
 		if err := rows.Scan(&l.id, &l.uri); err != nil {
 			rows.Close()
-			return nil, err
+			return nil, fmt.Errorf("lift withdrawals: %w", err)
 		}
 		list = append(list, l)
 	}
 	rows.Close()
 	if err := rows.Err(); err != nil {
-		return nil, err
+		return nil, fmt.Errorf("lift withdrawals: %w", err)
 	}
 	var out []string
 	for _, l := range list {
 		if _, err := tx.Exec(ctx, `UPDATE knowledge_withdrawals SET active=false, lifted_at=now(), lifted_release_id=$3::uuid, lift_reason='remediation-release'
 			WHERE workspace_id=$1 AND id=$2::uuid AND active`, workspace, l.id, releaseID); err != nil {
-			return nil, err
+			return nil, fmt.Errorf("lift withdrawals: %w", err)
 		}
 		if _, err := recordEvent(ctx, tx, workspace, policyVersion, Event{URI: l.uri, Kind: "reinstated", From: "withdrawn", To: "served", Reason: "remediation-release",
 			Actor: ActorPromotion, ReleaseID: releaseID, Dedupe: "reinstated:" + l.id}); err != nil {
-			return nil, err
+			return nil, fmt.Errorf("lift withdrawals: %w", err)
 		}
 		if _, err := audit.Append(ctx, tx, workspace, audit.Event{Actor: ActorPromotion, Action: "knowledge-reinstated", ObjectType: "knowledge_item", ObjectID: l.uri,
 			Details: map[string]any{"release_id": releaseID, "reason": "remediation-release"}}); err != nil {
-			return nil, err
+			return nil, fmt.Errorf("lift withdrawals: %w", err)
 		}
 		out = append(out, l.uri)
 	}
@@ -156,16 +157,19 @@ func WithdrawnInTx(ctx context.Context, tx pgx.Tx, workspace, itemKey string) ([
 		  OR (w.content_digest <> '' AND w.content_digest = knowledge_content_digest(ki.title, ki.description, ki.body)))
 		ORDER BY 1`, workspace, itemKey)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("read withdrawn items: %w", err)
 	}
 	defer rows.Close()
 	var out []string
 	for rows.Next() {
 		var uri string
 		if err := rows.Scan(&uri); err != nil {
-			return nil, err
+			return nil, fmt.Errorf("read withdrawn items: %w", err)
 		}
 		out = append(out, uri)
 	}
-	return out, rows.Err()
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("read withdrawn items: %w", err)
+	}
+	return out, nil
 }

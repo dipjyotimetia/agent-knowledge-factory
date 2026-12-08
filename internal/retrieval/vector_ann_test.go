@@ -44,7 +44,7 @@ func Test34EFusionRefusesPoolsFromTwoReleases(t *testing.T) {
 	svc := r.reader(retrieval.DefaultConfig())
 	src := retrieval.PublishedSource(svc, r.ws)
 	e := vectorEngine(newFake(), "workspace-shareable-v1", false)
-	ctx := context.Background()
+	ctx := t.Context()
 	if _, _, err := e.EmbedPending(ctx, src, 100); err != nil {
 		t.Fatal(err)
 	}
@@ -170,7 +170,7 @@ func TestANNShortPoolFallsBackToExactScan(t *testing.T) {
 	f.spec.Model = "fake-ann-" + uuid.NewString()[:8]
 	f.spec.Dim = index.ANNDimension
 	e := vectorEngine(f, "workspace-shareable-v1", true)
-	ctx := context.Background()
+	ctx := t.Context()
 	// The default plan reads this small ANN table exactly, so the ANN query
 	// returns every stored vector of the workspace and only the deleted one
 	// is missing. (A forced HNSW scan of the shared test index can return
@@ -233,7 +233,7 @@ func TestANNCutKeepsTheNearestSections(t *testing.T) {
 	f.spec.Model = "fake-ann-" + uuid.NewString()[:8]
 	f.spec.Dim = index.ANNDimension
 	e := vectorEngine(f, "workspace-shareable-v1", true)
-	ctx := context.Background()
+	ctx := t.Context()
 	// The default plan reads this small ANN table exactly (see
 	// TestANNShortPoolFallsBackToExactScan).
 	src := retrieval.PublishedSource(r.reader(retrieval.DefaultConfig()), r.ws)

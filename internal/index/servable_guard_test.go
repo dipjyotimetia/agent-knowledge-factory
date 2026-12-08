@@ -4,7 +4,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
-	"sort"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -62,7 +62,7 @@ func TestOnlyAllowlistedFilesReadKnowledgeItemsDirectly(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	sort.Strings(found)
+	slices.Sort(found)
 	seen := map[string]bool{}
 	for _, f := range found {
 		seen[f] = true

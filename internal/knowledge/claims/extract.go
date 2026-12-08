@@ -1,11 +1,12 @@
 package claims
 
 import (
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
-	"sort"
+	"slices"
 	"strings"
 	"time"
 
@@ -227,7 +228,7 @@ func Extract(it Item, pol lifecycle.Policy) ([]KnowledgeClaim, Stats) {
 			out = append(out, c)
 		}
 	}
-	sort.SliceStable(out, func(i, j int) bool { return out[i].ID < out[j].ID })
+	slices.SortStableFunc(out, func(a, b KnowledgeClaim) int { return cmp.Compare(a.ID, b.ID) })
 	return out, st
 }
 
@@ -262,7 +263,7 @@ func ExtractModel(ctx context.Context, it Item, pol lifecycle.Policy, prop Propo
 			}
 		}
 	}
-	sort.Strings(names)
+	slices.Sort(names)
 	proposals, err := prop.Propose(ctx, it.URI, it.Body, names)
 	if err != nil {
 		return nil, st
@@ -331,7 +332,7 @@ func rank(c *KnowledgeClaim, it Item, pol lifecycle.Policy) {
 
 func contractFacts(c dataaccess.Contract) [][2]string {
 	perms := append([]string(nil), c.Access.RequiredPermissions...)
-	sort.Strings(perms)
+	slices.Sort(perms)
 	facts := [][2]string{
 		{"access.tool", c.Access.Tool}, {"access.mode", c.Access.Mode}, {"access.operation", c.Access.Operation},
 		{"provider", c.Provider}, {"required-permissions", strings.Join(perms, ",")},

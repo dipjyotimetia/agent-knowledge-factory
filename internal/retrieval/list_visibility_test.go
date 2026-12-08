@@ -36,7 +36,7 @@ func TestListHidesWhatEveryReadHides(t *testing.T) {
 	tree["zeta.md"] = page("Ledger zeta", owned, "The ledger zeta says retry thrice.")
 	r.install(tree)
 	p := retrieval.NewPublic(r.reader(retrieval.DefaultConfig()), r.engine(retrieval.ModeSections))
-	bg := context.Background()
+	bg := t.Context()
 	all := "kb://t/bad,kb://t/good,kb://t/wikipage,kb://t/zeta"
 	if got := listURIs(bg, t, p, r.ws); got != all {
 		t.Fatalf("baseline: %s", got)
@@ -90,7 +90,7 @@ func TestListSkipsDraftsAndCandidatesAndMarksStale(t *testing.T) {
 	tree["draft.md"] = "---\ntype: Note\ntitle: Draft ledger\nstatus: draft\n---\n\nDraft ledger retry.\n"
 	r.install(tree)
 	p := retrieval.NewPublic(r.reader(retrieval.DefaultConfig()), r.engine(retrieval.ModeSections))
-	listed, err := p.List(context.Background(), r.ws, retrieval.ListRequest{})
+	listed, err := p.List(t.Context(), r.ws, retrieval.ListRequest{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -110,7 +110,7 @@ func TestListSkipsDraftsAndCandidatesAndMarksStale(t *testing.T) {
 		t.Fatal("the stale item is missing")
 	}
 	r.candidate(r.stager(), map[string]string{"cand.md": page("Candidate ledger", owned, "Candidate only.")})
-	if got := listURIs(context.Background(), t, p, r.ws); strings.Contains(got, "cand") {
+	if got := listURIs(t.Context(), t, p, r.ws); strings.Contains(got, "cand") {
 		t.Fatalf("a staged candidate was listed: %s", got)
 	}
 }

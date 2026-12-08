@@ -3,6 +3,7 @@ package retrieval
 import (
 	"context"
 	"errors"
+	"fmt"
 
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/index"
 )
@@ -37,7 +38,7 @@ func (p *Public) List(ctx context.Context, workspace string, req ListRequest) (L
 		return ListResponse{}, &InvalidError{Field: "list request"}
 	}
 	if err != nil {
-		return ListResponse{}, err
+		return ListResponse{}, fmt.Errorf("list knowledge: %w", err)
 	}
 	return ListResponse{ReleaseSHA: page.Release.SHA, ReleaseID: page.Release.ID, ReleaseSessionID: page.Release.SessionID,
 		Items: page.Items, NextCursor: page.NextCursor}, nil

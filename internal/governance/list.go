@@ -96,7 +96,7 @@ func (s Store) Items(ctx context.Context, after string, limit int) ([]ItemState,
 		}
 		return rows.Err()
 	})
-	return out, err
+	return out, wrapErr("list governed items", err)
 }
 
 func windowState(b lifecycle.Stored, now time.Time) string {
@@ -161,7 +161,7 @@ func (s Store) Conflicts(ctx context.Context, status, after string, limit int) (
 		}
 		return rows.Err()
 	})
-	return out, err
+	return out, wrapErr("list conflicts", err)
 }
 
 // TaskView is a review task.
@@ -201,7 +201,7 @@ func (s Store) ReviewTasks(ctx context.Context, after string, limit int) ([]Task
 		}
 		return rows.Err()
 	})
-	return out, err
+	return out, wrapErr("list review tasks", err)
 }
 
 // Acknowledge records that a person has seen a conflict or a review task. It
@@ -211,7 +211,7 @@ func (s Store) Acknowledge(ctx context.Context, kind, id, actor string) error {
 	if _, err := uuid.Parse(id); err != nil || !actorRE.MatchString(actor) {
 		return ErrInvalid
 	}
-	return s.DB.WithWorkspace(ctx, s.Workspace, func(ctx context.Context, tx pgx.Tx) error {
+	err := s.DB.WithWorkspace(ctx, s.Workspace, func(ctx context.Context, tx pgx.Tx) error {
 		var uri string
 		var err error
 		switch kind {
@@ -250,6 +250,7 @@ func (s Store) Acknowledge(ctx context.Context, kind, id, actor string) error {
 		_, err = audit.Append(ctx, tx, s.Workspace, audit.Event{Actor: actor, Action: "knowledge-" + kind + "-acknowledged", ObjectType: "knowledge_" + kind, ObjectID: id})
 		return err
 	})
+	return wrapErr("acknowledge "+kind, err)
 }
 
 // Metrics are low-cardinality counts. They carry no URI, run ID or user.
@@ -289,5 +290,5 @@ func (s Store) Metrics(ctx context.Context) (Metrics, error) {
 			WHERE ki.workspace_id=$1 AND ki.approved AND ki.status='stable'`, s.Workspace, now).
 			Scan(&m.ReviewOverdue, &m.Expired, &m.LegacyIncomplete)
 	})
-	return m, err
+	return m, wrapErr("governance metrics", err)
 }

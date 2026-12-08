@@ -2,8 +2,9 @@ package retrieval
 
 import (
 	"context"
+	"fmt"
 	"math"
-	"sort"
+	"slices"
 	"time"
 
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/index"
@@ -125,6 +126,17 @@ func authority(tier string) float64 {
 	}
 }
 
+// compareSections orders sections as less does, for slices.SortStableFunc.
+func compareSections(a, b section) int {
+	switch {
+	case less(a, b):
+		return -1
+	case less(b, a):
+		return 1
+	}
+	return 0
+}
+
 func less(a, b section) bool {
 	if a.score != b.score {
 		return a.score > b.score
@@ -158,7 +170,7 @@ func (e Engine) rank(ctx context.Context, src Source, query string, types []stri
 			lexical = append(lexical, section{hit: h, score: score})
 		}
 	}
-	sort.SliceStable(lexical, func(i, j int) bool { return less(lexical[i], lexical[j]) })
+	slices.SortStableFunc(lexical, compareSections)
 	out.sections = lexical
 	if pool.Saturated {
 		out.warnings = append(out.warnings, "candidate-pool-capped")
@@ -226,7 +238,7 @@ func (e Engine) Search(ctx context.Context, src Source, req SearchRequest) (Sear
 	if cfg.Mode == ModeLexical {
 		hits, rel, err := src.Items(ctx, req.Query, index.Filter{Type: req.Type, Domain: req.Domain}, req.Limit, req.ReleaseSessionID)
 		if err != nil {
-			return SearchResponse{}, err
+			return SearchResponse{}, fmt.Errorf("search items: %w", err)
 		}
 		for i := range hits {
 			hits[i].Rank = i + 1
@@ -241,7 +253,7 @@ func (e Engine) Search(ctx context.Context, src Source, req SearchRequest) (Sear
 	}
 	r, err := e.rank(ctx, src, req.Query, types, req.Domain, req.TaskKind, req.ReleaseSessionID)
 	if err != nil {
-		return SearchResponse{}, err
+		return SearchResponse{}, fmt.Errorf("rank search: %w", err)
 	}
 	resp.fill(r.release)
 	resp.Mode = string(r.mode)
@@ -252,7 +264,7 @@ func (e Engine) Search(ctx context.Context, src Source, req SearchRequest) (Sear
 		uris = append(uris, h.URI)
 	}
 	if err := src.Record(ctx, index.ReadLog{Operation: "search", Query: req.Query, Count: len(resp.Results), URIs: uris}); err != nil {
-		return SearchResponse{}, err
+		return SearchResponse{}, fmt.Errorf("record search: %w", err)
 	}
 	return resp, nil
 }

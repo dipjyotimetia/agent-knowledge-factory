@@ -3,6 +3,7 @@ package index
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strconv"
 	"strings"
 	"time"
@@ -13,6 +14,13 @@ import (
 // ANNDimension is the width of the pgvector HNSW column. Other widths stay in
 // the real[] cache and are scored in process.
 const ANNDimension = 1536
+
+var (
+	// ErrInvalidSpec means an embedding spec cannot be stored or compared.
+	ErrInvalidSpec = errors.New("invalid embedding spec")
+	// ErrDimension means a vector's length is not the spec's dimension.
+	ErrDimension = errors.New("embedding has the wrong dimension")
+)
 
 // EmbeddingSpec identifies one embedding space. A stored vector is valid only
 // for the exact model, version and dimension that produced it, and for the
@@ -110,7 +118,7 @@ func float64s(v []float32) []float64 {
 func (s *Service) vectorPool(ctx context.Context, scope readScope, q SectionQuery, spec EmbeddingSpec, scanCap int) (VectorPool, error) {
 	var out VectorPool
 	if !spec.Valid() {
-		return out, errors.New("invalid embedding spec")
+		return out, ErrInvalidSpec
 	}
 	if scanCap <= 0 || scanCap > 5000 {
 		scanCap = 2000
@@ -318,7 +326,7 @@ func vectorLiteral(v []float32) string {
 // served today is ever offered to an embedding provider.
 func (s *Service) pendingEmbeddings(ctx context.Context, scope readScope, spec EmbeddingSpec, after string, limit int) ([]PendingSection, error) {
 	if !spec.Valid() {
-		return nil, errors.New("invalid embedding spec")
+		return nil, ErrInvalidSpec
 	}
 	if limit <= 0 || limit > 1000 {
 		limit = 100
@@ -360,30 +368,37 @@ func (s *Service) pendingEmbeddings(ctx context.Context, scope readScope, spec E
 // not the spec's dimension is refused rather than stored.
 func (s *Service) storeEmbeddings(ctx context.Context, workspace string, spec EmbeddingSpec, rows []EmbeddingRow) error {
 	if !spec.Valid() || strings.TrimSpace(spec.DataPolicy) == "" || len(spec.DataPolicy) > 64 {
-		return errors.New("invalid embedding spec")
+		return ErrInvalidSpec
 	}
 	for _, r := range rows {
 		if len(r.Vector) != spec.Dim {
-			return errors.New("embedding has the wrong dimension")
+			return ErrDimension
 		}
 	}
 	defer s.counts.dropWorkspace(workspace)
+	if len(rows) == 0 {
+		return nil
+	}
+	batch := &pgx.Batch{}
+	for _, r := range rows {
+		batch.Queue(`INSERT INTO knowledge_embeddings (workspace_id, content_digest, model, model_version, dimension, data_policy, embedding)
+			VALUES ($1,$2,$3,$4,$5,$6,$7) ON CONFLICT DO NOTHING`,
+			workspace, r.Digest, spec.Model, spec.Version, spec.Dim, spec.DataPolicy, r.Vector)
+		if spec.Dim == ANNDimension {
+			batch.Queue(`INSERT INTO knowledge_ann_embeddings (workspace_id, content_digest, model, model_version, dimension, data_policy, embedding)
+				VALUES ($1,$2,$3,$4,$5,$6,$7::vector) ON CONFLICT DO NOTHING`,
+				workspace, r.Digest, spec.Model, spec.Version, spec.Dim, spec.DataPolicy, vectorLiteral(r.Vector))
+		}
+	}
 	return s.DB.WithWorkspace(ctx, workspace, func(ctx context.Context, tx pgx.Tx) error {
-		for _, r := range rows {
-			if _, err := tx.Exec(ctx, `INSERT INTO knowledge_embeddings (workspace_id, content_digest, model, model_version, dimension, data_policy, embedding)
-				VALUES ($1,$2,$3,$4,$5,$6,$7) ON CONFLICT DO NOTHING`,
-				workspace, r.Digest, spec.Model, spec.Version, spec.Dim, spec.DataPolicy, r.Vector); err != nil {
-				return err
-			}
-			if spec.Dim == ANNDimension {
-				if _, err := tx.Exec(ctx, `INSERT INTO knowledge_ann_embeddings (workspace_id, content_digest, model, model_version, dimension, data_policy, embedding)
-					VALUES ($1,$2,$3,$4,$5,$6,$7::vector) ON CONFLICT DO NOTHING`,
-					workspace, r.Digest, spec.Model, spec.Version, spec.Dim, spec.DataPolicy, vectorLiteral(r.Vector)); err != nil {
-					return err
-				}
+		results := tx.SendBatch(ctx, batch)
+		for range batch.Len() {
+			if _, err := results.Exec(); err != nil {
+				_ = results.Close() // the Exec error is the one to report
+				return fmt.Errorf("store embeddings: %w", err)
 			}
 		}
-		return nil
+		return results.Close()
 	})
 }
 

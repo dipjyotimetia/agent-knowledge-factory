@@ -21,7 +21,7 @@ import (
 
 func TestSearchIsPublishedWorkspaceScoped(t *testing.T) {
 	admin, app := testutil.OpenMigrated(t)
-	ctx := context.Background()
+	ctx := t.Context()
 	root := filepath.Join(repoRoot(t), "examples/banking/fixture-knowledge")
 	reset(t, "banking-demo", "other-demo")
 	mustWorkspace(t, admin, postgres.Workspace{ID: "banking-demo", DisplayName: "Banking", KnowledgeRepo: "knowledge-factory-demo-knowledge", KnowledgeRoot: root})
@@ -168,7 +168,7 @@ func otherRoot(t *testing.T) string {
 
 func TestFixtureAnswersSurviveRanking(t *testing.T) {
 	admin, app := testutil.OpenMigrated(t)
-	ctx := context.Background()
+	ctx := t.Context()
 	root := filepath.Join(repoRoot(t), "examples/banking/fixture-knowledge")
 	reset(t, "rank-demo")
 	mustWorkspace(t, admin, postgres.Workspace{ID: "rank-demo", DisplayName: "Rank", KnowledgeRepo: "knowledge", KnowledgeRoot: root})
@@ -217,7 +217,7 @@ func TestFixtureAnswersSurviveRanking(t *testing.T) {
 // the publication control service, which honors the persisted hold.
 func Test25LegacyIndexRollbackIsRemoved(t *testing.T) {
 	admin, app := testutil.OpenMigrated(t)
-	ctx := context.Background()
+	ctx := t.Context()
 	root := filepath.Join(repoRoot(t), "examples/banking/fixture-knowledge")
 	reset(t, "rollback-demo")
 	mustWorkspace(t, admin, postgres.Workspace{ID: "rollback-demo", DisplayName: "Rollback", KnowledgeRepo: "knowledge", KnowledgeRoot: root})
@@ -233,14 +233,14 @@ func Test25LegacyIndexRollbackIsRemoved(t *testing.T) {
 
 func mustWorkspace(t *testing.T, admin *postgres.DB, ws postgres.Workspace) {
 	t.Helper()
-	if err := admin.CreateWorkspace(context.Background(), ws); err != nil {
+	if err := admin.CreateWorkspace(t.Context(), ws); err != nil {
 		t.Fatal(err)
 	}
 }
 
 func analyzeIndexTables(t *testing.T) {
 	t.Helper()
-	ctx := context.Background()
+	ctx := t.Context()
 	pool, err := pgxpool.New(ctx, testutil.AdminDSN())
 	if err != nil {
 		t.Fatal(err)
@@ -253,7 +253,7 @@ func analyzeIndexTables(t *testing.T) {
 
 func reset(t *testing.T, ids ...string) {
 	t.Helper()
-	ctx := context.Background()
+	ctx := t.Context()
 	pool, err := pgxpool.New(ctx, testutil.AdminDSN())
 	if err != nil {
 		t.Fatal(err)
@@ -279,7 +279,7 @@ func reset(t *testing.T, ids ...string) {
 
 func TestSearchArmsKeepKnownHits(t *testing.T) {
 	admin, app := testutil.OpenMigrated(t)
-	ctx := context.Background()
+	ctx := t.Context()
 	root := filepath.Join(repoRoot(t), "examples/banking/fixture-knowledge")
 	ws := "arms-" + strings.ReplaceAll(strings.ToLower(t.Name()), "/", "-")
 	reset(t, ws)
@@ -324,7 +324,7 @@ func TestSearchArmsKeepKnownHits(t *testing.T) {
 // is what bounds the work.
 func TestLexicalSearchReadsOnlyTheSearchedRevision(t *testing.T) {
 	admin, app := testutil.OpenMigrated(t)
-	ctx := context.Background()
+	ctx := t.Context()
 	const ws = "lexical-scope"
 	reset(t, ws)
 	bundle := func(n int) string {
@@ -414,7 +414,7 @@ func TestLexicalSearchReadsOnlyTheSearchedRevision(t *testing.T) {
 // not LIKE wildcards.
 func TestSectionIdentifierIsMatchedLiterally(t *testing.T) {
 	admin, app := testutil.OpenMigrated(t)
-	ctx := context.Background()
+	ctx := t.Context()
 	const ws = "section-ident"
 	reset(t, ws)
 	dir := t.TempDir()

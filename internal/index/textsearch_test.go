@@ -15,7 +15,7 @@ import (
 func TestTextSearchConfigsMatchServer(t *testing.T) {
 	admin, _ := testutil.OpenMigrated(t)
 	server := map[string]bool{}
-	if err := admin.WithWorkspace(context.Background(), "", func(ctx context.Context, tx pgx.Tx) error {
+	if err := admin.WithWorkspace(t.Context(), "", func(ctx context.Context, tx pgx.Tx) error {
 		rows, err := tx.Query(ctx, `SELECT cfgname FROM pg_ts_config WHERE cfgnamespace = 'pg_catalog'::regnamespace`)
 		if err != nil {
 			return err

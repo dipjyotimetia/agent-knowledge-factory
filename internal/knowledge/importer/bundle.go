@@ -1,6 +1,7 @@
 package importer
 
 import (
+	"cmp"
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
@@ -11,7 +12,7 @@ import (
 	"path"
 	"path/filepath"
 	"regexp"
-	"sort"
+	"slices"
 	"strings"
 	"time"
 
@@ -362,7 +363,7 @@ func write(opt Options, rep *Report) error {
 		}
 	}
 	items := append([]Item(nil), rep.Items...)
-	sort.Slice(items, func(i, j int) bool { return items[i].Path < items[j].Path })
+	slices.SortFunc(items, func(a, b Item) int { return cmp.Compare(a.Path, b.Path) })
 	for _, it := range items {
 		if it.Action == "unchanged" {
 			continue

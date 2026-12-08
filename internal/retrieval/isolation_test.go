@@ -1,7 +1,6 @@
 package retrieval_test
 
 import (
-	"context"
 	"errors"
 	"fmt"
 	"strings"
@@ -22,7 +21,7 @@ func ledgerPair() map[string]string {
 // engine: search, context, and the same through a pinned baseline.
 func everyPath(t *testing.T, r *rig, releaseID, sha, query string) map[string][]string {
 	t.Helper()
-	ctx := context.Background()
+	ctx := t.Context()
 	svc := r.reader(retrieval.DefaultConfig())
 	out := map[string][]string{}
 	for _, mode := range []retrieval.Mode{retrieval.ModeLexical, retrieval.ModeSections} {
@@ -70,7 +69,7 @@ func Test34BWithdrawnItemNeverEntersAnyReadPath(t *testing.T) {
 		}
 	}
 	// A caveat of the withdrawn item cannot be reached by naming it either.
-	bundle, err := r.engine(retrieval.ModeSections).Context(context.Background(), retrieval.PublishedSource(r.reader(retrieval.DefaultConfig()), r.ws),
+	bundle, err := r.engine(retrieval.ModeSections).Context(t.Context(), retrieval.PublishedSource(r.reader(retrieval.DefaultConfig()), r.ws),
 		retrieval.ContextRequest{Query: "never retry a posted entry"})
 	if err != nil {
 		t.Fatal(err)
@@ -90,7 +89,7 @@ func Test34BCandidateDeniesUnchangedWithdrawnTextAndReadsRemediation(t *testing.
 	r.withdraw("kb://t/bad")
 	svc := r.reader(retrieval.DefaultConfig())
 	e := r.engine(retrieval.ModeSections)
-	ctx := context.Background()
+	ctx := t.Context()
 	same := r.candidate(svc, ledgerPair())
 	res, err := e.Search(ctx, retrieval.EvaluationSource(same), retrieval.SearchRequest{Query: "ledger rule retry"})
 	if err != nil || contains(uris(res.Results), "kb://t/bad") {
@@ -131,7 +130,7 @@ func Test34BRevokedSourceIsAbsentBeforeRankingAndCounts(t *testing.T) {
 			t.Fatalf("%s after revocation: %v", path, uris)
 		}
 	}
-	bundle, err := r.engine(retrieval.ModeSections).Context(context.Background(), retrieval.PublishedSource(r.reader(retrieval.DefaultConfig()), r.ws), retrieval.ContextRequest{Query: "ledger retry"})
+	bundle, err := r.engine(retrieval.ModeSections).Context(t.Context(), retrieval.PublishedSource(r.reader(retrieval.DefaultConfig()), r.ws), retrieval.ContextRequest{Query: "ledger retry"})
 	if err != nil || bundle.OmittedCount != 0 || len(bundle.Items) != 1 {
 		t.Fatalf("counts include a revoked item: %+v %v", bundle, err)
 	}
@@ -148,7 +147,7 @@ func Test34BExpiredAndStaleCriticalItemsAreNotServed(t *testing.T) {
 		"future.md":         page("Limit rule future", owned+"x-akf-valid-from: \"2027-02-01\"\n", "The limit rule says forty."),
 		"current.md":        page("Limit rule current", owned+"x-akf-review-due: \"2027-06-01\"\n", "The limit rule says fifty."),
 	})
-	ctx := context.Background()
+	ctx := t.Context()
 	src := retrieval.PublishedSource(r.reader(retrieval.DefaultConfig()), r.ws)
 	for _, mode := range []retrieval.Mode{retrieval.ModeLexical, retrieval.ModeSections} {
 		res, err := r.engine(mode).Search(ctx, src, retrieval.SearchRequest{Query: "limit rule"})
@@ -186,7 +185,7 @@ func Test34BUnavailableReleaseIsAnErrorNotAnEmptyAnswer(t *testing.T) {
 	r := newRig(t)
 	r.install(ledgerPair())
 	src := retrieval.PublishedSource(r.reader(retrieval.DefaultConfig()), r.ws)
-	ctx := context.Background()
+	ctx := t.Context()
 	r.exec(`UPDATE workspaces SET retrieval_unavailable=true WHERE id=$1`, r.ws)
 	for _, mode := range []retrieval.Mode{retrieval.ModeLexical, retrieval.ModeSections} {
 		e := r.engine(mode)
@@ -210,7 +209,7 @@ func Test34BCrossWorkspaceIsolation(t *testing.T) {
 	a, b := newRig(t), newRig(t)
 	a.install(map[string]string{"a.md": page("Ledger alpha", owned, "ALPHA_ONLY ledger retry text.")})
 	b.install(map[string]string{"b.md": page("Ledger beta", owned, "BETA_ONLY ledger retry text.")})
-	ctx := context.Background()
+	ctx := t.Context()
 	for _, mode := range []retrieval.Mode{retrieval.ModeLexical, retrieval.ModeSections} {
 		e := a.engine(mode)
 		srcA := retrieval.PublishedSource(a.reader(retrieval.DefaultConfig()), a.ws)
@@ -252,7 +251,7 @@ func Test34BStaleSessionFailsAndNeverReadsHistory(t *testing.T) {
 	releaseID, _ := r.install(ledgerPair())
 	svc := r.reader(retrieval.DefaultConfig())
 	src := retrieval.PublishedSource(svc, r.ws)
-	ctx := context.Background()
+	ctx := t.Context()
 	for _, mode := range []retrieval.Mode{retrieval.ModeLexical, retrieval.ModeSections} {
 		e := r.engine(mode)
 		first, err := e.Search(ctx, src, retrieval.SearchRequest{Query: "ledger"})
@@ -299,7 +298,7 @@ func Test34BPinnedRevisionReadsAreOnlyAnInternalCapability(t *testing.T) {
 	oldID, oldSHA := r.install(ledgerPair())
 	r.install(map[string]string{"new.md": page("Ledger new", owned, "The new ledger says retry once.")})
 	svc := r.reader(retrieval.DefaultConfig())
-	ctx := context.Background()
+	ctx := t.Context()
 	// The historical release is readable only through a baseline reader, which
 	// only publication and replay code construct.
 	old := retrieval.EvaluationSource(svc.BaselineForEvaluation(r.ws, oldID, oldSHA))

@@ -88,7 +88,7 @@ func daFixture(t *testing.T, ws string, files map[string]string) (*index.Service
 	root := writeTree(t, files)
 	mustWorkspace(t, admin, postgres.Workspace{ID: ws, DisplayName: ws, KnowledgeRepo: "k", KnowledgeRoot: root})
 	svc := index.NewFixture(app)
-	if err := svc.Reindex(context.Background(), ws, "da-sha", root); err != nil {
+	if err := svc.Reindex(t.Context(), ws, "da-sha", root); err != nil {
 		t.Fatal(err)
 	}
 	return svc, root
@@ -107,7 +107,7 @@ func standardTree() map[string]string {
 // their own URIs and retrieve independently by domain, resource, identifier
 // and type. The type filter returns data-access items only.
 func Test32ARetrieveEachContractIndependently(t *testing.T) {
-	ctx := context.Background()
+	ctx := t.Context()
 	svc, _ := daFixture(t, "da-a", standardTree())
 
 	uris := func(query, typ string) []string {
@@ -168,7 +168,7 @@ func Test32ARetrieveEachContractIndependently(t *testing.T) {
 // 32-D: get returns the Markdown, the active revision, provenance and the typed
 // safe metadata. The typed field is rebuilt from the validated contract.
 func Test32DGetReturnsActiveRevisionProvenanceAndTypedMetadata(t *testing.T) {
-	ctx := context.Background()
+	ctx := t.Context()
 	svc, _ := daFixture(t, "da-d", standardTree())
 	item, err := svc.Get(ctx, "da-d", "kb://da/data-access/ledger/ledger-entry", "")
 	if err != nil {
@@ -213,7 +213,7 @@ func Test32DGetReturnsActiveRevisionProvenanceAndTypedMetadata(t *testing.T) {
 // 32-D: a contract of another workspace is not readable and not searchable,
 // and a workspace's own contract is not visible from the other.
 func Test32DContractsAreWorkspaceIsolated(t *testing.T) {
-	ctx := context.Background()
+	ctx := t.Context()
 	svc, _ := daFixture(t, "da-iso-a", standardTree())
 	_, app := testutil.OpenMigrated(t)
 	admin, _ := testutil.OpenMigrated(t)
@@ -244,7 +244,7 @@ func Test32DContractsAreWorkspaceIsolated(t *testing.T) {
 // review window is not served even though it is in the published tree. The
 // check runs in the read statement, independently of publication.
 func Test32DReadTimeScopeAndReviewAreCheckedIndependently(t *testing.T) {
-	ctx := context.Background()
+	ctx := t.Context()
 	svc, _ := daFixture(t, "da-rt", standardTree())
 	uri := "kb://da/data-access/payments/movement-events"
 	if _, err := svc.Get(ctx, "da-rt", uri, ""); err != nil {
@@ -297,7 +297,7 @@ func Test32DReadTimeScopeAndReviewAreCheckedIndependently(t *testing.T) {
 // 32-D: a contract inside the grace period after review_due is served with an
 // explicit stale-review warning. It is not silently presented as fresh.
 func Test32DOverdueReviewIsServedWithAWarning(t *testing.T) {
-	ctx := context.Background()
+	ctx := t.Context()
 	files := map[string]string{
 		"data-access/payments/movement-events.md": page("movement-events", "payments", "kafka", "kafka.consume", "topic-read", "movement.lifecycle.v2", "", "stable", day(-60), day(-5)),
 	}
@@ -318,7 +318,7 @@ func Test32DOverdueReviewIsServedWithAWarning(t *testing.T) {
 // 32-B and 32-C: an invalid, incomplete or missing contract can neither be
 // indexed nor staged, so it can never become a candidate or a published item.
 func Test32BInvalidContractIsNotIndexed(t *testing.T) {
-	ctx := context.Background()
+	ctx := t.Context()
 	admin, app := testutil.OpenMigrated(t)
 	reset(t, "da-bad")
 	good := page("movement-events", "payments", "kafka", "kafka.consume", "topic-read", "movement.lifecycle.v2", "", "stable", day(-10), day(80))
@@ -415,7 +415,7 @@ func Test32ERetrievalCallsNothingAndStoresNoSecretsOrRows(t *testing.T) {
 // 32-C: the banking fixture page carries structured metadata and stays
 // retrievable by the question the evaluation suite asks and by its body.
 func Test32CBankingFixtureKeepsRetrievalCompatible(t *testing.T) {
-	ctx := context.Background()
+	ctx := t.Context()
 	admin, app := testutil.OpenMigrated(t)
 	reset(t, "da-banking")
 	root := filepath.Join(repoRoot(t), "examples/banking/fixture-knowledge")

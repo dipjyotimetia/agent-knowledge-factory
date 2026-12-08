@@ -1,7 +1,6 @@
 package retrieval_test
 
 import (
-	"context"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -53,7 +52,7 @@ func Test34DGateDetectsNewDeletedAndReorderedDocuments(t *testing.T) {
 	cfg.Mode = retrieval.ModeSections
 	svc := r.reader(cfg)
 	e := retrieval.Engine{Config: cfg}
-	ctx := context.Background()
+	ctx := t.Context()
 	run := func(src retrieval.Source) evaluations.BenchmarkReport {
 		t.Helper()
 		rep, err := evaluations.RunBenchmark(ctx, b, "sections", retriever(e, src, b.K, nil))
@@ -160,7 +159,7 @@ func Test34DWithdrawnTextStaysDeniedInACandidate(t *testing.T) {
 	svc := r.reader(cfg)
 	e := retrieval.Engine{Config: cfg}
 	cand := retrieval.EvaluationSource(r.candidate(svc, corpusFiles(t, corpus)))
-	res, err := e.Search(context.Background(), cand, retrieval.SearchRequest{Query: "transfer above 1,000 AUD approved without fraud review"})
+	res, err := e.Search(t.Context(), cand, retrieval.SearchRequest{Query: "transfer above 1,000 AUD approved without fraud review"})
 	if err != nil || contains(uris(res.Results), "kb://bench/fraud/withdrawn-rule") {
 		t.Fatalf("a candidate served the withdrawn text: %+v %v", res.Results, err)
 	}

@@ -5,7 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"regexp"
-	"sort"
+	"slices"
 	"time"
 )
 
@@ -103,7 +103,7 @@ func unknownKeys(m map[string]any, allowed []string, path string) []Finding {
 	for k := range m {
 		keys = append(keys, k)
 	}
-	sort.Strings(keys)
+	slices.Sort(keys)
 	var out []Finding
 	for _, k := range keys {
 		if ok[k] {

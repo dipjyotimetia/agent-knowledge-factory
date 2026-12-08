@@ -5,7 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"sort"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -57,7 +57,7 @@ func newRig(t *testing.T, pol lifecycle.Policy) *rig {
 	t.Helper()
 	admin, app := testutil.OpenMigrated(t)
 	r := &rig{t: t, admin: admin, app: app, op: testutil.OpenOperator(t), ws: "gov-" + uuid.NewString(), pol: pol, now: start}
-	if err := admin.CreateWorkspace(context.Background(), postgres.Workspace{ID: r.ws, DisplayName: r.ws}); err != nil {
+	if err := admin.CreateWorkspace(t.Context(), postgres.Workspace{ID: r.ws, DisplayName: r.ws}); err != nil {
 		t.Fatal(err)
 	}
 	r.registerSources()
@@ -158,7 +158,7 @@ func (r *rig) install(files map[string]string) (releaseID, sha string) {
 	for name := range files {
 		names = append(names, name)
 	}
-	sort.Strings(names)
+	slices.Sort(names)
 	files["index.md"] = "---\nokf_version: \"0.3\"\nx-akf-uri-prefix: kb://t\n---\n# Index\n"
 	for name, body := range files {
 		path := filepath.Join(dir, name)
@@ -215,6 +215,6 @@ func (r *rig) searchURIs(query string) []string {
 	for _, h := range hits {
 		out = append(out, h.URI)
 	}
-	sort.Strings(out)
+	slices.Sort(out)
 	return out
 }

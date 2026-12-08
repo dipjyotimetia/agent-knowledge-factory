@@ -58,7 +58,7 @@ func benchRig(t *testing.T, b evaluations.Benchmark, corpus string) (*rig, strin
 
 func bodyOf(t *testing.T, svc *index.Service, ws string) func(string) string {
 	return func(uri string) string {
-		item, err := svc.Get(context.Background(), ws, uri, "")
+		item, err := svc.Get(t.Context(), ws, uri, "")
 		if err != nil {
 			t.Fatalf("get %s: %v", uri, err)
 		}
@@ -76,7 +76,7 @@ func runMode(t *testing.T, r *rig, b evaluations.Benchmark, mode retrieval.Mode)
 	cfg.Mode = mode
 	svc := r.reader(cfg)
 	e := retrieval.Engine{Config: cfg}
-	report, err := evaluations.RunBenchmark(context.Background(), b, string(mode), retriever(e, retrieval.PublishedSource(svc, r.ws), b.K, bodyOf(t, svc, r.ws)))
+	report, err := evaluations.RunBenchmark(t.Context(), b, string(mode), retriever(e, retrieval.PublishedSource(svc, r.ws), b.K, bodyOf(t, svc, r.ws)))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -151,7 +151,7 @@ func Test34DDatasetIsWellFormed(t *testing.T) {
 	svc := r.reader(retrieval.DefaultConfig())
 	for _, c := range b.Cases {
 		for _, u := range c.Relevant {
-			item, err := svc.Get(context.Background(), r.ws, u, "")
+			item, err := svc.Get(t.Context(), r.ws, u, "")
 			if err != nil || item.URI != u {
 				t.Fatalf("case %s: relevant %s is not served: %v", c.ID, u, err)
 			}
@@ -161,7 +161,7 @@ func Test34DDatasetIsWellFormed(t *testing.T) {
 				// Excluded by the filter. The item itself may be served.
 				continue
 			}
-			if _, err := svc.Get(context.Background(), r.ws, u, ""); err == nil {
+			if _, err := svc.Get(t.Context(), r.ws, u, ""); err == nil {
 				t.Fatalf("case %s: forbidden %s is served", c.ID, u)
 			}
 		}
@@ -212,7 +212,7 @@ func TestPhase6HeldOutHybridRRFStaysOffByDefault(t *testing.T) {
 	svc := r.reader(cfg)
 	src := retrieval.PublishedSource(svc, r.ws)
 	for {
-		stored, _, err := engine.EmbedPending(context.Background(), src, 100)
+		stored, _, err := engine.EmbedPending(t.Context(), src, 100)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -220,7 +220,7 @@ func TestPhase6HeldOutHybridRRFStaysOffByDefault(t *testing.T) {
 			break
 		}
 	}
-	rrf, err := evaluations.RunBenchmark(context.Background(), b, string(retrieval.ModeHybridRRF), retriever(engine, src, b.K, bodyOf(t, svc, r.ws)))
+	rrf, err := evaluations.RunBenchmark(t.Context(), b, string(retrieval.ModeHybridRRF), retriever(engine, src, b.K, bodyOf(t, svc, r.ws)))
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -1,7 +1,8 @@
 package claims
 
 import (
-	"sort"
+	"cmp"
+	"slices"
 	"time"
 )
 
@@ -110,7 +111,7 @@ func Detect(all []KnowledgeClaim) ([]Conflict, Summary) {
 	for k := range groups {
 		keys = append(keys, k)
 	}
-	sort.Strings(keys)
+	slices.Sort(keys)
 	var out []Conflict
 	for _, k := range keys {
 		idx := groups[k]
@@ -148,7 +149,7 @@ func Detect(all []KnowledgeClaim) ([]Conflict, Summary) {
 		for r := range comps {
 			roots = append(roots, r)
 		}
-		sort.Ints(roots)
+		slices.Sort(roots)
 		for _, r := range roots {
 			members := make([]KnowledgeClaim, 0, len(comps[r]))
 			for _, i := range comps[r] {
@@ -157,7 +158,7 @@ func Detect(all []KnowledgeClaim) ([]Conflict, Summary) {
 			out = append(out, resolve(members))
 		}
 	}
-	sort.Slice(out, func(i, j int) bool { return out[i].Signature < out[j].Signature })
+	slices.SortFunc(out, func(a, b Conflict) int { return cmp.Compare(a.Signature, b.Signature) })
 	return out, sum
 }
 
@@ -168,7 +169,7 @@ func Detect(all []KnowledgeClaim) ([]Conflict, Summary) {
 //	two values share the highest rank     -> escalated, equal authority
 //	one value holds the highest rank      -> correction candidate for the rest
 func resolve(members []KnowledgeClaim) Conflict {
-	sort.Slice(members, func(i, j int) bool { return members[i].ID < members[j].ID })
+	slices.SortFunc(members, func(a, b KnowledgeClaim) int { return cmp.Compare(a.ID, b.ID) })
 	first := members[0]
 	c := Conflict{IdentityKey: first.IdentityKey(), Domain: first.Domain, Entity: first.Entity, Predicate: first.Predicate, Scope: first.Scope}
 	uris := map[string]bool{}
@@ -186,7 +187,7 @@ func resolve(members []KnowledgeClaim) Conflict {
 	for u := range uris {
 		c.URIs = append(c.URIs, u)
 	}
-	sort.Strings(c.URIs)
+	slices.Sort(c.URIs)
 	c.Signature = digest("conflict", first.GroupKey(), join(c.ClaimIDs))
 	c.Resolution = ResolutionEscalated
 	switch {
@@ -227,7 +228,7 @@ func resolve(members []KnowledgeClaim) Conflict {
 		for t := range targets {
 			c.Targets = append(c.Targets, t)
 		}
-		sort.Strings(c.Targets)
+		slices.Sort(c.Targets)
 	}
 	return c
 }

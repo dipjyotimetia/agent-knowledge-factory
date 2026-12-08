@@ -76,7 +76,7 @@ func TestAzureUsesAPIKeyAndVersion(t *testing.T) {
 
 func TestHashingIsLocalAndVersioned(t *testing.T) {
 	h := embeddings.Hashing{}
-	vecs, err := h.Embed(context.Background(), []string{"event id", "event id"})
+	vecs, err := h.Embed(t.Context(), []string{"event id", "event id"})
 	if err != nil || len(vecs) != 2 || len(vecs[0]) != embeddings.HashDimensions {
 		t.Fatal(err, len(vecs))
 	}
@@ -86,7 +86,7 @@ func TestHashingIsLocalAndVersioned(t *testing.T) {
 	if (embeddings.Hashing{Version: "v2"}).Spec().Version != "v2" {
 		t.Fatal("version")
 	}
-	if _, err := h.Embed(context.Background(), []string{"ghp_abcdefghijklmnopqrstuvwxyz0123456789"}); err == nil {
+	if _, err := h.Embed(t.Context(), []string{"ghp_abcdefghijklmnopqrstuvwxyz0123456789"}); err == nil {
 		t.Fatal("secret hashed")
 	}
 }

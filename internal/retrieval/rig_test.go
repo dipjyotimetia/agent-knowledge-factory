@@ -6,7 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
-	"sort"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -70,7 +70,7 @@ func newRig(t *testing.T) *rig {
 	t.Helper()
 	admin, app := testutil.OpenMigrated(t)
 	r := &rig{t: t, admin: admin, app: app, ws: "ret-" + uuid.NewString()}
-	if err := admin.CreateWorkspace(context.Background(), postgres.Workspace{ID: r.ws, DisplayName: r.ws}); err != nil {
+	if err := admin.CreateWorkspace(t.Context(), postgres.Workspace{ID: r.ws, DisplayName: r.ws}); err != nil {
 		t.Fatal(err)
 	}
 	return r
@@ -270,7 +270,7 @@ func repoRoot(t *testing.T) string {
 
 func sorted(in []string) []string {
 	out := append([]string(nil), in...)
-	sort.Strings(out)
+	slices.Sort(out)
 	return out
 }
 

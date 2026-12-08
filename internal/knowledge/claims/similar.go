@@ -1,9 +1,10 @@
 package claims
 
 import (
+	"cmp"
 	"context"
 	"math"
-	"sort"
+	"slices"
 	"strings"
 
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/policy"
@@ -24,12 +25,12 @@ const DefaultSimilarCosine = 0.92
 // statements embed near each other but whose values differ, and which Detect
 // does not already group (they do not share a predicate). Pairs Detect owns
 // are left to Detect. A secret statement is not sent to the vectorizer.
-func Similar(ctx context.Context, all []KnowledgeClaim, vec Vectorizer, min float64) []Conflict {
+func Similar(ctx context.Context, all []KnowledgeClaim, vec Vectorizer, threshold float64) []Conflict {
 	if vec == nil || len(all) < 2 {
 		return nil
 	}
-	if min <= 0 || min > 1 {
-		min = DefaultSimilarCosine
+	if threshold <= 0 || threshold > 1 {
+		threshold = DefaultSimilarCosine
 	}
 	if len(all) > 80 {
 		all = all[:80]
@@ -77,18 +78,18 @@ func Similar(ctx context.Context, all []KnowledgeClaim, vec Vectorizer, min floa
 				continue
 			}
 			va, vb := placed[a], placed[b]
-			if cosine32(va, vb) < min {
+			if cosine32(va, vb) < threshold {
 				continue
 			}
 			ids := []string{ca.ID, cb.ID}
-			sort.Strings(ids)
+			slices.Sort(ids)
 			sig := digest("similar", ca.Entity, strings.Join(ids, ","))
 			if seen[sig] {
 				continue
 			}
 			seen[sig] = true
 			uris := []string{ca.URI, cb.URI}
-			sort.Strings(uris)
+			slices.Sort(uris)
 			out = append(out, Conflict{
 				Signature: sig, IdentityKey: digest("similar-id", ca.Entity, ca.Domain),
 				Domain: ca.Domain, Entity: ca.Entity, Predicate: "similar", Scope: ca.Scope,
@@ -96,7 +97,7 @@ func Similar(ctx context.Context, all []KnowledgeClaim, vec Vectorizer, min floa
 			})
 		}
 	}
-	sort.Slice(out, func(i, j int) bool { return out[i].Signature < out[j].Signature })
+	slices.SortFunc(out, func(a, b Conflict) int { return cmp.Compare(a.Signature, b.Signature) })
 	return out
 }
 

@@ -1,7 +1,8 @@
 package lifecycle
 
 import (
-	"sort"
+	"cmp"
+	"slices"
 	"strings"
 
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/knowledge/okf"
@@ -73,7 +74,7 @@ func Check(items []Item, opt CheckOptions) []Finding {
 		for k := range groups {
 			keys = append(keys, k)
 		}
-		sort.Strings(keys)
+		slices.Sort(keys)
 		for _, k := range keys {
 			if len(groups[k]) > 1 {
 				for _, i := range groups[k] {
@@ -99,11 +100,8 @@ func Check(items []Item, opt CheckOptions) []Finding {
 		}
 	}
 	supersedes(items, byURI, add)
-	sort.SliceStable(out, func(i, j int) bool {
-		if out[i].Path != out[j].Path {
-			return out[i].Path < out[j].Path
-		}
-		return out[i].Code < out[j].Code
+	slices.SortStableFunc(out, func(a, b Finding) int {
+		return cmp.Or(cmp.Compare(a.Path, b.Path), cmp.Compare(a.Code, b.Code))
 	})
 	return out
 }
