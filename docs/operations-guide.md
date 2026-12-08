@@ -864,15 +864,15 @@ Workflows: `.github/workflows/ci.yml`, `.github/workflows/security.yml`, `.githu
 
 | Job | Workflow | What it does |
 |---|---|---|
-| `test` | `ci.yml` | `pgvector/pgvector:pg19` service. golangci-lint v2.15.0, `go vet`, `deadcode` v0.53.0 diffed against `.github/deadcode.allow`, `go test -race -count=1 -p 1 ./...`. `AKF_TEST_ADMIN_DSN` is `postgres://akf:akf@127.0.0.1:5432/akf?sslmode=disable`. |
-| `secrets` | `ci.yml` | gitleaks 8.30.0 `detect --redact --verbose --exit-code 1` on the full history. `.gitleaks.toml` allowlists only the local sample token `dev-agent-banking` in this guide. |
+| `test` | `ci.yml` | `pgvector/pgvector:pg19` service. golangci-lint v2.15.0, `go vet`, `go vet -tags sandbox` (so the sandbox-only tests keep compiling), `deadcode` v0.53.0 diffed against `.github/deadcode.allow`, `go test -race -count=1 -p 1 ./...`. `AKF_TEST_ADMIN_DSN` is `postgres://akf:akf@127.0.0.1:5432/akf?sslmode=disable`. |
+| `secrets` | `ci.yml` | gitleaks 8.30.0, checked against a hard-coded sha256, `detect --redact --verbose --exit-code 1` on the full history. `.gitleaks.toml` allowlists only the local sample token `dev-agent-banking` in this guide. |
 | `helm` | `ci.yml` | Checks that `deployments/helm/akf/files/prometheus-rules.yaml` is identical to `deployments/monitoring/prometheus-rules.yaml`, runs `helm lint --strict` and `helm template` of `deployments/helm/akf` with `ci/minimal-values.yaml` and with `ci/full-values.yaml` (every optional feature on), and checks that a render without `workspaceId` fails. `make helm-check` runs the same locally. |
 | `sast` | `ci.yml` | gosec v2.30.0, `-fmt text -quiet ./...`. |
 | `sbom` | `ci.yml` | `anchore/sbom-action` SPDX JSON, uploaded as an artifact. |
 | `temporal` | `ci.yml` | Postgres 19 plus Temporal auto-setup 1.29.1 with `DB=postgres12`. Temporal shares the job's Postgres. Waits until port 7233 accepts a connection, then `go test -race -count=1 -p 1 -timeout 30m -run 'Live|Test23RestartDuringBankingReviewAndReplay' ./internal/demo/` with `AKF_REQUIRE_LIVE=1`, which fails the job if a live test skips. |
 | `showcase` | `ci.yml` | Postgres 19 plus Temporal auto-setup. `make demo-v2`: the six synthetic showcase scenarios and a live re-run of A and E, failing on a failed or skipped scenario or test, then archives `demo-report.json` and `demo-report.md` as the `banking-showcase-report` artifact. No secret. |
 | `sandbox` | `sandbox.yml` | Daily at 17:00 UTC and `workflow_dispatch`. Runs only when `RUN_GITHUB_SANDBOX` is `true`. |
-| `govulncheck` | `security.yml` | govulncheck v1.10.0, `govulncheck ./...`. |
+| `govulncheck` | `security.yml` | govulncheck v1.10.0, `govulncheck ./...`, on pull requests, pushes to main and daily at 04:17 UTC. |
 
 The sandbox workflow opens one pinned curator pull request with the GitHub App, reads it, and closes it. `SANDBOX_ADMIN_TOKEN` closes the pull request and deletes the curator branch. The App token is not used for that delete. Notion, Slack and SharePoint tests only read. Turn it on with `RUN_GITHUB_SANDBOX=true`, secrets `SANDBOX_GITHUB_APP_ID`, `SANDBOX_GITHUB_APP_INSTALLATION_ID`, `SANDBOX_GITHUB_APP_PRIVATE_KEY` (GitHub reserves the `GITHUB_` prefix for secret names; the workflow maps them to the `GITHUB_APP_*` variables the factory reads), `SANDBOX_ADMIN_TOKEN`, `SANDBOX_NOTION_TOKEN`, `SANDBOX_SLACK_TOKEN`, optionally `SANDBOX_SHAREPOINT_TENANT_ID`, `SANDBOX_SHAREPOINT_CLIENT_ID`, `SANDBOX_SHAREPOINT_CLIENT_SECRET` and `SANDBOX_SHAREPOINT_SITE_ID` (the SharePoint test skips without them), and variables `SANDBOX_OWNER`, `SANDBOX_REPO`, `SANDBOX_BRANCH`, `SANDBOX_NOTION_PAGE`, `SANDBOX_SLACK_CHANNEL`.
 
@@ -882,7 +882,7 @@ Release runs on tags `v*`. A `verify` job first requires the tag to be an ancest
 cosign sign-blob --yes --bundle dist/factoryd.bundle dist/factoryd
 ```
 
-The same form is used for `factory-worker` and `kfactory`. The job also writes `dist/sbom.spdx.json` (SPDX) and `dist/SHA256SUMS`, and signs the checksums the same way. The job has `id-token: write` for keyless signing. The same job builds `deployments/Dockerfile` for linux/amd64 and linux/arm64, pushes `ghcr.io/<repository>:<tag>` with provenance and an SBOM, and signs the image digest with `cosign sign`. It then packages the chart with version `<tag without v>` and appVersion `<tag>` and pushes it to `oci://ghcr.io/<owner>/charts/akf`. Files upload as the `factory-binaries` artifact. A last job, `github-release`, the only one with `contents: write`, attaches them (binaries for linux/amd64, `.bundle` files, `.version` files, checksums, SBOM and the chart archive) to a GitHub Release for the tag. A tag with a `-` is marked a pre-release.
+The same form is used for `factory-worker` and `kfactory`. The job also writes `dist/sbom.spdx.json` (SPDX) and `dist/SHA256SUMS`, and signs the checksums the same way. The job has `id-token: write` for keyless signing. The same job builds `deployments/Dockerfile` for linux/amd64 and linux/arm64, pushes `ghcr.io/<repository>:<tag>` with provenance and an SBOM, and signs the image digest with `cosign sign`. It then packages the chart with version `<tag without v>` and appVersion `<tag>` and pushes it to `oci://ghcr.io/<owner>/charts/akf`, then signs the pushed chart digest with `cosign sign`. Files upload as the `factory-binaries` artifact. A last job, `github-release`, the only one with `contents: write`, attaches them (binaries for linux/amd64, `.bundle` files, `.version` files, checksums, SBOM and the chart archive) to a GitHub Release for the tag. A tag with a `-` is marked a pre-release.
 
 ## 11. Security checklist
 
@@ -898,7 +898,7 @@ The same form is used for `factory-worker` and `kfactory`. The job also writes `
 - `experience.enabled` is false until agent tokens have stable `actor_id` values. `allow_correction_text` stays false unless the privacy guide has been reviewed for the workspace.
 - A secret-shaped search query is redacted. `kfactory export` refuses a secret-shaped payload.
 - `kfactory audit verify` succeeds after deploys and after rollback.
-- Release tags are the cosign-signed blobs from the `v*` workflow. Verify the `.bundle` before you run a downloaded binary, and the cosign signature of the container image before you deploy it.
+- Release tags are the cosign-signed blobs from the `v*` workflow. Verify the `.bundle` before you run a downloaded binary, and the cosign signature of the container image and of the chart (`cosign verify ghcr.io/<owner>/charts/akf@<digest>`) before you deploy them.
 
 ### Manual steps before production
 

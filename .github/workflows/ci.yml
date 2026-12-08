@@ -45,6 +45,10 @@ jobs:
           args: ./...
       - name: vet
         run: go vet ./...
+      # The //go:build sandbox tests run only in sandbox.yml, behind a repository
+      # variable. Vet them here so they cannot stop compiling unnoticed.
+      - name: vet sandbox tests
+        run: go vet -tags sandbox ./...
       - name: deadcode
         run: |
           go install golang.org/x/tools/cmd/deadcode@v0.53.0
@@ -62,11 +66,14 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
+      # Checked against a hard-coded sha256, as for helm: a checksum file from
+      # the same release would prove nothing. The value is the linux_x64 line
+      # of the v8.30.0 release's gitleaks_8.30.0_checksums.txt. Update both
+      # together when bumping the version.
       - name: gitleaks
         run: |
           curl -sSfL -o gitleaks_8.30.0_linux_x64.tar.gz https://github.com/gitleaks/gitleaks/releases/download/v8.30.0/gitleaks_8.30.0_linux_x64.tar.gz
-          curl -sSfL -o gitleaks_8.30.0_checksums.txt https://github.com/gitleaks/gitleaks/releases/download/v8.30.0/gitleaks_8.30.0_checksums.txt
-          sha256sum --ignore-missing -c gitleaks_8.30.0_checksums.txt
+          echo "79a3ab579b53f71efd634f3aaf7e04a0fa0cf206b7ed434638d1547a2470a66e  gitleaks_8.30.0_linux_x64.tar.gz" | sha256sum -c -
           tar -xzf gitleaks_8.30.0_linux_x64.tar.gz gitleaks
           ./gitleaks detect --source . --redact --verbose --exit-code 1
 
