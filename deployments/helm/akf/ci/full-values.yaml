@@ -1,0 +1,99 @@
+# Every optional feature on, so CI renders every template. Not a production
+# example: placeholder names only, no secret values.
+workspaceId: acme-platform
+knowledge:
+  owner: acme
+  repo: platform-knowledge
+  branch: trunk
+image:
+  digest: sha256:0000000000000000000000000000000000000000000000000000000000000000
+imagePullSecrets:
+  - name: registry-pull
+logFormat: json
+logLevel: debug
+database:
+  maxConns: "6"
+  statementTimeout: 15s
+  workerStatementTimeout: 5m
+env:
+  embeddingSecret: akf-embeddings
+  extraSecret: akf-runtime
+otlpEndpoint: http://otel-collector:4318
+temporal:
+  address: temporal-frontend.temporal:7233
+  namespace: akf
+  taskQueue: knowledge-curator
+  tls:
+    cert: /etc/akf/temporal/tls.crt
+    key: /etc/akf/temporal/tls.key
+    ca: /etc/akf/temporal/ca.crt
+    serverName: temporal-frontend
+extraVolumes:
+  - name: temporal-tls
+    secret:
+      secretName: temporal-client-tls
+  - name: mcp-tls
+    secret:
+      secretName: akf-mcp-tls
+extraVolumeMounts:
+  - name: temporal-tls
+    mountPath: /etc/akf/temporal
+    readOnly: true
+  - name: mcp-tls
+    mountPath: /etc/akf/mcp-tls
+    readOnly: true
+podAnnotations:
+  example.com/team: platform
+podLabels:
+  example.com/cost-centre: knowledge
+serviceAccount:
+  create: true
+  annotations:
+    example.com/role: akf
+ingress:
+  enabled: true
+  className: nginx
+  annotations:
+    example.com/backend-protocol: HTTPS
+  hosts:
+    - host: akf.example.com
+      paths:
+        - path: /
+          pathType: Prefix
+  tls:
+    - secretName: akf-tls
+      hosts: [akf.example.com]
+factoryd:
+  probeScheme: HTTPS
+  pdb:
+    enabled: true
+  autoscaling:
+    enabled: true
+worker:
+  replicaCount: 2
+  startupRetryTimeout: 30m
+  pdb:
+    enabled: true
+metrics:
+  enabled: true
+  tokenSecret: akf-metrics
+  serviceMonitor:
+    enabled: true
+    labels:
+      release: prometheus
+  prometheusRule:
+    enabled: true
+    labels:
+      release: prometheus
+config:
+  extra:
+    workspace:
+      display_name: ACME platform
+      retention_days: 90
+    tokens:
+      - token_env: AKF_AGENT_TOKEN
+        workspace_id: acme-platform
+        role: agent
+        actor_id: platform-agent
+    audit:
+      hmac_key_ref: env:AKF_AUDIT_HMAC_KEY

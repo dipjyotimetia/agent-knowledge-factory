@@ -1,6 +1,10 @@
 # One release serves one workspace. Install a second release, with its own
 # workspaceId, for a second workspace. The process refuses a credential that
 # names any other workspace.
+#
+# Values marked "Required" have no safe default: the render fails with a
+# message until they are set. docs/runbooks/install-kubernetes.md walks through
+# a first install.
 
 # factoryd replicas. factoryd is stateless; run at least 2 in production so a
 # node drain or a rollout keeps the API up (see factoryd.pdb). Ignored when
@@ -8,20 +12,41 @@
 replicaCount: 1
 
 image:
-  repository: ghcr.io/example/agent-knowledge-factory
-  tag: dev
+  repository: ghcr.io/dipjyotimetia/agent-knowledge-factory
+  # Empty uses the chart appVersion, which the release workflow sets to the
+  # release tag (the image tag it pushes).
+  tag: ""
+  # A digest such as sha256:... pins the image and wins over tag.
+  digest: ""
   pullPolicy: IfNotPresent
 
-workspaceId: banking-demo
+# For a private registry, e.g. [{name: ghcr-pull}].
+imagePullSecrets: []
+
+# Required. The workspace id. Becomes AKF_WORKSPACE_ID and
+# workspace.workspace_id in the config file.
+workspaceId: ""
+
+# The GitHub knowledge repository the worker reads and opens pull requests
+# against. Rendered into workspace.knowledge_owner, workspace.knowledge_repo
+# and workspace.default_branch. owner and repo are required while the worker
+# is enabled, unless config.existingConfigMap supplies the whole file.
+knowledge:
+  owner: ""
+  repo: ""
+  # The repository's actual default branch.
+  branch: main
 
 service:
   port: 8080
 
 # text or json. Sets AKF_LOG_FORMAT.
 logFormat: text
+# debug, info, warn or error. Sets AKF_LOG_LEVEL.
+logLevel: info
 
-# Default container resources for factoryd, the worker and the migration job.
-# factoryd.resources and worker.resources replace this per component.
+# Default container resources for factoryd and the migration job, and for the
+# worker when worker.resources is empty. factoryd.resources replaces it.
 resources:
   requests:
     cpu: 100m
@@ -43,10 +68,11 @@ database:
 # Credential references only. The chart does not contain secret values.
 # Point each name at a secret the cluster already holds.
 env:
-  # Runtime role (akf_app). factoryd and the worker use it.
+  # Required. Runtime role (akf_app). factoryd and the worker use it.
   databaseUrlSecret: akf-database
   databaseUrlKey: url
-  # Installer role. Only the pre-install and pre-upgrade migration job uses it.
+  # Required. Installer role. Only the pre-install and pre-upgrade migration
+  # job uses it.
   installerDatabaseUrlSecret: akf-database-installer
   installerDatabaseUrlKey: url
   # Empty disables the embedding provider. "openai" needs
@@ -54,14 +80,73 @@ env:
   # that key present in embeddingSecret.
   embeddingSecret: ""
   embeddingSecretKey: key
-  # Optional secret loaded as environment variables into factoryd and the
-  # worker, for example AKF_AGENT_TOKEN, GITHUB_APP_ID, GITHUB_APP_INSTALLATION_ID
-  # and GITHUB_APP_PRIVATE_KEY.
+  # Secret loaded as environment variables into factoryd, the worker and the
+  # migration job. Required while the worker is enabled: it must hold
+  # GITHUB_APP_ID, GITHUB_APP_INSTALLATION_ID and GITHUB_APP_PRIVATE_KEY. It
+  # also carries tokens named by token_env (AKF_AGENT_TOKEN, ...),
+  # GITHUB_WEBHOOK_SECRET, TEMPORAL_API_KEY and keys named by env: references
+  # such as audit.hmac_key_ref.
   extraSecret: ""
 
 # Optional OTLP collector. Empty disables export. Do not point this at
 # Langfuse or LangSmith; the process speaks OTLP only.
 otlpEndpoint: ""
+
+# Temporal, dialled by factoryd (reviewer actions) and the worker. factoryd
+# exits when it cannot dial at start; the worker retries.
+temporal:
+  address: temporal:7233
+  namespace: default
+  # Empty keeps the process default prefix, knowledge-curator.
+  taskQueue: ""
+  # mTLS file paths inside the pod. Mount the files with extraVolumes and
+  # extraVolumeMounts. A Temporal Cloud API key goes in env.extraSecret as
+  # TEMPORAL_API_KEY.
+  tls:
+    cert: ""
+    key: ""
+    ca: ""
+    serverName: ""
+
+# Extra volumes and mounts on factoryd, the worker and the migration job: the
+# Temporal mTLS files, the MCP TLS certificate and key (mcp.http.tls.mode
+# server), or a private CA bundle. For example:
+#   extraVolumes:
+#     - name: temporal-tls
+#       secret: {secretName: temporal-client-tls}
+#   extraVolumeMounts:
+#     - name: temporal-tls
+#       mountPath: /etc/akf/temporal
+#       readOnly: true
+extraVolumes: []
+extraVolumeMounts: []
+
+# Added to the pods of factoryd, the worker and the migration job.
+podAnnotations: {}
+podLabels: {}
+
+serviceAccount:
+  # Create a ServiceAccount for factoryd and the worker, for example for
+  # workload identity. The migration job runs before it exists on install,
+  # so the job uses it only when create is false and name is set.
+  create: false
+  # Empty with create: <release>-akf. Empty without create: default.
+  name: ""
+  annotations: {}
+
+# Optional Ingress for factoryd's HTTP port.
+ingress:
+  enabled: false
+  className: ""
+  annotations: {}
+  hosts:
+    - host: akf.example.com
+      paths:
+        - path: /
+          pathType: Prefix
+  tls: []
+  #  - secretName: akf-tls
+  #    hosts: [akf.example.com]
 
 # Pod placement shared by factoryd and the worker.
 nodeSelector: {}
@@ -79,7 +164,9 @@ topologySpread:
 factoryd:
   resources: {}
   # Probes use the API port. /healthz answers while the process runs;
-  # /readyz pings Postgres.
+  # /readyz pings Postgres. HTTPS when factoryd terminates TLS itself
+  # (mcp.http.tls.mode server); the kubelet does not verify the certificate.
+  probeScheme: HTTP
   startupProbe:
     httpGet: {path: /healthz, port: http}
     periodSeconds: 5
@@ -104,12 +191,16 @@ factoryd:
     minReplicas: 2
     maxReplicas: 6
     targetCPUUtilizationPercentage: 70
-  terminationGracePeriodSeconds: 30
+  # Seconds a terminating pod keeps serving before SIGTERM, so load balancers
+  # stop sending it requests first. Uses the preStop sleep action
+  # (Kubernetes 1.30 or later). 0 disables it.
+  preStopSleepSeconds: 5
+  # Above preStopSleepSeconds plus the in-process drain, which lasts up to
+  # about the request timeout (AKF_HTTP_REQUEST_TIMEOUT, 30s).
+  terminationGracePeriodSeconds: 60
 
 worker:
   enabled: true
-  temporalAddress: temporal:7233
-  temporalNamespace: default
   # More than one worker replica is safe: publication claims operations with
   # FOR UPDATE SKIP LOCKED and a lease token, the reconcile enqueue is
   # serialised on the workspace row, attempt dispatch is idempotent per
@@ -117,7 +208,17 @@ worker:
   # schedules are created idempotently. Each replica adds maxConns database
   # connections and its own GitHub ruleset checks.
   replicaCount: 1
-  resources: {}
+  # A release can hold three knowledge trees in memory (head, active base and
+  # pull-request base), each up to AKF_FORGE_MAX_TREE_BYTES (512 MiB by
+  # default), plus the search index build. The limit follows that
+  # 3 x MaxTreeBytes guidance. Lower it together with AKF_FORGE_MAX_TREE_BYTES
+  # for a small knowledge repository.
+  resources:
+    requests:
+      cpu: 100m
+      memory: 512Mi
+    limits:
+      memory: 2Gi
   # Port of the worker's health listener (AKF_HEALTH_ADDR): /healthz and
   # /readyz only, no counters, no token.
   healthPort: 8081
@@ -161,14 +262,19 @@ metrics:
     interval: 30s
     scrapeTimeout: 10s
     labels: {}
-  # Installs deployments/monitoring/prometheus-rules.yaml as a PrometheusRule.
+  # Installs files/prometheus-rules.yaml, a copy of
+  # deployments/monitoring/prometheus-rules.yaml, as a PrometheusRule.
   prometheusRule:
     enabled: false
     labels: {}
 
 config:
   # Mount an operator config whose workspace_id matches workspaceId. When empty
-  # the chart writes a ConfigMap holding only the workspace id plus config.extra.
+  # the chart writes a ConfigMap from workspaceId, knowledge and config.extra.
+  # A change to an existing ConfigMap does not roll the pods: run
+  # kubectl rollout restart, or bump a podAnnotations value.
   existingConfigMap: ""
-  # Extra top-level config keys, for example tokens with token_env.
+  # Extra top-level config keys, for example tokens with token_env, sources,
+  # curation or audit. workspace keys here are merged under the chart's
+  # workspace values, which win.
   extra: {}

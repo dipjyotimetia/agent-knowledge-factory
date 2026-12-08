@@ -1,0 +1,8 @@
+# The smallest values a real install sets. CI renders the chart with this file.
+# Secret names are references; the chart holds no secret values.
+workspaceId: acme-platform
+knowledge:
+  owner: acme
+  repo: platform-knowledge
+env:
+  extraSecret: akf-runtime

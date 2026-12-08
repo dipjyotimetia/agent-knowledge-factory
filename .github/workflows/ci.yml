@@ -82,10 +82,22 @@ jobs:
           sha256sum -c helm.sha256sum
           tar -xzf helm-v3.18.6-linux-amd64.tar.gz linux-amd64/helm
           sudo install linux-amd64/helm /usr/local/bin/helm
+      - name: alert rules copy matches
+        run: cmp deployments/monitoring/prometheus-rules.yaml deployments/helm/akf/files/prometheus-rules.yaml
       - name: helm lint
-        run: helm lint deployments/helm/akf
+        run: |
+          helm lint --strict deployments/helm/akf -f deployments/helm/akf/ci/minimal-values.yaml
+          helm lint --strict deployments/helm/akf -f deployments/helm/akf/ci/full-values.yaml
       - name: helm template
-        run: helm template akf deployments/helm/akf > /dev/null
+        run: |
+          helm template akf deployments/helm/akf -f deployments/helm/akf/ci/minimal-values.yaml > /dev/null
+          helm template akf deployments/helm/akf -f deployments/helm/akf/ci/full-values.yaml > /dev/null
+      - name: required values fail the render
+        run: |
+          if helm template akf deployments/helm/akf > /dev/null 2>&1; then
+            echo "the chart rendered without workspaceId"
+            exit 1
+          fi
 
   sast:
     runs-on: ubuntu-latest

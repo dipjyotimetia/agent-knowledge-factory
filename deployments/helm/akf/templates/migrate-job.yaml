@@ -1,5 +1,7 @@
 # Migrations and grants run once per install or upgrade, with the installer
-# role. factoryd and the worker never hold that role.
+# role. factoryd and the worker never hold that role. On upgrade the job runs
+# while the previous release's pods still serve, so a migration must keep the
+# previous binary working (docs/runbooks/upgrade.md).
 apiVersion: batch/v1
 kind: Job
 metadata:
@@ -14,11 +16,15 @@ spec:
   backoffLimit: 2
   template:
     metadata:
-      labels:
-        {{- include "akf.labels" . | nindent 8 }}
-        app.kubernetes.io/component: migrate
+      {{- include "akf.podMetadata" (dict "root" . "component" "migrate" "checksum" false) | nindent 6 }}
     spec:
       restartPolicy: Never
+      automountServiceAccountToken: false
+      {{- /* A ServiceAccount the chart creates does not exist yet when the pre-install hook runs. */}}
+      {{- if not .Values.serviceAccount.create }}
+      serviceAccountName: {{ include "akf.serviceAccountName" . }}
+      {{- end }}
+      {{- include "akf.imagePullSecrets" . | nindent 6 }}
       securityContext:
         {{- include "akf.podSecurityContext" . | nindent 8 }}
       containers:
@@ -33,6 +39,8 @@ spec:
                 secretKeyRef:
                   name: {{ .Values.env.installerDatabaseUrlSecret }}
                   key: {{ .Values.env.installerDatabaseUrlKey }}
+          {{- /* The same secret as the deployments, so env: references in the config (audit.hmac_key_ref, for example) resolve. */}}
+          {{- include "akf.envFrom" . | nindent 10 }}
           resources:
             {{- toYaml .Values.resources | nindent 12 }}
           securityContext:
@@ -41,7 +49,13 @@ spec:
             - name: config
               mountPath: /config
               readOnly: true
+            {{- with .Values.extraVolumeMounts }}
+            {{- toYaml . | nindent 12 }}
+            {{- end }}
       volumes:
         - name: config
           configMap:
-            name: {{ include "akf.configMapName" . }}
+            name: {{ .Values.config.existingConfigMap | default (printf "%s-config-hook" .Release.Name) }}
+        {{- with .Values.extraVolumes }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}

@@ -1,5 +1,7 @@
 {{- if .Values.metrics.prometheusRule.enabled }}
-# The groups are deployments/monitoring/prometheus-rules.yaml, unchanged.
+# The groups are files/prometheus-rules.yaml, a copy of
+# deployments/monitoring/prometheus-rules.yaml that CI keeps identical
+# (make chart-rules).
 {{- $rules := .Files.Get "files/prometheus-rules.yaml" | fromYaml }}
 {{- if not $rules.groups }}
 {{- fail "files/prometheus-rules.yaml is missing or has no groups" }}

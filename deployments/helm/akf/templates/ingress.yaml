@@ -1,0 +1,38 @@
+{{- if .Values.ingress.enabled }}
+# factoryd's HTTP API (and remote MCP when mcp.http.enabled). Expose only
+# what agents and GitHub webhooks need; /metrics is on a separate port.
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: {{ .Release.Name }}-factoryd
+  labels:
+    {{- include "akf.labels" . | nindent 4 }}
+    app.kubernetes.io/component: factoryd
+  {{- with .Values.ingress.annotations }}
+  annotations:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+spec:
+  {{- with .Values.ingress.className }}
+  ingressClassName: {{ . }}
+  {{- end }}
+  {{- with .Values.ingress.tls }}
+  tls:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+  rules:
+    {{- range .Values.ingress.hosts }}
+    - host: {{ .host | quote }}
+      http:
+        paths:
+          {{- range .paths }}
+          - path: {{ .path }}
+            pathType: {{ .pathType | default "Prefix" }}
+            backend:
+              service:
+                name: {{ $.Release.Name }}-factoryd
+                port:
+                  name: http
+          {{- end }}
+    {{- end }}
+{{- end }}
