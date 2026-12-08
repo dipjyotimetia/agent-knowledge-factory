@@ -276,7 +276,8 @@ func docxText(raw []byte, markdown bool) (string, error) {
 
 // pdfUnsafePrefix are the PDF names that mark script, launch, embedded-file,
 // rich-media, open-action or encryption features. A name that starts with one
-// of them is refused, as the earlier substring scan did: /EmbeddedFiles is
+// of them is refused, as the earlier substring scan did (pdfUnsafe lets an
+// exact /OpenAction through only before a destination array): /EmbeddedFiles is
 // caught by EmbeddedFile, and /JS catches /JSx and /JS#00 too, at the price of
 // refusing an unusual name such as /JSONSchema. FFilter and FDecodeParms
 // mark a stream whose data lives in an external file, which the scan cannot
@@ -298,6 +299,17 @@ func pdfUnsafe(data []byte) bool {
 			j++
 		}
 		name := pdfDecodeName(data[i+1 : j])
+		if name == "OpenAction" {
+			// An array is an explicit destination (the initial view that
+			// LibreOffice writes), never an action. A dictionary or an
+			// indirect reference may be an action and is refused. A
+			// script or launch action needs its own refused names anyway.
+			if k := pdfSkipSpace(data, j); k < len(data) && data[k] == '[' {
+				i = j - 1
+				continue
+			}
+			return true
+		}
 		for _, bad := range pdfUnsafePrefix {
 			if strings.HasPrefix(name, bad) {
 				return true
@@ -419,18 +431,12 @@ func inflatePDF(raw []byte, max int) ([]byte, error) {
 	rest := raw
 	streams, inflated := 0, 0
 	for {
-		start := pdfStreamKeyword(rest)
+		start, body := pdfStreamKeyword(rest)
 		if start < 0 {
 			break
 		}
 		dict := rest[:start]
-		rest = rest[start+len("stream"):]
-		if len(rest) > 0 && rest[0] == '\r' {
-			rest = rest[1:]
-		}
-		if len(rest) > 0 && rest[0] == '\n' {
-			rest = rest[1:]
-		}
+		rest = rest[body:]
 		end := bytes.Index(rest, []byte("endstream"))
 		if end < 0 {
 			// A reader takes /Length bytes; nothing here can be scanned.
@@ -450,7 +456,7 @@ func inflatePDF(raw []byte, max int) ([]byte, error) {
 			// Not decoded here. A "stream" inside it means the stream
 			// boundaries are not what they seem (a keyword in a string
 			// swallowing a real stream), so the file is refused.
-			if bytes.Contains(chunk, []byte("stream")) {
+			if k, _ := pdfStreamKeyword(chunk); k >= 0 {
 				return nil, reject("pdf stream")
 			}
 			if !info.filtered {
@@ -466,17 +472,31 @@ func inflatePDF(raw []byte, max int) ([]byte, error) {
 		if !ok {
 			return nil, reject("pdf predictor")
 		}
-		data, err := inflateStream(chunk, max-inflated)
-		if err != nil {
-			if pdfUnsafe(data) {
-				return nil, reject("unsafe pdf")
-			}
-			return nil, err
+		layers := info.layers
+		if layers < 1 {
+			layers = 1
 		}
-		inflated += len(data)
-		out.Write(data)
-		// A separator, so a token cannot run across two streams.
-		out.WriteByte('\n')
+		if layers > 1 && pred.predictor > 1 {
+			// Which layer a predictor belongs to is not tracked.
+			return nil, reject("pdf predictor")
+		}
+		// Each Flate in a chain is applied in turn, within the shared
+		// budget, and every layer is scanned.
+		data := chunk
+		for range layers {
+			next, err := inflateStream(data, max-inflated)
+			if err != nil {
+				if pdfUnsafe(next) {
+					return nil, reject("unsafe pdf")
+				}
+				return nil, err
+			}
+			inflated += len(next)
+			out.Write(next)
+			// A separator, so a token cannot run across two streams.
+			out.WriteByte('\n')
+			data = next
+		}
 		if pred.predictor > 1 {
 			un, ok := pdfUnpredict(data, pred)
 			if !ok {
@@ -495,29 +515,61 @@ func inflatePDF(raw []byte, max int) ([]byte, error) {
 	return out.Bytes(), nil
 }
 
-// pdfStreamKeyword returns the offset of the next "stream" that is not the
-// end of "endstream", or -1. Any other occurrence counts, glued to a number
-// (/Length 77stream) or to a word, because lenient readers accept such a
-// keyword. A "stream" in a string outside a stream is misread as a keyword,
-// and the file is then usually refused: that is the safe side.
-func pdfStreamKeyword(data []byte) int {
+// pdfStreamKeyword returns the offset of the next stream keyword in data and
+// the offset where its data starts, or -1. A keyword is "stream" that does
+// not follow a letter, a name slash or a non-ASCII byte (so "endstream",
+// "upstream", "Bitstream" and /stream are not keywords) but may follow ">>",
+// whitespace, another delimiter or a digit (a lenient reader accepts
+// "/Length 77stream"), and that ends its line: optional spaces or tabs, an
+// optional comment, then CR, LF or CRLF. The data starts after that line end.
+func pdfStreamKeyword(data []byte) (int, int) {
 	off := 0
 	for {
 		i := bytes.Index(data[off:], []byte("stream"))
 		if i < 0 {
-			return -1
+			return -1, -1
 		}
 		i += off
-		if i < 3 || string(data[i-3:i]) != "end" {
-			return i
-		}
 		off = i + len("stream")
+		if i > 0 {
+			c := data[i-1]
+			if ('a' <= c && c <= 'z') || ('A' <= c && c <= 'Z') || c == '/' || c >= 0x80 {
+				continue
+			}
+		}
+		j := off
+		for j < len(data) && (data[j] == ' ' || data[j] == '\t') {
+			j++
+		}
+		if j < len(data) && data[j] == '%' {
+			for j < len(data) && data[j] != '\r' && data[j] != '\n' {
+				j++
+			}
+			if j == len(data) {
+				// No line end follows, so no later "stream" can be a
+				// keyword either; stopping keeps this linear.
+				return -1, -1
+			}
+		}
+		switch {
+		case j < len(data) && data[j] == '\r':
+			j++
+			if j < len(data) && data[j] == '\n' {
+				j++
+			}
+		case j < len(data) && data[j] == '\n':
+			j++
+		default:
+			continue
+		}
+		return i, j
 	}
 }
 
 type pdfFilterInfo struct {
 	flate    bool // some name in the region is a Flate filter
 	filtered bool // the region has a /Filter key
+	layers   int  // the most Flate filters in one /Filter value
 }
 
 // pdfStreamFilters classifies the stream whose dictionary ends dict (the
@@ -545,14 +597,17 @@ func pdfStreamFilters(dict []byte) (info pdfFilterInfo, ok bool) {
 		if !ok {
 			return info, false
 		}
+		layers := 0
 		for _, f := range filters {
 			switch {
 			case pdfFlateFilters[f]:
 				info.flate = true
+				layers++
 			case !pdfSkipFilters[f]:
 				return info, false
 			}
 		}
+		info.layers = max(info.layers, layers)
 	}
 	return info, true
 }
@@ -713,7 +768,7 @@ func pdfPredictor(region []byte) (pdfPred, bool) {
 		j := pdfNameEnd(region, i+1)
 		name := pdfDecodeName(region[i+1 : j])
 		i = j - 1
-		if name != "DecodeParms" {
+		if name != "DecodeParms" && name != "DP" {
 			continue
 		}
 		k := pdfSkipSpace(region, j)

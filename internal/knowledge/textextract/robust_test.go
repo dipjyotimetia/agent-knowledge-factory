@@ -503,3 +503,95 @@ func TestPDFNestedParamsBounded(t *testing.T) {
 		t.Fatalf("too slow: %v", d)
 	}
 }
+
+// The word "stream" inside names, strings and unfiltered streams is not a
+// stream keyword, so ordinary PDFs that mention it are read.
+func TestPDFStreamWordIsNotKeyword(t *testing.T) {
+	content := zlibStream(t, "BT /F1 12 Tf (Daily limit 500) Tj ET")
+	xmp := `<x:xmpmeta><dc:description>Set in Bitstream Vera Sans for downstream readers</dc:description></x:xmpmeta>`
+	cases := map[string][]byte{
+		"info title": []byte("%PDF-1.4\n1 0 obj << /Title (Data streaming upstream guide) >> endobj\n" +
+			"2 0 obj << /Length " + fmt.Sprint(len(content)) + " /Filter /FlateDecode >> stream\n" + content + "\nendstream endobj\n%%EOF\n"),
+		"base font": []byte("%PDF-1.4\n1 0 obj << /Type /Font /BaseFont /AAAAAA+BitstreamVeraSans-Roman >> endobj\n" +
+			"2 0 obj << /Length " + fmt.Sprint(len(content)) + " /Filter /FlateDecode >> stream\n" + content + "\nendstream endobj\n%%EOF\n"),
+		"xmp metadata": pdfWithDicts("/Type /Metadata /Subtype /XML", xmp, "/Filter /FlateDecode", content),
+		"string and name": []byte("%PDF-1.4\n1 0 obj << /T (stream) /N /stream >> endobj\n" +
+			"2 0 obj << /Length " + fmt.Sprint(len(content)) + " /Filter /FlateDecode >> stream\n" + content + "\nendstream endobj\n%%EOF\n"),
+	}
+	for name, raw := range cases {
+		got, err := textextract.PDF(raw, 1<<20)
+		if err != nil || !strings.Contains(got, "Daily limit 500") {
+			t.Errorf("%s: %q %v", name, got, err)
+		}
+	}
+	got, err := textextract.PDF(pdfWithDicts("", "BT (downstream services) Tj ET"), 1<<20)
+	if err != nil || got != "downstream services" {
+		t.Errorf("unfiltered content: %q %v", got, err)
+	}
+	// A keyword may carry trailing spaces or a comment before its line end.
+	js := hiddenStream(t, "<< /S /JavaScript >>")
+	for _, kw := range []string{"stream  \n", "stream %c\r\n", ">>stream\r"} {
+		raw := append(pdfWithStreams(content), []byte("9 0 obj << /Filter /FlateDecode "+kw+js+"\nendstream endobj\n")...)
+		mustRefuse(t, fmt.Sprintf("%q", kw), raw, 1<<20)
+	}
+}
+
+// Every Flate in a chain is applied, and each layer is scanned.
+func TestPDFDoubleFlateChain(t *testing.T) {
+	text := zlibStream(t, "BT (fine) Tj ET")
+	inner := hiddenStream(t, "<< /S /JavaScript >>")
+	outer := zlibStream(t, inner)
+	mustRefuse(t, "double flate", pdfWithDicts("/Filter /FlateDecode", text, "/Filter [/FlateDecode /FlateDecode]", outer), 1<<20)
+	mustRefuse(t, "Fl abbreviation", pdfWithDicts("/Filter /FlateDecode", text, "/Filter [/Fl /FlateDecode]", outer), 1<<20)
+	mustRefuse(t, "with predictor", pdfWithDicts("/Filter [/FlateDecode /FlateDecode] /DecodeParms [null << /Predictor 12 /Columns 4 >>]", zlibStream(t, zlibStream(t, "x"))), 1<<20)
+	got, err := textextract.PDF(pdfWithDicts("/Filter [/FlateDecode /FlateDecode]", zlibStream(t, zlibStream(t, "BT (twice) Tj ET"))), 1<<20)
+	if err != nil || !strings.Contains(got, "twice") {
+		t.Fatalf("benign double flate: %q %v", got, err)
+	}
+	// The layers share one budget.
+	big := zlibStream(t, zlibStream(t, "BT ("+strings.Repeat("a", 3000)+") Tj ET"))
+	mustRefuse(t, "budget", pdfWithDicts("/Filter [/FlateDecode /FlateDecode]", big), 2500)
+}
+
+// /DP is read and validated like /DecodeParms.
+func TestPDFDPAbbreviation(t *testing.T) {
+	text := zlibStream(t, "BT (fine) Tj ET")
+	body := []byte("1 0 << /S /JavaScript >>" + strings.Repeat(" ", 256))
+	sub := zlibStream(t, string(pngSub(body, 8)))
+	mustRefuse(t, "DP predictor", pdfWithDicts("/Filter /FlateDecode", text, "/Filter /FlateDecode /DP << /Predictor 12 /Columns 8 >>", sub), 1<<20)
+	mustRefuse(t, "DP indirect", pdfWithDicts("/Filter /FlateDecode", text, "/Filter /FlateDecode /DP 5 0 R", zlibStream(t, "x")), 1<<20)
+}
+
+// /OpenAction is accepted as a direct destination array (LibreOffice's
+// initial view) and refused as a dictionary or indirect reference.
+func TestPDFOpenActionDestination(t *testing.T) {
+	text := zlibStream(t, "BT (fine) Tj ET")
+	for _, cat := range []string{"/OpenAction [3 0 R /XYZ null null 0]", "/OpenAction\n[ 3 0 R /Fit ]", "/Open#41ction [3 0 R /XYZ 0 792 0]"} {
+		raw := append([]byte("%PDF-1.4\n1 0 obj << /Type /Catalog "+cat+" >> endobj\n"), pdfWithStreams(text)...)
+		got, err := textextract.PDF(raw, 1<<20)
+		if err != nil || got != "fine" {
+			t.Errorf("%s: %q %v", cat, got, err)
+		}
+	}
+	for _, cat := range []string{
+		"/OpenAction << /S /URI /URI (https://example.com) >>", "/OpenAction 5 0 R",
+		"/OpenAction %[\n<< /S /GoTo >>", "/OpenAction [3 0 R] /OpenAction 5 0 R", "/OpenActionX [3 0 R]",
+		"/OpenAction [<< /S /JavaScript >>]",
+	} {
+		raw := append([]byte("%PDF-1.4\n1 0 obj << /Type /Catalog "+cat+" >> endobj\n"), pdfWithStreams(text)...)
+		mustRefuse(t, cat, raw, 1<<20)
+	}
+	// Inside a compressed object stream too.
+	hidden := hiddenStream(t, "<< /Type /Catalog /OpenAction 5 0 R >>")
+	mustRefuse(t, "compressed", pdfWithDicts("/Filter /FlateDecode", text, "/Type /ObjStm /Filter /FlateDecode", hidden), 1<<20)
+}
+
+// Keyword candidates in one long comment line cost linear time.
+func TestPDFKeywordScanLinear(t *testing.T) {
+	raw := []byte("%PDF-1.4\nBT (x) Tj ET\n" + strings.Repeat("1stream %", 110000))
+	start := time.Now()
+	_, _ = textextract.PDF(raw, 1<<20)
+	if d := time.Since(start); d > time.Second {
+		t.Fatalf("too slow: %v", d)
+	}
+}
