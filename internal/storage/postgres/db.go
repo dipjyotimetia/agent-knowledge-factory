@@ -457,6 +457,39 @@ type Workspace struct {
 	RetentionDays int
 }
 
+// EnsureWorkspace creates the workspace, or confirms that the stored one
+// names the same knowledge repository and root. It reports whether a row was
+// created. `kfactory init` runs on every install and upgrade, so a workspace
+// that already exists is not an error; one that points somewhere else is.
+func (db *DB) EnsureWorkspace(ctx context.Context, ws Workspace) (bool, error) {
+	if !db.Installer {
+		return false, errors.New("create workspace requires the installer database connection")
+	}
+	if ws.RetentionDays == 0 {
+		ws.RetentionDays = 30
+	}
+	tag, err := db.pool.Exec(ctx, `
+		INSERT INTO workspaces (
+			id, display_name, knowledge_repo, knowledge_root, published_sha, retention_days
+		) VALUES ($1, $2, $3, $4, $5, $6)
+		ON CONFLICT (id) DO NOTHING
+	`, ws.ID, ws.DisplayName, ws.KnowledgeRepo, ws.KnowledgeRoot, ws.PublishedSHA, ws.RetentionDays)
+	if err != nil {
+		return false, fmt.Errorf("insert workspace: %w", err)
+	}
+	if tag.RowsAffected() == 1 {
+		return true, nil
+	}
+	var repo, root string
+	if err := db.pool.QueryRow(ctx, `SELECT knowledge_repo, knowledge_root FROM workspaces WHERE id = $1`, ws.ID).Scan(&repo, &root); err != nil {
+		return false, fmt.Errorf("read workspace: %w", err)
+	}
+	if repo != ws.KnowledgeRepo || root != ws.KnowledgeRoot {
+		return false, fmt.Errorf("workspace %s already exists with knowledge repository %q and root %q; the configuration names %q and %q", ws.ID, repo, root, ws.KnowledgeRepo, ws.KnowledgeRoot)
+	}
+	return false, nil
+}
+
 // CreateWorkspace inserts a tenant. Only the installer connection may call it.
 func (db *DB) CreateWorkspace(ctx context.Context, ws Workspace) error {
 	if !db.Installer {

@@ -113,14 +113,19 @@ func newInit() *cobra.Command {
 			if repo == "" {
 				repo = "knowledge-" + id
 			}
-			if err := db.CreateWorkspace(ctx, postgres.Workspace{
+			created, err := db.EnsureWorkspace(ctx, postgres.Workspace{
 				ID:            id,
 				DisplayName:   display,
 				KnowledgeRepo: repo,
 				KnowledgeRoot: cfg.Workspace.KnowledgeRoot,
 				RetentionDays: cfg.Workspace.RetentionDays,
-			}); err != nil {
+			})
+			if err != nil {
 				return err
+			}
+			if !created {
+				fmt.Fprintf(cmd.OutOrStdout(), "workspace %s already initialized\n", id)
+				return nil
 			}
 			fmt.Fprintf(cmd.OutOrStdout(), "initialized workspace %s\n", id)
 			return nil
