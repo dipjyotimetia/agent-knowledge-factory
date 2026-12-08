@@ -36,13 +36,13 @@ func newAuditVerify() *cobra.Command {
 					return err
 				}
 			}
-			svc, id, err := openIndex(configPath, workspace)
+			svc, id, err := openIndex(cmd.Context(), configPath, workspace)
 			if err != nil {
 				return err
 			}
 			defer svc.DB.Close()
 			var rep audit.Report
-			err = svc.DB.WithWorkspace(context.Background(), id, func(ctx context.Context, tx pgx.Tx) error {
+			err = svc.DB.WithWorkspace(cmd.Context(), id, func(ctx context.Context, tx pgx.Tx) error {
 				var err error
 				if rep, err = audit.VerifyReport(ctx, tx, id); err != nil {
 					return err
@@ -82,13 +82,13 @@ func newAuditCheckpoint() *cobra.Command {
 		Use:   "checkpoint",
 		Short: "Verify the chain and print its signed head as JSON, for write-once storage",
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			svc, id, err := openIndex(configPath, workspace)
+			svc, id, err := openIndex(cmd.Context(), configPath, workspace)
 			if err != nil {
 				return err
 			}
 			defer svc.DB.Close()
 			var cp audit.Checkpoint
-			err = svc.DB.WithWorkspace(context.Background(), id, func(ctx context.Context, tx pgx.Tx) error {
+			err = svc.DB.WithWorkspace(cmd.Context(), id, func(ctx context.Context, tx pgx.Tx) error {
 				var err error
 				cp, err = audit.NewCheckpoint(ctx, tx, id, time.Now())
 				return err
