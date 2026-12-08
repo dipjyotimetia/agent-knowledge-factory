@@ -83,16 +83,31 @@ func TestFindPIIMatchesReference(t *testing.T) {
 }
 
 // FindPII used to compare every candidate with every accepted span: 560 KB of
-// addresses took about 2s. A linear pass is well under the bound.
+// addresses took about 2s.
+// The check compares two input sizes instead of a wall-clock bound, so it holds
+// under the race detector and on a slow runner. Four times the input costs
+// about four times the work when the scan is linear and sixteen when it is
+// quadratic.
 func TestFindPIIManyMatchesIsNotQuadratic(t *testing.T) {
-	text := strings.Repeat("a@b.cc +14155551212 ", 1<<20/20)
-	start := time.Now()
-	got := FindPII(text)
-	if elapsed := time.Since(start); elapsed > 3*time.Second {
-		t.Fatalf("FindPII over 1 MiB took %v", elapsed)
+	const unit = "a@b.cc +14155551212 "
+	best := func(n int) time.Duration {
+		text := strings.Repeat(unit, n)
+		fastest := time.Duration(1<<63 - 1)
+		for range 3 {
+			start := time.Now()
+			got := FindPII(text)
+			if elapsed := time.Since(start); elapsed < fastest {
+				fastest = elapsed
+			}
+			if len(got) != 2*n {
+				t.Fatalf("matches = %d, want %d", len(got), 2*n)
+			}
+		}
+		return fastest
 	}
-	if len(got) != 2*(1<<20/20) {
-		t.Fatalf("matches = %d", len(got))
+	small, large := best(4096), best(4*4096)
+	if large > 10*small {
+		t.Fatalf("FindPII is not linear: %v for n, %v for 4n", small, large)
 	}
 }
 
