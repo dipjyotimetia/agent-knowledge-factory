@@ -13,7 +13,8 @@ var secretRules = []struct {
 	name string
 	re   *regexp.Regexp
 }{
-	{"aws-access-key", regexp.MustCompile(`AKIA[0-9A-Z]{16}`)},
+	// AKIA is a long-term access key id, ASIA a temporary (STS) one.
+	{"aws-access-key", regexp.MustCompile(`(?:AKIA|ASIA)[0-9A-Z]{16}`)},
 	{"aws-secret", regexp.MustCompile(`(?i)aws_secret_access_key\s*[:=]\s*\S+`)},
 	{"github-token", regexp.MustCompile(`ghp_[A-Za-z0-9]{20,}`)},
 	{"github-pat", regexp.MustCompile(`github_pat_[A-Za-z0-9_]{20,}`)},
@@ -26,11 +27,15 @@ var secretRules = []struct {
 	{"stripe-key", regexp.MustCompile(`\b(?:sk|rk)_(?:live|test)_[A-Za-z0-9]{16,}`)},
 	{"bearer-header", regexp.MustCompile(`(?i)\bauthorization\s*:\s*bearer\s+[A-Za-z0-9._~+/=-]{16,}`)},
 	{"notion-token", regexp.MustCompile(`\b(?:secret_|ntn_)[A-Za-z0-9]{40,}`)},
-	{"private-key", regexp.MustCompile(`-----BEGIN (?:RSA |OPENSSH |EC )?PRIVATE KEY-----`)},
+	// Any PEM private key (RSA, EC, DSA, OPENSSH, ENCRYPTED, PKCS#8) and an
+	// armored PGP private key block.
+	{"private-key", regexp.MustCompile(`-----BEGIN [A-Z0-9 ]{0,24}PRIVATE KEY(?: BLOCK)?-----`)},
 	{"gcp-service-account-key", regexp.MustCompile(`"private_key"\s*:\s*"-----BEGIN [A-Z ]*PRIVATE KEY-----`)},
 	{"azure-storage-key", regexp.MustCompile(`(?i)\bAccountKey=[A-Za-z0-9+/]{40,}={0,2}`)},
 	{"atlassian-token", regexp.MustCompile(`\bATATT[A-Za-z0-9_=-]{40,}`)},
-	{"connection-string", regexp.MustCompile(`(?i)postgres(?:ql)?://\S+:\S+@`)},
+	// A database or broker URL that carries a password. The user may be empty
+	// (redis://:password@host).
+	{"connection-string", regexp.MustCompile(`(?i)(?:postgres(?:ql)?|mysql|mariadb|mongodb(?:\+srv)?|rediss?|amqps?|mssql|sqlserver)://\S*:\S+@`)},
 	{"jwt", regexp.MustCompile(`eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}`)},
 	{"assigned-secret", regexp.MustCompile(`(?i)(?:api[_-]?key|secret|password|token)\s*[:=]\s*\S{8,}`)},
 }
