@@ -272,7 +272,8 @@ func (c *Connector) listTree(ctx context.Context, head string, offset, limit int
 // holding at most compareFileCeiling files for the whole comparison, so every
 // call reads that first page and pages through its files locally. A list that
 // reaches the ceiling may be incomplete, and a missed removal would stay
-// active evidence, so it falls back to a full rescan.
+// active evidence, so it falls back to a full rescan, as does a compare
+// response larger than the listing cap.
 func (c *Connector) compare(ctx context.Context, from, to string, offset, limit int) (ingestion.ChangePage, error) {
 	rescan := ingestion.ChangePage{Head: to, Flag: "non-fast-forward", More: true, Next: ingestion.Cursor("tree:" + to + ":0")}
 	u, err := c.apiURL("/compare/"+url.PathEscape(from)+"..."+url.PathEscape(to), url.Values{"per_page": {"100"}, "page": {"1"}})
@@ -291,6 +292,13 @@ func (c *Connector) compare(ctx context.Context, from, to string, offset, limit 
 	status, err := c.getJSON(ctx, u, &cmp)
 	if errors.Is(err, ErrNotFound) || status == http.StatusUnprocessableEntity {
 		// The old commit is gone (force push or garbage collection).
+		return rescan, nil
+	}
+	if errors.Is(err, errListingTooLarge) {
+		// Fewer than compareFileCeiling files can still pass the listing
+		// cap (long patches). The range would never shrink and the
+		// checkpoint would never move, so rescan the tree instead.
+		rescan.Flag = "diff-truncated"
 		return rescan, nil
 	}
 	if err != nil {
