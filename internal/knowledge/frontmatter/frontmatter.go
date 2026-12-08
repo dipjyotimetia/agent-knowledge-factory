@@ -10,18 +10,46 @@ import (
 	"gopkg.in/yaml.v3"
 )
 
-// Opens reports whether text starts with a frontmatter delimiter line.
+// Opens reports whether text starts with a frontmatter delimiter line. A
+// leading UTF-8 byte order mark and blank lines before the delimiter are
+// tolerated: an editor that adds either must not turn a concept into an
+// untyped file that silently leaves the release.
 func Opens(text string) bool {
+	return opens(skipLead(text))
+}
+
+func opens(text string) bool {
 	return strings.HasPrefix(text, "---\n") || strings.HasPrefix(text, "---\r\n")
 }
 
+// skipLead drops a leading byte order mark and, when a delimiter line follows
+// them, any blank lines before it. Text that does not then open frontmatter
+// is returned without the byte order mark only.
+func skipLead(text string) string {
+	text = strings.TrimPrefix(text, "\ufeff")
+	rest := text
+	for {
+		end := strings.IndexByte(rest, '\n')
+		if end < 0 || strings.TrimRight(rest[:end], " \t\r") != "" {
+			break
+		}
+		rest = rest[end+1:]
+	}
+	if opens(rest) {
+		return rest
+	}
+	return text
+}
+
 // Split returns the frontmatter and the body of text. has is false when text
-// does not open with a "---" line or the block is never closed. The closing
-// "---" line may end in "\n", "\r\n" or the end of the file.
+// does not open with a "---" line (after an optional byte order mark and
+// blank lines) or the block is never closed. The closing "---" line may end in
+// "\n", "\r\n" or the end of the file.
 func Split(text string) (fm, body string, has bool) {
 	if !Opens(text) {
 		return "", text, false
 	}
+	text = skipLead(text)
 	start := strings.IndexByte(text, '\n') + 1
 	for pos := start; pos <= len(text); {
 		end := strings.IndexByte(text[pos:], '\n')
