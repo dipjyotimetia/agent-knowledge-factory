@@ -87,7 +87,9 @@ func (s *Server) listGaps(w http.ResponseWriter, r *http.Request) {
 	for i := range items {
 		items[i].Report.TraceRef = nil
 	}
-	body := map[string]any{"gaps": items}
+	// Gap text was written by agents: the page carries the same
+	// untrusted-content marker as MCP and the SDK.
+	body := map[string]any{"gaps": items, "untrusted_content": true, "notice": domain.GapNotice}
 	if len(items) == limit {
 		body["next_cursor"] = gaps.GapCursor(items[len(items)-1]).String()
 	}
@@ -132,7 +134,7 @@ func (s *Server) showGap(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	gap.Report.TraceRef = nil
-	writeJSON(w, http.StatusOK, gap)
+	writeJSON(w, http.StatusOK, domain.Marked(gap))
 }
 
 // maxDecisionBody bounds a review decision body.

@@ -5,6 +5,7 @@ import (
 	"net/http"
 
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/auth"
+	"github.com/dipjyotimetia/agent-knowledge-factory/internal/domain"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/reviewview"
 	"github.com/jackc/pgx/v5"
 )
@@ -25,7 +26,8 @@ func (s *Server) review(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusServiceUnavailable, "database is not configured")
 		return
 	}
-	view := map[string]any{"workspace_id": principal.WorkspaceID}
+	// Gap summaries are agent text: the view carries the untrusted marker.
+	view := map[string]any{"workspace_id": principal.WorkspaceID, "untrusted_content": true, "notice": domain.GapNotice}
 	queries := []struct {
 		key string
 		sql string

@@ -5,6 +5,8 @@ MCP tools over stdio and Streamable HTTP (OAuth 2.1, `remote.go`).
 - The MCP surface has no Git write tools and no publication control. Do not
   add either.
 - Search, context, get and list results set `UntrustedContent` and `Notice`.
+  Gap status and gap list results set them too, with `domain.GapNotice`, and
+  an agent's read of another agent's canonical gap carries no report text.
   A `kb://` resource read carries the same marker in each content's `_meta`
   (`untrusted_content`, `notice`). The HTTP API (`internal/api/knowledge.go`)
   and `sdk/go/akf` carry the same marker. Change all three together.
