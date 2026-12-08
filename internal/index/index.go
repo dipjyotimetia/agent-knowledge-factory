@@ -793,7 +793,9 @@ func documents(bundle *okf.Bundle, loaded []*skills.Skill, now time.Time, pol da
 			TrustTier:   "unverified",
 			Approved:    approved,
 			Headings:    "Procedure",
-			Metadata:    map[string]any{"license": skill.License, "metadata": skill.Metadata},
+			// A skill's cited sources are linked and gated like a concept's,
+			// so a revoked or erased source withdraws the skill too.
+			Metadata: map[string]any{"license": skill.License, "metadata": skill.Metadata, "sources": skills.SourceResources(skill)},
 		})
 	}
 	return docs
