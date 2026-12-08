@@ -43,15 +43,18 @@ restarts reclaim expired leases. If the stage and inputs still match, the worker
 release-to-PR links even if the worker stopped after installing the index.
 Investigate history divergence in Git before requesting another release.
 
-The worker enqueues a `reconcile` operation every minute. When a receipt from
-the last 6 hours already covers the same head, baseline, generation, policy,
-dataset and evaluator, and it was rejected, or it passed while the workspace is
-held, that reconcile finishes `rejected` or `held` without staging or scoring
-again. A rollback therefore costs one gate run for the held head, not one a
-minute. A push, an operator request (`kfactory release`), a resume or changed
-inputs evaluate at once. Changes the receipt does not bind, such as a newly
-registered source or new evidence, are picked up by the next reconcile after
-6 hours, or at once by an operator request.
+The worker enqueues a `reconcile` operation every minute. When a receipt for
+the same head, baseline, generation, policy, dataset and evaluator passed while
+the workspace is held and is less than 6 hours old, or was rejected and is less
+than 30 minutes old, that reconcile finishes `held` or `rejected` without
+staging or scoring again. A rollback therefore costs one gate run for the held
+head every 6 hours, not one a minute, and a head rejected because evidence was
+briefly unavailable (`source-access`, `claim-evidence`) is evaluated again
+within about 30 minutes. A push, an operator request (`kfactory release`), a
+resume or changed inputs evaluate at once. Changes the receipt does not bind,
+such as a newly registered source or new evidence, are picked up by the next
+reconcile after those windows, or at once by an operator request. Both windows
+are constants in `internal/publication/service.go`, not configuration.
 
 One run is bounded at 4 minutes, inside its 5-minute lease. The run's result
 (retry, rejection, hold) is written with its own short deadline, so a run that

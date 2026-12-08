@@ -53,8 +53,16 @@ func TestReconcileDoesNotRepeatTheGateForAHeldHead(t *testing.T) {
 	if r, e, c := f.gateRuns(t); r != r1 || e != e1 || c != c1 {
 		t.Fatalf("gate re-ran: receipts %d->%d evaluations %d->%d candidates %d->%d", r1, r, e1, e, c1, c)
 	}
-	if n := f.count(t, `SELECT count(*) FROM publication_operations WHERE workspace_id=$1 AND trigger='reconcile' AND state='held'`); n != 4 {
-		t.Fatalf("held reconcile operations = %d, want 4", n)
+	// A passed-while-held result is reused for longer than a rejection.
+	f.tamper(t, `UPDATE publication_receipts SET created_at=created_at - interval '31 minutes' WHERE workspace_id=$1`)
+	if err := f.reconcileOnce(t); !errors.Is(err, ErrHeld) {
+		t.Fatalf("aged held reconcile: %v", err)
+	}
+	if r, e, c := f.gateRuns(t); r != r1 || e != e1 || c != c1 {
+		t.Fatalf("gate re-ran after 31 minutes while held: receipts %d->%d evaluations %d->%d candidates %d->%d", r1, r, e1, e, c1, c)
+	}
+	if n := f.count(t, `SELECT count(*) FROM publication_operations WHERE workspace_id=$1 AND trigger='reconcile' AND state='held'`); n != 5 {
+		t.Fatalf("held reconcile operations = %d, want 5", n)
 	}
 	// Changed inputs are evaluated again.
 	f.svc.PolicyDigest += "-changed"
@@ -94,6 +102,16 @@ func TestReconcileDoesNotRepeatTheGateForARejectedHead(t *testing.T) {
 	if r, e, _ := f.gateRuns(t); r != r1 || e != e1 {
 		t.Fatalf("gate re-ran: receipts %d->%d evaluations %d->%d", r1, r, e1, e)
 	}
+	// A rejection is reused for 30 minutes only, so a head rejected while
+	// evidence was briefly unavailable heals without an operator.
+	f.tamper(t, `UPDATE publication_receipts SET created_at=created_at - interval '31 minutes' WHERE workspace_id=$1`)
+	if err := f.reconcileOnce(t); !errors.Is(err, ErrRejected) {
+		t.Fatalf("reconcile after the rejection window: %v", err)
+	}
+	if r, _, _ := f.gateRuns(t); r != r1+1 {
+		t.Fatalf("an old rejection was reused: receipts %d, want %d", r, r1+1)
+	}
+	r1++
 	// An explicit request still runs the whole gate.
 	if _, err := f.svc.RequestRelease(context.Background(), Request{Trigger: "operator"}); err != nil {
 		t.Fatal(err)
