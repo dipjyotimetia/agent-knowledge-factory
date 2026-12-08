@@ -663,7 +663,11 @@ func documents(bundle *okf.Bundle, loaded []*skills.Skill, now time.Time, pol da
 	var docs []Document
 	for _, concept := range bundle.Concepts {
 		warnings := []string{}
-		if concept.Stale || concept.StaleMalformed {
+		// A malformed stale_after is stale for good. A valid one is decided at
+		// read time from metadata.stale_after (attachLifecycle), so an item
+		// whose date passes after publication is reported stale without a
+		// new release.
+		if concept.StaleMalformed {
 			warnings = append(warnings, "stale")
 		}
 		if concept.StatusUnknown {
@@ -679,6 +683,9 @@ func documents(bundle *okf.Bundle, loaded []*skills.Skill, now time.Time, pol da
 			sources = append(sources, src.Resource)
 		}
 		meta["sources"] = sources
+		if !concept.StaleAfter.IsZero() {
+			meta["stale_after"] = concept.StaleAfter.UTC().Format(time.RFC3339Nano)
+		}
 		itemType := "concept"
 		contractDue := ""
 		headings := strings.Join(concept.Headings, "\n")
@@ -725,7 +732,7 @@ func documents(bundle *okf.Bundle, loaded []*skills.Skill, now time.Time, pol da
 			TrustTier:    concept.TrustTier,
 			Approved:     approved,
 			Superseded:   concept.SupersededBy,
-			Stale:        concept.Stale || concept.StaleMalformed,
+			Stale:        concept.StaleMalformed,
 			Warnings:     warnings,
 			Headings:     headings,
 			Metadata:     meta,

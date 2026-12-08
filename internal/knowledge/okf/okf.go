@@ -95,7 +95,11 @@ type Concept struct {
 	StatusUnknown  bool
 	TrustTier      string
 	SupersededBy   string
+	// Stale is the stale_after decision at load time. StaleAfter is the
+	// parsed instant (zero when absent or malformed), so a reader can decide
+	// staleness at read time with its own clock.
 	Stale          bool
+	StaleAfter     time.Time
 	StaleMalformed bool
 	Tags           []string
 	Resource       string
@@ -491,6 +495,7 @@ func applyStale(c *Concept, meta map[string]any, rel string, now time.Time, diag
 		})
 		return
 	}
+	c.StaleAfter = ts.Time
 	if !now.Before(ts.Time) {
 		c.Stale = true
 	}
