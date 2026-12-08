@@ -68,16 +68,17 @@ func Test24HTTPTraceIntakeUsesBearerActor(t *testing.T) {
 		t.Fatalf("malformed reference status %d", got.Code)
 	}
 	missing := submit("owner", "trace:"+uuid.NewString())
-	for _, actor := range []string{"other", "legacy"} {
-		got := submit(actor, ref)
-		if got.Code != http.StatusNotFound || got.Code != missing.Code || got.Body.String() != missing.Body.String() {
-			t.Errorf("unscoped lookup status %d", got.Code)
-		}
+	if got := submit("other", ref); got.Code != http.StatusNotFound || got.Code != missing.Code || got.Body.String() != missing.Body.String() {
+		t.Errorf("unscoped lookup status %d", got.Code)
 	}
 	if got := submit("owner", ref); got.Code != http.StatusAccepted {
 		t.Fatalf("owner status %d", got.Code)
 	}
-	if got := submit("legacy", ""); got.Code != http.StatusAccepted {
-		t.Fatalf("legacy trace-free status %d", got.Code)
+	// A credential without an actor has no identity to file under: refused
+	// before any lookup, with or without a trace reference.
+	for _, reference := range []string{ref, ""} {
+		if got := submit("legacy", reference); got.Code != http.StatusForbidden || !strings.Contains(got.Body.String(), "actor_required") {
+			t.Fatalf("legacy status %d %s", got.Code, got.Body)
+		}
 	}
 }

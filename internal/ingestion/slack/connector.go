@@ -150,12 +150,26 @@ func (c *Connector) call(ctx context.Context, method string, q url.Values) (enve
 		case "invalid_auth", "not_authed", "token_revoked", "account_inactive", "token_expired", "missing_scope", "no_permission":
 			return envelope{}, ingestion.ErrUnauthorized
 		case "channel_not_found", "not_in_channel", "is_archived":
+			// The whole channel is out of reach. That is not one message
+			// vanishing: as ErrNotFound a fetch would be skipped and the
+			// cursor would move past it, outside the overlap window for good.
+			return envelope{}, errChannelGone
+		case "thread_not_found", "message_not_found":
+			// One message or thread is gone. That is deterministic for
+			// this object; as a generic error it would abort every page
+			// that includes it.
 			return envelope{}, ingestion.ErrNotFound
 		}
 		return envelope{}, fmt.Errorf("%w: provider error", ingestion.ErrUnavailable)
 	}
 	return env, nil
 }
+
+// errChannelGone means the channel cannot be read (not found, the app is not
+// a member, or archived). It is ErrUnauthorized, so a sync stops without
+// moving its checkpoint, and Permissions still reads it as a confirmed
+// denial, as it did when it was ErrNotFound.
+var errChannelGone = fmt.Errorf("%w: channel not readable", ingestion.ErrUnauthorized)
 
 func mapErr(err error) error {
 	var rl *safehttp.RateLimitError
@@ -388,6 +402,10 @@ func (c *Connector) Discover(ctx context.Context, _ ingestion.Scope, raw ingesti
 			continue
 		}
 		replies, err := c.listReplies(ctx, m.TS, oldest, limit)
+		if errors.Is(err, ingestion.ErrNotFound) {
+			// The thread went away after history listed its parent.
+			replies, err = nil, nil
+		}
 		if err != nil {
 			return ingestion.ChangePage{}, err
 		}
@@ -443,6 +461,10 @@ func (c *Connector) discoverPinned(ctx context.Context, raw ingestion.Cursor, li
 			continue
 		}
 		replies, err := c.listReplies(ctx, m.TS, "", limit)
+		if errors.Is(err, ingestion.ErrNotFound) {
+			// The thread went away after history listed its parent.
+			replies, err = nil, nil
+		}
 		if err != nil {
 			return ingestion.ChangePage{}, err
 		}
@@ -519,10 +541,13 @@ func (c *Connector) Permissions(ctx context.Context, _ ingestion.SourceRef) (ing
 		state.Status, state.Proof, state.Code = ingestion.PermissionDenied, ingestion.ProofProvider, "externally-shared"
 	case err == nil:
 		state.Status, state.Proof, state.Code = ingestion.PermissionGranted, ingestion.ProofNone, "reachable"
-	case errors.Is(err, ingestion.ErrNotFound):
-		state.Status, state.Proof, state.Code = ingestion.PermissionDenied, ingestion.ProofProvider, "not-found"
-	case errors.Is(err, ingestion.ErrRateLimited), errors.Is(err, ingestion.ErrUnauthorized), errors.Is(err, ingestion.ErrBudgetExhausted),
+	case errors.Is(err, ingestion.ErrRateLimited), errors.Is(err, ingestion.ErrBudgetExhausted),
 		errors.Is(err, context.Canceled), errors.Is(err, context.DeadlineExceeded):
+		// Transient: never a denial, whatever else the error wraps.
+		return state, err
+	case errors.Is(err, ingestion.ErrNotFound), errors.Is(err, errChannelGone):
+		state.Status, state.Proof, state.Code = ingestion.PermissionDenied, ingestion.ProofProvider, "not-found"
+	case errors.Is(err, ingestion.ErrUnauthorized):
 		return state, err
 	default:
 		state.Status, state.Proof, state.Code = ingestion.PermissionUnknown, ingestion.ProofNone, "unreachable"

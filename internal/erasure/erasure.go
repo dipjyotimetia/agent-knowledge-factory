@@ -24,6 +24,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/audit"
+	"github.com/dipjyotimetia/agent-knowledge-factory/internal/experience"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/index"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/sources"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/storage/postgres"
@@ -225,6 +226,14 @@ const termMatch = `strpos(lower(%s), lower($2)) > 0`
 
 func match(column string) string { return fmt.Sprintf(termMatch, column) }
 
+// eventMatch matches an experience event's correction text or the value of
+// one of its attributes. Attributes are a flat JSON object with a fixed set
+// of names, so the names are not matched: a term such as "model" would
+// otherwise match nearly every event.
+func eventMatch(alias string) string {
+	return match(alias+".correction_text") + ` OR EXISTS (SELECT 1 FROM jsonb_each_text(` + alias + `.attributes) a WHERE ` + match("a.value") + `)`
+}
+
 func eraseTerm(ctx context.Context, tx pgx.Tx, ws, term string, found targets, rep *Report) error {
 	queries := []struct{ table, sql string }{
 		{"source_snapshots", `SELECT id::text FROM source_snapshots WHERE workspace_id=$1 AND content<>'' AND ` + match("content")},
@@ -232,6 +241,14 @@ func eraseTerm(ctx context.Context, tx pgx.Tx, ws, term string, found targets, r
 		{"curator_payloads", `SELECT attempt_id::text||':'||seq::text FROM curator_payloads WHERE workspace_id=$1 AND ` + match("payload::text")},
 		{"trace_records", `SELECT id::text FROM trace_records WHERE workspace_id=$1 AND ` + match("sanitised_payload::text")},
 		{"feedback", `SELECT id::text FROM feedback WHERE workspace_id=$1 AND observation<>'' AND ` + match("observation")},
+		{"experience_events", `SELECT e.id::text FROM experience_events e WHERE e.workspace_id=$1 AND (` + eventMatch("e") + `)`},
+		// A run summary copies the run's start and completion attributes. It
+		// is reduced again from the scrubbed events, or scrubbed in place when
+		// no event of the run is left. run_id is unique in a workspace.
+		{"experience_run_summaries", `SELECT s.run_id FROM experience_run_summaries s WHERE s.workspace_id=$1 AND (` +
+			match("s.agent_version") + ` OR ` + match("s.model") + ` OR ` + match("s.tool_config_version") + ` OR ` +
+			match("s.active_revision") + ` OR ` + match("coalesce(s.check_ref,'')") + ` OR EXISTS (SELECT 1 FROM experience_events e
+			WHERE (e.workspace_id, e.actor_id, e.run_id)=(s.workspace_id, s.actor_id, s.run_id) AND (` + eventMatch("e") + `)))`},
 		{"embeddings", `SELECT DISTINCT body_digest FROM knowledge_sections WHERE workspace_id=$1 AND ` + match("body")},
 	}
 	for _, q := range queries {
@@ -318,6 +335,11 @@ func purge(ctx context.Context, tx pgx.Tx, ws string, found targets, counts map[
 		{"trace_records", `DELETE FROM trace_records WHERE workspace_id=$1 AND id::text = ANY($2::text[])`},
 		{"feedback", `UPDATE feedback SET observation='', content_removed_at=coalesce(content_removed_at, clock_timestamp())
 			WHERE workspace_id=$1 AND id::text = ANY($2::text[]) AND observation<>''`},
+		// The event stays, so event and correction counts still match it; its
+		// free text and attributes are removed. Only the operator role may
+		// UPDATE it. The run summaries are reduced again after this loop.
+		{"experience_events", `UPDATE experience_events SET correction_text=NULL, attributes='{}'::jsonb
+			WHERE workspace_id=$1 AND id::text = ANY($2::text[]) AND (correction_text IS NOT NULL OR attributes<>'{}'::jsonb)`},
 	}
 	for _, s := range statements {
 		keys := found[s.table]
@@ -330,6 +352,9 @@ func purge(ctx context.Context, tx pgx.Tx, ws string, found targets, counts map[
 		}
 		counts[s.table] += tag.RowsAffected()
 	}
+	if err := scrubSummaries(ctx, tx, ws, found["experience_run_summaries"], counts); err != nil {
+		return fmt.Errorf("erase experience_run_summaries: %w", err)
+	}
 	if keys := found["source_snapshots"]; len(keys) > 0 {
 		if _, err := tx.Exec(ctx, `UPDATE evidence_links SET verification_state='rejected' WHERE workspace_id=$1 AND snapshot_id::text = ANY($2::text[])
 			AND verification_state<>'rejected'`, ws, keys); err != nil {
@@ -341,6 +366,51 @@ func purge(ctx context.Context, tx pgx.Tx, ws string, found targets, counts map[
 		return err
 	}
 	counts["embeddings"] += n
+	return nil
+}
+
+// scrubSummaries reduces each named run again from its events, after the
+// events were scrubbed, so the summary no longer carries an erased attribute
+// and a later reduction of the run gives the same result. A summary whose run
+// has no event left is scrubbed in place to the reducer's absent values:
+// "unknown" start attributes, no check reference, and the agent-reported
+// outcome in place of an independent check. Only summaries that changed are
+// counted, so a re-apply counts what it removed again.
+func scrubSummaries(ctx context.Context, tx pgx.Tx, ws string, runs []string, counts map[string]int64) error {
+	const content = `(to_jsonb(s) - 'updated_at' - 'reducer_version')::text`
+	now := time.Now().UTC()
+	for _, run := range runs {
+		var actor, before string
+		err := tx.QueryRow(ctx, `SELECT s.actor_id, `+content+` FROM experience_run_summaries s WHERE s.workspace_id=$1 AND s.run_id=$2`,
+			ws, run).Scan(&actor, &before)
+		if errors.Is(err, pgx.ErrNoRows) {
+			continue
+		}
+		if err != nil {
+			return err
+		}
+		if err := experience.ReduceRunTx(ctx, tx, ws, actor, run, now); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(ctx, `UPDATE experience_run_summaries s SET agent_version=$3, model=$3, tool_config_version=$3, active_revision=$3,
+			check_ref=NULL,
+			outcome=CASE WHEN outcome_source='independent_check' THEN reported_outcome ELSE outcome END,
+			outcome_source=CASE WHEN outcome_source<>'independent_check' THEN outcome_source
+				WHEN reported_outcome<>'unknown' THEN 'agent_reported' ELSE 'none' END,
+			updated_at=clock_timestamp()
+			WHERE s.workspace_id=$1 AND s.run_id=$2 AND NOT EXISTS (SELECT 1 FROM experience_events e
+				WHERE (e.workspace_id, e.actor_id, e.run_id)=(s.workspace_id, s.actor_id, s.run_id))`, ws, run, experience.Unknown); err != nil {
+			return err
+		}
+		var changed bool
+		if err := tx.QueryRow(ctx, `SELECT `+content+` IS DISTINCT FROM $3 FROM experience_run_summaries s WHERE s.workspace_id=$1 AND s.run_id=$2`,
+			ws, run, before).Scan(&changed); err != nil {
+			return err
+		}
+		if changed {
+			counts["experience_run_summaries"]++
+		}
+	}
 	return nil
 }
 
@@ -462,6 +532,18 @@ func Reapply(ctx context.Context, db *postgres.DB, workspace, actor string, entr
 				if revoked {
 					res.Revoked++
 				}
+			}
+			// A backup older than the events' expiry restores events the
+			// erasure never saw, so the ledger does not name them. The term
+			// is not stored, so every event of a listed run is scrubbed before
+			// purge reduces the run again; otherwise they rebuild the term.
+			if runs := e.Targets["experience_run_summaries"]; len(runs) > 0 {
+				tag, err := tx.Exec(ctx, `UPDATE experience_events SET correction_text=NULL, attributes='{}'::jsonb
+					WHERE workspace_id=$1 AND run_id = ANY($2::text[]) AND (correction_text IS NOT NULL OR attributes<>'{}'::jsonb)`, workspace, runs)
+				if err != nil {
+					return fmt.Errorf("erase experience_events: %w", err)
+				}
+				res.Counts["experience_events"] += tag.RowsAffected()
 			}
 			if err := purge(ctx, tx, workspace, targets(e.Targets), res.Counts); err != nil {
 				return err

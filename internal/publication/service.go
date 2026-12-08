@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+	"time"
 	"unicode/utf8"
 
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/curator"
@@ -575,7 +576,14 @@ func (s *Service) Process(ctx context.Context) (bool, error) {
 		return false, err
 	}
 	// One run reads head, base and PR base trees; download each Git tree once.
-	err = s.process(publish.WithTreeCache(ctx), op)
+	// The run is bounded below the lease. The terminal write below uses a
+	// context detached from that deadline, so a run that times out still
+	// records its retry, rejection or hold instead of being reclaimed forever.
+	run, cancel := context.WithTimeout(ctx, runDeadline)
+	err = s.process(publish.WithTreeCache(run), op)
+	cancel()
+	ctx, cancelFinish := context.WithTimeout(context.WithoutCancel(ctx), finishTimeout)
+	defer cancelFinish()
 	if err == nil {
 		telemetry.PublicationOperations.Inc(op.trigger, "promoted")
 		return true, nil
@@ -681,6 +689,11 @@ func (s *Service) process(ctx context.Context, op operation) error {
 			}
 		}
 	}
+	if op.trigger == "reconcile" {
+		if err := s.alreadyEvaluated(ctx, base, head); err != nil {
+			return err
+		}
+	}
 	files, err := s.Forge.Tree(ctx, head)
 	if err != nil {
 		return err
@@ -699,6 +712,58 @@ func (s *Service) process(ctx context.Context, op operation) error {
 	}
 	// Recovery uses the active release receipt if the worker stops here.
 	return s.reconcile(ctx, release, base.Generation+1, head, files)
+}
+
+// reconcileRecheck is how long a scheduled reconcile reuses an earlier
+// passed-while-held result for the same head and inputs. A rejection is
+// reused for reconcileRecheckRejected only, because a head rejected while
+// evidence was briefly unavailable (source-access, claim-evidence) should heal
+// soon. Inputs the receipt does not bind (source registrations, fetched
+// evidence, review dates) are picked up at most this late; an operator release
+// request, a push or a resume evaluates at once.
+const (
+	reconcileRecheck         = 6 * time.Hour
+	reconcileRecheckRejected = 30 * time.Minute
+)
+
+// alreadyEvaluated ends a scheduled reconcile without running the release gate
+// again when a recent receipt for the same head, baseline, generation, policy,
+// dataset and evaluator is terminal: it was rejected (ErrRejected), or it
+// passed and the workspace is held, so promotion would be refused (ErrHeld).
+// The operation then finishes in the state a full run would have given it,
+// with no new candidate, receipt or evaluation run. Every control action and
+// every promotion changes the generation, so a hold, resume or rollback always
+// re-evaluates. Without this a held or failing head re-ran the whole gate every
+// minute. nil means the gate must run.
+func (s *Service) alreadyEvaluated(ctx context.Context, base Baseline, head string) error {
+	dataset, _, err := s.dataset()
+	if err != nil {
+		// A rejection for an unusable suite is recorded with no dataset digest.
+		dataset = ""
+	}
+	var outcome string
+	var recent bool
+	err = s.DB.WithWorkspace(ctx, s.Workspace, func(ctx context.Context, tx pgx.Tx) error {
+		return tx.QueryRow(ctx, `SELECT outcome, created_at > now() - make_interval(secs => $9) FROM publication_receipts WHERE workspace_id=$1
+            AND operation_id IS NOT NULL AND proposal_id IS NULL AND git_sha=$2 AND baseline_sha=$3 AND generation=$4
+            AND policy_digest=$5 AND dataset_digest=$6 AND evaluator_digest=$7
+            AND created_at > now() - make_interval(secs => $8)
+            ORDER BY created_at DESC LIMIT 1`, s.Workspace, head, base.SHA, base.Generation, s.PolicyDigest, dataset,
+			s.evaluator(), reconcileRecheck.Seconds(), reconcileRecheckRejected.Seconds()).Scan(&outcome, &recent)
+	})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	switch {
+	case outcome == "rejected" && recent:
+		return fmt.Errorf("%w: head already rejected with these inputs", ErrRejected)
+	case outcome == "passed" && base.Held:
+		return fmt.Errorf("%w: head already validated", ErrHeld)
+	}
+	return nil
 }
 
 func (s *Service) currentInputs(ctx context.Context, base Baseline, dataset string) (bool, error) {

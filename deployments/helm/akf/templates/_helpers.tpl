@@ -8,8 +8,63 @@ akf.workspace: {{ .Values.workspaceId | quote }}
 {{ .Values.config.existingConfigMap | default (printf "%s-config" .Release.Name) }}
 {{- end }}
 
+{{/* image.digest wins over image.tag. An empty tag is the chart appVersion. */}}
 {{- define "akf.image" -}}
-{{ .Values.image.repository }}:{{ .Values.image.tag }}
+{{- if .Values.image.digest -}}
+{{ .Values.image.repository }}@{{ .Values.image.digest }}
+{{- else -}}
+{{ .Values.image.repository }}:{{ .Values.image.tag | default .Chart.AppVersion }}
+{{- end -}}
+{{- end }}
+
+{{- define "akf.serviceAccountName" -}}
+{{- if .Values.serviceAccount.create -}}
+{{ .Values.serviceAccount.name | default (printf "%s-akf" .Release.Name) }}
+{{- else -}}
+{{ .Values.serviceAccount.name | default "default" }}
+{{- end -}}
+{{- end }}
+
+{{/*
+The config file. The ConfigMap and the migration job's hook copy both render
+this template, so the two cannot drift. The chart's workspace values win over
+the same keys in config.extra.
+*/}}
+{{- define "akf.configFile" -}}
+{{- $ws := dict "workspace_id" .Values.workspaceId }}
+{{- with .Values.knowledge.owner }}{{ $_ := set $ws "knowledge_owner" . }}{{ end }}
+{{- with .Values.knowledge.repo }}{{ $_ := set $ws "knowledge_repo" . }}{{ end }}
+{{- with .Values.knowledge.branch }}{{ $_ := set $ws "default_branch" . }}{{ end }}
+{{- $file := merge (dict "workspace" $ws) (deepCopy .Values.config.extra) }}
+{{- toYaml $file }}
+{{- end }}
+
+{{/*
+Values with no safe default. Every workload template includes this, so a
+missing value fails the render with a message instead of a crashlooping pod.
+*/}}
+{{- define "akf.validate" -}}
+{{- if not .Values.workspaceId }}
+{{- fail "set workspaceId: the one workspace this release serves (see docs/runbooks/install-kubernetes.md)" }}
+{{- end }}
+{{- if not .Values.env.databaseUrlSecret }}
+{{- fail "set env.databaseUrlSecret: a Secret holding the akf_app database URL" }}
+{{- end }}
+{{- if not .Values.env.installerDatabaseUrlSecret }}
+{{- fail "set env.installerDatabaseUrlSecret: a Secret holding the installer database URL for the migration job" }}
+{{- end }}
+{{- if and .Values.worker.enabled (not .Values.config.existingConfigMap) (not (and .Values.knowledge.owner .Values.knowledge.repo)) }}
+{{- fail "set knowledge.owner and knowledge.repo: the GitHub knowledge repository the worker publishes from (see docs/runbooks/install-kubernetes.md)" }}
+{{- end }}
+{{- if and .Values.worker.enabled (not .Values.env.extraSecret) }}
+{{- fail "set env.extraSecret: the worker needs GITHUB_APP_ID, GITHUB_APP_INSTALLATION_ID and GITHUB_APP_PRIVATE_KEY from a Secret (see docs/runbooks/install-kubernetes.md)" }}
+{{- end }}
+{{- if not (has .Values.logLevel (list "debug" "info" "warn" "error")) }}
+{{- fail "logLevel must be debug, info, warn or error" }}
+{{- end }}
+{{- if not (has .Values.factoryd.probeScheme (list "HTTP" "HTTPS")) }}
+{{- fail "factoryd.probeScheme must be HTTP or HTTPS" }}
+{{- end }}
 {{- end }}
 
 {{- define "akf.podSecurityContext" -}}
@@ -38,6 +93,8 @@ capabilities:
   value: /config/config.yaml
 - name: AKF_LOG_FORMAT
   value: {{ .Values.logFormat | quote }}
+- name: AKF_LOG_LEVEL
+  value: {{ .Values.logLevel | quote }}
 {{- if .Values.otlpEndpoint }}
 - name: OTEL_EXPORTER_OTLP_ENDPOINT
   value: {{ .Values.otlpEndpoint | quote }}
@@ -48,6 +105,77 @@ capabilities:
     secretKeyRef:
       name: {{ .Values.env.embeddingSecret }}
       key: {{ .Values.env.embeddingSecretKey }}
+{{- end }}
+{{- end }}
+
+{{/* env.extraSecret as environment variables, on factoryd, the worker and the migration job. */}}
+{{- define "akf.envFrom" -}}
+{{- if .Values.env.extraSecret }}
+envFrom:
+  - secretRef:
+      name: {{ .Values.env.extraSecret }}
+{{- end }}
+{{- end }}
+
+{{/* Temporal dial settings, the same on factoryd and the worker. */}}
+{{- define "akf.temporalEnv" -}}
+{{- with .Values.temporal.address }}
+- name: TEMPORAL_ADDRESS
+  value: {{ . | quote }}
+{{- end }}
+{{- with .Values.temporal.namespace }}
+- name: TEMPORAL_NAMESPACE
+  value: {{ . | quote }}
+{{- end }}
+{{- with .Values.temporal.taskQueue }}
+- name: TEMPORAL_TASK_QUEUE
+  value: {{ . | quote }}
+{{- end }}
+{{- with .Values.temporal.tls.cert }}
+- name: TEMPORAL_TLS_CERT
+  value: {{ . | quote }}
+{{- end }}
+{{- with .Values.temporal.tls.key }}
+- name: TEMPORAL_TLS_KEY
+  value: {{ . | quote }}
+{{- end }}
+{{- with .Values.temporal.tls.ca }}
+- name: TEMPORAL_TLS_CA
+  value: {{ . | quote }}
+{{- end }}
+{{- with .Values.temporal.tls.serverName }}
+- name: TEMPORAL_TLS_SERVER_NAME
+  value: {{ . | quote }}
+{{- end }}
+{{- end }}
+
+{{/*
+Pod template metadata and pod-level settings shared by every workload.
+Call with (dict "root" . "component" "x" "checksum" true|false).
+checksum adds a hash of the chart's config file so a config change rolls the pods.
+*/}}
+{{- define "akf.podMetadata" -}}
+labels:
+  {{- include "akf.labels" .root | nindent 2 }}
+  app.kubernetes.io/component: {{ .component }}
+  {{- with .root.Values.podLabels }}
+  {{- toYaml . | nindent 2 }}
+  {{- end }}
+{{- $a := deepCopy .root.Values.podAnnotations }}
+{{- if and .checksum (not .root.Values.config.existingConfigMap) }}
+{{- $_ := set $a "checksum/config" (include "akf.configFile" .root | sha256sum) }}
+{{- end }}
+{{- with $a }}
+annotations:
+  {{- toYaml . | nindent 2 }}
+{{- end }}
+{{- end }}
+
+{{/* Image pull secrets. */}}
+{{- define "akf.imagePullSecrets" -}}
+{{- with .Values.imagePullSecrets }}
+imagePullSecrets:
+  {{- toYaml . | nindent 2 }}
 {{- end }}
 {{- end }}
 
@@ -107,4 +235,16 @@ topologySpreadConstraints:
       name: {{ .Values.metrics.tokenSecret }}
       key: {{ .Values.metrics.tokenSecretKey }}
 {{- end }}
+{{- end }}
+
+{{/*
+A probe from values. factoryd.probeScheme sets httpGet.scheme on factoryd's
+probes unless the probe names one. Call with (dict "probe" $p "scheme" "HTTP").
+*/}}
+{{- define "akf.probe" -}}
+{{- $p := deepCopy .probe }}
+{{- if and $p.httpGet .scheme (not $p.httpGet.scheme) }}
+{{- $_ := set $p.httpGet "scheme" .scheme }}
+{{- end }}
+{{- toYaml $p }}
 {{- end }}

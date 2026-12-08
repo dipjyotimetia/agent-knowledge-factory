@@ -349,6 +349,14 @@ func (r *run) modelStep(ctx context.Context, step int) (modelAction, *ProposalDe
 				return modelAction{}, &d, nil
 			}
 			return act, nil, nil
+		case OutcomeDenied:
+			// A recorded terminal denial ends the step the same way on replay. It
+			// is never retried with a fresh provider call.
+			d := r.stop(ReasonModelUnavailable, DetailProviderRefused)
+			if row.Reason == ReasonUnsafeOutput {
+				d = r.stop(ReasonUnsafeOutput, "the reply matched a secret pattern")
+			}
+			return modelAction{}, &d, nil
 		case OutcomeInvalid:
 			invalid++
 		case OutcomeRateLimited, OutcomeUnavailable:
@@ -367,7 +375,7 @@ func (r *run) modelStep(ctx context.Context, step int) (modelAction, *ProposalDe
 			return modelAction{}, &d, nil
 		}
 		if transient > r.maxRetries() {
-			d := r.stop(ReasonModelUnavailable, "the provider stayed unavailable or rate limited")
+			d := r.stop(ReasonModelUnavailable, DetailProviderUnavailable)
 			return modelAction{}, &d, nil
 		}
 		pc := promptContext{r: r.reg, s: r.sess, t: &r.tr, state: r.state, seed: r.seed}
@@ -419,7 +427,7 @@ func (r *run) modelStep(ctx context.Context, step int) (modelAction, *ProposalDe
 				return modelAction{}, nil, rerr
 			}
 			if class == classDenied {
-				d := r.stop(ReasonModelUnavailable, "provider refused the request")
+				d := r.stop(ReasonModelUnavailable, DetailProviderRefused)
 				return modelAction{}, &d, nil
 			}
 			transient++

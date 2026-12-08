@@ -8,7 +8,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"sort"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/audit"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/curator"
@@ -237,6 +239,21 @@ func transientAbstain(conflicts []string) bool {
 	return false
 }
 
+// retryableAbstain reports whether infrastructure cut the attempt short: the
+// provider stayed unavailable or rate limited, or the wall time ran out. The
+// drain retries those. An exhausted token or call budget and a provider
+// refusal would repeat, so they wait for an operator.
+func retryableAbstain(conflicts []string) bool {
+	for _, c := range conflicts {
+		switch c {
+		case curator.ReasonModelUnavailable + ":" + curator.DetailProviderUnavailable,
+			curator.ReasonBudget + ":" + curator.ExhaustedWall:
+			return true
+		}
+	}
+	return false
+}
+
 func (s *Steps) upsertProposal(ctx context.Context, prepared Prepared) error {
 	if s.DB == nil {
 		return nil
@@ -392,6 +409,16 @@ func (s *Steps) considerAutoMerge(ctx context.Context, prepared Prepared, number
 	if !s.AutoMerge.Enabled && !s.autoMergeArmed(ctx, prepared.PropID) {
 		return
 	}
+	if s.autoMergeBarred(ctx, prepared.PropID) {
+		// A declined proposal, or a pull request adopted without an
+		// evaluation, is never armed. With the opt-in on, GitHub may hold
+		// an arm the audit log does not show (a lost response), so the
+		// disarm is always tried; with it off, only one armed earlier.
+		if s.AutoMerge.Enabled || s.autoMergeArmed(ctx, prepared.PropID) {
+			_ = s.disarmAutoMerge(ctx, prepared.PropID, number)
+		}
+		return
+	}
 	merger, ok := s.Publisher.(nonSkillMerger)
 	if !ok {
 		s.auditAutoMerge(ctx, prepared.PropID, publish.AutoMergeResult{Action: "refused", Reason: "forge", Number: number})
@@ -465,6 +492,37 @@ func (s *Steps) considerStoredAutoMerge(ctx context.Context, proposalID string, 
 		prop.SourceRevisions = nil
 	}
 	s.considerAutoMerge(ctx, Prepared{PropID: proposalID, Decision: decision, Proposal: prop}, number, head, s.Publication != nil)
+}
+
+// disarmAutoMerge turns GitHub auto-merge off on a pull request a reviewer
+// rejected. It asks the forge with the kill-switch policy, which only ever
+// disables. A disarm, or a failure to disarm, is audited. Nothing is returned:
+// the rejection goes ahead either way.
+func (s *Steps) disarmAutoMerge(ctx context.Context, proposalID string, number int) error {
+	if s == nil || number <= 0 {
+		return nil
+	}
+	if !s.AutoMerge.Enabled && !s.autoMergeArmed(ctx, proposalID) {
+		return nil
+	}
+	merger, ok := s.Publisher.(nonSkillMerger)
+	if !ok {
+		return nil
+	}
+	res, err := merger.RequestNonSkillAutoMerge(ctx, publish.AutoMergeRequest{Policy: publish.AutoMergePolicy{Killed: true}, Number: number})
+	switch {
+	case err != nil:
+		// Every failed try is audited, and the caller fails the check so the
+		// next one tries again.
+		auditErr := s.auditAutoMergeErr(ctx, proposalID, publish.AutoMergeResult{Action: "refused", Reason: "disarm-failed", Number: number})
+		return errors.Join(err, auditErr)
+	case res.Action != "disabled":
+		return nil
+	default:
+		res.Reason = "review-declined"
+	}
+	s.auditAutoMerge(ctx, proposalID, res)
+	return nil
 }
 
 // withdrawnOrQuarantined reads the persisted withdrawals and quarantines and
@@ -553,16 +611,111 @@ func (s *Steps) autoMergeArmed(ctx context.Context, proposalID string) bool {
 }
 
 func (s *Steps) auditAutoMerge(ctx context.Context, proposalID string, res publish.AutoMergeResult) {
+	_ = s.auditAutoMergeErr(ctx, proposalID, res)
+}
+
+func (s *Steps) auditAutoMergeErr(ctx context.Context, proposalID string, res publish.AutoMergeResult) error {
 	if s == nil || s.DB == nil || s.Workspace == "" {
-		return
+		return nil
 	}
-	_ = s.DB.WithWorkspace(ctx, s.Workspace, func(ctx context.Context, tx pgx.Tx) error {
+	return s.DB.WithWorkspace(ctx, s.Workspace, func(ctx context.Context, tx pgx.Tx) error {
 		_, err := audit.Append(ctx, tx, s.Workspace, audit.Event{
 			Actor: "curator", Action: "non-skill-auto-merge-" + res.Action, ObjectType: "proposal", ObjectID: proposalID,
 			Details: map[string]any{"reason": res.Reason, "pr": res.Number, "files": res.Files, "bytes": res.Bytes},
 		})
 		return err
 	})
+}
+
+// Audit actions that bar a proposal's pull request from auto-merge for good.
+const (
+	// auditDeclined records a reviewer's rejection, written before the
+	// curator tries to disarm the pull request.
+	auditDeclined = "proposal-declined"
+	// auditEvaluationStale records that a pull request was adopted after
+	// the base moved, so no gate evaluation covers it.
+	auditEvaluationStale = "proposal-evaluation-stale"
+)
+
+// barAutoMerge records that the proposal's pull request may never be armed.
+func (s *Steps) barAutoMerge(ctx context.Context, proposalID, action string) error {
+	if s == nil || s.DB == nil || s.Workspace == "" || proposalID == "" {
+		return nil
+	}
+	return s.DB.WithWorkspace(ctx, s.Workspace, func(ctx context.Context, tx pgx.Tx) error {
+		_, err := audit.Append(ctx, tx, s.Workspace, audit.Event{Actor: "curator", Action: action, ObjectType: "proposal", ObjectID: proposalID})
+		return err
+	})
+}
+
+// requestDecline records a reviewer's rejection as soon as the review check
+// sees it, before the forge is read, so a forge that stays unreachable cannot
+// lose it. It is written once. The proposal itself is marked rejected by
+// declineProposal only after the forge shows it is not merged.
+func (s *Steps) requestDecline(ctx context.Context, proposalID string) error {
+	if s == nil || s.DB == nil || s.Workspace == "" || proposalID == "" {
+		return nil
+	}
+	return s.DB.WithWorkspace(ctx, s.Workspace, func(ctx context.Context, tx pgx.Tx) error {
+		var seen bool
+		if err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM audit_events WHERE workspace_id=$1 AND object_type='proposal' AND object_id=$2 AND action=$3)`,
+			s.Workspace, proposalID, investigation.DeclineRequested).Scan(&seen); err != nil || seen {
+			return err
+		}
+		_, err := audit.Append(ctx, tx, s.Workspace, audit.Event{Actor: "reviewer", Action: investigation.DeclineRequested, ObjectType: "proposal", ObjectID: proposalID})
+		return err
+	})
+}
+
+// declineProposal persists a reviewer's rejection: the proposal is marked
+// rejected and the audit log records it. It runs before the pull request is
+// disarmed, so a disarm that keeps failing cannot lose the rejection. A
+// merged proposal is left as it is.
+func (s *Steps) declineProposal(ctx context.Context, proposalID string) error {
+	if s == nil || s.DB == nil || s.Workspace == "" || proposalID == "" {
+		return nil
+	}
+	return s.DB.WithWorkspace(ctx, s.Workspace, func(ctx context.Context, tx pgx.Tx) error {
+		tag, err := tx.Exec(ctx, `UPDATE proposals SET approval_status='rejected',updated_at=now()
+            WHERE workspace_id=$1 AND id=$2 AND approval_status NOT IN ('merged','rejected')`, s.Workspace, proposalID)
+		if err != nil || tag.RowsAffected() == 0 {
+			return err
+		}
+		_, err = audit.Append(ctx, tx, s.Workspace, audit.Event{Actor: "reviewer", Action: auditDeclined, ObjectType: "proposal", ObjectID: proposalID})
+		return err
+	})
+}
+
+// proposalDeclined reports whether a reviewer rejected the proposal, or
+// requested its rejection before the forge could be read.
+func (s *Steps) proposalDeclined(ctx context.Context, proposalID string) (bool, error) {
+	if s == nil || s.DB == nil || s.Workspace == "" || proposalID == "" {
+		return false, nil
+	}
+	var declined bool
+	err := s.DB.WithWorkspace(ctx, s.Workspace, func(ctx context.Context, tx pgx.Tx) error {
+		return tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM proposals WHERE workspace_id=$1 AND id=$2 AND approval_status='rejected')
+            OR EXISTS(SELECT 1 FROM audit_events WHERE workspace_id=$1 AND object_type='proposal' AND object_id=$2::text AND action=$3)`,
+			s.Workspace, proposalID, investigation.DeclineRequested).Scan(&declined)
+	})
+	return declined, err
+}
+
+// autoMergeBarred reports whether the proposal's pull request must never be
+// armed: a reviewer declined it or requested that, or it was adopted without
+// an evaluation.
+// A failed read bars it.
+func (s *Steps) autoMergeBarred(ctx context.Context, proposalID string) bool {
+	if s == nil || s.DB == nil || s.Workspace == "" || proposalID == "" {
+		return false
+	}
+	var barred bool
+	err := s.DB.WithWorkspace(ctx, s.Workspace, func(ctx context.Context, tx pgx.Tx) error {
+		return tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM proposals WHERE workspace_id=$1 AND id=$2 AND approval_status='rejected')
+            OR EXISTS(SELECT 1 FROM audit_events WHERE workspace_id=$1 AND object_type='proposal' AND object_id=$2::text AND action IN ($3,$4))`,
+			s.Workspace, proposalID, auditEvaluationStale, investigation.DeclineRequested).Scan(&barred)
+	})
+	return err != nil || barred
 }
 
 // scanPullRequest rejects a pull request whose title, body or file contents
@@ -615,7 +768,43 @@ func (s *Steps) reviewNote(ctx context.Context) (string, error) {
 	return "Procedure review. " + summary + "\n\n" + procedureReviewText + "\n\n", nil
 }
 
+// prTitle is "Knowledge: " and the first claim, clipped on a character
+// boundary to the forge's title limit. A title that fits is unchanged, so the
+// request digest of an attempt opened earlier stays the same.
+func prTitle(prop curator.Proposal) string {
+	title := "Knowledge: " + prop.Claims[0].Claim
+	if len(title) <= publish.MaxTitleBytes {
+		return title
+	}
+	return clipUTF8(title, publish.MaxTitleBytes-3) + "..."
+}
+
+// clipUTF8 returns at most n bytes of s without splitting a character.
+func clipUTF8(s string, n int) string {
+	if len(s) <= n {
+		return s
+	}
+	for n > 0 && !utf8.RuneStart(s[n]) {
+		n--
+	}
+	return s[:n]
+}
+
+const diffTruncated = "\n[diff truncated: the pull request's changed files hold the full change]\n"
+
+// prBodyWith builds the pull request body. A diff that would push the body
+// past the forge's limit is cut with a note: the real change is the pull
+// request's own diff. A body that fits is unchanged.
 func prBodyWith(prop curator.Proposal, diff, note string) string {
+	head := prBodyHead(prop, note)
+	const open, closing = "\n```\n", "```\n"
+	if room := publish.MaxBodyBytes - len(head) - len(open) - len(closing); len(diff) > room {
+		diff = clipUTF8(diff, max(0, room-len(diffTruncated))) + diffTruncated
+	}
+	return clipUTF8(head+open+diff+closing, publish.MaxBodyBytes)
+}
+
+func prBodyHead(prop curator.Proposal, note string) string {
 	var b strings.Builder
 	b.WriteString("Curator proposal. A human must merge this. The curator cannot merge a skill, a script, or any change while non-skill auto-merge is off or a gate fails.\n")
 	if !curator.SignOffRequired(prop) {
@@ -636,9 +825,6 @@ func prBodyWith(prop curator.Proposal, diff, note string) string {
 			fmt.Fprintf(&b, "- [ ] %s\n", sentence)
 		}
 	}
-	b.WriteString("\n```\n")
-	b.WriteString(diff)
-	b.WriteString("```\n")
 	return b.String()
 }
 
@@ -650,24 +836,60 @@ func (s *Steps) proposalCorpus(ctx context.Context) (string, map[string]string, 
 	return s.loadCorpus(ctx)
 }
 
+// errProposalDoesNotApply marks a proposal whose edits cannot be applied to
+// its pinned tree. The tree and the proposal are fixed, so a retry fails the
+// same way.
+var errProposalDoesNotApply = errors.New("proposal does not apply to its pinned tree")
+
+// proposalEdits applies the edits to the pinned tree. Every hunk is located
+// in the pinned file, where the grounding check validated it, and the hunks
+// of one file are spliced from the end, so one hunk's new text can never move
+// or capture another hunk.
 func proposalEdits(prepared Prepared) (map[string]string, string, error) {
+	type hunk struct {
+		start, end int
+		text       string
+	}
 	files := map[string]string{}
+	hunks := map[string][]hunk{}
+	var order []string
 	var diff strings.Builder
 	for _, edit := range prepared.Proposal.Edits {
 		body, ok := prepared.Files[edit.Path]
-		if previous, exists := files[edit.Path]; exists {
-			body, ok = previous, true
-		}
 		if edit.Old == "" && !ok {
+			if _, dup := files[edit.Path]; dup {
+				return nil, "", fmt.Errorf("%w: %s is created twice", errProposalDoesNotApply, edit.Path)
+			}
 			files[edit.Path] = edit.New
 			fmt.Fprintf(&diff, "--- /dev/null\n+++ b/%s\n+%s\n", edit.Path, edit.New)
 			continue
 		}
 		if !ok {
-			return nil, "", fmt.Errorf("missing %s", edit.Path)
+			return nil, "", fmt.Errorf("%w: missing %s", errProposalDoesNotApply, edit.Path)
 		}
-		files[edit.Path] = strings.Replace(body, edit.Old, edit.New, 1)
+		start := strings.Index(body, edit.Old)
+		if edit.Old == "" || start < 0 || strings.Count(body, edit.Old) != 1 {
+			return nil, "", fmt.Errorf("%w: hunk does not match exactly one place in %s", errProposalDoesNotApply, edit.Path)
+		}
+		if _, seen := hunks[edit.Path]; !seen {
+			order = append(order, edit.Path)
+		}
+		hunks[edit.Path] = append(hunks[edit.Path], hunk{start: start, end: start + len(edit.Old), text: edit.New})
 		fmt.Fprintf(&diff, "--- a/%s\n+++ b/%s\n-%s\n+%s\n", edit.Path, edit.Path, edit.Old, edit.New)
+	}
+	for _, path := range order {
+		list := hunks[path]
+		sort.Slice(list, func(i, j int) bool { return list[i].start > list[j].start })
+		body := prepared.Files[path]
+		next := len(body)
+		for _, h := range list {
+			if h.end > next {
+				return nil, "", fmt.Errorf("%w: hunks overlap in %s", errProposalDoesNotApply, path)
+			}
+			body = body[:h.start] + h.text + body[h.end:]
+			next = h.start
+		}
+		files[path] = body
 	}
 	return files, diff.String(), nil
 }

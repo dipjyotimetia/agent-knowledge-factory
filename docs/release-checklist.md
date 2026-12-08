@@ -44,6 +44,9 @@ Tick a box when the stated evidence has been looked at. Where the evidence is a 
 | Documentation matches the code | [Banking showcase runbook](runbooks/banking-showcase.md), [architecture](architecture.md#banking-showcase-kf-38), [security](security.md#banking-showcase-kf-38), [evaluation](evaluation.md#kf-38-banking-showcase) and the [operations guide](operations-guide.md#banking-showcase-kf-38) were written from the implementation; `Test38HDocumentationNamesTheImplementedCommand` checks the command names | [ ] |
 | Security review | A person reviews the diff of every pull request in the release for the invariants above. This checklist is not a security review | [ ] |
 | Remaining opt-in integrations recorded | See section 5 | [ ] |
+| Migrations are additive | Every new file in `migrations/` since the previous tag keeps the previous release working while the pre-upgrade job runs, and no file of a previous tag changed (`git diff <previous-tag> -- migrations/` shows only added files). From `v0.1.0` the baseline 001 to 008 is frozen ([migration rules](../migrations/CLAUDE.md)) | [ ] |
+| Upgrade from the previous release | The [upgrade runbook](runbooks/upgrade.md) followed against an installation of the previous tag with data in it: the job migrates, both Deployments roll, `/readyz` is 200, `kfactory publication status` shows the same active release and `kfactory audit verify` succeeds. For the first release, the [install runbook](runbooks/install-kubernetes.md) followed instead | [ ] |
+| Changelog | `CHANGELOG.md` has an entry for the tag that names configuration, chart value and schema changes | [ ] |
 
 ## 4. Commands to run and record
 

@@ -11,6 +11,7 @@ import (
 	"unicode"
 
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/index"
+	"github.com/dipjyotimetia/agent-knowledge-factory/internal/knowledge/sections"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/policy"
 )
 
@@ -23,6 +24,10 @@ const (
 	maxReferences = 8
 	// maxCandidates bounds the sections the assembler considers.
 	maxCandidates = 100
+	// caveatBatch is how many items' caveats one read looks up, and
+	// caveatPool the rows it may return (the section reader's maximum).
+	caveatBatch = 10
+	caveatPool  = 500
 )
 
 // Tokens estimates the tokens of n UTF-8 bytes. It is conservative: it
@@ -83,16 +88,19 @@ func (e Engine) Context(ctx context.Context, src Source, req ContextRequest) (Co
 		a.finish(src.PolicyVersion())
 		return a.bundle, e.record(ctx, src, req.Query, a)
 	}
-	caveats, err := e.caveats(ctx, src, r, candidates, req.ReleaseSessionID)
-	if err != nil {
-		return ContextBundle{}, err
+	var order []string
+	for _, c := range candidates {
+		order = append(order, c.hit.URI)
 	}
+	caveats := newCaveatReader(src, index.SectionQuery{Text: r.query.Text, Types: r.query.Types, Domain: r.query.Domain}, req.ReleaseSessionID, r.release.SHA, order)
 	for _, c := range candidates {
 		if len(a.entries) >= maxContextSections {
 			a.omitted++
 			continue
 		}
-		a.consider(c.hit, ReasonMatch, caveats[c.hit.URI])
+		if err := a.considerWithCaveats(ctx, caveats, c.hit, ReasonMatch); err != nil {
+			return ContextBundle{}, err
+		}
 	}
 	if err := e.references(ctx, src, a, req); err != nil {
 		return ContextBundle{}, err
@@ -126,37 +134,113 @@ func order(sections []section) []section {
 	return append(first, rest...)
 }
 
-// caveats reads the caveat sections (limitations, warnings, exceptions) of the
-// items the bundle may include. They are read by the same statement as every
-// other section, so an item that stopped being served has none.
-func (e Engine) caveats(ctx context.Context, src Source, r ranking, candidates []section, session string) (map[string][]index.SectionHit, error) {
-	var uris []string
-	seen := map[string]bool{}
-	for _, c := range candidates {
-		if !seen[c.hit.URI] {
-			seen[c.hit.URI] = true
-			uris = append(uris, c.hit.URI)
+// caveatReader reads the caveat sections (limitations, warnings, exceptions)
+// of the items the bundle considers, on demand and in rank order, in batches of
+// caveatBatch items. They are read by the same statement as every other
+// section, so an item that stopped being served has none. Every item that
+// contributes a fragment has its caveats looked up; a read that hits the row
+// bound is retried one item at a time, and an item whose caveats still do not
+// fit is reported incomplete rather than served without them.
+type caveatReader struct {
+	src        Source
+	query      index.SectionQuery
+	session    string
+	release    string
+	order      []string // URIs in rank order
+	got        map[string][]index.SectionHit
+	done       map[string]bool
+	incomplete map[string]bool
+}
+
+func newCaveatReader(src Source, q index.SectionQuery, session, release string, order []string) *caveatReader {
+	return &caveatReader{src: src, query: q, session: session, release: release, order: order,
+		got: map[string][]index.SectionHit{}, done: map[string]bool{}, incomplete: map[string]bool{}}
+}
+
+// get returns the caveats of uri and whether they are complete.
+func (c *caveatReader) get(ctx context.Context, uri string) ([]index.SectionHit, bool, error) {
+	if !c.done[uri] {
+		batch := []string{uri}
+		seen := map[string]bool{uri: true}
+		at := -1
+		for i, u := range c.order {
+			if u == uri {
+				at = i
+				break
+			}
+		}
+		for i := at + 1; at >= 0 && i < len(c.order) && len(batch) < caveatBatch; i++ {
+			if u := c.order[i]; !c.done[u] && !seen[u] {
+				seen[u] = true
+				batch = append(batch, u)
+			}
+		}
+		if err := c.read(ctx, batch); err != nil {
+			return nil, false, err
 		}
 	}
-	// candidates are in rank order; keep it so the cut drops the worst items.
-	if len(uris) > 50 {
-		uris = uris[:50]
-	}
-	pool, err := src.Sections(ctx, index.SectionQuery{Text: r.query.Text, Types: r.query.Types, Domain: r.query.Domain, Pool: 200, Mode: "caveats", URIs: uris}, session)
+	return c.got[uri], !c.incomplete[uri], nil
+}
+
+func (c *caveatReader) read(ctx context.Context, uris []string) error {
+	q := c.query
+	q.Pool, q.Mode, q.URIs = caveatPool, "caveats", uris
+	pool, err := c.src.Sections(ctx, q, c.session)
 	if err != nil {
-		return nil, err
+		return err
 	}
-	if pool.Release.SHA != r.release.SHA {
-		return nil, index.ErrRevisionChanged
+	if pool.Release.SHA != c.release {
+		return index.ErrRevisionChanged
 	}
-	out := map[string][]index.SectionHit{}
+	if pool.Saturated {
+		if len(uris) > 1 {
+			for _, u := range uris {
+				if err := c.read(ctx, []string{u}); err != nil {
+					return err
+				}
+			}
+			return nil
+		}
+		c.incomplete[uris[0]] = true
+	}
+	for _, u := range uris {
+		c.done[u] = true
+		c.got[u] = nil
+	}
 	for _, h := range pool.Hits {
-		out[h.URI] = append(out[h.URI], h)
+		c.got[h.URI] = append(c.got[h.URI], h)
 	}
-	for uri := range out {
-		sort.SliceStable(out[uri], func(i, j int) bool { return out[uri][i].Ordinal < out[uri][j].Ordinal })
+	for _, u := range uris {
+		sort.SliceStable(c.got[u], func(i, j int) bool { return c.got[u][i].Ordinal < c.got[u][j].Ordinal })
 	}
-	return out, nil
+	return nil
+}
+
+// considerWithCaveats looks up the caveats of h's item and considers h with
+// them. An item whose caveats could not all be read is left out and named in
+// a caveats-incomplete warning.
+func (a *assembler) considerWithCaveats(ctx context.Context, caveats *caveatReader, h index.SectionHit, reason string) error {
+	if a.seen[h.URI+"#"+h.SectionID] {
+		return nil
+	}
+	if !a.fitsAlone(h, reason) {
+		// consider would refuse it for the budget whatever its caveats are.
+		a.omitted++
+		return nil
+	}
+	list, complete, err := caveats.get(ctx, h.URI)
+	if err != nil {
+		return err
+	}
+	if !complete {
+		a.omitted++
+		w := "caveats-incomplete:" + h.URI
+		a.base = appendUnique(a.base, w)
+		a.bundle.Warnings = appendUnique(a.bundle.Warnings, w)
+		return nil
+	}
+	a.consider(h, reason, list)
+	return nil
 }
 
 type assembler struct {
@@ -205,9 +289,13 @@ func (a *assembler) item(h index.SectionHit, reason string) ContextItem {
 		}
 	}
 	sort.Strings(warnings)
+	// Text stays the exact cited bytes. A section cut from a code block larger
+	// than a section carries the fence lines a reader renders around it.
+	before, after := sections.Wrap(h.Text, h.Fence)
 	return ContextItem{
 		URI: h.URI, Type: h.ItemType, Title: h.Title, Revision: h.Revision, SectionID: h.SectionID, HeadingPath: h.HeadingPath,
-		Reason: reason, Text: h.Text, SourceRefs: h.Sources, TrustTier: h.TrustTier, Stale: h.Stale, LastReviewed: h.LastReviewed,
+		Reason: reason, Text: h.Text, FenceOpen: strings.TrimSuffix(before, "\n"), FenceClose: after,
+		SourceRefs: h.Sources, TrustTier: h.TrustTier, Stale: h.Stale, LastReviewed: h.LastReviewed,
 		Warnings: warnings, DataAccess: h.DataAccess,
 	}
 }
@@ -236,21 +324,7 @@ func (a *assembler) consider(h index.SectionHit, reason string, caveats []index.
 			}
 		}
 	}
-	next := a.bundle
-	next.Items = append([]ContextItem(nil), a.bundle.Items...)
-	next.Citations = append([]Citation(nil), a.bundle.Citations...)
-	next.Warnings = append([]string(nil), a.bundle.Warnings...)
-	for i, s := range set {
-		it := a.item(s, reasons[i])
-		cite := Citation{ID: fmt.Sprintf("c%d", len(next.Items)+1), URI: s.URI, ReleaseSHA: s.Revision, SectionID: s.SectionID, ByteStart: s.ByteStart, ByteEnd: s.ByteEnd}
-		it.Citation = cite.ID
-		next.Items = append(next.Items, it)
-		next.Citations = append(next.Citations, cite)
-		for _, w := range it.Warnings {
-			next.Warnings = appendUnique(next.Warnings, w+":"+s.URI)
-		}
-	}
-	cost := jsonTokens(next)
+	next, cost := a.extend(set, reasons)
 	if cost > a.budget {
 		a.omitted++
 		return
@@ -267,6 +341,33 @@ func (a *assembler) consider(h index.SectionHit, reason string, caveats []index.
 		a.perItem[h.URI]++
 	}
 	a.caveated[h.URI] = true
+}
+
+// extend returns the bundle with set appended and its priced size.
+func (a *assembler) extend(set []index.SectionHit, reasons []string) (ContextBundle, int) {
+	next := a.bundle
+	next.Items = append([]ContextItem(nil), a.bundle.Items...)
+	next.Citations = append([]Citation(nil), a.bundle.Citations...)
+	next.Warnings = append([]string(nil), a.bundle.Warnings...)
+	for i, s := range set {
+		it := a.item(s, reasons[i])
+		cite := Citation{ID: fmt.Sprintf("c%d", len(next.Items)+1), URI: s.URI, ReleaseSHA: s.Revision, SectionID: s.SectionID, ByteStart: s.ByteStart, ByteEnd: s.ByteEnd}
+		it.Citation = cite.ID
+		next.Items = append(next.Items, it)
+		next.Citations = append(next.Citations, cite)
+		for _, w := range it.Warnings {
+			next.Warnings = appendUnique(next.Warnings, w+":"+s.URI)
+		}
+	}
+	return next, jsonTokens(next)
+}
+
+// fitsAlone reports whether h, without any caveat, still fits the budget. A
+// set with caveats only costs more, so a section that does not fit alone is
+// left out without reading its item's caveats.
+func (a *assembler) fitsAlone(h index.SectionHit, reason string) bool {
+	_, cost := a.extend([]index.SectionHit{h}, []string{reason})
+	return cost <= a.budget
 }
 
 var wordSplit = func(r rune) bool { return !unicode.IsLetter(r) && !unicode.IsDigit(r) }
@@ -374,9 +475,13 @@ func (e Engine) references(ctx context.Context, src Source, a *assembler, req Co
 			first[h.URI] = h
 		}
 	}
+	// A referenced item is advice too: its caveats come with it.
+	caveats := newCaveatReader(src, index.SectionQuery{Text: req.Query, Types: types}, req.ReleaseSessionID, a.bundle.ReleaseSHA, uris)
 	for _, u := range uris {
 		if h, ok := first[u]; ok {
-			a.consider(h, ReasonReferenced, nil)
+			if err := a.considerWithCaveats(ctx, caveats, h, ReasonReferenced); err != nil {
+				return err
+			}
 		}
 	}
 	return nil

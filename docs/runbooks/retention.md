@@ -13,7 +13,7 @@ Git is the source of truth for approved knowledge and is never touched.
 
 ```yaml
 workspace:
-  retention_days: 30          # stored by `kfactory init`; the fallback window
+  retention_days: 30          # stored by `kfactory init` (a re-run applies a changed non-zero value); the fallback window
 retention:
   classes:                    # days per class; missing or 0 uses the default below
     query_logs: 14
@@ -42,7 +42,7 @@ value outside 0 to 3650 days fails config load.
 | `webhook_deliveries` | publication webhook deliveries with no operation | 30 |
 | `webhook_receipts` | `source_webhook_receipts` (replay dedupe) | 30 |
 | `sync_requests` | `source_sync_requests` in state `done` | `retention_days` |
-| `operations` | finished (`rejected`, `promoted`, `superseded`) publication operations with no receipt and no candidate | 90 |
+| `operations` | finished (`rejected`, `promoted`, `superseded`, `held`) publication operations with no receipt and no candidate | 90 |
 
 A class whose rows carry an insert-time expiry can only be shortened by an
 override: the row goes at whichever comes first.

@@ -17,7 +17,7 @@ import (
 )
 
 func (c *Connector) tokenForm() (string, error) {
-	scope := "https://graph.microsoft.com/.default"
+	scope := c.scope()
 	switch c.cfg.Auth {
 	case "client_secret":
 		return url.Values{

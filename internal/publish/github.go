@@ -1,6 +1,7 @@
 package publish
 
 import (
+	"bytes"
 	"context"
 	"encoding/base64"
 	"encoding/json"
@@ -163,12 +164,12 @@ func (g *GitHub) DefaultHead(ctx context.Context) (string, error) {
 }
 
 func (g *GitHub) getJSON(ctx context.Context, method, path string, body any) (map[string]any, error) {
-	raw, status, err := g.requestRaw(ctx, method, path, body)
+	raw, status, header, err := g.requestFull(ctx, method, path, body)
 	if err != nil {
 		return nil, err
 	}
 	if status >= 300 {
-		return nil, &HTTPError{Method: method, Status: status}
+		return nil, g.statusError(method, status, header, raw)
 	}
 	if len(raw) == 0 {
 		return map[string]any{}, nil
@@ -178,18 +179,6 @@ func (g *GitHub) getJSON(ctx context.Context, method, path string, body any) (ma
 		return nil, err
 	}
 	return decoded, nil
-}
-
-func (g *GitHub) request(ctx context.Context, method, path string, body any) (map[string]any, int, error) {
-	raw, status, err := g.requestRaw(ctx, method, path, body)
-	if err != nil || len(raw) == 0 || raw[0] != '{' {
-		return map[string]any{}, status, err
-	}
-	var decoded map[string]any
-	if err := json.Unmarshal(raw, &decoded); err != nil {
-		return nil, status, err
-	}
-	return decoded, status, nil
 }
 
 // allowedCall is the GitHub write allowlist. GET may read the knowledge
@@ -254,26 +243,57 @@ func requestRef(body any) (string, bool) {
 }
 
 func (g *GitHub) requestRaw(ctx context.Context, method, path string, body any) ([]byte, int, error) {
+	raw, status, _, err := g.requestFull(ctx, method, path, body)
+	return raw, status, err
+}
+
+// requestFull is requestRaw with the response headers, which a caller needs
+// to tell a rate limit from a permission refusal.
+func (g *GitHub) requestFull(ctx context.Context, method, path string, body any) ([]byte, int, http.Header, error) {
 	resp, err := g.send(ctx, method, path, body, nil)
 	if err != nil {
-		return nil, 0, err
+		return nil, 0, nil, err
 	}
 	defer resp.Body.Close()
 	raw, err := io.ReadAll(io.LimitReader(resp.Body, (16<<20)+1))
 	if err != nil {
 		telemetry.GitHubRequests.Inc(method, "error")
-		return nil, resp.StatusCode, err
+		return nil, resp.StatusCode, resp.Header, err
 	}
 	if len(raw) > 16<<20 {
 		telemetry.GitHubRequests.Inc(method, "error")
-		return nil, resp.StatusCode, errors.New("github response exceeds limit")
+		return nil, resp.StatusCode, resp.Header, errors.New("github response exceeds limit")
 	}
 	result := "ok"
 	if resp.StatusCode >= 400 {
 		result = "error"
 	}
 	telemetry.GitHubRequests.Inc(method, result)
-	return raw, resp.StatusCode, nil
+	return raw, resp.StatusCode, resp.Header, nil
+}
+
+// statusError builds the error for a failed call. A 429, or a 403 that is a
+// primary or secondary rate limit (X-RateLimit-Remaining: 0 with a reset, a
+// Retry-After header, or GitHub's rate limit message), is marked RateLimited
+// with the wait GitHub asks for. Any other 403 is a refusal and is unmarked.
+func (g *GitHub) statusError(method string, status int, header http.Header, body []byte) *HTTPError {
+	out := &HTTPError{Method: method, Status: status}
+	if status != http.StatusForbidden && status != http.StatusTooManyRequests {
+		return out
+	}
+	if header == nil {
+		header = http.Header{}
+	}
+	if d, ok := g.retryAfter(header); ok {
+		out.RateLimited, out.RetryAfter = true, d
+	} else if d, ok := g.rateLimitReset(header); ok {
+		out.RateLimited, out.RetryAfter = true, d
+	} else if status == http.StatusTooManyRequests {
+		out.RateLimited = true
+	} else if bytes.Contains(bytes.ToLower(body[:min(len(body), peekLimit)]), []byte("secondary rate limit")) {
+		out.RateLimited, out.RetryAfter = true, secondaryLimitWait
+	}
+	return out
 }
 
 // GitHubTimeout is the HTTP client timeout for GitHub calls. AKF_GITHUB_TIMEOUT
@@ -295,11 +315,19 @@ func urlQuery(value string) string {
 }
 
 // HTTPError contains the status and request method without the response body.
+// RateLimited marks a 429 or a rate-limit 403, and RetryAfter is the wait
+// GitHub asked for (zero when it named none). The durable operation retries
+// a rate limit later. A 403 that is not one is a refusal.
 type HTTPError struct {
-	Method string
-	Status int
+	Method      string
+	Status      int
+	RateLimited bool
+	RetryAfter  time.Duration
 }
 
 func (e *HTTPError) Error() string {
+	if e.RateLimited {
+		return fmt.Sprintf("github %s: %d (rate limited)", e.Method, e.Status)
+	}
 	return fmt.Sprintf("github %s: %d", e.Method, e.Status)
 }

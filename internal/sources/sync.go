@@ -526,7 +526,9 @@ func (s *Syncer) prepare(ctx context.Context, src config.Source, conn Connection
 			switch {
 			case err == nil:
 				p.snap = &snap
-			case errors.Is(err, ingestion.ErrContentRejected):
+			case errors.Is(err, ingestion.ErrContentRejected), errors.Is(err, safehttp.ErrTooLarge):
+				// A fetch names one object version, so an oversized
+				// response is a property of that version, not an outage.
 				p.reject = "content-policy"
 			case errors.Is(err, ingestion.ErrNotFound):
 				p.skip = "vanished"

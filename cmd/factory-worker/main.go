@@ -44,7 +44,11 @@ import (
 )
 
 func main() {
-	log := slog.New(logHandler(os.Getenv("AKF_LOG_FORMAT")))
+	logH, levelOK := logHandler(os.Getenv("AKF_LOG_FORMAT"), os.Getenv("AKF_LOG_LEVEL"))
+	log := slog.New(logH)
+	if !levelOK {
+		log.Warn("AKF_LOG_LEVEL is not debug, info, warn or error; logging at info")
+	}
 	log.Info("factory-worker", "version", buildinfo.Version)
 	if len(os.Args) > 1 && os.Args[1] == "--check" {
 		return
@@ -64,6 +68,9 @@ func main() {
 	if err != nil {
 		log.Error("config", "err", err)
 		os.Exit(1)
+	}
+	if cfg.Dev {
+		logDevMode(log)
 	}
 	for _, warning := range cfg.Warnings {
 		log.Warn(warning)
@@ -370,8 +377,17 @@ func feedbackDiscovery(db *postgres.DB, cfg config.Config, agentic *workflows.Ag
 	return d
 }
 
+// workerStopTimeout is how long a stopping worker lets in-flight activities
+// finish. It stays below the Helm chart's 120s termination grace period, so
+// SIGTERM drains activities instead of abandoning them to a timeout.
+const workerStopTimeout = 100 * time.Second
+
+func workerOptions() worker.Options {
+	return worker.Options{WorkerStopTimeout: workerStopTimeout}
+}
+
 func buildWorker(c client.Client, queue string) worker.Worker {
-	w := worker.New(c, queue, worker.Options{})
+	w := worker.New(c, queue, workerOptions())
 	w.RegisterWorkflow(workflows.InvestigateGapWorkflow)
 	w.RegisterWorkflow(workflows.DrainInvestigationsWorkflow)
 	w.RegisterWorkflow(workflows.RetainWorkspaceWorkflow)
@@ -504,9 +520,21 @@ func scheduleChanged(desc *client.ScheduleDescription, opts client.ScheduleOptio
 	return namedOK && wantOK && named != wantName
 }
 
+// reconcileEvery is how often the worker looks for attempts whose workflow
+// closed without ending them.
+const reconcileEvery = 5 * time.Minute
+
+// reconcileBackoff is the wait after reconciliation failed to list the live
+// attempts.
+const reconcileBackoff = 30 * time.Second
+
 func pollInvestigations(ctx context.Context, log *slog.Logger, starter workflows.AttemptStarter) {
 	ticker := time.NewTicker(3 * time.Second)
 	defer ticker.Stop()
+	nextReconcile := time.Now().Add(time.Minute)
+	// cursor rotates reconciliation through every live attempt across ticks:
+	// one page per tick, resuming where the last tick stopped.
+	cursor := ""
 	for {
 		select {
 		case <-ctx.Done():
@@ -516,7 +544,26 @@ func pollInvestigations(ctx context.Context, log *slog.Logger, starter workflows
 			err := starter.Dispatch(run)
 			cancel()
 			if err != nil {
-				log.Warn("attempt dispatch incomplete")
+				log.Warn("attempt dispatch incomplete", "err", err)
+			}
+			if time.Now().Before(nextReconcile) {
+				continue
+			}
+			run, cancel = context.WithTimeout(ctx, time.Minute)
+			cursor, err = starter.Reconcile(run, cursor)
+			cancel()
+			// More pages are visited on the next ticks; a full pass waits
+			// reconcileEvery before it starts again.
+			if cursor == "" {
+				nextReconcile = time.Now().Add(reconcileEvery)
+			}
+			// A failed listing is retried after reconcileBackoff, not on
+			// the next tick, so an unreachable database is not hammered.
+			if errors.Is(err, workflows.ErrReconcileList) {
+				nextReconcile = time.Now().Add(reconcileBackoff)
+			}
+			if err != nil {
+				log.Warn("attempt reconciliation incomplete", "err", err)
 			}
 		}
 	}
@@ -617,9 +664,33 @@ func pollPublications(ctx context.Context, log *slog.Logger, service *publicatio
 }
 
 // logHandler returns a JSON handler when format is "json" and text otherwise.
-func logHandler(format string) slog.Handler {
-	if format == "json" {
-		return slog.NewJSONHandler(os.Stderr, nil)
+// level is AKF_LOG_LEVEL: debug, info, warn or error, empty meaning info.
+// Any other value logs at info and returns false so the caller can warn.
+func logHandler(format, level string) (slog.Handler, bool) {
+	var lvl slog.Level
+	ok := true
+	switch strings.ToLower(strings.TrimSpace(level)) {
+	case "debug":
+		lvl = slog.LevelDebug
+	case "", "info":
+		lvl = slog.LevelInfo
+	case "warn":
+		lvl = slog.LevelWarn
+	case "error":
+		lvl = slog.LevelError
+	default:
+		lvl, ok = slog.LevelInfo, false
 	}
-	return slog.NewTextHandler(os.Stderr, nil)
+	opts := &slog.HandlerOptions{Level: lvl}
+	if format == "json" {
+		return slog.NewJSONHandler(os.Stderr, opts), ok
+	}
+	return slog.NewTextHandler(os.Stderr, opts), ok
+}
+
+// logDevMode reports that AKF_DEV is on. It logs at error level, the highest,
+// so AKF_LOG_LEVEL=error cannot hide it: it is a warning about the process's
+// own configuration, not a failed request.
+func logDevMode(log *slog.Logger) {
+	log.Error("WARNING: AKF_DEV is enabled; the database role check, the branch ruleset opt-out and loopback source hosts are relaxed and must not be used in production")
 }

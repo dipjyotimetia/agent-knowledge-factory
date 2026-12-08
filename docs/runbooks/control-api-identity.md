@@ -16,7 +16,10 @@ tokens:
     not_before: 2026-12-01T00:00:00Z   # optional
 ```
 
-A token outside its window gets 401. To rotate: add the new token with its own
+A token outside its window gets 401. An agent token needs an `actor_id` to
+report or read gaps and to submit experience (403 `actor_required`
+otherwise); config load warns about one without it. Outside `AKF_DEV`,
+factoryd refuses to start while a `token_env` is unset. To rotate: add the new token with its own
 `token_env`, restart, move clients, then remove the old entry and restart.
 Startup logs a warning for each token with no `expires_at` (not under
 `AKF_DEV`) and for each token that has already expired.
@@ -72,7 +75,9 @@ identity:
 ```
 
 The key is workspace plus actor id (or the role when a token has no actor).
-Past a bound the answer is 429 with `Retry-After`, code `rate_limited` or
+Remote MCP tool calls spend from the same buckets, on top of the endpoint's own
+`mcp.http.tool_calls_per_minute`, so one actor has one budget across both
+surfaces. Past a bound the answer is 429 with `Retry-After`, code `rate_limited` or
 `too_many_requests`. The Go SDK retries reads after `Retry-After`. Set
 `enabled: false` to turn the limit off; startup then logs a warning.
 

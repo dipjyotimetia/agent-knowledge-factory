@@ -1,7 +1,7 @@
 PATH := /usr/local/go/bin:$(PATH)
 export PATH
 
-.PHONY: test lint vet check dev-up dev-down db-init build tidy demo-v2
+.PHONY: test lint vet check dev-up dev-down db-init build tidy demo-v2 chart-rules helm-check
 
 test: vet
 	go test -race -count=1 -p 1 ./...
@@ -50,6 +50,20 @@ db-init:
 	psql -d akf -v ON_ERROR_STOP=1 -c "DO \$$\$$ BEGIN CREATE ROLE akf_operator LOGIN PASSWORD 'akf' NOSUPERUSER NOBYPASSRLS; EXCEPTION WHEN duplicate_object THEN NULL; END \$$\$$;"
 	psql -d akf -v ON_ERROR_STOP=1 -c "GRANT CONNECT ON DATABASE akf TO akf_operator"
 	psql -d akf -v ON_ERROR_STOP=1 -c "GRANT USAGE ON SCHEMA public TO akf_operator"
+
+# The chart carries a copy of the alert rules so a packaged chart does not
+# depend on a symlink. Edit deployments/monitoring/prometheus-rules.yaml, then
+# run make chart-rules. CI fails when the two differ.
+CHART := deployments/helm/akf
+chart-rules:
+	cp deployments/monitoring/prometheus-rules.yaml $(CHART)/files/prometheus-rules.yaml
+
+helm-check:
+	cmp deployments/monitoring/prometheus-rules.yaml $(CHART)/files/prometheus-rules.yaml
+	helm lint --strict $(CHART) -f $(CHART)/ci/minimal-values.yaml
+	helm lint --strict $(CHART) -f $(CHART)/ci/full-values.yaml
+	helm template akf $(CHART) -f $(CHART)/ci/minimal-values.yaml > /dev/null
+	helm template akf $(CHART) -f $(CHART)/ci/full-values.yaml > /dev/null
 
 dev-up:
 	docker compose -f deployments/compose.yaml up -d postgres temporal-postgres temporal temporal-ui factoryd factory-worker

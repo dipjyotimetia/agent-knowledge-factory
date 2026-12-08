@@ -30,9 +30,9 @@ func TestWirePublication(t *testing.T) {
 }
 
 func TestHTTPServerReadTimeout(t *testing.T) {
-	server := newHTTPServer(":0", http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}), 30*time.Second)
-	if server.ReadTimeout != 30*time.Second {
-		t.Fatalf("read timeout %s", server.ReadTimeout)
+	server := newHTTPServer(":0", http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}), httpTimeouts{Read: 30 * time.Second, Write: 40 * time.Second})
+	if server.ReadTimeout != 30*time.Second || server.WriteTimeout != 40*time.Second || server.IdleTimeout == 0 {
+		t.Fatalf("timeouts read=%s write=%s idle=%s", server.ReadTimeout, server.WriteTimeout, server.IdleTimeout)
 	}
 }
 

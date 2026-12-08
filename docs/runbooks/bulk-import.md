@@ -24,9 +24,32 @@ then validates the merged tree like any other change.
 docx and PDF extraction is `internal/knowledge/textextract`, the same code the
 SharePoint connector uses. It runs no external tool and has fixed limits: at
 most 64 zip entries, a compression ratio of at most 100 per entry, and an
-uncompressed size within `--max-file-bytes`. A PDF with `/JavaScript`, `/JS`,
-`/Launch`, `/EmbeddedFile`, `/RichMedia`, `/OpenAction` or `/Encrypt` is
-refused. Scanned PDFs with no text layer produce no text and are skipped as
+uncompressed size within `--max-file-bytes`. A PDF with a name that starts
+with `/JavaScript`, `/JS`, `/Launch`, `/EmbeddedFile`, `/RichMedia`,
+`/Encrypt`, `/FFilter` or `/FDecodeParms` is refused, and so is an
+`/OpenAction` whose value is not a direct array (an array is the initial-view
+destination LibreOffice writes; a dictionary or reference may be an action).
+This holds inside Flate streams too: every Flate in a filter chain is applied
+and each layer scanned, and a PNG or TIFF predictor is undone and both forms
+are scanned. A PDF is also refused, because text in it could not be scanned,
+when:
+
+- a Flate stream does not inflate cleanly (a bad checksum or a truncation
+  included), or the streams inflate past `--max-file-bytes` in total;
+- it has more than 1024 streams, or a `stream` keyword with no `endstream`;
+- any `/Filter` in a stream's dictionary names something other than Flate and
+  the image-only DCT, JPX, CCITTFax and JBIG2 (LZW, ASCIIHex, ASCII85,
+  RunLength, Crypt, an unknown filter), or is an indirect reference;
+- a Flate stream's predictor parameters cannot be read (an indirect
+  `/DecodeParms` or `/DP`, conflicting or out-of-range values), or a chain of
+  more than one Flate filter carries a predictor;
+- an image-only filter is used on a stream whose dictionary is not an image
+  XObject (`/Subtype /Image`, and no `ObjStm`, `XRef` or `Form`).
+
+A stream keyword is `stream` after `>>`, whitespace, a delimiter or a digit
+(never after a letter or `/`), ending its line, so words such as `upstream` or
+`Bitstream` in titles, font names and metadata are read normally. A bare `/F`
+(external file) key is not refused. Scanned PDFs with no text layer produce no text and are skipped as
 `extract-failed` or `empty`.
 
 Every generated file looks like this:

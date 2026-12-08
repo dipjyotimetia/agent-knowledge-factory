@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"strings"
 
+	"github.com/dipjyotimetia/agent-knowledge-factory/internal/knowledge/frontmatter"
 	"gopkg.in/yaml.v3"
 )
 
@@ -118,21 +119,12 @@ func Block(text, key string) (start, end int, ok bool) {
 	return 0, 0, false
 }
 
-// frontmatterRange returns the byte range of the frontmatter lines, between
-// the two --- fences.
+// frontmatterRange returns the byte range in text of the frontmatter lines,
+// between the two --- fences, as the shared frontmatter reader finds them (a
+// leading byte order mark or blank lines included).
 func frontmatterRange(text string) (start, end int, ok bool) {
-	if !strings.HasPrefix(text, "---\n") {
-		return 0, 0, false
-	}
-	rest := text[4:]
-	at := strings.Index(rest, "\n---\n")
-	if at < 0 {
-		if !strings.HasSuffix(rest, "\n---") {
-			return 0, 0, false
-		}
-		at = len(rest) - 4
-	}
-	return 4, 4 + at + 1, true
+	start, end, _, ok = frontmatter.Bounds(text)
+	return start, end, ok
 }
 
 // StripBlock removes the top-level frontmatter block of key. Text that is

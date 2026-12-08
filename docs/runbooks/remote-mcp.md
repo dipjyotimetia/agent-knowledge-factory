@@ -6,7 +6,7 @@ Remote MCP lets several agents reach the factory over HTTPS with the same tools 
 
 - `POST /mcp`: Streamable HTTP MCP, protocol revisions `2025-11-25` and `2025-06-18`. Stateless: no session ID is issued, GET and DELETE answer 405, nothing can be resumed. Responses are `application/json`.
 - `GET /.well-known/oauth-protected-resource` and `/.well-known/oauth-protected-resource/mcp`: RFC 9728 metadata (only in `oauth` mode).
-- Tools: `knowledge.search`, `knowledge.context`, `knowledge.get`, `knowledge.report_gap`, `knowledge.submit_feedback`, `knowledge.get_gap_status`, and `experience.submit_events` (a bounded batch for your own runs, when experience ingestion is enabled). Resource template `kb://{authority}/{+path}`.
+- Tools: `knowledge.search`, `knowledge.context`, `knowledge.get`, `knowledge.list`, `knowledge.report_gap`, `knowledge.submit_feedback`, `knowledge.get_gap_status`, `knowledge.list_gaps`, and `experience.submit_events` (a bounded batch for your own runs, registered only when experience ingestion is enabled). Resource template `kb://{authority}/{+path}`; a read carries the untrusted marker in `_meta`. Tool errors start with a stable code (see the operations guide).
 - Nothing else: no Git, source-host, curator or publication-control tool, no candidate or historical read.
 
 ## Enable it (production, OAuth)
@@ -36,7 +36,7 @@ mcp:
           scopes: [knowledge:read, knowledge:report, experience:write]
 ```
 
-Startup fails, with a message naming the setting, when: `public_url` is not https, TLS mode is missing or incomplete, the issuer or JWKS URL is not https, the allowlist is empty or maps a role other than `agent`, a principal is outside the configured workspace, an origin is a wildcard, or `static_bearer` is used without `AKF_DEV=1`. Optional limits: `max_request_bytes` (1 MiB), `tool_calls_per_minute` (60), `max_concurrent_calls` (10), `request_timeout` (30s). Enabling it needs the database (the endpoint serves the published index and records gaps).
+Startup fails, with a message naming the setting, when: `public_url` is not https, TLS mode is missing or incomplete, the issuer or JWKS URL is not https, the allowlist is empty or maps a role other than `agent`, a principal is outside the configured workspace, an origin is a wildcard, or `static_bearer` is used without `AKF_DEV=1`. Optional limits: `max_request_bytes` (1 MiB), `tool_calls_per_minute` (60), `max_concurrent_calls` (10), `request_timeout` (30s). A tool call also spends from the actor's `/v1` budget (`identity.rate_limit`), so an actor has one quota across both surfaces. Enabling it needs the database (the endpoint serves the published index and records gaps).
 
 `/readyz` reports `mcp`: `disabled`, `enabled`, or `degraded` (the issuer key set is not loaded). It never carries issuer or key detail.
 
@@ -103,7 +103,8 @@ err = c.WithRun(ctx, akf.RunOptions{TaskKind: "payment-limits"}, func(ctx contex
 })
 ```
 
-- Typed `Search`, `Get`, `Context`, `ReportGap`, `SubmitFeedback`, `GapStatus`, `SubmitEvents`, and `WithRun`. Errors are `*akf.Error` with a stable `Code`; use `errors.Is` with `ErrRevisionChanged`, `ErrRateLimited`, `ErrForbidden`, `ErrUnauthenticated`, `ErrNotFound`, `ErrUnavailable`.
+- Typed `Search`, `Get`, `List`, `Context`, `ReportGap`, `SubmitFeedback`, `GapStatus`, `ListGaps`, `SubmitEvents`, and `WithRun`. Errors are `*akf.Error` with a stable `Code` and the same `Status` on both transports; use `errors.Is` with `ErrRevisionChanged`, `ErrRateLimited`, `ErrForbidden`, `ErrUnauthenticated`, `ErrNotFound`, `ErrUnavailable`, `ErrActorRequired`, `ErrExperienceDisabled`. A rejected report sets `Field` and `Reason`; `investigation_unavailable` sets `GapID` (the gap is stored).
+- With experience ingestion off, `WithRun` still returns your function's error: the run's events are dropped once, without retries, and `run.ExperienceDisabled()` reports it. `SubmitEvents` and `Flush` return `ErrExperienceDisabled`, which is not retryable.
 - Retries (default 2, honouring `Retry-After`) apply only to idempotent requests: reads, `ReportGap` (the client fixes `ClientEventID` before the first attempt), `SubmitEvents` (every event has a `ClientEventID`), and `SubmitFeedback` only with a `SourceEventID`. Feedback without one is sent once, because a replay would be a new observation.
 - The client never changes revision for you: a `Run` pins its release and returns `ErrRevisionChanged` until you call `AcknowledgeRevisionChange`.
 - The token is never stored, logged or sent anywhere but the base URL's host. Redirects are refused. `http://` is accepted only for loopback.

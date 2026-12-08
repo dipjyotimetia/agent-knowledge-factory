@@ -1,21 +1,17 @@
+{{- include "akf.validate" . }}
 {{- if not .Values.config.existingConfigMap }}
-# The migration job runs before the release's other resources exist and reads
-# this file, so the ConfigMap is installed as a hook ahead of the job.
+# The config file of factoryd and the worker. It is an ordinary release
+# resource: helm rollback restores it, helm uninstall removes it, and the pods
+# carry its checksum so a change rolls them. The migration job reads a hook
+# copy of the same file (configmap-hook.yaml), because it runs before this
+# ConfigMap exists on install and before it changes on upgrade.
 apiVersion: v1
 kind: ConfigMap
 metadata:
-  name: {{ .Release.Name }}-config
+  name: {{ include "akf.configMapName" . }}
   labels:
     {{- include "akf.labels" . | nindent 4 }}
-  annotations:
-    helm.sh/hook: pre-install,pre-upgrade
-    helm.sh/hook-weight: "-10"
-    helm.sh/hook-delete-policy: before-hook-creation
 data:
   config.yaml: |
-    workspace:
-      workspace_id: {{ .Values.workspaceId }}
-    {{- with .Values.config.extra }}
-    {{- toYaml . | nindent 4 }}
-    {{- end }}
+    {{- include "akf.configFile" . | nindent 4 }}
 {{- end }}

@@ -200,12 +200,12 @@ type treeEntry struct {
 }
 
 func (g *GitHub) treeEntries(ctx context.Context, ref, query string) ([]treeEntry, bool, error) {
-	raw, status, err := g.requestRaw(ctx, http.MethodGet, g.repoPath("/git/trees/"+url.PathEscape(ref)+query), nil)
+	raw, status, header, err := g.requestFull(ctx, http.MethodGet, g.repoPath("/git/trees/"+url.PathEscape(ref)+query), nil)
 	if err != nil {
 		return nil, false, err
 	}
 	if status != http.StatusOK {
-		return nil, false, fmt.Errorf("github tree: %d", status)
+		return nil, false, g.statusError(http.MethodGet, status, header, raw)
 	}
 	var tree struct {
 		Tree      []treeEntry

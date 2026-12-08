@@ -73,7 +73,10 @@ func (a *InvestigationActivities) PrepareInvestigation(ctx context.Context, in i
 		actionableResult = actionable(prepared.Decision)
 		state, reason := "running", "prepared"
 		if !actionableResult {
-			state, reason = "completed", "no-proposal"
+			state, reason = "completed", investigation.ResultNoProposal
+			if prepared.State == domain.StateTriaged && retryableAbstain(prepared.Proposal.Conflicts) {
+				reason = investigation.ResultTransient
+			}
 		}
 		return a.Store.Finish(ctx, lease, state, reason, prepared.PropID)
 	})
@@ -108,6 +111,13 @@ func (a *InvestigationActivities) OpenInvestigation(ctx context.Context, in inve
 }
 
 func (a *InvestigationActivities) ensurePull(ctx context.Context, steps Steps, prepared Prepared, in investigation.Input) error {
+	// A reviewer's rejection is final for this proposal: it is never opened,
+	// adopted or mapped again.
+	if declined, err := steps.proposalDeclined(ctx, prepared.PropID); err != nil {
+		return err
+	} else if declined {
+		return publication.ErrRejected
+	}
 	if steps.Feedback != nil && steps.Feedback.DB != nil && steps.DB != nil {
 		// A cited observation that expired or was dismissed since the proposal
 		// was prepared must not reach a pull request.
@@ -132,8 +142,13 @@ func (a *InvestigationActivities) ensurePull(ctx context.Context, steps Steps, p
 	full := maps.Clone(prepared.Files)
 	maps.Copy(full, edits)
 	req := publish.Request{ExpectedBase: prepared.BaseSHA, TreeDigest: publish.TreeDigest(full), Branch: "curator/" + in.AttemptID,
-		Files: edits, Title: "Knowledge: " + prepared.Proposal.Claims[0].Claim, Body: prBodyWith(prepared.Proposal, diff, note)}
+		Files: edits, Title: prTitle(prepared.Proposal), Body: prBodyWith(prepared.Proposal, diff, note)}
 	if err := scanPullRequest(req.Title, req.Body, req.Files); err != nil {
+		return err
+	}
+	// Everything the forge would refuse without a call is refused here,
+	// before the reservation records that a pull request may exist.
+	if err := publish.CheckRequestText(req); err != nil {
 		return err
 	}
 	raw, err := json.Marshal(req)
@@ -145,19 +160,41 @@ func (a *InvestigationActivities) ensurePull(ctx context.Context, steps Steps, p
 	if err != nil {
 		return err
 	}
+	// evaluated is true only when the release gate passed this tree in this
+	// step. Only then may the new pull request be offered for auto-merge.
+	evaluated := false
 	if !prior {
+		retried, err := a.Store.RetriedPR(ctx, in)
+		if err != nil {
+			return err
+		}
 		if err = steps.Publication.PinProposal(ctx, prepared.PropID, prepared.BaseSHA); err != nil {
 			return err
 		}
 		receipt, err := steps.Publication.EvaluateCandidate(ctx, prepared.PropID, prepared.BaseSHA, full)
-		if errors.Is(err, publication.ErrStale) {
+		switch {
+		case retried && errors.Is(err, publication.ErrStale):
+			// An operator retry of a pending pull request after the base
+			// moved: the gate cannot pass this tree any more, but a pull
+			// request may already exist on the branch, so a moved base is no
+			// proof that none does. The forge may only adopt that pull
+			// request; it never opens one, and with none it reports the stale
+			// base. The reservation stays as the retry left it, so a retry of
+			// this step decides again. The adopted pull request is barred from
+			// auto-merge before the forge is asked.
+			req.AdoptOnly = true
+			if err := steps.barAutoMerge(ctx, prepared.PropID, auditEvaluationStale); err != nil {
+				return err
+			}
+		case errors.Is(err, publication.ErrStale):
 			return publish.ErrPRBaseAdvanced
-		}
-		if err != nil {
+		case err != nil:
 			return err
-		}
-		if err = a.Store.ReservePR(ctx, in, digest, req.Branch, receipt.CandidateID); err != nil {
-			return err
+		default:
+			evaluated = true
+			if err = a.Store.ReservePR(ctx, in, digest, req.Branch, receipt.CandidateID); err != nil {
+				return err
+			}
 		}
 	}
 	result, err := steps.Publisher.CreatePullRequest(ctx, req)
@@ -167,7 +204,7 @@ func (a *InvestigationActivities) ensurePull(ctx context.Context, steps Steps, p
 	if err = steps.Publication.RecordMapping(ctx, prepared.PropID, prepared.BaseSHA, result); err != nil {
 		return err
 	}
-	steps.considerAutoMerge(ctx, prepared, result.Number, result.HeadSHA, true)
+	steps.considerAutoMerge(ctx, prepared, result.Number, result.HeadSHA, evaluated)
 	if err = a.Store.CompletePR(ctx, in); err != nil {
 		return err
 	}
@@ -258,7 +295,7 @@ func (a *InvestigationActivities) executeStep(ctx context.Context, in investigat
 	if ctx.Err() == nil && errors.As(safe, &appErr) {
 		_ = a.Store.Release(ctx, lease, appErr.Type(), appErr.NonRetryable())
 		if !appErr.NonRetryable() && activity.IsActivity(ctx) {
-			delay := investigationRetryDelay(activity.GetInfo(ctx).Attempt)
+			delay := max(investigationRetryDelay(activity.GetInfo(ctx).Attempt), appErr.NextRetryDelay())
 			return temporal.NewApplicationErrorWithOptions(appErr.Message(), appErr.Type(),
 				temporal.ApplicationErrorOptions{NextRetryDelay: delay})
 		}
@@ -286,7 +323,7 @@ func (a *InvestigationActivities) acquireLease(ctx context.Context, in investiga
 }
 
 func investigationRetryDelay(attempt int32) time.Duration {
-	delay := time.Second * time.Duration(1<<min(3, max(0, attempt-1)))
+	delay := min(30*time.Second, time.Second*time.Duration(1<<min(5, max(0, attempt-1))))
 	var bytes [2]byte
 	if _, err := rand.Read(bytes[:]); err == nil {
 		delay += time.Duration(binary.LittleEndian.Uint16(bytes[:])%500) * time.Millisecond
@@ -302,7 +339,8 @@ func safeActivityError(err error) error {
 	case errors.Is(err, investigation.ErrMismatch), errors.Is(err, publication.ErrIdentity):
 		return temporal.NewNonRetryableApplicationError("investigation identity rejected", "identity", nil)
 	case errors.Is(err, investigation.ErrTerminal), errors.Is(err, investigation.ErrBudget), errors.Is(err, investigation.ErrSourceDenied),
-		errors.Is(err, publication.ErrRejected), errors.Is(err, publish.ErrStaleBase), errors.Is(err, publish.ErrUnsafeTree), errors.Is(err, publish.ErrPRMismatch):
+		errors.Is(err, publication.ErrRejected), errors.Is(err, publish.ErrStaleBase), errors.Is(err, publish.ErrUnsafeTree), errors.Is(err, publish.ErrPRMismatch),
+		errors.Is(err, errProposalDoesNotApply):
 		return temporal.NewNonRetryableApplicationError("investigation validation rejected", "validation", nil)
 	default:
 		var netErr net.Error
@@ -310,6 +348,13 @@ func safeActivityError(err error) error {
 			return temporal.NewApplicationError("retryable investigation operation", "retryable")
 		}
 		var status *publish.HTTPError
+		if errors.As(err, &status) && status.RateLimited {
+			// A primary or secondary rate limit passes. Wait at least what the
+			// forge asked for, and at least 30 seconds, but no more than ten
+			// minutes per retry.
+			return temporal.NewApplicationErrorWithOptions("forge rate limited", "rate-limited",
+				temporal.ApplicationErrorOptions{NextRetryDelay: min(max(status.RetryAfter, 30*time.Second), 10*time.Minute)})
+		}
 		if errors.As(err, &status) && status.Status >= 400 && status.Status < 500 &&
 			status.Status != http.StatusTooManyRequests && status.Status != http.StatusRequestTimeout && status.Status != http.StatusConflict {
 			return temporal.NewNonRetryableApplicationError("forge request rejected", "forge-rejected", nil)
@@ -359,6 +404,20 @@ func (a *InvestigationActivities) checkInvestigationReview(ctx context.Context, 
 	if park <= 0 {
 		park = 30 * 24 * time.Hour
 	}
+	// A reject signal is persisted before the forge is read, so a forge that
+	// stays down cannot lose it. A persisted rejection stands without the
+	// signal: after a restart, a continue-as-new or an operator retry the
+	// check resumes disarming.
+	if reject {
+		if err := a.Steps.requestDecline(ctx, review.ProposalID); err != nil {
+			return out, safeActivityError(err)
+		}
+	}
+	declined, err := a.Steps.proposalDeclined(ctx, review.ProposalID)
+	if err != nil {
+		return out, safeActivityError(err)
+	}
+	reject = reject || declined
 	elapsed := time.Since(out.ReviewAt)
 	if out.State == "review" && elapsed >= park {
 		err = a.Store.Transition(ctx, in, out.State, "parked", "review-expired")
@@ -367,18 +426,25 @@ func (a *InvestigationActivities) checkInvestigationReview(ctx context.Context, 
 		}
 		out.State = "parked"
 	}
-	// Publication reconciles external merges while routine review checks are parked.
-	// An explicit rejection still checks the forge so a merge takes precedence.
-	if out.State == "parked" && !reject {
-		return out, nil
-	}
+	// A parked attempt still watches its pull request, so a later merge or
+	// close ends it exactly as a reviewed one would and releases the gap. A
+	// forge error on a routine parked check is not a failure: the next check
+	// tries again. An explicit rejection still checks the forge so a merge
+	// takes precedence.
 	status, err := a.Steps.Publication.ReviewPR(ctx, review.ProposalID)
 	if err != nil {
+		if out.State == "parked" && !reject {
+			return out, nil
+		}
 		return out, safeActivityError(err)
 	}
 	// Called with the opt-in off as well, so a pull request armed before an
 	// operator turned non-skill auto-merge off is disarmed.
-	if status.MergeSHA == "" && status.State != "closed" && !reject {
+	// A parked pull request is never newly armed: with the opt-in on and no
+	// kill switch there is nothing to do for it. The kill switch and the
+	// opt-in turned off still disarm it.
+	parkedArmable := out.State == "parked" && a.Steps.AutoMerge.Enabled && !a.Steps.AutoMerge.Killed
+	if status.MergeSHA == "" && status.State != "closed" && !reject && !parkedArmable {
 		a.Steps.considerStoredAutoMerge(ctx, review.ProposalID, status.Number)
 	}
 	if status.MergeSHA != "" {
@@ -394,6 +460,21 @@ func (a *InvestigationActivities) checkInvestigationReview(ctx context.Context, 
 		return out, safeActivityError(err)
 	}
 	if status.State == "closed" || reject {
+		if status.State != "closed" {
+			// A rejected pull request stays open on the forge. The rejection
+			// is persisted first (the proposal is marked rejected and audited),
+			// so no later step arms or adopts the pull request, and a later
+			// check or an operator retry resumes this path. Then GitHub
+			// auto-merge is disarmed so it cannot merge and publish later.
+			// Until that succeeds the rejection is not completed: the check
+			// fails, each failure is audited, and the next check tries again.
+			if err := a.Steps.declineProposal(ctx, review.ProposalID); err != nil {
+				return out, safeActivityError(err)
+			}
+			if err := a.Steps.disarmAutoMerge(ctx, review.ProposalID, status.Number); err != nil {
+				return out, safeActivityError(err)
+			}
+		}
 		current, err := a.Steps.Gaps.Status(ctx, in.WorkspaceID, in.GapID)
 		if err != nil {
 			return out, safeActivityError(err)

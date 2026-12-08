@@ -2,7 +2,7 @@ package domain
 
 import (
 	"errors"
-	"fmt"
+	"time"
 )
 
 // Gap categories accepted from agents. The service may reclassify during triage.
@@ -48,6 +48,37 @@ type Gap struct {
 	DedupeSignature  string    `json:"dedupe_signature,omitempty"`
 	ReportedSeverity string    `json:"reported_severity,omitempty"`
 	Report           GapReport `json:"report"`
+	CreatedAt        time.Time `json:"created_at,omitzero"`
+	UpdatedAt        time.Time `json:"updated_at,omitzero"`
+	// ReasonCode is the recorded reason of the latest transition into a
+	// terminal or insufficient-evidence state, when that reason is a stable
+	// code. It is set only on a single-gap status read.
+	ReasonCode string `json:"reason_code,omitempty"`
+	// PullRequest is the pull request of the proposal for this gap, when one
+	// was opened. It is set only on a single-gap status read. An agent sees the
+	// number and state only, never the URL: an open pull request is not
+	// published knowledge.
+	PullRequest *GapPullRequest `json:"pull_request,omitempty"`
+	// Release is the release whose verification proved the fix of a verified
+	// gap. It is set only on a single-gap status read.
+	Release *GapRelease `json:"release,omitempty"`
+}
+
+// GapPullRequest names a proposal's pull request. Opening one is not
+// publication: only a release publishes knowledge.
+type GapPullRequest struct {
+	Number int `json:"number"`
+	// State is open, merged or closed, from the proposal's stored approval
+	// status.
+	State string `json:"state,omitempty"`
+	// URL is returned to curators and reviewers only.
+	URL string `json:"url,omitempty"`
+}
+
+// GapRelease names the release that verified a gap's fix.
+type GapRelease struct {
+	ID  string `json:"release_id"`
+	SHA string `json:"release_sha"`
 }
 
 // Feedback is an observation about one published revision. It is never
@@ -71,29 +102,102 @@ type Feedback struct {
 
 var ErrInvalidTraceRef = errors.New("invalid trace_ref")
 
-// ValidateReport checks shape only. Secret scanning is a separate gate.
+// Reasons a gap report field is rejected. They are fixed words: a ReportError
+// never carries the submitted value.
+const (
+	ReasonRequired     = "required"
+	ReasonTooLong      = "too_long"
+	ReasonTooMany      = "too_many"
+	ReasonInvalidValue = "invalid_value"
+)
+
+// Gap severities a reporter may claim. The value is a lead, never validated
+// truth.
+const (
+	SeverityLow    = "low"
+	SeverityMedium = "medium"
+	SeverityHigh   = "high"
+)
+
+// GapCategories lists the accepted categories in a stable order.
+func GapCategories() []string {
+	return []string{CategoryMissingProcedure, CategoryStaleInstruction, CategoryBadDataAccess,
+		CategoryContradiction, CategoryRetrievalFailure, CategoryExecutionFailure}
+}
+
+// GapSeverities lists the accepted severities in a stable order.
+func GapSeverities() []string { return []string{SeverityLow, SeverityMedium, SeverityHigh} }
+
+// ReportError names the first gap report field that failed validation and a
+// fixed reason. Field is a JSON field name. It never holds the submitted value,
+// so it is safe to return to the caller. A trace_ref failure also matches
+// ErrInvalidTraceRef.
+type ReportError struct {
+	Field  string
+	Reason string
+}
+
+func (e *ReportError) Error() string { return "invalid gap report: " + e.Field + " " + e.Reason }
+
+// Unwrap lets errors.Is(err, ErrInvalidTraceRef) keep working.
+func (e *ReportError) Unwrap() error {
+	if e.Field == "trace_ref" {
+		return ErrInvalidTraceRef
+	}
+	if e.Field == "workspace_id" {
+		return ErrInvalidWorkspaceID
+	}
+	return nil
+}
+
+func reportError(field, reason string) error { return &ReportError{Field: field, Reason: reason} }
+
+// ValidateReport checks shape only. Secret scanning is a separate gate. A
+// failure is a *ReportError naming the first failing field.
 func ValidateReport(report GapReport) error {
 	if report.TraceRef != nil {
 		if _, ok := TraceID(*report.TraceRef); !ok {
-			return ErrInvalidTraceRef
+			return reportError("trace_ref", ReasonInvalidValue)
 		}
 	}
 	if err := ValidateWorkspaceID(report.WorkspaceID); err != nil {
-		return err
+		return reportError("workspace_id", ReasonInvalidValue)
 	}
-	if report.AgentRunID == "" || report.TaskKind == "" || report.Summary == "" || report.Observed == "" || report.Expected == "" || report.ClientEventID == "" {
-		return errors.New("gap report is missing a required field")
+	for _, f := range []struct {
+		name, value string
+		max         int
+	}{
+		{"agent_run_id", report.AgentRunID, 0},
+		{"task_kind", report.TaskKind, 0},
+		{"summary", report.Summary, 500},
+		{"observed", report.Observed, 4000},
+		{"expected", report.Expected, 4000},
+		{"client_event_id", report.ClientEventID, 200},
+	} {
+		if f.value == "" {
+			return reportError(f.name, ReasonRequired)
+		}
+		if f.max > 0 && len(f.value) > f.max {
+			return reportError(f.name, ReasonTooLong)
+		}
 	}
 	switch report.Category {
+	case "":
+		return reportError("category", ReasonRequired)
 	case CategoryMissingProcedure, CategoryStaleInstruction, CategoryBadDataAccess, CategoryContradiction, CategoryRetrievalFailure, CategoryExecutionFailure:
 	default:
-		return fmt.Errorf("unknown gap category %q", report.Category)
+		return reportError("category", ReasonInvalidValue)
 	}
-	if len(report.Summary) > 500 || len(report.Observed) > 4000 || len(report.Expected) > 4000 || len(report.ClientEventID) > 200 {
-		return errors.New("gap report field exceeds the size limit")
+	switch report.Severity {
+	case "", SeverityLow, SeverityMedium, SeverityHigh:
+	default:
+		return reportError("severity", ReasonInvalidValue)
 	}
-	if len(report.KnowledgeRefs) > 20 || len(report.EvidenceRefs) > 20 {
-		return errors.New("gap report has too many references")
+	if len(report.KnowledgeRefs) > 20 {
+		return reportError("knowledge_refs", ReasonTooMany)
+	}
+	if len(report.EvidenceRefs) > 20 {
+		return reportError("evidence_refs", ReasonTooMany)
 	}
 	return nil
 }

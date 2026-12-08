@@ -54,7 +54,7 @@ curation:
     - id: retry-limit
       evidence_pattern: "retries are limited to `([0-9]+)` attempts"
       knowledge_pattern: "retries are limited to `([0-9]+)` attempts"
-  allowed_paths: [runbooks/, skills/]   # optional edit prefixes
+  allowed_paths: [runbooks/, skills/]   # optional edit prefixes, whole segments, every edit source
   model:
     enabled: true
     allow_data_transfer: true    # the workspace data policy
@@ -81,11 +81,11 @@ type Completer interface {
 }
 ```
 
-`model.OpenAI` implements it for an OpenAI-compatible `/chat/completions` endpoint. An error that implements `ProviderStatus() int` is classified: 429 is rate limited, 408 and 5xx and network timeouts are unavailable, and both are retried up to two times with backoff, each retry a counted call. Any other status or unknown error abstains with `model-unavailable`. A provider cannot choose a tool, host or credential. Tests use deterministic fakes and make no network call. A live provider run is opt-in and off by default.
+`model.OpenAI` implements it for an OpenAI-compatible `/chat/completions` endpoint, with a 2 minute request timeout by default. An error that implements `ProviderStatus() int` is classified: 429 is rate limited, 408 and 5xx and network timeouts are unavailable, and both are retried up to two times with backoff, each retry a counted call. Any other status or unknown error abstains with `model-unavailable`. A provider cannot choose a tool, host or credential. Tests use deterministic fakes and make no network call. A live provider run is opt-in and off by default.
 
 ### Cost
 
-Cost is bounded by `max_tokens` per attempt, `max_model_calls` per attempt and `curation.max_investigations` concurrent attempts. With the defaults an attempt spends at most about 8000 tokens. Each attempt records its counts in `curator_budgets`, so cost per decision can be read from SQL:
+Cost is bounded by `max_tokens` per attempt, `max_model_calls` per attempt and `curation.max_investigations` concurrent attempts. With the defaults an attempt spends at most about 8000 tokens. The drain starts another attempt on its own only when infrastructure cut the last one short: the provider stayed unavailable or rate limited, or the wall time ran out (attempt result `no-proposal-transient`). That happens at most three times per gap, each at least an hour after the previous attempt ended, so a gap costs at most three attempt budgets without an operator. An exhausted token or call budget, or a provider refusal, would repeat, so it returns the gap to `triaged` but is not retried automatically: `kfactory curate --gap` starts another attempt. Each attempt records its counts in `curator_budgets`, so cost per decision can be read from SQL:
 
 ```sql
 SELECT d.decision, d.method, d.abstain_reason, b.model_calls, b.tokens_committed

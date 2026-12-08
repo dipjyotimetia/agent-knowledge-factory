@@ -19,7 +19,7 @@ experience:
   receipt_retention_days: 0     # 0 uses twice the content retention
 ```
 
-- While `enabled` is false, `POST /v1/experience/events` and the read routes answer `503` with code `experience_disabled` after authentication. `kfactory experience import` refuses to run. There is no anonymous route.
+- While `enabled` is false, `POST /v1/experience/events` and the read routes answer `503` with code `experience_disabled` after authentication, and remote MCP does not register `experience.submit_events`. `sdk/go/akf` reports both as `ErrExperienceDisabled`, does not retry it, and lets `WithRun` succeed with the run's events dropped. `kfactory experience import` refuses to run. There is no anonymous route.
 - To stop ingestion, set `enabled: false` and restart `factoryd`. Stored data stays until retention removes it. Tokens, MCP and stdio are unaffected, and stdio MCP gains no tool. Remote MCP (KF-37, off by default) offers `experience.submit_events` to a credential with the `experience:write` scope, through the same service, quotas, idempotency and run-ownership rules as `POST /v1/experience/events`; see the [remote MCP runbook](remote-mcp.md).
 - Each agent token needs a stable `actor_id`. A token without one cannot submit (`403 actor_required`) and cannot read runs. Distinct tokens for the same actor share that actor's scope. Rotating a token keeps its actor ID.
 

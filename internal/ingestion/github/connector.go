@@ -50,7 +50,10 @@ type Connector struct {
 	a   *Adapter
 }
 
-const comparePage = 100
+// compareFileCeiling is the most files the compare API returns for a whole
+// comparison. The file list comes only on the first page of the (commit)
+// pagination, so a diff that reaches the ceiling may be incomplete.
+const compareFileCeiling = 300
 
 // NewConnector builds a connector. It performs no network call.
 func NewConnector(cfg ConnectorConfig) *Connector {
@@ -98,10 +101,13 @@ func (c *Connector) apiURL(path string, q url.Values) (*url.URL, error) {
 	return u, nil
 }
 
+// getJSON reads a listing or metadata response under
+// safehttp.ListingMaxBytes, not the per-document cap: a recursive tree or a
+// compare grows with the repository.
 func (c *Connector) getJSON(ctx context.Context, u *url.URL, into any) (int, error) {
-	body, _, status, err := c.a.get(ctx, u, "")
+	body, _, status, err := c.a.get(ctx, u, "", safehttp.ListingMaxBytes)
 	if err != nil {
-		return status, err
+		return status, listingErr(err)
 	}
 	switch status {
 	case http.StatusOK:
@@ -151,7 +157,8 @@ func (c *Connector) change(path, version string, kind ingestion.ChangeKind, deta
 //	""            first scan: resolve the ref, then list the tree at that commit
 //	"at:A"        last completed scan at commit A: diff A against the new head
 //	"tree:B:N"    listing the tree at commit B from entry N
-//	"cmp:A:B:P"   comparing A with B, page P
+//	"cmpo:A:B:N"  comparing A with B, from changed file N
+//	"cmp:A:B:P"   an older compare cursor; restarts the compare at file 0
 func (c *Connector) Discover(ctx context.Context, scope ingestion.Scope, cursor ingestion.Cursor, limit int) (ingestion.ChangePage, error) {
 	if limit <= 0 || limit > c.cfg.MaxEntries {
 		limit = c.cfg.MaxEntries
@@ -175,19 +182,25 @@ func (c *Connector) Discover(ctx context.Context, scope ingestion.Scope, cursor 
 		if head == parts[1] {
 			return ingestion.ChangePage{Next: ingestion.Cursor("at:" + head), Head: head}, nil
 		}
-		return c.compare(ctx, parts[1], head, 1, limit)
+		return c.compare(ctx, parts[1], head, 0, limit)
 	case parts[0] == "tree" && len(parts) == 3 && isHexSHA(parts[1]):
 		off, err := strconv.Atoi(parts[2])
 		if err != nil || off < 0 {
 			return ingestion.ChangePage{}, fmt.Errorf("%w: cursor", ErrNotAllowlisted)
 		}
 		return c.listTree(ctx, parts[1], off, limit)
-	case parts[0] == "cmp" && len(parts) == 4 && isHexSHA(parts[1]) && isHexSHA(parts[2]):
-		page, err := strconv.Atoi(parts[3])
-		if err != nil || page < 1 {
+	case (parts[0] == "cmp" || parts[0] == "cmpo") && len(parts) == 4 && isHexSHA(parts[1]) && isHexSHA(parts[2]):
+		off, err := strconv.Atoi(parts[3])
+		if err != nil || off < 0 {
 			return ingestion.ChangePage{}, fmt.Errorf("%w: cursor", ErrNotAllowlisted)
 		}
-		return c.compare(ctx, parts[1], parts[2], page, limit)
+		if parts[0] == "cmp" {
+			// The old cursor counted compare pages, which never paged
+			// files. Re-reading from the first file is safe: an
+			// unchanged upsert is skipped.
+			off = 0
+		}
+		return c.compare(ctx, parts[1], parts[2], off, limit)
 	}
 	return ingestion.ChangePage{}, fmt.Errorf("%w: cursor", ErrNotAllowlisted)
 }
@@ -254,9 +267,16 @@ func (c *Connector) listTree(ctx context.Context, head string, offset, limit int
 	return page, nil
 }
 
-func (c *Connector) compare(ctx context.Context, from, to string, pageNo, limit int) (ingestion.ChangePage, error) {
+// compare lists the files changed between from and to, starting at changed
+// file offset. The compare API returns the file list once, on the first page,
+// holding at most compareFileCeiling files for the whole comparison, so every
+// call reads that first page and pages through its files locally. A list that
+// reaches the ceiling may be incomplete, and a missed removal would stay
+// active evidence, so it falls back to a full rescan, as does a compare
+// response larger than the listing cap.
+func (c *Connector) compare(ctx context.Context, from, to string, offset, limit int) (ingestion.ChangePage, error) {
 	rescan := ingestion.ChangePage{Head: to, Flag: "non-fast-forward", More: true, Next: ingestion.Cursor("tree:" + to + ":0")}
-	u, err := c.apiURL("/compare/"+url.PathEscape(from)+"..."+url.PathEscape(to), url.Values{"per_page": {strconv.Itoa(comparePage)}, "page": {strconv.Itoa(pageNo)}})
+	u, err := c.apiURL("/compare/"+url.PathEscape(from)+"..."+url.PathEscape(to), url.Values{"per_page": {"100"}, "page": {"1"}})
 	if err != nil {
 		return ingestion.ChangePage{}, err
 	}
@@ -274,19 +294,32 @@ func (c *Connector) compare(ctx context.Context, from, to string, pageNo, limit 
 		// The old commit is gone (force push or garbage collection).
 		return rescan, nil
 	}
+	if errors.Is(err, errListingTooLarge) {
+		// Fewer than compareFileCeiling files can still pass the listing
+		// cap (long patches). The range would never shrink and the
+		// checkpoint would never move, so rescan the tree instead.
+		rescan.Flag = "diff-truncated"
+		return rescan, nil
+	}
 	if err != nil {
 		return ingestion.ChangePage{}, err
 	}
 	if cmp.Status == "diverged" || cmp.Status == "behind" {
 		return rescan, nil
 	}
-	if pageNo*comparePage >= 3000 {
-		// GitHub caps the file list. Beyond it the diff is incomplete.
+	if len(cmp.Files) >= compareFileCeiling {
 		rescan.Flag = "diff-truncated"
 		return rescan, nil
 	}
+	if offset > len(cmp.Files) {
+		offset = len(cmp.Files)
+	}
 	page := ingestion.ChangePage{Head: to}
-	for _, f := range cmp.Files {
+	for i, f := range cmp.Files[offset:] {
+		if len(page.Changes) >= limit {
+			page.More, page.Next = true, ingestion.Cursor(fmt.Sprintf("cmpo:%s:%s:%d", from, to, offset+i))
+			return page, nil
+		}
 		switch f.Status {
 		case "removed":
 			if c.allowedPath(f.Filename) {
@@ -304,10 +337,6 @@ func (c *Connector) compare(ctx context.Context, from, to string, pageNo, limit 
 				page.Changes = append(page.Changes, c.change(f.Filename, to, ingestion.ChangeUpsert, "", f.SHA))
 			}
 		}
-	}
-	if len(cmp.Files) >= comparePage {
-		page.More, page.Next = true, ingestion.Cursor(fmt.Sprintf("cmp:%s:%s:%d", from, to, pageNo+1))
-		return page, nil
 	}
 	page.Next = ingestion.Cursor("at:" + to)
 	return page, nil
@@ -397,12 +426,20 @@ func (c *Connector) Permissions(ctx context.Context, ref ingestion.SourceRef) (i
 	}
 	status, err := c.getJSON(ctx, u, nil)
 	state := ingestion.PermissionState{CheckedAt: c.now()}
+	// Transient and local failures come first: get reports a rate-limited 403
+	// as status 403 with ErrRateLimited, and a limit is never a denial (two
+	// denials in a row purge the source's evidence). Only the error getJSON
+	// builds for the response itself (ErrNotFound, or ErrUnauthorized for a
+	// plain 403) is read as the provider's answer.
 	switch {
 	case err == nil:
 		state.Status, state.Proof, state.Code = ingestion.PermissionGranted, ingestion.ProofProvider, "ok"
-	case errors.Is(err, ErrNotFound) || status == http.StatusForbidden || status == http.StatusNotFound:
+	case errors.Is(err, ingestion.ErrRateLimited), errors.Is(err, ingestion.ErrBudgetExhausted), errors.Is(err, ingestion.ErrNotAllowlisted),
+		errors.Is(err, context.Canceled), errors.Is(err, context.DeadlineExceeded):
+		return state, err
+	case errors.Is(err, ErrNotFound) || (status == http.StatusForbidden && errors.Is(err, ingestion.ErrUnauthorized)):
 		state.Status, state.Proof, state.Code = ingestion.PermissionDenied, ingestion.ProofProvider, "not-found"
-	case errors.Is(err, ingestion.ErrUnauthorized), errors.Is(err, ingestion.ErrNotAllowlisted), errors.Is(err, ingestion.ErrRateLimited), errors.Is(err, ingestion.ErrBudgetExhausted), errors.Is(err, context.Canceled), errors.Is(err, context.DeadlineExceeded):
+	case errors.Is(err, ingestion.ErrUnauthorized):
 		return state, err
 	default:
 		state.Status, state.Proof, state.Code = ingestion.PermissionUnknown, ingestion.ProofNone, "unreachable"

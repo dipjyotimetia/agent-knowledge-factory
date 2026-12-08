@@ -76,3 +76,44 @@ func TestDigestsAndIdentifiersAreNotSecrets(t *testing.T) {
 		}
 	}
 }
+
+// Values are assembled at run time so the repository scanner does not flag
+// the test source itself.
+func TestSecretRuleCoverage(t *testing.T) {
+	pem := func(kind string) string { return "-----BEGIN " + kind + "-----\nMIIE" }
+	url := func(scheme string) string { return scheme + "://app:" + "s3cr3t-pw" + "@db.internal:1234/x" }
+	cases := []struct {
+		rule        string
+		match, near []string
+	}{
+		{"aws-access-key",
+			[]string{"id " + "AK" + "IA" + "Z7Q2EXAMPLEKEY12", "id " + "AS" + "IA" + "Z7Q2EXAMPLEKEY12"},
+			[]string{"id " + "AS" + "IA" + "Z7Q2EXAMPLE", "ASIAN cuisine"}},
+		{"private-key",
+			[]string{pem("PRIVATE KEY"), pem("RSA PRIVATE KEY"), pem("EC PRIVATE KEY"), pem("OPENSSH PRIVATE KEY"),
+				pem("ENCRYPTED PRIVATE KEY"), pem("DSA PRIVATE KEY"), pem("PGP PRIVATE KEY BLOCK")},
+			[]string{pem("PUBLIC KEY"), pem("CERTIFICATE"), pem("PGP PUBLIC KEY BLOCK")}},
+		{"connection-string",
+			[]string{url("postgres"), url("postgresql"), url("mysql"), url("mariadb"), url("mongodb"), url("mongodb+srv"),
+				url("redis"), url("rediss"), url("amqp"), url("amqps"), url("mssql"), url("sqlserver"),
+				"jdbc:" + url("mysql"), "redis://:" + "s3cr3t-pw" + "@cache:6379/0"},
+			[]string{"postgres://db.internal:5432/app", "mysql://db.internal:3306/app", "mongodb+srv://cluster0.example.net/app",
+				"redis://cache:6379/0", "amqps://broker.internal:5671/vhost", "sqlserver://db.internal:1433"}},
+	}
+	for _, tc := range cases {
+		for _, s := range tc.match {
+			found := false
+			for _, f := range ScanSecrets("field", s) {
+				found = found || f.Rule == tc.rule
+			}
+			if !found {
+				t.Errorf("%s: %q not found: %+v", tc.rule, s, ScanSecrets("field", s))
+			}
+		}
+		for _, s := range tc.near {
+			if findings := ScanSecrets("field", s); len(findings) != 0 {
+				t.Errorf("%s: %q flagged: %+v", tc.rule, s, findings)
+			}
+		}
+	}
+}

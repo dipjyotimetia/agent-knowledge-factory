@@ -12,6 +12,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	fmtext "github.com/dipjyotimetia/agent-knowledge-factory/internal/knowledge/frontmatter"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/policy"
 )
 
@@ -412,11 +413,7 @@ var frontmatterRE = regexp.MustCompile(`(?m)^([A-Za-z0-9_-]+):\s*(.*)$`)
 
 func frontmatter(body string) map[string]string {
 	out := map[string]string{}
-	rest, ok := strings.CutPrefix(body, "---\n")
-	if !ok {
-		return out
-	}
-	front, _, ok := strings.Cut(rest, "\n---")
+	front, _, ok := fmtext.Split(body)
 	if !ok {
 		return out
 	}

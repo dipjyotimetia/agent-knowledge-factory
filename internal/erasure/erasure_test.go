@@ -8,8 +8,10 @@ import (
 	"errors"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/erasure"
+	"github.com/dipjyotimetia/agent-knowledge-factory/internal/experience"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/storage/postgres"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/testutil"
 	"github.com/google/uuid"
@@ -244,5 +246,195 @@ func TestSourceObjectErasureRevokesAndReapplies(t *testing.T) {
 	}
 	if n := r.count(t, `SELECT count(*) FROM source_objects WHERE workspace_id=$1 AND state='revoked'`); n != 1 {
 		t.Fatal("object not re-revoked by digest")
+	}
+}
+
+func TestTermErasureScrubsExperienceCorrectionText(t *testing.T) {
+	r := setup(t)
+	ctx := context.Background()
+	corrected, attributed, other := uuid.NewString(), uuid.NewString(), uuid.NewString()
+	insert := `INSERT INTO experience_events(workspace_id,id,actor_id,client_event_id,run_id,schema_version,event_type,sequence,occurred_at,received_at,
+		source,correction_text,attributes,payload_digest,expires_at)
+		VALUES ($1,$2,'agent',$3,'run-1',1,$4,$5,now(),now(),'native',$6,$7::jsonb,repeat('d',64),now()+interval '1 day')`
+	r.exec(t, insert, corrected, "c1", "human.corrected", 1, "Ask Jane Q. Example instead", `{}`)
+	r.exec(t, insert, attributed, "c2", "tool.completed", 2, nil, `{"note":"paged jane q. example"}`)
+	r.exec(t, insert, other, "c3", "human.corrected", 3, "Use the newer runbook", `{"k":"v"}`)
+
+	// The runtime role still cannot edit an event.
+	if err := r.app.WithWorkspace(ctx, r.ws, func(ctx context.Context, tx pgx.Tx) error {
+		_, err := tx.Exec(ctx, `UPDATE experience_events SET correction_text=NULL WHERE workspace_id=$1`, r.ws)
+		return err
+	}); err == nil {
+		t.Fatal("the app role updated an experience event")
+	}
+
+	rep, err := erasure.Apply(ctx, r.op, r.ws, erasure.Request{Term: subject, Reason: "data-subject-request", Actor: "ops"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rep.Counts["experience_events"] != 2 {
+		t.Fatalf("counts = %v", rep.Counts)
+	}
+	if n := r.count(t, `SELECT count(*) FROM experience_events WHERE workspace_id=$1 AND (strpos(lower(coalesce(correction_text,'')),'jane')>0 OR strpos(lower(attributes::text),'jane')>0)`); n != 0 {
+		t.Fatalf("%d events still hold the term", n)
+	}
+	if n := r.count(t, `SELECT count(*) FROM experience_events WHERE workspace_id=$1`); n != 3 {
+		t.Fatalf("events = %d, the events themselves are kept", n)
+	}
+	if n := r.count(t, `SELECT count(*) FROM experience_events WHERE workspace_id=$1 AND id=$2 AND correction_text='Use the newer runbook' AND attributes='{"k":"v"}'::jsonb`, other); n != 1 {
+		t.Fatal("an unrelated event was changed")
+	}
+}
+
+// seedRun stores a run's start and completion events and reduces them into
+// the run summary, as ingestion does.
+func (r rig) seedRun(t *testing.T, run string, started, completed string) {
+	t.Helper()
+	insert := `INSERT INTO experience_events(workspace_id,id,actor_id,client_event_id,run_id,schema_version,event_type,sequence,occurred_at,received_at,
+		source,outcome,attributes,payload_digest,expires_at)
+		VALUES ($1,gen_random_uuid(),'agent',$2,$3,1,$4,$5,now(),now(),'native',$6,$7::jsonb,repeat('d',64),now()+interval '1 day')`
+	r.exec(t, insert, run+"-s", run, "run.started", 1, nil, started)
+	r.exec(t, insert, run+"-c", run, "run.completed", 2, "failure", completed)
+	r.reduce(t, run)
+}
+
+func (r rig) reduce(t *testing.T, run string) {
+	t.Helper()
+	if err := r.admin.WithWorkspace(context.Background(), r.ws, func(ctx context.Context, tx pgx.Tx) error {
+		return experience.ReduceRunTx(ctx, tx, r.ws, "agent", run, time.Now())
+	}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func (r rig) summary(t *testing.T, run string) string {
+	t.Helper()
+	var out string
+	if err := r.admin.WithWorkspace(context.Background(), r.ws, func(ctx context.Context, tx pgx.Tx) error {
+		return tx.QueryRow(ctx, `SELECT agent_version||'|'||model||'|'||tool_config_version||'|'||active_revision||'|'||coalesce(check_ref,'')||'|'||
+			outcome||'|'||outcome_source FROM experience_run_summaries WHERE workspace_id=$1 AND run_id=$2`, r.ws, run).Scan(&out)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	return out
+}
+
+func TestTermErasureScrubsRunSummaries(t *testing.T) {
+	r := setup(t)
+	ctx := context.Background()
+	const scrubbed = "unknown|unknown|unknown|unknown||failure|agent_reported"
+	r.seedRun(t, "run-hit", `{"agent_version":"1.0","model":"jane-q-example-ft"}`, `{"check_ref":"ci/jane-q-example","check_outcome":"success"}`)
+	r.seedRun(t, "run-miss", `{"agent_version":"1.0","model":"base"}`, `{"check_ref":"ci/42","check_outcome":"success"}`)
+	// A summary that outlived its events still names the term.
+	r.seedRun(t, "run-orphan", `{"agent_version":"jane-q-example-agent"}`, `{"check_ref":"ci/7","check_outcome":"success"}`)
+	r.exec(t, `DELETE FROM experience_events WHERE workspace_id=$1 AND run_id='run-orphan'`)
+	if got := r.summary(t, "run-hit"); got != "1.0|jane-q-example-ft|unknown|unknown|ci/jane-q-example|success|independent_check" {
+		t.Fatalf("seeded summary = %s", got)
+	}
+
+	rep, err := erasure.Apply(ctx, r.op, r.ws, erasure.Request{Term: "Jane-Q-Example", Reason: "data-subject-request", Actor: "ops"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rep.Counts["experience_events"] != 2 || rep.Counts["experience_run_summaries"] != 2 {
+		t.Fatalf("counts = %v", rep.Counts)
+	}
+	// The summary is what reducing the scrubbed events gives: the agent's own
+	// outcome replaces the erased check.
+	if got := r.summary(t, "run-hit"); got != scrubbed {
+		t.Fatalf("summary = %s", got)
+	}
+	if got := r.summary(t, "run-orphan"); got != scrubbed {
+		t.Fatalf("orphan summary = %s", got)
+	}
+	if got := r.summary(t, "run-miss"); got != "1.0|base|unknown|unknown|ci/42|success|independent_check" {
+		t.Fatalf("unrelated summary = %s", got)
+	}
+	// A later event reduces the run again from the scrubbed events and cannot
+	// bring the term back.
+	r.exec(t, `INSERT INTO experience_events(workspace_id,id,actor_id,client_event_id,run_id,schema_version,event_type,sequence,occurred_at,received_at,
+		source,payload_digest,expires_at) VALUES ($1,gen_random_uuid(),'agent','late','run-hit',1,'tool.completed',3,now(),now(),'native',repeat('d',64),now()+interval '1 day')`)
+	r.reduce(t, "run-hit")
+	if got := r.summary(t, "run-hit"); got != scrubbed {
+		t.Fatalf("summary after a later event = %s", got)
+	}
+
+	// The ledger names the runs, and a re-apply after a restore scrubs the
+	// restored summary again.
+	entries, err := erasure.Export(ctx, r.op, r.ws)
+	if err != nil || len(entries) != 1 {
+		t.Fatalf("export: %v %d", err, len(entries))
+	}
+	if got := entries[0].Targets["experience_run_summaries"]; len(got) != 2 {
+		t.Fatalf("ledger targets = %v", got)
+	}
+	if got := entries[0].Counts["experience_run_summaries"]; got != float64(2) {
+		t.Fatalf("ledger counts = %v", entries[0].Counts)
+	}
+	r.exec(t, `UPDATE experience_run_summaries SET agent_version='jane-q-example-agent', check_ref='ci/7', outcome='success',
+		outcome_source='independent_check' WHERE workspace_id=$1 AND run_id='run-orphan'`)
+	res, err := erasure.Reapply(ctx, r.op, r.ws, "ops", entries)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Counts["experience_run_summaries"] != 1 {
+		t.Fatalf("reapply = %+v", res)
+	}
+	if got := r.summary(t, "run-orphan"); got != scrubbed {
+		t.Fatalf("restored summary = %s", got)
+	}
+}
+
+// A backup older than the events' expiry restores events the erasure never
+// saw, so the ledger does not name them. The re-apply scrubs the events of
+// every run the ledger names before it reduces the run again, so the restored
+// events cannot rebuild the term into the summary.
+func TestReapplyScrubsRestoredEventsOfListedRuns(t *testing.T) {
+	r := setup(t)
+	ctx := context.Background()
+	const started, completed = `{"agent_version":"jane-q-example-agent"}`, `{"check_ref":"ci/jane-q-example","check_outcome":"success"}`
+	r.seedRun(t, "run-expired", started, completed)
+	r.exec(t, `DELETE FROM experience_events WHERE workspace_id=$1 AND run_id='run-expired'`)
+	if _, err := erasure.Apply(ctx, r.op, r.ws, erasure.Request{Term: "Jane-Q-Example", Reason: "data-subject-request", Actor: "ops"}); err != nil {
+		t.Fatal(err)
+	}
+	entries, err := erasure.Export(ctx, r.op, r.ws)
+	if err != nil || len(entries) != 1 || len(entries[0].Targets["experience_events"]) != 0 {
+		t.Fatalf("export: %v %+v", err, entries)
+	}
+	// The restore brings back the summary and the expired events.
+	r.seedRun(t, "run-expired", started, completed)
+	if _, err := erasure.Reapply(ctx, r.op, r.ws, "ops", entries); err != nil {
+		t.Fatal(err)
+	}
+	if got := r.summary(t, "run-expired"); strings.Contains(got, "jane") {
+		t.Fatalf("restored events rebuilt the term: %s", got)
+	}
+	if n := r.count(t, `SELECT count(*) FROM experience_events WHERE workspace_id=$1 AND attributes::text ILIKE '%jane%'`); n != 0 {
+		t.Fatalf("restored events still name the term: %d", n)
+	}
+}
+
+func TestTermErasureIgnoresAttributeNames(t *testing.T) {
+	r := setup(t)
+	ctx := context.Background()
+	r.seedRun(t, "run-1", `{"agent_version":"1.0","model":"base","tool_config_version":"t1"}`, `{"check_ref":"ci/1","check_outcome":"success"}`)
+	// Attribute names are schema, not content.
+	for _, term := range []string{"model", "version", "check_ref"} {
+		rep, err := erasure.Apply(ctx, r.op, r.ws, erasure.Request{Term: term, Reason: "takedown", Actor: "ops", DryRun: true})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if rep.Counts["experience_events"] != 0 || rep.Counts["experience_run_summaries"] != 0 {
+			t.Fatalf("%s: counts = %v", term, rep.Counts)
+		}
+	}
+	// A value still matches, case-insensitively.
+	rep, err := erasure.Apply(ctx, r.op, r.ws, erasure.Request{Term: "BASE", Reason: "takedown", Actor: "ops", DryRun: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rep.Counts["experience_events"] != 1 || rep.Counts["experience_run_summaries"] != 1 {
+		t.Fatalf("value not matched: %v", rep.Counts)
 	}
 }

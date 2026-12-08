@@ -43,14 +43,14 @@ func TestApprovalRequiresReviewerOrCurator(t *testing.T) {
 	srv := api.New(nil, nil, nil, authn)
 	srv.Reviews = reviews
 	body := []byte(`{"action":"reject","reason":"no"}`)
-	agent := httptest.NewRequest(http.MethodPost, "/v1/gaps/gap-1/approval", bytes.NewReader(body))
+	agent := httptest.NewRequest(http.MethodPost, "/v1/gaps/0b0c6e0e-9a8f-4f43-9d1e-0d6c1b2a3c4d/approval", bytes.NewReader(body))
 	agent.Header.Set("Authorization", "Bearer agent-token")
 	rec := httptest.NewRecorder()
 	srv.Handler().ServeHTTP(rec, agent)
 	if rec.Code != http.StatusForbidden || reviews.signals != 0 {
 		t.Fatalf("agent status %d signals %d", rec.Code, reviews.signals)
 	}
-	reviewer := httptest.NewRequest(http.MethodPost, "/v1/gaps/gap-1/approval", bytes.NewReader(body))
+	reviewer := httptest.NewRequest(http.MethodPost, "/v1/gaps/0b0c6e0e-9a8f-4f43-9d1e-0d6c1b2a3c4d/approval", bytes.NewReader(body))
 	reviewer.Header.Set("Authorization", "Bearer review-token")
 	rec = httptest.NewRecorder()
 	srv.Handler().ServeHTTP(rec, reviewer)
@@ -58,14 +58,14 @@ func TestApprovalRequiresReviewerOrCurator(t *testing.T) {
 		t.Fatalf("reviewer status %d signals %d body %s", rec.Code, reviews.signals, rec.Body.String())
 	}
 	// A curator proposes; it may not reject a gap, but may signal a merge.
-	curator := httptest.NewRequest(http.MethodPost, "/v1/gaps/gap-1/approval", bytes.NewReader(body))
+	curator := httptest.NewRequest(http.MethodPost, "/v1/gaps/0b0c6e0e-9a8f-4f43-9d1e-0d6c1b2a3c4d/approval", bytes.NewReader(body))
 	curator.Header.Set("Authorization", "Bearer curator-token")
 	rec = httptest.NewRecorder()
 	srv.Handler().ServeHTTP(rec, curator)
 	if rec.Code != http.StatusForbidden || reviews.signals != 1 {
 		t.Fatalf("curator reject status %d signals %d", rec.Code, reviews.signals)
 	}
-	merged := httptest.NewRequest(http.MethodPost, "/v1/gaps/gap-1/approval", bytes.NewReader([]byte(`{"action":"merged","merge_sha":"abc"}`)))
+	merged := httptest.NewRequest(http.MethodPost, "/v1/gaps/0b0c6e0e-9a8f-4f43-9d1e-0d6c1b2a3c4d/approval", bytes.NewReader([]byte(`{"action":"merged","merge_sha":"abc"}`)))
 	merged.Header.Set("Authorization", "Bearer curator-token")
 	rec = httptest.NewRecorder()
 	srv.Handler().ServeHTTP(rec, merged)
@@ -86,7 +86,7 @@ func TestReviewRequiresACaller(t *testing.T) {
 
 func TestApprovalRequiresACaller(t *testing.T) {
 	srv := api.New(nil, nil, nil, nil)
-	req := httptest.NewRequest(http.MethodPost, "/v1/gaps/gap-1/approval", bytes.NewReader([]byte(`{"action":"reject"}`)))
+	req := httptest.NewRequest(http.MethodPost, "/v1/gaps/0b0c6e0e-9a8f-4f43-9d1e-0d6c1b2a3c4d/approval", bytes.NewReader([]byte(`{"action":"reject"}`)))
 	rec := httptest.NewRecorder()
 	srv.Handler().ServeHTTP(rec, req)
 	if rec.Code != http.StatusUnauthorized {

@@ -1,0 +1,36 @@
+Agent Knowledge Factory: release {{ .Release.Name }}, workspace {{ .Values.workspaceId }}.
+
+The migration job ran `kfactory init`. Every new workspace starts held:
+search answers 503 retrieval_unavailable until an operator publishes the
+first release.
+
+1. Check that the pods are ready:
+
+     kubectl -n {{ .Release.Namespace }} get pods -l app.kubernetes.io/instance={{ .Release.Name }}
+{{- if .Values.worker.enabled }}
+
+   The worker stays not ready until it has reached PostgreSQL, a default-branch
+   ruleset on {{ .Values.knowledge.owner | default "<owner>" }}/{{ .Values.knowledge.repo | default "<repo>" }} that the GitHub App cannot bypass,
+   and Temporal at {{ .Values.temporal.address }}. Its log names the dependency it is waiting for:
+
+     kubectl -n {{ .Release.Namespace }} logs deploy/{{ .Release.Name }}-worker
+{{- end }}
+
+2. Queue the held bootstrap of the knowledge repository:
+
+     kubectl -n {{ .Release.Namespace }} exec deploy/{{ .Release.Name }}-worker -- /kfactory index --bootstrap
+     kubectl -n {{ .Release.Namespace }} exec deploy/{{ .Release.Name }}-worker -- /kfactory publication status
+
+3. From an operator workstation with the akf_operator role (never from these
+   pods), inspect the receipt and resume:
+
+     kfactory publication resume --reason remediation-reviewed --expected-generation <n> --yes
+
+   See docs/runbooks/publication.md.
+
+4. Reach the API:
+
+     kubectl -n {{ .Release.Namespace }} port-forward svc/{{ .Release.Name }}-factoryd {{ .Values.service.port }}:{{ .Values.service.port }}
+     curl {{ if eq .Values.factoryd.probeScheme "HTTPS" }}-k https{{ else }}http{{ end }}://127.0.0.1:{{ .Values.service.port }}/readyz
+
+The full walk-through is docs/runbooks/install-kubernetes.md.

@@ -272,6 +272,9 @@ func synthesizeDataAccess(prop *Proposal, req Request, authoritative []Evidence)
 			Spans: []EvidenceSpan{fillLines(span, cand.ev.Content)},
 		})
 		edit := built.edit
+		if req.Paths.CheckPath(edit.Path) != nil {
+			return "path-denied"
+		}
 		edit.ClaimIDs = []string{claimID}
 		edits = append(edits, edit)
 		targets = append(targets, edit.Path)

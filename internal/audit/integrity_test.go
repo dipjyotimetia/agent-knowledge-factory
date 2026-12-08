@@ -115,10 +115,24 @@ func TestBlankedChainDoesNotVerify(t *testing.T) {
 	r.tamper("UPDATE audit_events SET event_hash = '', prev_hash = '' WHERE workspace_id = $1", r.ws)
 	_, err := r.verify()
 	wantBroken(t, err)
-	// So does moving every row to chain_seq 0.
-	r.tamper("UPDATE audit_events SET chain_seq = 0 WHERE workspace_id = $1", r.ws)
+	// So does moving a row to chain_seq 0. Moving every row there is refused:
+	// a position in the chain is unique (TestChainPositionIsUnique).
+	r.tamper("UPDATE audit_events SET chain_seq = 0 WHERE workspace_id = $1 AND chain_seq = 3", r.ws)
 	_, err = r.verify()
 	wantBroken(t, err)
+}
+
+func TestChainPositionIsUnique(t *testing.T) {
+	r := newChainRig(t, "audit-unique-seq")
+	r.append(2)
+	_, err := r.pool.Exec(context.Background(), `INSERT INTO audit_events(id, workspace_id, actor, request_id, action, object_type, object_id, prev_hash, event_hash, chain_seq)
+		VALUES (gen_random_uuid(), $1, 'a', 'r', 'x', 't', '2', '', repeat('a', 64), 2)`, r.ws)
+	if err == nil || !strings.Contains(err.Error(), "audit_events_chain_seq_key") {
+		t.Fatalf("a duplicate chain position was stored: %v", err)
+	}
+	if rep, err := r.verify(); err != nil || rep.HeadSeq != 2 {
+		t.Fatalf("rep=%+v err=%v", rep, err)
+	}
 }
 
 func TestPartiallyBlankedAndGappedChainsFail(t *testing.T) {

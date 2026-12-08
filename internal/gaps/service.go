@@ -7,12 +7,15 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"regexp"
 	"sort"
 	"strings"
+	"time"
 
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/audit"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/auth"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/domain"
+	"github.com/dipjyotimetia/agent-knowledge-factory/internal/experience"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/feedback"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/policy"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/storage/postgres"
@@ -61,7 +64,34 @@ func (s *Service) Report(ctx context.Context, report domain.GapReport, agentID s
 	return s.ReportAs(ctx, report, agentID, auth.Principal{WorkspaceID: report.WorkspaceID})
 }
 
+// ErrActorRequired means the credential has no stable actor ID and the caller
+// is not a trusted channel with a fixed identity, so its gaps can be neither
+// stored nor read under an identity of its own.
+var ErrActorRequired = errors.New("a stable actor identity is required")
+
+// AgentKey returns the agent_id under which a principal's gaps are stored and
+// read: "actor:"+actor for a credential with a valid actor ID. fallback names
+// a trusted channel that has no actor (the stdio process, a curator over HTTP).
+// With an empty fallback a credential without an actor gets ErrActorRequired:
+// two such credentials must never share one idempotency namespace, daily cap or
+// set of readable gaps. Every write and read path derives the key here, so a
+// gap is always readable by the caller that filed it.
+func AgentKey(principal auth.Principal, fallback string) (string, error) {
+	if domain.ValidActorID(principal.ActorID) {
+		return "actor:" + principal.ActorID, nil
+	}
+	if fallback == "" {
+		return "", ErrActorRequired
+	}
+	if strings.HasPrefix(fallback, "actor:") {
+		return "", errors.New("invalid agent id")
+	}
+	return fallback, nil
+}
+
 // ReportAs uses a caller identity authenticated independently of the report.
+// agentID is the fallback identity of AgentKey: a credential with an actor ID
+// is always stored under that actor.
 func (s *Service) ReportAs(ctx context.Context, report domain.GapReport, agentID string, principal auth.Principal) (domain.Gap, error) {
 	if err := domain.ValidateReport(report); err != nil {
 		return domain.Gap{}, err
@@ -69,13 +99,9 @@ func (s *Service) ReportAs(ctx context.Context, report domain.GapReport, agentID
 	if principal.WorkspaceID != report.WorkspaceID {
 		return domain.Gap{}, traces.ErrNotFound
 	}
-	if domain.ValidActorID(principal.ActorID) {
-		agentID = "actor:" + principal.ActorID
-	} else if strings.HasPrefix(agentID, "actor:") {
-		return domain.Gap{}, errors.New("invalid agent id")
-	}
-	if agentID == "" {
-		return domain.Gap{}, errors.New("agent id is required")
+	agentID, err := AgentKey(principal, agentID)
+	if err != nil {
+		return domain.Gap{}, err
 	}
 	if findings := scanReport(report); len(findings) > 0 {
 		if err := s.auditRejection(ctx, report.WorkspaceID, agentID, findings); err != nil {
@@ -198,64 +224,128 @@ func (s *Service) report(ctx context.Context, report domain.GapReport, agentID s
 	return gap, nil
 }
 
-// Status returns one gap in the workspace.
+// validGapID reports whether id is the canonical text of a UUID. Anything else
+// cannot name a gap and is answered as not found, never sent to the database.
+func validGapID(id string) bool {
+	parsed, err := uuid.Parse(id)
+	return err == nil && parsed.String() == id
+}
+
+// Status returns one gap in the workspace with its status details.
 func (s *Service) Status(ctx context.Context, workspaceID, id string) (domain.Gap, error) {
+	if !validGapID(id) {
+		return domain.Gap{}, ErrNotFound
+	}
 	var gap domain.Gap
 	err := s.DB.WithWorkspace(ctx, workspaceID, func(ctx context.Context, tx pgx.Tx) error {
 		var err error
-		gap, err = loadGap(ctx, tx, id)
-		return err
+		if gap, err = loadGap(ctx, tx, id); err != nil {
+			return err
+		}
+		return addDetails(ctx, tx, &gap, true)
 	})
 	return gap, err
 }
 
-// ListForAgent returns gaps this agent filed and the canonical gap of a
-// duplicate it filed. agentID is the value ReportAs stored, "actor:"+actor.
-func (s *Service) ListForAgent(ctx context.Context, workspaceID, agentID string) ([]domain.Gap, error) {
-	return s.listGaps(ctx, workspaceID, `
-		WHERE agent_id = $2
-		   OR id IN (
-		        SELECT canonical_gap_id FROM gap_reports
-		        WHERE workspace_id = $1 AND agent_id = $2 AND canonical_gap_id IS NOT NULL
-		   )`, workspaceID, agentID)
-}
+// Default and largest page of a gap list.
+const (
+	DefaultListPage = 50
+	MaxListPage     = 200
+)
 
-// StatusForAgent returns one gap the agent may read. Another agent's gap is
-// indistinguishable from a missing gap.
-func (s *Service) StatusForAgent(ctx context.Context, workspaceID, id, agentID string) (domain.Gap, error) {
-	gaps, err := s.listGaps(ctx, workspaceID, `
-		WHERE id = $3::uuid AND (
+// ownedBy limits a gap read to the gaps an agent filed and the canonical gap
+// of a duplicate it filed. $1 is the workspace and $2 the agent ID.
+const ownedBy = `(
 		    agent_id = $2
 		    OR id IN (
 		        SELECT canonical_gap_id FROM gap_reports
 		        WHERE workspace_id = $1 AND agent_id = $2 AND canonical_gap_id IS NOT NULL
 		    )
-		)`, workspaceID, agentID, id)
+		)`
+
+// ListForAgent returns a page of the gaps this agent filed and the canonical
+// gap of a duplicate it filed, newest first, after the cursor. agentID is the
+// value AgentKey derives.
+func (s *Service) ListForAgent(ctx context.Context, workspaceID, agentID string, after experience.Cursor, limit int) ([]domain.Gap, error) {
+	if agentID == "" {
+		return nil, ErrActorRequired
+	}
+	return s.listGaps(ctx, workspaceID, ownedBy, agentID, after, limit)
+}
+
+// StatusForAgent returns one gap the agent may read, with its status details.
+// Another agent's gap is indistinguishable from a missing gap.
+func (s *Service) StatusForAgent(ctx context.Context, workspaceID, id, agentID string) (domain.Gap, error) {
+	if !validGapID(id) || agentID == "" {
+		return domain.Gap{}, ErrNotFound
+	}
+	var gap domain.Gap
+	err := s.DB.WithWorkspace(ctx, workspaceID, func(ctx context.Context, tx pgx.Tx) error {
+		var err error
+		gap, err = scanGap(tx.QueryRow(ctx, selectGap+` FROM gap_reports
+			WHERE workspace_id = $1 AND id = $3::uuid AND `+ownedBy, workspaceID, agentID, id))
+		if err != nil {
+			return err
+		}
+		// An agent gets the pull request number and state, not its URL: the
+		// proposal is unapproved content behind a curator-only route.
+		return addDetails(ctx, tx, &gap, false)
+	})
 	if err != nil {
 		return domain.Gap{}, err
 	}
-	if len(gaps) == 0 {
-		return domain.Gap{}, ErrNotFound
-	}
-	return gaps[0], nil
+	return gap, nil
 }
 
-// List returns gaps in the workspace, newest first.
+// List returns every gap in the workspace, newest first. It is the operator
+// CLI's read. The HTTP API pages with ListPage.
 func (s *Service) List(ctx context.Context, workspaceID string) ([]domain.Gap, error) {
-	return s.listGaps(ctx, workspaceID, ``)
+	return s.listGaps(ctx, workspaceID, "$2::text = ''", "", experience.Cursor{}, unbounded)
 }
 
-func (s *Service) listGaps(ctx context.Context, workspaceID, where string, args ...any) ([]domain.Gap, error) {
+// ListPage returns a page of the gaps in the workspace, newest first, after
+// the cursor.
+func (s *Service) ListPage(ctx context.Context, workspaceID string, after experience.Cursor, limit int) ([]domain.Gap, error) {
+	return s.listGaps(ctx, workspaceID, "$2::text = ''", "", after, limit)
+}
+
+// unbounded is the limit of a list with no page bound.
+const unbounded = -1
+
+// GapCursor is the position of gap in a list.
+func GapCursor(gap domain.Gap) experience.Cursor {
+	return experience.Cursor{At: gap.CreatedAt, ID: gap.ID}
+}
+
+// listGaps pages gaps newest first on (created_at, id). where may use $1 (the
+// workspace) and $2 (the agent ID).
+func (s *Service) listGaps(ctx context.Context, workspaceID, where, agentID string, after experience.Cursor, limit int) ([]domain.Gap, error) {
+	var bound *int
+	switch {
+	case limit == unbounded:
+	case limit <= 0 || limit > MaxListPage:
+		bound = new(DefaultListPage)
+	default:
+		bound = &limit
+	}
+	var at *time.Time
+	afterID := uuid.Nil.String()
+	if !after.IsZero() {
+		if !validGapID(after.ID) {
+			return nil, ErrInvalidCursor
+		}
+		t := after.At
+		at, afterID = &t, after.ID
+	}
 	var out []domain.Gap
 	err := s.DB.WithWorkspace(ctx, workspaceID, func(ctx context.Context, tx pgx.Tx) error {
-		rows, err := tx.Query(ctx, `
-			SELECT id, state, coalesce(canonical_gap_id::text, ''), dedupe_signature, reported_severity,
-			       agent_run_id, task_kind, category, summary, observed, expected,
-			       knowledge_refs, evidence_refs, trace_ref, client_event_id
+		rows, err := tx.Query(ctx, selectGap+`
 			FROM gap_reports
-			`+where+`
-			ORDER BY created_at DESC
-		`, args...)
+			WHERE workspace_id = $1 AND `+where+`
+			  AND ($3::timestamptz IS NULL OR (created_at, id) < ($3::timestamptz, $4::uuid))
+			ORDER BY created_at DESC, id DESC
+			LIMIT $5
+		`, workspaceID, agentID, at, afterID, bound)
 		if err != nil {
 			return err
 		}
@@ -514,14 +604,81 @@ func insertEvent(ctx context.Context, tx pgx.Tx, workspaceID, gapID, from, to, a
 	return err
 }
 
-func loadGap(ctx context.Context, tx pgx.Tx, id string) (domain.Gap, error) {
-	row := tx.QueryRow(ctx, `
+// selectGap is the column list scanGap reads.
+const selectGap = `
 		SELECT id, state, coalesce(canonical_gap_id::text, ''), dedupe_signature, reported_severity,
 		       agent_run_id, task_kind, category, summary, observed, expected,
-		       knowledge_refs, evidence_refs, trace_ref, client_event_id
-		FROM gap_reports WHERE id = $1
-	`, id)
-	return scanGap(row)
+		       knowledge_refs, evidence_refs, trace_ref, client_event_id, created_at, updated_at`
+
+func loadGap(ctx context.Context, tx pgx.Tx, id string) (domain.Gap, error) {
+	return scanGap(tx.QueryRow(ctx, selectGap+` FROM gap_reports WHERE id = $1`, id))
+}
+
+// ErrInvalidCursor means a list cursor does not name a position.
+var ErrInvalidCursor = errors.New("invalid gap list cursor")
+
+// reasonCodePattern accepts a recorded transition reason that is a stable
+// code. Free-text reasons (which can quote curator output) are never returned.
+var reasonCodePattern = regexp.MustCompile(`^[a-z][a-z0-9-]{1,63}$`)
+
+// reasonStates are the states whose recorded reason a status read returns.
+var reasonStates = map[string]bool{
+	domain.StateInsufficientEvidence: true, domain.StateRejected: true, domain.StateCancelled: true,
+	domain.StateFailed: true, domain.StateDuplicate: true, domain.StateVerified: true,
+}
+
+// addDetails adds what existing rows already record about a gap's progress:
+// the reason code of its latest terminal or insufficient-evidence transition,
+// the pull request of its latest proposal, and the release that verified it.
+// Each is a read of rows other paths write. Nothing here creates state.
+func addDetails(ctx context.Context, tx pgx.Tx, gap *domain.Gap, withURL bool) error {
+	if reasonStates[gap.State] {
+		var reason string
+		err := tx.QueryRow(ctx, `SELECT reason FROM gap_events WHERE gap_id = $1 AND to_state = $2
+			ORDER BY created_at DESC LIMIT 1`, gap.ID, gap.State).Scan(&reason)
+		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+			return err
+		}
+		// A reason such as "invalid-procedure-skill: <detail>" keeps only its
+		// leading code. A reason that is prose is not returned at all.
+		code, _, _ := strings.Cut(reason, ":")
+		code, _, _ = strings.Cut(code, ";")
+		if code = strings.TrimSpace(code); reasonCodePattern.MatchString(code) {
+			gap.ReasonCode = code
+		}
+	}
+	// The pull request is the one of the proposal of the gap's latest
+	// investigation attempt that has one; failing that, of the latest proposal
+	// that lists the gap. An open pull request is not published knowledge.
+	var number int
+	var url, approval string
+	err := tx.QueryRow(ctx, `SELECT p.git_pr_number, p.git_pr_url, p.approval_status FROM proposals p
+		LEFT JOIN investigation_attempts a ON (a.workspace_id, a.proposal_id) = (p.workspace_id, p.id) AND a.gap_id = $1::uuid
+		WHERE $1::uuid = ANY(p.gap_ids) AND p.git_pr_number > 0
+		ORDER BY a.created_at DESC NULLS LAST, p.created_at DESC, p.id DESC LIMIT 1`, gap.ID).Scan(&number, &url, &approval)
+	switch {
+	case err == nil:
+		gap.PullRequest = &domain.GapPullRequest{Number: number, State: pullRequestState(approval)}
+		if withURL {
+			gap.PullRequest.URL = url
+		}
+	case !errors.Is(err, pgx.ErrNoRows):
+		return err
+	}
+	if gap.State == domain.StateVerified {
+		var release domain.GapRelease
+		err := tx.QueryRow(ctx, `SELECT e.release_id::text, r.git_sha FROM gap_release_effects e
+			JOIN knowledge_releases r ON (r.workspace_id, r.id) = (e.workspace_id, e.release_id)
+			WHERE e.gap_id = $1 AND e.effect = 'effective'
+			ORDER BY e.recorded_at DESC LIMIT 1`, gap.ID).Scan(&release.ID, &release.SHA)
+		switch {
+		case err == nil:
+			gap.Release = &release
+		case !errors.Is(err, pgx.ErrNoRows):
+			return err
+		}
+	}
+	return nil
 }
 
 type scanner interface {
@@ -533,7 +690,7 @@ func scanGap(row scanner) (domain.Gap, error) {
 	var trace *string
 	err := row.Scan(&gap.ID, &gap.State, &gap.CanonicalID, &gap.DedupeSignature, &gap.ReportedSeverity,
 		&gap.Report.AgentRunID, &gap.Report.TaskKind, &gap.Report.Category, &gap.Report.Summary, &gap.Report.Observed, &gap.Report.Expected,
-		&gap.Report.KnowledgeRefs, &gap.Report.EvidenceRefs, &trace, &gap.Report.ClientEventID)
+		&gap.Report.KnowledgeRefs, &gap.Report.EvidenceRefs, &trace, &gap.Report.ClientEventID, &gap.CreatedAt, &gap.UpdatedAt)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return domain.Gap{}, ErrNotFound
 	}
@@ -542,6 +699,7 @@ func scanGap(row scanner) (domain.Gap, error) {
 	}
 	gap.Report.TraceRef = trace
 	gap.Report.Severity = gap.ReportedSeverity
+	gap.CreatedAt, gap.UpdatedAt = gap.CreatedAt.UTC(), gap.UpdatedAt.UTC()
 	return gap, nil
 }
 
@@ -562,10 +720,7 @@ func (s *Service) Linked(ctx context.Context, workspaceID, id string) (domain.Ga
 		if err != nil {
 			return err
 		}
-		rows, err := tx.Query(ctx, `
-			SELECT id, state, coalesce(canonical_gap_id::text, ''), dedupe_signature, reported_severity,
-			       agent_run_id, task_kind, category, summary, observed, expected,
-			       knowledge_refs, evidence_refs, trace_ref, client_event_id
+		rows, err := tx.Query(ctx, selectGap+`
 			FROM gap_reports WHERE canonical_gap_id = $1 ORDER BY created_at
 		`, canonicalID)
 		if err != nil {
@@ -614,4 +769,16 @@ func (s *Service) LinkRetrievalCase(ctx context.Context, workspace, gapID, caseI
 		return false, ErrUnknownGap
 	}
 	return created, err
+}
+
+// pullRequestState maps a proposal's approval status to the state of its pull
+// request: merged, closed (rejected) or open.
+func pullRequestState(approval string) string {
+	switch approval {
+	case "merged":
+		return "merged"
+	case "rejected":
+		return "closed"
+	}
+	return "open"
 }

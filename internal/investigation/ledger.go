@@ -13,6 +13,11 @@ import (
 
 const leaseSeconds = 45
 
+// MaxStepAttempts bounds how often one attempt step (prepare, open) may be
+// leased. The investigation activity retry policy uses the same number, so a
+// retried activity is never refused by the ledger before Temporal gives up.
+const MaxStepAttempts = 8
+
 type Lease struct {
 	Input
 	Kind  string
@@ -52,8 +57,8 @@ func (s Store) Acquire(ctx context.Context, in Input, kind, digest string) (Leas
             VALUES($1,$2,$3,'step',$4,'pending',1,1,clock_timestamp()+make_interval(secs=>$5))
             ON CONFLICT(workspace_id,attempt_id,kind,operation_key) DO UPDATE SET
                 lease_token=operation_ledger.lease_token+1,attempt_count=operation_ledger.attempt_count+1,
-                lease_until=excluded.lease_until WHERE operation_ledger.attempt_count<4 RETURNING lease_token`,
-			s.Workspace, in.AttemptID, kind, digest, leaseSeconds).Scan(&lease.Token)
+                lease_until=excluded.lease_until WHERE operation_ledger.attempt_count<$6 RETURNING lease_token`,
+			s.Workspace, in.AttemptID, kind, digest, leaseSeconds, MaxStepAttempts).Scan(&lease.Token)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return ErrBudget
 		}
@@ -111,12 +116,13 @@ func (s Store) Finish(ctx context.Context, lease Lease, state, result, proposal 
 			return err
 		}
 		_, err := tx.Exec(ctx, `UPDATE investigation_attempts SET state=$3,result=$4,proposal_id=coalesce(NULLIF($5,'')::uuid,proposal_id),
-            review_at=CASE WHEN $3='review' THEN now() ELSE review_at END WHERE (workspace_id,id)=($1,$2)`,
+            review_at=CASE WHEN $3='review' THEN now() ELSE review_at END,
+            ended_at=CASE WHEN $3 IN ('completed','failed','cancelled') THEN now() ELSE ended_at END WHERE (workspace_id,id)=($1,$2)`,
 			s.Workspace, lease.AttemptID, state, result, proposal)
 		if err != nil || state == "running" {
 			return err
 		}
-		if result == "no-proposal" {
+		if result == ResultNoProposal || result == ResultTransient {
 			if err := s.releaseFeedback(ctx, tx, lease.AttemptID); err != nil {
 				return err
 			}
@@ -130,8 +136,10 @@ func (s Store) Finish(ctx context.Context, lease Lease, state, result, proposal 
 func (s Store) PriorPR(ctx context.Context, in Input, digest, branch string) (bool, error) {
 	var previous, ref string
 	err := s.DB.WithWorkspace(ctx, s.Workspace, func(ctx context.Context, tx pgx.Tx) error {
+		// A reservation marked failed is known to have no pull request of its
+		// own (see RetryPendingPR), so it does not pin the request.
 		err := tx.QueryRow(ctx, `SELECT request_digest,external_ref FROM operation_ledger
-            WHERE (workspace_id,attempt_id,kind,operation_key)=($1,$2,'pr','create')`, s.Workspace, in.AttemptID).Scan(&previous, &ref)
+            WHERE (workspace_id,attempt_id,kind,operation_key)=($1,$2,'pr','create') AND status<>'failed'`, s.Workspace, in.AttemptID).Scan(&previous, &ref)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return nil
 		}
@@ -148,14 +156,33 @@ func (s Store) PriorPR(ctx context.Context, in Input, digest, branch string) (bo
 
 func (s Store) ReservePR(ctx context.Context, in Input, digest, branch, receipt string) error {
 	return s.DB.WithWorkspace(ctx, s.Workspace, func(ctx context.Context, tx pgx.Tx) error {
-		if _, err := tx.Exec(ctx, `INSERT INTO operation_ledger(workspace_id,attempt_id,kind,operation_key,request_digest,status,external_ref,attempt_count)
-            VALUES($1,$2,'pr','create',$3,'pending',$4,1)`, s.Workspace, in.AttemptID, digest, branch); err != nil {
+		tag, err := tx.Exec(ctx, `INSERT INTO operation_ledger(workspace_id,attempt_id,kind,operation_key,request_digest,status,external_ref,attempt_count)
+            VALUES($1,$2,'pr','create',$3,'pending',$4,1)
+            ON CONFLICT(workspace_id,attempt_id,kind,operation_key) DO UPDATE SET request_digest=excluded.request_digest,
+                status='pending',external_ref=excluded.external_ref,error_code='',attempt_count=operation_ledger.attempt_count+1
+            WHERE operation_ledger.status='failed'`, s.Workspace, in.AttemptID, digest, branch)
+		if err != nil {
 			return err
 		}
-		_, err := tx.Exec(ctx, `UPDATE investigation_attempts SET evaluation_receipt_id=$3 WHERE (workspace_id,id)=($1,$2)`,
+		if tag.RowsAffected() != 1 {
+			return ErrMismatch
+		}
+		_, err = tx.Exec(ctx, `UPDATE investigation_attempts SET evaluation_receipt_id=$3 WHERE (workspace_id,id)=($1,$2)`,
 			s.Workspace, in.AttemptID, receipt)
 		return err
 	})
+}
+
+// RetriedPR reports whether the attempt's reservation was reopened by an
+// operator retry (RetryPendingPR). Such a request may already have a pull
+// request, so only the forge can say whether a moved base matters.
+func (s Store) RetriedPR(ctx context.Context, in Input) (bool, error) {
+	var retried bool
+	err := s.DB.WithWorkspace(ctx, s.Workspace, func(ctx context.Context, tx pgx.Tx) error {
+		return tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM operation_ledger WHERE (workspace_id,attempt_id,kind,operation_key)=($1,$2,'pr','create')
+            AND status='failed' AND error_code='operator-retry')`, s.Workspace, in.AttemptID).Scan(&retried)
+	})
+	return retried, err
 }
 
 func (s Store) CompletePR(ctx context.Context, in Input) error {

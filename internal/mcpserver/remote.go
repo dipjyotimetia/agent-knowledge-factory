@@ -87,6 +87,12 @@ type RemoteOptions struct {
 	// the credential's workspace in force, which is how the isolation tests
 	// cover more than one workspace on one server.
 	BoundWorkspace string
+	// SharedLimit and SharedInflight are the control API's per-actor budget
+	// (api.Server.ActorLimits). When set, a counted tool call also spends from
+	// them, so an actor cannot double its quota by using both surfaces. Nil
+	// leaves only the endpoint's own tool-call quota.
+	SharedLimit    *ratelimit.Limiter
+	SharedInflight *ratelimit.Gate
 }
 
 // Remote is the network-facing MCP endpoint. Every request is authenticated
@@ -106,6 +112,8 @@ type Remote struct {
 	scheme         string
 	limit          *ratelimit.Limiter
 	inflight       *ratelimit.Gate
+	sharedLimit    *ratelimit.Limiter
+	sharedInflight *ratelimit.Gate
 	maxBytes       int64
 	timeout        time.Duration
 	metaURL        string
@@ -159,6 +167,7 @@ func NewRemoteHandler(opts RemoteOptions) (*Remote, error) {
 	}
 	r.limit = ratelimit.NewLimiter(cfg.CallsPerMinute(), r.now)
 	r.inflight = ratelimit.NewGate(cfg.ConcurrentCalls())
+	r.sharedLimit, r.sharedInflight = opts.SharedLimit, opts.SharedInflight
 	r.sdk = sdkauth.RequireBearerToken(func(ctx context.Context, _ string, _ *http.Request) (*sdkauth.TokenInfo, error) {
 		v, ok := ctx.Value(verifiedKey{}).(auth.Verified)
 		if !ok {
@@ -323,6 +332,13 @@ func (r *Remote) handle(w *recorder, req *http.Request, st *reqState) {
 			r.deny(w, st, http.StatusTooManyRequests, "rate_limited", "rate_limited", "the tool call quota is exhausted")
 			return
 		}
+		if r.sharedLimit != nil {
+			if wait, ok := r.sharedLimit.Allow(key); !ok {
+				w.Header().Set("Retry-After", strconv.Itoa(ratelimit.RetryAfterSeconds(wait)))
+				r.deny(w, st, http.StatusTooManyRequests, "rate_limited", "rate_limited", "the request quota for this credential is exhausted")
+				return
+			}
+		}
 		release, ok := r.inflight.Acquire(key)
 		if !ok {
 			w.Header().Set("Retry-After", "1")
@@ -330,6 +346,15 @@ func (r *Remote) handle(w *recorder, req *http.Request, st *reqState) {
 			return
 		}
 		defer release()
+		if r.sharedInflight != nil {
+			releaseShared, ok := r.sharedInflight.Acquire(key)
+			if !ok {
+				w.Header().Set("Retry-After", "1")
+				r.deny(w, st, http.StatusTooManyRequests, "busy", "too_many_requests", "too many calls in flight")
+				return
+			}
+			defer releaseShared()
+		}
 	}
 	req.Body = io.NopCloser(bytes.NewReader(body))
 	req = req.WithContext(context.WithValue(ctx, verifiedKey{}, verified))
@@ -563,6 +588,12 @@ func inspect(body []byte) (callInfo, error) {
 		}
 	}
 	info := callInfo{method: boundedLabel(method), counted: !cheapMethods[method]}
+	if raw, ok := top["params"]; ok && paramsDecoders[method] != nil {
+		// The library would answer params it cannot decode by quoting them.
+		if err := paramsDecoders[method](raw); err != nil {
+			return callInfo{}, err
+		}
+	}
 	if method == "tools/call" {
 		params, err := strictObject(top["params"], "name")
 		if err != nil {

@@ -21,7 +21,15 @@ type Error struct {
 	// RetryAfter is the server's hint, when it gave one.
 	RetryAfter time.Duration
 	// Op is the operation that failed.
-	Op    string
+	Op string
+	// Field and Reason name the rejected report field and why, for code
+	// invalid_report. Reason is required, too_long, too_many or invalid_value.
+	Field  string
+	Reason string
+	// GapID is the gap that was stored, for code investigation_unavailable:
+	// the report is recorded and a retry with the same client_event_id
+	// returns it.
+	GapID string
 	cause error
 }
 
@@ -51,18 +59,25 @@ func (e *Error) Is(target error) bool {
 	if !ok || t == nil {
 		return false
 	}
-	return t.Code == e.Code || (t.Code == "forbidden" && e.Code == "insufficient_scope") ||
+	return t.Code == e.Code || (t.Code == "forbidden" && (e.Code == "insufficient_scope" || e.Code == "actor_required")) ||
 		(t.Code == "unavailable" && unavailableCodes[e.Code]) ||
+		(t.Code == "not_found" && e.Code == "trace_not_found") ||
 		(t.Code == "invalid_request" && (e.Code == "invalid_report" || e.Code == "invalid_batch"))
 }
 
 var unavailableCodes = map[string]bool{
 	"unavailable": true, "retrieval_unavailable": true, "store_unavailable": true, "authorization_unavailable": true,
 	"vector_unavailable": true, "experience_disabled": true, "feedback_unavailable": true,
+	"investigation_unavailable": true, "timeout": true,
 }
 
 // Retryable reports whether repeating the same request may succeed.
+// experience_disabled and daily_limit are not transient: a retry fails the
+// same way until an operator changes configuration or the day ends.
 func (e *Error) Retryable() bool {
+	if e.Code == "experience_disabled" || e.Code == "daily_limit" {
+		return false
+	}
 	switch e.Status {
 	case 429, 502, 503, 504:
 		return true
@@ -81,6 +96,14 @@ var (
 	ErrInvalidRequest   = &Error{Code: "invalid_request"}
 	ErrIdempotencyReuse = &Error{Code: "idempotency_conflict"}
 	ErrSecretDetected   = &Error{Code: "secret_detected"}
+	// ErrExperienceDisabled means the service does not accept run events.
+	// It is not retried. WithRun drops the run's events and returns fn's
+	// error instead; see Run.ExperienceDisabled.
+	ErrExperienceDisabled = &Error{Code: "experience_disabled"}
+	// ErrActorRequired means the credential has no stable actor identity,
+	// which gap reports and gap reads need. errors.Is(err, ErrForbidden) also
+	// matches it.
+	ErrActorRequired = &Error{Code: "actor_required"}
 )
 
 // ErrInsecureURL means BaseURL is not https and not a loopback address.
@@ -148,25 +171,68 @@ func parseToolError(op, text string) *Error {
 	switch {
 	case strings.HasPrefix(text, "workspace does not match"):
 		e.Code = "workspace_mismatch"
+	case strings.HasPrefix(text, `validating "arguments"`):
+		// The MCP library's input-schema check; its text can echo a value
+		// the caller sent, so it is not kept.
+		e.Code, e.Message = "invalid_request", "the arguments do not match the tool's input schema"
 	case strings.Contains(text, " rejected: "):
-		_, code, _ := strings.Cut(text, " rejected: ")
-		if code, _, _ = strings.Cut(code, " "); isCode(code) {
+		_, detail, _ := strings.Cut(text, " rejected: ")
+		code, rest, _ := strings.Cut(detail, " ")
+		if isCode(code) {
 			e.Code, e.Message = code, ""
+			for _, kv := range strings.Fields(rest) {
+				k, v, _ := strings.Cut(kv, "=")
+				switch {
+				case k == "field" && isField(v):
+					e.Field = v
+				case k == "reason" && isCode(v):
+					e.Reason = v
+				}
+			}
 		}
-	case strings.Contains(text, "not found"):
-		e.Code = "not_found"
 	default:
 		if code, rest, ok := strings.Cut(text, ": "); ok && isCode(code) {
 			e.Code, e.Message = code, rest
+			if code == "investigation_unavailable" {
+				// "gap <id> was recorded ..."
+				if id, _, ok := strings.Cut(strings.TrimPrefix(rest, "gap "), " "); ok && strings.HasPrefix(rest, "gap ") && isField(id) {
+					e.GapID = id
+				}
+			}
+		} else if strings.Contains(text, "not found") {
+			e.Code = "not_found"
 		}
 	}
-	if e.Code == "retrieval_unavailable" || e.Code == "vector_unavailable" || e.Code == "store_unavailable" {
-		e.Status = 503
-	}
-	if e.Code == "invalid_request" || e.Code == "invalid_report" || e.Code == "invalid_batch" {
+	e.Status = toolStatus[e.Code]
+	if e.Status == 0 && strings.HasPrefix(e.Code, "invalid_") {
 		e.Status = 400
 	}
 	return e
+}
+
+// toolStatus is the HTTP status the REST API answers for the same code, so a
+// caller sees one Status (and one Retryable) on both transports.
+var toolStatus = map[string]int{
+	"store_unavailable": 503, "investigation_unavailable": 503, "request_cancelled": 503, "unavailable": 503,
+	"retrieval_unavailable": 503, "vector_unavailable": 503, "feedback_unavailable": 503, "experience_disabled": 503,
+	"not_found": 404, "trace_not_found": 404,
+	"actor_required": 403, "forbidden": 403, "insufficient_scope": 403,
+	"daily_limit": 429, "rate_limited": 429,
+	"secret_detected": 400, "payload_too_large": 413, "idempotency_conflict": 409, "revision_changed": 409,
+	"internal_error": 500, "unauthenticated": 401,
+}
+
+// isField accepts a short identifier: letters, digits, '_', '-' and '.'.
+func isField(s string) bool {
+	if s == "" || len(s) > 64 {
+		return false
+	}
+	for _, r := range s {
+		if (r < 'a' || r > 'z') && (r < 'A' || r > 'Z') && (r < '0' || r > '9') && r != '_' && r != '-' && r != '.' {
+			return false
+		}
+	}
+	return true
 }
 
 func isCode(s string) bool {

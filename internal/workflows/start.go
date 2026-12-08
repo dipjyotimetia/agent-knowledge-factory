@@ -3,8 +3,9 @@ package workflows
 import (
 	"context"
 	"errors"
-	"github.com/dipjyotimetia/agent-knowledge-factory/internal/investigation"
+	"fmt"
 
+	"github.com/dipjyotimetia/agent-knowledge-factory/internal/investigation"
 	"go.temporal.io/api/enums/v1"
 	"go.temporal.io/api/serviceerror"
 	"go.temporal.io/sdk/client"
@@ -40,7 +41,14 @@ func (t AttemptStarter) StartInvestigation(ctx context.Context, gapID string) er
 	return err
 }
 
-// Dispatch is safe across replicas because Temporal accepts each attempt ID once.
+// Dispatch is safe across replicas because Temporal runs one workflow per
+// attempt ID at a time: a start while that workflow runs is rejected as
+// already started, and the attempt is marked started. Only a live attempt
+// that is not marked started is dispatched, so a closed workflow ID is
+// reused only for an attempt that still needs a workflow: an operator retry
+// of a pending pull request (Store.RetryPendingPR), an attempt whose
+// workflow Temporal no longer knows (Reconcile), or one whose start was not
+// recorded. Its steps are idempotent in the operation ledger.
 func (t AttemptStarter) Dispatch(ctx context.Context) error {
 	inputs, err := t.Store.Starts(ctx)
 	if err != nil {
@@ -53,7 +61,7 @@ func (t AttemptStarter) Dispatch(ctx context.Context) error {
 		}
 		_, err = t.Client.ExecuteWorkflow(ctx, client.StartWorkflowOptions{
 			ID: investigation.WorkflowID(in), TaskQueue: t.Queue,
-			WorkflowIDReusePolicy: enums.WORKFLOW_ID_REUSE_POLICY_REJECT_DUPLICATE,
+			WorkflowIDReusePolicy: enums.WORKFLOW_ID_REUSE_POLICY_ALLOW_DUPLICATE,
 		}, InvestigateGapWorkflow, InvestigationRun{Input: in, ReviewOnly: attempt.State == "review" || attempt.State == "parked"})
 		if err = ignoreAlreadyStarted(err); err != nil {
 			return err
@@ -61,6 +69,70 @@ func (t AttemptStarter) Dispatch(ctx context.Context) error {
 		if err = t.Store.Started(ctx, in); err != nil {
 			return err
 		}
+	}
+	return nil
+}
+
+// ErrReconcileList reports that Reconcile could not list the live attempts,
+// so the caller backs off instead of retrying at once.
+var ErrReconcileList = errors.New("list live attempts")
+
+// Reconcile ends attempts whose workflow closed without ending them, for
+// example after the failure-recording activity itself ran out of retries, or
+// after an operator terminated the workflow. Such an attempt would otherwise
+// stay running, hold a queue slot and block its gap forever. The attempt is
+// ended as failed (cancelled when the workflow was cancelled or terminated),
+// and Store.End keeps the pending pull request record when one may exist.
+//
+// An attempt whose workflow Temporal does not know (a wiped development
+// server, a worker pointed at another namespace) is not ended: its dispatch
+// is cleared and Dispatch starts it again. An attempt whose workflow is
+// still running, or whose state cannot be read, is left alone, and an
+// attempt dispatched again since it was listed is not touched. Attempts
+// pinned to an older policy that can never be dispatched (queued, or running
+// but not started for StrandedAfter) are ended by Store.EndStranded.
+//
+// One call visits one page of live attempts after the cursor and returns the
+// cursor for the next call, empty after the last page, so the caller rotates
+// through every attempt across calls and one call's deadline never starves
+// the later pages. A failure on one attempt does not stop the others: the
+// errors are joined.
+func (t AttemptStarter) Reconcile(ctx context.Context, after string) (string, error) {
+	errs := []error{t.Store.EndStranded(ctx)}
+	page, err := t.Store.Live(ctx, after)
+	if err != nil {
+		return after, errors.Join(append(errs, fmt.Errorf("%w: %w", ErrReconcileList, err))...)
+	}
+	done := after
+	for _, attempt := range page {
+		if ctx.Err() != nil {
+			// The next call resumes after the last attempt visited.
+			return done, errors.Join(append(errs, ctx.Err())...)
+		}
+		errs = append(errs, t.reconcileOne(ctx, attempt))
+		done = attempt.AttemptID
+	}
+	next := ""
+	if len(page) == investigation.LivePageSize {
+		next = page[len(page)-1].AttemptID
+	}
+	return next, errors.Join(errs...)
+}
+
+func (t AttemptStarter) reconcileOne(ctx context.Context, attempt investigation.LiveAttempt) error {
+	desc, err := t.Client.DescribeWorkflow(ctx, investigation.WorkflowID(attempt.Input), "")
+	var missing *serviceerror.NotFound
+	switch {
+	case errors.As(err, &missing):
+		return t.Store.Redispatch(ctx, attempt)
+	case err != nil:
+		return err
+	}
+	switch desc.RawResponse.GetWorkflowExecutionInfo().GetStatus() {
+	case enums.WORKFLOW_EXECUTION_STATUS_FAILED, enums.WORKFLOW_EXECUTION_STATUS_TIMED_OUT, enums.WORKFLOW_EXECUTION_STATUS_COMPLETED:
+		return t.Store.EndDispatch(ctx, attempt, "failed")
+	case enums.WORKFLOW_EXECUTION_STATUS_CANCELED, enums.WORKFLOW_EXECUTION_STATUS_TERMINATED:
+		return t.Store.EndDispatch(ctx, attempt, "cancelled")
 	}
 	return nil
 }

@@ -5,20 +5,27 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"strconv"
 
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/auth"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/domain"
+	"github.com/dipjyotimetia/agent-knowledge-factory/internal/experience"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/gaps"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/publication"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/reviewview"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/storage/postgres"
+	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 )
 
-// GapReader lists and loads gaps inside the caller's workspace.
+// GapReader lists and loads gaps inside the caller's workspace. The agent
+// methods take the agent ID gaps.AgentKey derives from the credential, the same
+// one gap intake stores.
 type GapReader interface {
-	List(ctx context.Context, workspaceID string) ([]domain.Gap, error)
+	ListPage(ctx context.Context, workspaceID string, after experience.Cursor, limit int) ([]domain.Gap, error)
+	ListForAgent(ctx context.Context, workspaceID, agentID string, after experience.Cursor, limit int) ([]domain.Gap, error)
 	Status(ctx context.Context, workspaceID, id string) (domain.Gap, error)
+	StatusForAgent(ctx context.Context, workspaceID, id, agentID string) (domain.Gap, error)
 }
 
 // Querier runs a workspace-scoped transaction.
@@ -26,72 +33,102 @@ type Querier interface {
 	WithWorkspace(ctx context.Context, workspaceID string, fn func(context.Context, pgx.Tx) error) error
 }
 
+// gapAgent derives the agent ID an agent credential files and reads gaps
+// under. A credential without a stable actor ID is refused with 403
+// actor_required, as on the experience routes: it has no identity of its own
+// to scope its gaps to.
+func gapAgent(w http.ResponseWriter, principal auth.Principal) (string, bool) {
+	agentID, err := gaps.AgentKey(principal, "")
+	if err != nil {
+		writeCoded(w, http.StatusForbidden, "actor_required", "a stable actor identity is required")
+		return "", false
+	}
+	return agentID, true
+}
+
 func (s *Server) listGaps(w http.ResponseWriter, r *http.Request) {
-	principal, ok := auth.FromContext(r.Context())
+	principal, ok := s.principal(w, r)
 	if !ok {
-		writeError(w, http.StatusUnauthorized, "authentication required")
 		return
 	}
 	if s.Gaps == nil {
 		writeError(w, http.StatusServiceUnavailable, "gap store is not configured")
+		return
+	}
+	q := r.URL.Query()
+	after, cursorErr := experience.ParseCursor(q.Get("cursor"))
+	limit, limitErr := strconv.Atoi(defaultString(q.Get("limit"), strconv.Itoa(gaps.DefaultListPage)))
+	if cursorErr != nil || limitErr != nil || limit < 1 || limit > gaps.MaxListPage {
+		writeCoded(w, http.StatusBadRequest, "invalid_request", "a cursor or limit is invalid")
 		return
 	}
 	var items []domain.Gap
 	var err error
 	if principal.Role == auth.RoleAgent {
-		reader, ok := s.Gaps.(interface {
-			ListForAgent(context.Context, string, string) ([]domain.Gap, error)
-		})
+		agentID, ok := gapAgent(w, principal)
 		if !ok {
-			writeError(w, http.StatusForbidden, "forbidden")
 			return
 		}
-		items, err = reader.ListForAgent(r.Context(), principal.WorkspaceID, "actor:"+principal.ActorID)
+		items, err = s.Gaps.ListForAgent(r.Context(), principal.WorkspaceID, agentID, after, limit)
 	} else {
-		items, err = s.Gaps.List(r.Context(), principal.WorkspaceID)
+		items, err = s.Gaps.ListPage(r.Context(), principal.WorkspaceID, after, limit)
+	}
+	if errors.Is(err, gaps.ErrInvalidCursor) {
+		writeCoded(w, http.StatusBadRequest, "invalid_request", "a cursor or limit is invalid")
+		return
 	}
 	if err != nil {
+		s.log.Error("list gaps", "err", err)
 		writeError(w, http.StatusInternalServerError, "internal error")
 		return
+	}
+	if items == nil {
+		items = []domain.Gap{}
 	}
 	for i := range items {
 		items[i].Report.TraceRef = nil
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"gaps": items})
+	body := map[string]any{"gaps": items}
+	if len(items) == limit {
+		body["next_cursor"] = gaps.GapCursor(items[len(items)-1]).String()
+	}
+	writeJSON(w, http.StatusOK, body)
 }
 
 func (s *Server) showGap(w http.ResponseWriter, r *http.Request) {
-	principal, ok := auth.FromContext(r.Context())
+	principal, ok := s.principal(w, r)
 	if !ok {
-		writeError(w, http.StatusUnauthorized, "authentication required")
 		return
 	}
 	if s.Gaps == nil {
 		writeError(w, http.StatusServiceUnavailable, "gap store is not configured")
 		return
 	}
-	var gap domain.Gap
-	var err error
+	var agentID string
 	if principal.Role == auth.RoleAgent {
-		reader, ok := s.Gaps.(interface {
-			StatusForAgent(context.Context, string, string, string) (domain.Gap, error)
-		})
-		if !ok {
-			writeError(w, http.StatusForbidden, "forbidden")
+		if agentID, ok = gapAgent(w, principal); !ok {
 			return
 		}
-		gap, err = reader.StatusForAgent(r.Context(), principal.WorkspaceID, r.PathValue("id"), "actor:"+principal.ActorID)
+	}
+	id := r.PathValue("id")
+	if parsed, err := uuid.Parse(id); err != nil || parsed.String() != id {
+		// A malformed id names no gap: the same answer as a missing one.
+		writeError(w, http.StatusNotFound, "gap not found")
+		return
+	}
+	var gap domain.Gap
+	var err error
+	if agentID != "" {
+		gap, err = s.Gaps.StatusForAgent(r.Context(), principal.WorkspaceID, id, agentID)
 	} else {
-		gap, err = s.Gaps.Status(r.Context(), principal.WorkspaceID, r.PathValue("id"))
+		gap, err = s.Gaps.Status(r.Context(), principal.WorkspaceID, id)
 	}
 	if err != nil {
 		if errors.Is(err, postgres.ErrNotFound) || errors.Is(err, gaps.ErrNotFound) {
 			writeError(w, http.StatusNotFound, "gap not found")
 			return
 		}
-		if s.log != nil {
-			s.log.Error("gap status", "err", err)
-		}
+		s.log.Error("gap status", "err", err)
 		writeError(w, http.StatusInternalServerError, "internal error")
 		return
 	}
@@ -144,6 +181,11 @@ func (s *Server) decideGap(w http.ResponseWriter, r *http.Request) {
 	}
 	if scope != "" && principal.WorkspaceID != scope {
 		writeError(w, http.StatusForbidden, "workspace rejected")
+		return
+	}
+	if parsed, err := uuid.Parse(r.PathValue("id")); err != nil || parsed.String() != r.PathValue("id") {
+		// A malformed id names no gap; it never reaches a signal or a release.
+		writeError(w, http.StatusNotFound, "gap not found")
 		return
 	}
 	if s.Publication != nil && signal.Merged {

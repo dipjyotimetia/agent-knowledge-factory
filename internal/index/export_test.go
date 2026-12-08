@@ -10,3 +10,6 @@ func SetBeforeStageCommit(s *Service, f func()) { s.hooks.beforeStageCommit = f 
 
 // TextSearchConfigs returns the allowlist of text-search configurations.
 func TextSearchConfigs() map[string]bool { return textSearchConfigs }
+
+// LexicalSearchSQL is the item search statement, for plan tests.
+func LexicalSearchSQL() string { return lexicalSearchSQL() }

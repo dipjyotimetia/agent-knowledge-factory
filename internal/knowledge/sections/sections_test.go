@@ -96,6 +96,107 @@ func TestSplitBoundsSectionCountAndIgnoresBlankBodies(t *testing.T) {
 	}
 }
 
+// balanced reports whether text has no fenced block left open.
+func balanced(text string) bool {
+	before, after := Wrap(text, "")
+	return before == "" && after == ""
+}
+
+// A code block that fits in a section is not cut, even when a paragraph break
+// inside it is the last one before the size bound.
+func TestSplitDoesNotCutAFenceThatFits(t *testing.T) {
+	code := "```go\n" + strings.Repeat("x := 1\n\n", 150) + "```\n"
+	body := strings.Repeat("Prose sentence here.\n\n", 50) + code + "\nAfter the code.\n"
+	secs := Split(body, 2048)
+	if len(secs) < 2 {
+		t.Fatalf("sections = %d", len(secs))
+	}
+	for _, s := range secs {
+		if s.Text != body[s.Start:s.End] {
+			t.Fatalf("span not exact: %+v", s)
+		}
+		if s.Fence != "" || !balanced(s.Text) {
+			t.Fatalf("section %d cuts the fence (fence %q):\n%s", s.Ordinal, s.Fence, s.Text)
+		}
+	}
+}
+
+// A fenced block larger than a section is cut at line boundaries. The spans
+// stay exact, and each section records the fence it starts inside, so Wrap
+// gives a reader balanced Markdown.
+func TestSplitRecordsTheFenceOfAnOversizeBlock(t *testing.T) {
+	code := "```go title=main\n" + strings.Repeat("fmt.Println(\"line\")\n", 400) + "```\n"
+	body := "Intro.\n\n" + code + "\nAfter.\n"
+	secs := Split(body, 2048)
+	if len(secs) < 4 {
+		t.Fatalf("sections = %d", len(secs))
+	}
+	inside := 0
+	for _, s := range secs {
+		if s.Text != body[s.Start:s.End] || len(s.Text) > 2048 {
+			t.Fatalf("span not exact or too large: %d %d-%d", len(s.Text), s.Start, s.End)
+		}
+		if s.Fence != "" {
+			inside++
+			if s.Fence != "```go title=main" {
+				t.Fatalf("fence %q", s.Fence)
+			}
+		}
+		before, after := Wrap(s.Text, s.Fence)
+		if !balanced(before + s.Text + "\n" + after) {
+			t.Fatalf("wrapped section %d is unbalanced:\n%s%s\n%s", s.Ordinal, before, s.Text, after)
+		}
+		if !strings.Contains(s.Text, "fmt.Println") && s.Fence != "" {
+			t.Fatalf("a prose section claims a fence: %+v", s)
+		}
+	}
+	if inside == 0 {
+		t.Fatal("no section records the open fence")
+	}
+	if last := secs[len(secs)-1]; !strings.Contains(last.Text, "After.") {
+		t.Fatalf("the prose after the block: %+v", last)
+	}
+}
+
+// A closing run of '#' is stripped only when a space or tab precedes it.
+func TestHeadingClosingSequence(t *testing.T) {
+	for in, want := range map[string]string{
+		"# C#":            "C#",
+		"## F# notes":     "F# notes",
+		"# Title ##":      "Title",
+		"# Title #  ":     "Title",
+		"# Title#":        "Title#",
+		"# Issue \\#":     "Issue \\#",
+		"### Ends in ###": "Ends in",
+	} {
+		_, got, ok := heading(in)
+		if !ok || got != want {
+			t.Errorf("heading(%q) = %q %v, want %q", in, got, ok, want)
+		}
+	}
+	if _, _, ok := heading("# ###"); ok {
+		t.Error("a heading of only a closing sequence has no title")
+	}
+}
+
+// A backtick run indented four or more spaces is indented code, not a fence
+// opener or closer (CommonMark allows at most three spaces), so a heading
+// after it is still a heading, and inside a fence it does not close it.
+func TestSplitIgnoresDeeplyIndentedFenceLines(t *testing.T) {
+	for _, body := range []string{
+		"# Run\n\n    ```\n    code\n\n# After\n\ntext\n",
+		"# Run\n\n   ```sh\n    ```\n# not a heading\n```\n\n# After\n\ntext\n",
+	} {
+		var paths []string
+		for _, s := range Split(body, 0) {
+			paths = append(paths, s.HeadingPath)
+		}
+		if strings.Join(paths, "|") != "Run|After" {
+			t.Fatalf("%q: heading paths = %q", body, paths)
+		}
+	}
+}
+
 // A fence closes only on the marker that opened it: "~~~" inside a backtick
 // block is code, and a heading-like line after it is still code.
 func TestSplitTracksTheFenceMarker(t *testing.T) {

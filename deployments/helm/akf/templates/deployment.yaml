@@ -20,11 +20,11 @@ spec:
       {{- include "akf.selectorLabels" $component | nindent 6 }}
   template:
     metadata:
-      labels:
-        {{- include "akf.labels" . | nindent 8 }}
-        app.kubernetes.io/component: factoryd
+      {{- include "akf.podMetadata" (dict "root" . "component" "factoryd" "checksum" true) | nindent 6 }}
     spec:
       automountServiceAccountToken: false
+      serviceAccountName: {{ include "akf.serviceAccountName" . }}
+      {{- include "akf.imagePullSecrets" . | nindent 6 }}
       terminationGracePeriodSeconds: {{ .Values.factoryd.terminationGracePeriodSeconds }}
       securityContext:
         {{- include "akf.podSecurityContext" . | nindent 8 }}
@@ -45,6 +45,7 @@ spec:
             {{- include "akf.commonEnv" . | nindent 12 }}
             {{- include "akf.databaseEnv" . | nindent 12 }}
             {{- include "akf.metricsEnv" . | nindent 12 }}
+            {{- include "akf.temporalEnv" . | nindent 12 }}
             {{- with .Values.database.statementTimeout }}
             - name: AKF_DB_STATEMENT_TIMEOUT
               value: {{ . | quote }}
@@ -61,22 +62,27 @@ spec:
             - name: OTEL_SERVICE_NAME
               value: factoryd
             {{- end }}
-          {{- if .Values.env.extraSecret }}
-          envFrom:
-            - secretRef:
-                name: {{ .Values.env.extraSecret }}
-          {{- end }}
+          {{- include "akf.envFrom" . | nindent 10 }}
           {{- with .Values.factoryd.startupProbe }}
           startupProbe:
-            {{- toYaml . | nindent 12 }}
+            {{- include "akf.probe" (dict "probe" . "scheme" $.Values.factoryd.probeScheme) | nindent 12 }}
           {{- end }}
           {{- with .Values.factoryd.livenessProbe }}
           livenessProbe:
-            {{- toYaml . | nindent 12 }}
+            {{- include "akf.probe" (dict "probe" . "scheme" $.Values.factoryd.probeScheme) | nindent 12 }}
           {{- end }}
           {{- with .Values.factoryd.readinessProbe }}
           readinessProbe:
-            {{- toYaml . | nindent 12 }}
+            {{- include "akf.probe" (dict "probe" . "scheme" $.Values.factoryd.probeScheme) | nindent 12 }}
+          {{- end }}
+          {{- if and (gt (int .Values.factoryd.preStopSleepSeconds) 0) (semverCompare ">=1.30.0-0" .Capabilities.KubeVersion.Version) }}
+          # Keep serving while the endpoint removal reaches every proxy, then
+          # SIGTERM starts the in-process drain. The sleep action needs
+          # Kubernetes 1.30, so it is left out on an older cluster.
+          lifecycle:
+            preStop:
+              sleep:
+                seconds: {{ .Values.factoryd.preStopSleepSeconds }}
           {{- end }}
           resources:
             {{- toYaml (.Values.factoryd.resources | default .Values.resources) | nindent 12 }}
@@ -88,9 +94,15 @@ spec:
               readOnly: true
             - name: tmp
               mountPath: /tmp
+            {{- with .Values.extraVolumeMounts }}
+            {{- toYaml . | nindent 12 }}
+            {{- end }}
       volumes:
         - name: config
           configMap:
             name: {{ include "akf.configMapName" . }}
         - name: tmp
           emptyDir: {}
+        {{- with .Values.extraVolumes }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}

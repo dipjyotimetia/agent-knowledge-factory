@@ -15,8 +15,10 @@ services:
     volumes:
       - pgdata:/var/lib/postgresql/data
       - ./postgres-init:/docker-entrypoint-initdb.d:ro
+    # Over TCP: during first start the image runs postgres-init on a
+    # socket-only server, which a socket check would already call ready.
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U akf -d akf"]
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U akf -d akf"]
       interval: 5s
       timeout: 5s
       retries: 20
@@ -61,14 +63,43 @@ services:
     ports:
       - "127.0.0.1:8088:8080"
 
+  # One-shot: migrate, grant akf_app and create the workspace row. It is
+  # idempotent, so it runs on every `docker compose up` and prints "already
+  # initialized" after the first. It connects as the Postgres superuser `akf`;
+  # postgres-init has created akf_app and akf_operator before the healthcheck
+  # passes.
+  factory-init:
+    build:
+      context: ..
+      dockerfile: deployments/Dockerfile
+    working_dir: /workspace
+    entrypoint: ["/kfactory", "init"]
+    restart: "no"
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      AKF_INSTALLER_DATABASE_URL: postgres://akf:akf@postgres:5432/akf?sslmode=disable
+      AKF_WORKSPACE_ID: banking-demo
+      AKF_CONFIG: /workspace/examples/banking/config.yaml
+    volumes:
+      - ..:/workspace:ro
+    tmpfs:
+      - /tmp
+
+  # factoryd dials Temporal at start and exits if it cannot. auto-setup takes
+  # a while on a cold start, so the restart policy retries until it answers.
   factoryd:
     build:
       context: ..
       dockerfile: deployments/Dockerfile
     working_dir: /workspace
+    restart: unless-stopped
     depends_on:
       postgres:
         condition: service_healthy
+      factory-init:
+        condition: service_completed_successfully
       temporal:
         condition: service_started
     environment:
@@ -100,6 +131,8 @@ services:
     depends_on:
       postgres:
         condition: service_healthy
+      factory-init:
+        condition: service_completed_successfully
       temporal:
         condition: service_started
     environment:
@@ -126,14 +159,24 @@ services:
       dockerfile: deployments/Dockerfile
     working_dir: /workspace
     entrypoint: ["/factory-worker"]
+    # The worker retries an unreachable Postgres or Temporal itself; the
+    # restart policy covers an exit during a cold start.
+    restart: unless-stopped
     depends_on:
       postgres:
         condition: service_healthy
+      factory-init:
+        condition: service_completed_successfully
       temporal:
         condition: service_started
     environment:
       AKF_DATABASE_URL: postgres://akf_app:akf@postgres:5432/akf?sslmode=disable
       AKF_DEV: "1"
+      # Local only, and accepted only with AKF_DEV: skip the default-branch
+      # ruleset check, which needs a GitHub App. Without GITHUB_APP_* the
+      # worker still becomes ready, but publication cannot read the knowledge
+      # repository (docs/runbooks/local-development.md).
+      AKF_REQUIRE_BRANCH_RULESET: "0"
       AKF_WORKSPACE_ID: banking-demo
       AKF_CONFIG: /workspace/examples/banking/config.yaml
       TEMPORAL_ADDRESS: temporal:7233

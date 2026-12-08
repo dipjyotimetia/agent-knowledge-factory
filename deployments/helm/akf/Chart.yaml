@@ -2,5 +2,7 @@ apiVersion: v2
 name: akf
 description: One Agent Knowledge Factory process for one workspace.
 type: application
+# The release workflow sets version to the tag without its "v" and appVersion
+# to the tag itself, which is the image tag it pushes.
 version: 0.1.0
-appVersion: "0.1.0"
+appVersion: "v0.1.0"

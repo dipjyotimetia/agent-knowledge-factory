@@ -138,7 +138,10 @@ CREATE TABLE audit_events (
     hash_key_id text NOT NULL DEFAULT '',
     CONSTRAINT audit_events_hash_version_check CHECK (hash_version = 2),
     CONSTRAINT audit_events_hash_key_check CHECK (
-        hash_key_id = '' OR hash_key_id ~ '^[a-z0-9][a-z0-9._-]{0,31}$')
+        hash_key_id = '' OR hash_key_id ~ '^[a-z0-9][a-z0-9._-]{0,31}$'),
+    -- One row per position in a workspace's chain. The index also serves the
+    -- tail read in audit.Append.
+    CONSTRAINT audit_events_chain_seq_key UNIQUE (workspace_id, chain_seq)
 );
 CREATE INDEX audit_events_workspace_idx ON audit_events (workspace_id, created_at);
 
@@ -165,7 +168,7 @@ CREATE TABLE query_logs (
     query_redacted TEXT NOT NULL,
     result_count INTEGER NOT NULL,
     created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
-    operation text NOT NULL DEFAULT 'search' CHECK (operation IN ('search', 'get', 'context')),
+    operation text NOT NULL DEFAULT 'search' CHECK (operation IN ('search', 'get', 'context', 'list')),
     actor text NOT NULL DEFAULT '' CHECK (length(actor) <= 256),
     actor_role text NOT NULL DEFAULT '' CHECK (length(actor_role) <= 32),
     client text NOT NULL DEFAULT '' CHECK (length(client) <= 32),

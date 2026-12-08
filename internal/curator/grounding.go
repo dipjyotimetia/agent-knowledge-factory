@@ -106,13 +106,24 @@ func (p PathPolicy) CheckPath(rel string) *Violation {
 	}
 	if len(p.AllowedPrefixes) > 0 {
 		for _, prefix := range p.AllowedPrefixes {
-			if strings.HasPrefix(rel, prefix) {
+			if underPrefix(rel, prefix) {
 				return nil
 			}
 		}
 		return violate(CodePathDenied, "path is outside the allowed prefixes")
 	}
 	return nil
+}
+
+// underPrefix matches on a path-segment boundary, so the prefix "runbooks"
+// (or "runbooks/") admits "runbooks/x.md" but not "runbooks-private/x.md".
+// A prefix that names a file admits only that file.
+func underPrefix(rel, prefix string) bool {
+	dir := strings.TrimSuffix(prefix, "/")
+	if dir == "" {
+		return false
+	}
+	return rel == dir || strings.HasPrefix(rel, dir+"/")
 }
 
 // GroundEnv is everything the validator may consult. It holds no provider.
@@ -550,8 +561,7 @@ func isStructural(s string, front map[string]bool) bool {
 // are prose.
 func frontSentences(doc, hunk string, start int) map[string]bool {
 	out := map[string]bool{}
-	fm, _, ok := splitFront(doc)
-	end := 4 + len(fm) + 4
+	_, end, ok := splitFront(doc)
 	if !ok || start < 0 || start >= end {
 		return out
 	}

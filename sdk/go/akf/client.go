@@ -45,6 +45,8 @@ const (
 	OpSubmitFeedback Op = "knowledge.submit_feedback"
 	OpGapStatus      Op = "knowledge.get_gap_status"
 	OpSubmitEvents   Op = "experience.submit_events"
+	OpList           Op = "knowledge.list"
+	OpListGaps       Op = "knowledge.list_gaps"
 )
 
 // Backend carries one operation to the service and decodes its answer into
@@ -285,6 +287,26 @@ func (c *Client) GapStatus(ctx context.Context, id string) (*Gap, error) {
 	}
 	var out Gap
 	if err := c.call(ctx, OpGapStatus, true, map[string]string{"gap_id": id}, &out); err != nil {
+		return nil, err
+	}
+	return &out, nil
+}
+
+// List pages the approved items of the active release in URI order, metadata
+// only. Read an item's body with Get. Pass NextCursor back as req.Cursor.
+func (c *Client) List(ctx context.Context, req ListRequest) (*ListResponse, error) {
+	var out ListResponse
+	if err := c.call(ctx, OpList, true, req, &out); err != nil {
+		return nil, err
+	}
+	return &out, nil
+}
+
+// ListGaps pages gaps newest first. An agent credential lists only the gaps it
+// reported. Pass NextCursor back as req.Cursor.
+func (c *Client) ListGaps(ctx context.Context, req PageRequest) (*GapPage, error) {
+	var out GapPage
+	if err := c.call(ctx, OpListGaps, true, req, &out); err != nil {
 		return nil, err
 	}
 	return &out, nil

@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"strings"
 	"syscall"
 	"time"
 
@@ -108,14 +109,22 @@ func main() {
 	configPath := flag.String("config", os.Getenv("AKF_CONFIG"), "path to a YAML config file")
 	mcpMode := flag.Bool("mcp", false, "also serve the knowledge MCP server on stdio")
 	flag.Parse()
-	log := slog.New(logHandler(os.Getenv("AKF_LOG_FORMAT")))
+	logH, levelOK := logHandler(os.Getenv("AKF_LOG_FORMAT"), os.Getenv("AKF_LOG_LEVEL"))
+	log := slog.New(logH)
+	if !levelOK {
+		log.Warn("AKF_LOG_LEVEL is not debug, info, warn or error; logging at info")
+	}
 	cfg, err := config.Load(*configPath, os.Getenv)
 	if err != nil {
 		log.Error("config", "err", err)
 		os.Exit(1)
 	}
 	if cfg.Dev {
-		log.Warn("AKF_DEV is enabled; development tokens are accepted and must not be used in production")
+		logDevMode(log)
+	}
+	if err := checkProduction(cfg); err != nil {
+		log.Error("config", "err", err)
+		os.Exit(1)
 	}
 	for _, warning := range cfg.Warnings {
 		log.Warn(warning)
@@ -246,6 +255,7 @@ func main() {
 	var remote *remoteMCP
 	if cfg.MCP.HTTP.Enabled {
 		in := remoteInputs{Start: startFn, Authn: authn}
+		in.SharedLimit, in.SharedInflight = apiServer.ActorLimits()
 		if knowledge != nil {
 			in.Reader, in.Retrieval = knowledge.Published(), timed
 		}
@@ -295,9 +305,9 @@ func main() {
 		served := make(chan struct{})
 		go func() {
 			defer close(served)
-			serveHTTP(httpCtx, log, cfg.HTTPAddr, handler, tlsCert, tlsKey, cfg.HTTP.ReadTimeout)
+			serveHTTP(httpCtx, log, cfg.HTTPAddr, handler, tlsCert, tlsKey, timeoutsFor(cfg))
 		}()
-		err := mcpServer.Run(ctx, &mcp.StdioTransport{})
+		err := mcpServer.Run(ctx, mcpserver.RedactingTransport(&mcp.StdioTransport{}))
 		stopHTTP()
 		<-served
 		if err != nil && ctx.Err() == nil {
@@ -306,31 +316,83 @@ func main() {
 		}
 		return
 	}
-	serveHTTP(ctx, log, cfg.HTTPAddr, handler, tlsCert, tlsKey, cfg.HTTP.ReadTimeout)
+	serveHTTP(ctx, log, cfg.HTTPAddr, handler, tlsCert, tlsKey, timeoutsFor(cfg))
 }
 
-func newHTTPServer(addr string, handler http.Handler, readTimeout time.Duration) *http.Server {
+// checkProduction refuses a configuration that would serve a degraded API
+// outside AKF_DEV: no database (every store answers 503), no bound workspace,
+// or a configured token whose token_env is unset (that credential silently
+// stops working). In development these stay warnings.
+func checkProduction(cfg config.Config) error {
+	if cfg.Dev {
+		return nil
+	}
+	var problems []string
+	if cfg.DatabaseURL == "" {
+		problems = append(problems, "AKF_DATABASE_URL is empty")
+	}
+	if cfg.Workspace.ID == "" {
+		problems = append(problems, "workspace.workspace_id (AKF_WORKSPACE_ID) is empty")
+	}
+	for _, env := range cfg.UnsetTokenEnvs {
+		problems = append(problems, "token_env "+env+" is unset")
+	}
+	if len(problems) > 0 {
+		return errors.New("refusing to start outside AKF_DEV: " + strings.Join(problems, "; "))
+	}
+	return nil
+}
+
+// httpTimeouts are the server-level bounds derived from the request timeouts.
+type httpTimeouts struct {
+	Read  time.Duration
+	Write time.Duration
+	// Drain bounds how long in-flight requests may finish after a stop signal.
+	Drain time.Duration
+}
+
+// drainSlack and writeSlack are added to the longest request timeout: a
+// request that is allowed to run for its full timeout can still write its
+// answer, and is not cut by shutdown.
+const (
+	drainSlack = 5 * time.Second
+	writeSlack = 10 * time.Second
+)
+
+// timeoutsFor derives the server bounds from the /v1 request timeout and, when
+// the remote MCP endpoint is on, its request timeout. A zero /v1 request
+// timeout (no per-request deadline) leaves WriteTimeout off.
+func timeoutsFor(cfg config.Config) httpTimeouts {
+	longest := cfg.HTTP.RequestTimeout
+	if cfg.MCP.HTTP.Enabled {
+		longest = max(longest, cfg.MCP.HTTP.Timeout())
+	}
+	t := httpTimeouts{Read: cfg.HTTP.ReadTimeout, Drain: longest + drainSlack}
+	if cfg.HTTP.RequestTimeout > 0 {
+		t.Write = longest + writeSlack
+	}
+	return t
+}
+
+func newHTTPServer(addr string, handler http.Handler, t httpTimeouts) *http.Server {
 	return &http.Server{
 		Addr:              addr,
 		Handler:           handler,
-		ReadTimeout:       readTimeout,
+		ReadTimeout:       t.Read,
 		ReadHeaderTimeout: 5 * time.Second,
+		WriteTimeout:      t.Write,
 		IdleTimeout:       2 * time.Minute,
 		MaxHeaderBytes:    64 << 10,
 		TLSConfig:         &tls.Config{MinVersion: tls.VersionTLS12},
 	}
 }
 
-// shutdownTimeout bounds how long in-flight requests may drain after a stop
-// signal.
-const shutdownTimeout = 5 * time.Second
-
 // serveHTTP serves until ctx ends, then blocks until in-flight requests have
-// drained (or shutdownTimeout passes), so the caller's deferred database close
-// and telemetry flush run after the last handler. When tlsCert and tlsKey are
-// set factoryd terminates TLS itself (mcp.http.tls.mode server).
-func serveHTTP(ctx context.Context, log *slog.Logger, addr string, handler http.Handler, tlsCert, tlsKey string, readTimeout time.Duration) {
-	server := newHTTPServer(addr, handler, readTimeout)
+// drained (or t.Drain passes), so the caller's deferred database close and
+// telemetry flush run after the last handler. When tlsCert and tlsKey are set
+// factoryd terminates TLS itself (mcp.http.tls.mode server).
+func serveHTTP(ctx context.Context, log *slog.Logger, addr string, handler http.Handler, tlsCert, tlsKey string, t httpTimeouts) {
+	server := newHTTPServer(addr, handler, t)
 	shutdownDone := make(chan struct{})
 	stopWatch := make(chan struct{})
 	defer close(stopWatch)
@@ -341,7 +403,7 @@ func serveHTTP(ctx context.Context, log *slog.Logger, addr string, handler http.
 		case <-stopWatch:
 			return
 		}
-		shutdownCtx, cancel := context.WithTimeout(context.Background(), shutdownTimeout)
+		shutdownCtx, cancel := context.WithTimeout(context.Background(), t.Drain)
 		defer cancel()
 		_ = server.Shutdown(shutdownCtx)
 	}()
@@ -361,9 +423,33 @@ func serveHTTP(ctx context.Context, log *slog.Logger, addr string, handler http.
 }
 
 // logHandler returns a JSON handler when format is "json" and text otherwise.
-func logHandler(format string) slog.Handler {
-	if format == "json" {
-		return slog.NewJSONHandler(os.Stderr, nil)
+// level is AKF_LOG_LEVEL: debug, info, warn or error, empty meaning info.
+// Any other value logs at info and returns false so the caller can warn.
+func logHandler(format, level string) (slog.Handler, bool) {
+	var lvl slog.Level
+	ok := true
+	switch strings.ToLower(strings.TrimSpace(level)) {
+	case "debug":
+		lvl = slog.LevelDebug
+	case "", "info":
+		lvl = slog.LevelInfo
+	case "warn":
+		lvl = slog.LevelWarn
+	case "error":
+		lvl = slog.LevelError
+	default:
+		lvl, ok = slog.LevelInfo, false
 	}
-	return slog.NewTextHandler(os.Stderr, nil)
+	opts := &slog.HandlerOptions{Level: lvl}
+	if format == "json" {
+		return slog.NewJSONHandler(os.Stderr, opts), ok
+	}
+	return slog.NewTextHandler(os.Stderr, opts), ok
+}
+
+// logDevMode reports that AKF_DEV is on. It logs at error level, the highest,
+// so AKF_LOG_LEVEL=error cannot hide it: it is a warning about the process's
+// own configuration, not a failed request.
+func logDevMode(log *slog.Logger) {
+	log.Error("WARNING: AKF_DEV is enabled; development tokens are accepted and must not be used in production")
 }

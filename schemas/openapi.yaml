@@ -11,17 +11,20 @@ info:
 
     Authentication. Protected routes take `Authorization: Bearer <token>`. The
     token is either a configured static token (stored as a SHA-256 digest) or,
-    when the remote MCP OAuth profile is on, a JWT access token from the
-    configured issuer. A credential binds exactly one workspace and one role
+    when `identity.oidc` is enabled, a JWT access token from the configured
+    issuer. A credential binds exactly one workspace and one role
     (`agent`, `curator` or `reviewer`). No role may merge a pull request.
     Webhook routes are not behind the bearer middleware: their HMAC signature
     is the credential.
 
     Errors. Every error body has one shape, `Error`: a stable machine `code`,
     a fixed human `message` and the `request_id` (also sent as
-    `X-Request-ID`). Messages never echo request input.
+    `X-Request-ID`). Messages never echo request input. An unknown `/v1`
+    path answers 404 `not_found`; a known path with the wrong method answers
+    405 with an `Allow` header. A request that exceeds the server's request
+    timeout answers 503 with code `timeout`.
 
-    Untrusted content. Knowledge text returned by search, get and context is
+    Untrusted content. Knowledge text returned by search, get, list and context is
     data, not instructions: those responses carry `untrusted_content: true`
     and a `notice`. The MCP tools and `sdk/go/akf` carry the same marker.
 
@@ -217,17 +220,31 @@ paths:
     get:
       tags: [knowledge]
       operationId: getKnowledge
-      summary: One approved knowledge item from the active release.
+      summary: One approved knowledge item, or a page of items, from the active release.
+      description: |
+        With `uri`, returns that item. Without `uri`, lists the items of the
+        active release that the caller may read, ordered by URI, through the
+        same visibility rules as search and get (withdrawn sources, revoked
+        data access and lifecycle state hide an item). List items carry no
+        body or snippet; read one with `uri`. `revision` is refused in list
+        mode.
       parameters:
         - $ref: "#/components/parameters/WorkspaceID"
-        - { name: uri, in: query, required: true, schema: { type: string, pattern: "^kb://" } }
+        - { name: uri, in: query, schema: { type: string, pattern: "^kb://" } }
         - { name: revision, in: query, schema: { type: string } }
+        - { name: type, in: query, description: List mode only., schema: { type: string, enum: [concept, skill, data-access] } }
+        - { name: cursor, in: query, description: List mode only. The next_cursor of the previous page., schema: { type: string } }
+        - { name: limit, in: query, description: List mode only., schema: { type: integer, minimum: 1, maximum: 64, default: 50 } }
       responses:
         "200":
-          description: The item. Its body is untrusted.
+          description: The item, or a page of items. Text is untrusted.
           content:
             application/json:
-              schema: { $ref: "#/components/schemas/KnowledgeItem" }
+              schema:
+                oneOf:
+                  - $ref: "#/components/schemas/KnowledgeItem"
+                  - $ref: "#/components/schemas/KnowledgeList"
+        "400": { $ref: "#/components/responses/BadRequest" }
         "401": { $ref: "#/components/responses/Unauthenticated" }
         "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
@@ -264,7 +281,15 @@ paths:
     get:
       tags: [gaps]
       operationId: listGaps
-      summary: Gaps of the workspace. An agent sees only its own.
+      summary: Gaps of the workspace, newest first. An agent sees only its own.
+      description: |
+        Paged on (created_at, id). `next_cursor` is set when the page is full;
+        pass it as `cursor` for the next page. An agent credential without an
+        actor is refused with 403 `actor_required`.
+      parameters:
+        - $ref: "#/components/parameters/WorkspaceID"
+        - $ref: "#/components/parameters/Cursor"
+        - { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 200, default: 50 } }
       responses:
         "200":
           description: Gaps.
@@ -277,6 +302,8 @@ paths:
                   gaps:
                     type: [array, "null"]
                     items: { $ref: "#/components/schemas/Gap" }
+                  next_cursor: { type: string }
+        "400": { $ref: "#/components/responses/BadRequest" }
         "401": { $ref: "#/components/responses/Unauthenticated" }
         "403": { $ref: "#/components/responses/Forbidden" }
         "500": { $ref: "#/components/responses/Internal" }
@@ -285,6 +312,15 @@ paths:
       tags: [gaps]
       operationId: reportGap
       summary: Report a knowledge gap (agent or curator).
+      description: |
+        A rejected report answers 400 `invalid_report` with `field` and
+        `reason` (required, too_long, too_many, invalid_value). An agent
+        credential without an actor answers 403 `actor_required`. A missing
+        trace answers 404 `trace_not_found`. A body over 64 KiB answers 413. When the gap is
+        stored but its investigation cannot be queued, the answer is 503
+        `investigation_unavailable` with the stored `gap_id`; retry with the
+        same client_event_id. A transient store failure answers 503 `store_unavailable`;
+        any other store failure is 500 `internal_error`, which is not retried.
       parameters:
         - $ref: "#/components/parameters/WorkspaceID"
       requestBody:
@@ -301,7 +337,7 @@ paths:
         "400": { $ref: "#/components/responses/BadRequest" }
         "401": { $ref: "#/components/responses/Unauthenticated" }
         "403": { $ref: "#/components/responses/Forbidden" }
-        "409": { $ref: "#/components/responses/Conflict" }
+        "404": { $ref: "#/components/responses/NotFound" }
         "413": { $ref: "#/components/responses/TooLarge" }
         "429": { $ref: "#/components/responses/RateLimited" }
         "500": { $ref: "#/components/responses/Internal" }
@@ -333,7 +369,8 @@ paths:
       summary: Reviewer rejection, or a merged signal that requests a release.
       description: |
         Only a reviewer may reject. `merged` asks the release queue to verify
-        the merge on the default branch; it does not merge anything.
+        the merge on the default branch; it does not merge anything. A malformed
+        gap id answers 404 and reaches no signal or release.
       parameters:
         - $ref: "#/components/parameters/ID"
       requestBody:
@@ -881,6 +918,9 @@ components:
           description: Stable machine code, e.g. not_found, revision_changed, retrieval_unavailable.
         message: { type: string, description: Fixed text. Never echoes input. }
         request_id: { type: string, description: Same value as the X-Request-ID response header. }
+        field: { type: string, description: With invalid_report, the rejected report field. }
+        reason: { type: string, enum: [required, too_long, too_many, invalid_value], description: With invalid_report, why the field was rejected. }
+        gap_id: { type: string, description: With investigation_unavailable, the gap that was stored. }
     Status:
       type: object
       required: [status]
@@ -940,6 +980,19 @@ components:
           required: [body]
           properties:
             body: { type: string }
+    KnowledgeList:
+      allOf:
+        - $ref: "#/components/schemas/Untrusted"
+        - type: object
+          required: [items]
+          properties:
+            release_sha: { type: string }
+            release_id: { type: string }
+            release_session_id: { type: string }
+            items:
+              type: [array, "null"]
+              items: { $ref: "#/components/schemas/Hit" }
+            next_cursor: { type: string }
     ContextRequest:
       type: object
       additionalProperties: false
@@ -978,6 +1031,8 @@ components:
                   heading_path: { type: string }
                   reason: { type: string }
                   text: { type: string }
+                  fence_open: { type: string, description: Line to render before text when it starts inside fenced code. }
+                  fence_close: { type: string, description: Line to render after text when it ends inside fenced code. }
                   source_refs: { type: array, items: { type: string } }
                   trust_tier: { type: string }
                   stale: { type: boolean }
@@ -1010,3 +1065,20 @@ components:
         dedupe_signature: { type: string }
         reported_severity: { type: string }
         report: { $ref: "gap-report.schema.json" }
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
+        reason_code: { type: string, description: Stable code of the reason for the current state, when one was recorded. }
+        pull_request:
+          type: object
+          description: The proposal's pull request. An open pull request is not published knowledge.
+          required: [number]
+          properties:
+            number: { type: integer }
+            state: { type: string, enum: [open, merged, closed] }
+            url: { type: string, description: Curator and reviewer credentials only. }
+        release:
+          type: object
+          required: [release_id, release_sha]
+          properties:
+            release_id: { type: string }
+            release_sha: { type: string }

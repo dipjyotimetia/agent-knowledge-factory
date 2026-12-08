@@ -47,8 +47,24 @@ func longActivityOptions(ctx workflow.Context) workflow.Context {
 	})
 }
 
+// activityRetry rides out about a minute and a half of database or forge
+// outage (1+2+4+8+16+30+30 seconds of backoff). Its attempt count matches the
+// ledger's step cap. Pull request creation is idempotent: a retry finds the
+// deterministic branch and its pull request before it writes anything.
 func activityRetry() *temporal.RetryPolicy {
-	return &temporal.RetryPolicy{InitialInterval: time.Second, BackoffCoefficient: 2, MaximumInterval: 15 * time.Second, MaximumAttempts: 4}
+	return &temporal.RetryPolicy{InitialInterval: time.Second, BackoffCoefficient: 2, MaximumInterval: 30 * time.Second,
+		MaximumAttempts: investigation.MaxStepAttempts}
+}
+
+// endActivityOptions apply to recording a failed or cancelled attempt. That
+// write must outlast an outage: an attempt left running holds a queue slot
+// until the worker's reconciliation ends it. A non-retryable error still
+// stops it at once.
+func endActivityOptions(ctx workflow.Context) workflow.Context {
+	return workflow.WithActivityOptions(ctx, workflow.ActivityOptions{
+		StartToCloseTimeout: time.Minute, ScheduleToCloseTimeout: 24 * time.Hour, WaitForCancellation: true,
+		RetryPolicy: &temporal.RetryPolicy{InitialInterval: time.Second, BackoffCoefficient: 2, MaximumInterval: 5 * time.Minute},
+	})
 }
 
 // InvestigateGapWorkflow keeps proposal, evidence and tree bytes in activities.
@@ -59,6 +75,7 @@ func InvestigateGapWorkflow(ctx workflow.Context, run InvestigationRun) error {
 		if errors.Is(ctx.Err(), workflow.ErrCanceled) {
 			cleanup, cancel := workflow.NewDisconnectedContext(ctx)
 			defer cancel()
+			cleanup = endActivityOptions(cleanup)
 			if err := workflow.ExecuteActivity(cleanup, activities.CancelInvestigation, run.Input).Get(cleanup, nil); err != nil {
 				workflow.GetLogger(ctx).Error("attempt cancellation was not persisted", "error", err)
 			}
@@ -66,7 +83,10 @@ func InvestigateGapWorkflow(ctx workflow.Context, run InvestigationRun) error {
 	}()
 	if !run.ReviewOnly {
 		var actionable bool
-		if err := workflow.ExecuteActivity(ctx, activities.PrepareInvestigation, run.Input).Get(ctx, &actionable); err != nil {
+		// Preparation runs the curator, whose wall budget (max_wall_time) may
+		// be up to 10 minutes, so it gets the long timeout. Heartbeats still
+		// catch a dead worker within 35 seconds.
+		if err := workflow.ExecuteActivity(longActivityOptions(ctx), activities.PrepareInvestigation, run.Input).Get(ctx, &actionable); err != nil {
 			return failInvestigation(ctx, run.Input, err)
 		}
 		if !actionable {
@@ -138,7 +158,7 @@ func failInvestigation(ctx workflow.Context, in investigation.Input, cause error
 		return ctx.Err()
 	}
 	var activities *InvestigationActivities
-	if err := workflow.ExecuteActivity(ctx, activities.FailInvestigation, in).Get(ctx, nil); err != nil {
+	if err := workflow.ExecuteActivity(endActivityOptions(ctx), activities.FailInvestigation, in).Get(ctx, nil); err != nil {
 		return err
 	}
 	return cause

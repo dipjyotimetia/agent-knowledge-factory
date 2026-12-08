@@ -42,6 +42,10 @@ func (m *Memory) ReportAs(_ context.Context, report domain.GapReport, agentID st
 	if report.TraceRef != nil {
 		return domain.Gap{}, traces.ErrNotFound
 	}
+	agentID, err := AgentKey(principal, agentID)
+	if err != nil {
+		return domain.Gap{}, err
+	}
 	gap := domain.Gap{
 		ID:               uuid.NewString(),
 		State:            "new",
@@ -51,9 +55,6 @@ func (m *Memory) ReportAs(_ context.Context, report domain.GapReport, agentID st
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.gaps[gap.ID] = gap
-	if domain.ValidActorID(principal.ActorID) {
-		agentID = "actor:" + principal.ActorID
-	}
 	m.agents[gap.ID] = agentID
 	return gap, nil
 }

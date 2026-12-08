@@ -20,7 +20,7 @@ const callSearch = `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"nam
 
 var expectedTools = []string{
 	"experience.submit_events", "knowledge.context", "knowledge.get", "knowledge.get_gap_status",
-	"knowledge.report_gap", "knowledge.search", "knowledge.submit_feedback",
+	"knowledge.list", "knowledge.list_gaps", "knowledge.report_gap", "knowledge.search", "knowledge.submit_feedback",
 }
 
 func TestMain(m *testing.M) {
@@ -995,7 +995,7 @@ func Test37A_StdioToolListUnchanged(t *testing.T) {
 	for _, tool := range tools.Tools {
 		names = append(names, tool.Name)
 	}
-	want := "knowledge.context,knowledge.get,knowledge.get_gap_status,knowledge.report_gap,knowledge.search,knowledge.submit_feedback"
+	want := "knowledge.context,knowledge.get,knowledge.get_gap_status,knowledge.list,knowledge.list_gaps,knowledge.report_gap,knowledge.search,knowledge.submit_feedback"
 	if strings.Join(names, ",") != want {
 		t.Fatalf("stdio tools = %v", names)
 	}

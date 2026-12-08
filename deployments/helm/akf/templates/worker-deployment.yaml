@@ -20,11 +20,11 @@ spec:
       {{- include "akf.selectorLabels" $component | nindent 6 }}
   template:
     metadata:
-      labels:
-        {{- include "akf.labels" . | nindent 8 }}
-        app.kubernetes.io/component: worker
+      {{- include "akf.podMetadata" (dict "root" . "component" "worker" "checksum" true) | nindent 6 }}
     spec:
       automountServiceAccountToken: false
+      serviceAccountName: {{ include "akf.serviceAccountName" . }}
+      {{- include "akf.imagePullSecrets" . | nindent 6 }}
       terminationGracePeriodSeconds: {{ .Values.worker.terminationGracePeriodSeconds }}
       securityContext:
         {{- include "akf.podSecurityContext" . | nindent 8 }}
@@ -45,6 +45,7 @@ spec:
             {{- include "akf.commonEnv" . | nindent 12 }}
             {{- include "akf.databaseEnv" . | nindent 12 }}
             {{- include "akf.metricsEnv" . | nindent 12 }}
+            {{- include "akf.temporalEnv" . | nindent 12 }}
             {{- with .Values.database.workerStatementTimeout }}
             - name: AKF_DB_STATEMENT_TIMEOUT
               value: {{ . | quote }}
@@ -60,19 +61,11 @@ spec:
                 secretKeyRef:
                   name: {{ .Values.env.databaseUrlSecret }}
                   key: {{ .Values.env.databaseUrlKey }}
-            - name: TEMPORAL_ADDRESS
-              value: {{ .Values.worker.temporalAddress | quote }}
-            - name: TEMPORAL_NAMESPACE
-              value: {{ .Values.worker.temporalNamespace | quote }}
             {{- if .Values.otlpEndpoint }}
             - name: OTEL_SERVICE_NAME
               value: factory-worker
             {{- end }}
-          {{- if .Values.env.extraSecret }}
-          envFrom:
-            - secretRef:
-                name: {{ .Values.env.extraSecret }}
-          {{- end }}
+          {{- include "akf.envFrom" . | nindent 10 }}
           {{- with .Values.worker.startupProbe }}
           startupProbe:
             {{- toYaml . | nindent 12 }}
@@ -95,10 +88,16 @@ spec:
               readOnly: true
             - name: tmp
               mountPath: /tmp
+            {{- with .Values.extraVolumeMounts }}
+            {{- toYaml . | nindent 12 }}
+            {{- end }}
       volumes:
         - name: config
           configMap:
             name: {{ include "akf.configMapName" . }}
         - name: tmp
           emptyDir: {}
+        {{- with .Values.extraVolumes }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
 {{- end }}

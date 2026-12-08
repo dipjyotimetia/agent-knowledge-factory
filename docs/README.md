@@ -10,6 +10,7 @@ The [codebase map](codebase-map.md) gives one line per package.
 - [Operations guide](operations-guide.md): environment variables, workspace configuration, CLI commands, HTTP endpoints and CI jobs.
 - [Evaluation](evaluation.md): what the tests, benchmarks and the showcase measure.
 - [Release checklist](release-checklist.md): the gates a release tag must pass.
+- [Changelog](../CHANGELOG.md), [contributing](../CONTRIBUTING.md) and the [security policy](../SECURITY.md) for reporting a vulnerability.
 - [OpenAPI 3.1 spec](../schemas/openapi.yaml) for every `/v1` route.
 - [Architecture decision records](adr/README.md).
 
@@ -17,6 +18,8 @@ The [codebase map](codebase-map.md) gives one line per package.
 
 Setting up and running a workspace:
 
+- [Install on Kubernetes](runbooks/install-kubernetes.md)
+- [Upgrade](runbooks/upgrade.md)
 - [Local development](runbooks/local-development.md)
 - [One process per workspace](runbooks/one-workspace.md)
 - [GitHub App setup](runbooks/github-app.md)

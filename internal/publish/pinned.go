@@ -16,22 +16,49 @@ var ErrPRMismatch = errors.New("forge PR does not match the pinned request")
 // ErrPRBaseAdvanced confirms that the base moved before a pull request was posted.
 var ErrPRBaseAdvanced = fmt.Errorf("PR preflight: %w", ErrStaleBase)
 
+// Pull request text limits. GitHub refuses a longer title, and the forge
+// refuses a longer body before any call.
+const (
+	MaxTitleBytes = 256
+	MaxBodyBytes  = 65536
+)
+
+// CheckRequestText is the part of the pull request check that needs no
+// forge: title and body size, no secret in either, and at least one file,
+// each at a safe tree path. A caller runs it before it records that a pull
+// request may exist, so a request that can never be sent leaves no trace of
+// one.
+func CheckRequestText(req Request) error {
+	if len(req.Files) == 0 || len(req.Title) > MaxTitleBytes || len(req.Body) > MaxBodyBytes ||
+		policy.Redact(req.Title) != req.Title || policy.Redact(req.Body) != req.Body {
+		return ErrPRMismatch
+	}
+	for name := range req.Files {
+		if !SafeTreePath(name) {
+			return ErrUnsafeTree
+		}
+	}
+	return nil
+}
+
 func (g *GitHub) createPinnedPull(ctx context.Context, req Request) (Result, error) {
-	if !curatorBranch.MatchString(req.Branch) || !validSHA(req.ExpectedBase) || req.TreeDigest == "" || len(req.Files) == 0 ||
-		len(req.Title) > 256 || len(req.Body) > 65536 || policy.Redact(req.Title) != req.Title || policy.Redact(req.Body) != req.Body {
+	if !curatorBranch.MatchString(req.Branch) || !validSHA(req.ExpectedBase) || req.TreeDigest == "" {
 		return Result{}, ErrPRMismatch
+	}
+	if err := CheckRequestText(req); err != nil {
+		return Result{}, err
 	}
 	identity, base, err := g.Resolve(ctx)
 	if err != nil {
 		return Result{}, err
 	}
 	// A lost response can be recovered even after the base advanced.
-	raw, status, err := g.requestRaw(ctx, http.MethodGet, g.repoPath("/pulls?head="+urlQuery(g.Owner+":"+req.Branch)+"&state=all"), nil)
+	raw, status, header, err := g.requestFull(ctx, http.MethodGet, g.repoPath("/pulls?head="+urlQuery(g.Owner+":"+req.Branch)+"&state=all"), nil)
 	if err != nil {
 		return Result{}, err
 	}
 	if status != http.StatusOK {
-		return Result{}, fmt.Errorf("github list pulls: %d", status)
+		return Result{}, g.statusError(http.MethodGet, status, header, raw)
 	}
 	var pulls []map[string]any
 	if err := json.Unmarshal(raw, &pulls); err != nil {
@@ -50,13 +77,19 @@ func (g *GitHub) createPinnedPull(ctx context.Context, req Request) (Result, err
 		}
 		return pr.Result, g.checkProposalCommit(ctx, pr.HeadSHA, req)
 	}
-	if base != req.ExpectedBase {
+	if req.AdoptOnly || base != req.ExpectedBase {
 		return Result{}, ErrPRBaseAdvanced
 	}
 	refPath := g.repoPath("/git/ref/heads/" + url.PathEscape(req.Branch))
-	existing, status, err := g.request(ctx, http.MethodGet, refPath, nil)
+	rawRef, status, header, err := g.requestFull(ctx, http.MethodGet, refPath, nil)
 	if err != nil {
 		return Result{}, err
+	}
+	existing := map[string]any{}
+	if status == http.StatusOK && len(rawRef) > 0 && rawRef[0] == '{' {
+		if err := json.Unmarshal(rawRef, &existing); err != nil {
+			return Result{}, err
+		}
 	}
 	switch status {
 	case http.StatusOK:
@@ -69,7 +102,7 @@ func (g *GitHub) createPinnedPull(ctx context.Context, req Request) (Result, err
 			return Result{}, err
 		}
 	default:
-		return Result{}, fmt.Errorf("github read proposal ref: %d", status)
+		return Result{}, g.statusError(http.MethodGet, status, header, rawRef)
 	}
 	newest, err := g.DefaultHead(ctx)
 	if err != nil {
