@@ -24,9 +24,15 @@ then validates the merged tree like any other change.
 docx and PDF extraction is `internal/knowledge/textextract`, the same code the
 SharePoint connector uses. It runs no external tool and has fixed limits: at
 most 64 zip entries, a compression ratio of at most 100 per entry, and an
-uncompressed size within `--max-file-bytes`. A PDF with `/JavaScript`, `/JS`,
-`/Launch`, `/EmbeddedFile`, `/RichMedia`, `/OpenAction` or `/Encrypt` is
-refused. Scanned PDFs with no text layer produce no text and are skipped as
+uncompressed size within `--max-file-bytes`. A PDF with a name that starts
+with `/JavaScript`, `/JS`, `/Launch`, `/EmbeddedFile`, `/RichMedia`,
+`/OpenAction` or `/Encrypt` is refused, inside Flate streams too. A PDF is
+also refused when a Flate stream does not inflate cleanly (a bad checksum or a
+truncation included), when its streams inflate past `--max-file-bytes` in
+total, when it has more than 1024 streams, or when a stream uses a filter other
+than Flate and the image-only DCT, JPX, CCITTFax and JBIG2 (LZW, ASCIIHex,
+ASCII85, RunLength, Crypt, an unknown filter or an indirect `/Filter`),
+because the text in it could not be scanned. Scanned PDFs with no text layer produce no text and are skipped as
 `extract-failed` or `empty`.
 
 Every generated file looks like this:

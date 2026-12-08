@@ -274,21 +274,17 @@ func docxText(raw []byte, markdown bool) (string, error) {
 	return b.String(), nil
 }
 
-// pdfUnsafeExact and pdfUnsafePrefix are the PDF names that mark script,
-// launch, embedded-file, rich-media, open-action or encryption features. JS
-// must be the whole name; the others match any name that starts with them, as
-// the earlier substring scan did (so /EmbeddedFiles is caught by
-// EmbeddedFile).
-var (
-	pdfUnsafeExact  = []string{"JS"}
-	pdfUnsafePrefix = []string{"JavaScript", "Launch", "EmbeddedFile", "RichMedia", "OpenAction", "Encrypt"}
-)
+// pdfUnsafePrefix are the PDF names that mark script, launch, embedded-file,
+// rich-media, open-action or encryption features. A name that starts with one
+// of them is refused, as the earlier substring scan did: /EmbeddedFiles is
+// caught by EmbeddedFile, and /JS catches /JSx and /JS#00 too, at the price of
+// refusing an unusual name such as /JSONSchema.
+var pdfUnsafePrefix = []string{"JS", "JavaScript", "Launch", "EmbeddedFile", "RichMedia", "OpenAction", "Encrypt"}
 
 // pdfUnsafe reports whether data holds an unsafe PDF name. Every "/" starts a
 // candidate name, whether or not it sits inside a string, so text that merely
 // mentions /JavaScript is still refused. A name ends at PDF whitespace or a
-// delimiter and its #xx escapes are decoded first, so /J#61vaScript is caught
-// and /JSON is not mistaken for /JS.
+// delimiter and its #xx escapes are decoded first, so /J#61vaScript is caught.
 func pdfUnsafe(data []byte) bool {
 	for i := 0; i < len(data); i++ {
 		if data[i] != '/' {
@@ -299,11 +295,6 @@ func pdfUnsafe(data []byte) bool {
 			j++
 		}
 		name := pdfDecodeName(data[i+1 : j])
-		for _, bad := range pdfUnsafeExact {
-			if name == bad {
-				return true
-			}
-		}
 		for _, bad := range pdfUnsafePrefix {
 			if strings.HasPrefix(name, bad) {
 				return true
@@ -355,10 +346,14 @@ func hexVal(c byte) (byte, bool) {
 }
 
 // PDF pulls the text shown by Tj, TJ, ' and " in a small PDF. A file with
-// script, launch, embedded-file or encryption markers is refused. Flate
-// streams are inflated only up to max bytes; other streams (images, fonts)
-// are skipped. Strings are read as single bytes: CID fonts and ToUnicode maps
-// are not interpreted, and a string that is not clean text is dropped.
+// script, launch, embedded-file or encryption markers is refused. Every
+// stream is classified by the /Filter of its dictionary: Flate streams must
+// inflate cleanly within max bytes in total, image-only filters (DCT, JPX,
+// CCITTFax, JBIG2) are skipped, unfiltered streams are read as they are, and
+// any other filter, an indirect /Filter or a stream that does not inflate
+// refuses the file, because text in it could not be scanned. Strings are read
+// as single bytes: CID fonts and ToUnicode maps are not interpreted, and a
+// string that is not clean text is dropped.
 func PDF(raw []byte, max int) (string, error) {
 	if max <= 0 {
 		max = DefaultMax
@@ -370,12 +365,12 @@ func PDF(raw []byte, max int) (string, error) {
 		return "", reject("unsafe pdf")
 	}
 	payload := raw
-	if bytes.Contains(raw, []byte("/FlateDecode")) {
-		inflated, err := inflatePDF(raw, max)
+	if bytes.Contains(raw, []byte("stream")) {
+		decoded, err := inflatePDF(raw, max)
 		if err != nil {
 			return "", err
 		}
-		payload = inflated
+		payload = decoded
 		if pdfUnsafe(payload) {
 			return "", reject("unsafe pdf")
 		}
@@ -388,19 +383,39 @@ func PDF(raw []byte, max int) (string, error) {
 	return text, nil
 }
 
-// inflatePDF concatenates every stream that inflates. A stream that does not
-// (an image, a font program, a filter other than Flate) is skipped wherever
-// it appears. The file is refused when streams exist and none inflates, or
-// when the inflated total passes max.
+// maxPDFStreams bounds the number of streams one PDF may hold. Each stream
+// costs a decoder; a file with more is refused rather than half read.
+const maxPDFStreams = 1024
+
+// PDF filter names (the long names and the inline-image abbreviations that
+// readers also accept on streams). pdfSkipFilters carry image data only and
+// are never decoded. Any other filter, LZW, ASCIIHex, ASCII85, RunLength and
+// Crypt included, would hide text from the scan, so it refuses the file.
+var (
+	pdfFlateFilters = map[string]bool{"FlateDecode": true, "Fl": true}
+	pdfSkipFilters  = map[string]bool{
+		"DCTDecode": true, "DCT": true, "JPXDecode": true,
+		"CCITTFaxDecode": true, "CCF": true, "JBIG2Decode": true,
+	}
+)
+
+// inflatePDF returns the decoded bytes of every stream: Flate streams
+// inflated, unfiltered streams as they are, image streams left out. It is
+// refused when a stream has a filter it cannot read, when a Flate stream does
+// not inflate cleanly, when the inflated total passes max, when there are
+// more than maxPDFStreams streams, or when streams exist and none yields
+// bytes. The bytes recovered from a broken Flate stream are scanned first, so
+// an unsafe one is reported as such.
 func inflatePDF(raw []byte, max int) ([]byte, error) {
 	var out bytes.Buffer
 	rest := raw
-	streams := 0
-	for out.Len() < max {
-		start := bytes.Index(rest, []byte("stream"))
+	streams, inflated := 0, 0
+	for {
+		start := pdfStreamKeyword(rest)
 		if start < 0 {
 			break
 		}
+		dict := rest[:start]
 		rest = rest[start+len("stream"):]
 		if len(rest) > 0 && rest[0] == '\r' {
 			rest = rest[1:]
@@ -415,15 +430,37 @@ func inflatePDF(raw []byte, max int) ([]byte, error) {
 		chunk := rest[:end]
 		rest = rest[end+len("endstream"):]
 		streams++
-		data, ok, err := inflateStream(chunk, max-out.Len())
+		if streams > maxPDFStreams {
+			return nil, reject("pdf streams")
+		}
+		filters, flate, ok := pdfStreamFilters(dict)
+		if !ok {
+			return nil, reject("pdf filter")
+		}
+		if !flate {
+			// Not decoded here. A "stream" inside it means the stream
+			// boundaries are not what they seem (a keyword in a string
+			// swallowing a real stream), so the file is refused.
+			if bytes.Contains(chunk, []byte("stream")) {
+				return nil, reject("pdf stream")
+			}
+			if len(filters) == 0 {
+				out.Write(chunk)
+				out.WriteByte('\n')
+			}
+			continue
+		}
+		data, err := inflateStream(chunk, max-inflated)
 		if err != nil {
+			if pdfUnsafe(data) {
+				return nil, reject("unsafe pdf")
+			}
 			return nil, err
 		}
-		if ok {
-			out.Write(data)
-			// A separator, so a token cannot run across two streams.
-			out.WriteByte('\n')
-		}
+		inflated += len(data)
+		out.Write(data)
+		// A separator, so a token cannot run across two streams.
+		out.WriteByte('\n')
 	}
 	if out.Len() == 0 {
 		if streams > 0 {
@@ -434,30 +471,126 @@ func inflatePDF(raw []byte, max int) ([]byte, error) {
 	return out.Bytes(), nil
 }
 
+// pdfStreamKeyword returns the offset of the next "stream" keyword in data
+// that is not part of "endstream" or of a longer word, or -1.
+func pdfStreamKeyword(data []byte) int {
+	off := 0
+	for {
+		i := bytes.Index(data[off:], []byte("stream"))
+		if i < 0 {
+			return -1
+		}
+		i += off
+		next := i + len("stream")
+		if (i == 0 || pdfDelim(data[i-1])) && (next == len(data) || pdfDelim(data[next])) {
+			return i
+		}
+		off = next
+	}
+}
+
+// pdfStreamFilters classifies the stream whose dictionary ends dict (the
+// bytes since the previous stream). filters is the value of the last /Filter
+// key; flate is true when any name in dict is a Flate filter, so a decoy
+// cannot make a Flate stream look unfiltered. ok is false when the /Filter
+// value is not a name or an array of names (an indirect reference, say) or
+// names a filter that is neither Flate nor image-only.
+func pdfStreamFilters(dict []byte) (filters []string, flate, ok bool) {
+	filterAt := -1
+	for i := 0; i < len(dict); i++ {
+		if dict[i] != '/' {
+			continue
+		}
+		j := pdfNameEnd(dict, i+1)
+		name := pdfDecodeName(dict[i+1 : j])
+		if pdfFlateFilters[name] {
+			flate = true
+		}
+		if name == "Filter" {
+			filterAt = j
+		}
+		i = j - 1
+	}
+	if filterAt < 0 {
+		return nil, flate, true
+	}
+	i := pdfSkipSpace(dict, filterAt)
+	switch {
+	case i < len(dict) && dict[i] == '/':
+		j := pdfNameEnd(dict, i+1)
+		filters = append(filters, pdfDecodeName(dict[i+1:j]))
+	case i < len(dict) && dict[i] == '[':
+		for i = pdfSkipSpace(dict, i+1); ; i = pdfSkipSpace(dict, i) {
+			if i >= len(dict) || (dict[i] != '/' && dict[i] != ']') {
+				return nil, flate, false
+			}
+			if dict[i] == ']' {
+				break
+			}
+			j := pdfNameEnd(dict, i+1)
+			filters = append(filters, pdfDecodeName(dict[i+1:j]))
+			i = j
+		}
+	default:
+		return nil, flate, false
+	}
+	for _, f := range filters {
+		switch {
+		case pdfFlateFilters[f]:
+			flate = true
+		case !pdfSkipFilters[f]:
+			return nil, flate, false
+		}
+	}
+	return filters, flate, true
+}
+
+func pdfNameEnd(data []byte, j int) int {
+	for j < len(data) && !pdfDelim(data[j]) {
+		j++
+	}
+	return j
+}
+
+// pdfSkipSpace skips PDF whitespace and comments from i.
+func pdfSkipSpace(data []byte, i int) int {
+	for i < len(data) {
+		switch data[i] {
+		case 0, '\t', '\n', '\f', '\r', ' ':
+			i++
+		case '%':
+			for i < len(data) && data[i] != '\n' && data[i] != '\r' {
+				i++
+			}
+		default:
+			return i
+		}
+	}
+	return i
+}
+
 // inflateStream inflates one stream as zlib (the PDF FlateDecode format) or,
-// failing that, raw deflate. ok is false when neither decodes. The error is
-// set only when the stream inflates past limit.
-func inflateStream(chunk []byte, limit int) ([]byte, bool, error) {
+// when it has no zlib header, as raw deflate. A stream that does not inflate
+// cleanly to its end, a bad checksum or a truncation included, is an error;
+// data then holds the bytes recovered, for the caller to scan. Readers ignore
+// the checksum, so those bytes are what a reader would show. A stream that
+// inflates past limit is an error too.
+func inflateStream(chunk []byte, limit int) ([]byte, error) {
 	if limit < 0 {
 		limit = 0
 	}
-	read := func(r io.ReadCloser) ([]byte, bool, error) {
-		defer func() { _ = r.Close() }()
-		data, err := io.ReadAll(io.LimitReader(r, int64(limit)+1))
-		if len(data) > limit {
-			return nil, false, reject("pdf stream")
-		}
-		if err != nil {
-			return nil, false, nil
-		}
-		return data, true, nil
-	}
+	var r io.ReadCloser
 	if zr, err := zlib.NewReader(bytes.NewReader(chunk)); err == nil {
-		if data, ok, err := read(zr); err != nil || ok {
-			return data, ok, err
-		}
+		r = zr
+	} else {
+		r = flate.NewReader(bytes.NewReader(chunk))
 	}
-	return read(flate.NewReader(bytes.NewReader(chunk)))
+	defer func() { _ = r.Close() }()
+	data, err := io.ReadAll(io.LimitReader(r, int64(limit)+1))
+	if err != nil || len(data) > limit {
+		return data, reject("pdf stream")
+	}
+	return data, nil
 }
 
 // pdfText walks content-stream tokens and writes the strings shown by the

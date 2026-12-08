@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/knowledge/textextract"
 )
@@ -80,11 +81,31 @@ func zlibStream(t *testing.T, content string) string {
 	return buf.String()
 }
 
+// hiddenStream compresses content with padding, so the compressed bytes are
+// Huffman coded and do not hold the content as plain text.
+func hiddenStream(t *testing.T, content string) string {
+	t.Helper()
+	z := zlibStream(t, content+strings.Repeat(" ", 256))
+	if strings.Contains(z, "JavaScript") {
+		t.Fatalf("fixture holds plain text: %q", z)
+	}
+	return z
+}
+
 func pdfWithStreams(streams ...string) []byte {
+	pairs := make([]string, 0, 2*len(streams))
+	for _, s := range streams {
+		pairs = append(pairs, "/Filter /FlateDecode", s)
+	}
+	return pdfWithDicts(pairs...)
+}
+
+// pdfWithDicts builds a PDF from (dictionary entries, stream data) pairs.
+func pdfWithDicts(pairs ...string) []byte {
 	var b strings.Builder
 	b.WriteString("%PDF-1.4\n")
-	for i, s := range streams {
-		fmt.Fprintf(&b, "%d 0 obj << /Length %d /Filter /FlateDecode >> stream\n%s\nendstream endobj\n", i+1, len(s), s)
+	for i := 0; i+1 < len(pairs); i += 2 {
+		fmt.Fprintf(&b, "%d 0 obj << /Length %d %s >> stream\n%s\nendstream endobj\n", i/2+1, len(pairs[i+1]), pairs[i], pairs[i+1])
 	}
 	b.WriteString("%%EOF\n")
 	return []byte(b.String())
@@ -116,15 +137,28 @@ func TestPDFTextOperators(t *testing.T) {
 func TestPDFSkipsNonFlateStreams(t *testing.T) {
 	image := "\xff\xd8\xff\xe0 not deflate at all \x00\x01"
 	text := zlibStream(t, "BT [(Daily ) 5 (limit 500)] TJ ET")
-	got, err := textextract.PDF(pdfWithStreams(image, text), 1<<20)
+	const jpeg = "/Subtype /Image /Filter /DCTDecode"
+	flate := "/Filter /FlateDecode"
+	got, err := textextract.PDF(pdfWithDicts(jpeg, image, flate, text), 1<<20)
 	if err != nil || got != "Daily limit 500" {
 		t.Fatalf("image first: %q %v", got, err)
 	}
-	got, err = textextract.PDF(pdfWithStreams(text, image), 1<<20)
+	got, err = textextract.PDF(pdfWithDicts(flate, text, jpeg, image), 1<<20)
 	if err != nil || got != "Daily limit 500" {
 		t.Fatalf("image last: %q %v", got, err)
 	}
-	if _, err := textextract.PDF(pdfWithStreams(image), 1<<20); !errors.Is(err, textextract.ErrRejected) {
+	for _, f := range []string{"/Filter [/DCTDecode]", "/Filter /JPXDecode", "/Filter /CCITTFaxDecode", "/Filter /JBIG2Decode"} {
+		got, err = textextract.PDF(pdfWithDicts(f, image, flate, text), 1<<20)
+		if err != nil || got != "Daily limit 500" {
+			t.Fatalf("%s: %q %v", f, got, err)
+		}
+	}
+	// Flate then DCT inflates to image bytes; an unfiltered stream is read.
+	got, err = textextract.PDF(pdfWithDicts("/Filter [/FlateDecode /DCTDecode]", zlibStream(t, image), "", "BT (plain) Tj ET"), 1<<20)
+	if err != nil || got != "plain" {
+		t.Fatalf("chained image and plain stream: %q %v", got, err)
+	}
+	if _, err := textextract.PDF(pdfWithDicts(jpeg, image), 1<<20); !errors.Is(err, textextract.ErrRejected) {
 		t.Fatalf("no readable stream not refused: %v", err)
 	}
 	big := zlibStream(t, "BT ("+strings.Repeat("a", 4000)+") Tj ET")
@@ -144,14 +178,120 @@ func TestPDFUnsafeNames(t *testing.T) {
 		}
 	}
 	// A marker hidden in a compressed stream is refused too.
-	hidden := zlibStream(t, "<< /S /JavaScript >> BT (x) Tj ET")
+	hidden := hiddenStream(t, "<< /S /JavaScript >> BT (x) Tj ET")
 	if _, err := textextract.PDF(pdfWithStreams(hidden), 1<<20); !errors.Is(err, textextract.ErrRejected) {
 		t.Fatalf("compressed marker not refused: %v", err)
 	}
-	// /JSON is a different name from /JS.
-	got, err := textextract.PDF([]byte("%PDF-1.4\n<< /JSONSchema 1 >> BT (ok) Tj ET"), 1<<20)
-	if err != nil || got != "ok" {
-		t.Fatalf("/JSONSchema: %q %v", got, err)
+	// Any name that starts with JS is refused, as the substring scan did.
+	for _, marker := range []string{"/JSONSchema 1", "/JSx (a)", "/JS#00 (a)", "/J#53#00 (a)"} {
+		if _, err := textextract.PDF([]byte("%PDF-1.4\n<< "+marker+" >> BT (ok) Tj ET"), 1<<20); !errors.Is(err, textextract.ErrRejected) {
+			t.Errorf("%s not refused: %v", marker, err)
+		}
+	}
+}
+
+func mustRefuse(t *testing.T, name string, raw []byte, max int) {
+	t.Helper()
+	if got, err := textextract.PDF(raw, max); !errors.Is(err, textextract.ErrRejected) {
+		t.Errorf("%s: not refused: %q %v", name, got, err)
+	}
+}
+
+// A Flate stream that does not inflate cleanly is refused; a reader ignores
+// the checksum and would still run what it holds.
+func TestPDFBrokenFlateStreamRefused(t *testing.T) {
+	text := zlibStream(t, "BT (fine) Tj ET")
+	js := hiddenStream(t, "<< /S /JavaScript /JS (app.alert(1)) >>")
+	flipped := []byte(js)
+	flipped[len(flipped)-1] ^= 0xff
+	mustRefuse(t, "bad checksum", pdfWithStreams(text, string(flipped)), 1<<20)
+	mustRefuse(t, "truncated", pdfWithStreams(text, js[:len(js)-4]), 1<<20)
+	benign := hiddenStream(t, "BT (other) Tj ET")
+	b := []byte(benign)
+	b[len(b)-1] ^= 0xff
+	mustRefuse(t, "benign bad checksum", pdfWithStreams(text, string(b)), 1<<20)
+	mustRefuse(t, "not deflate", pdfWithStreams(text, "\xff\xd8 image bytes"), 1<<20)
+	mustRefuse(t, "abbreviated Fl", pdfWithDicts("/Filter /FlateDecode", text, "/Filter /Fl", "garbage"), 1<<20)
+}
+
+// Streams after the inflate budget are not ignored.
+func TestPDFBudgetDoesNotSkipLaterStreams(t *testing.T) {
+	const max = 1 << 12
+	pad := "BT (" + strings.Repeat("a", 100) + ") Tj ET "
+	pad = strings.Repeat(pad, max/len(pad))
+	pad += strings.Repeat(" ", max-len(pad))
+	js := hiddenStream(t, "<< /S /JavaScript >>")
+	raw := pdfWithStreams(zlibStream(t, pad), js)
+	if len(raw) > max {
+		t.Fatalf("fixture too big: %d", len(raw))
+	}
+	mustRefuse(t, "after budget", raw, max)
+	mustRefuse(t, "two streams over budget", pdfWithStreams(zlibStream(t, pad), zlibStream(t, "BT (x) Tj ET")), max)
+}
+
+// The Flate decision uses the decoded name, not the literal bytes.
+func TestPDFEscapedFilterName(t *testing.T) {
+	js := hiddenStream(t, "<< /S /JavaScript >> BT (x) Tj ET")
+	plain := "BT (fine) Tj ET"
+	mustRefuse(t, "Fl#61teDecode", pdfWithDicts("", plain, "/Filter /Fl#61teDecode", js), 1<<20)
+	mustRefuse(t, "#46lateDecode array", pdfWithDicts("", plain, "/Filter [ /#46lateDecode ]", js), 1<<20)
+	got, err := textextract.PDF(pdfWithDicts("/Filter /Fl#61teDecode", zlibStream(t, "BT (seen) Tj ET")), 1<<20)
+	if err != nil || got != "seen" {
+		t.Fatalf("escaped flate text: %q %v", got, err)
+	}
+}
+
+// Filters whose text the scan cannot read, unknown filters and an indirect
+// /Filter refuse the file.
+func TestPDFUnreadableFiltersRefused(t *testing.T) {
+	text := zlibStream(t, "BT (fine) Tj ET")
+	for _, f := range []string{
+		"/Filter /ASCIIHexDecode", "/Filter /AHx", "/Filter /ASCII85Decode", "/Filter /A85",
+		"/Filter /LZWDecode", "/Filter /LZW", "/Filter /RunLengthDecode", "/Filter /Crypt",
+		"/Filter [/ASCII85Decode /FlateDecode]", "/Filter [/FlateDecode /LZWDecode]",
+		"/Filter /Unknown", "/Filter 7 0 R", "/Filter [/DCTDecode 7 0 R]", "/Filter [/DCTDecode",
+	} {
+		mustRefuse(t, f, pdfWithDicts("/Filter /FlateDecode", text, f, "4A617661"), 1<<20)
+	}
+	// A decoy image filter cannot make an indirectly filtered stream skippable.
+	mustRefuse(t, "decoy", pdfWithDicts("/X /DCTDecode /Filter 7 0 R", text), 1<<20)
+}
+
+// A "stream" keyword inside a string must not hide a real Flate stream.
+func TestPDFFakeStreamKeywordRefused(t *testing.T) {
+	js := hiddenStream(t, "<< /S /JavaScript >>")
+	text := zlibStream(t, "BT (fine) Tj ET")
+	raw := []byte("%PDF-1.4\n0 0 obj << /Filter /FlateDecode >> stream\n" + text + "\nendstream endobj\n1 0 obj (x stream\n) endobj 2 0 obj << /Filter /FlateDecode >> stream\n" + js + "\nendstream endobj\n")
+	mustRefuse(t, "fake keyword", raw, 1<<20)
+}
+
+// Many streams cost bounded time and are refused past the cap.
+func TestPDFStreamCountBounded(t *testing.T) {
+	small := zlibStream(t, "BT (x) Tj ET")
+	var pairs []string
+	for i := 0; i < 1100; i++ {
+		pairs = append(pairs, "/Filter /FlateDecode", small)
+	}
+	mustRefuse(t, "too many streams", pdfWithDicts(pairs...), 1<<20)
+	if _, err := textextract.PDF(pdfWithDicts(pairs[:2*1000]...), 1<<20); err != nil {
+		t.Fatalf("1000 streams refused: %v", err)
+	}
+
+	start := time.Now()
+	var b strings.Builder
+	b.WriteString("%PDF-1.4\nBT (x) Tj ET\n")
+	for b.Len() < 1<<20-32 {
+		b.WriteString("stream\nendstream\n")
+	}
+	mustRefuse(t, "empty pairs", []byte(b.String()), 1<<20)
+	near := zlibStream(t, strings.Repeat("a", 2000))
+	pairs = pairs[:0]
+	for i := 0; i < 500; i++ {
+		pairs = append(pairs, "/Filter /FlateDecode", near[:len(near)-6])
+	}
+	mustRefuse(t, "failing streams", pdfWithDicts(pairs...), 1<<20)
+	if d := time.Since(start); d > time.Second {
+		t.Fatalf("too slow: %v", d)
 	}
 }
 
@@ -184,6 +324,7 @@ func TestPDFMalformedNeverPanics(t *testing.T) {
 func FuzzPDF(f *testing.F) {
 	f.Add([]byte("%PDF-1.4\nBT [(Hel) -3 (lo)] TJ <4869> Tj (a\\(b\\)) Tj ET"))
 	f.Add([]byte("%PDF-1.4\n/FlateDecode stream\nx\x9c\x03\x00\x00\x00\x00\x01endstream"))
+	f.Add([]byte("%PDF-1.4\n<< /Filter [/Fl#61teDecode /DCTDecode] >> stream\nx\x9c\x03\x00\x00\x00\x00\x01endstream << >> stream\nBT (a) Tj ET endstream"))
 	f.Fuzz(func(t *testing.T, raw []byte) {
 		got, _ := textextract.PDF(raw, 256)
 		if len(got) > 256 {
