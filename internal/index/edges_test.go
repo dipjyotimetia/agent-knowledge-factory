@@ -2,6 +2,8 @@ package index_test
 
 import (
 	"context"
+	"errors"
+	"sync"
 	"testing"
 
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/index"
@@ -152,5 +154,84 @@ func TestEdgesAreWorkspaceIsolated(t *testing.T) {
 	}
 	if n := edgesOf(t, admin, ws, "sha-a"); n != 1 {
 		t.Fatalf("edges = %d", n)
+	}
+}
+
+func neighbourQuery(seeds ...string) index.SectionQuery {
+	q := ledgerQuery()
+	q.Mode, q.URIs, q.Kinds = "neighbours", seeds, []string{"links-to", "implements", "reads", "shares-entity", "supersedes"}
+	return q
+}
+
+// A neighbours read follows the seed's edges to items of the same revision
+// and says how it got there. It never returns the seed itself.
+func TestNeighbourReadFollowsEdges(t *testing.T) {
+	_, app, ws := snapWorkspace(t)
+	ctx := context.Background()
+	svc := index.NewFixture(app)
+	if err := svc.Reindex(ctx, ws, "sha-a", edgeTree(t, "Ledger a")); err != nil {
+		t.Fatal(err)
+	}
+	pool, err := svc.Published().SectionPool(ctx, ws, "", neighbourQuery("kb://snap/a"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(pool.Hits) != 1 || pool.Hits[0].URI != "kb://snap/b" || len(pool.Hits[0].Via) != 1 {
+		t.Fatalf("pool = %+v", pool.Hits)
+	}
+	via := pool.Hits[0].Via[0]
+	if via.Seed != "kb://snap/a" || via.SeedSection == "" || len(via.Kinds) != 1 || via.Kinds[0] != "links-to" {
+		t.Fatalf("via = %+v", via)
+	}
+	// Supersedes is never followed, and a kind not asked for is not either.
+	q := neighbourQuery("kb://snap/a")
+	q.Kinds = []string{"supersedes", "reads"}
+	if pool, err := svc.Published().SectionPool(ctx, ws, "", q); err != nil || len(pool.Hits) != 0 {
+		t.Fatalf("unasked kinds followed: %+v %v", pool.Hits, err)
+	}
+	// b links back to a, its own seed: a cycle adds nothing at depth 2.
+	q = neighbourQuery("kb://snap/a")
+	q.Depth = 2
+	if pool, err := svc.Published().SectionPool(ctx, ws, "", q); err != nil || len(pool.Hits) != 1 || pool.Hits[0].URI != "kb://snap/b" {
+		t.Fatalf("depth 2 with a cycle: %+v %v", pool.Hits, err)
+	}
+}
+
+// A neighbours read is answered from one snapshot like every section read: a
+// promotion that commits during it is not seen, and the next read with the
+// old session fails with revision_changed.
+func TestNeighbourReadIsOneSnapshotWhilePointerMoves(t *testing.T) {
+	_, app, ws := snapWorkspace(t)
+	ctx := context.Background()
+	svc := index.NewFixture(app)
+	if err := svc.Reindex(ctx, ws, "sha-a", edgeTree(t, "Ledger a")); err != nil {
+		t.Fatal(err)
+	}
+	mover := index.NewFixture(app)
+	if err := mover.Stage(ctx, ws, "sha-b", snapTree(t, map[string]string{
+		"a.md": snapPage("Ledger a2", "The ledger rule is in [c](c.md)."),
+		"c.md": snapPage("Ledger c", "Retry the ledger once."),
+	})); err != nil {
+		t.Fatal(err)
+	}
+	var once sync.Once
+	var promoteErr error
+	index.SetAfterEnter(svc, func() {
+		once.Do(func() { promoteErr = mover.Promote(ctx, ws, "sha-b") })
+	})
+	pool, err := svc.Published().SectionPool(ctx, ws, "sha:sha-a", neighbourQuery("kb://snap/a"))
+	if err != nil || promoteErr != nil {
+		t.Fatalf("pinned neighbour read: %v %v", err, promoteErr)
+	}
+	if pool.Release.SHA != "sha-a" || len(pool.Hits) != 1 || pool.Hits[0].URI != "kb://snap/b" || pool.Hits[0].Revision != "sha-a" {
+		t.Fatalf("a pinned neighbour read mixed releases: %+v", pool)
+	}
+	index.SetAfterEnter(svc, nil)
+	if _, err := svc.Published().SectionPool(ctx, ws, "sha:sha-a", neighbourQuery("kb://snap/a")); !errors.Is(err, index.ErrRevisionChanged) {
+		t.Fatalf("a stale session after the move: %v", err)
+	}
+	fresh, err := svc.Published().SectionPool(ctx, ws, "", neighbourQuery("kb://snap/a"))
+	if err != nil || len(fresh.Hits) != 1 || fresh.Hits[0].URI != "kb://snap/c" || fresh.Hits[0].Revision != "sha-b" {
+		t.Fatalf("fresh read = %+v %v", fresh.Hits, err)
 	}
 }
