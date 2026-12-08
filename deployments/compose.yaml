@@ -61,11 +61,14 @@ services:
     ports:
       - "127.0.0.1:8088:8080"
 
+  # factoryd dials Temporal at start and exits if it cannot. auto-setup takes
+  # a while on a cold start, so the restart policy retries until it answers.
   factoryd:
     build:
       context: ..
       dockerfile: deployments/Dockerfile
     working_dir: /workspace
+    restart: unless-stopped
     depends_on:
       postgres:
         condition: service_healthy
@@ -126,6 +129,9 @@ services:
       dockerfile: deployments/Dockerfile
     working_dir: /workspace
     entrypoint: ["/factory-worker"]
+    # The worker retries an unreachable Postgres or Temporal itself; the
+    # restart policy covers an exit during a cold start.
+    restart: unless-stopped
     depends_on:
       postgres:
         condition: service_healthy
@@ -134,6 +140,11 @@ services:
     environment:
       AKF_DATABASE_URL: postgres://akf_app:akf@postgres:5432/akf?sslmode=disable
       AKF_DEV: "1"
+      # Local only, and accepted only with AKF_DEV: skip the default-branch
+      # ruleset check, which needs a GitHub App. Without GITHUB_APP_* the
+      # worker still becomes ready, but publication cannot read the knowledge
+      # repository (docs/runbooks/local-development.md).
+      AKF_REQUIRE_BRANCH_RULESET: "0"
       AKF_WORKSPACE_ID: banking-demo
       AKF_CONFIG: /workspace/examples/banking/config.yaml
       TEMPORAL_ADDRESS: temporal:7233
