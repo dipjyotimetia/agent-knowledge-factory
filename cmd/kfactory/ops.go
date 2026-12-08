@@ -1,9 +1,11 @@
 package main
 
 import (
-	"context"
+	"errors"
 	"fmt"
 
+	"github.com/dipjyotimetia/agent-knowledge-factory/internal/storage/postgres"
+	"github.com/jackc/pgx/v5"
 	"github.com/spf13/cobra"
 )
 
@@ -17,16 +19,23 @@ func newRetain() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			svc, _, err := openIndex(configPath, workspace)
+			ctx := cmd.Context()
+			svc, _, err := openIndex(ctx, configPath, workspace)
 			if err != nil {
 				return err
 			}
 			defer svc.DB.Close()
 			svc.DB.Retention = cfg.Retention.Policy()
-			if err := svc.DB.EnforceRetention(context.Background(), id); err != nil {
-				return err
+			if err := svc.DB.EnforceRetention(ctx, id); err != nil {
+				return fmt.Errorf("enforce retention: %w", err)
 			}
-			if hold, err := svc.DB.GetLegalHold(context.Background(), id); err == nil && hold.Active {
+			hold, err := svc.DB.GetLegalHold(ctx, id)
+			switch {
+			case errors.Is(err, postgres.ErrNotFound), errors.Is(err, pgx.ErrNoRows):
+				// No workspace row means no hold to report.
+			case err != nil:
+				return fmt.Errorf("read legal hold: %w", err)
+			case hold.Active:
 				fmt.Fprintln(cmd.OutOrStdout(), "retention suspended: the workspace is under a legal hold")
 				return nil
 			}
@@ -49,14 +58,14 @@ func newExport() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			svc, _, err := openIndex(configPath, workspace)
+			svc, _, err := openIndex(cmd.Context(), configPath, workspace)
 			if err != nil {
 				return err
 			}
 			defer svc.DB.Close()
-			raw, err := svc.DB.Export(context.Background(), id)
+			raw, err := svc.DB.Export(cmd.Context(), id)
 			if err != nil {
-				return err
+				return fmt.Errorf("export: %w", err)
 			}
 			_, err = cmd.OutOrStdout().Write(raw)
 			return err

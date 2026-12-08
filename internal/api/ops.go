@@ -2,7 +2,6 @@ package api
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"net/http"
 	"strconv"
@@ -136,6 +135,9 @@ func (s *Server) showGap(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, gap)
 }
 
+// maxDecisionBody bounds a review decision body.
+const maxDecisionBody = 16 << 10
+
 func (s *Server) decideGap(w http.ResponseWriter, r *http.Request) {
 	principal, ok := auth.FromContext(r.Context())
 	if !ok {
@@ -155,7 +157,9 @@ func (s *Server) decideGap(w http.ResponseWriter, r *http.Request) {
 		MergeSHA string `json:"merge_sha"`
 		Reason   string `json:"reason"`
 	}
-	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 16<<10)).Decode(&body); err != nil {
+	// Lenient on unknown fields: the published request schema does not forbid
+	// them, so a client that sends one must keep working.
+	if err := decodeJSON(w, r, maxDecisionBody, &body, false); err != nil {
 		writeError(w, http.StatusBadRequest, "json rejected")
 		return
 	}

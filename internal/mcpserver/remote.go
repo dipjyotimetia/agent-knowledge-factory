@@ -199,37 +199,37 @@ func tokenInfo(ctx context.Context, v auth.Verified) *sdkauth.TokenInfo {
 }
 
 // Handler serves POST /mcp.
-func (r *Remote) Handler() http.Handler { return http.HandlerFunc(r.serve) }
+func (rm *Remote) Handler() http.Handler { return http.HandlerFunc(rm.serve) }
 
 // MetadataHandler serves the RFC 9728 protected resource metadata. It is
 // public by design and carries no CORS header.
-func (r *Remote) MetadataHandler() http.Handler { return http.HandlerFunc(r.metadata) }
+func (rm *Remote) MetadataHandler() http.Handler { return http.HandlerFunc(rm.metadata) }
 
 // Status reports "enabled" when the endpoint can verify tokens and "degraded"
 // when it cannot (for example the issuer's key set is not loaded). It never
 // carries issuer or key detail.
-func (r *Remote) Status() string {
-	if r.ready != nil && !r.ready() {
+func (rm *Remote) Status() string {
+	if rm.ready != nil && !rm.ready() {
 		return "degraded"
 	}
 	return "enabled"
 }
 
 // Stats returns request counts by outcome. The outcomes are a fixed small set.
-func (r *Remote) Stats() map[string]int64 {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	out := make(map[string]int64, len(r.outcomes))
-	for k, v := range r.outcomes {
+func (rm *Remote) Stats() map[string]int64 {
+	rm.mu.Lock()
+	defer rm.mu.Unlock()
+	out := make(map[string]int64, len(rm.outcomes))
+	for k, v := range rm.outcomes {
 		out[k] = v
 	}
 	return out
 }
 
-func (r *Remote) count(outcome string) {
-	r.mu.Lock()
-	r.outcomes[outcome]++
-	r.mu.Unlock()
+func (rm *Remote) count(outcome string) {
+	rm.mu.Lock()
+	rm.outcomes[outcome]++
+	rm.mu.Unlock()
 }
 
 type reqState struct {
@@ -240,15 +240,15 @@ type reqState struct {
 	tool     string
 }
 
-func (r *Remote) serve(w http.ResponseWriter, req *http.Request) {
-	start := r.now()
+func (rm *Remote) serve(w http.ResponseWriter, req *http.Request) {
+	start := rm.now()
 	st := &reqState{id: uuid.NewString(), outcome: "ok"}
 	w.Header().Set("X-Request-Id", st.id)
 	w.Header().Set("Cache-Control", "no-store")
 	rec := &recorder{ResponseWriter: w, status: http.StatusOK}
 	defer func() {
-		r.count(st.outcome)
-		attrs := []any{"request_id", st.id, "outcome", st.outcome, "status", rec.status, "http_method", req.Method, "ms", r.now().Sub(start).Milliseconds()}
+		rm.count(st.outcome)
+		attrs := []any{"request_id", st.id, "outcome", st.outcome, "status", rec.status, "http_method", req.Method, "ms", rm.now().Sub(start).Milliseconds()}
 		if st.identity != nil {
 			attrs = append(attrs, "workspace", st.identity.Principal.WorkspaceID, "actor", st.identity.Principal.ActorID)
 		}
@@ -259,28 +259,28 @@ func (r *Remote) serve(w http.ResponseWriter, req *http.Request) {
 			attrs = append(attrs, "tool", st.tool)
 		}
 		if st.outcome == "ok" {
-			r.log.Info("mcp request", attrs...)
+			rm.log.Info("mcp request", attrs...)
 		} else {
-			r.log.Warn("mcp request", attrs...)
+			rm.log.Warn("mcp request", attrs...)
 		}
 	}()
-	r.handle(rec, req, st)
+	rm.handle(rec, req, st)
 }
 
-func (r *Remote) handle(w *recorder, req *http.Request, st *reqState) {
-	if !r.hostAllowed(req) {
-		r.deny(w, st, http.StatusForbidden, "host", "forbidden", "the request was refused")
+func (rm *Remote) handle(w *recorder, req *http.Request, st *reqState) {
+	if !rm.hostAllowed(req) {
+		rm.deny(w, st, http.StatusForbidden, "host", "forbidden", "the request was refused")
 		return
 	}
-	if !r.originAllowed(req) {
-		r.deny(w, st, http.StatusForbidden, "origin", "forbidden", "the request was refused")
+	if !rm.originAllowed(req) {
+		rm.deny(w, st, http.StatusForbidden, "origin", "forbidden", "the request was refused")
 		return
 	}
-	if !r.transportSecure(req) {
-		r.deny(w, st, http.StatusForbidden, "transport", "forbidden", "the request was refused")
+	if !rm.transportSecure(req) {
+		rm.deny(w, st, http.StatusForbidden, "transport", "forbidden", "the request was refused")
 		return
 	}
-	verified, ok := r.authenticate(w, req, st)
+	verified, ok := rm.authenticate(w, req, st)
 	if !ok {
 		return
 	}
@@ -289,68 +289,68 @@ func (r *Remote) handle(w *recorder, req *http.Request, st *reqState) {
 		// No standalone event stream and no session to delete: the endpoint is
 		// request/response only (ADR 0007), so there is nothing to resume.
 		w.Header().Set("Allow", http.MethodPost)
-		r.deny(w, st, http.StatusMethodNotAllowed, "method", "method_not_allowed", "only POST is supported")
+		rm.deny(w, st, http.StatusMethodNotAllowed, "method", "method_not_allowed", "only POST is supported")
 		return
 	}
 	if req.Header.Get("Mcp-Session-Id") != "" {
 		// The server issues no session. A session id is not accepted as, or in
 		// addition to, authentication.
-		r.deny(w, st, http.StatusNotFound, "session", "session_not_found", "session not found")
+		rm.deny(w, st, http.StatusNotFound, "session", "session_not_found", "session not found")
 		return
 	}
 	if mediaType(req.Header.Get("Content-Type")) != "application/json" {
-		r.deny(w, st, http.StatusUnsupportedMediaType, "content_type", "unsupported_media_type", "Content-Type must be application/json")
+		rm.deny(w, st, http.StatusUnsupportedMediaType, "content_type", "unsupported_media_type", "Content-Type must be application/json")
 		return
 	}
-	if req.ContentLength > r.maxBytes {
-		r.deny(w, st, http.StatusRequestEntityTooLarge, "too_large", "payload_too_large", "the request body is too large")
+	if req.ContentLength > rm.maxBytes {
+		rm.deny(w, st, http.StatusRequestEntityTooLarge, "too_large", "payload_too_large", "the request body is too large")
 		return
 	}
-	ctx, cancel := context.WithTimeout(req.Context(), r.timeout)
+	ctx, cancel := context.WithTimeout(req.Context(), rm.timeout)
 	defer cancel()
-	_ = http.NewResponseController(w).SetReadDeadline(r.now().Add(r.timeout))
-	body, err := io.ReadAll(http.MaxBytesReader(w, req.Body, r.maxBytes))
+	_ = http.NewResponseController(w).SetReadDeadline(rm.now().Add(rm.timeout))
+	body, err := io.ReadAll(http.MaxBytesReader(w, req.Body, rm.maxBytes))
 	var tooLarge *http.MaxBytesError
 	switch {
 	case errors.As(err, &tooLarge):
-		r.deny(w, st, http.StatusRequestEntityTooLarge, "too_large", "payload_too_large", "the request body is too large")
+		rm.deny(w, st, http.StatusRequestEntityTooLarge, "too_large", "payload_too_large", "the request body is too large")
 		return
 	case err != nil:
-		r.deny(w, st, http.StatusBadRequest, "bad_request", "invalid_request", "the request body could not be read")
+		rm.deny(w, st, http.StatusBadRequest, "bad_request", "invalid_request", "the request body could not be read")
 		return
 	}
 	call, err := inspect(body)
 	if err != nil {
-		r.deny(w, st, http.StatusBadRequest, "bad_request", "invalid_request", "the request is not a single JSON-RPC message")
+		rm.deny(w, st, http.StatusBadRequest, "bad_request", "invalid_request", "the request is not a single JSON-RPC message")
 		return
 	}
 	st.rpc, st.tool = call.method, call.tool
 	if call.counted {
 		key := rateKey(verified)
-		if wait, ok := r.limit.Allow(key); !ok {
+		if wait, ok := rm.limit.Allow(key); !ok {
 			w.Header().Set("Retry-After", strconv.Itoa(ratelimit.RetryAfterSeconds(wait)))
-			r.deny(w, st, http.StatusTooManyRequests, "rate_limited", "rate_limited", "the tool call quota is exhausted")
+			rm.deny(w, st, http.StatusTooManyRequests, "rate_limited", "rate_limited", "the tool call quota is exhausted")
 			return
 		}
-		if r.sharedLimit != nil {
-			if wait, ok := r.sharedLimit.Allow(key); !ok {
+		if rm.sharedLimit != nil {
+			if wait, ok := rm.sharedLimit.Allow(key); !ok {
 				w.Header().Set("Retry-After", strconv.Itoa(ratelimit.RetryAfterSeconds(wait)))
-				r.deny(w, st, http.StatusTooManyRequests, "rate_limited", "rate_limited", "the request quota for this credential is exhausted")
+				rm.deny(w, st, http.StatusTooManyRequests, "rate_limited", "rate_limited", "the request quota for this credential is exhausted")
 				return
 			}
 		}
-		release, ok := r.inflight.Acquire(key)
+		release, ok := rm.inflight.Acquire(key)
 		if !ok {
 			w.Header().Set("Retry-After", "1")
-			r.deny(w, st, http.StatusTooManyRequests, "busy", "too_many_requests", "too many calls in flight")
+			rm.deny(w, st, http.StatusTooManyRequests, "busy", "too_many_requests", "too many calls in flight")
 			return
 		}
 		defer release()
-		if r.sharedInflight != nil {
-			releaseShared, ok := r.sharedInflight.Acquire(key)
+		if rm.sharedInflight != nil {
+			releaseShared, ok := rm.sharedInflight.Acquire(key)
 			if !ok {
 				w.Header().Set("Retry-After", "1")
-				r.deny(w, st, http.StatusTooManyRequests, "busy", "too_many_requests", "too many calls in flight")
+				rm.deny(w, st, http.StatusTooManyRequests, "busy", "too_many_requests", "too many calls in flight")
 				return
 			}
 			defer releaseShared()
@@ -360,7 +360,7 @@ func (r *Remote) handle(w *recorder, req *http.Request, st *reqState) {
 	req = req.WithContext(context.WithValue(ctx, verifiedKey{}, verified))
 	// The SDK handler runs only here: after origin, host, transport, method,
 	// authentication, quota and size checks.
-	r.sdk.ServeHTTP(w, req)
+	rm.sdk.ServeHTTP(w, req)
 	switch {
 	case w.status == http.StatusRequestEntityTooLarge:
 		st.outcome = "too_large"
@@ -372,38 +372,38 @@ func (r *Remote) handle(w *recorder, req *http.Request, st *reqState) {
 }
 
 // InFlight is the number of tool calls currently running across all actors.
-func (r *Remote) InFlight() int { return r.inflight.Total() }
+func (rm *Remote) InFlight() int { return rm.inflight.Total() }
 
 // authenticate verifies the bearer credential. A request without one, with an
 // unacceptable one, or with one that grants no known scope never reaches the
 // SDK.
-func (r *Remote) authenticate(w *recorder, req *http.Request, st *reqState) (auth.Verified, bool) {
+func (rm *Remote) authenticate(w *recorder, req *http.Request, st *reqState) (auth.Verified, bool) {
 	fields := strings.Fields(req.Header.Get("Authorization"))
 	if len(fields) != 2 || !strings.EqualFold(fields[0], "Bearer") {
-		r.challenge(w, st, "", "unauthenticated", "authentication required")
+		rm.challenge(w, st, "", "unauthenticated", "authentication required")
 		return auth.Verified{}, false
 	}
-	verified, err := r.verifier.VerifyBearer(req.Context(), fields[1])
+	verified, err := rm.verifier.VerifyBearer(req.Context(), fields[1])
 	switch {
 	case errors.Is(err, auth.ErrAuthUnavailable):
 		w.Header().Set("Retry-After", "5")
-		r.deny(w, st, http.StatusServiceUnavailable, "auth_unavailable", "authorization_unavailable", "authorization is temporarily unavailable")
+		rm.deny(w, st, http.StatusServiceUnavailable, "auth_unavailable", "authorization_unavailable", "authorization is temporarily unavailable")
 		return auth.Verified{}, false
 	case err != nil:
-		r.log.Debug("mcp token rejected", "request_id", st.id, "reason", auth.Reason(err))
-		r.challenge(w, st, "invalid_token", "unauthenticated", "the access token was not accepted")
+		rm.log.Debug("mcp token rejected", "request_id", st.id, "reason", auth.Reason(err))
+		rm.challenge(w, st, "invalid_token", "unauthenticated", "the access token was not accepted")
 		return auth.Verified{}, false
 	}
 	if verified.Principal.WorkspaceID == "" || verified.Principal.Role != auth.RoleAgent {
-		r.deny(w, st, http.StatusForbidden, "forbidden", "forbidden", "this credential may not use the MCP surface")
+		rm.deny(w, st, http.StatusForbidden, "forbidden", "forbidden", "this credential may not use the MCP surface")
 		return auth.Verified{}, false
 	}
-	if err := workspace.Allows(r.boundWorkspace, verified.Principal.WorkspaceID); err != nil {
-		r.deny(w, st, http.StatusForbidden, "workspace_refused", "workspace_refused", "this process serves a different workspace")
+	if err := workspace.Allows(rm.boundWorkspace, verified.Principal.WorkspaceID); err != nil {
+		rm.deny(w, st, http.StatusForbidden, "workspace_refused", "workspace_refused", "this process serves a different workspace")
 		return auth.Verified{}, false
 	}
 	if len(verified.Scopes) == 0 {
-		r.challenge(w, st, "insufficient_scope", "insufficient_scope", "the token grants no scope this service accepts")
+		rm.challenge(w, st, "insufficient_scope", "insufficient_scope", "the token grants no scope this service accepts")
 		return auth.Verified{}, false
 	}
 	return verified, true
@@ -412,15 +412,15 @@ func (r *Remote) authenticate(w *recorder, req *http.Request, st *reqState) (aut
 // challenge answers 401 (or 403 for a scope failure) with an RFC 6750 /
 // RFC 9728 WWW-Authenticate header. Static development tokens get a plain
 // Bearer challenge: they are not an OAuth profile and advertise no metadata.
-func (r *Remote) challenge(w *recorder, st *reqState, errCode, code, message string) {
+func (rm *Remote) challenge(w *recorder, st *reqState, errCode, code, message string) {
 	params := []string{}
-	if r.oauthMode {
-		params = append(params, fmt.Sprintf("resource_metadata=%q", r.metaURL))
+	if rm.oauthMode {
+		params = append(params, fmt.Sprintf("resource_metadata=%q", rm.metaURL))
 	}
 	if errCode != "" {
 		params = append(params, fmt.Sprintf("error=%q", errCode))
 	}
-	if r.oauthMode {
+	if rm.oauthMode {
 		params = append(params, fmt.Sprintf("scope=%q", strings.Join(config.MCPScopes(), " ")))
 	}
 	challenge := "Bearer"
@@ -432,20 +432,20 @@ func (r *Remote) challenge(w *recorder, st *reqState, errCode, code, message str
 	if errCode == "insufficient_scope" {
 		status = http.StatusForbidden
 	}
-	r.deny(w, st, status, code, code, message)
+	rm.deny(w, st, status, code, code, message)
 }
 
 // deny writes the coded error shape. The message is fixed text and never echoes
 // input.
-func (r *Remote) deny(w http.ResponseWriter, st *reqState, status int, outcome, code, message string) {
+func (rm *Remote) deny(w http.ResponseWriter, st *reqState, status int, outcome, code, message string) {
 	st.outcome = outcome
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(status)
 	_ = json.NewEncoder(w).Encode(map[string]string{"code": code, "message": message, "request_id": st.id})
 }
 
-func (r *Remote) metadata(w http.ResponseWriter, req *http.Request) {
-	if !r.oauthMode || !r.hostAllowed(req) {
+func (rm *Remote) metadata(w http.ResponseWriter, req *http.Request) {
+	if !rm.oauthMode || !rm.hostAllowed(req) {
 		http.NotFound(w, req)
 		return
 	}
@@ -457,24 +457,24 @@ func (r *Remote) metadata(w http.ResponseWriter, req *http.Request) {
 	w.Header().Set("Content-Type", "application/json")
 	w.Header().Set("Cache-Control", "public, max-age=300")
 	_ = json.NewEncoder(w).Encode(map[string]any{
-		"resource":                 r.cfg.Resource(),
-		"authorization_servers":    []string{r.cfg.Auth.Issuer},
+		"resource":                 rm.cfg.Resource(),
+		"authorization_servers":    []string{rm.cfg.Auth.Issuer},
 		"scopes_supported":         config.MCPScopes(),
 		"bearer_methods_supported": []string{"header"},
 		"resource_name":            "Agent Knowledge Factory",
 	})
 }
 
-func (r *Remote) hostAllowed(req *http.Request) bool {
-	_, ok := r.hosts[r.normHost(req.Host)]
+func (rm *Remote) hostAllowed(req *http.Request) bool {
+	_, ok := rm.hosts[rm.normHost(req.Host)]
 	return ok
 }
 
 // normHost lowercases a Host value and drops the default port of the public
 // scheme so "example.com" and "example.com:443" compare equal.
-func (r *Remote) normHost(host string) string {
+func (rm *Remote) normHost(host string) string {
 	host = strings.ToLower(host)
-	if r.scheme == "https" {
+	if rm.scheme == "https" {
 		return strings.TrimSuffix(host, ":443")
 	}
 	return strings.TrimSuffix(host, ":80")
@@ -483,7 +483,7 @@ func (r *Remote) normHost(host string) string {
 // originAllowed applies the MCP DNS-rebinding rule: a request that carries an
 // Origin must carry an allowlisted one. A request with no Origin is not from a
 // browser and is allowed. Loopback origins are accepted only under AKF_DEV=1.
-func (r *Remote) originAllowed(req *http.Request) bool {
+func (rm *Remote) originAllowed(req *http.Request) bool {
 	origins := req.Header.Values("Origin")
 	if len(origins) == 0 {
 		return true
@@ -492,10 +492,10 @@ func (r *Remote) originAllowed(req *http.Request) bool {
 		return false
 	}
 	origin := strings.ToLower(origins[0])
-	if _, ok := r.origins[origin]; ok {
+	if _, ok := rm.origins[origin]; ok {
 		return true
 	}
-	if !r.dev {
+	if !rm.dev {
 		return false
 	}
 	u, err := url.Parse(origin)
@@ -512,8 +512,8 @@ func isLoopback(host string) bool {
 
 // transportSecure requires TLS. Behind a reverse proxy the connection must come
 // from a configured proxy, and only then is X-Forwarded-Proto believed.
-func (r *Remote) transportSecure(req *http.Request) bool {
-	switch r.cfg.TLS.Mode {
+func (rm *Remote) transportSecure(req *http.Request) bool {
+	switch rm.cfg.TLS.Mode {
 	case config.MCPTLSServer:
 		return req.TLS != nil
 	case config.MCPTLSProxy:
@@ -530,7 +530,7 @@ func (r *Remote) transportSecure(req *http.Request) bool {
 		}
 		addr = addr.Unmap()
 		trusted := false
-		for _, prefix := range r.proxies {
+		for _, prefix := range rm.proxies {
 			trusted = trusted || prefix.Contains(addr)
 		}
 		protos := req.Header.Values("X-Forwarded-Proto")
@@ -538,7 +538,7 @@ func (r *Remote) transportSecure(req *http.Request) bool {
 	}
 	// No TLS configured is accepted only for loopback development, which
 	// config validation already restricted.
-	return r.dev
+	return rm.dev
 }
 
 func mediaType(v string) string {

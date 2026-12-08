@@ -2,6 +2,7 @@ package akfsource
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"sync"
 	"time"
@@ -50,7 +51,7 @@ var (
 // "github". An empty name is refused.
 func Register(provider string, build Builder) error {
 	if provider == "" || build == nil {
-		return fmt.Errorf("connector provider is incomplete")
+		return errors.New("connector provider is incomplete")
 	}
 	regMu.Lock()
 	defer regMu.Unlock()

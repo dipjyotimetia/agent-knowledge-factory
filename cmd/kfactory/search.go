@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 
@@ -24,7 +25,7 @@ func newSearch() *cobra.Command {
 		Short: "Search the published knowledge index",
 		Args:  cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			svc, id, err := openIndex(configPath, workspace)
+			svc, id, err := openIndex(cmd.Context(), configPath, workspace)
 			if err != nil {
 				return err
 			}
@@ -92,16 +93,16 @@ func newIndexCmd() *cobra.Command {
 	return cmd
 }
 
-func openIndex(configPath, workspace string) (*index.Service, string, error) {
+func openIndex(ctx context.Context, configPath, workspace string) (*index.Service, string, error) {
 	if configPath == "" {
 		configPath = os.Getenv("AKF_CONFIG")
 	}
 	cfg, err := config.Load(configPath, os.Getenv)
 	if err != nil {
-		return nil, "", err
+		return nil, "", fmt.Errorf("load config: %w", err)
 	}
 	if err := audit.Setup(audit.KeyConfig(cfg.Audit), os.Getenv); err != nil {
-		return nil, "", err
+		return nil, "", fmt.Errorf("audit key: %w", err)
 	}
 	id := workspace
 	if id == "" {
@@ -115,16 +116,16 @@ func openIndex(configPath, workspace string) (*index.Service, string, error) {
 		dsn = cfg.InstallerDatabaseURL
 	}
 	if dsn == "" {
-		return nil, "", fmt.Errorf("set AKF_DATABASE_URL")
+		return nil, "", errors.New("set AKF_DATABASE_URL")
 	}
-	db, err := postgres.Open(context.Background(), dsn)
+	db, err := postgres.Open(ctx, dsn)
 	if err != nil {
-		return nil, "", err
+		return nil, "", fmt.Errorf("open database: %w", err)
 	}
 	svc, _, err := retrieval.NewIndex(db, os.Getenv)
 	if err != nil {
 		db.Close()
-		return nil, "", err
+		return nil, "", fmt.Errorf("search configuration: %w", err)
 	}
 	return svc, id, nil
 }

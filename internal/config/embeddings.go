@@ -1,6 +1,7 @@
 package config
 
 import (
+	"errors"
 	"fmt"
 	"strconv"
 	"strings"
@@ -98,45 +99,45 @@ func (e Embeddings) validate() error {
 		return nil
 	case "hash", "openai":
 	default:
-		return fmt.Errorf("embeddings.provider must be hash or openai")
+		return errors.New("embeddings.provider must be hash or openai")
 	}
 	if e.DataPolicy == "" || len(e.DataPolicy) > 64 {
-		return fmt.Errorf("embeddings.data_policy is required when a provider is set")
+		return errors.New("embeddings.data_policy is required when a provider is set")
 	}
 	if e.ModelVersion == "" || len(e.ModelVersion) > 64 {
-		return fmt.Errorf("embeddings.model_version is invalid")
+		return errors.New("embeddings.model_version is invalid")
 	}
 	if e.BatchSize < 1 || e.BatchSize > 64 {
-		return fmt.Errorf("embeddings.batch_size must be from 1 to 64")
+		return errors.New("embeddings.batch_size must be from 1 to 64")
 	}
 	if e.Timeout < time.Second || e.Timeout > 2*time.Minute {
-		return fmt.Errorf("embeddings.timeout must be from 1s to 2m")
+		return errors.New("embeddings.timeout must be from 1s to 2m")
 	}
 	if e.Interval < time.Minute {
-		return fmt.Errorf("embeddings.interval must be at least 1m")
+		return errors.New("embeddings.interval must be at least 1m")
 	}
 	switch e.AuthHeader {
 	case "authorization", "api-key":
 	default:
-		return fmt.Errorf("embeddings.auth_header must be authorization or api-key")
+		return errors.New("embeddings.auth_header must be authorization or api-key")
 	}
 	if e.Provider == "hash" {
 		if e.Dimensions < 1 || e.Dimensions > 4096 {
-			return fmt.Errorf("embeddings.dimensions must be from 1 to 4096")
+			return errors.New("embeddings.dimensions must be from 1 to 4096")
 		}
 		return nil
 	}
 	if e.BaseURL == "" || e.Model == "" {
-		return fmt.Errorf("embeddings.base_url and embeddings.model are required")
+		return errors.New("embeddings.base_url and embeddings.model are required")
 	}
 	if strings.Contains(e.BaseURL, "@") || strings.Contains(strings.ToLower(e.BaseURL), "api_key=") {
-		return fmt.Errorf("embeddings.base_url must not carry credentials")
+		return errors.New("embeddings.base_url must not carry credentials")
 	}
 	if err := secretref.Validate(e.CredentialRef, secretref.SchemeEnv, secretref.SchemeFile); err != nil {
-		return fmt.Errorf("embeddings.credential_ref must be env:NAME or file:/absolute/path")
+		return errors.New("embeddings.credential_ref must be env:NAME or file:/absolute/path")
 	}
 	if e.Dimensions < 1 || e.Dimensions > 4096 {
-		return fmt.Errorf("embeddings.dimensions must be from 1 to 4096")
+		return errors.New("embeddings.dimensions must be from 1 to 4096")
 	}
 	return nil
 }

@@ -3,7 +3,7 @@ package akfsource
 import (
 	"fmt"
 	"regexp"
-	"sort"
+	"slices"
 	"strings"
 )
 
@@ -36,7 +36,7 @@ func NormalizeTags(in []string) []string {
 		seen[tag] = struct{}{}
 		out = append(out, tag)
 	}
-	sort.Strings(out)
+	slices.Sort(out)
 	if len(out) > MaxAuthzTags {
 		return []string{TagACLUnknown}
 	}

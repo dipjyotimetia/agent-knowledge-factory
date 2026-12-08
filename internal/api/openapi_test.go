@@ -10,7 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
-	"sort"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -124,8 +124,8 @@ func TestOpenAPICoversEveryRoute(t *testing.T) {
 			extra = append(extra, r)
 		}
 	}
-	sort.Strings(missing)
-	sort.Strings(extra)
+	slices.Sort(missing)
+	slices.Sort(extra)
 	if len(missing) > 0 {
 		t.Errorf("routes missing from schemas/openapi.yaml: %v", missing)
 	}

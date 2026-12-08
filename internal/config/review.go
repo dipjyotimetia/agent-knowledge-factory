@@ -1,7 +1,7 @@
 package config
 
 import (
-	"fmt"
+	"errors"
 	"regexp"
 	"time"
 )
@@ -36,10 +36,10 @@ func (r Review) Escalation() (time.Duration, error) {
 	}
 	d, err := time.ParseDuration(r.EscalateAfter)
 	if err != nil || d < 0 {
-		return 0, fmt.Errorf("review.escalate_after must be a non-negative duration such as 72h")
+		return 0, errors.New("review.escalate_after must be a non-negative duration such as 72h")
 	}
 	if d > 0 && d < time.Hour {
-		return 0, fmt.Errorf("review.escalate_after must be at least 1h")
+		return 0, errors.New("review.escalate_after must be at least 1h")
 	}
 	return d, nil
 }
@@ -51,19 +51,19 @@ func (r Review) Validate() error {
 		return err
 	}
 	if d == 0 && (len(r.Reviewers) > 0 || len(r.TeamReviewers) > 0) {
-		return fmt.Errorf("review.reviewers and review.team_reviewers need review.escalate_after")
+		return errors.New("review.reviewers and review.team_reviewers need review.escalate_after")
 	}
 	if len(r.Reviewers)+len(r.TeamReviewers) > 15 {
-		return fmt.Errorf("review allows at most 15 reviewers and teams in total")
+		return errors.New("review allows at most 15 reviewers and teams in total")
 	}
 	for _, login := range r.Reviewers {
 		if !reviewerLogin.MatchString(login) {
-			return fmt.Errorf("review.reviewers entries must be GitHub logins")
+			return errors.New("review.reviewers entries must be GitHub logins")
 		}
 	}
 	for _, team := range r.TeamReviewers {
 		if !reviewerTeam.MatchString(team) {
-			return fmt.Errorf("review.team_reviewers entries must be GitHub team slugs")
+			return errors.New("review.team_reviewers entries must be GitHub team slugs")
 		}
 	}
 	return nil

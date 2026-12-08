@@ -271,7 +271,11 @@ func (c *Client) Context(ctx context.Context, req ContextRequest) (*ContextBundl
 // gap. To make a repeat from your own code safe, set it yourself.
 func (c *Client) ReportGap(ctx context.Context, report GapReport) (*Gap, error) {
 	if report.ClientEventID == "" {
-		report.ClientEventID = "sdk-" + randomID()
+		id, err := randomID(OpReportGap)
+		if err != nil {
+			return nil, err
+		}
+		report.ClientEventID = "sdk-" + id
 	}
 	var out Gap
 	if err := c.call(ctx, OpReportGap, true, report, &out); err != nil {
@@ -353,10 +357,12 @@ func (c *Client) SubmitEvents(ctx context.Context, events []Event) (*EventsResul
 	return &out, nil
 }
 
-func randomID() string {
+// randomID returns 24 random hex characters. A failing system random source
+// is reported as an error of op rather than a panic in the caller's process.
+func randomID(op Op) (string, error) {
 	var b [12]byte
 	if _, err := rand.Read(b[:]); err != nil {
-		panic("akf: no randomness: " + err.Error())
+		return "", &Error{Op: string(op), Code: "internal", Message: "no system randomness for a generated id", cause: err}
 	}
-	return hex.EncodeToString(b[:])
+	return hex.EncodeToString(b[:]), nil
 }

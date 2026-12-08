@@ -30,10 +30,10 @@ func newCurate() *cobra.Command {
 				return investigation.ErrMismatch
 			}
 			if cfg.DatabaseURL == "" {
-				return fmt.Errorf("AKF_DATABASE_URL is required to queue investigations")
+				return errors.New("AKF_DATABASE_URL is required to queue investigations")
 			}
 			if os.Getenv("AKF_PAUSE_INTAKE") == "1" {
-				return fmt.Errorf("investigation intake is paused")
+				return errors.New("investigation intake is paused")
 			}
 			ctx := cmd.Context()
 			db, err := postgres.Open(ctx, cfg.DatabaseURL)
@@ -59,7 +59,7 @@ func newCurate() *cobra.Command {
 				return nil
 			}
 			if gapID == "" {
-				return fmt.Errorf("gap id is required")
+				return errors.New("gap id is required")
 			}
 			attempt, err := store.Enqueue(ctx, gapID)
 			if errors.Is(err, investigation.ErrTerminal) {
@@ -108,12 +108,12 @@ func newEval() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			svc, _, err := openIndex(configPath, workspace)
+			svc, _, err := openIndex(cmd.Context(), configPath, workspace)
 			if err != nil {
 				return err
 			}
 			defer svc.DB.Close()
-			report, err := evaluations.RunRetrieval(context.Background(), loaded, func(ctx context.Context, query string) ([]evaluations.Hit, error) {
+			report, err := evaluations.RunRetrieval(cmd.Context(), loaded, func(ctx context.Context, query string) ([]evaluations.Hit, error) {
 				hits, err := svc.Search(ctx, id, query, "", 3)
 				if err != nil {
 					return nil, err
@@ -148,10 +148,10 @@ func loadOps(configPath, workspace string) (config.Config, string, error) {
 	}
 	cfg, err := config.Load(configPath, os.Getenv)
 	if err != nil {
-		return config.Config{}, "", err
+		return config.Config{}, "", fmt.Errorf("load config: %w", err)
 	}
 	if err := audit.Setup(audit.KeyConfig(cfg.Audit), os.Getenv); err != nil {
-		return config.Config{}, "", err
+		return config.Config{}, "", fmt.Errorf("audit key: %w", err)
 	}
 	id := workspace
 	if id == "" {

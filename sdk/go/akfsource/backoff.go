@@ -3,43 +3,35 @@ package akfsource
 import "time"
 
 // BackoffDelay is the wait before a retry of a transport failure. attempt
-// starts at 1. The wait doubles from 100ms and never exceeds max. A
-// non-positive max does not cap.
-func BackoffDelay(attempt int, max time.Duration) time.Duration {
-	if attempt < 0 {
-		attempt = 0
-	}
-	shift := attempt
-	if shift > 6 {
-		shift = 6
-	}
+// starts at 1. The wait doubles from 100ms and never exceeds ceiling. A
+// non-positive ceiling does not cap.
+func BackoffDelay(attempt int, ceiling time.Duration) time.Duration {
+	shift := min(max(attempt, 0), 6)
 	d := time.Duration(1<<shift) * 100 * time.Millisecond
-	if max > 0 && d > max {
-		return max
+	if ceiling > 0 && d > ceiling {
+		return ceiling
 	}
 	return d
 }
 
 // CapWait bounds a provider Retry-After. A non-positive wait becomes zero.
-// A wait above max becomes max. A non-positive max does not cap.
-func CapWait(wait, max time.Duration) time.Duration {
-	if wait < 0 {
-		wait = 0
-	}
-	if max > 0 && wait > max {
-		return max
+// A wait above ceiling becomes ceiling. A non-positive ceiling does not cap.
+func CapWait(wait, ceiling time.Duration) time.Duration {
+	wait = max(wait, 0)
+	if ceiling > 0 && wait > ceiling {
+		return ceiling
 	}
 	return wait
 }
 
 // ClampPage bounds a page size. A non-positive limit becomes def. A limit
-// above max becomes max. A non-positive max does not cap.
-func ClampPage(limit, def, max int) int {
+// above ceiling becomes ceiling. A non-positive ceiling does not cap.
+func ClampPage(limit, def, ceiling int) int {
 	switch {
 	case limit <= 0:
 		return def
-	case max > 0 && limit > max:
-		return max
+	case ceiling > 0 && limit > ceiling:
+		return ceiling
 	default:
 		return limit
 	}

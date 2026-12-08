@@ -408,7 +408,7 @@ func (c Curation) WallTime() (time.Duration, error) {
 	}
 	d, err := time.ParseDuration(c.MaxWallTime)
 	if err != nil || d < time.Second || d > 10*time.Minute {
-		return 0, fmt.Errorf("curation max_wall_time must be a duration between 1s and 10m")
+		return 0, errors.New("curation max_wall_time must be a duration between 1s and 10m")
 	}
 	return d, nil
 }
@@ -421,17 +421,17 @@ func (c Curation) Validate() error {
 	}
 	for _, v := range []int{c.MaxModelCalls, c.MaxSourceFetches, c.MaxTokens, c.MaxToolSteps, c.MaxEvidenceBytes, c.MaxOutputTokens} {
 		if v < 0 {
-			return fmt.Errorf("curation limits must not be negative")
+			return errors.New("curation limits must not be negative")
 		}
 	}
 	if c.Model != nil && c.Model.CredentialRef != "" {
 		if secretref.Validate(c.Model.CredentialRef, modelKeySchemes()...) != nil {
-			return fmt.Errorf("curation.model.credential_ref must be env:NAME or file:/absolute/path")
+			return errors.New("curation.model.credential_ref must be env:NAME or file:/absolute/path")
 		}
 	}
 	for _, prefix := range c.AllowedPaths {
 		if prefix == "" || strings.HasPrefix(prefix, "/") || strings.Contains(prefix, "..") || strings.HasPrefix(prefix, ".") {
-			return fmt.Errorf("curation allowed_paths entries must be clean relative prefixes")
+			return errors.New("curation allowed_paths entries must be clean relative prefixes")
 		}
 	}
 	return nil
@@ -454,7 +454,7 @@ func (c Curation) ReviewWindows() (time.Duration, time.Duration, error) {
 		}
 	}
 	if reminder <= 0 || expiry <= reminder || c.MaxInvestigations < 0 {
-		return 0, 0, fmt.Errorf("invalid investigation limits or review windows")
+		return 0, 0, errors.New("invalid investigation limits or review windows")
 	}
 	return reminder, expiry, nil
 }
@@ -491,13 +491,13 @@ type Experience struct {
 func (e Experience) Validate() error {
 	for _, v := range []int{e.MaxBatchBytes, e.MaxEventsPerBatch, e.RateEventsPerMinute, e.MaxEventsPerRun, e.RetentionDays, e.ReceiptRetentionDays} {
 		if v < 0 {
-			return fmt.Errorf("experience limits must not be negative")
+			return errors.New("experience limits must not be negative")
 		}
 	}
 	if e.ClockSkew != "" {
 		d, err := time.ParseDuration(e.ClockSkew)
 		if err != nil || d < 0 || d > time.Hour {
-			return fmt.Errorf("experience clock_skew must be a duration between 0 and 1h")
+			return errors.New("experience clock_skew must be a duration between 0 and 1h")
 		}
 	}
 	return nil
@@ -527,7 +527,7 @@ func (d DataAccess) Policy() (dataaccess.Policy, error) {
 	if d.ReviewGrace != "" {
 		grace, err := time.ParseDuration(d.ReviewGrace)
 		if err != nil || grace < 24*time.Hour || grace > 8760*time.Hour {
-			return dataaccess.Policy{}, fmt.Errorf("data_access.review_grace must be between 24h and 8760h")
+			return dataaccess.Policy{}, errors.New("data_access.review_grace must be between 24h and 8760h")
 		}
 		pol.ReviewGrace = grace
 	}
@@ -692,13 +692,13 @@ func (l Learning) Validate() error {
 	}
 	interval, window, grace := l.Intervals()
 	if interval < time.Minute || interval > 24*time.Hour {
-		return fmt.Errorf("learning interval must be between 1m and 24h")
+		return errors.New("learning interval must be between 1m and 24h")
 	}
 	if window < time.Hour || window > LearningMaxWindow {
-		return fmt.Errorf("learning window must be between 1h and 720h")
+		return errors.New("learning window must be between 1h and 720h")
 	}
 	if grace < 0 || grace > LearningMaxWindow {
-		return fmt.Errorf("learning expiry_grace must be between 0 and 720h")
+		return errors.New("learning expiry_grace must be between 0 and 720h")
 	}
 	for name, v := range map[string]int{"threshold": l.Threshold, "correction_threshold": l.CorrectionThreshold} {
 		if v != 0 && (v < 2 || v > LearningMaxThreshold) {
@@ -706,7 +706,7 @@ func (l Learning) Validate() error {
 		}
 	}
 	if l.MinDistinctActors < 0 || l.MinDistinctActors > LearningMaxThreshold {
-		return fmt.Errorf("learning min_distinct_actors is out of range")
+		return errors.New("learning min_distinct_actors is out of range")
 	}
 	if l.MaxCandidatesPerScan < 0 || l.MaxCandidatesPerScan > LearningMaxCandidatesPerScan {
 		return fmt.Errorf("learning max_candidates_per_scan must be at most %d", LearningMaxCandidatesPerScan)
@@ -806,13 +806,13 @@ func (g PublicationGitHub) PrivateKey(lookup Lookup) (secretref.Secret, error) {
 // credential reference.
 func (p Publication) Validate() error {
 	if p.GitHub.PrivateKeyRef != "" && secretref.Validate(p.GitHub.PrivateKeyRef, githubKeySchemes()...) != nil {
-		return fmt.Errorf("publication.github.private_key_ref must be env:NAME or file:/absolute/path")
+		return errors.New("publication.github.private_key_ref must be env:NAME or file:/absolute/path")
 	}
 	if p.AutoMergeMaxFiles < 0 || p.AutoMergeMaxFiles > 20 {
-		return fmt.Errorf("publication auto_merge_max_files must be from 0 to 20")
+		return errors.New("publication auto_merge_max_files must be from 0 to 20")
 	}
 	if p.AutoMergeMaxBytes < 0 || p.AutoMergeMaxBytes > 64<<10 {
-		return fmt.Errorf("publication auto_merge_max_bytes must be from 0 to 65536")
+		return errors.New("publication auto_merge_max_bytes must be from 0 to 65536")
 	}
 	return nil
 }
@@ -898,7 +898,7 @@ func resolveDatabase(file fileDatabase, lookup Lookup) (Database, error) {
 	if raw != "" {
 		n, err := strconv.Atoi(raw)
 		if err != nil || n < 2 || n > 200 {
-			return Database{}, fmt.Errorf("database max_conns must be from 2 to 200")
+			return Database{}, errors.New("database max_conns must be from 2 to 200")
 		}
 		out.MaxConns = int32(n) // #nosec G109 -- n is validated to be between 2 and 200
 	}
@@ -909,7 +909,7 @@ func resolveDatabase(file fileDatabase, lookup Lookup) (Database, error) {
 	if timeout != "" {
 		d, err := time.ParseDuration(timeout)
 		if err != nil || d < 0 {
-			return Database{}, fmt.Errorf("database statement_timeout must be a duration of 0 or more")
+			return Database{}, errors.New("database statement_timeout must be a duration of 0 or more")
 		}
 		out.StatementTimeout = d
 		out.StatementTimeoutSet = true
@@ -1090,18 +1090,18 @@ func Load(path string, lookup Lookup) (Config, error) {
 		}
 	}
 	if cfg.Learning.DiscoveryEnabled && !cfg.Experience.Enabled {
-		return Config{}, fmt.Errorf("learning discovery requires experience.enabled")
+		return Config{}, errors.New("learning discovery requires experience.enabled")
 	}
 	if cfg.Learning.ProcedureMiningEnabled && !cfg.Learning.DiscoveryEnabled {
-		return Config{}, fmt.Errorf("learning procedure mining requires learning.discovery_enabled")
+		return Config{}, errors.New("learning procedure mining requires learning.discovery_enabled")
 	}
 	if (cfg.Stdio.ActorID != "" && !domain.ValidClientActorID(cfg.Stdio.ActorID)) ||
 		(cfg.Traces.OperatorActorID != "" && !domain.ValidClientActorID(cfg.Traces.OperatorActorID)) {
-		return Config{}, fmt.Errorf("invalid configured actor id")
+		return Config{}, errors.New("invalid configured actor id")
 	}
 	for run, owner := range cfg.Traces.RunOwners {
 		if len(run) == 0 || len(run) > 200 || !domain.ValidClientActorID(owner) {
-			return Config{}, fmt.Errorf("invalid trace run owner binding")
+			return Config{}, errors.New("invalid trace run owner binding")
 		}
 	}
 	var warnings []string
@@ -1265,24 +1265,24 @@ func (c Config) validateOperator() error {
 	id := c.Operator.ActorID
 	if id == "" {
 		if c.Operator.DatabaseURL != "" {
-			return fmt.Errorf("operator database url requires operator.actor_id")
+			return errors.New("operator database url requires operator.actor_id")
 		}
 		return nil
 	}
 	if !domain.ValidOperatorID(id) {
-		return fmt.Errorf("invalid operator actor id")
+		return errors.New("invalid operator actor id")
 	}
 	if id == c.Stdio.ActorID {
-		return fmt.Errorf("operator actor id must differ from the stdio actor id")
+		return errors.New("operator actor id must differ from the stdio actor id")
 	}
 	for _, token := range c.Tokens {
 		if token.ActorID == id {
-			return fmt.Errorf("operator actor id must differ from every token actor id")
+			return errors.New("operator actor id must differ from every token actor id")
 		}
 	}
 	for _, p := range c.MCP.HTTP.Auth.Principals {
 		if p.ActorID == id {
-			return fmt.Errorf("operator actor id must differ from every mcp principal actor id")
+			return errors.New("operator actor id must differ from every mcp principal actor id")
 		}
 	}
 	return c.Identity.checkOperator(id)

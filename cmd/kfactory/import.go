@@ -2,9 +2,10 @@ package main
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
-	"sort"
+	"slices"
 
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/knowledge/importer"
 	"github.com/spf13/cobra"
@@ -31,7 +32,7 @@ See docs/runbooks/bulk-import.md.`,
 		Args: cobra.MinimumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if format != "text" && format != "json" {
-				return fmt.Errorf("--format must be text or json")
+				return errors.New("--format must be text or json")
 			}
 			opt.Inputs = args
 			if mappingPath != "" {
@@ -88,7 +89,7 @@ func printImport(w io.Writer, rep *importer.Report) {
 	for f := range rep.ByFormat {
 		formats = append(formats, f)
 	}
-	sort.Strings(formats)
+	slices.Sort(formats)
 	for _, f := range formats {
 		fmt.Fprintf(w, "  %s: %d\n", f, rep.ByFormat[f])
 	}

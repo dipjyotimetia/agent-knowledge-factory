@@ -15,6 +15,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net/http"
 	"os"
 	"strings"
 	"sync"
@@ -118,11 +119,12 @@ func (m *mock) Call(_ context.Context, op akf.Op, in, out any) error {
 		if m.reads > 1 {
 			release = "2222222"
 		}
-		raw, _ := json.Marshal(in)
 		var req akf.ContextRequest
-		_ = json.Unmarshal(raw, &req)
+		if err := convert(in, &req); err != nil {
+			return err
+		}
 		if req.ReleaseSessionID != "" && req.ReleaseSessionID != "sha:"+release {
-			return &akf.Error{Op: string(op), Code: "revision_changed", Status: 409, Message: "the active release changed: restart the session"}
+			return &akf.Error{Op: string(op), Code: "revision_changed", Status: http.StatusConflict, Message: "the active release changed: restart the session"}
 		}
 		res = akf.ContextBundle{
 			ReleaseSHA: release, ReleaseSessionID: "sha:" + release, Status: akf.ContextOK, UntrustedContent: true,
@@ -132,13 +134,14 @@ func (m *mock) Call(_ context.Context, op akf.Op, in, out any) error {
 		m.gaps++
 		res = akf.Gap{ID: fmt.Sprintf("gap-%d", m.gaps), State: "new"}
 	case akf.OpSubmitEvents:
-		raw, _ := json.Marshal(in)
 		var batch struct {
 			Events []struct {
 				ID string `json:"client_event_id"`
 			} `json:"events"`
 		}
-		_ = json.Unmarshal(raw, &batch)
+		if err := convert(in, &batch); err != nil {
+			return err
+		}
 		r := akf.EventsResult{BatchID: "batch-1", Counts: map[string]int{akf.ReceiptAccepted: len(batch.Events)}}
 		for i, e := range batch.Events {
 			r.Receipts = append(r.Receipts, akf.EventReceipt{Index: i, ClientEventID: e.ID, ReceiptID: "receipt-" + e.ID, Status: akf.ReceiptAccepted})
@@ -147,6 +150,17 @@ func (m *mock) Call(_ context.Context, op akf.Op, in, out any) error {
 	default:
 		return &akf.Error{Op: string(op), Code: "invalid_request", Message: "not part of this example"}
 	}
-	raw, _ := json.Marshal(res)
-	return json.Unmarshal(raw, out)
+	return convert(res, out)
+}
+
+// convert copies in to out through JSON, as a real transport would.
+func convert(in, out any) error {
+	raw, err := json.Marshal(in)
+	if err != nil {
+		return fmt.Errorf("encode: %w", err)
+	}
+	if err := json.Unmarshal(raw, out); err != nil {
+		return fmt.Errorf("decode: %w", err)
+	}
+	return nil
 }
