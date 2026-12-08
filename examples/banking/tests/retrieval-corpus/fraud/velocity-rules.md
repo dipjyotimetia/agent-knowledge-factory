@@ -17,4 +17,4 @@ The `velocity.max_txn_per_min` setting is 5. A sixth transfer inside one minute 
 
 # Review
 
-Held transfers are reviewed within 15 minutes by the fraud desk.
+Held transfers are reviewed within 15 minutes by the fraud desk. Otherwise follow [escalation](/platform/oncall-runbook.md).

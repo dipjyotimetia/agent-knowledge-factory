@@ -17,4 +17,4 @@ Each access token may make 100 requests per minute. Above that the API answers H
 
 # Backoff
 
-A 429 response carries a `Retry-After` header. Wait that many seconds before the next request.
+A 429 response carries a `Retry-After` header. Wait that many seconds before the next request. See [tracing headers](/platform/observability.md).

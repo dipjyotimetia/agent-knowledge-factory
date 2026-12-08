@@ -176,3 +176,47 @@ func Test34DBenchmarkValidation(t *testing.T) {
 		}
 	}
 }
+
+// ADR 0024: a relational case is accepted and not required, and the bundle
+// precision proxy is the share of bundle sections labelled relevant, averaged
+// over answerable cases that returned a bundle.
+func TestRelationalKindAndBundlePrecision(t *testing.T) {
+	if err := benchmarkOf(filler(40)...).Validate(); err != nil {
+		t.Fatalf("a dataset without relational cases is invalid: %v", err)
+	}
+	cases := []BenchmarkCase{
+		// bundle a,a,x,b -> 3 of 4 sections relevant.
+		{ID: "r1", Split: SplitHeldOut, Kind: KindRelational, Query: "r1", Relevant: []string{"a", "b"}},
+		// bundle y -> 0 of 1.
+		{ID: "r2", Split: SplitHeldOut, Kind: KindRelational, Query: "r2", Relevant: []string{"c"}},
+		// empty bundle -> not counted.
+		{ID: "r3", Split: SplitDev, Kind: KindRelational, Query: "r3", Relevant: []string{"c"}},
+		// a no-answer bundle is never in the proxy.
+		{ID: "r4", Split: SplitHeldOut, Kind: KindNoAnswer, Query: "r4", NoAnswer: true},
+	}
+	b := benchmarkOf(append(cases, filler(40)...)...)
+	if err := b.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	answers := map[string]Observation{
+		"r1": {URIs: []string{"a", "x", "b"}, Bundle: []string{"a", "a", "x", "b"}},
+		"r2": {URIs: []string{"y"}, Bundle: []string{"y"}},
+		"r4": {URIs: []string{"z"}, Bundle: []string{"z"}},
+	}
+	rep, err := RunBenchmark(t.Context(), b, "context", func(_ context.Context, c BenchmarkCase) (Observation, error) {
+		return answers[c.ID], nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	q := rep.Queries[0]
+	if q.BundleSections != 4 || q.BundleRelevant != 3 || !closeTo(q.BundlePrecision, 0.75) {
+		t.Fatalf("r1 %+v", q)
+	}
+	if rep.Heldout.BundleCases != 2 || !closeTo(rep.Heldout.BundlePrecision, 0.375) {
+		t.Fatalf("held-out proxy %d %v", rep.Heldout.BundleCases, rep.Heldout.BundlePrecision)
+	}
+	if rep.Dev.BundleCases != 0 || rep.Dev.BundlePrecision != 0 {
+		t.Fatalf("dev proxy %+v", rep.Dev)
+	}
+}

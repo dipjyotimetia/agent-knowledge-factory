@@ -15,6 +15,7 @@ verified: { by: "human:seed", at: "2026-10-02T00:00:00Z" }
 
 Topic `movement-lifecycle-v1` is produced by the transactions-service outbox.
 Each record is one state change of one movement.
+See [the field list](/events/movement-fields.md) and [dead letters](/events/dead-letter.md).
 
 # Consumers
 

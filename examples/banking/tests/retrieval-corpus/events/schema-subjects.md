@@ -18,3 +18,4 @@ Subjects follow `{topic}-value`. The movement topic therefore uses the subject `
 # Compatibility
 
 Subjects are registered with BACKWARD compatibility. A new field needs a default.
+See [the field list](/events/movement-fields.md).

@@ -17,4 +17,4 @@ A settled payment can be refunded for 90 days. After that the customer must rais
 
 # Call
 
-Use `RefundService.CreateRefund` with the original `paymentId`.
+Use `RefundService.CreateRefund` with the original `paymentId`, which comes from [initiation](/payments/payment-initiation.md).

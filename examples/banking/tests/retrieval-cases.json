@@ -500,6 +500,136 @@
    ],
    "forbidden": [],
    "no_answer": false
+  },
+  {
+   "id": "rel-topic-payload",
+   "split": "dev",
+   "kind": "relational",
+   "critical": true,
+   "query": "what goes on the transactions-service topic",
+   "relevant": [
+    "kb://bench/events/movement-lifecycle",
+    "kb://bench/events/movement-fields"
+   ],
+   "forbidden": [],
+   "no_answer": false
+  },
+  {
+   "id": "rel-initiate-no-response",
+   "split": "dev",
+   "kind": "relational",
+   "critical": true,
+   "query": "what to do when InitiatePayment gets no response",
+   "relevant": [
+    "kb://bench/payments/payment-initiation",
+    "kb://bench/skills/payment-retry"
+   ],
+   "forbidden": [],
+   "no_answer": false
+  },
+  {
+   "id": "rel-refund-origin",
+   "split": "dev",
+   "kind": "relational",
+   "critical": false,
+   "query": "which call issues the paymentId used by CreateRefund",
+   "relevant": [
+    "kb://bench/payments/refunds",
+    "kb://bench/payments/payment-initiation"
+   ],
+   "forbidden": [],
+   "no_answer": false
+  },
+  {
+   "id": "rel-velocity-unreviewed",
+   "split": "dev",
+   "kind": "relational",
+   "critical": false,
+   "query": "velocity.max_txn_per_min hold not reviewed by the fraud desk, who next",
+   "relevant": [
+    "kb://bench/fraud/velocity-rules",
+    "kb://bench/platform/oncall-runbook"
+   ],
+   "forbidden": [],
+   "no_answer": false
+  },
+  {
+   "id": "rel-format-naming",
+   "split": "dev",
+   "kind": "relational",
+   "critical": false,
+   "query": "KAFKA_VALUE_FORMAT avro naming convention in the registry",
+   "relevant": [
+    "kb://bench/events/avro-runtime",
+    "kb://bench/events/schema-subjects"
+   ],
+   "forbidden": [],
+   "no_answer": false
+  },
+  {
+   "id": "rel-dead-letter-growing",
+   "split": "heldout",
+   "kind": "relational",
+   "critical": true,
+   "query": "who handles dead letters that keep growing",
+   "relevant": [
+    "kb://bench/events/dead-letter",
+    "kb://bench/platform/oncall-runbook"
+   ],
+   "forbidden": [],
+   "no_answer": false
+  },
+  {
+   "id": "rel-initiate-cap",
+   "split": "heldout",
+   "kind": "relational",
+   "critical": true,
+   "query": "PaymentService.InitiatePayment cap per day",
+   "relevant": [
+    "kb://bench/payments/payment-initiation",
+    "kb://bench/payments/payment-limits"
+   ],
+   "forbidden": [],
+   "no_answer": false
+  },
+  {
+   "id": "rel-backward-layout",
+   "split": "heldout",
+   "kind": "relational",
+   "critical": true,
+   "query": "BACKWARD compatibility current event layout",
+   "relevant": [
+    "kb://bench/events/schema-subjects",
+    "kb://bench/events/movement-fields"
+   ],
+   "forbidden": [],
+   "no_answer": false
+  },
+  {
+   "id": "rel-429-correlate",
+   "split": "heldout",
+   "kind": "relational",
+   "critical": false,
+   "query": "HTTP 429 correlate across hops",
+   "relevant": [
+    "kb://bench/platform/rate-limits",
+    "kb://bench/platform/observability"
+   ],
+   "forbidden": [],
+   "no_answer": false
+  },
+  {
+   "id": "rel-tier3-inactivity",
+   "split": "heldout",
+   "kind": "relational",
+   "critical": false,
+   "query": "Tier 3 customers inactivity rules",
+   "relevant": [
+    "kb://bench/accounts/kyc-tiers",
+    "kb://bench/accounts/account-states"
+   ],
+   "forbidden": [],
+   "no_answer": false
   }
  ]
 }

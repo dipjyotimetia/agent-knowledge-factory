@@ -147,6 +147,17 @@ func Test34DDatasetIsWellFormed(t *testing.T) {
 	if len(b.Cases) < 30 {
 		t.Fatalf("%d cases", len(b.Cases))
 	}
+	// ADR 0024: relational cases exist on both splits, and their held-out
+	// cases were written before expansion was tuned on the dev ones.
+	relational := map[string]int{}
+	for _, c := range b.Cases {
+		if c.Kind == evaluations.KindRelational {
+			relational[c.Split]++
+		}
+	}
+	if relational[evaluations.SplitDev] < 5 || relational[evaluations.SplitHeldOut] < 5 {
+		t.Fatalf("relational cases by split: %v", relational)
+	}
 	r, _, _ := benchRig(t, b, corpus)
 	svc := r.reader(retrieval.DefaultConfig())
 	for _, c := range b.Cases {

@@ -71,9 +71,18 @@ const (
 	KindNoAnswer    = "no-answer"
 	KindStale       = "stale"
 	KindMultiDomain = "multi-domain"
+	// KindRelational is a case whose correct page shares few words with the
+	// query and is reachable by a knowledge edge from a page that matches it
+	// (ADR 0024). It is optional, so a workspace dataset written before graph
+	// expansion stays valid.
+	KindRelational = "relational"
 )
 
+// benchmarkKinds are the kinds every dataset must contain.
 var benchmarkKinds = map[string]bool{KindIdentifier: true, KindParaphrase: true, KindAmbiguous: true, KindNoAnswer: true, KindStale: true, KindMultiDomain: true}
+
+// optionalKinds are accepted and not required.
+var optionalKinds = map[string]bool{KindRelational: true}
 
 // LoadBenchmark reads and validates a dataset.
 func LoadBenchmark(path string) (Benchmark, error) {
@@ -107,7 +116,7 @@ func (b Benchmark) Validate() error {
 			return fmt.Errorf("benchmark case %s: empty query", c.ID)
 		case c.Split != SplitDev && c.Split != SplitHeldOut:
 			return fmt.Errorf("benchmark case %s: split must be dev or heldout", c.ID)
-		case !benchmarkKinds[c.Kind]:
+		case !benchmarkKinds[c.Kind] && !optionalKinds[c.Kind]:
 			return fmt.Errorf("benchmark case %s: unknown kind %q", c.ID, c.Kind)
 		case c.NoAnswer && len(c.Relevant) > 0:
 			return fmt.Errorf("benchmark case %s: a no-answer case has no relevant URIs", c.ID)
@@ -150,6 +159,10 @@ type Observation struct {
 	// Sections are the cited section IDs, in order. They are reported so a
 	// reorder of an item is visible, and are not scored.
 	Sections []string
+	// Bundle is the URI of every section of a context bundle, in bundle
+	// order, repeats included. When set, the bundle precision proxy is the
+	// share of these sections whose URI is labelled relevant (ADR 0024).
+	Bundle []string
 }
 
 // Retriever answers one benchmark case.
@@ -182,6 +195,13 @@ type QueryMetrics struct {
 	ForbiddenReturned []string `json:"forbidden_returned,omitempty"`
 	// Supported is set when the case expects text and the runner supplied text.
 	Supported *bool `json:"supported,omitempty"`
+	// BundleSections and BundleRelevant count the sections of a context
+	// bundle and those whose URI is labelled relevant. BundlePrecision is
+	// their ratio, zero for an empty bundle. They are set only when the
+	// retriever returned a bundle.
+	BundleSections  int     `json:"bundle_sections,omitempty"`
+	BundleRelevant  int     `json:"bundle_relevant,omitempty"`
+	BundlePrecision float64 `json:"bundle_precision,omitempty"`
 	// LatencyMicros is wall time for the call. It is reported, never gated.
 	LatencyMicros int64 `json:"latency_us"`
 }
@@ -207,10 +227,15 @@ type Aggregate struct {
 	ForbiddenExposures int `json:"forbidden_exposures"`
 	// SupportCases and SupportedCases measure answer support, separately from
 	// ranking.
-	SupportCases   int   `json:"support_cases"`
-	SupportedCases int   `json:"supported_cases"`
-	LatencyP50us   int64 `json:"latency_p50_us"`
-	LatencyP95us   int64 `json:"latency_p95_us"`
+	SupportCases   int `json:"support_cases"`
+	SupportedCases int `json:"supported_cases"`
+	// BundleCases is the number of answerable cases with a non-empty context
+	// bundle. BundlePrecision is the mean of their bundle precision: the
+	// precision proxy of ADR 0024. Both are zero for a search retriever.
+	BundleCases     int     `json:"bundle_cases,omitempty"`
+	BundlePrecision float64 `json:"bundle_precision,omitempty"`
+	LatencyP50us    int64   `json:"latency_p50_us"`
+	LatencyP95us    int64   `json:"latency_p95_us"`
 }
 
 // BenchmarkReport is a run of the whole dataset against one retriever.
@@ -294,6 +319,15 @@ func scoreQuery(c BenchmarkCase, obs Observation, k int) QueryMetrics {
 		}
 		q.NDCG = dcg / ideal
 	}
+	for _, u := range obs.Bundle {
+		q.BundleSections++
+		if relevant[u] {
+			q.BundleRelevant++
+		}
+	}
+	if q.BundleSections > 0 {
+		q.BundlePrecision = float64(q.BundleRelevant) / float64(q.BundleSections)
+	}
 	if c.ExpectText != "" && len(obs.Texts) > 0 {
 		ok := false
 		for i, t := range obs.Texts {
@@ -331,6 +365,10 @@ func aggregate(qs []QueryMetrics, split string) Aggregate {
 			a.CriticalAnswerable++
 			a.CriticalRecall += q.Recall
 		}
+		if q.BundleSections > 0 {
+			a.BundleCases++
+			a.BundlePrecision += q.BundlePrecision
+		}
 		if q.Supported != nil {
 			a.SupportCases++
 			if *q.Supported {
@@ -344,6 +382,9 @@ func aggregate(qs []QueryMetrics, split string) Aggregate {
 	}
 	if a.CriticalAnswerable > 0 {
 		a.CriticalRecall /= float64(a.CriticalAnswerable)
+	}
+	if a.BundleCases > 0 {
+		a.BundlePrecision /= float64(a.BundleCases)
 	}
 	slices.Sort(lat)
 	a.LatencyP50us, a.LatencyP95us = Percentile(lat, 50), Percentile(lat, 95)
