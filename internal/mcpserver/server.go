@@ -146,7 +146,7 @@ func (h *handlers) build(opts *mcp.ServerOptions) *mcp.Server {
 	}, h.feedback)
 	mcp.AddTool(server, &mcp.Tool{
 		Name:        "knowledge.get_gap_status",
-		Description: "Read the lifecycle state of a gap in this workspace.",
+		Description: "Read the lifecycle state of a gap you reported in this workspace: state, timestamps, a reason code, the number and state (open, merged, closed) of its pull request, and the release that verified the fix. An open pull request is not published knowledge: only a release publishes, and search and get read only the active release.",
 	}, h.status)
 	mcp.AddTool(server, &mcp.Tool{
 		Name:        "knowledge.list_gaps",

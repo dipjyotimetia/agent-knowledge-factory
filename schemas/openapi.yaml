@@ -1068,10 +1068,12 @@ components:
         reason_code: { type: string, description: Stable code of the reason for the current state, when one was recorded. }
         pull_request:
           type: object
+          description: The proposal's pull request. An open pull request is not published knowledge.
           required: [number]
           properties:
             number: { type: integer }
-            url: { type: string }
+            state: { type: string, enum: [open, merged, closed] }
+            url: { type: string, description: Curator and reviewer credentials only. }
         release:
           type: object
           required: [release_id, release_sha]
