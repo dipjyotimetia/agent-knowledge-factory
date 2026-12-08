@@ -135,6 +135,31 @@ func TestEscalateInvestigationReviewAuditsOnce(t *testing.T) {
 	if n := escalations(); n != 1 {
 		t.Fatalf("escalations %d, want exactly one per deadline", n)
 	}
+	// A second execution of a new deadline, while the first still holds the
+	// claim (a retry after a timeout), does nothing but report busy; once the
+	// first completes, a retry finds it done.
+	if err := admin.WithWorkspace(ctx, ws, func(ctx context.Context, tx pgx.Tx) error {
+		return tx.QueryRow(ctx, `UPDATE investigation_attempts SET review_at=now()-interval '90 hours'
+            WHERE workspace_id=$1 AND id=$2 RETURNING review_at`, ws, in.AttemptID).Scan(&reviewAt)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	claim, err := store.ClaimEscalation(ctx, in, reviewAt.UTC().Format(time.RFC3339Nano))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := acts.EscalateInvestigationReview(ctx, in, reviewAt); err == nil || escalations() != 1 {
+		t.Fatalf("a held escalation ran twice: %v %d", err, escalations())
+	}
+	if err := store.CompleteEscalation(ctx, claim, nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := acts.EscalateInvestigationReview(ctx, in, reviewAt); err != nil || escalations() != 1 {
+		t.Fatalf("a completed escalation ran again: %v %d", err, escalations())
+	}
+	if _, err := store.ClaimEscalation(ctx, in, reviewAt.UTC().Format(time.RFC3339Nano)); !errors.Is(err, investigation.ErrDone) {
+		t.Fatalf("claim after completion: %v", err)
+	}
 	// The check reports the deadline as due, and only while in review.
 	if !acts.Escalation.due("review", 73*time.Hour) || acts.Escalation.due("parked", 73*time.Hour) || acts.Escalation.due("review", time.Hour) {
 		t.Fatal("due rule")

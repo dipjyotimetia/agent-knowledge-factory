@@ -27,6 +27,9 @@ type Lease struct {
 	Kind  string
 	Token int64
 	Done  bool
+	// Revision is the operation key of a claim that is not a step (the
+	// review clock of an escalation).
+	Revision string `json:",omitempty"`
 }
 
 // Acquire leases the attempt's step for leaseSeconds. A step already
@@ -258,4 +261,65 @@ func (s Store) restartPreparation(ctx context.Context, tx pgx.Tx, gap string) er
 		return ErrMismatch
 	}
 	return nil
+}
+
+// ErrDone means a once-only operation was already completed.
+var ErrDone = errors.New("investigation operation already completed")
+
+// escalationLease outlasts the escalation activity's start-to-close timeout,
+// so a claim cannot expire under an execution that is still allowed to run.
+const escalationLease = 4 * 60
+
+// ClaimEscalation claims the review escalation of one review clock (revision)
+// before any forge call. It returns ErrDone when that escalation was
+// completed and ErrBusy while another execution holds the claim. An expired
+// claim (a dead worker) is taken over with a new token.
+func (s Store) ClaimEscalation(ctx context.Context, in Input, revision string) (Lease, error) {
+	lease := Lease{Input: in, Kind: "escalation"}
+	err := s.DB.WithWorkspace(ctx, s.Workspace, func(ctx context.Context, tx pgx.Tx) error {
+		if _, err := s.loadPinned(ctx, tx, in, true); err != nil {
+			return err
+		}
+		err := tx.QueryRow(ctx, `INSERT INTO operation_ledger(workspace_id,attempt_id,kind,operation_key,request_digest,status,attempt_count,lease_token,lease_until)
+            VALUES($1,$2,'escalation',$3,$3,'pending',1,1,clock_timestamp()+make_interval(secs=>$4))
+            ON CONFLICT(workspace_id,attempt_id,kind,operation_key) DO UPDATE SET
+                lease_token=operation_ledger.lease_token+1,attempt_count=operation_ledger.attempt_count+1,lease_until=excluded.lease_until
+            WHERE operation_ledger.status='pending' AND coalesce(operation_ledger.lease_until<=clock_timestamp(),true)
+            RETURNING lease_token`, s.Workspace, in.AttemptID, revision, escalationLease).Scan(&lease.Token)
+		if !errors.Is(err, pgx.ErrNoRows) {
+			return err
+		}
+		var status string
+		if err := tx.QueryRow(ctx, `SELECT status FROM operation_ledger WHERE (workspace_id,attempt_id,kind,operation_key)=($1,$2,'escalation',$3)`,
+			s.Workspace, in.AttemptID, revision).Scan(&status); err != nil {
+			return err
+		}
+		if status == "completed" {
+			return ErrDone
+		}
+		return ErrBusy
+	})
+	lease.Revision = revision
+	return lease, wrap("claim review escalation", err)
+}
+
+// CompleteEscalation marks a claimed escalation completed and runs record in
+// the same transaction. A claim taken over by another execution is ErrStale,
+// and record does not run.
+func (s Store) CompleteEscalation(ctx context.Context, lease Lease, record func(context.Context, pgx.Tx) error) error {
+	return wrap("complete review escalation", s.DB.WithWorkspace(ctx, s.Workspace, func(ctx context.Context, tx pgx.Tx) error {
+		tag, err := tx.Exec(ctx, `UPDATE operation_ledger SET status='completed',lease_until=NULL
+            WHERE (workspace_id,attempt_id,kind,operation_key)=($1,$2,'escalation',$3) AND lease_token=$4 AND status='pending'`,
+			s.Workspace, lease.AttemptID, lease.Revision, lease.Token)
+		if err != nil {
+			return err
+		}
+		if tag.RowsAffected() != 1 {
+			return ErrStale
+		}
+		if record == nil {
+			return nil
+		}
+		return record(ctx, tx)
+	}))
 }

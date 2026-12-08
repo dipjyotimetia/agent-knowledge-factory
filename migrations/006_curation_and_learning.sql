@@ -38,7 +38,7 @@ CREATE INDEX investigation_queue ON investigation_attempts(workspace_id,state,cr
 CREATE TABLE operation_ledger (
     workspace_id text NOT NULL,
     attempt_id uuid NOT NULL,
-    kind text NOT NULL CHECK (kind IN ('prepare','open','model','pr')),
+    kind text NOT NULL CHECK (kind IN ('prepare','open','model','pr','escalation')),
     operation_key text NOT NULL,
     request_digest text NOT NULL,
     status text NOT NULL CHECK (status IN ('pending','completed','failed')),
