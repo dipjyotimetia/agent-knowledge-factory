@@ -1,7 +1,6 @@
 package learning_test
 
 import (
-	"context"
 	"errors"
 	"strings"
 	"testing"
@@ -117,11 +116,11 @@ func Test36BTimezonesResolveToUTC(t *testing.T) {
 		}
 		got.AsOf = r.fx.Window.AsOf
 		utc.AsOf = r.fx.Window.AsOf
-		rep, err := r.service().Compute(context.Background(), got)
+		rep, err := r.service().Compute(t.Context(), got)
 		if err != nil {
 			t.Fatal(err)
 		}
-		want, err := r.service().Compute(context.Background(), utc)
+		want, err := r.service().Compute(t.Context(), utc)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -339,7 +338,7 @@ func Test36BRangeLimitsAndValidation(t *testing.T) {
 	}
 	// Compute validates too, so a caller that builds Params by hand cannot skip it.
 	r := newRig(t, 60)
-	if _, err := r.service().Compute(context.Background(), learning.Params{From: at("2026-01-01T00:00:00Z"), To: at("2026-06-01T00:00:00Z")}); !errors.Is(err, learning.ErrInvalid) {
+	if _, err := r.service().Compute(t.Context(), learning.Params{From: at("2026-01-01T00:00:00Z"), To: at("2026-06-01T00:00:00Z")}); !errors.Is(err, learning.ErrInvalid) {
 		t.Errorf("an over-long window must be refused by the service: %v", err)
 	}
 }

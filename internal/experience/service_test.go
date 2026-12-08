@@ -21,7 +21,7 @@ import (
 func Test26EDisabledAndFailClosed(t *testing.T) {
 	r := newRig(t, config.Experience{})
 	body := batch(t, runEvents("d", "run-d")...)
-	ctx := context.Background()
+	ctx := t.Context()
 	if _, err := r.svc.IngestNative(ctx, r.agent("qe"), body); !errors.Is(err, experience.ErrDisabled) {
 		t.Fatalf("disabled default: %v", err)
 	}
@@ -69,7 +69,7 @@ func Test26EBatchErrorsAndPartialProcessing(t *testing.T) {
 	cfg.MaxEventsPerBatch = 3
 	cfg.MaxBatchBytes = 4096
 	r := newRig(t, cfg)
-	ctx := context.Background()
+	ctx := t.Context()
 	events := runEvents("p", "run-p")
 	if _, err := r.svc.IngestNative(ctx, r.agent("qe"), batch(t, events...)); !errors.Is(err, experience.ErrTooMany) {
 		t.Fatalf("over event limit: %v", err)
@@ -113,7 +113,7 @@ func Test26EBatchErrorsAndPartialProcessing(t *testing.T) {
 // Test26AEndToEndNativeAndOTel stores the banking fixtures through both paths
 // and compares the persisted summaries.
 func Test26AEndToEndNativeAndOTel(t *testing.T) {
-	ctx := context.Background()
+	ctx := t.Context()
 	native := newRig(t, enabled())
 	if res, err := native.svc.IngestNative(ctx, native.agent("banking-qe"), fixture(t, "native-batch.json")); err != nil || !allStatus(res, experience.StatusAccepted) {
 		t.Fatalf("native: %v %v", err, res)
@@ -164,7 +164,7 @@ func Test26EOperatorImport(t *testing.T) {
 	cfg := enabled()
 	cfg.RateEventsPerMinute = 2
 	r := newRig(t, cfg)
-	ctx := context.Background()
+	ctx := t.Context()
 	events, err := experience.EncodeEnvelopes(nil)
 	if err != nil {
 		t.Fatal(err)

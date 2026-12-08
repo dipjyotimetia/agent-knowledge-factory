@@ -6,6 +6,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -47,7 +48,7 @@ func Test30AThreeVerifiedRunsMakeOneCandidateAndOneGap(t *testing.T) {
 		t.Fatalf("dispatch = %+v", res)
 	}
 	gapID := r.starter.calls()[0]
-	gap, err := r.gaps.Status(context.Background(), r.ws, gapID)
+	gap, err := r.gaps.Status(t.Context(), r.ws, gapID)
 	if err != nil || gap.Report.Category != domain.CategoryMissingProcedure || gap.Report.TaskKind != "event-verification" {
 		t.Fatalf("gap = %+v %v", gap, err)
 	}
@@ -61,7 +62,7 @@ func Test30AThreeVerifiedRunsMakeOneCandidateAndOneGap(t *testing.T) {
 			t.Fatalf("the gap leaks %q", leak)
 		}
 	}
-	d, err := r.store.Detail(context.Background(), views[0].ID)
+	d, err := r.store.Detail(t.Context(), views[0].ID)
 	if err != nil || d.DistinctSuccessRuns != 3 || d.DistinctActors != 1 || d.FailureCounterexamples != 0 || len(d.Steps) != 2 || len(d.SourceEvidenceIDs) != 3 ||
 		d.SuccessLowerPct <= 0 || d.SuccessLowerPct >= 100 || !strings.Contains(d.Note, "does not show") {
 		t.Fatalf("detail = %+v %v", d, err)
@@ -214,12 +215,7 @@ func Test30BDuplicateProofAddsNoSupport(t *testing.T) {
 }
 
 func contains(list []string, want string) bool {
-	for _, v := range list {
-		if v == want {
-			return true
-		}
-	}
-	return false
+	return slices.Contains(list, want)
 }
 
 // 30-B: a counterexample, the same pattern failing its independent check,
@@ -241,7 +237,7 @@ func Test30BConflictingPatternEscalatesAndNeedsAnOperatorToClear(t *testing.T) {
 	if res := r.dispatch(t); res.Claimed != 0 || len(r.starter.calls()) != 0 {
 		t.Fatalf("a conflicted candidate was claimed: %+v", res)
 	}
-	d, err := r.store.Detail(context.Background(), v[0].ID)
+	d, err := r.store.Detail(t.Context(), v[0].ID)
 	if err != nil || !d.Escalated || d.FailureCounterexamples != 1 || len(d.Counterexamples) != 1 || d.Counterexamples[0].Kind != procedure.CounterCheckFailed {
 		t.Fatalf("detail = %+v %v", d, err)
 	}
@@ -253,24 +249,24 @@ func Test30BConflictingPatternEscalatesAndNeedsAnOperatorToClear(t *testing.T) {
 	if n := r.count(t, `SELECT count(*) FROM audit_events WHERE workspace_id=$1 AND action='procedure-conflict-escalated'`, r.ws); n != 1 {
 		t.Fatalf("escalation audit repeated: %d", n)
 	}
-	if _, err := r.store.ResolveCounterexamples(context.Background(), v[0].ID, "someone", "not-applicable"); !errors.Is(err, procedure.ErrOperatorRequired) {
+	if _, err := r.store.ResolveCounterexamples(t.Context(), v[0].ID, "someone", "not-applicable"); !errors.Is(err, procedure.ErrOperatorRequired) {
 		t.Fatalf("the runtime role resolved a counterexample: %v", err)
 	}
 	op := procedure.Store{DB: testutil.OpenOperator(t), Workspace: r.ws}
-	if _, err := op.ResolveCounterexamples(context.Background(), v[0].ID, "ops", "not a code"); !errors.Is(err, procedure.ErrInvalidInput) {
+	if _, err := op.ResolveCounterexamples(t.Context(), v[0].ID, "ops", "not a code"); !errors.Is(err, procedure.ErrInvalidInput) {
 		t.Fatalf("bad reason: %v", err)
 	}
-	n, err := op.ResolveCounterexamples(context.Background(), v[0].ID, "ops", "environment-fault")
+	n, err := op.ResolveCounterexamples(t.Context(), v[0].ID, "ops", "environment-fault")
 	if err != nil || n != 1 {
 		t.Fatalf("resolve = %d %v", n, err)
 	}
-	if err := r.svc.Reevaluate(context.Background(), v[0].ID); err != nil {
+	if err := r.svc.Reevaluate(t.Context(), v[0].ID); err != nil {
 		t.Fatal(err)
 	}
 	if v = r.list(t); v[0].Status != learning.StatusEligible {
 		t.Fatalf("after resolution: %+v", v)
 	}
-	d, _ = r.store.Detail(context.Background(), v[0].ID)
+	d, _ = r.store.Detail(t.Context(), v[0].ID)
 	if d.FailureCounterexamples != 0 || d.Escalated || d.Counterexamples[0].ResolvedBy != "ops" || d.Counterexamples[0].Reason != "environment-fault" {
 		t.Fatalf("resolved detail = %+v", d)
 	}
@@ -319,7 +315,7 @@ func Test30BCompetingProceduresAreShown(t *testing.T) {
 		t.Fatalf("candidates = %d", len(views))
 	}
 	for _, v := range views {
-		d, err := r.store.Detail(context.Background(), v.ID)
+		d, err := r.store.Detail(t.Context(), v.ID)
 		if err != nil || d.Competing != 1 {
 			t.Fatalf("competing = %+v %v", d, err)
 		}
@@ -396,20 +392,20 @@ func Test30FWorkspaceIsolation(t *testing.T) {
 		t.Fatalf("workspace B claimed: %+v", res)
 	}
 	av := a.list(t)
-	if _, err := b.store.Get(context.Background(), av[0].ID); !errors.Is(err, procedure.ErrNotFound) {
+	if _, err := b.store.Get(t.Context(), av[0].ID); !errors.Is(err, procedure.ErrNotFound) {
 		t.Fatalf("workspace B read A's candidate: %v", err)
 	}
-	if _, err := b.store.Detail(context.Background(), av[0].ID); !errors.Is(err, procedure.ErrNotFound) {
+	if _, err := b.store.Detail(t.Context(), av[0].ID); !errors.Is(err, procedure.ErrNotFound) {
 		t.Fatalf("workspace B read A's detail: %v", err)
 	}
-	if _, found, _ := b.store.ViewForGap(context.Background(), a.starter.calls()[0]); found {
+	if _, found, _ := b.store.ViewForGap(t.Context(), a.starter.calls()[0]); found {
 		t.Fatal("workspace B resolved A's gap to a procedure")
 	}
-	if _, err := b.svc.Get(context.Background(), av[0].ID); !errors.Is(err, discovery.ErrNotFound) {
+	if _, err := b.svc.Get(t.Context(), av[0].ID); !errors.Is(err, discovery.ErrNotFound) {
 		t.Fatalf("workspace B read A's candidate through discovery: %v", err)
 	}
 	// Row-level security, not application code, hides the rows.
-	err := b.app.WithWorkspace(context.Background(), b.ws, func(ctx context.Context, tx pgx.Tx) error {
+	err := b.app.WithWorkspace(t.Context(), b.ws, func(ctx context.Context, tx pgx.Tx) error {
 		var n int
 		if err := tx.QueryRow(ctx, `SELECT count(*) FROM procedure_run_links WHERE workspace_id=$1`, a.ws).Scan(&n); err != nil {
 			return err
@@ -422,7 +418,7 @@ func Test30FWorkspaceIsolation(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	err = b.app.WithWorkspace(context.Background(), b.ws, func(ctx context.Context, tx pgx.Tx) error {
+	err = b.app.WithWorkspace(t.Context(), b.ws, func(ctx context.Context, tx pgx.Tx) error {
 		_, err := tx.Exec(ctx, `INSERT INTO procedure_run_links(workspace_id,signature,run_id,role,actor_id,proof_id,event_id,task_kind,scope,release,agent_version,steps,observed_at)
 			VALUES($1,repeat('a',64),'x','success','a','p',$2,'t','workspace','unknown','v','[]',now())`, a.ws, uuid.NewString())
 		return err
@@ -439,7 +435,7 @@ func Test30FActorsAreCountedAsStored(t *testing.T) {
 	r := newRig(t)
 	r.ingest(t, three("qe-1", "qe-2", "qe-2")...)
 	r.drain(t)
-	d, err := r.store.Detail(context.Background(), r.list(t)[0].ID)
+	d, err := r.store.Detail(t.Context(), r.list(t)[0].ID)
 	if err != nil || d.DistinctActors != 2 || d.DistinctSuccessRuns != 3 {
 		t.Fatalf("detail = %+v %v", d, err)
 	}
@@ -461,7 +457,7 @@ func Test30FNoRawContentIsPersisted(t *testing.T) {
 	r.dispatch(t)
 	for _, table := range []string{"procedure_run_links", "procedure_candidates", "procedure_synthesis_receipts", "learning_candidates", "candidate_signals", "candidate_gap_links", "gap_reports"} {
 		var body string
-		err := r.admin.WithWorkspace(context.Background(), r.ws, func(ctx context.Context, tx pgx.Tx) error {
+		err := r.admin.WithWorkspace(t.Context(), r.ws, func(ctx context.Context, tx pgx.Tx) error {
 			return tx.QueryRow(ctx, `SELECT coalesce(string_agg(to_jsonb(t)::text, E'\n'), '') FROM `+table+` t WHERE workspace_id=$1`, r.ws).Scan(&body)
 		})
 		if err != nil {
@@ -472,7 +468,7 @@ func Test30FNoRawContentIsPersisted(t *testing.T) {
 		}
 	}
 	var steps string
-	if err := r.admin.WithWorkspace(context.Background(), r.ws, func(ctx context.Context, tx pgx.Tx) error {
+	if err := r.admin.WithWorkspace(t.Context(), r.ws, func(ctx context.Context, tx pgx.Tx) error {
 		return tx.QueryRow(ctx, `SELECT steps::text FROM procedure_run_links WHERE workspace_id=$1 AND run_id=$2`, r.ws, r.ws+"-a").Scan(&steps)
 	}); err != nil {
 		t.Fatal(err)
@@ -484,7 +480,7 @@ func Test30FNoRawContentIsPersisted(t *testing.T) {
 	// The experience envelope has no argument or result field: an event that
 	// carries one is rejected before anything is stored.
 	raw := `{"schema_version":1,"events":[{"schema_version":1,"client_event_id":"x1","run_id":"x-run","event_type":"tool.completed","occurred_at":"2026-11-02T09:00:00Z","sequence":1,"tool_name":"run_tests","outcome":"success","tool_arguments":{"row":"` + canary + `"}}]}`
-	res, err := r.exp.IngestNative(context.Background(), r.principal("qe-1"), []byte(raw))
+	res, err := r.exp.IngestNative(t.Context(), r.principal("qe-1"), []byte(raw))
 	if err == nil {
 		for _, receipt := range res.Receipts {
 			if receipt.Status != "rejected" {
@@ -502,7 +498,7 @@ func Test30FRetentionRemovesLinksButKeepsTheCandidateView(t *testing.T) {
 	r.drain(t)
 	r.discClock.set(r.discClock.now().Add(40 * 24 * time.Hour))
 	r.svc = r.newService()
-	if _, err := r.svc.Expire(context.Background()); err != nil {
+	if _, err := r.svc.Expire(t.Context()); err != nil {
 		t.Fatal(err)
 	}
 	if n := r.count(t, `SELECT count(*) FROM procedure_run_links WHERE workspace_id=$1`, r.ws); n != 0 {
@@ -526,15 +522,15 @@ func Test30ProcedureDetailMatchesTheSchema(t *testing.T) {
 	failed.Outcome, failed.Check = "failure", "failure"
 	r.ingest(t, failed)
 	r.drain(t)
-	if _, err := r.store.SyncReceipts(context.Background(), r.discClock.now()); err != nil {
+	if _, err := r.store.SyncReceipts(t.Context(), r.discClock.now()); err != nil {
 		t.Fatal(err)
 	}
-	d, err := r.store.Detail(context.Background(), r.list(t)[0].ID)
+	d, err := r.store.Detail(t.Context(), r.list(t)[0].ID)
 	if err != nil || d.Receipt == nil || len(d.Counterexamples) != 1 || d.Status != learning.StatusLinked {
 		t.Fatalf("detail = %+v %v", d, err)
 	}
 	// The discovery surface carries the same body as its extension.
-	got, err := r.svc.Get(context.Background(), d.CandidateID)
+	got, err := r.svc.Get(t.Context(), d.CandidateID)
 	if err != nil || got.Extension == nil {
 		t.Fatalf("extension = %+v %v", got.Extension, err)
 	}

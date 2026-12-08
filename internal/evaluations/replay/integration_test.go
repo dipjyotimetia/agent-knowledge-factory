@@ -1,7 +1,6 @@
 package replay
 
 import (
-	"context"
 	"errors"
 	"os"
 	"path/filepath"
@@ -26,7 +25,7 @@ func Test35AStaleAndReviewedReleasesThroughRealRetrieval(t *testing.T) {
 	base := r.stager().BaselineForEvaluation(r.ws, releaseID, sha)
 
 	req := request(ds, "eval-real")
-	rep, err := Harness{Runner: FixtureRunner{}}.Run(context.Background(), ds, req,
+	rep, err := Harness{Runner: FixtureRunner{}}.Run(t.Context(), ds, req,
 		Side{Ref: ArmRef{Arm: ArmBaseline, ReleaseID: releaseID, SHA: sha}, Reader: r.reader(base)},
 		Side{Ref: ArmRef{Arm: ArmCandidate, CandidateID: candidateID}, Reader: r.reader(cand)})
 	if err != nil {
@@ -66,7 +65,7 @@ func texts(k Knowledge) string {
 // never saw the rule.
 func Test35CWithdrawnKnowledgeIsExcludedFromReplayOfAPinnedRelease(t *testing.T) {
 	r := newRig(t)
-	ctx := context.Background()
+	ctx := t.Context()
 	staleID, staleSHA := r.install(r.tree("stale"))
 	r.install(r.tree("reviewed")) // the active release is now a later one
 	base := RetrievalReader{Engine: r.engine(), Source: retrieval.EvaluationSource(r.stager().BaselineForEvaluation(r.ws, staleID, staleSHA))}
@@ -126,7 +125,7 @@ func Test35CKnowledgeReaderCannotNameARevisionOrAWorkspace(t *testing.T) {
 // workspace cannot be bound from another.
 func Test35CPrivateCandidateIsDeniedOutsideEvaluation(t *testing.T) {
 	r := newRig(t)
-	ctx := context.Background()
+	ctx := t.Context()
 	r.install(r.tree("stale"))
 	_, candidateID := r.candidate(r.tree("reviewed"))
 	prod := index.New(r.app)
@@ -169,7 +168,7 @@ func joinBundle(b retrieval.ContextBundle) string {
 // cannot be promoted on a replay that did not read it.
 func Test35BAnUnreadableCandidateMakesTheArmInvalid(t *testing.T) {
 	r := newRig(t)
-	ctx := context.Background()
+	ctx := t.Context()
 	releaseID, sha := r.install(r.tree("stale"))
 	cand, id := r.candidate(r.tree("reviewed"))
 	// The retention window of the candidate closes before the replay reads it.
@@ -206,7 +205,7 @@ func Test35DSkillTextIsDataNotCode(t *testing.T) {
 	releaseID, sha := r.install(dir)
 	ds := shippedDataset(t)
 	rd := r.reader(r.stager().BaselineForEvaluation(r.ws, releaseID, sha))
-	if _, err := (Harness{Runner: FixtureRunner{}}).Run(context.Background(), ds, request(ds, "eval-noexec"), Side{Ref: ArmRef{Arm: ArmBaseline, ReleaseID: releaseID, SHA: sha}, Reader: rd},
+	if _, err := (Harness{Runner: FixtureRunner{}}).Run(t.Context(), ds, request(ds, "eval-noexec"), Side{Ref: ArmRef{Arm: ArmBaseline, ReleaseID: releaseID, SHA: sha}, Reader: rd},
 		Side{Ref: ArmRef{Arm: ArmCandidate, ReleaseID: releaseID}, Reader: rd}); err != nil {
 		t.Fatal(err)
 	}
@@ -226,7 +225,7 @@ func replayOnce(t *testing.T, runner Runner, repetitions int, evaluation string)
 	base := r.stager().BaselineForEvaluation(r.ws, releaseID, sha)
 	req := request(ds, evaluation)
 	req.Repetitions = repetitions
-	rep, err := Harness{Runner: runner}.Run(context.Background(), ds, req,
+	rep, err := Harness{Runner: runner}.Run(t.Context(), ds, req,
 		Side{Ref: ArmRef{Arm: ArmBaseline, ReleaseID: releaseID, SHA: sha}, Reader: r.reader(base)},
 		Side{Ref: ArmRef{Arm: ArmCandidate, CandidateID: candidateID}, Reader: r.reader(cand)})
 	if err != nil {

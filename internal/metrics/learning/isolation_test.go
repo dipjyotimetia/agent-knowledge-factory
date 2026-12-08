@@ -1,7 +1,6 @@
 package learning_test
 
 import (
-	"context"
 	"testing"
 
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/config"
@@ -19,7 +18,7 @@ func Test36ECrossWorkspaceRowsNeverEnterAReport(t *testing.T) {
 	want := normalised(t, r.compute(func(p *learning.Params) { p.Breakdown = "task_kind" }))
 
 	other := "metrics-other-" + uuid.NewString()
-	if err := r.admin.CreateWorkspace(context.Background(), postgres.Workspace{ID: other, DisplayName: other, RetentionDays: 60}); err != nil {
+	if err := r.admin.CreateWorkspace(t.Context(), postgres.Workspace{ID: other, DisplayName: other, RetentionDays: 60}); err != nil {
 		t.Fatal(err)
 	}
 	cross := r.fx.Cross()
@@ -29,7 +28,7 @@ func Test36ECrossWorkspaceRowsNeverEnterAReport(t *testing.T) {
 	}
 
 	svc := learning.New(r.app, other, config.Metrics{MinSample: 1, MinReplayPairs: 1})
-	rep, err := svc.Compute(context.Background(), r.params())
+	rep, err := svc.Compute(t.Context(), r.params())
 	if err != nil {
 		t.Fatal(err)
 	}

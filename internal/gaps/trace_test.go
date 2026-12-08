@@ -18,7 +18,7 @@ import (
 
 func Test24TraceScopeExpiryAndRetention(t *testing.T) {
 	admin, app := testutil.OpenMigrated(t)
-	ctx := context.Background()
+	ctx := t.Context()
 	ws, other := "trace-"+uuid.NewString(), "trace-"+uuid.NewString()
 	for _, workspace := range []string{ws, other} {
 		if err := admin.CreateWorkspace(ctx, postgres.Workspace{ID: workspace, DisplayName: workspace, RetentionDays: 1}); err != nil {

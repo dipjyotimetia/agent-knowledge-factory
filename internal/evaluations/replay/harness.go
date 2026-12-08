@@ -1,6 +1,7 @@
 package replay
 
 import (
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/binary"
@@ -8,7 +9,6 @@ import (
 	"fmt"
 	"regexp"
 	"slices"
-	"sort"
 	"sync"
 	"time"
 )
@@ -240,7 +240,7 @@ func (h Harness) Run(ctx context.Context, ds Dataset, req ReplayRequest, baselin
 		rec = &MemRecorder{}
 	}
 	cases := slices.Clone(ds.Cases)
-	sort.Slice(cases, func(i, j int) bool { return cases[i].CaseID < cases[j].CaseID })
+	slices.SortFunc(cases, func(a, b TaskCaseV1) int { return cmp.Compare(a.CaseID, b.CaseID) })
 	sides := map[string]Side{ArmBaseline: baseline, ArmCandidate: candidate}
 	var results []ReplayResult
 	for _, tc := range cases {
@@ -288,6 +288,7 @@ func trialSeed(req ReplayRequest, caseID string, trial int) int64 {
 	case "per-trial":
 	default:
 		var n int64
+		// cannot fail: Run accepts only seedPolicyPattern, at most nine digits.
 		_, _ = fmt.Sscanf(req.SeedPolicy, "fixed:%d", &n)
 		return n
 	}

@@ -7,7 +7,7 @@ import (
 	"fmt"
 	"math"
 	"os"
-	"sort"
+	"slices"
 	"strings"
 	"time"
 )
@@ -83,7 +83,7 @@ func LoadBenchmark(path string) (Benchmark, error) {
 	}
 	var b Benchmark
 	if err := json.Unmarshal(raw, &b); err != nil {
-		return Benchmark{}, err
+		return Benchmark{}, fmt.Errorf("decode benchmark: %w", err)
 	}
 	return b, b.Validate()
 }
@@ -345,20 +345,18 @@ func aggregate(qs []QueryMetrics, split string) Aggregate {
 	if a.CriticalAnswerable > 0 {
 		a.CriticalRecall /= float64(a.CriticalAnswerable)
 	}
-	sort.Slice(lat, func(i, j int) bool { return lat[i] < lat[j] })
-	a.LatencyP50us, a.LatencyP95us = percentile(lat, 50), percentile(lat, 95)
+	slices.Sort(lat)
+	a.LatencyP50us, a.LatencyP95us = Percentile(lat, 50), Percentile(lat, 95)
 	return a
 }
 
-// percentile is the nearest-rank percentile.
-func percentile(sorted []int64, p int) int64 {
+// Percentile is the nearest-rank percentile p of sorted, an ascending slice.
+// An empty slice gives 0.
+func Percentile(sorted []int64, p int) int64 {
 	if len(sorted) == 0 {
 		return 0
 	}
-	rank := int(math.Ceil(float64(p) / 100 * float64(len(sorted))))
-	if rank < 1 {
-		rank = 1
-	}
+	rank := max(1, int(math.Ceil(float64(p)/100*float64(len(sorted)))))
 	return sorted[rank-1]
 }
 

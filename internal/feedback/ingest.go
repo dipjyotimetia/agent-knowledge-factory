@@ -1,9 +1,11 @@
 package feedback
 
 import (
+	"cmp"
 	"context"
 	"errors"
-	"sort"
+	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -149,7 +151,7 @@ func mergeRefs(own, run []experience.KnowledgeRef) []experience.KnowledgeRef {
 			out = append(out, r)
 		}
 	}
-	sort.Slice(out, func(i, j int) bool { return out[i].URI < out[j].URI })
+	slices.SortFunc(out, func(a, b experience.KnowledgeRef) int { return cmp.Compare(a.URI, b.URI) })
 	return out
 }
 
@@ -170,10 +172,13 @@ type Discovery struct {
 // within its call budget. A failure leaves items queued, never discarded.
 func (d Discovery) Maintain(ctx context.Context) error {
 	if _, err := d.Store.ExpireDue(ctx, d.Workspace); err != nil {
-		return err
+		return fmt.Errorf("expire feedback: %w", err)
 	}
 	_, err := d.Store.ClassifyPending(ctx, d.Workspace, d.Model, d.ModelPolicy)
-	return err
+	if err != nil {
+		return fmt.Errorf("classify pending feedback: %w", err)
+	}
+	return nil
 }
 
 // CorrectionClasses ensures feedback exists for the correction events of a
@@ -218,7 +223,10 @@ func (d Discovery) CorrectionClasses(ctx context.Context, events []experience.St
 		}
 		return rows.Err()
 	})
-	return out, err
+	if err != nil {
+		return out, fmt.Errorf("read correction classes: %w", err)
+	}
+	return out, nil
 }
 
 // StreamCursor is the position in the classification history.
@@ -275,7 +283,10 @@ func (d Discovery) NextFacts(ctx context.Context, after StreamCursor, limit int)
 		}
 		return rows.Err()
 	})
-	return facts, next, err
+	if err != nil {
+		return facts, next, fmt.Errorf("read feedback facts: %w", err)
+	}
+	return facts, next, nil
 }
 
 // IngestCheckpoint is the checkpoint name of the standalone ingestion cursor.
@@ -309,12 +320,12 @@ func (s Store) Sync(ctx context.Context, exp experience.Store, workspace string,
 		return err
 	})
 	if err != nil {
-		return total, err
+		return total, fmt.Errorf("read feedback ingest cursor: %w", err)
 	}
 	for page := 0; page < maxPages; page++ {
 		events, err := exp.ListEvents(ctx, workspace, cursor, 100, experience.EventFilter{})
 		if err != nil {
-			return total, err
+			return total, fmt.Errorf("list experience events: %w", err)
 		}
 		if len(events) == 0 {
 			return total, nil
@@ -339,7 +350,7 @@ func (s Store) Sync(ctx context.Context, exp experience.Store, workspace string,
 			return err
 		})
 		if err != nil {
-			return total, err
+			return total, fmt.Errorf("save feedback ingest cursor: %w", err)
 		}
 		if len(events) < 100 {
 			return total, nil

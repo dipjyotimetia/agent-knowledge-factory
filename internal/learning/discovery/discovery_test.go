@@ -161,7 +161,7 @@ func Test27BInfrastructureAndUnknownFailuresNeverCreateGaps(t *testing.T) {
 	if r.gapCount(t) != 0 || len(r.starter.calls()) != 0 {
 		t.Fatalf("gaps = %d starts = %v", r.gapCount(t), r.starter.calls())
 	}
-	st, err := r.svc.Status(context.Background())
+	st, err := r.svc.Status(t.Context())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -247,7 +247,7 @@ func Test27CLateEventWithinWindowIsDiscovered(t *testing.T) {
 	if v2 := r.list(t, discovery.ListFilter{})[0]; v2.DistinctRunCount != 3 || v2.SignalCount != 3 {
 		t.Fatalf("old run attached: %+v", v2)
 	}
-	st, _ := r.svc.Status(context.Background())
+	st, _ := r.svc.Status(t.Context())
 	if st.Counters["signals_out_of_window"] == 0 {
 		t.Fatalf("counters = %v", st.Counters)
 	}
@@ -286,7 +286,7 @@ func Test27CRestartAndConcurrencyAreIdempotent(t *testing.T) {
 	r.ingest(t, learningtest.Named("three-stale-refs"), "")
 	boom := errors.New("crash before commit")
 	r.svc.BeforeCommit = func() error { return boom }
-	if _, err := r.svc.Scan(context.Background()); !errors.Is(err, boom) {
+	if _, err := r.svc.Scan(t.Context()); !errors.Is(err, boom) {
 		t.Fatalf("scan error = %v", err)
 	}
 	if n := r.count(t, `SELECT count(*) FROM learning_candidates WHERE workspace_id=$1`, r.ws); n != 0 {
@@ -311,7 +311,7 @@ func Test27CRestartAndConcurrencyAreIdempotent(t *testing.T) {
 	r.exec(t, `DELETE FROM detector_checkpoints WHERE workspace_id=$1`, r.ws)
 	restarted := r.newService()
 	for range 3 {
-		if _, err := restarted.Scan(context.Background()); err != nil {
+		if _, err := restarted.Scan(t.Context()); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -353,26 +353,26 @@ func Test27CRestartAndConcurrencyAreIdempotent(t *testing.T) {
 // scan and a cancelled context leaves the checkpoint where it was.
 func Test27CMissingStoreFailsWithoutAdvancing(t *testing.T) {
 	var none *discovery.Service
-	if _, err := none.Scan(context.Background()); !errors.Is(err, discovery.ErrNotConfigured) {
+	if _, err := none.Scan(t.Context()); !errors.Is(err, discovery.ErrNotConfigured) {
 		t.Fatalf("nil service: %v", err)
 	}
 	bare := &discovery.Service{WorkspaceID: "x", Settings: discovery.Settings{Enabled: true}}
-	if _, err := bare.Scan(context.Background()); !errors.Is(err, discovery.ErrNotConfigured) {
+	if _, err := bare.Scan(t.Context()); !errors.Is(err, discovery.ErrNotConfigured) {
 		t.Fatalf("no store: %v", err)
 	}
 	r := newRig(t)
 	r.ingest(t, learningtest.Named("three-stale-refs"), "")
-	ctx, cancel := context.WithCancel(context.Background())
+	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
 	if _, err := r.svc.Scan(ctx); err == nil {
 		t.Fatal("cancelled scan succeeded")
 	}
-	cp, err := r.svc.Checkpoint(context.Background())
+	cp, err := r.svc.Checkpoint(t.Context())
 	if err != nil || !cp.Cursor.IsZero() {
 		t.Fatalf("checkpoint = %+v err=%v", cp, err)
 	}
 	off := r.newService(func(s *discovery.Settings) { s.Enabled = false })
-	if _, err := off.Scan(context.Background()); !errors.Is(err, discovery.ErrDisabled) {
+	if _, err := off.Scan(t.Context()); !errors.Is(err, discovery.ErrDisabled) {
 		t.Fatalf("disabled scan: %v", err)
 	}
 }
@@ -405,7 +405,7 @@ func Test27COutboxRecoversAfterCrash(t *testing.T) {
 	r.ingest(t, learningtest.Named("three-stale-refs"), "")
 	r.drain(t)
 	// Crash right after the claim: the link exists, no gap does.
-	claimed, err := r.svc.Claim(context.Background())
+	claimed, err := r.svc.Claim(t.Context())
 	if err != nil || claimed != 1 {
 		t.Fatalf("claim = %d err=%v", claimed, err)
 	}
@@ -417,7 +417,7 @@ func Test27COutboxRecoversAfterCrash(t *testing.T) {
 	crash := &crashingGaps{next: r.gaps, crash: true}
 	worker := r.newService()
 	worker.Gaps = crash
-	if _, err := worker.Dispatch(context.Background()); err != nil {
+	if _, err := worker.Dispatch(t.Context()); err != nil {
 		t.Fatal(err)
 	}
 	if r.gapCount(t) != 1 {
@@ -429,7 +429,7 @@ func Test27COutboxRecoversAfterCrash(t *testing.T) {
 	// The queue is down on the next attempt: the gap is recorded, not started.
 	r.starter.set(true)
 	worker = r.newService()
-	if _, err := worker.Dispatch(context.Background()); err != nil {
+	if _, err := worker.Dispatch(t.Context()); err != nil {
 		t.Fatal(err)
 	}
 	if v = r.list(t, discovery.ListFilter{})[0]; v.LinkState != "created" || v.GapID == "" || len(r.starter.calls()) != 0 {
@@ -438,7 +438,7 @@ func Test27COutboxRecoversAfterCrash(t *testing.T) {
 	// A long queue outage never parks the link: the gap exists and stays queued
 	// for the next dispatch, however many attempts have failed.
 	for range discovery.MaxLinkAttempts + 2 {
-		if res, err := r.newService().Dispatch(context.Background()); err != nil || res.Failed != 0 || res.Started != 0 {
+		if res, err := r.newService().Dispatch(t.Context()); err != nil || res.Failed != 0 || res.Started != 0 {
 			t.Fatalf("dispatch during the outage = %+v err=%v", res, err)
 		}
 	}
@@ -446,7 +446,7 @@ func Test27COutboxRecoversAfterCrash(t *testing.T) {
 		t.Fatalf("link after a long outage = %+v", v)
 	}
 	r.starter.set(false)
-	if res, err := r.newService().Dispatch(context.Background()); err != nil || res.Started != 1 {
+	if res, err := r.newService().Dispatch(t.Context()); err != nil || res.Started != 1 {
 		t.Fatalf("recovery dispatch = %+v err=%v", res, err)
 	}
 	v = r.list(t, discovery.ListFilter{})[0]
@@ -498,7 +498,7 @@ func Test27DRecurrenceLinksPriorVerifiedGapWithoutResettingIt(t *testing.T) {
 		t.Fatalf("second candidate = %+v", v2)
 	}
 	// The first candidate keeps only its own release's evidence.
-	if d, err := r.svc.Get(context.Background(), v1.ID); err != nil || len(d.Signals) != 3 || d.SignalCount != 3 {
+	if d, err := r.svc.Get(t.Context(), v1.ID); err != nil || len(d.Signals) != 3 || d.SignalCount != 3 {
 		t.Fatalf("first candidate evidence = %+v err=%v", d, err)
 	}
 	r.dispatch(t)
@@ -582,7 +582,7 @@ func Test27EQuotaLeavesBacklogInScoreOrder(t *testing.T) {
 	if again := r.dispatch(t); again.Claimed != 0 || again.Backlog != 1 || r.gapCount(t) != 2 {
 		t.Fatalf("again = %+v gaps=%d", again, r.gapCount(t))
 	}
-	st, err := r.svc.Status(context.Background())
+	st, err := r.svc.Status(t.Context())
 	if err != nil || st.EligibleBacklog != 1 || st.QuotaRemaining != 0 || st.GapsLast24h != 2 {
 		t.Fatalf("status = %+v err=%v", st, err)
 	}
@@ -603,7 +603,7 @@ func Test27EDismissalIsOperatorOnlyAuditedAndNotReopenedBySameSignals(t *testing
 	r.ingest(t, s, "")
 	r.drain(t)
 	v := r.list(t, discovery.ListFilter{})[0]
-	ctx := context.Background()
+	ctx := t.Context()
 	if err := r.svc.Dismiss(ctx, v.ID, "ops-lead", "known-issue", ""); !errors.Is(err, discovery.ErrOperatorRequired) {
 		t.Fatalf("runtime dismissal = %v", err)
 	}
@@ -680,7 +680,7 @@ func Test27EExpiryIsAuditedKeepsLinkedReceiptsAndDoesNotReopen(t *testing.T) {
 	}
 	// Three hours later every signal is older than window + grace.
 	r.discClock.set(learningtest.Base.Add(5 * time.Hour))
-	res, err := r.svc.Expire(context.Background())
+	res, err := r.svc.Expire(t.Context())
 	if err != nil || res.Expired != 1 {
 		t.Fatalf("expire = %+v err=%v", res, err)
 	}
@@ -700,7 +700,7 @@ func Test27EExpiryIsAuditedKeepsLinkedReceiptsAndDoesNotReopen(t *testing.T) {
 	if n := r.count(t, `SELECT count(*) FROM learning_candidates WHERE workspace_id=$1`, r.ws); n != 2 {
 		t.Fatalf("expired candidate was reopened or duplicated: %d", n)
 	}
-	if again, err := r.svc.Expire(context.Background()); err != nil || again.Expired != 0 {
+	if again, err := r.svc.Expire(t.Context()); err != nil || again.Expired != 0 {
 		t.Fatalf("second expire = %+v err=%v", again, err)
 	}
 }
@@ -722,14 +722,14 @@ func Test27ERetentionRemovesIdleCandidatesButKeepsLinkedReceipts(t *testing.T) {
 	// database clock. Mark the candidates as just touched so the first pass
 	// tests recency rather than the age of the fixture date.
 	r.exec(t, `UPDATE learning_candidates SET updated_at = now() WHERE workspace_id=$1`, r.ws)
-	if err := r.app.EnforceRetention(context.Background(), r.ws); err != nil {
+	if err := r.app.EnforceRetention(t.Context(), r.ws); err != nil {
 		t.Fatal(err)
 	}
 	if n := len(r.list(t, discovery.ListFilter{})); n != 2 {
 		t.Fatalf("retention removed a recent candidate: %d", n)
 	}
 	r.exec(t, `UPDATE learning_candidates SET updated_at = now() - interval '31 days' WHERE workspace_id=$1`, r.ws)
-	if err := r.app.EnforceRetention(context.Background(), r.ws); err != nil {
+	if err := r.app.EnforceRetention(t.Context(), r.ws); err != nil {
 		t.Fatal(err)
 	}
 	left := r.list(t, discovery.ListFilter{})
@@ -753,7 +753,7 @@ func Test27CPermanentRejectionParksTheLinkWithoutLoopingForever(t *testing.T) {
 	r.drain(t)
 	worker := r.newService()
 	worker.Gaps = refusingGaps{}
-	res, err := worker.Dispatch(context.Background())
+	res, err := worker.Dispatch(t.Context())
 	if err != nil || res.Failed != 1 || res.Created != 0 {
 		t.Fatalf("dispatch = %+v err=%v", res, err)
 	}
@@ -767,7 +767,7 @@ func Test27CPermanentRejectionParksTheLinkWithoutLoopingForever(t *testing.T) {
 	if n := r.count(t, `SELECT count(*) FROM audit_events WHERE workspace_id=$1 AND action='learning-link-failed'`, r.ws); n != 1 {
 		t.Fatalf("audit = %d", n)
 	}
-	if again, err := r.svc.Dispatch(context.Background()); err != nil || again.Created != 0 || again.Failed != 0 {
+	if again, err := r.svc.Dispatch(t.Context()); err != nil || again.Created != 0 || again.Failed != 0 {
 		t.Fatalf("retried a parked link: %+v err=%v", again, err)
 	}
 }

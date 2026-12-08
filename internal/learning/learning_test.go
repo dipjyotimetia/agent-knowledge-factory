@@ -2,7 +2,7 @@ package learning_test
 
 import (
 	"fmt"
-	"sort"
+	"slices"
 	"testing"
 
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/experience"
@@ -77,12 +77,7 @@ func TestFixtureReplayMatchesExpectations(t *testing.T) {
 }
 
 func contains(list []string, want string) bool {
-	for _, v := range list {
-		if v == want {
-			return true
-		}
-	}
-	return false
+	return slices.Contains(list, want)
 }
 
 // Test27ASignatureIsStableAndRunIndependent: the signature does not depend on
@@ -237,7 +232,7 @@ func TestGroupOrderIsDeterministic(t *testing.T) {
 	for i, f := range first {
 		sigs[i] = f.Signature
 	}
-	if !sort.StringsAreSorted(sigs) {
+	if !slices.IsSorted(sigs) {
 		t.Fatal("not signature ordered")
 	}
 }

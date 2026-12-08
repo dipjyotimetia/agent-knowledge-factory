@@ -10,7 +10,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
-	"sort"
+	"slices"
 	"time"
 
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/experience"
@@ -229,7 +229,7 @@ func (s Scenario) Actors() []string {
 	for a := range seen {
 		out = append(out, a)
 	}
-	sort.Strings(out)
+	slices.Sort(out)
 	return out
 }
 

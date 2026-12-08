@@ -245,6 +245,7 @@ var (
 // InputError is a rejected submission with a stable machine code.
 type InputError struct{ Code string }
 
+// Error returns the input error code.
 func (e *InputError) Error() string { return "invalid feedback: " + e.Code }
 
 func invalid(code string) error { return &InputError{Code: code} }

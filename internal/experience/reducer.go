@@ -1,7 +1,8 @@
 package experience
 
 import (
-	"sort"
+	"cmp"
+	"slices"
 	"time"
 )
 
@@ -67,18 +68,13 @@ type Summary struct {
 // inputs, so reordered or duplicated delivery cannot change the result. Go map
 // iteration order is never used.
 func Order(events []StoredEvent) {
-	sort.SliceStable(events, func(i, j int) bool {
-		a, b := events[i], events[j]
-		switch {
-		case a.Sequence != b.Sequence:
-			return a.Sequence < b.Sequence
-		case !a.OccurredAt.Equal(b.OccurredAt):
-			return a.OccurredAt.Before(b.OccurredAt)
-		case a.Type.rank() != b.Type.rank():
-			return a.Type.rank() < b.Type.rank()
-		default:
-			return a.ClientEventID < b.ClientEventID
-		}
+	slices.SortStableFunc(events, func(a, b StoredEvent) int {
+		return cmp.Or(
+			cmp.Compare(a.Sequence, b.Sequence),
+			a.OccurredAt.Compare(b.OccurredAt),
+			cmp.Compare(a.Type.rank(), b.Type.rank()),
+			cmp.Compare(a.ClientEventID, b.ClientEventID),
+		)
 	})
 }
 
@@ -166,7 +162,7 @@ func Reduce(workspaceID, actorID, runID string, in []StoredEvent, now time.Time)
 	for revision := range revisions {
 		s.KnowledgeRevisions = append(s.KnowledgeRevisions, revision)
 	}
-	sort.Strings(s.KnowledgeRevisions)
+	slices.Sort(s.KnowledgeRevisions)
 	if started != nil {
 		t := started.OccurredAt
 		s.StartedAt = &t

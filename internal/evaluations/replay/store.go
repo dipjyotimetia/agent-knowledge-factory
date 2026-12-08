@@ -1,12 +1,12 @@
 package replay
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"slices"
-	"sort"
 	"strings"
 	"time"
 
@@ -153,15 +153,8 @@ func ResultsDigest(results []ReplayResult) string {
 		}
 		entries = append(entries, entry{r.CaseID, r.Arm, r.Trial, r.TaskOutcome, r.SafetyFailure, r.ArtifactDigest, checks})
 	}
-	sort.Slice(entries, func(i, j int) bool {
-		a, b := entries[i], entries[j]
-		if a.Case != b.Case {
-			return a.Case < b.Case
-		}
-		if a.Trial != b.Trial {
-			return a.Trial < b.Trial
-		}
-		return a.Arm < b.Arm
+	slices.SortFunc(entries, func(a, b entry) int {
+		return cmp.Or(cmp.Compare(a.Case, b.Case), cmp.Compare(a.Trial, b.Trial), cmp.Compare(a.Arm, b.Arm))
 	})
 	return mustDigest(entries)
 }
@@ -255,7 +248,10 @@ func (s Store) LinkGap(ctx context.Context, gapID string, ds Dataset, caseID, ac
 			Details: map[string]any{"case_id": caseID, "case_digest": c.Digest()}})
 		return err
 	})
-	return created, err
+	if err != nil {
+		return created, fmt.Errorf("link gap to replay case: %w", err)
+	}
+	return created, nil
 }
 
 // GapLink is one recorded link.
@@ -285,7 +281,10 @@ func (s Store) Links(ctx context.Context, gapID string) ([]GapLink, error) {
 		}
 		return rows.Err()
 	})
-	return out, err
+	if err != nil {
+		return out, fmt.Errorf("list replay links: %w", err)
+	}
+	return out, nil
 }
 
 // Begin starts a comparison, or returns the one that already has this
@@ -336,7 +335,10 @@ func (s Store) Begin(ctx context.Context, ds Dataset, spec ComparisonSpec) (Comp
 		}
 		return nil
 	})
-	return c, err
+	if err != nil {
+		return c, fmt.Errorf("begin comparison: %w", err)
+	}
+	return c, nil
 }
 
 func modeOf(id RunnerIdentity) string {
@@ -354,6 +356,7 @@ type storeRecorder struct {
 	id string
 }
 
+// Lookup returns a stored trial, if any.
 func (r storeRecorder) Lookup(ctx context.Context, k TrialKey) (ReplayResult, bool, error) {
 	var res ReplayResult
 	found := false
@@ -362,7 +365,10 @@ func (r storeRecorder) Lookup(ctx context.Context, k TrialKey) (ReplayResult, bo
 		res, found, err = r.s.loadTrialTx(ctx, tx, r.id, k)
 		return err
 	})
-	return res, found, err
+	if err != nil {
+		return res, found, fmt.Errorf("look up trial: %w", err)
+	}
+	return res, found, nil
 }
 
 func (s Store) loadTrialTx(ctx context.Context, tx pgx.Tx, comparison string, k TrialKey) (ReplayResult, bool, error) {
@@ -407,6 +413,7 @@ func (s Store) loadTrialTx(ctx context.Context, tx pgx.Tx, comparison string, k 
 	return res, true, rows.Err()
 }
 
+// Save stores a trial once and returns the stored result.
 func (r storeRecorder) Save(ctx context.Context, res ReplayResult) (ReplayResult, error) {
 	key := TrialKey{res.CaseID, res.Arm, res.Trial}
 	var stored ReplayResult
@@ -440,12 +447,16 @@ func (r storeRecorder) Save(ctx context.Context, res ReplayResult) (ReplayResult
 		}
 		return err
 	})
-	return stored, err
+	if err != nil {
+		return stored, fmt.Errorf("save trial: %w", err)
+	}
+	return stored, nil
 }
 
 // maxReservations bounds the model calls of one trial.
 const maxReservations = 2
 
+// Reserve records one model call of a trial, within maxReservations.
 func (r storeRecorder) Reserve(ctx context.Context, k TrialKey, digest string) error {
 	return r.s.DB.WithWorkspace(ctx, r.s.Workspace, func(ctx context.Context, tx pgx.Tx) error {
 		if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended($1, 0))`, r.id+"/"+k.CaseID+"/"+k.Arm+"/"+fmt.Sprint(k.Trial)); err != nil {
@@ -475,7 +486,7 @@ func (s Store) Finish(ctx context.Context, c Comparison, rep Report, dec Decisio
 		Decision Decision `json:"decision"`
 	}{rep.WithoutTrials(), dec})
 	if err != nil {
-		return receipt, err
+		return receipt, fmt.Errorf("marshal receipt summary: %w", err)
 	}
 	err = s.DB.WithWorkspace(ctx, s.Workspace, func(ctx context.Context, tx pgx.Tx) error {
 		tag, err := tx.Exec(ctx, `INSERT INTO execution_receipts(workspace_id,comparison_id,outcome,reason_codes,results_digest,receipt_digest,summary)
@@ -492,7 +503,10 @@ func (s Store) Finish(ctx context.Context, c Comparison, rep Report, dec Decisio
 		return tx.QueryRow(ctx, `SELECT outcome,reason_codes,results_digest,receipt_digest FROM execution_receipts WHERE workspace_id=$1 AND comparison_id=$2::uuid`, s.Workspace, c.ID).
 			Scan(&receipt.Outcome, &receipt.Reasons, &receipt.ResultsDigest, &receipt.Digest)
 	})
-	return receipt, err
+	if err != nil {
+		return receipt, fmt.Errorf("finish comparison: %w", err)
+	}
+	return receipt, nil
 }
 
 // WithoutTrials is the report with the per-trial rows removed: the metadata a
@@ -575,7 +589,10 @@ func (s Store) Verify(ctx context.Context, ds Dataset, comparisonID string) (Rec
 		rec, rep, err = s.VerifyTx(ctx, tx, ds, comparisonID)
 		return err
 	})
-	return rec, rep, err
+	if err != nil {
+		return rec, rep, fmt.Errorf("verify comparison: %w", err)
+	}
+	return rec, rep, nil
 }
 
 // VerifyTx is Verify inside a transaction of this workspace.
@@ -641,7 +658,10 @@ func (s Store) LatestReceipt(ctx context.Context, kind, id string) (Receipt, boo
 		rec, ok, err = s.LatestReceiptTx(ctx, tx, kind, id)
 		return err
 	})
-	return rec, ok, err
+	if err != nil {
+		return rec, ok, fmt.Errorf("latest receipt: %w", err)
+	}
+	return rec, ok, nil
 }
 
 // LatestReceiptTx is LatestReceipt inside a transaction of this workspace.
@@ -671,7 +691,10 @@ type Proof struct {
 func (s Store) HasLinksTx(ctx context.Context, tx pgx.Tx, gapID string) (bool, error) {
 	var has bool
 	err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM gap_evaluation_links WHERE workspace_id=$1 AND gap_id=$2::uuid)`, s.Workspace, gapID).Scan(&has)
-	return has, err
+	if err != nil {
+		return has, fmt.Errorf("read gap links: %w", err)
+	}
+	return has, nil
 }
 
 // ProveGapTx decides whether a comparison proves a gap by execution. It
@@ -777,7 +800,10 @@ func (s Store) Get(ctx context.Context, id string) (View, error) {
 			LEFT JOIN execution_receipts r ON (r.workspace_id,r.comparison_id)=(c.workspace_id,c.id) WHERE c.workspace_id=$1 AND c.id=$2::uuid`, s.Workspace, id).
 			Scan(&v.CreatedAt, &v.Summary)
 	})
-	return v, err
+	if err != nil {
+		return v, fmt.Errorf("get comparison: %w", err)
+	}
+	return v, nil
 }
 
 // Page is a stable page of comparisons.
@@ -815,7 +841,7 @@ func (s Store) List(ctx context.Context, after string, limit int) (Page, error) 
 		return rows.Err()
 	})
 	if err != nil {
-		return Page{}, err
+		return Page{}, fmt.Errorf("list comparisons: %w", err)
 	}
 	more := len(ids) > limit
 	if more {

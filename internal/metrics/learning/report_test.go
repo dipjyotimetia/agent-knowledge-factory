@@ -225,13 +225,13 @@ func Test36FQueryBudgetIsRespected(t *testing.T) {
 	}
 	small := r.service()
 	small.QueryBudget = full.Budget.Queries - 1
-	rep, err := small.Compute(context.Background(), r.params())
+	rep, err := small.Compute(t.Context(), r.params())
 	if !errors.Is(err, learning.ErrBudget) || len(rep.Metrics) != 0 {
 		t.Errorf("an exhausted budget returns no report: %v %d rows", err, len(rep.Metrics))
 	}
 	over := r.service()
 	over.QueryBudget = 10000
-	if got, err := over.Compute(context.Background(), r.params()); err != nil || got.Budget.MaxQueries != learning.MaxQueries {
+	if got, err := over.Compute(t.Context(), r.params()); err != nil || got.Budget.MaxQueries != learning.MaxQueries {
 		t.Errorf("the budget cannot be raised past the maximum: %v %d", err, got.Budget.MaxQueries)
 	}
 	if full.Budget.StatementTimeoutMS != 5000 {
@@ -244,14 +244,14 @@ func Test36FUnavailableDatabaseIsNotSuccess(t *testing.T) {
 	r := newRig(t, 60)
 	svc := r.service()
 	r.app.Close()
-	rep, err := svc.Compute(context.Background(), r.params())
+	rep, err := svc.Compute(t.Context(), r.params())
 	if !errors.Is(err, learning.ErrUnavailable) {
 		t.Fatalf("got %v", err)
 	}
 	if len(rep.Metrics) != 0 || rep.Workspace != "" {
 		t.Errorf("a failed report carries figures: %+v", rep)
 	}
-	ctx, cancel := context.WithCancel(context.Background())
+	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
 	if _, err := r.service().Compute(ctx, r.params()); err == nil {
 		t.Errorf("a cancelled request must not succeed")
@@ -271,7 +271,7 @@ func Test36FRecomputationIsDeterministic(t *testing.T) {
 	}
 	other := r.service()
 	other.Config.MinSample = 99
-	rep, err := other.Compute(context.Background(), r.params())
+	rep, err := other.Compute(t.Context(), r.params())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -289,15 +289,15 @@ func Test36FAccessIsAuditedWithoutValues(t *testing.T) {
 	r := newRig(t, 60)
 	rep := r.compute(func(p *learning.Params) { p.TaskKind = "payment-reconciliation" })
 	svc := r.service()
-	if err := svc.RecordAccess(context.Background(), "reviewer-1", "api", "json", rep); err != nil {
+	if err := svc.RecordAccess(t.Context(), "reviewer-1", "api", "json", rep); err != nil {
 		t.Fatal(err)
 	}
-	if err := svc.RecordAccess(context.Background(), "operator-1", "cli", "markdown", rep); err != nil {
+	if err := svc.RecordAccess(t.Context(), "operator-1", "cli", "markdown", rep); err != nil {
 		t.Fatal(err)
 	}
 	var actions []string
 	var details []string
-	err := r.app.WithWorkspace(context.Background(), r.ws, func(ctx context.Context, tx pgxTx) error {
+	err := r.app.WithWorkspace(t.Context(), r.ws, func(ctx context.Context, tx pgxTx) error {
 		rows, err := tx.Query(ctx, `SELECT action, details::text FROM audit_events WHERE workspace_id = $1 AND object_type = 'learning_metrics' ORDER BY chain_seq`, r.ws)
 		if err != nil {
 			return err

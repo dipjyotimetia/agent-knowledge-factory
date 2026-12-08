@@ -1,10 +1,11 @@
 package procedure
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"regexp"
-	"sort"
+	"slices"
 	"strings"
 
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/index"
@@ -159,11 +160,8 @@ func FindOverlaps(task string, steps []ActionShape, skills []SkillSummary) []Ove
 		strong := sk.Name == slug || (covered*2 >= len(steps) && len(steps) > 0 && hit > 0)
 		out = append(out, Overlap{URI: sk.URI, Path: sk.Path, Score: score, Strong: strong, Why: why})
 	}
-	sort.Slice(out, func(i, j int) bool {
-		if out[i].Score != out[j].Score {
-			return out[i].Score > out[j].Score
-		}
-		return out[i].URI < out[j].URI
+	slices.SortFunc(out, func(a, b Overlap) int {
+		return cmp.Or(cmp.Compare(b.Score, a.Score), cmp.Compare(a.URI, b.URI))
 	})
 	if len(out) > maxRefs {
 		out = out[:maxRefs]

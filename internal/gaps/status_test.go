@@ -19,7 +19,7 @@ func newStatusWorkspace(t *testing.T) (*postgres.DB, *gaps.Service, string) {
 	t.Helper()
 	admin, app := testutil.OpenMigrated(t)
 	ws := "gst-" + uuid.NewString()[:8]
-	if err := admin.CreateWorkspace(context.Background(), postgres.Workspace{ID: ws, DisplayName: ws}); err != nil {
+	if err := admin.CreateWorkspace(t.Context(), postgres.Workspace{ID: ws, DisplayName: ws}); err != nil {
 		t.Fatal(err)
 	}
 	return admin, gaps.NewService(app), ws
@@ -48,7 +48,7 @@ func TestAgentKeyIsTheOneIdentityOfWriteAndRead(t *testing.T) {
 		t.Fatal("a fallback cannot claim an actor namespace")
 	}
 	_, svc, ws := newStatusWorkspace(t)
-	if _, err := svc.ReportAs(context.Background(), reportIn(ws, "e1"), "", auth.Principal{WorkspaceID: ws, Role: auth.RoleAgent}); !errors.Is(err, gaps.ErrActorRequired) {
+	if _, err := svc.ReportAs(t.Context(), reportIn(ws, "e1"), "", auth.Principal{WorkspaceID: ws, Role: auth.RoleAgent}); !errors.Is(err, gaps.ErrActorRequired) {
 		t.Fatalf("an actorless report without a fallback was stored: %v", err)
 	}
 }
@@ -56,7 +56,7 @@ func TestAgentKeyIsTheOneIdentityOfWriteAndRead(t *testing.T) {
 // A malformed id is not found, never a database error.
 func TestMalformedGapIDIsNotFound(t *testing.T) {
 	_, svc, ws := newStatusWorkspace(t)
-	ctx := context.Background()
+	ctx := t.Context()
 	for _, id := range []string{"not-a-uuid", "", "1", uuid.NewString() + "x"} {
 		if _, err := svc.Status(ctx, ws, id); !errors.Is(err, gaps.ErrNotFound) {
 			t.Fatalf("Status(%q): %v", id, err)
@@ -71,7 +71,7 @@ func TestMalformedGapIDIsNotFound(t *testing.T) {
 // pages only its own gaps.
 func TestGapListPagesWithACursor(t *testing.T) {
 	_, svc, ws := newStatusWorkspace(t)
-	ctx := context.Background()
+	ctx := t.Context()
 	alice := auth.Principal{WorkspaceID: ws, Role: auth.RoleAgent, ActorID: "alice"}
 	var filed []string
 	for _, e := range []string{"a", "b", "c"} {
@@ -118,7 +118,7 @@ func TestGapListPagesWithACursor(t *testing.T) {
 // a terminal transition, the proposal's pull request and the verifying release.
 func TestStatusCarriesProgressDetails(t *testing.T) {
 	admin, svc, ws := newStatusWorkspace(t)
-	ctx := context.Background()
+	ctx := t.Context()
 	alice := auth.Principal{WorkspaceID: ws, Role: auth.RoleAgent, ActorID: "alice"}
 	closed, err := svc.ReportAs(ctx, reportIn(ws, "closed"), "", alice)
 	if err != nil {

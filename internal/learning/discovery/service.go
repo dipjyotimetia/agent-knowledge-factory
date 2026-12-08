@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"time"
 
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/auth"
@@ -192,14 +193,14 @@ func (s *Service) loadNamedCheckpoint(ctx context.Context, tx pgx.Tx, name strin
 		cp.Counters = map[string]int64{}
 		return cp, nil
 	case err != nil:
-		return Checkpoint{}, err
+		return Checkpoint{}, fmt.Errorf("read checkpoint: %w", err)
 	}
 	if at != nil {
 		cp.Cursor = experience.Cursor{At: at.UTC(), ID: id}
 	}
 	cp.Counters = map[string]int64{}
 	if err := json.Unmarshal(raw, &cp.Counters); err != nil {
-		return Checkpoint{}, err
+		return Checkpoint{}, fmt.Errorf("decode checkpoint counters: %w", err)
 	}
 	return cp, nil
 }
@@ -215,7 +216,10 @@ func (s *Service) Checkpoint(ctx context.Context) (Checkpoint, error) {
 		cp, err = s.loadCheckpoint(ctx, tx, false)
 		return err
 	})
-	return cp, err
+	if err != nil {
+		return cp, fmt.Errorf("load checkpoint: %w", err)
+	}
+	return cp, nil
 }
 
 func sameCursor(a, b experience.Cursor) bool {
@@ -229,7 +233,7 @@ func (s *Service) saveCheckpoint(ctx context.Context, tx pgx.Tx, cp Checkpoint, 
 func (s *Service) saveNamedCheckpoint(ctx context.Context, tx pgx.Tx, name string, cp Checkpoint, now time.Time) error {
 	counters, err := json.Marshal(cp.Counters)
 	if err != nil {
-		return err
+		return fmt.Errorf("encode checkpoint counters: %w", err)
 	}
 	var at *time.Time
 	var id *string
@@ -242,5 +246,8 @@ func (s *Service) saveNamedCheckpoint(ctx context.Context, tx pgx.Tx, name strin
 		ON CONFLICT (workspace_id,detector,detector_version) DO UPDATE SET cursor_received_at=$4,cursor_event_id=$5::uuid,
 		scans=$6,events_scanned=$7,counters=$8,last_scan_at=$9,updated_at=$9`,
 		s.WorkspaceID, name, learning.DetectorVersion, at, id, cp.Scans, cp.EventsScanned, counters, now)
-	return err
+	if err != nil {
+		return fmt.Errorf("save checkpoint: %w", err)
+	}
+	return nil
 }

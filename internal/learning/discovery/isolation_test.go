@@ -30,7 +30,7 @@ func Test27EScanCandidateCapBoundsOneScanWithoutLosingWork(t *testing.T) {
 			Used: []string{entityA}, ToolErrors: []string{"knowledge_stale"}, Outcome: "failure", OffsetMinutes: i})
 	}
 	r.ingest(t, s, "")
-	first, err := r.svc.Scan(context.Background())
+	first, err := r.svc.Scan(t.Context())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -60,31 +60,31 @@ func Test27FWorkspaceIsolation(t *testing.T) {
 	a.drain(t)
 	a.dispatch(t)
 	// B has the same run IDs and no events of its own.
-	if res, err := b.svc.Scan(context.Background()); err != nil || res.EventsRead != 0 || res.CandidatesCreated != 0 {
+	if res, err := b.svc.Scan(t.Context()); err != nil || res.EventsRead != 0 || res.CandidatesCreated != 0 {
 		t.Fatalf("scan of an empty workspace = %+v err=%v", res, err)
 	}
 	if len(b.list(t, discovery.ListFilter{})) != 0 {
 		t.Fatal("candidates leaked into another workspace")
 	}
 	av := a.list(t, discovery.ListFilter{})[0]
-	if _, err := b.svc.Get(context.Background(), av.ID); !errors.Is(err, discovery.ErrNotFound) {
+	if _, err := b.svc.Get(t.Context(), av.ID); !errors.Is(err, discovery.ErrNotFound) {
 		t.Fatalf("cross-workspace get = %v", err)
 	}
-	if err := b.svc.Dismiss(context.Background(), av.ID, "ops-lead", "known-issue", ""); err == nil {
+	if err := b.svc.Dismiss(t.Context(), av.ID, "ops-lead", "known-issue", ""); err == nil {
 		t.Fatal("cross-workspace dismissal succeeded")
 	}
 	// Row-level security, as the runtime role: B's session sees none of A's rows
 	// and cannot write a row for A.
 	for _, table := range []string{"learning_candidates", "candidate_signals", "candidate_gap_links", "detector_checkpoints"} {
 		var n int
-		err := b.app.WithWorkspace(context.Background(), b.ws, func(ctx context.Context, tx pgx.Tx) error {
+		err := b.app.WithWorkspace(t.Context(), b.ws, func(ctx context.Context, tx pgx.Tx) error {
 			return tx.QueryRow(ctx, `SELECT count(*) FROM `+table+` WHERE workspace_id=$1`, a.ws).Scan(&n)
 		})
 		if err != nil || n != 0 {
 			t.Fatalf("%s: other workspace rows visible: n=%d err=%v", table, n, err)
 		}
 	}
-	err := b.app.WithWorkspace(context.Background(), b.ws, func(ctx context.Context, tx pgx.Tx) error {
+	err := b.app.WithWorkspace(t.Context(), b.ws, func(ctx context.Context, tx pgx.Tx) error {
 		_, err := tx.Exec(ctx, `INSERT INTO detector_checkpoints(workspace_id,detector,detector_version) VALUES($1,'x',1)`, a.ws)
 		return err
 	})
@@ -162,7 +162,7 @@ func Test27FAgentCannotActAsTheDetector(t *testing.T) {
 	forged := discovery.BuildReport(r.ws, learning.Candidate{ID: view.ID, Scope: "payment-reconciliation", FailureClass: learning.ReasonStaleRef, Entity: entityA,
 		ObservedRelease: learningtest.Revision, Severity: learning.SeverityLow}, r.svc.Settings)
 	forged.Summary, forged.Observed = "forged by an agent", "forged by an agent"
-	agentGap, err := r.gaps.ReportAs(context.Background(), forged, "http", r.principal("qe-1"))
+	agentGap, err := r.gaps.ReportAs(t.Context(), forged, "http", r.principal("qe-1"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -182,7 +182,7 @@ func Test27FAgentCannotActAsTheDetector(t *testing.T) {
 	real.Starter = starter
 	// Reset the link to created so the real starter runs once.
 	r.exec(t, `UPDATE candidate_gap_links SET state='created', started_at=NULL WHERE workspace_id=$1`, r.ws)
-	if _, err := real.Dispatch(context.Background()); err != nil {
+	if _, err := real.Dispatch(t.Context()); err != nil {
 		t.Fatal(err)
 	}
 	if n := r.count(t, `SELECT count(*) FROM investigation_attempts WHERE workspace_id=$1 AND gap_id=$2 AND state='queued'`, r.ws, view.GapID); n != 1 {
@@ -280,14 +280,14 @@ func Test27DDuplicateOfAnOpenGapStartsTheCanonicalInvestigation(t *testing.T) {
 	r.ingest(t, learningtest.Named("three-stale-refs"), "")
 	r.drain(t)
 	view := r.list(t, discovery.ListFilter{})[0]
-	detail, err := r.svc.Get(context.Background(), view.ID)
+	detail, err := r.svc.Get(t.Context(), view.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
 	// A person already reported the same problem in the same words.
 	existing := discovery.BuildReport(r.ws, detail.Candidate, r.svc.Settings)
 	existing.ClientEventID, existing.AgentRunID = "manual-report", "run-manual"
-	canonical, err := r.gaps.ReportAs(context.Background(), existing, "http", r.principal("qe-9"))
+	canonical, err := r.gaps.ReportAs(t.Context(), existing, "http", r.principal("qe-9"))
 	if err != nil || canonical.State != domain.StateNew {
 		t.Fatalf("existing gap = %+v err=%v", canonical, err)
 	}

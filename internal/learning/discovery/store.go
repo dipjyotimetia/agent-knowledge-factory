@@ -128,7 +128,10 @@ func (s *Service) List(ctx context.Context, f ListFilter, after experience.Curso
 		}
 		return rows.Err()
 	})
-	return out, err
+	if err != nil {
+		return out, fmt.Errorf("list candidates: %w", err)
+	}
+	return out, nil
 }
 
 // ViewCursor returns the list position of v.
@@ -183,7 +186,10 @@ func (s *Service) Get(ctx context.Context, id string) (Detail, error) {
 	if errors.Is(err, pgx.ErrNoRows) {
 		return Detail{}, ErrNotFound
 	}
-	return d, err
+	if err != nil {
+		return d, fmt.Errorf("get candidate: %w", err)
+	}
+	return d, nil
 }
 
 func (s *Service) getCandidate(ctx context.Context, id string) (learning.Candidate, error) {

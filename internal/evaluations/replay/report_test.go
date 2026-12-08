@@ -1,7 +1,6 @@
 package replay
 
 import (
-	"context"
 	"encoding/json"
 	"math"
 	"strings"
@@ -89,7 +88,7 @@ func Test35GRepetitionsKeepPairedDenominators(t *testing.T) {
 	ds := shippedDataset(t)
 	req := request(ds, "eval-reps")
 	req.Repetitions = 3
-	rep, err := Harness{Runner: FixtureRunner{}}.Run(context.Background(), ds, req, side(ArmBaseline, treeKnowledge(t, "stale")), side(ArmCandidate, treeKnowledge(t, "reviewed")))
+	rep, err := Harness{Runner: FixtureRunner{}}.Run(t.Context(), ds, req, side(ArmBaseline, treeKnowledge(t, "stale")), side(ArmCandidate, treeKnowledge(t, "reviewed")))
 	if err != nil {
 		t.Fatal(err)
 	}

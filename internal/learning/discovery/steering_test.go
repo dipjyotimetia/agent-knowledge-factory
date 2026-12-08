@@ -1,7 +1,6 @@
 package discovery_test
 
 import (
-	"context"
 	"strings"
 	"testing"
 )
@@ -12,7 +11,7 @@ import (
 func TestSteeringMiningUsesOnlyLearnableCorrectionsAndSkipsFiledOnes(t *testing.T) {
 	r := newRig(t)
 	r.withFeedback()
-	ctx := context.Background()
+	ctx := t.Context()
 	const (
 		older = "The daily transfer limit is outdated: it should be 25,000. No, do use the ledger limit instead."
 		newer = "The settlement cutoff is outdated: it should be 17:00. Instead use the cutoff table."

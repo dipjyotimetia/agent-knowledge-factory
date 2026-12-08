@@ -1,10 +1,11 @@
 package experience
 
 import (
+	"cmp"
 	"encoding/json"
 	"errors"
 	"fmt"
-	"sort"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -130,18 +131,13 @@ func FromOTelJSON(raw []byte) ([]Envelope, OTelReport, error) {
 			}
 		}
 	}
-	sort.SliceStable(all, func(i, j int) bool {
-		a, b := all[i], all[j]
-		switch {
-		case a.at != b.at:
-			return a.at < b.at
-		case a.phase != b.phase:
-			return a.phase < b.phase
-		case a.span != b.span:
-			return a.span < b.span
-		default:
-			return a.env.ClientEventID < b.env.ClientEventID
-		}
+	slices.SortStableFunc(all, func(a, b pending) int {
+		return cmp.Or(
+			cmp.Compare(a.at, b.at),
+			cmp.Compare(a.phase, b.phase),
+			cmp.Compare(a.span, b.span),
+			cmp.Compare(a.env.ClientEventID, b.env.ClientEventID),
+		)
 	})
 	next := map[string]int64{}
 	out := make([]Envelope, 0, len(all))

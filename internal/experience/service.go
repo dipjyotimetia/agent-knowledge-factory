@@ -4,7 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"sort"
+	"maps"
+	"slices"
 	"sync"
 	"time"
 
@@ -219,11 +220,7 @@ func (m *metrics) snapshot() Metrics {
 	defer m.mu.Unlock()
 	out := m.m
 	out.RejectedByReason = map[string]int64{}
-	reasons := make([]string, 0, len(m.m.RejectedByReason))
-	for reason := range m.m.RejectedByReason {
-		reasons = append(reasons, reason)
-	}
-	sort.Strings(reasons)
+	reasons := slices.Sorted(maps.Keys(m.m.RejectedByReason))
 	for _, reason := range reasons {
 		out.RejectedByReason[reason] = m.m.RejectedByReason[reason]
 	}

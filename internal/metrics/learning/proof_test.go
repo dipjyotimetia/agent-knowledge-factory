@@ -24,7 +24,7 @@ func (r *rig) effective(gaps ...string) map[string]bool {
 
 func gapState(t *testing.T, r *rig, gap string) (state, proof string, verifiedEvents int) {
 	t.Helper()
-	err := r.app.WithWorkspace(context.Background(), r.ws, func(ctx context.Context, tx pgxTx) error {
+	err := r.app.WithWorkspace(t.Context(), r.ws, func(ctx context.Context, tx pgxTx) error {
 		if err := tx.QueryRow(ctx, `SELECT state, coalesce(proof_kind,'') FROM gap_reports WHERE id = $1`, r.ids.Gaps[gap]).Scan(&state, &proof); err != nil {
 			return err
 		}

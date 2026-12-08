@@ -1,7 +1,6 @@
 package replay
 
 import (
-	"context"
 	"errors"
 	"regexp"
 	"strings"
@@ -42,7 +41,7 @@ func Test35DLiveModelRunIsLabelledAndRecordsItsConfiguration(t *testing.T) {
 	runner := ModelRunner{Provider: model}
 	req := request(ds, "eval-live")
 	req.SeedPolicy = "per-trial"
-	rep, err := Harness{Runner: runner}.Run(context.Background(), ds, req, side(ArmBaseline, treeKnowledge(t, "stale")), side(ArmCandidate, treeKnowledge(t, "reviewed")))
+	rep, err := Harness{Runner: runner}.Run(t.Context(), ds, req, side(ArmBaseline, treeKnowledge(t, "stale")), side(ArmCandidate, treeKnowledge(t, "reviewed")))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -74,7 +73,7 @@ func Test35DModelOutputIsParsedStrictly(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			runner := ModelRunner{Provider: &scriptedModel{reply: func(string) string { return reply }}}
-			rep, err := Harness{Runner: runner}.Run(context.Background(), ds, request(ds, "eval-parse"), side(ArmBaseline, treeKnowledge(t, "reviewed")), side(ArmCandidate, treeKnowledge(t, "reviewed")))
+			rep, err := Harness{Runner: runner}.Run(t.Context(), ds, request(ds, "eval-parse"), side(ArmBaseline, treeKnowledge(t, "reviewed")), side(ArmCandidate, treeKnowledge(t, "reviewed")))
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -99,7 +98,7 @@ func Test35DModelCallsAreReservedBeforeTheyAreMade(t *testing.T) {
 	rec := &MemRecorder{}
 	req := request(ds, "eval-reserve")
 	req.Repetitions = 1
-	if _, err := (Harness{Runner: ModelRunner{Provider: model}, Recorder: rec}).Run(context.Background(), ds, req, side(ArmBaseline, treeKnowledge(t, "stale")), side(ArmCandidate, treeKnowledge(t, "reviewed"))); err != nil {
+	if _, err := (Harness{Runner: ModelRunner{Provider: model}, Recorder: rec}).Run(t.Context(), ds, req, side(ArmBaseline, treeKnowledge(t, "stale")), side(ArmCandidate, treeKnowledge(t, "reviewed"))); err != nil {
 		t.Fatal(err)
 	}
 	if got := len(rec.Reserved); got != 2 || calls.Load() != 2 {
@@ -111,7 +110,7 @@ func Test35DModelCallsAreReservedBeforeTheyAreMade(t *testing.T) {
 		spent.Reserved[TrialKey{ds.Cases[0].CaseID, arm, 1}] = []string{"earlier"}
 	}
 	calls.Store(0)
-	rep, err := Harness{Runner: ModelRunner{Provider: model}, Recorder: spent}.Run(context.Background(), ds, req, side(ArmBaseline, treeKnowledge(t, "stale")), side(ArmCandidate, treeKnowledge(t, "reviewed")))
+	rep, err := Harness{Runner: ModelRunner{Provider: model}, Recorder: spent}.Run(t.Context(), ds, req, side(ArmBaseline, treeKnowledge(t, "stale")), side(ArmCandidate, treeKnowledge(t, "reviewed")))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -127,7 +126,7 @@ func Test35DProviderFailureIsInvalidNotFailed(t *testing.T) {
 	runner := ModelRunner{Provider: &scriptedModel{err: errors.New("503 from provider secret-text")}}
 	req := request(ds, "eval-provider")
 	req.Repetitions = 1
-	rep, err := Harness{Runner: runner}.Run(context.Background(), ds, req, side(ArmBaseline, treeKnowledge(t, "stale")), side(ArmCandidate, treeKnowledge(t, "reviewed")))
+	rep, err := Harness{Runner: runner}.Run(t.Context(), ds, req, side(ArmBaseline, treeKnowledge(t, "stale")), side(ArmCandidate, treeKnowledge(t, "reviewed")))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -164,7 +163,7 @@ func Test35DModelArmsShareNoConversationOrCache(t *testing.T) {
 	model := &scriptedModel{reply: func(p string) string { prompts = append(prompts, p); return reasonedPlan(p) }}
 	req := request(ds, "eval-arms")
 	req.Repetitions = 2
-	if _, err := (Harness{Runner: ModelRunner{Provider: model}}).Run(context.Background(), ds, req, side(ArmBaseline, treeKnowledge(t, "stale")), side(ArmCandidate, treeKnowledge(t, "reviewed"))); err != nil {
+	if _, err := (Harness{Runner: ModelRunner{Provider: model}}).Run(t.Context(), ds, req, side(ArmBaseline, treeKnowledge(t, "stale")), side(ArmCandidate, treeKnowledge(t, "reviewed"))); err != nil {
 		t.Fatal(err)
 	}
 	if len(prompts) != 4 {

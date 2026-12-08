@@ -48,7 +48,7 @@ func newRig(t *testing.T, cfg config.Experience) rig {
 	t.Helper()
 	admin, app := testutil.OpenMigrated(t)
 	ws := "exp-" + uuid.NewString()
-	if err := admin.CreateWorkspace(context.Background(), postgres.Workspace{ID: ws, DisplayName: ws}); err != nil {
+	if err := admin.CreateWorkspace(t.Context(), postgres.Workspace{ID: ws, DisplayName: ws}); err != nil {
 		t.Fatal(err)
 	}
 	clock := &testClock{at: fixedNow}
@@ -88,7 +88,7 @@ func runEvents(prefix, run string) []map[string]any {
 func (r rig) count(t *testing.T, table string) int {
 	t.Helper()
 	var n int
-	err := r.admin.WithWorkspace(context.Background(), r.ws, func(ctx context.Context, tx pgx.Tx) error {
+	err := r.admin.WithWorkspace(t.Context(), r.ws, func(ctx context.Context, tx pgx.Tx) error {
 		return tx.QueryRow(ctx, "SELECT count(*) FROM "+table+" WHERE workspace_id=$1", r.ws).Scan(&n)
 	})
 	if err != nil {
@@ -99,7 +99,7 @@ func (r rig) count(t *testing.T, table string) int {
 
 func (r rig) ingest(t *testing.T, actor string, events ...map[string]any) experience.Result {
 	t.Helper()
-	res, err := r.svc.IngestNative(context.Background(), r.agent(actor), batch(t, events...))
+	res, err := r.svc.IngestNative(t.Context(), r.agent(actor), batch(t, events...))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -145,7 +145,7 @@ func Test26BDuplicateDeliveryAndConflict(t *testing.T) {
 	if r.count(t, "experience_events") != 4 || r.count(t, "ingestion_receipts") != 4 {
 		t.Fatalf("duplicate delivery wrote rows: events=%d receipts=%d", r.count(t, "experience_events"), r.count(t, "ingestion_receipts"))
 	}
-	summary, err := r.svc.Store.GetRun(context.Background(), r.ws, "run-dup", "qe")
+	summary, err := r.svc.Store.GetRun(t.Context(), r.ws, "run-dup", "qe")
 	if err != nil || summary.EventCount != 4 || summary.ToolCalls != 1 {
 		t.Fatalf("summary double counted: %+v %v", summary, err)
 	}
@@ -154,7 +154,7 @@ func Test26BDuplicateDeliveryAndConflict(t *testing.T) {
 	changed[2]["outcome"] = "failure"
 	fresh := map[string]any{"schema_version": 1, "client_event_id": "dup-new", "run_id": "run-dup", "event_type": "human.corrected",
 		"occurred_at": "2026-11-02T11:00:04Z", "sequence": 4}
-	_, err = r.svc.IngestNative(context.Background(), r.agent("qe"), batch(t, fresh, changed[2]))
+	_, err = r.svc.IngestNative(t.Context(), r.agent("qe"), batch(t, fresh, changed[2]))
 	if !errors.Is(err, experience.ErrConflict) {
 		t.Fatalf("conflicting key err = %v", err)
 	}
@@ -165,7 +165,7 @@ func Test26BDuplicateDeliveryAndConflict(t *testing.T) {
 	twin := runEvents("twin", "run-twin")[0]
 	other := runEvents("twin", "run-twin")[0]
 	other["task_kind"] = "different"
-	if _, err := r.svc.IngestNative(context.Background(), r.agent("qe"), batch(t, twin, other)); !errors.Is(err, experience.ErrConflict) {
+	if _, err := r.svc.IngestNative(t.Context(), r.agent("qe"), batch(t, twin, other)); !errors.Is(err, experience.ErrConflict) {
 		t.Fatalf("in-batch conflict err = %v", err)
 	}
 	// The same key twice in one batch with the same content is a duplicate.
@@ -181,7 +181,7 @@ func Test26BReorderedDeliveryIsDeterministic(t *testing.T) {
 	inOrder := newRig(t, enabled())
 	events := runEvents("ord", "run-ord")
 	inOrder.ingest(t, "qe", events...)
-	want, err := inOrder.svc.Store.GetRun(context.Background(), inOrder.ws, "run-ord", "")
+	want, err := inOrder.svc.Store.GetRun(t.Context(), inOrder.ws, "run-ord", "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -192,13 +192,13 @@ func Test26BReorderedDeliveryIsDeterministic(t *testing.T) {
 	reordered := newRig(t, enabled())
 	// Completion first, then the start in a later batch, then the rest reversed.
 	reordered.ingest(t, "qe", events[3])
-	mid, err := reordered.svc.Store.GetRun(context.Background(), reordered.ws, "run-ord", "qe")
+	mid, err := reordered.svc.Store.GetRun(t.Context(), reordered.ws, "run-ord", "qe")
 	if err != nil || mid.Complete || mid.Status != "completed" || mid.Outcome != experience.OutcomeUnknown || len(mid.Missing) != 1 {
 		t.Fatalf("partial run = %+v err=%v", mid, err)
 	}
 	reordered.ingest(t, "qe", events[0])
 	reordered.ingest(t, "qe", events[2], events[1], events[3])
-	got, err := reordered.svc.Store.GetRun(context.Background(), reordered.ws, "run-ord", "")
+	got, err := reordered.svc.Store.GetRun(t.Context(), reordered.ws, "run-ord", "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -273,22 +273,22 @@ func Test26CCrossActorAndWorkspaceIsolation(t *testing.T) {
 		t.Fatalf("own new run rejected: %+v", got.Receipts[0])
 	}
 	// Alice's summary is untouched by the intrusion attempt.
-	sum, err := r.svc.Store.GetRun(context.Background(), r.ws, "run-alice", "alice")
+	sum, err := r.svc.Store.GetRun(t.Context(), r.ws, "run-alice", "alice")
 	if err != nil || sum.EventCount != 4 || sum.ActorID != "alice" {
 		t.Fatalf("owner summary changed: %+v %v", sum, err)
 	}
-	if _, err := r.svc.Store.GetRun(context.Background(), r.ws, "run-alice", "bob"); !errors.Is(err, experience.ErrNotFound) {
+	if _, err := r.svc.Store.GetRun(t.Context(), r.ws, "run-alice", "bob"); !errors.Is(err, experience.ErrNotFound) {
 		t.Fatalf("other actor read the run: %v", err)
 	}
 	var foreign int
-	if err := r.admin.WithWorkspace(context.Background(), r.ws, func(ctx context.Context, tx pgx.Tx) error {
+	if err := r.admin.WithWorkspace(t.Context(), r.ws, func(ctx context.Context, tx pgx.Tx) error {
 		return tx.QueryRow(ctx, `SELECT count(*) FROM experience_events WHERE workspace_id=$1 AND actor_id='bob' AND run_id='run-alice'`, r.ws).Scan(&foreign)
 	}); err != nil || foreign != 0 {
 		t.Fatalf("intruder rows = %d err=%v", foreign, err)
 	}
 
 	// A run that already has an imported trace belongs to the trace owner.
-	ref, err := (traces.Store{DB: r.app}).Import(context.Background(), auth.Principal{WorkspaceID: r.ws, ActorID: "operator", Role: auth.RoleCurator},
+	ref, err := (traces.Store{DB: r.app}).Import(t.Context(), auth.Principal{WorkspaceID: r.ws, ActorID: "operator", Role: auth.RoleCurator},
 		"run-traced", "carol", []byte(`[{"gen_ai.human":"fixture"}]`))
 	if err != nil || ref == "" {
 		t.Fatal(err)
@@ -304,18 +304,18 @@ func Test26CCrossActorAndWorkspaceIsolation(t *testing.T) {
 	// Workspace isolation under the app role: another workspace sees nothing,
 	// and cannot insert a row for this one.
 	other := "exp-" + uuid.NewString()
-	if err := r.admin.CreateWorkspace(context.Background(), postgres.Workspace{ID: other, DisplayName: other}); err != nil {
+	if err := r.admin.CreateWorkspace(t.Context(), postgres.Workspace{ID: other, DisplayName: other}); err != nil {
 		t.Fatal(err)
 	}
 	for _, table := range []string{"experience_events", "experience_knowledge_links", "experience_run_summaries", "ingestion_receipts"} {
 		var visible int
-		if err := r.app.WithWorkspace(context.Background(), other, func(ctx context.Context, tx pgx.Tx) error {
+		if err := r.app.WithWorkspace(t.Context(), other, func(ctx context.Context, tx pgx.Tx) error {
 			return tx.QueryRow(ctx, "SELECT count(*) FROM "+table).Scan(&visible)
 		}); err != nil || visible != 0 {
 			t.Errorf("%s visible across workspaces: %d %v", table, visible, err)
 		}
 	}
-	err = r.app.WithWorkspace(context.Background(), other, func(ctx context.Context, tx pgx.Tx) error {
+	err = r.app.WithWorkspace(t.Context(), other, func(ctx context.Context, tx pgx.Tx) error {
 		_, err := tx.Exec(ctx, `INSERT INTO ingestion_receipts(workspace_id,id,batch_id,position,actor_id,status,reason_code,received_at,expires_at)
 			VALUES ($1,$2,$3,0,'x','rejected','invalid_field',now(),now())`, r.ws, uuid.NewString(), uuid.NewString())
 		return err
@@ -329,7 +329,7 @@ func Test26CCrossActorAndWorkspaceIsolation(t *testing.T) {
 		t.Fatalf("same run id in a second workspace: %v", statuses(got))
 	}
 	// Events are append-only for the app role.
-	err = r.app.WithWorkspace(context.Background(), r.ws, func(ctx context.Context, tx pgx.Tx) error {
+	err = r.app.WithWorkspace(t.Context(), r.ws, func(ctx context.Context, tx pgx.Tx) error {
 		_, err := tx.Exec(ctx, `UPDATE experience_events SET outcome='success' WHERE workspace_id=$1`, r.ws)
 		return err
 	})
@@ -342,7 +342,7 @@ func scanTables(t *testing.T, r rig, needles ...string) {
 	t.Helper()
 	for _, table := range []string{"experience_events", "experience_knowledge_links", "experience_run_summaries", "ingestion_receipts", "audit_events"} {
 		var dump string
-		err := r.admin.WithWorkspace(context.Background(), r.ws, func(ctx context.Context, tx pgx.Tx) error {
+		err := r.admin.WithWorkspace(t.Context(), r.ws, func(ctx context.Context, tx pgx.Tx) error {
 			return tx.QueryRow(ctx, "SELECT coalesce(string_agg(t::text, ' '), '') FROM "+table+" t WHERE workspace_id=$1", r.ws).Scan(&dump)
 		})
 		if err != nil {
@@ -384,14 +384,14 @@ func Test26DSecretsAndCustomerDataNeverPersisted(t *testing.T) {
 	}
 	scanTables(t, r, awsSentinel, ghSentinel, "SENTINEL-PROMPT", "jane.doe", "4111 1111")
 	var text string
-	if err := r.admin.WithWorkspace(context.Background(), r.ws, func(ctx context.Context, tx pgx.Tx) error {
+	if err := r.admin.WithWorkspace(t.Context(), r.ws, func(ctx context.Context, tx pgx.Tx) error {
 		return tx.QueryRow(ctx, `SELECT correction_text FROM experience_events WHERE workspace_id=$1 AND client_event_id='s3'`, r.ws).Scan(&text)
 	}); err != nil || !strings.Contains(text, "[redacted-email]") || !strings.Contains(text, "[redacted-card]") {
 		t.Fatalf("stored correction = %q err=%v", text, err)
 	}
 	// The rejection is audited with rule names only and the chain verifies.
 	var details string
-	if err := r.admin.WithWorkspace(context.Background(), r.ws, func(ctx context.Context, tx pgx.Tx) error {
+	if err := r.admin.WithWorkspace(t.Context(), r.ws, func(ctx context.Context, tx pgx.Tx) error {
 		if err := audit.Verify(ctx, tx, r.ws); err != nil {
 			return err
 		}
@@ -401,7 +401,7 @@ func Test26DSecretsAndCustomerDataNeverPersisted(t *testing.T) {
 	}
 	// Rejected receipts carry a reason code and no payload digest or client ID.
 	var withDigest int
-	if err := r.admin.WithWorkspace(context.Background(), r.ws, func(ctx context.Context, tx pgx.Tx) error {
+	if err := r.admin.WithWorkspace(t.Context(), r.ws, func(ctx context.Context, tx pgx.Tx) error {
 		return tx.QueryRow(ctx, `SELECT count(*) FROM ingestion_receipts WHERE workspace_id=$1 AND status='rejected' AND (payload_digest IS NOT NULL OR client_event_id IS NOT NULL)`, r.ws).Scan(&withDigest)
 	}); err != nil || withDigest != 0 {
 		t.Fatalf("rejected receipts keep content: %d %v", withDigest, err)
@@ -421,7 +421,7 @@ func Test26DCorrectionTextNotStoredWithoutOptIn(t *testing.T) {
 		t.Fatalf("receipt = %+v", res.Receipts[0])
 	}
 	scanTables(t, r, "SENTINEL-CORRECTION")
-	events, err := r.svc.Store.ListEvents(context.Background(), r.ws, experience.Cursor{}, 10, experience.EventFilter{})
+	events, err := r.svc.Store.ListEvents(t.Context(), r.ws, experience.Cursor{}, 10, experience.EventFilter{})
 	if err != nil || len(events) != 1 || events[0].CorrectionText != "" {
 		t.Fatalf("events = %+v %v", events, err)
 	}
@@ -436,7 +436,7 @@ func Test26ERateLimitRetryAndCancellation(t *testing.T) {
 	r := newRig(t, cfg)
 	events := runEvents("rl", "run-rl")
 	r.ingest(t, "qe", events[:3]...)
-	_, err := r.svc.IngestNative(context.Background(), r.agent("qe"), batch(t, events[3], runEvents("rl2", "run-rl2")[0], runEvents("rl3", "run-rl3")[1]))
+	_, err := r.svc.IngestNative(t.Context(), r.agent("qe"), batch(t, events[3], runEvents("rl2", "run-rl2")[0], runEvents("rl3", "run-rl3")[1]))
 	if !errors.Is(err, experience.ErrRateLimited) {
 		t.Fatalf("err = %v", err)
 	}
@@ -457,16 +457,16 @@ func Test26ERateLimitRetryAndCancellation(t *testing.T) {
 
 	// Cancellation: nothing is stored, the error is retryable, and the retry
 	// with the same IDs is stored exactly once.
-	ctx, cancel := context.WithCancel(context.Background())
+	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
 	body := batch(t, runEvents("cx", "run-cx")...)
 	if _, err := r.svc.IngestNative(ctx, r.agent("cx"), body); !errors.Is(err, context.Canceled) {
 		t.Fatalf("err = %v", err)
 	}
-	if got, err := r.svc.IngestNative(context.Background(), r.agent("cx"), body); err != nil || !allStatus(got, experience.StatusAccepted) {
+	if got, err := r.svc.IngestNative(t.Context(), r.agent("cx"), body); err != nil || !allStatus(got, experience.StatusAccepted) {
 		t.Fatalf("retry = %v %v", got, err)
 	}
-	if got, err := r.svc.IngestNative(context.Background(), r.agent("cx"), body); err != nil || !allStatus(got, experience.StatusDuplicate) {
+	if got, err := r.svc.IngestNative(t.Context(), r.agent("cx"), body); err != nil || !allStatus(got, experience.StatusDuplicate) {
 		t.Fatalf("second retry = %v %v", got, err)
 	}
 }
@@ -496,7 +496,7 @@ func Test26ERetentionRemovesContentButKeepsReceipts(t *testing.T) {
 	if r.count(t, "experience_events") != 4 || r.count(t, "experience_knowledge_links") != 1 || r.count(t, "experience_run_summaries") != 1 {
 		t.Fatal("setup rows missing")
 	}
-	if err := r.app.EnforceRetention(context.Background(), r.ws); err != nil {
+	if err := r.app.EnforceRetention(t.Context(), r.ws); err != nil {
 		t.Fatal(err)
 	}
 	if r.count(t, "experience_events") != 0 || r.count(t, "experience_knowledge_links") != 0 || r.count(t, "experience_run_summaries") != 0 {
@@ -511,20 +511,20 @@ func Test26ERetentionRemovesContentButKeepsReceipts(t *testing.T) {
 		t.Fatalf("retry after expiry resurrected content: %v", statuses(res))
 	}
 	// Content-free receipts expire too once their own window passes.
-	if err := r.admin.WithWorkspace(context.Background(), r.ws, func(ctx context.Context, tx pgx.Tx) error {
+	if err := r.admin.WithWorkspace(t.Context(), r.ws, func(ctx context.Context, tx pgx.Tx) error {
 		_, err := tx.Exec(ctx, `UPDATE ingestion_receipts SET expires_at=received_at WHERE workspace_id=$1`, r.ws)
 		return err
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if err := r.app.EnforceRetention(context.Background(), r.ws); err != nil {
+	if err := r.app.EnforceRetention(t.Context(), r.ws); err != nil {
 		t.Fatal(err)
 	}
 	if r.count(t, "ingestion_receipts") != 0 {
 		t.Fatal("expired receipts survived")
 	}
 	var details string
-	if err := r.admin.WithWorkspace(context.Background(), r.ws, func(ctx context.Context, tx pgx.Tx) error {
+	if err := r.admin.WithWorkspace(t.Context(), r.ws, func(ctx context.Context, tx pgx.Tx) error {
 		return tx.QueryRow(ctx, `SELECT details::text FROM audit_events WHERE workspace_id=$1 AND action='retain-experience' ORDER BY chain_seq LIMIT 1`, r.ws).Scan(&details)
 	}); err != nil || !strings.Contains(details, "events") {
 		t.Fatalf("retention audit = %q %v", details, err)
@@ -547,7 +547,7 @@ func Test26FConsumerInterface(t *testing.T) {
 	events[3]["outcome"] = "failure"
 	r.ingest(t, "qe", events[:2]...)
 	checkpoint := experience.Cursor{}
-	ctx := context.Background()
+	ctx := t.Context()
 	page, err := r.svc.Store.ListEvents(ctx, r.ws, checkpoint, 1, experience.EventFilter{})
 	if err != nil || len(page) != 1 {
 		t.Fatalf("page = %d %v", len(page), err)
@@ -631,7 +631,7 @@ func Test26FConsumerInterface(t *testing.T) {
 // a later batch.
 func Test26FCursorSurvivesIdenticalClock(t *testing.T) {
 	r := newRig(t, enabled())
-	ctx := context.Background()
+	ctx := t.Context()
 	r.ingest(t, "qe", runEvents("one", "run-1")...)
 	first, err := r.svc.Store.ListEvents(ctx, r.ws, experience.Cursor{}, 100, experience.EventFilter{})
 	if err != nil {

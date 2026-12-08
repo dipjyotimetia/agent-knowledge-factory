@@ -3,8 +3,10 @@ package feedback
 import (
 	"context"
 	"errors"
+	"fmt"
+	"maps"
 	"regexp"
-	"sort"
+	"slices"
 
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/audit"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/domain"
@@ -90,11 +92,7 @@ func (s Store) CaptureReview(ctx context.Context, in ReviewInput) (CaptureResult
 			}
 		}
 	}
-	paths := make([]string, 0, len(touched))
-	for p := range touched {
-		paths = append(paths, p)
-	}
-	sort.Strings(paths)
+	paths := slices.Sorted(maps.Keys(touched))
 	changes := append(DiffTrees(in.Proposed, head, paths, StageReviewEdit), DiffTrees(head, in.Merged, paths, StageMergeEdit)...)
 	res.Changes = len(changes)
 	if len(changes) > MaxChangesPerPR {
@@ -154,7 +152,10 @@ func (s Store) CaptureReview(ctx context.Context, in ReviewInput) (CaptureResult
 				"withheld": res.Withheld, "unknown_attribution": res.Unknown, "dropped": res.Dropped}})
 		return err
 	})
-	return res, err
+	if err != nil {
+		return res, fmt.Errorf("capture review corrections: %w", err)
+	}
+	return res, nil
 }
 
 // captureFeedback stores the sanitised excerpt of one change. A credential or
@@ -193,13 +194,13 @@ func (s Store) captureFeedback(ctx context.Context, tx pgx.Tx, in ReviewInput, c
 // unmapped URI that matches no exact reference.
 func (s Store) uriForPath(ctx context.Context, tx pgx.Tx, ws, path, base string) (string, error) {
 	var uri string
-	err := tx.QueryRow(ctx, `SELECT uri FROM knowledge_items WHERE workspace_id=$1 AND path=$2 ORDER BY (git_sha=$3) DESC, created_at DESC LIMIT 1`,
+	err := tx.QueryRow(ctx, `SELECT uri FROM knowledge_items WHERE workspace_id=$1 AND path=$2 ORDER BY (git_sha=$3) DESC, created_at DESC, id DESC LIMIT 1`,
 		ws, path, base).Scan(&uri)
 	if err == nil && uriPattern.MatchString(uri) {
 		return uri, nil
 	}
 	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
-		return "", err
+		return "", fmt.Errorf("find knowledge uri for path: %w", err)
 	}
 	safe := unsafePathRune.ReplaceAllString(path, "_")
 	if len(safe) > 400 {

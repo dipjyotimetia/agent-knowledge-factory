@@ -2,7 +2,7 @@ package replay
 
 import (
 	"fmt"
-	"sort"
+	"slices"
 )
 
 // Decision outcomes.
@@ -87,7 +87,7 @@ func Decide(r Report, p GatePolicy) Decision {
 }
 
 func bounded(in []string) []string {
-	sort.Strings(in)
+	slices.Sort(in)
 	if len(in) > 32 {
 		in = append(in[:32], fmt.Sprintf("and-%d-more", len(in)-32))
 	}

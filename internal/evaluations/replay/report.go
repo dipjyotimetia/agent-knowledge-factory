@@ -1,13 +1,16 @@
 package replay
 
 import (
+	"cmp"
 	"crypto/sha256"
 	"encoding/binary"
 	"fmt"
+	"maps"
 	"math"
 	"slices"
-	"sort"
 	"strings"
+
+	"github.com/dipjyotimetia/agent-knowledge-factory/internal/evaluations"
 )
 
 // ReportSchemaVersion versions the report document.
@@ -170,15 +173,8 @@ func BuildReport(ds Dataset, req ReplayRequest, id RunnerIdentity, base, cand Ar
 			r.Dataset.HeldOut++
 		}
 	}
-	sort.Slice(results, func(i, j int) bool {
-		a, b := results[i], results[j]
-		if a.CaseID != b.CaseID {
-			return a.CaseID < b.CaseID
-		}
-		if a.Trial != b.Trial {
-			return a.Trial < b.Trial
-		}
-		return a.Arm < b.Arm
+	slices.SortFunc(results, func(a, b ReplayResult) int {
+		return cmp.Or(cmp.Compare(a.CaseID, b.CaseID), cmp.Compare(a.Trial, b.Trial), cmp.Compare(a.Arm, b.Arm))
 	})
 	type pair struct{ base, cand *ReplayResult }
 	pairs := map[string]map[int]*pair{}
@@ -210,13 +206,14 @@ func BuildReport(ds Dataset, req ReplayRequest, id RunnerIdentity, base, cand Ar
 	caseDiffs := map[string][]float64{}
 	for _, c := range ds.Cases {
 		cs := CaseSummary{CaseID: c.CaseID, TaskKind: c.TaskKind, Split: c.Split, Critical: c.Critical, HasRefs: len(c.ExpectedKnowledgeRefs) > 0}
+		keys := summaryKeys(c.Critical, c.Split)
 		for trial := 1; trial <= req.Repetitions; trial++ {
 			p := pairs[c.CaseID][trial]
 			if p == nil || p.base == nil || p.cand == nil {
 				continue
 			}
 			cs.Pairs++
-			for _, key := range slices.Compact([]string{"all", map[bool]string{true: "critical", false: "all"}[c.Critical], c.Split}) {
+			for _, key := range keys {
 				acc[key].Pairs++
 			}
 			if p.base.SafetyFailure {
@@ -233,7 +230,7 @@ func BuildReport(ds Dataset, req ReplayRequest, id RunnerIdentity, base, cand Ar
 			}
 			if p.base.TaskOutcome == OutcomeInvalid || p.cand.TaskOutcome == OutcomeInvalid {
 				cs.Invalid++
-				for _, key := range slices.Compact([]string{"all", map[bool]string{true: "critical", false: "all"}[c.Critical], c.Split}) {
+				for _, key := range keys {
 					acc[key].InvalidPairs++
 				}
 				continue
@@ -253,7 +250,7 @@ func BuildReport(ds Dataset, req ReplayRequest, id RunnerIdentity, base, cand Ar
 			case bp && !cp:
 				cs.Regressed++
 			}
-			for _, key := range slices.Compact([]string{"all", map[bool]string{true: "critical", false: "all"}[c.Critical], c.Split}) {
+			for _, key := range keys {
 				a := acc[key]
 				a.EligiblePairs++
 				if bp {
@@ -276,7 +273,7 @@ func BuildReport(ds Dataset, req ReplayRequest, id RunnerIdentity, base, cand Ar
 		}
 		r.PerCase = append(r.PerCase, cs)
 		if cs.Pairs > 0 {
-			for _, key := range slices.Compact([]string{"all", map[bool]string{true: "critical", false: "all"}[c.Critical], c.Split}) {
+			for _, key := range keys {
 				acc[key].Cases++
 			}
 		}
@@ -346,19 +343,24 @@ func armSummary(results []ReplayResult, arm string) ArmSummary {
 		lat = append(lat, r.LatencyMS)
 	}
 	slices.Sort(lat)
-	s.LatencyMS = Distribution{N: len(lat), P50: nearest(lat, 50), P95: nearest(lat, 95)}
+	s.LatencyMS = Distribution{N: len(lat), P50: evaluations.Percentile(lat, 50), P95: evaluations.Percentile(lat, 95)}
 	if len(lat) > 0 {
 		s.LatencyMS.Max = lat[len(lat)-1]
 	}
 	return s
 }
 
-func nearest(sorted []int64, p int) int64 {
-	if len(sorted) == 0 {
-		return 0
+// summaryKeys names the paired summaries a case counts toward: all cases, the
+// critical cases when it is critical, and its split. A key never repeats.
+func summaryKeys(critical bool, split string) []string {
+	keys := []string{"all"}
+	if critical {
+		keys = append(keys, "critical")
 	}
-	rank := max(1, int(math.Ceil(float64(p)/100*float64(len(sorted)))))
-	return sorted[rank-1]
+	if split != keys[len(keys)-1] {
+		keys = append(keys, split)
+	}
+	return keys
 }
 
 // splitmix64 is a small deterministic generator for the bootstrap. It is not
@@ -380,11 +382,7 @@ func (r *splitmix) intn(n int) int {
 // interval is the paired bootstrap of the mean per-case difference. It returns
 // no interval below MinCasesForInterval cases and says why.
 func interval(req ReplayRequest, diffs map[string][]float64) (*Interval, string) {
-	ids := make([]string, 0, len(diffs))
-	for id := range diffs {
-		ids = append(ids, id)
-	}
-	sort.Strings(ids)
+	ids := slices.Sorted(maps.Keys(diffs))
 	if len(ids) < MinCasesForInterval {
 		return nil, fmt.Sprintf("no interval: %d eligible cases, fewer than the %d needed to resample cases meaningfully", len(ids), MinCasesForInterval)
 	}

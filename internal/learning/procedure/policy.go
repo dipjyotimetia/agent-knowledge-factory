@@ -1,7 +1,7 @@
 package procedure
 
 import (
-	"sort"
+	"slices"
 
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/config"
 )
@@ -77,6 +77,6 @@ func (p Policy) Names(canonical string) []string {
 			rest = append(rest, alias)
 		}
 	}
-	sort.Strings(rest)
+	slices.Sort(rest)
 	return append(out, rest...)
 }

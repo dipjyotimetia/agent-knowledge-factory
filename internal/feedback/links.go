@@ -5,7 +5,8 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
-	"sort"
+	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -47,7 +48,7 @@ func dedupSorted(in []string) []string {
 			out = append(out, v)
 		}
 	}
-	sort.Strings(out)
+	slices.Sort(out)
 	return out
 }
 
@@ -79,7 +80,7 @@ func (s Store) LinkProposalTx(ctx context.Context, tx pgx.Tx, ws string, in Link
 			ids = append(ids, id)
 		}
 	}
-	sort.Strings(ids)
+	slices.Sort(ids)
 	if len(ids) == 0 {
 		return res, nil
 	}
@@ -92,7 +93,7 @@ func (s Store) LinkProposalTx(ctx context.Context, tx pgx.Tx, ws string, in Link
 		sourceDigest = hex.EncodeToString(sum[:])
 	}
 	for _, id := range ids {
-		cur, _, _, _, _, err := s.lockCurrent(ctx, tx, ws, id)
+		locked, err := s.lockCurrent(ctx, tx, ws, id)
 		if errors.Is(err, ErrNotFound) {
 			res.Skipped++
 			continue
@@ -100,6 +101,7 @@ func (s Store) LinkProposalTx(ctx context.Context, tx pgx.Tx, ws string, in Link
 		if err != nil {
 			return res, err
 		}
+		cur := locked.cur
 		// Re-check under the lock: it may have expired or been dismissed since
 		// the attempt selected it. It is then not linked.
 		if !cur.Learnable(now) {
@@ -155,7 +157,10 @@ func (s Store) LinkProposalTx(ctx context.Context, tx pgx.Tx, ws string, in Link
 	}
 	_, err := audit.Append(ctx, tx, ws, audit.Event{Actor: "curator", Action: "feedback-linked", ObjectType: "proposal", ObjectID: in.ProposalID,
 		Details: map[string]any{"cited": res.Cited, "considered": res.Considered, "duplicate": res.Duplicate, "skipped": res.Skipped}})
-	return res, err
+	if err != nil {
+		return res, fmt.Errorf("audit feedback links: %w", err)
+	}
+	return res, nil
 }
 
 // DisposeTx records what became of a proposal's feedback. Merged marks only the
@@ -176,22 +181,22 @@ func (s Store) DisposeTx(ctx context.Context, tx pgx.Tx, ws, proposalID string, 
 		WHERE workspace_id=$1 AND proposal_id::text=$2 AND disposition = ANY($4::text[]) RETURNING feedback_id::text`,
 		ws, proposalID, string(to), from, s.now())
 	if err != nil {
-		return 0, err
+		return 0, fmt.Errorf("dispose feedback links: %w", err)
 	}
 	var ids []string
 	for rows.Next() {
 		var id string
 		if err := rows.Scan(&id); err != nil {
 			rows.Close()
-			return 0, err
+			return 0, fmt.Errorf("dispose feedback links: %w", err)
 		}
 		ids = append(ids, id)
 	}
 	rows.Close()
 	if err := rows.Err(); err != nil {
-		return 0, err
+		return 0, fmt.Errorf("dispose feedback links: %w", err)
 	}
-	sort.Strings(ids)
+	slices.Sort(ids)
 	for _, id := range ids {
 		if err := s.reconcile(ctx, tx, ws, id, s.now()); err != nil {
 			return 0, err
@@ -202,7 +207,10 @@ func (s Store) DisposeTx(ctx context.Context, tx pgx.Tx, ws, proposalID string, 
 	}
 	_, err = audit.Append(ctx, tx, ws, audit.Event{Actor: "curator", Action: "feedback-" + string(to), ObjectType: "proposal", ObjectID: proposalID,
 		Details: map[string]any{"links": len(ids)}})
-	return len(ids), err
+	if err != nil {
+		return len(ids), fmt.Errorf("audit feedback disposal: %w", err)
+	}
+	return len(ids), nil
 }
 
 // Dispose is DisposeTx in its own transaction.
@@ -216,7 +224,10 @@ func (s Store) Dispose(ctx context.Context, ws, proposalID string, to Dispositio
 		n, err = s.DisposeTx(ctx, tx, ws, proposalID, to)
 		return err
 	})
-	return n, err
+	if err != nil {
+		return n, fmt.Errorf("dispose feedback: %w", err)
+	}
+	return n, nil
 }
 
 // LinkSummary is the disposition of each link of one proposal.
@@ -249,7 +260,10 @@ func (s Store) LinksOfProposal(ctx context.Context, ws, proposalID string) ([]Li
 		}
 		return rows.Err()
 	})
-	return out, err
+	if err != nil {
+		return out, fmt.Errorf("list proposal feedback links: %w", err)
+	}
+	return out, nil
 }
 
 // GateTx rechecks, at the moment a pull request would open, that every cited
@@ -261,7 +275,7 @@ func (s Store) GateTx(ctx context.Context, tx pgx.Tx, ws, proposalID string) err
 		JOIN feedback_current c ON (c.workspace_id,c.feedback_id)=(l.workspace_id,l.feedback_id)
 		WHERE l.workspace_id=$1 AND l.proposal_id::text=$2 AND l.disposition='cited'`, ws, proposalID)
 	if err != nil {
-		return err
+		return fmt.Errorf("gate cited feedback: %w", err)
 	}
 	defer rows.Close()
 	now := s.now()

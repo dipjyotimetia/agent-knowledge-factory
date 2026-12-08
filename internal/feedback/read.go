@@ -3,6 +3,7 @@ package feedback
 import (
 	"context"
 	"errors"
+	"fmt"
 	"time"
 
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/experience"
@@ -60,7 +61,7 @@ func (s Store) Get(ctx context.Context, workspace, id string) (Record, error) {
 		return err
 	})
 	if err != nil {
-		return Record{}, err
+		return Record{}, fmt.Errorf("get feedback: %w", err)
 	}
 	rec.hide()
 	return rec, nil
@@ -70,7 +71,7 @@ func linksOf(ctx context.Context, tx pgx.Tx, workspace, id string) ([]LinkView, 
 	rows, err := tx.Query(ctx, `SELECT proposal_id::text, disposition, coalesce(gap_id::text,'') FROM proposal_feedback_links
 		WHERE workspace_id=$1 AND feedback_id::text=$2 ORDER BY created_at, proposal_id LIMIT 20`, workspace, id)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("list feedback links: %w", err)
 	}
 	defer rows.Close()
 	var out []LinkView
@@ -108,7 +109,10 @@ func (s Store) Acknowledge(ctx context.Context, workspace, actor, id string) (Ac
 		ack.Status = Status(status)
 		return err
 	})
-	return ack, err
+	if err != nil {
+		return ack, fmt.Errorf("acknowledge feedback: %w", err)
+	}
+	return ack, nil
 }
 
 // Filter narrows List. Empty fields match everything.
@@ -180,7 +184,7 @@ func (s Store) List(ctx context.Context, workspace string, f Filter, after exper
 		return nil
 	})
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("list feedback: %w", err)
 	}
 	for i := range out {
 		links, lerr := s.linksFor(ctx, workspace, out[i].ID)

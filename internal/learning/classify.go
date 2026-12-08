@@ -2,7 +2,7 @@ package learning
 
 import (
 	"regexp"
-	"sort"
+	"slices"
 	"strings"
 
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/experience"
@@ -219,7 +219,7 @@ func Analyse(run Run) Analysis {
 	for uri := range chosen {
 		a.Entities = append(a.Entities, uri)
 	}
-	sort.Strings(a.Entities)
+	slices.Sort(a.Entities)
 	if len(a.Entities) > MaxEntitiesPerRun {
 		a.Entities = a.Entities[:MaxEntitiesPerRun]
 	}

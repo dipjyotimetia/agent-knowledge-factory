@@ -103,7 +103,7 @@ func (s Store) ClassifyPending(ctx context.Context, workspace string, m ModelCla
 		return rows.Err()
 	})
 	if err != nil {
-		return res, err
+		return res, fmt.Errorf("list unclassified feedback: %w", err)
 	}
 	for _, it := range items {
 		if err := ctx.Err(); err != nil {
@@ -119,9 +119,13 @@ func (s Store) ClassifyPending(ctx context.Context, workspace string, m ModelCla
 		var next Classification
 		err = s.DB.WithWorkspace(ctx, workspace, func(ctx context.Context, tx pgx.Tx) error {
 			wrote = false
-			cur, _, _, _, _, err := s.lockCurrent(ctx, tx, workspace, it.id)
-			if err != nil || cur.Status != StatusNew || cur.Classifier != ClassifierDeterministic {
+			locked, err := s.lockCurrent(ctx, tx, workspace, it.id)
+			if err != nil {
 				return err
+			}
+			cur := locked.cur
+			if cur.Status != StatusNew || cur.Classifier != ClassifierDeterministic {
+				return nil
 			}
 			next = modelClassification(cur, out, workspace, it.run, it.actor)
 			if _, err := s.appendClass(ctx, tx, workspace, it.id, next); err != nil {
@@ -133,7 +137,7 @@ func (s Store) ClassifyPending(ctx context.Context, workspace string, m ModelCla
 			return err
 		})
 		if err != nil {
-			return res, err
+			return res, fmt.Errorf("store model classification: %w", err)
 		}
 		if !wrote {
 			// Another writer classified the row first. The model call was spent
@@ -225,7 +229,7 @@ func (c CompleterClassifier) Classify(ctx context.Context, in ModelInput) (Model
 	}
 	reply, err := c.Complete(ctx, modelSystem, user, tokens)
 	if err != nil {
-		return ModelOutput{}, err
+		return ModelOutput{}, fmt.Errorf("model classify feedback: %w", err)
 	}
 	dec := json.NewDecoder(bytes.NewReader([]byte(reply)))
 	dec.DisallowUnknownFields()

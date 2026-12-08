@@ -1,13 +1,15 @@
 package learning
 
 import (
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
-	"sort"
+	"maps"
+	"slices"
 	"time"
 
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/audit"
@@ -74,6 +76,7 @@ type conn struct {
 
 type failedRow struct{ err error }
 
+// Scan returns the stored error.
 func (r failedRow) Scan(...any) error { return r.err }
 
 func (c *conn) row(ctx context.Context, sql string, args ...any) pgx.Row {
@@ -154,13 +157,13 @@ func (s *Service) loadWorkspace(ctx context.Context, q *conn, w *window, r *Repo
 	err := q.row(ctx, `SELECT published_sha, coalesce(active_release_id::text,''), publication_generation, retention_days
 		FROM workspaces WHERE id=$1`, w.ws).Scan(&published, &release, &generation, &days)
 	if err != nil {
-		return err
+		return fmt.Errorf("load workspace: %w", err)
 	}
 	w.retention = days
 	w.floor = w.asOf.AddDate(0, 0, -days)
 	digest, err := configDigest(w.cfg)
 	if err != nil {
-		return err
+		return fmt.Errorf("config digest: %w", err)
 	}
 	r.Versions = Versions{ReducerVersion: experience.ReducerVersion, DetectorVersion: learning.DetectorVersion, ConfigDigest: digest,
 		ActiveRevision: strPtr(published), ActiveReleaseID: strPtr(release), Generation: generation, ReplayDatasets: []string{}}
@@ -173,7 +176,7 @@ func (s *Service) loadWorkspace(ctx context.Context, q *conn, w *window, r *Repo
 func configDigest(cfg config.Metrics) (string, error) {
 	raw, err := json.Marshal(cfg)
 	if err != nil {
-		return "", err
+		return "", fmt.Errorf("marshal config: %w", err)
 	}
 	sum := sha256.Sum256(raw)
 	return hex.EncodeToString(sum[:]), nil
@@ -222,11 +225,11 @@ func (s *Service) measure(ctx context.Context, q *conn, w *window) ([]Metric, Co
 	for i, d := range registry {
 		order[d.ID] = i
 	}
-	sort.SliceStable(out, func(i, j int) bool {
-		if order[out[i].ID] != order[out[j].ID] {
-			return order[out[i].ID] < order[out[j].ID]
+	slices.SortStableFunc(out, func(a, b Metric) int {
+		if c := cmp.Compare(order[a.ID], order[b.ID]); c != 0 {
+			return c
 		}
-		return cohortKey(out[i]) < cohortKey(out[j])
+		return cmp.Compare(cohortKey(a), cohortKey(b))
 	})
 	return out, comp, nil
 }
@@ -247,7 +250,7 @@ func finalise(r *Report, w *window) {
 	for d := range datasets {
 		r.Versions.ReplayDatasets = append(r.Versions.ReplayDatasets, d)
 	}
-	sort.Strings(r.Versions.ReplayDatasets)
+	slices.Sort(r.Versions.ReplayDatasets)
 }
 
 func retentionBound(id string) bool {
@@ -259,11 +262,7 @@ func retentionBound(id string) bool {
 }
 
 func cohortKey(m Metric) string {
-	keys := make([]string, 0, len(m.Cohort))
-	for k := range m.Cohort {
-		keys = append(keys, k)
-	}
-	sort.Strings(keys)
+	keys := slices.Sorted(maps.Keys(m.Cohort))
 	out := ""
 	for _, k := range keys {
 		out += k + "=" + m.Cohort[k] + ";"
@@ -312,21 +311,21 @@ func coverage(name string, n, d int64) Detail {
 	return Detail{Name: name, Unit: unitRatio, Value: ratio(n, d), Numerator: i64(n), Denominator: i64(d)}
 }
 
-func (w *window) statusFor(den int64, min int) (Status, string) {
+func (w *window) statusFor(den int64, minDen int) (Status, string) {
 	switch {
 	case den == 0:
 		return StatusInsufficientData, ReasonZeroDenominator
-	case den < int64(min):
+	case den < int64(minDen):
 		return StatusInsufficientData, ReasonBelowMinimum
 	}
 	return StatusOK, ""
 }
 
 // rate builds a ratio row from a numerator and a denominator.
-func (w *window) rate(id string, num, den int64, min int) Metric {
+func (w *window) rate(id string, num, den int64, minDen int) Metric {
 	def := definition(id)
 	m := Metric{ID: id, Name: def.Name, Evidence: def.Evidence, Unit: def.Unit, Value: ratio(num, den), Numerator: i64(num), Denominator: i64(den), SampleSize: den}
-	m.Status, m.Reason = w.statusFor(den, min)
+	m.Status, m.Reason = w.statusFor(den, minDen)
 	return m
 }
 
