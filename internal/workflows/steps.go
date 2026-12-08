@@ -411,8 +411,10 @@ func (s *Steps) considerAutoMerge(ctx context.Context, prepared Prepared, number
 	}
 	if s.autoMergeBarred(ctx, prepared.PropID) {
 		// A declined proposal, or a pull request adopted without an
-		// evaluation, is never armed. One armed earlier is disarmed.
-		if s.autoMergeArmed(ctx, prepared.PropID) {
+		// evaluation, is never armed. With the opt-in on, GitHub may hold
+		// an arm the audit log does not show (a lost response), so the
+		// disarm is always tried; with it off, only one armed earlier.
+		if s.AutoMerge.Enabled || s.autoMergeArmed(ctx, prepared.PropID) {
 			_ = s.disarmAutoMerge(ctx, prepared.PropID, number)
 		}
 		return
@@ -646,6 +648,25 @@ func (s *Steps) barAutoMerge(ctx context.Context, proposalID, action string) err
 	})
 }
 
+// requestDecline records a reviewer's rejection as soon as the review check
+// sees it, before the forge is read, so a forge that stays unreachable cannot
+// lose it. It is written once. The proposal itself is marked rejected by
+// declineProposal only after the forge shows it is not merged.
+func (s *Steps) requestDecline(ctx context.Context, proposalID string) error {
+	if s == nil || s.DB == nil || s.Workspace == "" || proposalID == "" {
+		return nil
+	}
+	return s.DB.WithWorkspace(ctx, s.Workspace, func(ctx context.Context, tx pgx.Tx) error {
+		var seen bool
+		if err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM audit_events WHERE workspace_id=$1 AND object_type='proposal' AND object_id=$2 AND action=$3)`,
+			s.Workspace, proposalID, investigation.DeclineRequested).Scan(&seen); err != nil || seen {
+			return err
+		}
+		_, err := audit.Append(ctx, tx, s.Workspace, audit.Event{Actor: "reviewer", Action: investigation.DeclineRequested, ObjectType: "proposal", ObjectID: proposalID})
+		return err
+	})
+}
+
 // declineProposal persists a reviewer's rejection: the proposal is marked
 // rejected and the audit log records it. It runs before the pull request is
 // disarmed, so a disarm that keeps failing cannot lose the rejection. A
@@ -665,21 +686,24 @@ func (s *Steps) declineProposal(ctx context.Context, proposalID string) error {
 	})
 }
 
-// proposalDeclined reports whether a reviewer rejected the proposal.
+// proposalDeclined reports whether a reviewer rejected the proposal, or
+// requested its rejection before the forge could be read.
 func (s *Steps) proposalDeclined(ctx context.Context, proposalID string) (bool, error) {
 	if s == nil || s.DB == nil || s.Workspace == "" || proposalID == "" {
 		return false, nil
 	}
 	var declined bool
 	err := s.DB.WithWorkspace(ctx, s.Workspace, func(ctx context.Context, tx pgx.Tx) error {
-		return tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM proposals WHERE workspace_id=$1 AND id=$2 AND approval_status='rejected')`,
-			s.Workspace, proposalID).Scan(&declined)
+		return tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM proposals WHERE workspace_id=$1 AND id=$2 AND approval_status='rejected')
+            OR EXISTS(SELECT 1 FROM audit_events WHERE workspace_id=$1 AND object_type='proposal' AND object_id=$2::text AND action=$3)`,
+			s.Workspace, proposalID, investigation.DeclineRequested).Scan(&declined)
 	})
 	return declined, err
 }
 
 // autoMergeBarred reports whether the proposal's pull request must never be
-// armed: a reviewer declined it, or it was adopted without an evaluation.
+// armed: a reviewer declined it or requested that, or it was adopted without
+// an evaluation.
 // A failed read bars it.
 func (s *Steps) autoMergeBarred(ctx context.Context, proposalID string) bool {
 	if s == nil || s.DB == nil || s.Workspace == "" || proposalID == "" {
@@ -688,8 +712,8 @@ func (s *Steps) autoMergeBarred(ctx context.Context, proposalID string) bool {
 	var barred bool
 	err := s.DB.WithWorkspace(ctx, s.Workspace, func(ctx context.Context, tx pgx.Tx) error {
 		return tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM proposals WHERE workspace_id=$1 AND id=$2 AND approval_status='rejected')
-            OR EXISTS(SELECT 1 FROM audit_events WHERE workspace_id=$1 AND object_type='proposal' AND object_id=$2::text AND action=$3)`,
-			s.Workspace, proposalID, auditEvaluationStale).Scan(&barred)
+            OR EXISTS(SELECT 1 FROM audit_events WHERE workspace_id=$1 AND object_type='proposal' AND object_id=$2::text AND action IN ($3,$4))`,
+			s.Workspace, proposalID, auditEvaluationStale, investigation.DeclineRequested).Scan(&barred)
 	})
 	return err != nil || barred
 }

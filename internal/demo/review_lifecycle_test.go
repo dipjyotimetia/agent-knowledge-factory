@@ -439,6 +439,14 @@ func TestAdoptedPullRequestIsNotArmed(t *testing.T) {
 	if n := forge.enabledRequests(); n != 0 {
 		t.Fatalf("an adopted pull request was offered for auto-merge %d time(s)", n)
 	}
+	// GitHub may hold an arm the audit log does not show, so a barred pull
+	// request is disarmed while the opt-in is on.
+	forge.mu.Lock()
+	disarmed := len(forge.got) > 0 && forge.got[len(forge.got)-1].Policy.Killed
+	forge.mu.Unlock()
+	if !disarmed {
+		t.Fatal("a barred pull request was not disarmed")
+	}
 	if _, err := f.forge.PullRequest(ctx, 2); err == nil {
 		t.Fatal("a second pull request was opened")
 	}
@@ -487,6 +495,73 @@ func TestRejectionSurvivesAFailedDisarmAndARetry(t *testing.T) {
 	}
 	if n := forge.enabledRequests(); n != armed {
 		t.Fatal("a declined proposal was offered for auto-merge again")
+	}
+	if gap, err := f.gapStore.Status(ctx, f.ws, f.gap.ID); err != nil || gap.State != domain.StateRejected {
+		t.Fatalf("gap %+v %v", gap, err)
+	}
+}
+
+// readDownForge cannot read pull requests, as during a forge outage.
+type readDownForge struct{ publish.Forge }
+
+func (readDownForge) PullRequest(context.Context, int) (publish.PullRequest, error) {
+	return publish.PullRequest{}, &publish.HTTPError{Method: "GET", Status: 502}
+}
+
+// A reject signal is persisted before the forge is read. With the forge read
+// down for every check, the attempt ends pending-pr-failed with the proposal
+// not yet marked rejected; an operator retry still resumes the rejection,
+// never adopts or arms the pull request, and completes once the forge is back.
+func TestRejectionSurvivesAForgeReadOutageAndARetry(t *testing.T) {
+	f := newAgenticFixture(t, nil, curator.Budget{}, nil)
+	ctx := context.Background()
+	forge := &armedForge{recordingForge: f.forge}
+	f.activities.Steps.Publisher = forge
+	f.activities.Steps.AutoMerge = publish.AutoMergePolicy{Enabled: true}
+	openDeterministic(t, f)
+	f.release.Forge = readDownForge{f.forge}
+	for _, signal := range []bool{true, true, false} {
+		if _, err := f.activities.CheckInvestigationReview(ctx, f.in, signal); err == nil {
+			t.Fatal("a check passed with the forge read down")
+		}
+	}
+	if n := f.count(`SELECT count(*) FROM audit_events WHERE workspace_id=$1 AND object_id=$2 AND action='proposal-decline-requested'`, f.ws, f.in.AttemptID); n != 1 {
+		t.Fatalf("decline-requested audit rows = %d", n)
+	}
+	if n := f.count(`SELECT count(*) FROM proposals WHERE workspace_id=$1 AND id=$2 AND approval_status='rejected'`, f.ws, f.in.AttemptID); n != 0 {
+		t.Fatal("the proposal was marked rejected before the forge showed it unmerged")
+	}
+	endPendingPR(t, f)
+	armed := forge.enabledRequests()
+	// The resume opens nothing, so a changed curation policy does not
+	// refuse it.
+	changed := f.store
+	changed.PolicyVersion += "-changed"
+	retried, err := changed.RetryPendingPR(ctx, f.gap.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n := f.count(`SELECT count(*) FROM investigation_attempts WHERE workspace_id=$1 AND id=$2 AND state='review'`, f.ws, retried.AttemptID); n != 1 {
+		t.Fatal("the retry did not resume the review-only rejection")
+	}
+	if err := f.activities.OpenInvestigation(ctx, retried); err == nil {
+		t.Fatal("a pull request a reviewer rejected was adopted again")
+	}
+	f.release.Forge = f.forge
+	if review, err := f.activities.CheckInvestigationReview(ctx, retried, false); err != nil || review.State != "completed" {
+		t.Fatalf("resumed rejection %+v %v", review, err)
+	}
+	if n := forge.enabledRequests(); n != armed {
+		t.Fatal("a rejected pull request was offered for auto-merge again")
+	}
+	forge.mu.Lock()
+	last := forge.got[len(forge.got)-1]
+	forge.mu.Unlock()
+	if !last.Policy.Killed {
+		t.Fatalf("the rejection did not disarm: %+v", last)
+	}
+	if n := f.count(`SELECT count(*) FROM proposals WHERE workspace_id=$1 AND id=$2 AND approval_status='rejected'`, f.ws, f.in.AttemptID); n != 1 {
+		t.Fatal("the rejection was not recorded once the forge was back")
 	}
 	if gap, err := f.gapStore.Status(ctx, f.ws, f.gap.ID); err != nil || gap.State != domain.StateRejected {
 		t.Fatalf("gap %+v %v", gap, err)

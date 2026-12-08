@@ -121,6 +121,13 @@ func (s Store) EndStranded(ctx context.Context) error {
 // attempt pinned to an older policy is left before it is ended.
 const StrandedAfter = 10 * time.Minute
 
+// DeclineRequested is the audit action that records a reviewer's rejection
+// as soon as the review check sees it, before the forge is read. The proposal
+// is marked rejected only once the forge shows it is not merged, so a merge
+// still wins; until then this marker keeps the pull request from being armed
+// or adopted, and an operator retry resumes the rejection.
+const DeclineRequested = "proposal-decline-requested"
+
 // lockDispatch locks a live attempt and reports whether it is still the
 // dispatch the caller observed.
 func (s Store) lockDispatch(ctx context.Context, tx pgx.Tx, a LiveAttempt) (bool, error) {
@@ -171,10 +178,11 @@ func (s Store) Redispatch(ctx context.Context, a LiveAttempt) error {
 // pending-pr-cancelled). It reopens that attempt's open step: the old
 // reservation is marked failed with error code operator-retry, which still
 // counts as a possible pull request, and the attempt is queued for dispatch
-// again. The open step then asks the forge for the attempt's deterministic
-// branch and adopts the pull request it finds, after the forge-side check of
-// the pinned parent and the full tree, or opens one if there is none and the
-// base has not moved. Nothing is sent from here. It returns ErrMismatch when
+// again. The open step evaluates the tree again and opens the pull request,
+// or, when the base has moved, only adopts the one already on the branch.
+// When a reviewer rejected the proposal (or requested that), the attempt
+// instead returns to review under its pinned policy to finish the
+// rejection, with no slot check. Nothing is sent from here. It returns ErrMismatch when
 // the gap has no such attempt, ErrPolicyChanged when the attempt is pinned to
 // an older policy, and ErrBusy when no slot is free.
 func (s Store) RetryPendingPR(ctx context.Context, gap string) (Input, error) {
@@ -198,12 +206,6 @@ func (s Store) RetryPendingPR(ctx context.Context, gap string) (Input, error) {
 		if err != nil {
 			return err
 		}
-		if policy != s.PolicyVersion {
-			// Reopening the open step could open a pull request from a
-			// proposal the current configuration (allowed paths, sources)
-			// never vetted. Only the pinned configuration may retry it.
-			return ErrPolicyChanged
-		}
 		var live, prepared bool
 		if err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM investigation_attempts WHERE workspace_id=$1 AND gap_id=$2
             AND state IN ('queued','running','review','parked')),
@@ -217,22 +219,33 @@ func (s Store) RetryPendingPR(ctx context.Context, gap string) (Input, error) {
 		var declined bool
 		if err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM investigation_attempts a JOIN proposals p
             ON p.workspace_id=a.workspace_id AND p.id=a.proposal_id
-            WHERE (a.workspace_id,a.id)=($1,$2) AND p.approval_status='rejected')`, s.Workspace, id).Scan(&declined); err != nil {
+            WHERE (a.workspace_id,a.id)=($1,$2) AND (p.approval_status='rejected' OR EXISTS(SELECT 1 FROM audit_events e
+            WHERE e.workspace_id=p.workspace_id AND e.object_type='proposal' AND e.object_id=p.id::text AND e.action=$3)))`,
+			s.Workspace, id, DeclineRequested).Scan(&declined); err != nil {
 			return err
 		}
 		if declined {
-			// A reviewer rejected the proposal and the disarm never
-			// succeeded. The retry resumes that path, review-only: the check
-			// disarms auto-merge and completes the rejection. It never reopens
-			// the open step, and it takes no running slot.
+			// A reviewer rejected the proposal (the rejection was recorded,
+			// or only requested while the forge could not be read) and it
+			// never completed. The retry resumes that path, review-only: the
+			// check disarms auto-merge and completes the rejection. It never
+			// reopens the open step and opens nothing, so it is allowed under
+			// any policy, and it takes no running slot.
 			if _, err := tx.Exec(ctx, `UPDATE investigation_attempts SET state='review',result='operator-retry',started_at=NULL,review_at=now()
                 WHERE (workspace_id,id)=($1,$2)`, s.Workspace, id); err != nil {
 				return err
 			}
-			in = s.input(canonical, id, base)
+			// The review runs under the policy the attempt is pinned to.
+			in = Input{s.Workspace, canonical, id, base, policy}
 			_, err := audit.Append(ctx, tx, s.Workspace, audit.Event{Actor: "operator", Action: "attempt-pr-retry", ObjectType: "attempt", ObjectID: id,
 				Details: map[string]string{"resume": "declined"}})
 			return err
+		}
+		if policy != s.PolicyVersion {
+			// Reopening the open step could open a pull request from a
+			// proposal the current configuration (allowed paths, sources)
+			// never vetted. Only the pinned configuration may retry it.
+			return ErrPolicyChanged
 		}
 		maxConcurrent := s.MaxConcurrent
 		if maxConcurrent <= 0 {

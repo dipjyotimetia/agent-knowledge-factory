@@ -404,8 +404,15 @@ func (a *InvestigationActivities) checkInvestigationReview(ctx context.Context, 
 	if park <= 0 {
 		park = 30 * 24 * time.Hour
 	}
-	// A persisted rejection stands without the signal: after a restart, a
-	// continue-as-new or an operator retry the check resumes disarming.
+	// A reject signal is persisted before the forge is read, so a forge that
+	// stays down cannot lose it. A persisted rejection stands without the
+	// signal: after a restart, a continue-as-new or an operator retry the
+	// check resumes disarming.
+	if reject {
+		if err := a.Steps.requestDecline(ctx, review.ProposalID); err != nil {
+			return out, safeActivityError(err)
+		}
+	}
 	declined, err := a.Steps.proposalDeclined(ctx, review.ProposalID)
 	if err != nil {
 		return out, safeActivityError(err)

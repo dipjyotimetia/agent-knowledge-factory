@@ -3,6 +3,7 @@ package workflows
 import (
 	"context"
 	"errors"
+	"fmt"
 
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/investigation"
 	"go.temporal.io/api/enums/v1"
@@ -72,6 +73,10 @@ func (t AttemptStarter) Dispatch(ctx context.Context) error {
 	return nil
 }
 
+// ErrReconcileList reports that Reconcile could not list the live attempts,
+// so the caller backs off instead of retrying at once.
+var ErrReconcileList = errors.New("list live attempts")
+
 // Reconcile ends attempts whose workflow closed without ending them, for
 // example after the failure-recording activity itself ran out of retries, or
 // after an operator terminated the workflow. Such an attempt would otherwise
@@ -96,7 +101,7 @@ func (t AttemptStarter) Reconcile(ctx context.Context, after string) (string, er
 	errs := []error{t.Store.EndStranded(ctx)}
 	page, err := t.Store.Live(ctx, after)
 	if err != nil {
-		return after, errors.Join(append(errs, err)...)
+		return after, errors.Join(append(errs, fmt.Errorf("%w: %w", ErrReconcileList, err))...)
 	}
 	done := after
 	for _, attempt := range page {

@@ -2,6 +2,7 @@ package workflows
 
 import (
 	"context"
+	"errors"
 	"sort"
 	"testing"
 
@@ -170,5 +171,17 @@ func TestReconcileEndsOldPolicyQueuedAndStrandedAttempts(t *testing.T) {
 	// Both gaps can be investigated again under the new policy.
 	if _, err := changed.Enqueue(ctx, queued.GapID); err != nil {
 		t.Fatalf("the gap of the ended queued attempt is blocked: %v", err)
+	}
+}
+
+// A failed listing is reported as ErrReconcileList, so the worker backs off,
+// and the cursor is kept for the next try.
+func TestReconcileReportsAFailedListing(t *testing.T) {
+	f := newReconcileFixture(t, 1)
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	next, err := (AttemptStarter{Client: &mocks.Client{}, Store: f.store}).Reconcile(ctx, "cursor")
+	if !errors.Is(err, ErrReconcileList) || next != "cursor" {
+		t.Fatalf("next %q err %v", next, err)
 	}
 }

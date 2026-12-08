@@ -301,6 +301,15 @@ func (s *Service) reconcile(ctx context.Context, release string, generation int6
 }
 
 func (s *Service) reconcileMatch(ctx context.Context, tx pgx.Tx, release, head string, match mergeMatch, reports [2]evaluations.Report, scoredAt time.Time) error {
+	// A reviewer may have declined the proposal since the matches were
+	// listed (pendingMappings already skips one declined before). A declined
+	// proposal is never captured as merged; the row lock keeps a concurrent
+	// decline from interleaving.
+	var declined bool
+	if err := tx.QueryRow(ctx, `SELECT approval_status='rejected' FROM proposals WHERE workspace_id=$1 AND id=$2 FOR UPDATE`,
+		s.Workspace, match.item.id).Scan(&declined); err != nil || declined {
+		return err
+	}
 	tag, err := tx.Exec(ctx, `INSERT INTO proposal_merge_links(workspace_id,proposal_id,pr_number,merge_sha,release_id,head_sha)
         VALUES($1,$2,$3,$4,$5,$6) ON CONFLICT DO NOTHING`, s.Workspace, match.item.id, match.pr.Number, match.pr.MergeSHA, release, match.pr.HeadSHA)
 	if err != nil || tag.RowsAffected() == 0 {
@@ -308,7 +317,7 @@ func (s *Service) reconcileMatch(ctx context.Context, tx pgx.Tx, release, head s
 	}
 	var ids []string
 	if err := tx.QueryRow(ctx, `UPDATE proposals SET approval_status='merged',updated_at=now() WHERE workspace_id=$1 AND id=$2
-        RETURNING gap_ids::text[]`, s.Workspace, match.item.id).Scan(&ids); err != nil {
+        AND approval_status<>'rejected' RETURNING gap_ids::text[]`, s.Workspace, match.item.id).Scan(&ids); err != nil {
 		return err
 	}
 	for _, id := range ids {

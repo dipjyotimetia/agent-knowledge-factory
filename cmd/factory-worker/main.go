@@ -524,6 +524,10 @@ func scheduleChanged(desc *client.ScheduleDescription, opts client.ScheduleOptio
 // closed without ending them.
 const reconcileEvery = 5 * time.Minute
 
+// reconcileBackoff is the wait after reconciliation failed to list the live
+// attempts.
+const reconcileBackoff = 30 * time.Second
+
 func pollInvestigations(ctx context.Context, log *slog.Logger, starter workflows.AttemptStarter) {
 	ticker := time.NewTicker(3 * time.Second)
 	defer ticker.Stop()
@@ -552,6 +556,11 @@ func pollInvestigations(ctx context.Context, log *slog.Logger, starter workflows
 			// reconcileEvery before it starts again.
 			if cursor == "" {
 				nextReconcile = time.Now().Add(reconcileEvery)
+			}
+			// A failed listing is retried after reconcileBackoff, not on
+			// the next tick, so an unreachable database is not hammered.
+			if errors.Is(err, workflows.ErrReconcileList) {
+				nextReconcile = time.Now().Add(reconcileBackoff)
 			}
 			if err != nil {
 				log.Warn("attempt reconciliation incomplete", "err", err)
