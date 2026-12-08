@@ -688,7 +688,7 @@ Every error has one shape, including the 503 `timeout` from the `/v1` handler de
 |---|---|---|
 | `GET /healthz` | no | Process is up. |
 | `GET /readyz` | no | Database ping. Also `mcp`: `disabled`, `enabled` or `degraded` (KF-37). A server built without an authenticator serves no `/v1` route (401). |
-| `POST /v1/github/webhook` | HMAC, not bearer | See section 4. |
+| `POST /v1/github/webhook` | HMAC, not bearer | See section 4. Throttled per peer address (300 a minute) and in flight (8); a refusal is 429 with `Retry-After`. |
 | `GET /v1/workspace` | bearer | Workspace row, including `knowledge_repo` and `published_sha`. |
 | `GET /v1/search?q=&type=&limit=` | bearer | Published search. `q` is required, at most 200 characters. A secret-shaped query is stored as `[redacted]` and returns no hits. |
 | `GET /v1/search?q=&type=&limit=&domain=&task_kind=&release_session_id=` | bearer | The response carries `release_sha`, `release_id`, `release_session_id`, `policy_version`, `ranking_version`, `mode` and `warnings`, and each result a `rank` (and `section_id` in section modes). An unknown `type`, `domain`, `task_kind` or session format is 400 `invalid_request`. A session whose release is no longer active is 409 `revision_changed`. Search always reads the active release. A `revision` parameter is refused with 400 `invalid_request`; send `release_session_id` to keep one release across calls. 503 when retrieval is not configured. Results carry `untrusted_content: true` and a `notice`. |

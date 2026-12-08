@@ -4,10 +4,14 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"regexp"
 
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/sources"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/workspace"
 )
+
+// sourceSignaturePattern is the only shape sources.SignEvent produces.
+var sourceSignaturePattern = regexp.MustCompile(`^sha256=[0-9a-f]{64}$`)
 
 func (s *Server) sourceWebhook(w http.ResponseWriter, r *http.Request) {
 	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 64<<10))
@@ -24,6 +28,14 @@ func (s *Server) sourceWebhook(w http.ResponseWriter, r *http.Request) {
 	// header must not steer this process to another workspace's rows.
 	ws := r.Header.Get("X-AKF-Workspace")
 	if err := workspace.Allows(s.BoundWorkspace, ws); err != nil {
+		writeError(w, http.StatusUnauthorized, "signature rejected")
+		return
+	}
+	// The HMAC key is a per-source reference stored in the database, so the
+	// full check needs a read. A signature that cannot be an HMAC-SHA256
+	// value is refused first, at no database cost; the timestamp window is
+	// checked before the read too (sources.WebhookIngest.Accept).
+	if !sourceSignaturePattern.MatchString(r.Header.Get("X-AKF-Signature-256")) {
 		writeError(w, http.StatusUnauthorized, "signature rejected")
 		return
 	}

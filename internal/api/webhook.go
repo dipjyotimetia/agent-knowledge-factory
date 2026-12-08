@@ -8,12 +8,14 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"net"
 	"net/http"
 	"strconv"
 	"strings"
 
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/domain"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/publication"
+	"github.com/dipjyotimetia/agent-knowledge-factory/internal/ratelimit"
 )
 
 // Sign returns the GitHub X-Hub-Signature-256 value for body.
@@ -38,6 +40,11 @@ type ReviewSignaler interface {
 }
 
 func (s *Server) githubWebhook(w http.ResponseWriter, r *http.Request) {
+	// Without a secret no signature can verify: refuse before reading a body.
+	if s.WebhookSecret == "" {
+		writeError(w, http.StatusUnauthorized, "signature rejected")
+		return
+	}
 	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 1<<20))
 	if err != nil {
 		writeError(w, http.StatusBadRequest, "body unreadable")
@@ -129,4 +136,39 @@ func (s *Server) enqueueWebhook(w http.ResponseWriter, r *http.Request, delivery
 		return
 	}
 	writeJSON(w, http.StatusAccepted, map[string]string{"status": "pending", "operation_id": id})
+}
+
+// Bounds of an unauthenticated webhook route. Neither route has a principal to
+// charge, so each is bounded per peer address and in total: a caller looping
+// on a route cannot pin the database pool that /v1 and MCP share.
+const (
+	webhookPerMinute = 300
+	webhookInFlight  = 8
+)
+
+// throttleWebhook refuses with 429 and Retry-After, never queues, before the
+// body is read: webhookPerMinute requests a minute per peer address, and
+// webhookInFlight requests in flight on the route.
+func (s *Server) throttleWebhook(route string, next http.Handler) http.Handler {
+	perPeer := ratelimit.NewLimiter(webhookPerMinute, s.now)
+	inflight := ratelimit.NewGate(webhookInFlight)
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		peer := r.RemoteAddr
+		if host, _, err := net.SplitHostPort(peer); err == nil {
+			peer = host
+		}
+		if wait, ok := perPeer.Allow(peer); !ok {
+			w.Header().Set("Retry-After", strconv.Itoa(ratelimit.RetryAfterSeconds(wait)))
+			writeCoded(w, http.StatusTooManyRequests, "rate_limited", "too many webhook deliveries from this address")
+			return
+		}
+		release, ok := inflight.Acquire(route)
+		if !ok {
+			w.Header().Set("Retry-After", "1")
+			writeCoded(w, http.StatusTooManyRequests, "too_many_requests", "too many webhook deliveries in flight")
+			return
+		}
+		defer release()
+		next.ServeHTTP(w, r)
+	})
 }
