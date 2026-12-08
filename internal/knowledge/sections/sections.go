@@ -185,12 +185,14 @@ func (f *Fence) Open() string {
 }
 
 // Line feeds one line (without its newline) and reports whether it is a fence
-// line or inside a fenced block, and so must not be read as a heading.
+// line or inside a fenced block, and so must not be read as a heading. As in
+// CommonMark, a fence line is indented by at most three spaces; a line
+// indented further is indented code or fenced content, never a fence.
 func (f *Fence) Line(text string) bool {
 	trimmed := strings.TrimLeft(text, " ")
 	run := 0
 	var marker byte
-	if trimmed != "" && (trimmed[0] == '`' || trimmed[0] == '~') {
+	if len(text)-len(trimmed) <= 3 && trimmed != "" && (trimmed[0] == '`' || trimmed[0] == '~') {
 		marker = trimmed[0]
 		for run < len(trimmed) && trimmed[run] == marker {
 			run++
