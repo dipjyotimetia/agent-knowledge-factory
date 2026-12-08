@@ -72,6 +72,14 @@ func (r *rig) reset() {
 
 func newRig(t *testing.T) *rig {
 	t.Helper()
+	return newRigWith(t, true)
+}
+
+// newRigWith builds the rig with experience ingestion on or off. Off is how
+// the service ships: REST answers experience_disabled and MCP does not
+// register experience.submit_events.
+func newRigWith(t *testing.T, experienceOn bool) *rig {
+	t.Helper()
 	ctx := context.Background()
 	admin, app := testutil.OpenMigrated(t)
 	r := &rig{t: t, admin: admin, app: app, wsA: "sdk-a-" + uuid.NewString(), wsB: "sdk-b-" + uuid.NewString(), iss: fakeissuer.New(t)}
@@ -107,9 +115,13 @@ func newRig(t *testing.T) *rig {
 	if err != nil {
 		t.Fatal(err)
 	}
-	expCfg := config.Experience{Enabled: true, RateEventsPerMinute: 10000}
+	expCfg := config.Experience{Enabled: experienceOn, RateEventsPerMinute: 10000}
 	expSvc := experience.NewService(app, expCfg)
-	server := mcpserver.NewRemote(mcpserver.RemoteDeps{Reader: r.svc.Published(), Retrieval: public, Gaps: gaps.NewService(app), Experience: expSvc, Logger: log})
+	deps := mcpserver.RemoteDeps{Reader: r.svc.Published(), Retrieval: public, Gaps: gaps.NewService(app), Logger: log}
+	if experienceOn {
+		deps.Experience = expSvc
+	}
+	server := mcpserver.NewRemote(deps)
 	r.remote, err = mcpserver.NewRemoteHandler(mcpserver.RemoteOptions{Server: server, Config: mcfg, Verifier: verifier, Ready: verifier.Ready, Logger: log})
 	if err != nil {
 		t.Fatal(err)

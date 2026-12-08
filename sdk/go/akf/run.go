@@ -43,6 +43,9 @@ type Run struct {
 	sessionID  string
 	releaseSHA string
 	stale      bool
+	// disabled is set once the service answered experience_disabled: events
+	// are no longer recorded or sent.
+	disabled bool
 }
 
 // ID is the run's stable identifier.
@@ -55,11 +58,23 @@ func (r *Run) Pending() int {
 	return len(r.pending)
 }
 
+// ExperienceDisabled reports whether the service refused this run's events
+// because experience ingestion is off. The events were dropped; the run's
+// reads and gap reports are unaffected.
+func (r *Run) ExperienceDisabled() bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.disabled
+}
+
 // WithRun runs fn as one task run. It records run.started before fn and
 // run.completed after it (success when fn returns nil, cancelled when ctx
 // ended, failure otherwise), submits the events, and returns fn's error. If fn
 // succeeded but the events could not be submitted, that error is returned and
 // run.Flush can be called again: the events are kept and are safe to resend.
+// When the service does not accept events at all (ErrExperienceDisabled), the
+// events are dropped, run.ExperienceDisabled reports it, and WithRun returns
+// fn's error: a run is not a failure because its telemetry is off.
 func (c *Client) WithRun(ctx context.Context, opts RunOptions, fn func(ctx context.Context, run *Run) error) error {
 	id := opts.RunID
 	if id == "" {
@@ -88,7 +103,7 @@ func (c *Client) WithRun(ctx context.Context, opts RunOptions, fn func(ctx conte
 	// cancelled run is still reported as cancelled.
 	flushCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
 	defer cancel()
-	if flushErr := r.Flush(flushCtx); flushErr != nil && runErr == nil {
+	if flushErr := r.Flush(flushCtx); flushErr != nil && runErr == nil && !errors.Is(flushErr, ErrExperienceDisabled) {
 		return flushErr
 	}
 	return runErr
@@ -111,6 +126,9 @@ func validID(s string) bool {
 func (r *Run) record(e Event) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	if r.disabled {
+		return
+	}
 	e.RunID = r.id
 	e.Sequence = r.seq
 	e.ClientEventID = fmt.Sprintf("%s:%d", r.id, r.seq)
@@ -289,7 +307,9 @@ func (r *Run) ReportGap(ctx context.Context, report GapReport) (*Gap, error) {
 
 // Flush submits the recorded events. Events are kept until the service accepts
 // them, so a failed Flush can be repeated. A rejected event is dropped and
-// reported in an *EventsRejectedError. Flush is safe for concurrent use.
+// reported in an *EventsRejectedError. When the service answers
+// ErrExperienceDisabled the pending events are dropped, later events are not
+// recorded, and that error is returned once. Flush is safe for concurrent use.
 func (r *Run) Flush(ctx context.Context) error {
 	r.flushMu.Lock()
 	defer r.flushMu.Unlock()
@@ -303,6 +323,12 @@ func (r *Run) Flush(ctx context.Context) error {
 		}
 		_, err := r.c.SubmitEvents(ctx, batch)
 		var rejected *EventsRejectedError
+		if errors.Is(err, ErrExperienceDisabled) {
+			r.mu.Lock()
+			r.disabled, r.pending = true, nil
+			r.mu.Unlock()
+			return err
+		}
 		if err != nil && !errors.As(err, &rejected) {
 			return err
 		}

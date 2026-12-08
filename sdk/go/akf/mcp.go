@@ -118,6 +118,11 @@ func (b *mcpBackend) fail(ctx context.Context, op Op, holder *failureHolder, err
 	}
 	var rpc *jsonrpc.Error
 	if errors.As(err, &rpc) {
+		if op == OpSubmitEvents && rpc.Code == -32602 && strings.Contains(rpc.Message, "unknown tool") {
+			// The service registers experience.submit_events only when
+			// ingestion is on: REST answers the same state 503 experience_disabled.
+			return &Error{Op: string(op), Code: "experience_disabled", Status: 503, Message: "experience ingestion is not enabled", cause: err}
+		}
 		return &Error{Op: string(op), Code: rpcCode(rpc), Status: rpcStatus(rpc), Message: "the service refused the request", cause: err}
 	}
 	return &Error{Op: string(op), Code: "network", Message: "the request did not complete", cause: err}
