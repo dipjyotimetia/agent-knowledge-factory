@@ -192,8 +192,8 @@ factoryd:
     maxReplicas: 6
     targetCPUUtilizationPercentage: 70
   # Seconds a terminating pod keeps serving before SIGTERM, so load balancers
-  # stop sending it requests first. Uses the preStop sleep action
-  # (Kubernetes 1.30 or later). 0 disables it.
+  # stop sending it requests first. Uses the preStop sleep action, rendered
+  # only on Kubernetes 1.30 or later. 0 disables it.
   preStopSleepSeconds: 5
   # Above preStopSleepSeconds plus the in-process drain, which lasts up to
   # about the request timeout (AKF_HTTP_REQUEST_TIMEOUT, 30s).

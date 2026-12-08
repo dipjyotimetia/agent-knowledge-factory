@@ -75,9 +75,10 @@ spec:
           readinessProbe:
             {{- include "akf.probe" (dict "probe" . "scheme" $.Values.factoryd.probeScheme) | nindent 12 }}
           {{- end }}
-          {{- if .Values.factoryd.preStopSleepSeconds }}
+          {{- if and (gt (int .Values.factoryd.preStopSleepSeconds) 0) (semverCompare ">=1.30.0-0" .Capabilities.KubeVersion.Version) }}
           # Keep serving while the endpoint removal reaches every proxy, then
-          # SIGTERM starts the in-process drain.
+          # SIGTERM starts the in-process drain. The sleep action needs
+          # Kubernetes 1.30, so it is left out on an older cluster.
           lifecycle:
             preStop:
               sleep:
