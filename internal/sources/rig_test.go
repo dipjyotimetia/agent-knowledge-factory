@@ -50,13 +50,21 @@ type fakeGitHub struct {
 	// failContents makes every contents request fail with this status.
 	failContents int
 	oversize     map[string]bool
-	tokens       []string
+	// contents answers a contents request for a path with this status and
+	// raw body instead of the file, for any commit.
+	contents map[string]rawResponse
+	tokens   []string
+}
+
+type rawResponse struct {
+	status int
+	body   string
 }
 
 func newFakeGitHub(t *testing.T) *fakeGitHub {
 	t.Helper()
 	f := &fakeGitHub{owner: "acme", repo: "docs", refs: map[string]string{}, trees: map[string]map[string]string{}, diverged: map[string]bool{},
-		repoStatus: http.StatusOK, fetches: map[string]int{}, oversize: map[string]bool{}}
+		repoStatus: http.StatusOK, fetches: map[string]int{}, oversize: map[string]bool{}, contents: map[string]rawResponse{}}
 	f.srv = httptest.NewServer(http.HandlerFunc(f.handle))
 	t.Cleanup(f.srv.Close)
 	return f
@@ -141,6 +149,11 @@ func (f *fakeGitHub) handle(w http.ResponseWriter, r *http.Request) {
 		f.fetches[p+"@"+id]++
 		if f.failContents != 0 {
 			w.WriteHeader(f.failContents)
+			return
+		}
+		if raw, ok := f.contents[p]; ok {
+			w.WriteHeader(raw.status)
+			_, _ = w.Write([]byte(raw.body))
 			return
 		}
 		content, ok := f.trees[id][p]
