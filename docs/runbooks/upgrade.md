@@ -55,7 +55,10 @@ So for a while the previous binary runs against the new schema. Every migration 
 
 ## Migration errors
 
-Both errors stop `kfactory init`, the migration Job and factoryd when it migrates on start. Nothing is applied.
+These errors stop `kfactory init`, the migration Job and factoryd when it migrates on start. Nothing is applied.
 
 - `migration <file> changed after it was applied`: the file in the new image differs from the one recorded in `schema_migrations`. An applied file was edited, which the migration rules forbid. Do not edit `schema_migrations` to get past it. Deploy a release whose file matches the applied one, and ship the change as a new file. On a database created from `main` before `v0.1.0`, where the baseline was edited, recreate the database.
 - `out-of-order migration <file>`: a file was added with a name lower than the highest applied file. Usually a branch added `009_x.sql` after `010_y.sql` was deployed. Rename the new file to the next number above the highest applied one and release again.
+- `workspace <id> already exists with knowledge repository "<owner/repo>" and root "<root>"; the configuration names ...`: only `kfactory init` (the upgrade Job) reports this, after the migrations and grants have run. `init` is idempotent: it creates the workspace row once and afterwards checks that `workspace.knowledge_owner`/`knowledge_repo` and `workspace.knowledge_root` in the config still match the stored row. They differ, so the config points this workspace at another knowledge repository or root. That is refused on purpose: published releases, pointers and receipts of the workspace belong to the stored repository. If the config change was a mistake, put the values back and upgrade again. If you really are moving to a different repository, treat it as a new workspace (a new `workspace_id`, a new deployment and a bootstrap from that repository) rather than editing the row.
+
+`init` does not update an existing workspace row in any other way either: a changed `workspace.display_name` or `workspace.retention_days` in the config is not applied by an upgrade, and `init` still prints `workspace <id> already initialized`. The stored row keeps its first values. To shorten retention for a data class, use the per-class `retention.classes` overrides in the config, which are read from the config at run time.

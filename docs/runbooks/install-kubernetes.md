@@ -126,6 +126,8 @@ helm install akf oci://ghcr.io/dipjyotimetia/charts/akf --version <chart-version
 helm install akf deployments/helm/akf --namespace akf -f values.yaml
 ```
 
+A package that a release pushes to GHCR, the chart (`charts/akf`) and the image, is private until its owner changes the package visibility in the GitHub package settings. Until then `helm install oci://...` and image pulls fail with an authorization error unless you `helm registry login ghcr.io` (and set `imagePullSecrets`) with a token that can read packages, or install from a checkout.
+
 Helm first creates a hook copy of the config and runs the migration job: migrations, grants and the workspace row. Then it creates the ConfigMap and the Deployments. The pods carry a checksum of the config, so a later config change rolls them.
 
 ```bash
