@@ -183,6 +183,11 @@ func (s *Server) decideGap(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusForbidden, "workspace rejected")
 		return
 	}
+	if parsed, err := uuid.Parse(r.PathValue("id")); err != nil || parsed.String() != r.PathValue("id") {
+		// A malformed id names no gap; it never reaches a signal or a release.
+		writeError(w, http.StatusNotFound, "gap not found")
+		return
+	}
 	if s.Publication != nil && signal.Merged {
 		id, err := s.Publication.RequestRelease(r.Context(), publication.Request{Trigger: "pr-merge", GapID: r.PathValue("id")})
 		if err != nil {

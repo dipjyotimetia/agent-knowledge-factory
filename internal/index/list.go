@@ -4,15 +4,18 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/jackc/pgx/v5"
 )
 
-// Bounds of a list page.
+// Bounds of a list page. MaxListLimit equals maxLoggedURIs, so every item of
+// a page is attributed in query_logs.item_uris.
 const (
 	DefaultListLimit = 50
-	MaxListLimit     = 200
+	MaxListLimit     = maxLoggedURIs
 	maxListCursor    = 512
 )
 
@@ -38,7 +41,7 @@ func (r PublishedReader) List(ctx context.Context, workspace, itemType, after st
 	if limit == 0 {
 		limit = DefaultListLimit
 	}
-	if limit < 1 || limit > MaxListLimit || len(after) > maxListCursor {
+	if limit < 1 || limit > MaxListLimit || !validListCursor(after) {
 		return ListPage{}, ErrInvalidList
 	}
 	switch itemType {
@@ -116,10 +119,35 @@ func (r PublishedReader) List(ctx context.Context, workspace, itemType, after st
 	if err != nil {
 		return ListPage{}, err
 	}
-	// The read is attributed like a search. query_logs has no list operation,
-	// so the query is a fixed marker, never caller text.
-	if err := s.logQuery(ctx, workspace, ReadLog{Operation: "search", Query: "[list]", Count: len(page.Items), URIs: hitURIs(page.Items)}); err != nil {
+	// The read is attributed as a list, apart from searches so it does not
+	// count as a retrieval. The query is a fixed marker, never caller text.
+	if err := s.logQuery(ctx, workspace, ReadLog{Operation: "list", Query: "[list]", Count: len(page.Items), URIs: hitURIs(page.Items)}); err != nil {
 		return ListPage{}, err
 	}
 	return page, nil
+}
+
+// validListCursor accepts an empty cursor or one shaped like an item URI: the
+// cursor is the last URI of the previous page. It applies the character rules
+// of mcpserver.ValidKnowledgeURI (which this package cannot import), so a NUL,
+// a control character or invalid UTF-8 is refused here and never reaches the
+// database.
+func validListCursor(after string) bool {
+	if after == "" {
+		return true
+	}
+	rest, ok := strings.CutPrefix(after, "kb://")
+	if !ok || len(after) > maxListCursor || !utf8.ValidString(after) {
+		return false
+	}
+	authority, path, found := strings.Cut(rest, "/")
+	if !found || authority == "" || path == "" {
+		return false
+	}
+	for _, r := range rest {
+		if r < 0x21 || r == 0x7f || r == '\\' || r == '%' || r == '?' || r == '#' {
+			return false
+		}
+	}
+	return true
 }

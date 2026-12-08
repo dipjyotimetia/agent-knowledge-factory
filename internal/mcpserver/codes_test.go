@@ -87,7 +87,9 @@ func TestToolErrorsCarryStableCodes(t *testing.T) {
 	}
 }
 
-// The report tool publishes its enums so a client can validate before it sends.
+// The report tool names the allowed values in its descriptions, not as schema
+// enums: the library would refuse an unlisted value before the handler and
+// echo it.
 func TestReportGapSchemaNamesTheEnums(t *testing.T) {
 	s := stdioSession(t, nil)
 	listed, err := s.ListTools(context.Background(), nil)
@@ -99,13 +101,56 @@ func TestReportGapSchemaNamesTheEnums(t *testing.T) {
 			continue
 		}
 		props := tool.InputSchema.(map[string]any)["properties"].(map[string]any)
-		cat := props["category"].(map[string]any)
-		if enum, _ := cat["enum"].([]any); len(enum) != 6 || cat["description"] == nil {
-			t.Fatalf("category schema = %v", cat)
+		for _, field := range []string{"category", "severity"} {
+			p := props[field].(map[string]any)
+			desc, _ := p["description"].(string)
+			if p["enum"] != nil || !strings.Contains(desc, "high") && !strings.Contains(desc, "contradictory-sources") {
+				t.Fatalf("%s schema = %v", field, p)
+			}
 		}
 		return
 	}
 	t.Fatal("no report tool")
+}
+
+// An out-of-list category or severity, a wrong type or an extra field never
+// comes back in the error text, on stdio and on remote MCP. A bad category or
+// severity gets the same coded answer as REST.
+func TestSchemaRejectionsNeverEchoInput(t *testing.T) {
+	const secret = "AKIAABCDEFGHIJKLMNOP-secret-value"
+	r := newRig(t, nil)
+	sessions := map[string]*mcp.ClientSession{"stdio": stdioSession(t, nil), "remote": r.connect(r.token("agent-a"))}
+	for name, s := range sessions {
+		for field, want := range map[string]string{
+			"category": "gap rejected: invalid_report field=category reason=invalid_value",
+			"severity": "gap rejected: invalid_report field=severity reason=invalid_value",
+		} {
+			rep := validReport(name + "-" + field)
+			rep[field] = secret
+			res, err := callTool(t, s, "knowledge.report_gap", rep)
+			if err != nil || !res.IsError || toolText(t, res) != want {
+				t.Fatalf("%s %s: %v %q", name, field, err, toolText(t, res))
+			}
+		}
+		empty := validReport(name + "-empty-severity")
+		empty["severity"] = ""
+		if res, err := callTool(t, s, "knowledge.report_gap", empty); err != nil || res.IsError {
+			t.Fatalf("%s: an empty severity was refused: %v %v", name, err, res)
+		}
+		wrongType := validReport(name + "-type")
+		wrongType["summary"] = []any{secret}
+		extra := validReport(name + "-extra")
+		extra[secret] = secret
+		for _, args := range []map[string]any{wrongType, extra} {
+			res, err := callTool(t, s, "knowledge.report_gap", args)
+			if err != nil || !res.IsError {
+				t.Fatalf("%s: a schema violation was accepted: %v", name, err)
+			}
+			if text := toolText(t, res); strings.Contains(text, "AKIA") || text != "invalid_request: the arguments do not match the tool's input schema" {
+				t.Fatalf("%s: schema error text = %q", name, text)
+			}
+		}
+	}
 }
 
 // A resource read is knowledge text: it carries the same untrusted marker as

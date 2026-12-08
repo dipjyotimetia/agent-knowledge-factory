@@ -242,7 +242,7 @@ func (s *Service) Status(ctx context.Context, workspaceID, id string) (domain.Ga
 		if gap, err = loadGap(ctx, tx, id); err != nil {
 			return err
 		}
-		return addDetails(ctx, tx, &gap)
+		return addDetails(ctx, tx, &gap, true)
 	})
 	return gap, err
 }
@@ -287,7 +287,9 @@ func (s *Service) StatusForAgent(ctx context.Context, workspaceID, id, agentID s
 		if err != nil {
 			return err
 		}
-		return addDetails(ctx, tx, &gap)
+		// An agent gets the pull request number and state, not its URL: the
+		// proposal is unapproved content behind a curator-only route.
+		return addDetails(ctx, tx, &gap, false)
 	})
 	if err != nil {
 		return domain.Gap{}, err
@@ -629,7 +631,7 @@ var reasonStates = map[string]bool{
 // the reason code of its latest terminal or insufficient-evidence transition,
 // the pull request of its latest proposal, and the release that verified it.
 // Each is a read of rows other paths write. Nothing here creates state.
-func addDetails(ctx context.Context, tx pgx.Tx, gap *domain.Gap) error {
+func addDetails(ctx context.Context, tx pgx.Tx, gap *domain.Gap, withURL bool) error {
 	if reasonStates[gap.State] {
 		var reason string
 		err := tx.QueryRow(ctx, `SELECT reason FROM gap_events WHERE gap_id = $1 AND to_state = $2
@@ -645,16 +647,21 @@ func addDetails(ctx context.Context, tx pgx.Tx, gap *domain.Gap) error {
 			gap.ReasonCode = code
 		}
 	}
-	// A proposal lists the gaps it addresses. The latest one with a pull
-	// request names it. An open pull request is not published knowledge.
+	// The pull request is the one of the proposal of the gap's latest
+	// investigation attempt that has one; failing that, of the latest proposal
+	// that lists the gap. An open pull request is not published knowledge.
 	var number int
-	var url string
-	err := tx.QueryRow(ctx, `SELECT git_pr_number, git_pr_url FROM proposals
-		WHERE $1::uuid = ANY(gap_ids) AND git_pr_number > 0
-		ORDER BY created_at DESC, id DESC LIMIT 1`, gap.ID).Scan(&number, &url)
+	var url, approval string
+	err := tx.QueryRow(ctx, `SELECT p.git_pr_number, p.git_pr_url, p.approval_status FROM proposals p
+		LEFT JOIN investigation_attempts a ON (a.workspace_id, a.proposal_id) = (p.workspace_id, p.id) AND a.gap_id = $1::uuid
+		WHERE $1::uuid = ANY(p.gap_ids) AND p.git_pr_number > 0
+		ORDER BY a.created_at DESC NULLS LAST, p.created_at DESC, p.id DESC LIMIT 1`, gap.ID).Scan(&number, &url, &approval)
 	switch {
 	case err == nil:
-		gap.PullRequest = &domain.GapPullRequest{Number: number, URL: url}
+		gap.PullRequest = &domain.GapPullRequest{Number: number, State: pullRequestState(approval)}
+		if withURL {
+			gap.PullRequest.URL = url
+		}
 	case !errors.Is(err, pgx.ErrNoRows):
 		return err
 	}
@@ -762,4 +769,16 @@ func (s *Service) LinkRetrievalCase(ctx context.Context, workspace, gapID, caseI
 		return false, ErrUnknownGap
 	}
 	return created, err
+}
+
+// pullRequestState maps a proposal's approval status to the state of its pull
+// request: merged, closed (rejected) or open.
+func pullRequestState(approval string) string {
+	switch approval {
+	case "merged":
+		return "merged"
+	case "rejected":
+		return "closed"
+	}
+	return "open"
 }

@@ -234,7 +234,7 @@ paths:
         - { name: revision, in: query, schema: { type: string } }
         - { name: type, in: query, description: List mode only., schema: { type: string, enum: [concept, skill, data-access] } }
         - { name: cursor, in: query, description: List mode only. The next_cursor of the previous page., schema: { type: string } }
-        - { name: limit, in: query, description: List mode only., schema: { type: integer, minimum: 1, maximum: 200, default: 50 } }
+        - { name: limit, in: query, description: List mode only., schema: { type: integer, minimum: 1, maximum: 64, default: 50 } }
       responses:
         "200":
           description: The item, or a page of items. Text is untrusted.
@@ -319,7 +319,8 @@ paths:
         trace answers 404 `trace_not_found`. A body over 64 KiB answers 413. When the gap is
         stored but its investigation cannot be queued, the answer is 503
         `investigation_unavailable` with the stored `gap_id`; retry with the
-        same client_event_id. A store failure answers 503 `store_unavailable`.
+        same client_event_id. A transient store failure answers 503 `store_unavailable`;
+        any other store failure is 500 `internal_error`, which is not retried.
       parameters:
         - $ref: "#/components/parameters/WorkspaceID"
       requestBody:
@@ -368,7 +369,8 @@ paths:
       summary: Reviewer rejection, or a merged signal that requests a release.
       description: |
         Only a reviewer may reject. `merged` asks the release queue to verify
-        the merge on the default branch; it does not merge anything.
+        the merge on the default branch; it does not merge anything. A malformed
+        gap id answers 404 and reaches no signal or release.
       parameters:
         - $ref: "#/components/parameters/ID"
       requestBody:
@@ -1068,10 +1070,12 @@ components:
         reason_code: { type: string, description: Stable code of the reason for the current state, when one was recorded. }
         pull_request:
           type: object
+          description: The proposal's pull request. An open pull request is not published knowledge.
           required: [number]
           properties:
             number: { type: integer }
-            url: { type: string }
+            state: { type: string, enum: [open, merged, closed] }
+            url: { type: string, description: Curator and reviewer credentials only. }
         release:
           type: object
           required: [release_id, release_sha]

@@ -54,8 +54,10 @@ type Gap struct {
 	// terminal or insufficient-evidence state, when that reason is a stable
 	// code. It is set only on a single-gap status read.
 	ReasonCode string `json:"reason_code,omitempty"`
-	// PullRequest is the pull request of the latest proposal for this gap, when
-	// one was opened. It is set only on a single-gap status read.
+	// PullRequest is the pull request of the proposal for this gap, when one
+	// was opened. It is set only on a single-gap status read. An agent sees the
+	// number and state only, never the URL: an open pull request is not
+	// published knowledge.
 	PullRequest *GapPullRequest `json:"pull_request,omitempty"`
 	// Release is the release whose verification proved the fix of a verified
 	// gap. It is set only on a single-gap status read.
@@ -65,8 +67,12 @@ type Gap struct {
 // GapPullRequest names a proposal's pull request. Opening one is not
 // publication: only a release publishes knowledge.
 type GapPullRequest struct {
-	Number int    `json:"number"`
-	URL    string `json:"url,omitempty"`
+	Number int `json:"number"`
+	// State is open, merged or closed, from the proposal's stored approval
+	// status.
+	State string `json:"state,omitempty"`
+	// URL is returned to curators and reviewers only.
+	URL string `json:"url,omitempty"`
 }
 
 // GapRelease names the release that verified a gap's fix.

@@ -81,8 +81,7 @@ func (s *Server) reportGap(w http.ResponseWriter, r *http.Request) {
 		return
 	case err != nil:
 		s.log.Error("gap intake", "err", err)
-		w.Header().Set("Retry-After", "5")
-		writeCoded(w, http.StatusServiceUnavailable, "store_unavailable", "gap could not be recorded; retry with the same client_event_id")
+		writeStoreFailure(w, err)
 		return
 	}
 	if s.StartGap != nil && principal.WorkspaceID == s.ReviewWorkspace {
@@ -125,4 +124,16 @@ func writeInvalidReport(w http.ResponseWriter, err error) {
 var reasonText = map[string]string{
 	domain.ReasonRequired: "is required", domain.ReasonTooLong: "is too long",
 	domain.ReasonTooMany: "has too many items", domain.ReasonInvalidValue: "has an invalid value",
+}
+
+// writeStoreFailure answers a gap store failure: 503 store_unavailable with
+// Retry-After when a retry may succeed, otherwise 500 internal_error, which a
+// client does not retry because it would fail the same way.
+func writeStoreFailure(w http.ResponseWriter, err error) {
+	if gaps.Transient(err) {
+		w.Header().Set("Retry-After", "5")
+		writeCoded(w, http.StatusServiceUnavailable, "store_unavailable", "gap could not be recorded; retry with the same client_event_id")
+		return
+	}
+	writeCoded(w, http.StatusInternalServerError, "internal_error", "gap could not be recorded")
 }

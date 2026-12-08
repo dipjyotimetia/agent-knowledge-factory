@@ -144,8 +144,19 @@ func TestStatusCarriesProgressDetails(t *testing.T) {
 	}
 	release := uuid.NewString()
 	if err := admin.WithWorkspace(ctx, ws, func(ctx context.Context, tx pgx.Tx) error {
+		// The proposal of the gap's investigation attempt names the pull
+		// request, even when a newer proposal also lists the gap.
+		linked := uuid.NewString()
+		if _, err := tx.Exec(ctx, `INSERT INTO proposals(id,workspace_id,gap_ids,risk_level,approval_status,decision,git_pr_number,git_pr_url,created_at)
+			VALUES($1,$2,ARRAY[$3::uuid],'low','merged','update',42,'https://forge.example/pr/42',now()-interval '1 hour')`, linked, ws, fixed.ID); err != nil {
+			return err
+		}
 		if _, err := tx.Exec(ctx, `INSERT INTO proposals(id,workspace_id,gap_ids,risk_level,approval_status,decision,git_pr_number,git_pr_url)
-			VALUES($1,$2,ARRAY[$3::uuid],'low','open','update',42,'https://forge.example/pr/42')`, uuid.NewString(), ws, fixed.ID); err != nil {
+			VALUES($1,$2,ARRAY[$3::uuid],'low','open','update',77,'https://forge.example/pr/77')`, uuid.NewString(), ws, fixed.ID); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(ctx, `INSERT INTO investigation_attempts(workspace_id,id,gap_id,policy_version,state,proposal_id)
+			VALUES($1,$2,$3,'v1','completed',$4)`, ws, uuid.NewString(), fixed.ID, linked); err != nil {
 			return err
 		}
 		if _, err := tx.Exec(ctx, `INSERT INTO publication_receipts(workspace_id,candidate_id,lease_token,baseline_sha,generation,git_sha,
@@ -174,8 +185,14 @@ func TestStatusCarriesProgressDetails(t *testing.T) {
 		t.Fatalf("a prose reason was returned: %+v %v", got, err)
 	}
 	got, err = svc.Status(ctx, ws, fixed.ID)
-	if err != nil || got.PullRequest == nil || got.PullRequest.Number != 42 || got.Release == nil || got.Release.ID != release || got.Release.SHA != "abc1234" {
+	if err != nil || got.PullRequest == nil || got.PullRequest.Number != 42 || got.PullRequest.State != "merged" ||
+		got.PullRequest.URL != "https://forge.example/pr/42" || got.Release == nil || got.Release.ID != release || got.Release.SHA != "abc1234" {
 		t.Fatalf("verified gap: %+v %v", got, err)
+	}
+	// An agent gets the number and state, never the URL.
+	mine, err := svc.StatusForAgent(ctx, ws, fixed.ID, "actor:alice")
+	if err != nil || mine.PullRequest == nil || mine.PullRequest.Number != 42 || mine.PullRequest.State != "merged" || mine.PullRequest.URL != "" {
+		t.Fatalf("agent view of the pull request: %+v %v", mine.PullRequest, err)
 	}
 	// Ownership is unchanged: another actor reads none of it.
 	if _, err := svc.StatusForAgent(ctx, ws, fixed.ID, "actor:bob"); !errors.Is(err, gaps.ErrNotFound) {

@@ -80,7 +80,7 @@ type ListRequest struct {
 	Type string `json:"type,omitempty"`
 	// Cursor is the NextCursor of the previous page.
 	Cursor string `json:"cursor,omitempty"`
-	// Limit is 1 to 200. Zero means the server default, 50.
+	// Limit is 1 to 64. Zero means the server default, 50.
 	Limit int `json:"limit,omitempty"`
 }
 
@@ -236,8 +236,12 @@ type Gap struct {
 
 // GapPullRequest is the pull request of a gap's proposal.
 type GapPullRequest struct {
-	Number int    `json:"number"`
-	URL    string `json:"url,omitempty"`
+	Number int `json:"number"`
+	// State is open, merged or closed.
+	State string `json:"state,omitempty"`
+	// URL is returned to curator and reviewer credentials only. An open pull
+	// request is not published knowledge.
+	URL string `json:"url,omitempty"`
 }
 
 // GapRelease is the release whose evaluation verified a gap's fix.

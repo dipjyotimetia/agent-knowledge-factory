@@ -219,7 +219,7 @@ var toolStatus = map[string]int{
 	"actor_required": 403, "forbidden": 403, "insufficient_scope": 403,
 	"daily_limit": 429, "rate_limited": 429,
 	"secret_detected": 400, "payload_too_large": 413, "idempotency_conflict": 409, "revision_changed": 409,
-	"internal_error": 500,
+	"internal_error": 500, "unauthenticated": 401,
 }
 
 // isField accepts a short identifier: letters, digits, '_', '-' and '.'.

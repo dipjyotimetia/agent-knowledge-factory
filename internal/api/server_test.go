@@ -143,7 +143,7 @@ func TestShowGapAndApprovalErrors(t *testing.T) {
 		return publication.ErrUnmapped
 	})
 	rec = httptest.NewRecorder()
-	req = httptest.NewRequest(http.MethodPost, "/v1/gaps/gap-1/approval", strings.NewReader(`{"action":"reject"}`))
+	req = httptest.NewRequest(http.MethodPost, "/v1/gaps/0b0c6e0e-9a8f-4f43-9d1e-0d6c1b2a3c4d/approval", strings.NewReader(`{"action":"reject"}`))
 	req.Header.Set("Authorization", "Bearer review-secret")
 	srv.Handler().ServeHTTP(rec, req)
 	if rec.Code != http.StatusNotFound || !strings.Contains(rec.Body.String(), "unmapped_pull_request") {
@@ -153,7 +153,7 @@ func TestShowGapAndApprovalErrors(t *testing.T) {
 		return publication.ErrIdentity
 	})
 	rec = httptest.NewRecorder()
-	req = httptest.NewRequest(http.MethodPost, "/v1/gaps/gap-1/approval", strings.NewReader(`{"action":"reject"}`))
+	req = httptest.NewRequest(http.MethodPost, "/v1/gaps/0b0c6e0e-9a8f-4f43-9d1e-0d6c1b2a3c4d/approval", strings.NewReader(`{"action":"reject"}`))
 	req.Header.Set("Authorization", "Bearer review-secret")
 	srv.Handler().ServeHTTP(rec, req)
 	if rec.Code != http.StatusForbidden {
