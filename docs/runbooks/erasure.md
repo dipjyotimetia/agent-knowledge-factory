@@ -102,3 +102,6 @@ run the ledger names loses its correction text and attributes first, because a
 backup older than the events' expiry restores events the erasure never saw) and, for a source object, finds the object
 whose salted digest matches and revokes it again. It is idempotent and audited
 (`erasure-reapplied`). It does not need the original value.
+Then let retention run (it runs daily) before relying on the erasure: restored
+events of runs the ledger never listed keep the term until retention deletes
+them at their expiry.
