@@ -712,7 +712,7 @@ func LinkSpans(root, fromFile, body string) []LinkSpan {
 	for _, m := range inlineLinkRE.FindAllStringSubmatchIndex(body, -1) {
 		raw := body[m[2]:m[3]]
 		target, kind := resolvePath(root, fromFile, raw)
-		out = append(out, LinkSpan{Link: Link{Raw: raw, Target: target, Kind: kind}, Start: m[0], End: m[1]})
+		out = append(out, LinkSpan{Raw: raw, Target: target, Kind: kind, Start: m[0], End: m[1]})
 	}
 	return out
 }

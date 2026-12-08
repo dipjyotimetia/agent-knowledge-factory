@@ -462,12 +462,13 @@ func grantLifecycle(ctx context.Context, q execer) error {
 	return nil
 }
 
-// grantRetrieval is the KF-34 block. Sections are derived from an indexed item
-// and are written and removed with it. Embeddings are a cache the runtime role
-// may fill and prune. Neither table is ever updated in place.
+// grantRetrieval is the KF-34 block. Sections and knowledge edges (ADR 0024)
+// are derived from an indexed item and are written and removed with it.
+// Embeddings are a cache the runtime role may fill and prune. No table is ever
+// updated in place.
 func grantRetrieval(ctx context.Context, q execer) error {
 	for _, statement := range []string{
-		"GRANT SELECT, INSERT, DELETE ON knowledge_sections, knowledge_embeddings, knowledge_ann_embeddings TO akf_app",
+		"GRANT SELECT, INSERT, DELETE ON knowledge_sections, knowledge_edges, knowledge_embeddings, knowledge_ann_embeddings TO akf_app",
 	} {
 		if _, err := q.Exec(ctx, statement); err != nil {
 			return fmt.Errorf("grant retrieval: %w", err)

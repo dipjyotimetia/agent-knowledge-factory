@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/dipjyotimetia/agent-knowledge-factory/internal/knowledge/graph"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/knowledge/sections"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/policy"
 	"github.com/jackc/pgx/v5"
@@ -434,3 +435,25 @@ func (r PublishedReader) PolicyVersion() string { return r.service.PolicyVersion
 
 // PolicyVersion is the lifecycle and authority policy version of the reader.
 func (r EvaluationReader) PolicyVersion() string { return r.service.PolicyVersion() }
+
+// insertEdges writes the knowledge edges of one item (ADR 0024). They hang
+// off the item row like its sections, so they are staged, promoted, rolled
+// back and pruned with it. Only URIs, section ids and key digests are stored.
+func insertEdges(ctx context.Context, tx pgx.Tx, workspace string, itemID any, edges []graph.Edge) error {
+	if len(edges) == 0 {
+		return nil
+	}
+	batch := &pgx.Batch{}
+	for _, e := range edges {
+		batch.Queue(`INSERT INTO knowledge_edges (workspace_id, knowledge_item_id, ordinal, kind, target_uri, section_id, key_digest)
+			VALUES ($1, $2, $3, $4, $5, $6, $7)`, workspace, itemID, e.Ordinal, e.Kind, e.Target, e.SectionID, e.KeyDigest)
+	}
+	results := tx.SendBatch(ctx, batch)
+	for range edges {
+		if _, err := results.Exec(); err != nil {
+			_ = results.Close()
+			return err
+		}
+	}
+	return results.Close()
+}

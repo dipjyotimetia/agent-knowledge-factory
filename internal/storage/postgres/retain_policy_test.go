@@ -153,6 +153,8 @@ func addRelease(t *testing.T, admin *postgres.DB, ws string, n int, superseded b
 		VALUES ($2,$1,'okf://item','concept','Item',$3,$4,'item.md','stable','reviewed',true,$5)`, item, body, sha, sup)
 	exec(t, admin, ws, `INSERT INTO knowledge_sections(workspace_id,knowledge_item_id,ordinal,section_id,body,body_digest,byte_start,byte_end)
 		VALUES ($1,$2,0,'s0-aaaaaaaaaaaa',$3,$4,0,10)`, item, body, digest(body))
+	exec(t, admin, ws, `INSERT INTO knowledge_edges(workspace_id,knowledge_item_id,ordinal,kind,target_uri,section_id)
+		VALUES ($1,$2,0,'links-to','okf://other','s0-aaaaaaaaaaaa')`, item)
 	exec(t, admin, ws, `INSERT INTO knowledge_embeddings(workspace_id,content_digest,model,model_version,dimension,data_policy,embedding,created_at)
 		VALUES ($1,$2,'m','1',2,'approved','{0.1,0.2}',now()-interval '2 hours')`, digest(body))
 	return id, sha
@@ -196,6 +198,11 @@ func TestReleasePruningKeepsRollbackTargets(t *testing.T) {
 		if n := count(t, admin, ws, `SELECT count(*) FROM knowledge_items WHERE workspace_id=$1 AND git_sha=$2`, sha); n != want {
 			t.Fatalf("release %d: %d items, want %d", i, n, want)
 		}
+		// Knowledge edges hang off the item row and are pruned with it.
+		if n := count(t, admin, ws, `SELECT count(*) FROM knowledge_edges e JOIN knowledge_items k ON (k.workspace_id,k.id)=(e.workspace_id,e.knowledge_item_id)
+			WHERE e.workspace_id=$1 AND k.git_sha=$2`, sha); n != want {
+			t.Fatalf("release %d: %d edges, want %d", i, n, want)
+		}
 		pruned := count(t, admin, ws, `SELECT count(*) FROM knowledge_releases WHERE workspace_id=$1 AND id=$2 AND pruned_at IS NOT NULL`, ids[i])
 		if pruned != 1-want {
 			t.Fatalf("release %d pruned flag = %d", i, pruned)
@@ -204,6 +211,9 @@ func TestReleasePruningKeepsRollbackTargets(t *testing.T) {
 		if emb != want {
 			t.Fatalf("release %d embeddings = %d, want %d", i, emb, want)
 		}
+	}
+	if n := count(t, admin, ws, `SELECT count(*) FROM knowledge_edges WHERE workspace_id=$1`); n != 3 {
+		t.Fatalf("%d edges left, want the 3 of the kept releases", n)
 	}
 	if n := count(t, admin, ws, `SELECT count(*) FROM knowledge_releases WHERE workspace_id=$1`); n != 6 {
 		t.Fatal("release rows must never be deleted")

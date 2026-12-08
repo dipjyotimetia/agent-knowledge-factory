@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -18,6 +19,7 @@ import (
 
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/audit"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/knowledge/dataaccess"
+	"github.com/dipjyotimetia/agent-knowledge-factory/internal/knowledge/graph"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/knowledge/lifecycle"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/knowledge/okf"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/knowledge/skills"
@@ -108,6 +110,9 @@ type Document struct {
 	// LastReviewed is the newest human verification. Nil when none is recorded;
 	// it is never the indexing time.
 	LastReviewed *time.Time
+	// Edges are the item's knowledge edges (ADR 0024), derived from the same
+	// tree by internal/knowledge/graph and written with the item.
+	Edges []graph.Edge
 }
 
 // Hit is a search result. Snippet is a short extract, not the whole document.
@@ -184,7 +189,7 @@ func (s *Service) Reindex(ctx context.Context, workspaceID, sha, root string) er
 	if err := s.checkLifecycle(bundle, loaded); err != nil {
 		return err
 	}
-	docs := documents(bundle, loaded, s.now(), s.policy(), s.Lifecycle)
+	docs := s.withEdges(bundle, loaded, documents(bundle, loaded, s.now(), s.policy(), s.Lifecycle))
 	return s.DB.WithWorkspace(ctx, workspaceID, func(ctx context.Context, tx pgx.Tx) error {
 		return s.replaceSHA(ctx, tx, workspaceID, sha, docs)
 	})
@@ -312,7 +317,21 @@ func (s *Service) loadDocs(root string) ([]Document, error) {
 	if err := s.checkLifecycle(bundle, loaded); err != nil {
 		return nil, fmt.Errorf("%w: %w", ErrInvalidBundle, err)
 	}
-	return documents(bundle, loaded, s.now(), s.policy(), s.Lifecycle), nil
+	return s.withEdges(bundle, loaded, documents(bundle, loaded, s.now(), s.policy(), s.Lifecycle)), nil
+}
+
+// withEdges attaches the knowledge edges of the tree to its documents. Edges
+// over graph.MaxEdgesPerItem are dropped by the derivation and reported here
+// as an index warning with their count, never their targets.
+func (s *Service) withEdges(bundle *okf.Bundle, loaded []*skills.Skill, docs []Document) []Document {
+	g := graph.Derive(bundle, loaded, graph.Options{SectionBytes: s.SectionBytes, Lifecycle: s.Lifecycle, DataAccess: s.policy()})
+	for i := range docs {
+		docs[i].Edges = g.Edges[docs[i].URI]
+		if n := g.Dropped[docs[i].URI]; n > 0 {
+			slog.Warn("index: knowledge edges over the per-item limit were dropped", "uri", docs[i].URI, "dropped", n, "limit", graph.MaxEdgesPerItem)
+		}
+	}
+	return docs
 }
 
 func (s *Service) replaceSHA(ctx context.Context, tx pgx.Tx, workspaceID, sha string, docs []Document) error {
@@ -395,6 +414,9 @@ func (s *Service) insertDocs(ctx context.Context, tx pgx.Tx, workspaceID, sha st
 		}
 		if err := insertSections(ctx, tx, workspaceID, id, doc, s.SectionBytes, s.tsConfig()); err != nil {
 			return fmt.Errorf("sections %s: %w", doc.URI, err)
+		}
+		if err := insertEdges(ctx, tx, workspaceID, id, doc.Edges); err != nil {
+			return fmt.Errorf("edges %s: %w", doc.URI, err)
 		}
 	}
 	return nil
