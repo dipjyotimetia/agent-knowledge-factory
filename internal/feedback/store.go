@@ -11,6 +11,7 @@ import (
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/audit"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/auth"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/domain"
+	"github.com/dipjyotimetia/agent-knowledge-factory/internal/experience"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/storage/postgres"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
@@ -180,8 +181,8 @@ func (s Store) checkRelease(ctx context.Context, tx pgx.Tx, r newRow) error {
 	if !releasePattern.MatchString(r.revision) || r.run == "" || r.actor == "unknown" {
 		return invalid(CodeUnknownRelease)
 	}
-	if err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM experience_run_summaries WHERE workspace_id=$1 AND run_id=$2 AND actor_id=$3
-		AND ($4 = ANY(knowledge_revisions) OR active_revision=$4))`, r.ws, r.run, r.actor, r.revision).Scan(&known); err != nil {
+	known, err := experience.RunCitesRevision(ctx, tx, r.ws, r.run, r.actor, r.revision)
+	if err != nil {
 		return err
 	}
 	if !known {
@@ -196,12 +197,16 @@ func (s Store) checkRunOwner(ctx context.Context, tx pgx.Tx, r newRow) error {
 	if r.trusted || r.run == "" || r.role != auth.RoleAgent {
 		return nil
 	}
-	var other bool
-	err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM experience_run_summaries WHERE workspace_id=$1 AND run_id=$2 AND actor_id<>$3)
-		OR EXISTS(SELECT 1 FROM gap_reports WHERE workspace_id=$1 AND agent_run_id=$2 AND agent_id LIKE 'actor:%' AND agent_id<>'actor:'||$3)`,
-		r.ws, r.run, r.actor).Scan(&other)
+	other, err := experience.ForeignRun(ctx, tx, r.ws, r.run, r.actor)
 	if err != nil {
 		return err
+	}
+	if !other {
+		err = tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM gap_reports WHERE workspace_id=$1 AND agent_run_id=$2 AND agent_id LIKE 'actor:%' AND agent_id<>'actor:'||$3)`,
+			r.ws, r.run, r.actor).Scan(&other)
+		if err != nil {
+			return err
+		}
 	}
 	if other {
 		return invalid(CodeRunNotOwned)

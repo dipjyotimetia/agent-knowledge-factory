@@ -8,6 +8,7 @@ import (
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/audit"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/auth"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/domain"
+	"github.com/dipjyotimetia/agent-knowledge-factory/internal/experience"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/feedback"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/gaps"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/learning/steering"
@@ -95,44 +96,60 @@ func (s *Service) steeringSpans(ctx context.Context) ([]steering.Span, error) {
 	var out []steering.Span
 	now := s.now()
 	err := s.DB.WithWorkspace(ctx, s.WorkspaceID, func(ctx context.Context, tx pgx.Tx) error {
+		// Clean, workspace-scoped, classified feedback on experience events,
+		// keyed by the event it came from. An event can carry several.
 		rows, err := tx.Query(ctx, `
-			SELECT e.id::text, e.run_id, coalesce(e.span_id,''), e.correction_text, c.kind, c.scope, c.status, c.valid_from, c.valid_until
-			FROM experience_events e
-			JOIN feedback f ON f.workspace_id=e.workspace_id AND f.channel='experience'
-			     AND split_part(f.source_event_id,'#',1)=e.id::text
+			SELECT split_part(f.source_event_id,'#',1), c.kind, c.scope, c.status, c.valid_from, c.valid_until
+			FROM feedback f
 			JOIN feedback_current c ON (c.workspace_id,c.feedback_id)=(f.workspace_id,f.id)
-			WHERE e.workspace_id=$1 AND e.event_type='human.corrected'
-			  AND coalesce(e.correction_text,'') <> ''
-			  AND e.expires_at > $2
+			WHERE f.workspace_id=$1 AND f.channel='experience'
 			  AND f.screen='clean' AND f.content_removed_at IS NULL
-			  AND c.scope='workspace' AND c.status IN ('classified','linked')
-			ORDER BY e.received_at DESC, e.id DESC
-			LIMIT 256`, s.WorkspaceID, now)
+			  AND c.scope='workspace' AND c.status IN ('classified','linked')`, s.WorkspaceID)
 		if err != nil {
 			return err
 		}
-		defer rows.Close()
-		seen := map[string]bool{}
+		classes := map[string][]feedback.Classification{}
+		var ids []string
 		for rows.Next() {
 			var id, kind, scope, status string
 			var from time.Time
 			var until *time.Time
-			var span steering.Span
-			if err := rows.Scan(&id, &span.RunID, &span.ID, &span.Text, &kind, &scope, &status, &from, &until); err != nil {
+			if err := rows.Scan(&id, &kind, &scope, &status, &from, &until); err != nil {
+				rows.Close()
 				return err
 			}
-			c := feedback.Classification{Kind: feedback.Kind(kind), Scope: feedback.Scope(scope), Status: feedback.Status(status), ValidFrom: from, ValidUntil: until}
-			if seen[id] || !c.Learnable(now) || policy.InstructionLike(span.Text) {
-				continue
+			if _, ok := classes[id]; !ok {
+				ids = append(ids, id)
 			}
-			seen[id] = true
-			span.Role, span.Event = "human", "human.corrected"
-			out = append(out, span)
-			if len(out) == 32 {
-				break
+			classes[id] = append(classes[id], feedback.Classification{Kind: feedback.Kind(kind), Scope: feedback.Scope(scope), Status: feedback.Status(status), ValidFrom: from, ValidUntil: until})
+		}
+		rows.Close()
+		if err := rows.Err(); err != nil {
+			return err
+		}
+		// The newest 256 (event, feedback) pairs. Every event returned has at
+		// least one pair, so 256 events are enough.
+		const window = 256
+		events, err := experience.CorrectionsForEvents(ctx, tx, s.WorkspaceID, ids, now, window)
+		if err != nil {
+			return err
+		}
+		seen := map[string]bool{}
+		pairs := 0
+		for _, ev := range events {
+			for _, c := range classes[ev.EventID] {
+				if pairs == window || len(out) == 32 {
+					return nil
+				}
+				pairs++
+				if seen[ev.EventID] || !c.Learnable(now) || policy.InstructionLike(ev.Text) {
+					continue
+				}
+				seen[ev.EventID] = true
+				out = append(out, steering.Span{ID: ev.SpanID, RunID: ev.RunID, Text: ev.Text, Role: "human", Event: "human.corrected"})
 			}
 		}
-		return rows.Err()
+		return nil
 	})
 	// Oldest first, as the miner reads them.
 	for i, j := 0, len(out)-1; i < j; i, j = i+1, j-1 {

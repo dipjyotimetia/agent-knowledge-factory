@@ -23,6 +23,7 @@ Read **Changed** before upgrading a pre-release installation: several changes re
 - Gap reports with an unknown `severity` are rejected with `400 invalid_report` (field `severity`, reason `invalid_value`) instead of being stored.
 - Helm chart: `worker.temporalAddress` and `worker.temporalNamespace` moved to `temporal.address` and `temporal.namespace`. The image defaults to `ghcr.io/dipjyotimetia/agent-knowledge-factory` with the chart `appVersion` as tag. The worker's default memory limit is 2Gi. factoryd's grace period is 60s. The factoryd `preStop` sleep needs Kubernetes 1.30 and is left out on an older cluster.
 - `AKF_DEV`: factoryd and factory-worker log the notice at error level, so `AKF_LOG_LEVEL=error` does not hide it.
+- Internal: `internal/experience` is the only package that reads its tables. Feedback, steering discovery and the curator read experience through `experience.RunCitesRevision`, `ForeignRun`, `RunOwners`, `CorrectionsForEvents`, `SummarizeEvent` and `EventKnowledgeURIs` (ADR 0023 §4), and a test fails when another package names `experience_events`, `experience_run_summaries` or `experience_knowledge_links`; storage, erasure and the metrics packages are allowlisted. No behavior change.
 
 ### Added
 

@@ -16,7 +16,10 @@
 //	the same pipeline, so there is one validation path.
 //
 // Downstream consumers read through Store.ListEvents (cursor ordered by
-// received_at then id), Store.ListLinks, Store.GetRun and Store.ListRuns. Event
+// received_at then id), Store.ListLinks, Store.GetRun and Store.ListRuns.
+// Code that already holds a workspace transaction uses the functions in
+// read.go. No other package writes SQL against the experience tables (ADR 0023
+// §4; enforced by TestOnlyExperienceNamesItsTables). Event
 // consumers must de-duplicate by event ID and must treat CorrectionText as
 // untrusted data.
 package experience
