@@ -99,7 +99,8 @@ func (s Store) Withdraw(ctx context.Context, req WithdrawRequest) (WithdrawResul
 // text that differs from the withdrawn text, the withdrawal was not recorded
 // against unidentifiable text, and the source that caused it (if any) may be
 // shared now. A URI the release no longer carries stays withdrawn, so adding it
-// back unchanged is denied too. It returns the lifted URIs.
+// back unchanged is denied too. A lifted withdrawal still denies the withdrawn
+// text itself (knowledge_withdrawn, WithdrawnInTx). It returns the lifted URIs.
 func LiftTx(ctx context.Context, tx pgx.Tx, workspace, releaseID, itemKey, policyVersion string) ([]string, error) {
 	rows, err := tx.Query(ctx, `SELECT w.id::text, w.knowledge_uri FROM knowledge_withdrawals w
 		JOIN knowledge_items ki ON (ki.workspace_id, ki.uri) = (w.workspace_id, w.knowledge_uri) AND ki.git_sha=$2
@@ -144,11 +145,16 @@ func LiftTx(ctx context.Context, tx pgx.Tx, workspace, releaseID, itemKey, polic
 }
 
 // WithdrawnInTx lists the withdrawn URIs that the tree stored under itemKey
-// carries. Rollback refuses a target that carries any.
+// carries: every URI with an active withdrawal, and every URI whose text is the
+// text a lifted withdrawal was raised against. Rollback refuses a target that
+// carries any, so a lift never makes an older release with the withdrawn text
+// a valid target again.
 func WithdrawnInTx(ctx context.Context, tx pgx.Tx, workspace, itemKey string) ([]string, error) {
 	rows, err := tx.Query(ctx, `SELECT DISTINCT w.knowledge_uri FROM knowledge_withdrawals w
 		JOIN knowledge_items ki ON (ki.workspace_id, ki.uri) = (w.workspace_id, w.knowledge_uri) AND ki.git_sha=$2
-		WHERE w.workspace_id=$1 AND w.active ORDER BY 1`, workspace, itemKey)
+		WHERE w.workspace_id=$1 AND (w.active
+		  OR (w.content_digest <> '' AND w.content_digest = knowledge_content_digest(ki.title, ki.description, ki.body)))
+		ORDER BY 1`, workspace, itemKey)
 	if err != nil {
 		return nil, err
 	}
