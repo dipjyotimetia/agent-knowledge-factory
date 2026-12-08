@@ -104,7 +104,7 @@ func Test32DMCPSearchFilterAndGetReturnStructuredContract(t *testing.T) {
 	defer session.Close()
 
 	listed, err := session.ListTools(ctx, nil)
-	if err != nil || len(listed.Tools) != 6 {
+	if err != nil || len(listed.Tools) != 8 {
 		t.Fatalf("tools = %d err=%v", len(listed.Tools), err)
 	}
 	for _, tool := range listed.Tools {
