@@ -496,7 +496,7 @@ func Test26ERetentionRemovesContentButKeepsReceipts(t *testing.T) {
 	if r.count(t, "experience_events") != 4 || r.count(t, "experience_knowledge_links") != 1 || r.count(t, "experience_run_summaries") != 1 {
 		t.Fatal("setup rows missing")
 	}
-	if err := r.app.EnforceRetention(t.Context(), r.ws); err != nil {
+	if err := r.app.EnforceRetention(t.Context(), r.ws, postgres.RetentionOptions{}); err != nil {
 		t.Fatal(err)
 	}
 	if r.count(t, "experience_events") != 0 || r.count(t, "experience_knowledge_links") != 0 || r.count(t, "experience_run_summaries") != 0 {
@@ -517,7 +517,7 @@ func Test26ERetentionRemovesContentButKeepsReceipts(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if err := r.app.EnforceRetention(t.Context(), r.ws); err != nil {
+	if err := r.app.EnforceRetention(t.Context(), r.ws, postgres.RetentionOptions{}); err != nil {
 		t.Fatal(err)
 	}
 	if r.count(t, "ingestion_receipts") != 0 {

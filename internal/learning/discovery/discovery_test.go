@@ -15,6 +15,7 @@ import (
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/learning"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/learning/discovery"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/learning/learningtest"
+	"github.com/dipjyotimetia/agent-knowledge-factory/internal/storage/postgres"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/testutil"
 )
 
@@ -722,14 +723,14 @@ func Test27ERetentionRemovesIdleCandidatesButKeepsLinkedReceipts(t *testing.T) {
 	// database clock. Mark the candidates as just touched so the first pass
 	// tests recency rather than the age of the fixture date.
 	r.exec(t, `UPDATE learning_candidates SET updated_at = now() WHERE workspace_id=$1`, r.ws)
-	if err := r.app.EnforceRetention(t.Context(), r.ws); err != nil {
+	if err := r.app.EnforceRetention(t.Context(), r.ws, postgres.RetentionOptions{}); err != nil {
 		t.Fatal(err)
 	}
 	if n := len(r.list(t, discovery.ListFilter{})); n != 2 {
 		t.Fatalf("retention removed a recent candidate: %d", n)
 	}
 	r.exec(t, `UPDATE learning_candidates SET updated_at = now() - interval '31 days' WHERE workspace_id=$1`, r.ws)
-	if err := r.app.EnforceRetention(t.Context(), r.ws); err != nil {
+	if err := r.app.EnforceRetention(t.Context(), r.ws, postgres.RetentionOptions{}); err != nil {
 		t.Fatal(err)
 	}
 	left := r.list(t, discovery.ListFilter{})

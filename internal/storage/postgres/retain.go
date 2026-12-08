@@ -32,11 +32,8 @@ var ErrLegalHold = errors.New("the workspace is under a legal hold")
 // The workspace row is locked only long enough to read the published SHA,
 // the window and the holds. Each delete then runs in its own batch
 // transaction.
-func (db *DB) EnforceRetention(ctx context.Context, workspaceID string, option ...RetentionOptions) (err error) {
-	var opts RetentionOptions
-	if len(option) > 0 {
-		opts = option[0]
-	}
+// The zero RetentionOptions applies DB.Retention with the default batch size.
+func (db *DB) EnforceRetention(ctx context.Context, workspaceID string, opts RetentionOptions) (err error) {
 	result := "ok"
 	defer func() {
 		if err != nil {

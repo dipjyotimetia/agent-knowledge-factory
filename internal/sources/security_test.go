@@ -8,6 +8,7 @@ import (
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/audit"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/config"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/sources"
+	"github.com/dipjyotimetia/agent-knowledge-factory/internal/storage/postgres"
 	"github.com/jackc/pgx/v5"
 )
 
@@ -459,7 +460,7 @@ func Test31FRetentionRemovesBodiesAndKeepsReceipts(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if err := r.app.EnforceRetention(t.Context(), r.ws); err != nil {
+	if err := r.app.EnforceRetention(t.Context(), r.ws, postgres.RetentionOptions{}); err != nil {
 		t.Fatal(err)
 	}
 	if got := r.snapshots(""); len(got) != 0 {

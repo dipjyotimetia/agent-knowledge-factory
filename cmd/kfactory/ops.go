@@ -26,7 +26,7 @@ func newRetain() *cobra.Command {
 			}
 			defer svc.DB.Close()
 			svc.DB.Retention = cfg.Retention.Policy()
-			if err := svc.DB.EnforceRetention(ctx, id); err != nil {
+			if err := svc.DB.EnforceRetention(ctx, id, postgres.RetentionOptions{}); err != nil {
 				return fmt.Errorf("enforce retention: %w", err)
 			}
 			hold, err := svc.DB.GetLegalHold(ctx, id)

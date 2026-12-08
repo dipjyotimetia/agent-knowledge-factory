@@ -295,7 +295,7 @@ func Test28GLedgerIsImmutableIsolatedAndAudited(t *testing.T) {
 	if err := f.exec(t, f.admin, `UPDATE curator_payloads SET expires_at=now()-interval '1 minute' WHERE workspace_id=$1`, f.ws); err != nil {
 		t.Fatal(err)
 	}
-	if err := f.app.EnforceRetention(ctx, f.ws); err != nil {
+	if err := f.app.EnforceRetention(ctx, f.ws, postgres.RetentionOptions{}); err != nil {
 		t.Fatal(err)
 	}
 	rows, err = ledger.Actions(ctx, f.ic)

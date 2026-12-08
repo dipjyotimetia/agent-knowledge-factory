@@ -68,7 +68,7 @@ func TestRetentionClassOverride(t *testing.T) {
 	ws := newRetentionWorkspace(t, admin, 30)
 	exec(t, admin, ws, `INSERT INTO query_logs(id,workspace_id,query_redacted,result_count,created_at)
 		SELECT gen_random_uuid(),$1,'q',1,now()-interval '3 days' FROM generate_series(1,5)`)
-	if err := app.EnforceRetention(t.Context(), ws); err != nil {
+	if err := app.EnforceRetention(t.Context(), ws, postgres.RetentionOptions{}); err != nil {
 		t.Fatal(err)
 	}
 	if n := count(t, admin, ws, `SELECT count(*) FROM query_logs WHERE workspace_id=$1`); n != 5 {
@@ -105,7 +105,7 @@ func TestLegalHoldSuspendsRetentionAndIsOperatorOnly(t *testing.T) {
 	if err != nil || !changed {
 		t.Fatalf("set: %v %v", changed, err)
 	}
-	if err := app.EnforceRetention(ctx, ws); err != nil {
+	if err := app.EnforceRetention(ctx, ws, postgres.RetentionOptions{}); err != nil {
 		t.Fatal(err)
 	}
 	if n := count(t, admin, ws, `SELECT count(*) FROM query_logs WHERE workspace_id=$1`); n != 1 {
@@ -120,7 +120,7 @@ func TestLegalHoldSuspendsRetentionAndIsOperatorOnly(t *testing.T) {
 	if _, err := operator.SetLegalHold(ctx, ws, false, "litigation-ended", "ops"); err != nil {
 		t.Fatal(err)
 	}
-	if err := app.EnforceRetention(ctx, ws); err != nil {
+	if err := app.EnforceRetention(ctx, ws, postgres.RetentionOptions{}); err != nil {
 		t.Fatal(err)
 	}
 	if n := count(t, admin, ws, `SELECT count(*) FROM query_logs WHERE workspace_id=$1`); n != 0 {
@@ -219,7 +219,7 @@ func TestEmbeddingPurgeDropsWithdrawnContent(t *testing.T) {
 	ws := newRetentionWorkspace(t, admin, 30)
 	id, sha := addRelease(t, admin, ws, 0, false)
 	exec(t, admin, ws, `UPDATE workspaces SET published_sha=$2, active_release_id=$3 WHERE id=$1`, sha, id)
-	if err := app.EnforceRetention(ctx, ws); err != nil {
+	if err := app.EnforceRetention(ctx, ws, postgres.RetentionOptions{}); err != nil {
 		t.Fatal(err)
 	}
 	if n := count(t, admin, ws, `SELECT count(*) FROM knowledge_embeddings WHERE workspace_id=$1`); n != 1 {
@@ -227,7 +227,7 @@ func TestEmbeddingPurgeDropsWithdrawnContent(t *testing.T) {
 	}
 	exec(t, admin, ws, `INSERT INTO knowledge_withdrawals(workspace_id,id,knowledge_uri,reason_code,withdrawn_by,generation_after)
 		VALUES ($1,gen_random_uuid(),'okf://item','takedown','ops',1)`)
-	if err := app.EnforceRetention(ctx, ws); err != nil {
+	if err := app.EnforceRetention(ctx, ws, postgres.RetentionOptions{}); err != nil {
 		t.Fatal(err)
 	}
 	if n := count(t, admin, ws, `SELECT count(*) FROM knowledge_embeddings WHERE workspace_id=$1`); n != 0 {
@@ -247,7 +247,7 @@ func TestRetentionDeletesFinishedOperationsWithoutReceipts(t *testing.T) {
 		VALUES ($1,$2,'push','fixture/knowledge','main','promoted',now()-interval '200 days')`, withReceipt)
 	exec(t, admin, ws, `INSERT INTO publication_receipts(workspace_id,candidate_id,operation_id,lease_token,baseline_sha,generation,git_sha,tree_digest,
 		policy_digest,dataset_digest,evaluator_digest,outcome,reason,results) VALUES ($1,gen_random_uuid(),$2,0,'',0,'x','t','p','d','e','passed','ok','[]')`, withReceipt)
-	if err := app.EnforceRetention(ctx, ws); err != nil {
+	if err := app.EnforceRetention(ctx, ws, postgres.RetentionOptions{}); err != nil {
 		t.Fatal(err)
 	}
 	var states []string

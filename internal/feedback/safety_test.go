@@ -9,6 +9,7 @@ import (
 
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/experience"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/feedback"
+	"github.com/dipjyotimetia/agent-knowledge-factory/internal/storage/postgres"
 )
 
 // fakeModel records every input it receives.
@@ -223,7 +224,7 @@ func Test29FRetentionRemovesTextAndKeepsTheReceipt(t *testing.T) {
 	ack := r.submit("agent-a", "kb://fixture/a", durable)
 	keep := r.submit("agent-a", "kb://fixture/b", durable+" Kept.")
 	r.exec(`UPDATE feedback SET expires_at=now()-interval '1 hour' WHERE id::text=$1`, ack.ID)
-	if err := r.app.EnforceRetention(ctx, r.ws); err != nil {
+	if err := r.app.EnforceRetention(ctx, r.ws, postgres.RetentionOptions{}); err != nil {
 		t.Fatal(err)
 	}
 	rec := r.get(ack.ID)
@@ -253,7 +254,7 @@ func Test29FRetentionRemovesTextAndKeepsTheReceipt(t *testing.T) {
 	r.exec(`ALTER TABLE feedback DISABLE TRIGGER feedback_immutable`)
 	r.exec(`UPDATE feedback SET content_removed_at=now()-interval '3 days' WHERE id::text=$1`, ack.ID)
 	r.exec(`ALTER TABLE feedback ENABLE TRIGGER feedback_immutable`)
-	if err := r.app.EnforceRetention(ctx, r.ws); err != nil {
+	if err := r.app.EnforceRetention(ctx, r.ws, postgres.RetentionOptions{}); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := r.store.Get(ctx, r.ws, ack.ID); !errors.Is(err, feedback.ErrNotFound) {
@@ -272,13 +273,13 @@ func Test29FRetentionKeepsLinkedReceipts(t *testing.T) {
 	r.link(feedback.LinkInput{ProposalID: proposal, Offered: []string{ack.ID}, Cited: []string{ack.ID}, AffectedPaths: []string{"a.md"}})
 	r.exec(`UPDATE workspaces SET retention_days=1 WHERE id=$1`, r.ws)
 	r.exec(`UPDATE feedback SET expires_at=now()-interval '5 days' WHERE id::text=$1`, ack.ID)
-	if err := r.app.EnforceRetention(t.Context(), r.ws); err != nil {
+	if err := r.app.EnforceRetention(t.Context(), r.ws, postgres.RetentionOptions{}); err != nil {
 		t.Fatal(err)
 	}
 	r.exec(`ALTER TABLE feedback DISABLE TRIGGER feedback_immutable`)
 	r.exec(`UPDATE feedback SET content_removed_at=now()-interval '3 days' WHERE id::text=$1`, ack.ID)
 	r.exec(`ALTER TABLE feedback ENABLE TRIGGER feedback_immutable`)
-	if err := r.app.EnforceRetention(t.Context(), r.ws); err != nil {
+	if err := r.app.EnforceRetention(t.Context(), r.ws, postgres.RetentionOptions{}); err != nil {
 		t.Fatal(err)
 	}
 	if got := r.get(ack.ID); len(got.Links) != 1 {
