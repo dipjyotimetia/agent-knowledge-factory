@@ -7,7 +7,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
-	"sort"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -36,7 +36,7 @@ type ConnectorConfig struct {
 	Budget     ingestion.Budget
 	// AllowLoopback is for local fixtures only.
 	AllowLoopback bool
-	Sleep         func(context.Context, time.Duration)
+	Sleep         func(context.Context, time.Duration) error
 	Now           func() time.Time
 	// HTTP overrides the transport in tests.
 	HTTP *http.Client
@@ -57,7 +57,7 @@ const compareFileCeiling = 300
 
 // NewConnector builds a connector. It performs no network call.
 func NewConnector(cfg ConnectorConfig) *Connector {
-	a := New(Allowlist{
+	a := newAdapter(Allowlist{
 		Hosts: cfg.Hosts, Owner: cfg.Owner, Repo: cfg.Repo, PathPrefixes: cfg.PathPrefixes, ClassByPrefix: cfg.ClassByPrefix,
 	}, cfg.PinSHA)
 	if cfg.BaseURL != "" {
@@ -69,7 +69,7 @@ func NewConnector(cfg ConnectorConfig) *Connector {
 	}
 	a.HTTP = cfg.HTTP
 	if a.HTTP == nil {
-		a.HTTP = safehttp.New(safehttp.Policy{Hosts: cfg.Hosts, AllowLoopback: cfg.AllowLoopback, MaxRedirects: maxRedirects}).HTTPClient()
+		a.HTTP = safeClient(cfg.Hosts, cfg.AllowLoopback)
 	}
 	if cfg.MaxEntries <= 0 {
 		cfg.MaxEntries = 2000
@@ -244,7 +244,7 @@ func (c *Connector) listTree(ctx context.Context, head string, offset, limit int
 			files = append(files, e)
 		}
 	}
-	sort.Slice(files, func(i, j int) bool { return files[i].Path < files[j].Path })
+	slices.SortFunc(files, func(a, b treeEntry) int { return strings.Compare(a.Path, b.Path) })
 	if len(files) > c.cfg.MaxEntries {
 		files, tree.Truncated = files[:c.cfg.MaxEntries], true
 	}
@@ -430,21 +430,17 @@ func (c *Connector) Permissions(ctx context.Context, ref ingestion.SourceRef) (i
 	// as status 403 with ErrRateLimited, and a limit is never a denial (two
 	// denials in a row purge the source's evidence). Only the error getJSON
 	// builds for the response itself (ErrNotFound, or ErrUnauthorized for a
-	// plain 403) is read as the provider's answer.
+	// plain 403) is read as the provider's answer. A policy refusal is local
+	// and is returned as well.
 	switch {
 	case err == nil:
 		state.Status, state.Proof, state.Code = ingestion.PermissionGranted, ingestion.ProofProvider, "ok"
-	case errors.Is(err, ingestion.ErrRateLimited), errors.Is(err, ingestion.ErrBudgetExhausted), errors.Is(err, ingestion.ErrNotAllowlisted),
-		errors.Is(err, context.Canceled), errors.Is(err, context.DeadlineExceeded):
+		return state, nil
+	case errors.Is(err, ingestion.ErrNotAllowlisted):
 		return state, err
-	case errors.Is(err, ErrNotFound) || (status == http.StatusForbidden && errors.Is(err, ingestion.ErrUnauthorized)):
-		state.Status, state.Proof, state.Code = ingestion.PermissionDenied, ingestion.ProofProvider, "not-found"
-	case errors.Is(err, ingestion.ErrUnauthorized):
-		return state, err
-	default:
-		state.Status, state.Proof, state.Code = ingestion.PermissionUnknown, ingestion.ProofNone, "unreachable"
 	}
-	return state, nil
+	denied := errors.Is(err, ErrNotFound) || (status == http.StatusForbidden && errors.Is(err, ingestion.ErrUnauthorized))
+	return ingestion.ClassifyPermission(state, err, denied)
 }
 
 var _ ingestion.SourceConnector = (*Connector)(nil)

@@ -4,7 +4,6 @@ import (
 	"archive/zip"
 	"bytes"
 	"compress/flate"
-	"context"
 	"encoding/json"
 	"errors"
 	"net/http"
@@ -73,7 +72,7 @@ func TestDiscoverPinsEtagAndSkipsBinaries(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	page, err := conn.Discover(context.Background(), ingestion.Scope{}, "", 50)
+	page, err := conn.Discover(t.Context(), ingestion.Scope{}, "", 50)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -96,10 +95,10 @@ func TestDiscoverPinsEtagAndSkipsBinaries(t *testing.T) {
 	if deleteChange.Kind != ingestion.ChangeDelete {
 		t.Fatalf("delete: %+v", deleteChange)
 	}
-	if _, err := conn.Fetch(context.Background(), ingestion.ImmutableSourceRef{SourceID: "sp", Location: docxChange.Location, Version: "other-etag"}); !errors.Is(err, ingestion.ErrVersionMoved) {
+	if _, err := conn.Fetch(t.Context(), ingestion.ImmutableSourceRef{SourceID: "sp", Location: docxChange.Location, Version: "other-etag"}); !errors.Is(err, ingestion.ErrVersionMoved) {
 		t.Fatalf("version moved: %v", err)
 	}
-	snap, err := conn.Fetch(context.Background(), ingestion.ImmutableSourceRef{SourceID: "sp", Location: docxChange.Location, Version: docxChange.Version})
+	snap, err := conn.Fetch(t.Context(), ingestion.ImmutableSourceRef{SourceID: "sp", Location: docxChange.Location, Version: docxChange.Version})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -121,7 +120,7 @@ func TestDiscoverPinsEtagAndSkipsBinaries(t *testing.T) {
 	cur := page.Next
 	var pageChange ingestion.Change
 	for i := 0; i < 5 && pageChange.Location == ""; i++ {
-		next, err := conn.Discover(context.Background(), ingestion.Scope{}, cur, 50)
+		next, err := conn.Discover(t.Context(), ingestion.Scope{}, cur, 50)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -138,7 +137,7 @@ func TestDiscoverPinsEtagAndSkipsBinaries(t *testing.T) {
 	if pageChange.Version == "" {
 		t.Fatal("site page was not discovered")
 	}
-	pageSnap, err := conn.Fetch(context.Background(), ingestion.ImmutableSourceRef{SourceID: "sp", Location: pageChange.Location, Version: pageChange.Version})
+	pageSnap, err := conn.Fetch(t.Context(), ingestion.ImmutableSourceRef{SourceID: "sp", Location: pageChange.Location, Version: pageChange.Version})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -147,7 +146,7 @@ func TestDiscoverPinsEtagAndSkipsBinaries(t *testing.T) {
 	if len(pageSnap.Permission.AuthzTags) != 1 || pageSnap.Permission.AuthzTags[0] != akfsource.TagACLUnknown {
 		t.Fatalf("page tags: %v", pageSnap.Permission.AuthzTags)
 	}
-	pagePerm, err := conn.Permissions(context.Background(), ingestion.SourceRef{SourceID: "sp", Location: pageChange.Location})
+	pagePerm, err := conn.Permissions(t.Context(), ingestion.SourceRef{SourceID: "sp", Location: pageChange.Location})
 	if err != nil || len(pagePerm.AuthzTags) != 1 || pagePerm.AuthzTags[0] != akfsource.TagACLUnknown {
 		t.Fatalf("page permission tags: %v %v", pagePerm.AuthzTags, err)
 	}
@@ -158,7 +157,7 @@ func TestDiscoverPinsEtagAndSkipsBinaries(t *testing.T) {
 	if downloads == 0 || sawSecretOnDownload {
 		t.Fatalf("downloads=%d secret=%v", downloads, sawSecretOnDownload)
 	}
-	if _, err := conn.Fetch(context.Background(), ingestion.ImmutableSourceRef{Location: "sharepoint://drives/other/items/x", Version: "v"}); !errors.Is(err, ingestion.ErrNotAllowlisted) {
+	if _, err := conn.Fetch(t.Context(), ingestion.ImmutableSourceRef{Location: "sharepoint://drives/other/items/x", Version: "v"}); !errors.Is(err, ingestion.ErrNotAllowlisted) {
 		t.Fatalf("foreign site: %v", err)
 	}
 }

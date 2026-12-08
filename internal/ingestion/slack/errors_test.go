@@ -1,7 +1,6 @@
 package slack_test
 
 import (
-	"context"
 	"errors"
 	"net/http"
 	"net/http/httptest"
@@ -20,11 +19,11 @@ func TestChannelOutOfReachIsNotVanished(t *testing.T) {
 			_, _ = w.Write([]byte(`{"ok":false,"error":"` + code + `"}`))
 		}))
 		conn := testSlack(t, srv, nil)
-		_, err := conn.Fetch(context.Background(), ingestion.ImmutableSourceRef{Location: "slack://C1/1700000000.000100", Version: "1700000000.000100"})
+		_, err := conn.Fetch(t.Context(), ingestion.ImmutableSourceRef{Location: "slack://C1/1700000000.000100", Version: "1700000000.000100"})
 		if !errors.Is(err, ingestion.ErrUnauthorized) || errors.Is(err, ingestion.ErrNotFound) {
 			t.Errorf("%s fetch: %v", code, err)
 		}
-		state, err := conn.Permissions(context.Background(), ingestion.SourceRef{})
+		state, err := conn.Permissions(t.Context(), ingestion.SourceRef{})
 		if err != nil || state.Status != ingestion.PermissionDenied {
 			t.Errorf("%s permissions: %+v %v", code, state, err)
 		}
@@ -44,7 +43,7 @@ func TestDeletedMessageIsNotFound(t *testing.T) {
 		_, _ = w.Write([]byte(`{"ok":false,"error":"thread_not_found"}`))
 	}))
 	defer srv.Close()
-	_, err := testSlack(t, srv, nil).Fetch(context.Background(), ingestion.ImmutableSourceRef{Location: "slack://C1/1700000000.000100", Version: "1700000000.000100"})
+	_, err := testSlack(t, srv, nil).Fetch(t.Context(), ingestion.ImmutableSourceRef{Location: "slack://C1/1700000000.000100", Version: "1700000000.000100"})
 	if !errors.Is(err, ingestion.ErrNotFound) {
 		t.Fatalf("fetch: %v", err)
 	}

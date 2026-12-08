@@ -1,7 +1,6 @@
 package sources_test
 
 import (
-	"context"
 	"strings"
 	"testing"
 	"time"
@@ -40,7 +39,7 @@ func Test31ATrackedRefMovesAndSnapshotsStayImmutable(t *testing.T) {
 	}
 
 	f.point("main", b)
-	second, err := s.SyncSource(context.Background(), "kb", "test")
+	second, err := s.SyncSource(t.Context(), "kb", "test")
 	if err != nil || second.Outcome != "complete" {
 		t.Fatalf("second scan: %+v %v", second, err)
 	}
@@ -82,7 +81,7 @@ func Test31ATrackedRefMovesAndSnapshotsStayImmutable(t *testing.T) {
 
 	// A third sync with nothing new fetches nothing and records nothing.
 	before := f.requestCount()
-	third, err := s.SyncSource(context.Background(), "kb", "test")
+	third, err := s.SyncSource(t.Context(), "kb", "test")
 	if err != nil || third.Changes != 0 || third.Snapshots != 0 {
 		t.Fatalf("idle scan: %+v %v", third, err)
 	}
@@ -129,7 +128,7 @@ func Test31ANonFastForwardTriggersFullRescan(t *testing.T) {
 	s := r.syncer([]config.Source{trackedGitHub(f, "kb")})
 	mustSync(t, s, "kb")
 	f.point("main", b)
-	res, err := s.SyncSource(context.Background(), "kb", "test")
+	res, err := s.SyncSource(t.Context(), "kb", "test")
 	if err != nil || res.Outcome != "complete" || res.Flag != "non-fast-forward" {
 		t.Fatalf("rescan: %+v %v", res, err)
 	}
@@ -161,7 +160,7 @@ func Test31AEmptyListingNeverDeletesEverything(t *testing.T) {
 	s := r.syncer([]config.Source{trackedGitHub(f, "kb")})
 	mustSync(t, s, "kb")
 	f.point("main", b)
-	if _, err := s.SyncSource(context.Background(), "kb", "test"); err != nil {
+	if _, err := s.SyncSource(t.Context(), "kb", "test"); err != nil {
 		t.Fatal(err)
 	}
 	for _, p := range []string{"docs/one.md", "docs/two.md"} {
@@ -220,7 +219,7 @@ func Test31FProviderOutageIsRecordedNotDeletion(t *testing.T) {
 	mustSync(t, s, "kb")
 	f.point("main", b)
 	f.setContentsStatus(503)
-	res, err := s.SyncSource(context.Background(), "kb", "test")
+	res, err := s.SyncSource(t.Context(), "kb", "test")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -238,7 +237,7 @@ func Test31FProviderOutageIsRecordedNotDeletion(t *testing.T) {
 	}
 	// The next run resumes from the same cursor and loses nothing.
 	f.setContentsStatus(0)
-	res, err = s.SyncSource(context.Background(), "kb", "test")
+	res, err = s.SyncSource(t.Context(), "kb", "test")
 	if err != nil || res.Outcome != "complete" || res.Snapshots != 1 {
 		t.Fatalf("recovery: %+v %v", res, err)
 	}

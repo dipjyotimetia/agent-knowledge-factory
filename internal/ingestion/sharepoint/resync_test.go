@@ -1,7 +1,6 @@
 package sharepoint_test
 
 import (
-	"context"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -53,16 +52,16 @@ func TestPermissionChangeMovesContentID(t *testing.T) {
 	var group atomic.Value
 	group.Store("aaaaaaaa-1111-2222-3333-444444444444")
 	conn := newSPServer(t, &group)
-	first, err := conn.Discover(context.Background(), ingestion.Scope{}, "", 50)
+	first, err := conn.Discover(t.Context(), ingestion.Scope{}, "", 50)
 	if err != nil || len(first.Changes) != 1 {
 		t.Fatalf("first: %+v %v", first, err)
 	}
-	again, _ := conn.Discover(context.Background(), ingestion.Scope{}, "", 50)
+	again, _ := conn.Discover(t.Context(), ingestion.Scope{}, "", 50)
 	if again.Changes[0].ContentID != first.Changes[0].ContentID {
 		t.Fatal("content id is not stable for an unchanged ACL")
 	}
 	group.Store("bbbbbbbb-1111-2222-3333-444444444444")
-	changed, _ := conn.Discover(context.Background(), ingestion.Scope{}, "", 50)
+	changed, _ := conn.Discover(t.Context(), ingestion.Scope{}, "", 50)
 	if changed.Changes[0].ContentID == first.Changes[0].ContentID || changed.Changes[0].Version != first.Changes[0].Version {
 		t.Fatalf("permission change not reflected: %q vs %q", changed.Changes[0].ContentID, first.Changes[0].ContentID)
 	}
@@ -75,7 +74,7 @@ func TestExpiredDeltaTokenRestartsFullScan(t *testing.T) {
 	group.Store("aaaaaaaa-1111-2222-3333-444444444444")
 	conn := newSPServer(t, &group)
 	// Walk one scan so the cursor holds a stored delta link.
-	page, err := conn.Discover(context.Background(), ingestion.Scope{}, "", 50)
+	page, err := conn.Discover(t.Context(), ingestion.Scope{}, "", 50)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -88,7 +87,7 @@ func TestExpiredDeltaTokenRestartsFullScan(t *testing.T) {
 		if len(d) > 0 || !page.More {
 			break
 		}
-		if page, err = conn.Discover(context.Background(), ingestion.Scope{}, page.Next, 50); err != nil {
+		if page, err = conn.Discover(t.Context(), ingestion.Scope{}, page.Next, 50); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -101,7 +100,7 @@ func TestExpiredDeltaTokenRestartsFullScan(t *testing.T) {
 	st["phase"], st["order"], st["i"] = "drives", []string{"drive-docs"}, 0
 	delete(st, "next")
 	raw, _ := json.Marshal(st)
-	restart, err := conn.Discover(context.Background(), ingestion.Scope{}, ingestion.Cursor(raw), 50)
+	restart, err := conn.Discover(t.Context(), ingestion.Scope{}, ingestion.Cursor(raw), 50)
 	if err != nil || !restart.More || !restart.Full {
 		t.Fatalf("410 did not restart a full scan: %+v %v", restart, err)
 	}
@@ -110,7 +109,7 @@ func TestExpiredDeltaTokenRestartsFullScan(t *testing.T) {
 	if d, _ := restarted["drives"].(map[string]any); len(d) != 0 {
 		t.Fatalf("dead delta link kept: %v", restarted)
 	}
-	next, err := conn.Discover(context.Background(), ingestion.Scope{}, restart.Next, 50)
+	next, err := conn.Discover(t.Context(), ingestion.Scope{}, restart.Next, 50)
 	if err != nil || len(next.Changes) != 1 {
 		t.Fatalf("full listing after restart: %+v %v", next, err)
 	}

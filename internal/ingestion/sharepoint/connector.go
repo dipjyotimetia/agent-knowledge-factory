@@ -16,6 +16,7 @@ import (
 	"net/url"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/ingestion"
@@ -44,7 +45,9 @@ type ConnectorConfig struct {
 	Now           func() time.Time
 }
 
-// Connector implements the source contract for one SharePoint site.
+// Connector implements the source contract for one SharePoint site. It is
+// safe for concurrent use: mu guards the cached token, the resolved site id
+// and drive set, and the per-host download clients.
 type Connector struct {
 	cfg ConnectorConfig
 	// http reads Graph JSON (listings, item metadata, site pages) under
@@ -53,11 +56,16 @@ type Connector struct {
 	http *safehttp.Client
 	// login is the token authority host and graph the Graph host the token
 	// is scoped to.
-	login  string
-	graph  string
+	login string
+	graph string
+
+	mu     sync.Mutex
 	token  string
 	exp    time.Time
+	siteID string // resolved site id; cfg.SiteID is never written after New
 	drives map[string]bool
+	// downloads caches one capped client per download host.
+	downloads map[string]*safehttp.Client
 }
 
 // NewConnector builds a connector. It performs no network call.
@@ -88,7 +96,7 @@ func NewConnector(cfg ConnectorConfig) (*Connector, error) {
 		Hosts: cfg.Hosts, AllowLoopback: cfg.AllowLoopback, MaxBytes: safehttp.ListingMaxBytes,
 		Budget: cfg.Budget, Sleep: cfg.Sleep, MaxRetries: 2,
 	})
-	return &Connector{cfg: cfg, http: client, login: login, graph: graph}, nil
+	return &Connector{cfg: cfg, http: client, login: login, graph: graph, siteID: cfg.SiteID}, nil
 }
 
 func (c *Connector) now() time.Time {
@@ -145,7 +153,7 @@ func (c *Connector) Discover(ctx context.Context, _ ingestion.Scope, cursor inge
 	if err := c.authorize(ctx); err != nil {
 		return ingestion.ChangePage{}, err
 	}
-	site, err := c.siteID(ctx)
+	site, err := c.resolveSite(ctx)
 	if err != nil {
 		return ingestion.ChangePage{}, err
 	}
@@ -392,7 +400,7 @@ func (c *Connector) Fetch(ctx context.Context, ref ingestion.ImmutableSourceRef)
 	if err := c.authorize(ctx); err != nil {
 		return ingestion.Snapshot{}, err
 	}
-	site, err := c.siteID(ctx)
+	site, err := c.resolveSite(ctx)
 	if err != nil {
 		return ingestion.Snapshot{}, err
 	}
@@ -508,7 +516,7 @@ func (c *Connector) Permissions(ctx context.Context, ref ingestion.SourceRef) (i
 	if err := c.authorize(ctx); err != nil {
 		return state, err
 	}
-	if _, err := c.siteID(ctx); err != nil {
+	if _, err := c.resolveSite(ctx); err != nil {
 		state.Status, state.Proof, state.Code = ingestion.PermissionUnknown, ingestion.ProofNone, "unreachable"
 		return state, nil
 	}
@@ -553,12 +561,20 @@ func objectErr(status int, err error) error {
 	return graphErr(status, err)
 }
 
+// graphErr maps a Graph response or transport failure to the shared
+// sentinels. Context errors pass through, so a cancelled sync reads as
+// cancelled, not as an outage. Another transport failure is ErrUnavailable
+// wrapping its cause; safehttp errors carry no URL or token. An oversized
+// response is deliberately not wrapped: here it is a listing over the cap, a
+// source failure, and safehttp.ErrTooLarge would make the sync reject one
+// object instead (objectErr handles the per-object case).
 func graphErr(status int, err error) error {
 	var limited *safehttp.RateLimitError
 	switch {
 	case errors.Is(err, ingestion.ErrRateLimited) || errors.As(err, &limited):
 		return ingestion.ErrRateLimited
-	case errors.Is(err, ingestion.ErrBudgetExhausted) || errors.Is(err, ingestion.ErrNotAllowlisted):
+	case errors.Is(err, ingestion.ErrBudgetExhausted) || errors.Is(err, ingestion.ErrNotAllowlisted),
+		errors.Is(err, context.Canceled), errors.Is(err, context.DeadlineExceeded):
 		return err
 	case status == http.StatusUnauthorized || status == http.StatusForbidden:
 		return ingestion.ErrUnauthorized
@@ -566,8 +582,10 @@ func graphErr(status int, err error) error {
 		return ingestion.ErrNotFound
 	case status == http.StatusTooManyRequests:
 		return ingestion.ErrRateLimited
+	case errors.Is(err, safehttp.ErrTooLarge):
+		return fmt.Errorf("%w: graph response size", ingestion.ErrUnavailable)
 	case err != nil:
-		return fmt.Errorf("%w: graph", ingestion.ErrUnavailable)
+		return fmt.Errorf("%w: graph: %w", ingestion.ErrUnavailable, err)
 	default:
 		return fmt.Errorf("%w: graph status", ingestion.ErrUnavailable)
 	}

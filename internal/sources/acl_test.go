@@ -80,7 +80,7 @@ func TestACLDecisionMatrix(t *testing.T) {
 				// The publication gate runs without caller tags. It must see
 				// exactly what an untagged caller sees.
 				if caller == "none" {
-					reason, err := r.store().Gate(context.Background(), []string{aclLoc})
+					reason, err := r.store().Gate(t.Context(), []string{aclLoc})
 					if err != nil {
 						t.Fatalf("%s gate: %v", name, err)
 					}
@@ -118,11 +118,11 @@ func TestACLDecisionMatrix(t *testing.T) {
 func TestACLDefaultHidesTaggedObjectFromUntaggedCaller(t *testing.T) {
 	r, _ := aclRig(t)
 	access := sources.Access{DB: r.app, Workspace: r.ws}
-	if d, err := access.Decide(context.Background(), sources.Ref{SourceID: "kb", Location: aclLoc}); err != nil || !d.Allowed {
+	if d, err := access.Decide(t.Context(), sources.Ref{SourceID: "kb", Location: aclLoc}); err != nil || !d.Allowed {
 		t.Fatalf("untagged object hidden: %+v %v", d, err)
 	}
 	r.setTags("{group:finance}")
-	if d, err := access.Decide(context.Background(), sources.Ref{SourceID: "kb", Location: aclLoc}); err != nil || d.Allowed || d.Reason != "tag-mismatch" {
+	if d, err := access.Decide(t.Context(), sources.Ref{SourceID: "kb", Location: aclLoc}); err != nil || d.Allowed || d.Reason != "tag-mismatch" {
 		t.Fatalf("tagged object visible to an untagged caller on the default acl: %+v %v", d, err)
 	}
 	r.setTags("{acl:unknown}")
@@ -142,13 +142,13 @@ func TestACLDefaultAuthzTags(t *testing.T) {
 	if n := r.count(`SELECT count(*) FROM source_objects WHERE workspace_id=$1 AND source_id='kb' AND authz_tags='{group:finance}'`); n != 1 {
 		t.Fatalf("defaults not applied to stored objects: %d", n)
 	}
-	if d, err := access.Decide(context.Background(), sources.Ref{SourceID: "kb", Location: aclLoc}); err != nil || d.Allowed {
+	if d, err := access.Decide(t.Context(), sources.Ref{SourceID: "kb", Location: aclLoc}); err != nil || d.Allowed {
 		t.Fatalf("restricted source visible to an untagged caller: %+v %v", d, err)
 	}
 	if d, err := access.Decide(callerCtx("group:finance"), sources.Ref{SourceID: "kb", Location: aclLoc}); err != nil || !d.Allowed {
 		t.Fatalf("overlapping caller denied: %+v %v", d, err)
 	}
-	if reason, err := r.store().Gate(context.Background(), []string{aclLoc}); err != nil || reason != sources.GateRevoked {
+	if reason, err := r.store().Gate(t.Context(), []string{aclLoc}); err != nil || reason != sources.GateRevoked {
 		t.Fatalf("gate accepted restricted source: %q %v", reason, err)
 	}
 	// A resync keeps the defaults.

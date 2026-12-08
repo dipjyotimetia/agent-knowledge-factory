@@ -51,7 +51,7 @@ func TestFetchRendersPaginatedNestedBlocks(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	snap, err := conn.Fetch(context.Background(), ingestion.ImmutableSourceRef{
+	snap, err := conn.Fetch(t.Context(), ingestion.ImmutableSourceRef{
 		SourceID: "wiki", Location: "notion://page-1", Version: "2026-11-01T00:00:00.000Z",
 	})
 	if err != nil {
@@ -83,7 +83,7 @@ func TestFetchRendersPaginatedNestedBlocks(t *testing.T) {
 	if snap.Version != "2026-11-01T00:00:00.000Z" || snap.Metadata["title"] != "Movement notes" {
 		t.Fatalf("snapshot pin = %+v", snap)
 	}
-	meta, err := conn.Metadata(context.Background(), ingestion.SourceRef{SourceID: "wiki", Location: "notion://page-1"})
+	meta, err := conn.Metadata(t.Context(), ingestion.SourceRef{SourceID: "wiki", Location: "notion://page-1"})
 	if err != nil || meta.Version != snap.Version || meta.Size != int64(len(body)) || meta.Kind != "page" {
 		t.Fatalf("metadata = %+v %v", meta, err)
 	}
@@ -95,7 +95,7 @@ func TestFetchRendersPaginatedNestedBlocks(t *testing.T) {
 			t.Fatalf("fetched a child page: %s", p)
 		}
 	}
-	page, err := notion.FetchWith(context.Background(), notion.Options{BaseURL: srv.URL, Token: "token", Hosts: []string{host}, AllowLoopback: true}, "page-1")
+	page, err := notion.FetchWith(t.Context(), notion.Options{BaseURL: srv.URL, Token: "token", Hosts: []string{host}, AllowLoopback: true}, "page-1")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -103,7 +103,7 @@ func TestFetchRendersPaginatedNestedBlocks(t *testing.T) {
 		!strings.Contains(page.Body, "Do not copy rows.") || strings.Contains(page.Body, "UNTRUSTED SOURCE DATA") {
 		t.Fatalf("page = %+v", page)
 	}
-	if _, err := notion.FetchWith(context.Background(), notion.Options{BaseURL: srv.URL, Token: "token", Hosts: []string{"example.invalid"}, AllowLoopback: true}, "page-1"); err == nil {
+	if _, err := notion.FetchWith(t.Context(), notion.Options{BaseURL: srv.URL, Token: "token", Hosts: []string{"example.invalid"}, AllowLoopback: true}, "page-1"); err == nil {
 		t.Fatal("expected a host outside the allowlist to fail")
 	}
 }
@@ -119,7 +119,7 @@ func TestFetchVersionMovedDoesNotReadBlocks(t *testing.T) {
 	}))
 	defer srv.Close()
 	conn := testConn(t, srv, "page-1", false)
-	_, err := conn.Fetch(context.Background(), ingestion.ImmutableSourceRef{
+	_, err := conn.Fetch(t.Context(), ingestion.ImmutableSourceRef{
 		Location: "notion://page-1", Version: "2026-10-01T00:00:00.000Z",
 	})
 	if !errors.Is(err, ingestion.ErrVersionMoved) {
@@ -154,7 +154,7 @@ func TestFetchRateLimitIsRateLimited(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, err = conn.Fetch(context.Background(), ingestion.ImmutableSourceRef{
+	_, err = conn.Fetch(t.Context(), ingestion.ImmutableSourceRef{
 		Location: "notion://page-1", Version: "2026-11-01T00:00:00.000Z",
 	})
 	if !errors.Is(err, ingestion.ErrRateLimited) || errors.Is(err, ingestion.ErrUnavailable) {
@@ -182,7 +182,7 @@ func TestFetchRejectsASecretInABlock(t *testing.T) {
 	}))
 	defer srv.Close()
 	conn := testConn(t, srv, "page-1", false)
-	_, err := conn.Fetch(context.Background(), ingestion.ImmutableSourceRef{
+	_, err := conn.Fetch(t.Context(), ingestion.ImmutableSourceRef{
 		Location: "notion://page-1", Version: "2026-11-01T00:00:00.000Z",
 	})
 	if !errors.Is(err, ingestion.ErrContentRejected) {
@@ -204,7 +204,7 @@ func TestFetchRefusesAnUnallowlistedParentBeforeBlocks(t *testing.T) {
 	}))
 	defer srv.Close()
 	conn := testConn(t, srv, "root-1", true)
-	_, err := conn.Fetch(context.Background(), ingestion.ImmutableSourceRef{
+	_, err := conn.Fetch(t.Context(), ingestion.ImmutableSourceRef{
 		Location: "notion://stranger", Version: "2026-11-01T00:00:00.000Z",
 	})
 	if !errors.Is(err, ingestion.ErrNotAllowlisted) {
@@ -225,7 +225,7 @@ func TestArchivedPageIsNotFound(t *testing.T) {
 	}))
 	defer srv.Close()
 	conn := testConn(t, srv, "page-1", false)
-	_, err := conn.Fetch(context.Background(), ingestion.ImmutableSourceRef{
+	_, err := conn.Fetch(t.Context(), ingestion.ImmutableSourceRef{
 		Location: "notion://page-1", Version: "2026-11-01T00:00:00.000Z",
 	})
 	if !errors.Is(err, ingestion.ErrNotFound) {
@@ -247,7 +247,7 @@ func TestDiscoverListsChildPagesAndIgnoresContentBlocks(t *testing.T) {
 	}))
 	defer srv.Close()
 	conn := testConn(t, srv, "page-1", true)
-	page, err := conn.Discover(context.Background(), ingestion.Scope{}, "", 10)
+	page, err := conn.Discover(t.Context(), ingestion.Scope{}, "", 10)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -3,6 +3,7 @@ package sources
 import (
 	"context"
 	"errors"
+	"fmt"
 	"time"
 
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/storage/postgres"
@@ -39,7 +40,7 @@ func (a Access) Decide(ctx context.Context, ref Ref) (Decision, error) {
 func DecideTx(ctx context.Context, tx pgx.Tx, workspace string, ref Ref) (Decision, error) {
 	var allowed bool
 	if err := tx.QueryRow(ctx, `SELECT source_access_allowed($1,$2,$3)`, workspace, ref.SourceID, ref.Location).Scan(&allowed); err != nil {
-		return Decision{}, err
+		return Decision{}, fmt.Errorf("decide source access: %w", err)
 	}
 	if allowed {
 		return Decision{Allowed: true, Reason: "ok"}, nil
@@ -85,7 +86,10 @@ func denyReason(ctx context.Context, tx pgx.Tx, workspace string, ref Ref) strin
 	err = tx.QueryRow(ctx, `SELECT coalesce((SELECT cardinality(o.authz_tags) FROM source_objects o
 		WHERE o.workspace_id=c.workspace_id AND o.source_id=c.source_id AND o.location=$3), 0)
 		FROM source_connections c WHERE c.workspace_id=$1 AND c.source_id=$2`, workspace, ref.SourceID, ref.Location).Scan(&tagged)
-	if err == nil && tagged > 0 {
+	switch {
+	case err != nil:
+		return "unknown"
+	case tagged > 0:
 		return "tag-mismatch"
 	}
 	return "deleted"
@@ -113,7 +117,10 @@ func SetAllowTx(ctx context.Context, tx pgx.Tx, workspace, sourceID, proof, reas
 		VALUES($1,$2,'allow',$3,$4,$5,$6,'',0,1,$5)
 		ON CONFLICT (workspace_id,source_id) DO UPDATE SET state='allow',reason_code=$3,proof=$4,checked_at=$5,expires_at=$6,last_error_code='',
 		consecutive_failures=0,version=source_access_state.version+1,updated_at=$5`, workspace, sourceID, reason, proof, checked, expires)
-	return err
+	if err != nil {
+		return fmt.Errorf("record source access: %w", err)
+	}
+	return nil
 }
 
 // NoteFailureTx records a failed check without changing what the last
@@ -121,5 +128,8 @@ func SetAllowTx(ctx context.Context, tx pgx.Tx, workspace, sourceID, proof, reas
 func NoteFailureTx(ctx context.Context, tx pgx.Tx, workspace, sourceID, code string, at time.Time) error {
 	_, err := tx.Exec(ctx, `UPDATE source_access_state SET last_error_code=$3,consecutive_failures=consecutive_failures+1,updated_at=$4
 		WHERE workspace_id=$1 AND source_id=$2`, workspace, sourceID, code, at)
-	return err
+	if err != nil {
+		return fmt.Errorf("record source access failure: %w", err)
+	}
+	return nil
 }

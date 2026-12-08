@@ -1,7 +1,6 @@
 package sources_test
 
 import (
-	"context"
 	"net/http"
 	"net/http/httptest"
 	"strconv"
@@ -29,7 +28,7 @@ func TestWebhookReplayAndRouting(t *testing.T) {
 	if res := mustSync(t, s, "kb"); res.Outcome != "complete" {
 		t.Fatalf("sync: %+v", res)
 	}
-	if due, err := s.Due(context.Background(), "kb"); err != nil || due {
+	if due, err := s.Due(t.Context(), "kb"); err != nil || due {
 		t.Fatalf("a fresh scan is still due: %v %v", due, err)
 	}
 	if n := r.count(`SELECT count(*) FROM source_connections WHERE workspace_id=$1 AND webhook_secret_ref='env:SOURCE_HOOK'`); n != 2 {
@@ -70,12 +69,12 @@ func TestWebhookReplayAndRouting(t *testing.T) {
 	if n := r.count(`SELECT count(*) FROM source_sync_requests WHERE workspace_id=$1 AND source_id='other'`); n != 0 {
 		t.Fatal("event for kb enqueued other")
 	}
-	due, err := s.Due(context.Background(), "kb")
+	due, err := s.Due(t.Context(), "kb")
 	if err != nil || !due {
 		t.Fatalf("pending webhook did not make the source due: %v %v", due, err)
 	}
 	stale := strconv.FormatInt(now.Add(-time.Hour).Unix(), 10)
-	if _, err := ing.Accept(context.Background(), r.ws, "kb", stale, sources.SignEvent("hook-secret", stale, body), body); err == nil {
+	if _, err := ing.Accept(t.Context(), r.ws, "kb", stale, sources.SignEvent("hook-secret", stale, body), body); err == nil {
 		t.Fatal("old timestamp was accepted")
 	}
 	// The same body under a fresh signed timestamp is a new event, not a
@@ -83,17 +82,17 @@ func TestWebhookReplayAndRouting(t *testing.T) {
 	later := now.Add(time.Second)
 	ing2 := sources.WebhookIngest{DB: r.app, Now: func() time.Time { return later }, Lookup: ing.Lookup}
 	ts2 := strconv.FormatInt(later.Unix(), 10)
-	if res, err := ing2.Accept(context.Background(), r.ws, "kb", ts2, sources.SignEvent("hook-secret", ts2, body), body); err != nil || res.Status != "accepted" {
+	if res, err := ing2.Accept(t.Context(), r.ws, "kb", ts2, sources.SignEvent("hook-secret", ts2, body), body); err != nil || res.Status != "accepted" {
 		t.Fatalf("repeated identical event under a new timestamp: %+v %v", res, err)
 	}
-	if _, err := ing.Accept(context.Background(), r.ws, "kb", ts, sources.SignEvent("other-secret", ts, body), body); err == nil {
+	if _, err := ing.Accept(t.Context(), r.ws, "kb", ts, sources.SignEvent("other-secret", ts, body), body); err == nil {
 		t.Fatal("wrong secret was accepted")
 	}
-	if _, err := ing.Accept(context.Background(), r.ws, "missing", ts, sig, body); err == nil {
+	if _, err := ing.Accept(t.Context(), r.ws, "missing", ts, sig, body); err == nil {
 		t.Fatal("unknown source was accepted")
 	}
 	outside := []byte(`{"kind":"upsert","locations":["github://acme/docs/secret/a.md"]}`)
-	if _, err := ing.Accept(context.Background(), r.ws, "kb", ts, sources.SignEvent("hook-secret", ts, outside), outside); err == nil {
+	if _, err := ing.Accept(t.Context(), r.ws, "kb", ts, sources.SignEvent("hook-secret", ts, outside), outside); err == nil {
 		t.Fatal("location outside the allowlist was accepted")
 	}
 	if n := r.count(`SELECT count(*) FROM source_connections t WHERE workspace_id=$1 AND t::text LIKE '%hook-secret%'`); n != 0 {

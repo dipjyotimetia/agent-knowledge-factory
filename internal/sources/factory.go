@@ -10,6 +10,7 @@ import (
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/ingestion"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/ingestion/github"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/ingestion/notion"
+
 	// Register the SharePoint builder. The factory looks providers up by name.
 	_ "github.com/dipjyotimetia/agent-knowledge-factory/internal/ingestion/sharepoint"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/ingestion/slack"
@@ -79,11 +80,7 @@ func buildGitHub(cfg akfsource.HostConfig) (akfsource.Connector, error) {
 		SourceID: cfg.SourceID, Owner: cfg.Owner, Repo: cfg.Repo, PinSHA: cfg.PinSHA, TrackedRef: cfg.TrackedRef,
 		Hosts: cfg.Hosts, BaseURL: cfg.BaseURL, Token: cfg.Token, PathPrefixes: cfg.AllowPaths, ClassByPrefix: cfg.ClassByPrefix,
 		MaxBytes: cfg.MaxBytes, MaxEntries: cfg.MaxEntries, Budget: asBudget(cfg.Budget), AllowLoopback: cfg.AllowLoopback,
-		Sleep: func(ctx context.Context, d time.Duration) {
-			if cfg.Sleep != nil {
-				_ = cfg.Sleep(ctx, d)
-			}
-		}, Now: cfg.Now,
+		Sleep: cfg.Sleep, Now: cfg.Now,
 	}), nil
 }
 
@@ -110,12 +107,8 @@ func asBudget(b akfsource.RequestBudget) ingestion.Budget {
 	if budget, ok := b.(ingestion.Budget); ok {
 		return budget
 	}
-	return budgetFunc(b.Reserve)
+	return ingestion.BudgetFunc(b.Reserve)
 }
-
-type budgetFunc func(context.Context) error
-
-func (f budgetFunc) Reserve(ctx context.Context) error { return f(ctx) }
 
 // defaultClass is the operator-assigned classification of a provider that has
 // no path prefixes. It is read from the "" key of the classification map.

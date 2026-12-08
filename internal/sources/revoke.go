@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
+	"fmt"
 	"regexp"
 	"unicode/utf8"
 
@@ -69,6 +70,14 @@ type RevokeResult struct {
 //
 // Nothing here reads Git and nothing re-serves old content.
 func RevokeTx(ctx context.Context, tx pgx.Tx, workspace string, req RevokeRequest) (RevokeResult, error) {
+	res, err := revokeTx(ctx, tx, workspace, req)
+	if err != nil {
+		return res, fmt.Errorf("revoke source: %w", err)
+	}
+	return res, nil
+}
+
+func revokeTx(ctx context.Context, tx pgx.Tx, workspace string, req RevokeRequest) (RevokeResult, error) {
 	var res RevokeResult
 	if req.SourceID == "" || !reasonPattern.MatchString(req.Reason) || req.Actor == "" {
 		return res, errors.New("invalid revocation request")
@@ -91,6 +100,9 @@ func RevokeTx(ctx context.Context, tx pgx.Tx, workspace string, req RevokeReques
 	if req.Location == "" {
 		var current string
 		err := tx.QueryRow(ctx, `SELECT state FROM source_access_state WHERE workspace_id=$1 AND source_id=$2`, workspace, req.SourceID).Scan(&current)
+		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+			return res, err
+		}
 		if err == nil && current == "deny" && req.Kind != KindSourceRemoved && req.Kind != KindShareabilityWithdrawn && req.Kind != KindOperator && !req.Purge {
 			res.NoChange, res.GenerationAfter = true, generation
 			return res, nil
