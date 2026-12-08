@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"maps"
 	"strings"
 	"time"
@@ -278,7 +279,11 @@ func groundedChange(base map[string]string, edit curator.Edit, evidence Evidence
 
 func (s *Service) reconcile(ctx context.Context, release string, generation int64, head string, files map[string]string) error {
 	matches, err := s.matches(ctx, head, files)
-	if err != nil || len(matches) == 0 {
+	if err != nil {
+		return err
+	}
+	recheck, err := s.unverifiedMergedGaps(ctx, head)
+	if err != nil || (len(matches) == 0 && len(recheck) == 0) {
 		return err
 	}
 	return s.DB.WithWorkspace(ctx, s.Workspace, func(ctx context.Context, tx pgx.Tx) error {
@@ -305,8 +310,66 @@ func (s *Service) reconcile(ctx context.Context, release string, generation int6
 				return err
 			}
 		}
+		// A gap whose merged fix did not prove itself at its own promotion is
+		// checked again against every later release that still serves the
+		// fix, so a release that does fix it closes the loop.
+		for _, id := range recheck {
+			if err := s.advanceGap(ctx, tx, id, release, head, reports, scoredAt); err != nil {
+				return err
+			}
+		}
 		return nil
 	})
+}
+
+// recheckLimit bounds how many published gaps one promotion re-checks, and so
+// the forge ancestry calls it makes.
+const recheckLimit = 200
+
+// unverifiedMergedGaps lists the gaps left published whose proposal was
+// merged by a commit that the served head still contains.
+func (s *Service) unverifiedMergedGaps(ctx context.Context, head string) ([]string, error) {
+	type pair struct{ gap, merge string }
+	var pairs []pair
+	err := s.DB.WithWorkspace(ctx, s.Workspace, func(ctx context.Context, tx pgx.Tx) error {
+		rows, err := tx.Query(ctx, `SELECT DISTINCT g.id::text, l.merge_sha FROM gap_reports g
+            JOIN proposals p ON p.workspace_id=g.workspace_id AND g.id = ANY(p.gap_ids) AND p.approval_status='merged'
+            JOIN proposal_merge_links l ON (l.workspace_id,l.proposal_id)=(p.workspace_id,p.id)
+            WHERE g.workspace_id=$1 AND g.state=$2 ORDER BY 1,2 LIMIT $3`, s.Workspace, domain.StatePublished, recheckLimit)
+		if err != nil {
+			return err
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var p pair
+			if err := rows.Scan(&p.gap, &p.merge); err != nil {
+				return err
+			}
+			pairs = append(pairs, p)
+		}
+		return rows.Err()
+	})
+	if err != nil {
+		return nil, err
+	}
+	served := map[string]bool{}
+	var out []string
+	for _, p := range pairs {
+		contained, known := served[p.merge]
+		if !known {
+			// A re-check is best effort: a forge error skips the gap until
+			// the next promotion instead of failing this one.
+			if contained, err = s.Forge.IsAncestor(ctx, p.merge, head); err != nil {
+				slog.WarnContext(ctx, "publication: gap re-check skipped", "workspace", s.Workspace, "gap", p.gap, "error", err)
+				contained = false
+			}
+			served[p.merge] = contained
+		}
+		if contained && (len(out) == 0 || out[len(out)-1] != p.gap) {
+			out = append(out, p.gap)
+		}
+	}
+	return out, nil
 }
 
 func (s *Service) reconcileMatch(ctx context.Context, tx pgx.Tx, release, head string, match mergeMatch, reports [2]evaluations.Report, scoredAt time.Time) error {
