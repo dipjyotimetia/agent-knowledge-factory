@@ -100,15 +100,11 @@ func (s *Service) executionIdentity() (string, error) {
 	if err != nil {
 		return "", fmt.Errorf("%w: execution policy invalid", ErrRejected)
 	}
-	return Digest(fmt.Appendf(nil, "execution-v1/%s/%s/%v/%d/%s/%t", ds.Digest(), mustJSON(s.Execution.runner().Identity()), policy.PassThreshold, reps, s.Execution.SeedPolicy, s.Execution.RequireProof)), nil
-}
-
-func mustJSON(v any) string {
-	raw, err := replay.Canonical(v)
+	runner, err := replay.Canonical(s.Execution.runner().Identity())
 	if err != nil {
-		return ""
+		return "", fmt.Errorf("execution runner identity: %w", err)
 	}
-	return string(raw)
+	return Digest(fmt.Appendf(nil, "execution-v1/%s/%s/%v/%d/%s/%t", ds.Digest(), runner, policy.PassThreshold, reps, s.Execution.SeedPolicy, s.Execution.RequireProof)), nil
 }
 
 // ReplayJob describes one comparison. The candidate is a staged private
@@ -390,7 +386,7 @@ func (s *Service) proofFor(ctx context.Context, tx pgx.Tx, release, gap string, 
 // ReleaseRef checks that a release id names a release of this workspace.
 func (s *Service) ReleaseRef(ctx context.Context, id string) (string, error) {
 	rel, err := s.release(ctx, id)
-	return rel.sha, err
+	return rel.sha, wrapOp("release ref", err)
 }
 
 // LinkGap records the explicit link between a gap and a case of a dataset.

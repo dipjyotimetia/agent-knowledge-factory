@@ -1,7 +1,6 @@
 package publication
 
 import (
-	"context"
 	"errors"
 	"testing"
 
@@ -13,7 +12,7 @@ import (
 // refused with a clear code and the pointer does not move.
 func TestReleasePruningKeepsRetainedRollbackTargets(t *testing.T) {
 	f := newControlFixture(t)
-	ctx := context.Background()
+	ctx := t.Context()
 	a := f.base
 	c := f.publish(t, blueAlpha)
 	d := f.publish(t, blueBeta)
@@ -50,7 +49,7 @@ func TestReleasePruningKeepsRetainedRollbackTargets(t *testing.T) {
 func TestReplayRefusesPrunedRelease(t *testing.T) {
 	f := newControlFixture(t)
 	f.tamper(t, `UPDATE knowledge_releases SET pruned_at=now() WHERE workspace_id=$1 AND git_sha=$2`, f.base.SHA)
-	if _, err := f.svc.release(context.Background(), f.base.ReleaseID); !errors.Is(err, ErrReleasePruned) || !errors.Is(err, ErrReplayTarget) {
+	if _, err := f.svc.release(t.Context(), f.base.ReleaseID); !errors.Is(err, ErrReleasePruned) || !errors.Is(err, ErrReplayTarget) {
 		t.Fatalf("err = %v", err)
 	}
 }

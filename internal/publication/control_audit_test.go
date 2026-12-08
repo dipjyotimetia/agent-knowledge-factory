@@ -35,7 +35,7 @@ func (f *controlFixture) verifiedGap(t *testing.T, proof, release string) string
 // never presented as current proof. A confirmed regression opens a linked recurrence gap.
 func Test25FRollbackWithdrawsProofWithoutResettingGaps(t *testing.T) {
 	f := newControlFixture(t)
-	ctx := context.Background()
+	ctx := t.Context()
 	b := f.publish(t, blueAlpha)
 	provenOnB := f.verifiedGap(t, "retrieval", b.ReleaseID)
 	provenOnA := f.verifiedGap(t, "retrieval", f.base.ReleaseID)
@@ -94,7 +94,7 @@ func Test25FRollbackWithdrawsProofWithoutResettingGaps(t *testing.T) {
 
 func Test25FQuarantineInvalidatesProofAndIsAudited(t *testing.T) {
 	f := newControlFixture(t)
-	ctx := context.Background()
+	ctx := t.Context()
 	b := f.publish(t, blueAlpha)
 	gap := f.verifiedGap(t, "retrieval", b.ReleaseID)
 	if _, err := f.control.Quarantine(ctx, f.req(b.Generation, "incident", b.SHA)); err != nil {
@@ -116,7 +116,7 @@ func Test25FQuarantineInvalidatesProofAndIsAudited(t *testing.T) {
 // 25-F: control events are immutable even for a superuser.
 func Test25FControlEventsAreImmutable(t *testing.T) {
 	f := newControlFixture(t)
-	ctx := context.Background()
+	ctx := t.Context()
 	if _, err := f.control.Hold(ctx, ControlRequest{Reason: "incident"}); err != nil {
 		t.Fatal(err)
 	}
@@ -160,7 +160,7 @@ func pgCode(err error) string {
 // 25-G: the runtime database role cannot perform control actions.
 func Test25GRuntimeRoleCannotControlPublication(t *testing.T) {
 	f := newControlFixture(t)
-	ctx := context.Background()
+	ctx := t.Context()
 	if _, err := f.control.Hold(ctx, ControlRequest{Reason: "incident"}); err != nil {
 		t.Fatal(err)
 	}
@@ -233,7 +233,7 @@ func Test25GOperatorIdentityComesFromConfiguration(t *testing.T) {
 	// The only operator-reachable identity setter is NewOperator. The audited
 	// actor is whatever it was given, never a request field.
 	f := newControlFixture(t)
-	res, err := f.control.Hold(context.Background(), ControlRequest{Reason: "incident"})
+	res, err := f.control.Hold(t.Context(), ControlRequest{Reason: "incident"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -257,7 +257,7 @@ func (g mutationForge) CreatePullRequest(context.Context, publish.Request) (publ
 // mutate Git.
 func Test25GCommandsAreIdempotentAndNeverWriteToGit(t *testing.T) {
 	f := newControlFixture(t)
-	ctx := context.Background()
+	ctx := t.Context()
 	f.useForge(mutationForge{Memory: f.forge, t: t})
 	b := f.publish(t, blueAlpha)
 	headBefore, filesBefore := f.forge.Files(), f.forge.Files()
@@ -374,7 +374,7 @@ func Test25GOnlyTheOperatorCLIConstructsControl(t *testing.T) {
 // gap lifecycle.
 func Test25FReconciledProofIsBoundToItsReleaseAndWithdrawnByRollback(t *testing.T) {
 	f := newControlFixture(t)
-	ctx := context.Background()
+	ctx := t.Context()
 	suite, err := evaluations.Load(f.svc.CasesPath)
 	if err != nil {
 		t.Fatal(err)

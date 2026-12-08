@@ -23,7 +23,7 @@ import (
 
 func Test22DurableLeaseHoldAndCandidateIsolation(t *testing.T) {
 	admin, app := testutil.OpenMigrated(t)
-	ctx := context.Background()
+	ctx := t.Context()
 	ws := "release-" + uuid.NewString()
 	files := map[string]string{
 		"index.md": "---\nokf_version: \"0.3\"\nx-akf-uri-prefix: kb://release\n---\n# Release\n",
@@ -152,7 +152,7 @@ func Test22DurableLeaseHoldAndCandidateIsolation(t *testing.T) {
 
 func Test22ExactMergedPRAndRecoveryAtCurrentHead(t *testing.T) {
 	svc, base, files := publicationFixture(t)
-	ctx := context.Background()
+	ctx := t.Context()
 	forge := svc.Forge.(*publish.Memory)
 	notes := []string{"alpha.md", "beta.md", "gamma.md"}
 	ids := make([]string, len(notes))
@@ -336,7 +336,7 @@ func Test22HeadRecheckAndConcurrentGenerationCAS(t *testing.T) {
 // heldPublicationService is a new workspace in the default held mode with no release.
 func heldPublicationService(t *testing.T) (*Service, map[string]string) {
 	t.Helper()
-	ctx := context.Background()
+	ctx := t.Context()
 	admin, app := testutil.OpenMigrated(t)
 	ws := "release-" + uuid.NewString()
 	files := map[string]string{
@@ -375,7 +375,7 @@ func heldPublicationService(t *testing.T) (*Service, map[string]string) {
 
 func publicationFixture(t *testing.T) (*Service, Baseline, map[string]string) {
 	t.Helper()
-	ctx := context.Background()
+	ctx := t.Context()
 	svc, files := heldPublicationService(t)
 	admin, _ := testutil.OpenMigrated(t)
 	ws := svc.Workspace
@@ -403,7 +403,7 @@ func seedProposal(t *testing.T, svc *Service, id, base string, prop curator.Prop
 	edits, _ := json.Marshal(prop.Edits)
 	claims, _ := json.Marshal(prop.Claims)
 	sources, _ := json.Marshal(prop.SourceRevisions)
-	ctx := context.Background()
+	ctx := t.Context()
 	if err := svc.DB.WithWorkspace(ctx, svc.Workspace, func(ctx context.Context, tx pgx.Tx) error {
 		if _, err := tx.Exec(ctx, `INSERT INTO gap_reports(id,workspace_id,agent_id,task_kind,category,summary,observed,expected,
             client_event_id,state,dedupe_signature,failure_signature)
@@ -424,7 +424,7 @@ func seedProposal(t *testing.T, svc *Service, id, base string, prop curator.Prop
 
 func Test22AllReleaseTriggersRejectMissingSuite(t *testing.T) {
 	svc, base, files := publicationFixture(t)
-	ctx := context.Background()
+	ctx := t.Context()
 	forge := svc.Forge.(*publish.Memory)
 	id := uuid.NewString()
 	headNow, err := forge.DefaultHead(ctx)
@@ -471,7 +471,7 @@ func Test22CandidateRankingAndDeletionUseActualIndex(t *testing.T) {
 	if err := os.WriteFile(svc.CasesPath, raw, 0600); err != nil {
 		t.Fatal(err)
 	}
-	ctx := context.Background()
+	ctx := t.Context()
 	ranked := maps.Clone(files)
 	for _, path := range []string{"a1.md", "a2.md", "a3.md"} {
 		ranked[path] = strings.ReplaceAll(files["alpha.md"], "teal", "blue")
@@ -495,7 +495,7 @@ func Test22CandidateRankingAndDeletionUseActualIndex(t *testing.T) {
 
 func Test22DivergentDefaultHistoryIsRejected(t *testing.T) {
 	svc, approved, files := publicationFixture(t)
-	ctx := context.Background()
+	ctx := t.Context()
 	svc.Forge = publish.NewMemory(strings.Repeat("d", 40), files)
 	if _, err := svc.RequestRelease(ctx, Request{Trigger: "reconcile"}); err != nil {
 		t.Fatal(err)
@@ -530,7 +530,7 @@ func (f *countedTreeForge) Tree(ctx context.Context, sha string) (map[string]str
 
 func TestReviewRevalidatesCurrentSHAAndSkipsIdleTrees(t *testing.T) {
 	svc, base, files := publicationFixture(t)
-	ctx := context.Background()
+	ctx := t.Context()
 	forge := &countedTreeForge{Memory: svc.Forge.(*publish.Memory)}
 	svc.Forge = forge
 	run := func() error {

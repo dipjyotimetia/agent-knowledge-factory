@@ -52,7 +52,7 @@ func Test25CRollbackTargetSelection(t *testing.T) {
 	}{
 		{"unknown commit", func(*testing.T, *controlFixture, Baseline, Baseline) string { return strings.Repeat("c", 40) }, "unknown-release"},
 		{"staged but never promoted", func(t *testing.T, f *controlFixture, a, b Baseline) string {
-			ctx := context.Background()
+			ctx := t.Context()
 			files := f.forge.Files()
 			blueBeta(files)
 			head := f.forge.HumanCommit(files)
@@ -77,7 +77,7 @@ func Test25CRollbackTargetSelection(t *testing.T) {
 			return other.publish(t, blueBeta).SHA
 		}, "unknown-release"},
 		{"quarantined", func(t *testing.T, f *controlFixture, a, b Baseline) string {
-			if _, err := f.control.Quarantine(context.Background(), f.req(b.Generation, "bad-release", a.SHA)); err != nil {
+			if _, err := f.control.Quarantine(t.Context(), f.req(b.Generation, "bad-release", a.SHA)); err != nil {
 				t.Fatal(err)
 			}
 			return a.SHA
@@ -112,7 +112,7 @@ func Test25CRollbackTargetSelection(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			f := newControlFixture(t)
-			ctx := context.Background()
+			ctx := t.Context()
 			a := f.base
 			b := f.publish(t, blueAlpha)
 			target := tc.setup(t, f, a, b)
@@ -135,14 +135,14 @@ func Test25CRollbackTargetSelection(t *testing.T) {
 	t.Run("malformed identifiers", func(t *testing.T) {
 		f := newControlFixture(t)
 		for _, sha := range []string{"", "abc", "candidate:" + uuid.NewString(), strings.Repeat("A", 40), strings.Repeat("a", 41)} {
-			if _, err := f.control.Rollback(context.Background(), f.req(f.base.Generation, "bad-release", sha)); !errors.Is(err, ErrControlInput) {
+			if _, err := f.control.Rollback(t.Context(), f.req(f.base.Generation, "bad-release", sha)); !errors.Is(err, ErrControlInput) {
 				t.Fatalf("%q: %v", sha, err)
 			}
 		}
-		if _, err := f.control.Rollback(context.Background(), ControlRequest{Reason: "bad-release", SHA: f.base.SHA}); !errors.Is(err, ErrControlInput) {
+		if _, err := f.control.Rollback(t.Context(), ControlRequest{Reason: "bad-release", SHA: f.base.SHA}); !errors.Is(err, ErrControlInput) {
 			t.Fatalf("missing generation: %v", err)
 		}
-		if _, err := f.control.Rollback(context.Background(), f.req(f.base.Generation, "free text", f.base.SHA)); !errors.Is(err, ErrControlInput) {
+		if _, err := f.control.Rollback(t.Context(), f.req(f.base.Generation, "free text", f.base.SHA)); !errors.Is(err, ErrControlInput) {
 			t.Fatalf("free-text reason: %v", err)
 		}
 		if got := f.baseline(t); got != f.base {
@@ -152,7 +152,7 @@ func Test25CRollbackTargetSelection(t *testing.T) {
 	t.Run("approved previous revision succeeds", func(t *testing.T) {
 		f := newControlFixture(t)
 		b := f.publish(t, blueAlpha)
-		if _, err := f.control.Rollback(context.Background(), f.req(b.Generation, "bad-release", f.base.SHA)); err != nil {
+		if _, err := f.control.Rollback(t.Context(), f.req(b.Generation, "bad-release", f.base.SHA)); err != nil {
 			t.Fatal(err)
 		}
 		if got := f.baseline(t); got.SHA != f.base.SHA || !got.Held {
@@ -163,7 +163,7 @@ func Test25CRollbackTargetSelection(t *testing.T) {
 
 func (f *controlFixture) tamper(t *testing.T, query string, args ...any) {
 	t.Helper()
-	err := f.admin.WithWorkspace(context.Background(), f.svc.Workspace, func(ctx context.Context, tx pgx.Tx) error {
+	err := f.admin.WithWorkspace(t.Context(), f.svc.Workspace, func(ctx context.Context, tx pgx.Tx) error {
 		_, err := tx.Exec(ctx, query, append([]any{f.svc.Workspace}, args...)...)
 		return err
 	})
@@ -248,7 +248,7 @@ func Test25DQuarantineActiveServesSafeRelease(t *testing.T) {
 
 func Test25DQuarantineFailsClosedWithoutSafeRelease(t *testing.T) {
 	f := newControlFixture(t)
-	ctx := context.Background()
+	ctx := t.Context()
 	res, err := f.control.Quarantine(ctx, f.req(f.base.Generation, "incident", f.base.SHA))
 	if err != nil {
 		t.Fatal(err)
@@ -288,7 +288,7 @@ func Test25DQuarantineFailsClosedWithoutSafeRelease(t *testing.T) {
 // 25-D: a descendant that carries the quarantined content is itself affected.
 func Test25DQuarantineCoversDescendantsThatContainInvalidContent(t *testing.T) {
 	f := newControlFixture(t)
-	ctx := context.Background()
+	ctx := t.Context()
 	b := f.publish(t, blueAlpha)
 	c := f.publish(t, blueBeta)
 	res, err := f.control.Quarantine(ctx, f.req(c.Generation, "bad-release", b.SHA))
@@ -309,7 +309,7 @@ func Test25DQuarantineCoversDescendantsThatContainInvalidContent(t *testing.T) {
 // changes nothing that is served and does not hold publication.
 func Test25DUnrelatedQuarantineDoesNotDisturbActiveRelease(t *testing.T) {
 	f := newControlFixture(t)
-	ctx := context.Background()
+	ctx := t.Context()
 	b := f.publish(t, blueAlpha)
 	res, err := f.control.Quarantine(ctx, f.req(b.Generation, "other", f.base.SHA))
 	if err != nil {
@@ -325,7 +325,7 @@ func Test25DUnrelatedQuarantineDoesNotDisturbActiveRelease(t *testing.T) {
 // positive and roll back to a release that revalidates. Retrieval returns.
 func Test25DRecoverFromDisabledRetrievalByRollback(t *testing.T) {
 	f := newControlFixture(t)
-	ctx := context.Background()
+	ctx := t.Context()
 	b := f.publish(t, blueAlpha)
 	if _, err := f.control.Quarantine(ctx, f.req(b.Generation, "incident", b.SHA)); err != nil {
 		t.Fatal(err)
@@ -368,7 +368,7 @@ func Test25DRecoverFromDisabledRetrievalByRollback(t *testing.T) {
 // no hold, and the bad release kept being served.
 func Test25DQuarantineFailsClosedWhenSafeTargetsCarryAWithdrawal(t *testing.T) {
 	f := newControlFixture(t)
-	ctx := context.Background()
+	ctx := t.Context()
 	f.publish(t, blueAlpha)
 	c := f.publish(t, blueBeta)
 	f.withdraw(t, "kb://release/gamma")
@@ -392,7 +392,7 @@ func Test25DQuarantineFailsClosedWhenSafeTargetsCarryAWithdrawal(t *testing.T) {
 // caller can fail closed in the same transaction.
 func Test25DTrySwitchRefusedTargetDoesNotAbort(t *testing.T) {
 	f := newControlFixture(t)
-	ctx := context.Background()
+	ctx := t.Context()
 	b := f.publish(t, blueAlpha)
 	plan, err := f.control.prepareTarget(ctx, f.base.SHA, b.Generation, nil)
 	if err != nil {
@@ -428,7 +428,7 @@ func Test25DTrySwitchRefusedTargetDoesNotAbort(t *testing.T) {
 // still lack the file are denied by ancestry.
 func Test25EDeletionOnlyQuarantineIsUnresolved(t *testing.T) {
 	f := newControlFixture(t)
-	ctx := context.Background()
+	ctx := t.Context()
 	bad := f.commit(func(files map[string]string) { delete(files, "gamma.md") })
 	if _, err := f.control.Quarantine(ctx, f.req(f.base.Generation, "incident", bad)); err != nil {
 		t.Fatal(err)
@@ -454,7 +454,7 @@ func Test25EDeletionOnlyQuarantineIsUnresolved(t *testing.T) {
 // invalidates the quarantined release's proof, as Quarantine does.
 func Test25FRollbackForwardRestoresProof(t *testing.T) {
 	f := newControlFixture(t)
-	ctx := context.Background()
+	ctx := t.Context()
 	b := f.publish(t, blueAlpha)
 	gap := f.verifiedGap(t, "retrieval", b.ReleaseID)
 	if _, err := f.control.Rollback(ctx, f.req(b.Generation, "maintenance", f.base.SHA)); err != nil {

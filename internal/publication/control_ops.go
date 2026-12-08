@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"time"
 
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/audit"
@@ -28,7 +29,7 @@ func (c *Control) read(ctx context.Context) (workspaceState, error) {
 		st, err = scanState(ctx, tx, c.svc.Workspace, workspaceStateQuery)
 		return err
 	})
-	return st, err
+	return st, wrapOp("read workspace state", err)
 }
 
 // prepareTarget selects a previously installed release for sha and revalidates
@@ -97,7 +98,7 @@ func (c *Control) prepareTarget(ctx context.Context, sha string, generation int6
 	}
 	plan.candidateID = receipt.CandidateID
 	if err := c.preflightSwitch(ctx, plan); err != nil {
-		_ = c.svc.Index.DropCandidate(context.WithoutCancel(ctx), c.svc.Workspace, plan.candidateID)
+		c.svc.dropCandidate(ctx, plan.candidateID)
 		return plan, err
 	}
 	return plan, nil
@@ -139,10 +140,14 @@ func (c *Control) preflightSwitch(ctx context.Context, plan switchPlan) error {
 }
 
 // findSafe revalidates candidate releases in order of preference and returns
-// the first that is still safe to serve. last-safe comes first.
-func (c *Control) findSafe(ctx context.Context, exclude []string, generation int64, lastSafe string, pending []quarantineRecord) (switchPlan, bool) {
+// the first that is still safe to serve. last-safe comes first. A candidate
+// refused with a TargetError is skipped. ok is false with a nil error only when
+// every candidate was refused or none exists. A failure to list candidates, or
+// an infrastructure error on a candidate when none passed, is returned so the
+// caller does not mistake it for "no safe release".
+func (c *Control) findSafe(ctx context.Context, exclude []string, generation int64, lastSafe string, pending []quarantineRecord) (switchPlan, bool, error) {
 	var shas []string
-	_ = c.svc.DB.WithWorkspace(ctx, c.svc.Workspace, func(ctx context.Context, tx pgx.Tx) error {
+	err := c.svc.DB.WithWorkspace(ctx, c.svc.Workspace, func(ctx context.Context, tx pgx.Tx) error {
 		rows, err := tx.Query(ctx, `SELECT l.git_sha FROM knowledge_releases l
             JOIN publication_receipts r ON (r.workspace_id,r.candidate_id)=(l.workspace_id,l.receipt_id)
             WHERE l.workspace_id=$1 AND r.outcome='passed' AND l.git_sha<>ALL($2::text[]) AND lower(l.repository)=lower($3)
@@ -163,15 +168,25 @@ func (c *Control) findSafe(ctx context.Context, exclude []string, generation int
 		}
 		return rows.Err()
 	})
+	if err != nil {
+		return switchPlan{}, false, fmt.Errorf("list rollback candidates: %w", err)
+	}
+	var failures []error
 	for _, sha := range shas {
-		if ctx.Err() != nil {
+		if err := ctx.Err(); err != nil {
+			failures = append(failures, err)
 			break
 		}
-		if plan, err := c.prepareTarget(ctx, sha, generation, pending); err == nil {
-			return plan, true
+		plan, err := c.prepareTarget(ctx, sha, generation, pending)
+		if err == nil {
+			return plan, true, nil
+		}
+		var target *TargetError
+		if !errors.As(err, &target) {
+			failures = append(failures, fmt.Errorf("revalidate %s: %w", sha, err))
 		}
 	}
-	return switchPlan{}, false
+	return switchPlan{}, false, errors.Join(failures...)
 }
 
 // switchTx installs a revalidated private index and points the workspace at
@@ -449,7 +464,7 @@ func (c *Control) Rollback(ctx context.Context, req ControlRequest) (ControlResu
 		return nil
 	})
 	if err != nil {
-		_ = c.svc.Index.DropCandidate(context.WithoutCancel(ctx), c.svc.Workspace, plan.candidateID)
+		c.svc.dropCandidate(ctx, plan.candidateID)
 		return ControlResult{}, err
 	}
 	return res, nil
@@ -522,14 +537,26 @@ func (c *Control) Quarantine(ctx context.Context, req ControlRequest) (ControlRe
 	if st.generation != expected {
 		return ControlResult{}, ErrGeneration
 	}
-	reference := c.referenceSHA(ctx, st, req.SHA)
+	reference, err := c.referenceSHA(ctx, st, req.SHA)
+	if err != nil {
+		return ControlResult{}, err
+	}
+	// A nil digest set records the quarantine as unresolved, which denies every
+	// descendant: the stricter outcome when a tree cannot be read.
 	digests, _ := c.svc.quarantineDigests(ctx, req.SHA, reference)
 	pending := quarantineRecord{id: uuid.NewString(), sha: req.SHA, digests: digests}
 	applies, unknown := c.appliesToActive(ctx, st, pending)
 	var plan switchPlan
 	havePlan := false
 	if applies {
-		plan, havePlan = c.findSafe(ctx, []string{req.SHA, st.sha}, expected, st.lastSafe, []quarantineRecord{pending})
+		var searchErr error
+		plan, havePlan, searchErr = c.findSafe(ctx, []string{req.SHA, st.sha}, expected, st.lastSafe, []quarantineRecord{pending})
+		if searchErr != nil {
+			// The quarantine is still recorded and, with no proven safe target,
+			// retrieval is disabled below: fail closed, but say why.
+			slog.WarnContext(ctx, "publication quarantine: safe release search failed; retrieval will be disabled",
+				"workspace", c.svc.Workspace, "sha", req.SHA, "error", searchErr)
+		}
 	}
 	var res ControlResult
 	var failedPlan bool
@@ -624,7 +651,7 @@ func (c *Control) Quarantine(ctx context.Context, req ControlRequest) (ControlRe
 	})
 	if err != nil || res.NoChange || res.Replayed || failedPlan {
 		if havePlan {
-			_ = c.svc.Index.DropCandidate(context.WithoutCancel(ctx), c.svc.Workspace, plan.candidateID)
+			c.svc.dropCandidate(ctx, plan.candidateID)
 		}
 	}
 	return res, err
@@ -633,9 +660,9 @@ func (c *Control) Quarantine(ctx context.Context, req ControlRequest) (ControlRe
 // referenceSHA is the commit whose tree defines "unchanged" when identifying
 // the content a quarantine covers: the release installed just before the
 // quarantined one, else the last safe release, else the active release.
-func (c *Control) referenceSHA(ctx context.Context, st workspaceState, exclude string) string {
+func (c *Control) referenceSHA(ctx context.Context, st workspaceState, exclude string) (string, error) {
 	var sha string
-	_ = c.svc.DB.WithWorkspace(ctx, c.svc.Workspace, func(ctx context.Context, tx pgx.Tx) error {
+	err := c.svc.DB.WithWorkspace(ctx, c.svc.Workspace, func(ctx context.Context, tx pgx.Tx) error {
 		queries := []struct {
 			sql  string
 			args []any
@@ -657,10 +684,13 @@ func (c *Control) referenceSHA(ctx context.Context, st workspaceState, exclude s
 		}
 		return nil
 	})
+	if err != nil {
+		return "", fmt.Errorf("quarantine reference release: %w", err)
+	}
 	if sha == "" && st.sha != exclude && shaPattern.MatchString(st.sha) {
 		sha = st.sha
 	}
-	return sha
+	return sha, nil
 }
 
 // ClearQuarantine revalidates the quarantined commit under the full release

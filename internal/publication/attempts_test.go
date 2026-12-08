@@ -22,7 +22,7 @@ func (downForge) Resolve(context.Context) (publish.Identity, string, error) {
 
 func TestPublicationRetryStopsAfterThreeAttempts(t *testing.T) {
 	admin, app := testutil.OpenMigrated(t)
-	ctx := context.Background()
+	ctx := t.Context()
 	ws := "retry-" + strings.ReplaceAll(uuid.NewString(), "-", "")[:12]
 	base := publish.NewMemory(strings.Repeat("a", 40), map[string]string{"index.md": "x"})
 	identity, _, err := base.Resolve(ctx)
@@ -74,7 +74,7 @@ func TestPublicationRetryStopsAfterThreeAttempts(t *testing.T) {
 
 func publicationRow(t *testing.T, app *postgres.DB, ws string) (state string, attempts int, available time.Time, reason string) {
 	t.Helper()
-	err := app.WithWorkspace(context.Background(), ws, func(ctx context.Context, tx pgx.Tx) error {
+	err := app.WithWorkspace(t.Context(), ws, func(ctx context.Context, tx pgx.Tx) error {
 		if err := tx.QueryRow(ctx, `SELECT state, attempts, available_at FROM publication_operations WHERE workspace_id=$1`, ws).
 			Scan(&state, &attempts, &available); err != nil {
 			return err
@@ -95,7 +95,7 @@ func (staleForge) Resolve(context.Context) (publish.Identity, string, error) {
 
 func TestStaleReclaimsCountTowardExhaustion(t *testing.T) {
 	admin, app := testutil.OpenMigrated(t)
-	ctx := context.Background()
+	ctx := t.Context()
 	ws := "stale-" + strings.ReplaceAll(uuid.NewString(), "-", "")[:12]
 	base := publish.NewMemory(strings.Repeat("a", 40), map[string]string{"index.md": "x"})
 	identity, _, err := base.Resolve(ctx)
@@ -143,7 +143,7 @@ func (f hookForge) Resolve(ctx context.Context) (publish.Identity, string, error
 func newAttemptService(t *testing.T, prefix string, maxAttempts int, hook func(context.Context) error) (*Service, *postgres.DB) {
 	t.Helper()
 	admin, app := testutil.OpenMigrated(t)
-	ctx := context.Background()
+	ctx := t.Context()
 	ws := prefix + strings.ReplaceAll(uuid.NewString(), "-", "")[:12]
 	base := publish.NewMemory(strings.Repeat("a", 40), map[string]string{"index.md": "x"})
 	identity, _, err := base.Resolve(ctx)
@@ -172,7 +172,7 @@ func TestDeadlineRunRecordsItsResult(t *testing.T) {
 		state, reason string
 	}{{2, "queued", "transient-error"}, {1, "rejected", "retry-exhausted"}} {
 		svc, _ := newAttemptService(t, "deadline-", tc.max, waitForDeadline)
-		run, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
+		run, cancel := context.WithTimeout(t.Context(), 200*time.Millisecond)
 		ok, err := svc.Process(run)
 		cancel()
 		if !ok || !errors.Is(err, context.DeadlineExceeded) {
@@ -193,7 +193,7 @@ func TestTerminalWriteIsFencedByLeaseTokenNotExpiry(t *testing.T) {
 	var ws string
 	tamper := func(query, msg string) func(context.Context) error {
 		return func(context.Context) error {
-			if err := admin.WithWorkspace(context.Background(), ws, func(ctx context.Context, tx pgx.Tx) error {
+			if err := admin.WithWorkspace(t.Context(), ws, func(ctx context.Context, tx pgx.Tx) error {
 				_, err := tx.Exec(ctx, query, ws)
 				return err
 			}); err != nil {
@@ -205,7 +205,7 @@ func TestTerminalWriteIsFencedByLeaseTokenNotExpiry(t *testing.T) {
 	svc, a := newAttemptService(t, "lapsed-", 1, tamper(`UPDATE publication_operations SET lease_until=now()-interval '1 second' WHERE workspace_id=$1`,
 		"temporary outage after the lease lapsed"))
 	admin, ws = a, svc.Workspace
-	if ok, err := svc.Process(context.Background()); !ok || err == nil || errors.Is(err, ErrStale) {
+	if ok, err := svc.Process(t.Context()); !ok || err == nil || errors.Is(err, ErrStale) {
 		t.Fatalf("ok=%v err=%v", ok, err)
 	}
 	if state, _, _, reason := publicationRow(t, svc.DB, ws); state != "rejected" || reason != "retry-exhausted" {
@@ -215,11 +215,11 @@ func TestTerminalWriteIsFencedByLeaseTokenNotExpiry(t *testing.T) {
 	svc, a = newAttemptService(t, "reclaimed-", 1, tamper(`UPDATE publication_operations SET lease_token=lease_token+1 WHERE workspace_id=$1`,
 		"temporary outage after another worker reclaimed"))
 	admin, ws = a, svc.Workspace
-	if ok, err := svc.Process(context.Background()); !ok || err == nil {
+	if ok, err := svc.Process(t.Context()); !ok || err == nil {
 		t.Fatalf("ok=%v err=%v", ok, err)
 	}
 	var state string
-	if err := svc.DB.WithWorkspace(context.Background(), ws, func(ctx context.Context, tx pgx.Tx) error {
+	if err := svc.DB.WithWorkspace(t.Context(), ws, func(ctx context.Context, tx pgx.Tx) error {
 		return tx.QueryRow(ctx, `SELECT state FROM publication_operations WHERE workspace_id=$1`, ws).Scan(&state)
 	}); err != nil {
 		t.Fatal(err)
