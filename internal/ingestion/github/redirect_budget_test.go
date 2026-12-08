@@ -65,8 +65,7 @@ func TestTransportErrorCarriesNoURL(t *testing.T) {
 	a.MaxRetries = 0
 	u, _ := url.Parse(base + "/repos/o/r/contents/docs/secret-plan.md?ref=main")
 	_, _, _, err := a.get(t.Context(), u, "", 1<<20)
-	var te *safehttp.TransportError
-	if !errors.As(err, &te) {
+	if _, ok := errors.AsType[*safehttp.TransportError](err); !ok {
 		t.Fatalf("error = %T %v, want a TransportError", err, err)
 	}
 	for _, leak := range []string{"secret-plan", "/repos/", "ref=main", strings.TrimPrefix(base, "http://")} {
