@@ -403,7 +403,7 @@ File: path in `AKF_CONFIG`. Sample: `examples/banking/config.yaml`.
 | `curation.max_wall_time` | Wall time per attempt, `1s` to `10m` | `2m` |
 | `curation.max_evidence_bytes` | Evidence and context bytes shown to the model. Hard maximum 256 KiB | 64 KiB |
 | `curation.max_output_tokens` | Largest single completion. Hard maximum 8000 | 1500 |
-| `curation.allowed_paths` | Optional prefixes a proposal may edit. Empty allows any visible markdown path | empty |
+| `curation.allowed_paths` | Optional prefixes a proposal may edit, matched on whole path segments (`runbooks/` allows `runbooks/x.md`, not `runbooks-old/x.md`). Applies to every edit, whether from the model, a rule or an extractor. Empty allows any visible markdown path | empty |
 | `curation.model.enabled` | Allow a model provider | `false` |
 | `curation.model.allow_data_transfer` | Workspace data policy. Both flags must be true before content is sent | `false` |
 | `curation.model.base_url`, `curation.model.name` | Provider endpoint and model id | OpenAI URL, empty |
@@ -413,7 +413,7 @@ File: path in `AKF_CONFIG`. Sample: `examples/banking/config.yaml`.
 | `embeddings.allow_personal_data` | Send personal data to the embedding provider. Off sends the redacted view | `false` |
 | `curation.cases` | Required publication retrieval suite. `kfactory eval` uses it by default. | empty |
 | `curation.retrieval_cases` | Optional labelled retrieval benchmark (KF-34). The release gate scores the baseline and the candidate on it with one ranking configuration and rejects a held-out regression or any forbidden result. Joins the dataset digest. | empty |
-| `curation.max_investigations` | Workspace slots for running and reviewing attempts. | 4 |
+| `curation.max_investigations` | Workspace slots for running attempts. Attempts in review or parked do not take a slot. | 4 |
 | `curation.review_reminder` | Go duration until a review reminder is recorded. | `168h` |
 | `curation.review_expiry` | Go duration until a review is parked. | `720h` |
 | `experience.enabled` | Turns experience ingestion on. Off answers `503 experience_disabled`. | `false` |
@@ -614,7 +614,7 @@ Config and workspace flags are `--config` and `--workspace` on every command tha
 | `kfactory gaps show <id>` | One gap and linked submissions. |
 | `kfactory gaps triage <id> --reason <text>` | Move a `new` gap to `triaged`. |
 | `kfactory gaps report --file <json> --agent cli` | Store a report and enqueue its canonical attempt. |
-| `kfactory curate --gap <id>` | Enqueue an investigation or return its current attempt ID. `--resume <attempt-id>` resumes a parked attempt instead. See [Investigation recovery](runbooks/investigation-recovery.md). |
+| `kfactory curate --gap <id>` | Enqueue an investigation or return its current attempt ID. For a gap blocked by a `pending-pr-*` attempt it reopens that attempt's open step. `--resume <attempt-id>` resumes a parked attempt instead. See [Investigation recovery](runbooks/investigation-recovery.md). |
 | `kfactory eval --cases <file>` | Score cases against the published index. Defaults to `curation.cases`. |
 | `kfactory eval replay --baseline <release> --candidate <candidate-id\|release> --dataset <file> --runner fixture\|model --repetitions <n>` | KF-35 operator replay. Replays the dataset against a pinned baseline and a candidate or release, records the trials and a receipt, and prints the report (`--format json\|markdown`, `--out`). `--empty-baseline` compares against no knowledge. `--evaluation-id` makes it idempotent and resumable. `--runner model` is live and needs `--live`, `--repetitions` and `--pass-threshold`. Needs `operator.actor_id`. See [Execution replay](runbooks/execution-replay.md). |
 | `kfactory eval link --gap <id> --case <case-id> --dataset <file>` | Record the explicit link that lets an execution case prove a gap. Immutable, audited, operator only. |

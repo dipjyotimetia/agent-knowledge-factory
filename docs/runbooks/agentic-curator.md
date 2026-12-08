@@ -54,7 +54,7 @@ curation:
     - id: retry-limit
       evidence_pattern: "retries are limited to `([0-9]+)` attempts"
       knowledge_pattern: "retries are limited to `([0-9]+)` attempts"
-  allowed_paths: [runbooks/, skills/]   # optional edit prefixes
+  allowed_paths: [runbooks/, skills/]   # optional edit prefixes, whole segments, every edit source
   model:
     enabled: true
     allow_data_transfer: true    # the workspace data policy
@@ -81,7 +81,7 @@ type Completer interface {
 }
 ```
 
-`model.OpenAI` implements it for an OpenAI-compatible `/chat/completions` endpoint. An error that implements `ProviderStatus() int` is classified: 429 is rate limited, 408 and 5xx and network timeouts are unavailable, and both are retried up to two times with backoff, each retry a counted call. Any other status or unknown error abstains with `model-unavailable`. A provider cannot choose a tool, host or credential. Tests use deterministic fakes and make no network call. A live provider run is opt-in and off by default.
+`model.OpenAI` implements it for an OpenAI-compatible `/chat/completions` endpoint, with a 2 minute request timeout by default. An error that implements `ProviderStatus() int` is classified: 429 is rate limited, 408 and 5xx and network timeouts are unavailable, and both are retried up to two times with backoff, each retry a counted call. Any other status or unknown error abstains with `model-unavailable`. A provider cannot choose a tool, host or credential. Tests use deterministic fakes and make no network call. A live provider run is opt-in and off by default.
 
 ### Cost
 
