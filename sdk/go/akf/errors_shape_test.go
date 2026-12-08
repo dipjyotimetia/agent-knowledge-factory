@@ -55,6 +55,7 @@ func TestToolErrorsMatchRESTCodes(t *testing.T) {
 		{"experience rejected: experience_disabled", "experience_disabled", 503, false},
 		{"internal_error: retrieval failed", "internal_error", 500, false},
 		{"internal_error: gap could not be recorded", "internal_error", 500, false},
+		{"internal_error: the request could not be processed", "internal_error", 500, false},
 		{"unauthenticated: authentication required", "unauthenticated", 401, false},
 		{`validating "arguments": validating root: enum: "secret-ish" does not equal any of`, "invalid_request", 400, false},
 		{"gap rejected: invalid_report field=summary reason=too_long", "invalid_report", 400, false},
