@@ -363,6 +363,25 @@ func TestPDFGluedStreamKeyword(t *testing.T) {
 	mustRefuse(t, "glued keyword", raw, 1<<20)
 }
 
+// After a dictionary end or a number, readers skip to the next line after
+// "stream", so other bytes on that line must not hide the stream.
+func TestPDFStreamKeywordWithTrailingBytes(t *testing.T) {
+	text := zlibStream(t, "BT (fine) Tj ET")
+	js := hiddenStream(t, "<< /S /JavaScript >>")
+	for _, tail := range []string{"\x00", "\f", " x", "\x00\r"} {
+		for _, head := range []string{">>\n", ">> ", "77"} {
+			raw := append(pdfWithStreams(text), []byte(fmt.Sprintf("9 0 obj << /Type /ObjStm /Filter /FlateDecode /Length %d %sstream%s\n%s\nendstream endobj\n", len(js), head, tail, js))...)
+			mustRefuse(t, fmt.Sprintf("%q stream %q", head, tail), raw, 1<<20)
+		}
+	}
+	// Text that merely contains the word is still accepted.
+	ok := pdfWithStreams(zlibStream(t, "BT (fine) Tj ET"))
+	ok = append(ok, []byte("5 0 obj << /Title (a stream x) /Producer (Bitstream y) >> endobj\n")...)
+	if _, err := textextract.PDF(ok, 1<<20); err != nil {
+		t.Fatalf("ordinary title refused: %v", err)
+	}
+}
+
 // Image-only filters are skipped only on an image XObject.
 func TestPDFImageFilterNeedsImage(t *testing.T) {
 	text := zlibStream(t, "BT (fine) Tj ET")

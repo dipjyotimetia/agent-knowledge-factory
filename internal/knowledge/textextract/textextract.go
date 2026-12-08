@@ -560,10 +560,43 @@ func pdfStreamKeyword(data []byte) (int, int) {
 		case j < len(data) && data[j] == '\n':
 			j++
 		default:
-			continue
+			// Readers skip to the next line after the keyword, so after a
+			// dictionary end or a number anything up to the line end still
+			// opens a stream. Elsewhere such a "stream" is ordinary text.
+			if !pdfStreamOpener(data[:i]) {
+				continue
+			}
+			for j < len(data) && data[j] != '\r' && data[j] != '\n' {
+				j++
+			}
+			if j < len(data) && data[j] == '\r' {
+				j++
+			}
+			if j < len(data) && data[j] == '\n' {
+				j++
+			}
 		}
 		return i, j
 	}
+}
+
+// pdfStreamOpener reports whether the bytes before a "stream" word end, after
+// any PDF whitespace, in ">>" or a digit: the places a stream keyword follows.
+func pdfStreamOpener(before []byte) bool {
+	k := len(before)
+	for k > 0 {
+		switch before[k-1] {
+		case ' ', '\t', '\r', '\n', '\f', 0:
+			k--
+			continue
+		}
+		break
+	}
+	if k == 0 {
+		return false
+	}
+	c := before[k-1]
+	return ('0' <= c && c <= '9') || (c == '>' && k >= 2 && before[k-2] == '>')
 }
 
 type pdfFilterInfo struct {
