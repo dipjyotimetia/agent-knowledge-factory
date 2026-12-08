@@ -39,7 +39,7 @@ docker compose -f deployments/compose.yaml run --rm -i --service-ports factoryd-
 
 `factoryd-mcp` listens on port 8081. Set `OTEL_EXPORTER_OTLP_ENDPOINT` to export traces and metrics over OTLP/HTTP (`internal/otelx`); it is off when unset. `kfactory experience import --format otel-json --file <path>` reads a local OTLP/JSON trace export. It does not start a collector.
 
-Development tokens in `examples/banking/config.yaml` are loaded only when `AKF_DEV=1`, which Compose sets. Do not set `AKF_DEV` in a shared environment. Every process logs a warning when it is on.
+Development tokens in `examples/banking/config.yaml` are loaded only when `AKF_DEV=1`, which Compose sets. Do not set `AKF_DEV` in a shared environment. Every process logs a warning when it is on, at error level so `AKF_LOG_LEVEL` cannot hide it.
 
 ### What works without a GitHub App
 

@@ -268,7 +268,7 @@ Process environment overrides the YAML file passed with `-config`, `--config`, o
 |---|---|---|---|
 | `AKF_CONFIG` | YAML config path | empty, flags still work | `examples/banking/config.yaml` |
 | `AKF_HTTP_ADDR` | HTTP listen address | `:8080`, or `http_addr` in YAML | `:8080` |
-| `AKF_DEV` | Load `dev_tokens` from YAML and relax the development-only checks (role check, branch ruleset opt-out, loopback hosts, plain-http MCP on loopback). factoryd, factory-worker and kfactory log a warning at startup when it is on | off | `1` only on a laptop |
+| `AKF_DEV` | Load `dev_tokens` from YAML and relax the development-only checks (role check, branch ruleset opt-out, loopback hosts, plain-http MCP on loopback). factoryd and factory-worker log a `WARNING: AKF_DEV is enabled` line at error level at startup, so `AKF_LOG_LEVEL=error` does not hide it; kfactory prints one to stderr | off | `1` only on a laptop |
 | `AKF_WORKSPACE_ID` | The one workspace this process serves. Must equal `workspace.workspace_id` when both are set ([one process per workspace](runbooks/one-workspace.md)) | `workspace.workspace_id` | `banking-demo` |
 | `AKF_LOG_FORMAT` | `json` writes JSON logs to stderr from factoryd and factory-worker. Anything else is text | `text` | `json` |
 | `AKF_LOG_LEVEL` | Lowest level factoryd and factory-worker log: `debug`, `info`, `warn` or `error`. Any other value logs at `info` and the process logs a warning | `info` | `warn` |
