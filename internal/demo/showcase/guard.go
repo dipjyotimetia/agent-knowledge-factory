@@ -4,8 +4,9 @@ import (
 	"errors"
 	"fmt"
 	"net"
-	"net/url"
 	"strings"
+
+	"github.com/jackc/pgx/v5/pgconn"
 )
 
 // WorkspacePrefix marks a workspace the showcase created. Nothing else is
@@ -54,25 +55,40 @@ func Guard(env func(string) string, dsns, workspaces []string) error {
 }
 
 // localDSN accepts a Unix socket, loopback or localhost database. Anything
-// else could be a shared or production database.
+// else could be a shared or production database. The string is resolved the
+// way the driver resolves it, so the keyword/value form, the URL form, a
+// ?host= parameter, every host of a multi-host string and the PGHOST or
+// service-file defaults are all checked.
 func localDSN(dsn string) error {
 	if dsn == "" {
 		return errors.New("an empty database connection string")
 	}
-	u, err := url.Parse(dsn)
+	cfg, err := pgconn.ParseConfig(dsn)
 	if err != nil {
 		return errors.New("a database connection string that cannot be parsed")
 	}
-	host := u.Hostname()
-	if h := u.Query().Get("host"); h != "" {
-		host = h
+	hosts := []string{cfg.Host}
+	for _, fb := range cfg.Fallbacks {
+		hosts = append(hosts, fb.Host)
 	}
+	for _, host := range hosts {
+		if !localHost(host) {
+			return fmt.Errorf("database host %q is not local", host)
+		}
+	}
+	return nil
+}
+
+// localHost reports whether host is a Unix socket directory, localhost or a
+// loopback address. An empty host is not local: the driver always resolves
+// one, so an empty value means something unexpected.
+func localHost(host string) bool {
 	switch {
-	case host == "", strings.HasPrefix(host, "/"), host == "localhost":
-		return nil
+	case host == "":
+		return false
+	case strings.HasPrefix(host, "/"), host == "localhost":
+		return true
 	}
-	if ip := net.ParseIP(host); ip != nil && ip.IsLoopback() {
-		return nil
-	}
-	return fmt.Errorf("database host %q is not local", host)
+	ip := net.ParseIP(host)
+	return ip != nil && ip.IsLoopback()
 }

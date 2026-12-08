@@ -1,9 +1,10 @@
 package policy
 
 import (
+	"cmp"
 	"math/rand"
 	"reflect"
-	"sort"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -28,7 +29,7 @@ func findPIIReference(text string) []PIIMatch {
 			}
 		}
 	}
-	sort.Slice(out, func(i, j int) bool { return out[i].Start < out[j].Start })
+	slices.SortFunc(out, func(a, b PIIMatch) int { return cmp.Compare(a.Start, b.Start) })
 	return out
 }
 

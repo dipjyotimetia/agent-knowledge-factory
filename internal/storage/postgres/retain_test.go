@@ -13,7 +13,7 @@ import (
 
 func TestRetentionBatchesAndLeavesLiveRows(t *testing.T) {
 	admin, app := testutil.OpenMigrated(t)
-	ctx := context.Background()
+	ctx := t.Context()
 	ws := "retain-" + uuid.NewString()
 	if err := admin.CreateWorkspace(ctx, postgres.Workspace{ID: ws, DisplayName: ws, KnowledgeRepo: "fixture/knowledge", RetentionDays: 1}); err != nil {
 		t.Fatal(err)

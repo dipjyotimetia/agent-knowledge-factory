@@ -54,7 +54,7 @@ type row struct {
 // Append inserts one event and links it to the previous hash.
 func Append(ctx context.Context, tx pgx.Tx, workspaceID string, event Event) (string, error) {
 	if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtext($1))`, "audit:"+workspaceID); err != nil {
-		return "", err
+		return "", fmt.Errorf("lock audit chain: %w", err)
 	}
 	var prev string
 	var seq int64
@@ -67,16 +67,16 @@ func Append(ctx context.Context, tx pgx.Tx, workspaceID string, event Event) (st
 	if errors.Is(err, pgx.ErrNoRows) {
 		prev = ""
 	} else if err != nil {
-		return "", err
+		return "", fmt.Errorf("read audit chain head: %w", err)
 	}
 	// The transaction timestamp is what the column default would have stored.
 	var now time.Time
 	if err := tx.QueryRow(ctx, `SELECT now()`).Scan(&now); err != nil {
-		return "", err
+		return "", fmt.Errorf("read transaction time: %w", err)
 	}
 	details, err := canonicalJSON(event.Details)
 	if err != nil {
-		return "", err
+		return "", fmt.Errorf("encode audit details: %w", err)
 	}
 	id := uuid.NewString()
 	if event.RequestID == "" {
@@ -97,7 +97,7 @@ func Append(ctx context.Context, tx pgx.Tx, workspaceID string, event Event) (st
 	`, r.id, r.workspace, r.actor, r.requestID, r.action, r.objectType, r.objectID, r.revision, r.details,
 		r.prev, r.hash, r.seq, r.createdAt, r.version, r.keyID)
 	if err != nil {
-		return "", err
+		return "", fmt.Errorf("insert audit event: %w", err)
 	}
 	return r.hash, nil
 }
@@ -128,7 +128,7 @@ func VerifyReport(ctx context.Context, tx pgx.Tx, workspaceID string) (Report, e
 		ORDER BY chain_seq, id
 	`, workspaceID)
 	if err != nil {
-		return Report{}, err
+		return Report{}, fmt.Errorf("query audit chain: %w", err)
 	}
 	defer rows.Close()
 	var rep Report
@@ -139,7 +139,7 @@ func VerifyReport(ctx context.Context, tx pgx.Tx, workspaceID string) (Report, e
 		var version int16
 		if err := rows.Scan(&r.id, &r.requestID, &r.actor, &r.action, &r.objectType, &r.objectID, &r.revision, &r.details,
 			&r.prev, &r.hash, &r.seq, &r.createdAt, &version, &r.keyID); err != nil {
-			return Report{}, err
+			return Report{}, fmt.Errorf("scan audit event: %w", err)
 		}
 		r.version = int(version)
 		rep.Rows++
@@ -168,7 +168,7 @@ func VerifyReport(ctx context.Context, tx pgx.Tx, workspaceID string) (Report, e
 		}
 		canon, err := canonicalJSON(json.RawMessage(r.details))
 		if err != nil {
-			return Report{}, err
+			return Report{}, fmt.Errorf("canonicalise audit details at chain_seq %d: %w", r.seq, err)
 		}
 		r.details = canon
 		r.createdAt = r.createdAt.UTC()
@@ -182,7 +182,7 @@ func VerifyReport(ctx context.Context, tx pgx.Tx, workspaceID string) (Report, e
 		rep.HeadSeq, rep.HeadHash = r.seq, r.hash
 	}
 	if err := rows.Err(); err != nil {
-		return Report{}, err
+		return Report{}, fmt.Errorf("read audit chain: %w", err)
 	}
 	return rep, nil
 }
@@ -221,6 +221,9 @@ func writeFields(h hash.Hash, fields ...string) {
 	_, _ = h.Write([]byte(b.String()))
 }
 
+// canonicalJSON is the details encoding that hash version 2 commits to: a
+// round trip through any, so numbers become float64. Changing it changes the
+// hash of stored rows; a different encoding needs a new hash version.
 func canonicalJSON(v any) ([]byte, error) {
 	raw, err := json.Marshal(v)
 	if err != nil {

@@ -33,7 +33,7 @@ func Test29AAgenticAttemptLinksItsFeedbackAndCapturesTheHumanEdit(t *testing.T) 
 	f := newAgenticFixture(t, model, curator.Budget{}, nil)
 	store := feedback.Store{DB: f.app}
 	f.activities.Steps.Feedback = &store
-	ctx := context.Background()
+	ctx := t.Context()
 	target := f.submitFeedback("qe-1", movementURI, "The deduplication key in the guide is outdated: it should be eventId.")
 	pref := f.submitFeedback("qe-1", movementURI, "I prefer shorter answers PREFERENCE-CANARY.")
 	other := f.submitFeedback("qe-2", "kb://banking/other/topic", "The refund procedure is outdated: the approval step must come first. UNRELATED-CANARY.")
@@ -127,7 +127,7 @@ func Test29EClosedPullRequestReleasesItsFeedback(t *testing.T) {
 	f := newAgenticFixture(t, model, curator.Budget{}, nil)
 	store := feedback.Store{DB: f.app}
 	f.activities.Steps.Feedback = &store
-	ctx := context.Background()
+	ctx := t.Context()
 	target := f.submitFeedback("qe-1", movementURI, "The deduplication key in the guide is outdated: it should be eventId.")
 	draft := f.proposeDraft()
 	draft["feedback_ids"] = []string{target.ID}

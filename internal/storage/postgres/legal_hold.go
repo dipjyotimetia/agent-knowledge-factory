@@ -30,7 +30,7 @@ type LegalHold struct {
 func RequireOperatorTx(ctx context.Context, tx pgx.Tx) error {
 	var ok bool
 	if err := tx.QueryRow(ctx, `SELECT akf_is_operator()`).Scan(&ok); err != nil {
-		return err
+		return fmt.Errorf("check operator role: %w", err)
 	}
 	if !ok {
 		return ErrOperatorRequired
@@ -38,14 +38,21 @@ func RequireOperatorTx(ctx context.Context, tx pgx.Tx) error {
 	return nil
 }
 
-// GetLegalHold reads the legal hold of a workspace.
+// GetLegalHold reads the legal hold of a workspace. It returns ErrNotFound
+// when the workspace does not exist.
 func (db *DB) GetLegalHold(ctx context.Context, workspaceID string) (LegalHold, error) {
 	var h LegalHold
 	err := db.WithWorkspace(ctx, workspaceID, func(ctx context.Context, tx pgx.Tx) error {
 		return tx.QueryRow(ctx, `SELECT legal_hold, legal_hold_reason, legal_hold_actor, legal_hold_at FROM workspaces WHERE id=$1`, workspaceID).
 			Scan(&h.Active, &h.Reason, &h.Actor, &h.Since)
 	})
-	return h, err
+	if errors.Is(err, pgx.ErrNoRows) {
+		return LegalHold{}, ErrNotFound
+	}
+	if err != nil {
+		return LegalHold{}, fmt.Errorf("get legal hold: %w", err)
+	}
+	return h, nil
 }
 
 // SetLegalHold places (on=true) or lifts a workspace legal hold. While a hold
@@ -68,7 +75,10 @@ func (db *DB) SetLegalHold(ctx context.Context, workspaceID string, on bool, rea
 		}
 		var current bool
 		if err := tx.QueryRow(ctx, `SELECT legal_hold FROM workspaces WHERE id=$1 FOR UPDATE`, workspaceID).Scan(&current); err != nil {
-			return err
+			if errors.Is(err, pgx.ErrNoRows) {
+				return ErrNotFound
+			}
+			return fmt.Errorf("read legal hold: %w", err)
 		}
 		if current == on {
 			return nil
@@ -77,10 +87,10 @@ func (db *DB) SetLegalHold(ctx context.Context, workspaceID string, on bool, rea
 			_, err := tx.Exec(ctx, `UPDATE workspaces SET legal_hold=true, legal_hold_reason=$2, legal_hold_actor=$3, legal_hold_at=clock_timestamp() WHERE id=$1`,
 				workspaceID, reason, actor)
 			if err != nil {
-				return err
+				return fmt.Errorf("set legal hold: %w", err)
 			}
 		} else if _, err := tx.Exec(ctx, `UPDATE workspaces SET legal_hold=false, legal_hold_reason='', legal_hold_actor='', legal_hold_at=NULL WHERE id=$1`, workspaceID); err != nil {
-			return err
+			return fmt.Errorf("clear legal hold: %w", err)
 		}
 		action := "legal-hold-cleared"
 		if on {

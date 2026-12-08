@@ -59,7 +59,9 @@ func run(args []string, stdout, stderr io.Writer) int {
 		}
 	}
 	if md, err := os.ReadFile(filepath.Join(*dir, "demo-report.md")); err == nil { // #nosec G304 -- operator-chosen output directory
-		_, _ = stdout.Write(md)
+		if _, err := stdout.Write(md); err != nil {
+			problems = append(problems, "the markdown report could not be written: "+err.Error())
+		}
 	}
 	problems = append(problems, checkTests(filepath.Join(*dir, "go-test.json"), strings.Split(*required, ","))...)
 	if len(problems) > 0 {
@@ -80,7 +82,7 @@ func checkTests(path string, required []string) []string {
 	if err != nil {
 		return []string{"go-test.json is missing: " + err.Error()}
 	}
-	defer func() { _ = f.Close() }()
+	defer func() { _ = f.Close() }() // read-only: a close error loses nothing
 	passed := map[string]bool{}
 	var problems []string
 	sc := bufio.NewScanner(f)
@@ -98,6 +100,10 @@ func checkTests(path string, required []string) []string {
 		case "fail":
 			problems = append(problems, "test failed: "+ev.Test)
 		}
+	}
+	if err := sc.Err(); err != nil {
+		// A truncated read could hide a failed or skipped test.
+		problems = append(problems, "go-test.json could not be read: "+err.Error())
 	}
 	for _, name := range required {
 		if name = strings.TrimSpace(name); name != "" && !passed[name] {

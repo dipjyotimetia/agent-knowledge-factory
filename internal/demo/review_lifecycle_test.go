@@ -17,7 +17,7 @@ import (
 // openDeterministic prepares and opens the banking dedupe fix without a model.
 func openDeterministic(t *testing.T, f *agenticFixture) {
 	t.Helper()
-	ctx := context.Background()
+	ctx := t.Context()
 	f.activities.Steps.Rules = []curator.Rule{curator.BankingDedupeRule()}
 	if actionable, err := f.activities.PrepareInvestigation(ctx, f.in); err != nil || !actionable {
 		t.Fatalf("prepare = %v %v", actionable, err)
@@ -31,7 +31,7 @@ func openDeterministic(t *testing.T, f *agenticFixture) {
 // it exactly as a reviewed one, releases the gap and publishes.
 func TestParkedAttemptFinishesWhenItsPullRequestMerges(t *testing.T) {
 	f := newAgenticFixture(t, nil, curator.Budget{}, nil)
-	ctx := context.Background()
+	ctx := t.Context()
 	openDeterministic(t, f)
 	if err := f.app.WithWorkspace(ctx, f.ws, func(ctx context.Context, tx pgx.Tx) error {
 		_, err := tx.Exec(ctx, `UPDATE investigation_attempts SET review_at=now()-interval '31 days' WHERE workspace_id=$1 AND id=$2`, f.ws, f.in.AttemptID)
@@ -73,7 +73,7 @@ func (downForge) PullRequest(context.Context, int) (publish.PullRequest, error) 
 // parkNow moves the attempt's review clock past the parking threshold.
 func parkNow(t *testing.T, f *agenticFixture) {
 	t.Helper()
-	if err := f.app.WithWorkspace(context.Background(), f.ws, func(ctx context.Context, tx pgx.Tx) error {
+	if err := f.app.WithWorkspace(t.Context(), f.ws, func(ctx context.Context, tx pgx.Tx) error {
 		_, err := tx.Exec(ctx, `UPDATE investigation_attempts SET review_at=now()-interval '31 days' WHERE workspace_id=$1 AND id=$2`, f.ws, f.in.AttemptID)
 		return err
 	}); err != nil {
@@ -85,7 +85,7 @@ func parkNow(t *testing.T, f *agenticFixture) {
 // failure: it stays parked, no error is returned, and nothing is ended.
 func TestParkedCheckSurvivesAForgeOutage(t *testing.T) {
 	f := newAgenticFixture(t, nil, curator.Budget{}, nil)
-	ctx := context.Background()
+	ctx := t.Context()
 	openDeterministic(t, f)
 	parkNow(t, f)
 	if review, err := f.activities.CheckInvestigationReview(ctx, f.in, false); err != nil || review.State != "parked" {
@@ -108,7 +108,7 @@ func TestParkedCheckSurvivesAForgeOutage(t *testing.T) {
 // opt-in on. The kill switch still disarms it.
 func TestParkedPullRequestIsNotArmed(t *testing.T) {
 	f := newAgenticFixture(t, nil, curator.Budget{}, nil)
-	ctx := context.Background()
+	ctx := t.Context()
 	forge := &armedForge{recordingForge: f.forge}
 	f.activities.Steps.Publisher = forge
 	openDeterministic(t, f)
@@ -143,7 +143,7 @@ func TestParkedPullRequestIsNotArmed(t *testing.T) {
 // completes it under its pinned policy.
 func TestReviewUnderAnOlderPolicyCompletes(t *testing.T) {
 	f := newAgenticFixture(t, nil, curator.Budget{}, nil)
-	ctx := context.Background()
+	ctx := t.Context()
 	openDeterministic(t, f)
 	newer := f.store
 	newer.PolicyVersion = "changed"
@@ -167,7 +167,7 @@ func TestReviewUnderAnOlderPolicyCompletes(t *testing.T) {
 // it, so the attempt's pinned base is no longer the published one.
 func landRelease(t *testing.T, f *agenticFixture) {
 	t.Helper()
-	ctx := context.Background()
+	ctx := t.Context()
 	files := f.forge.Files()
 	files["log.md"] += "\nA later release.\n"
 	f.forge.HumanCommit(files)
@@ -194,7 +194,7 @@ func landRelease(t *testing.T, f *agenticFixture) {
 // moved base as proof that no pull request exists.
 func TestRetryPendingPRAfterABaseAdvanceAdoptsTheOpenPullRequest(t *testing.T) {
 	f := newAgenticFixture(t, nil, curator.Budget{}, nil)
-	ctx := context.Background()
+	ctx := t.Context()
 	openDeterministic(t, f)
 	// The create response was lost: the reservation is pending and the
 	// attempt ended pending-pr-failed although PR #1 exists.
@@ -240,7 +240,7 @@ func TestRetryPendingPRAfterABaseAdvanceAdoptsTheOpenPullRequest(t *testing.T) {
 // attempt before its open step ran keeps the gap blocked, not failed.
 func TestEndingARetriedAttemptKeepsThePendingPRGuard(t *testing.T) {
 	f := newAgenticFixture(t, nil, curator.Budget{}, nil)
-	ctx := context.Background()
+	ctx := t.Context()
 	openDeterministic(t, f)
 	if err := f.app.WithWorkspace(ctx, f.ws, func(ctx context.Context, tx pgx.Tx) error {
 		if _, err := tx.Exec(ctx, `UPDATE operation_ledger SET status='failed' WHERE workspace_id=$1 AND attempt_id=$2 AND kind='open'`, f.ws, f.in.AttemptID); err != nil {
@@ -291,7 +291,7 @@ func (f *armedForge) RequestNonSkillAutoMerge(_ context.Context, req publish.Aut
 // cannot merge and publish later.
 func TestRejectedReviewDisarmsAutoMerge(t *testing.T) {
 	f := newAgenticFixture(t, nil, curator.Budget{}, nil)
-	ctx := context.Background()
+	ctx := t.Context()
 	forge := &armedForge{recordingForge: f.forge}
 	f.activities.Steps.Publisher = forge
 	f.activities.Steps.AutoMerge = publish.AutoMergePolicy{Enabled: true}
@@ -324,7 +324,7 @@ func TestRejectedReviewDisarmsAutoMerge(t *testing.T) {
 // check disarms and completes.
 func TestFailedDisarmKeepsTheRejectionPending(t *testing.T) {
 	f := newAgenticFixture(t, nil, curator.Budget{}, nil)
-	ctx := context.Background()
+	ctx := t.Context()
 	forge := &armedForge{recordingForge: f.forge, downKill: true}
 	f.activities.Steps.Publisher = forge
 	f.activities.Steps.AutoMerge = publish.AutoMergePolicy{Enabled: true}
@@ -364,7 +364,7 @@ func (f *armedForge) enabledRequests() int {
 // retries while a pull request may exist.
 func endPendingPR(t *testing.T, f *agenticFixture) {
 	t.Helper()
-	ctx := context.Background()
+	ctx := t.Context()
 	if err := f.app.WithWorkspace(ctx, f.ws, func(ctx context.Context, tx pgx.Tx) error {
 		_, err := tx.Exec(ctx, `UPDATE operation_ledger SET status='failed',lease_until=NULL WHERE workspace_id=$1 AND attempt_id=$2 AND kind='open'`, f.ws, f.in.AttemptID)
 		return err
@@ -390,7 +390,7 @@ func (failingCreate) CreatePullRequest(context.Context, publish.Request) (publis
 // and no pull request exists, none is opened.
 func TestRetriedOpenRunsTheGateAgain(t *testing.T) {
 	f := newAgenticFixture(t, nil, curator.Budget{}, nil)
-	ctx := context.Background()
+	ctx := t.Context()
 	f.activities.Steps.Rules = []curator.Rule{curator.BankingDedupeRule()}
 	if actionable, err := f.activities.PrepareInvestigation(ctx, f.in); err != nil || !actionable {
 		t.Fatalf("prepare = %v %v", actionable, err)
@@ -419,7 +419,7 @@ func TestRetriedOpenRunsTheGateAgain(t *testing.T) {
 // no evaluation covers it, so it is never armed, then or on a later check.
 func TestAdoptedPullRequestIsNotArmed(t *testing.T) {
 	f := newAgenticFixture(t, nil, curator.Budget{}, nil)
-	ctx := context.Background()
+	ctx := t.Context()
 	openDeterministic(t, f)
 	endPendingPR(t, f)
 	landRelease(t, f)
@@ -457,7 +457,7 @@ func TestAdoptedPullRequestIsNotArmed(t *testing.T) {
 // and closes the rejection; it never re-arms or reopens the proposal.
 func TestRejectionSurvivesAFailedDisarmAndARetry(t *testing.T) {
 	f := newAgenticFixture(t, nil, curator.Budget{}, nil)
-	ctx := context.Background()
+	ctx := t.Context()
 	forge := &armedForge{recordingForge: f.forge, downKill: true}
 	f.activities.Steps.Publisher = forge
 	f.activities.Steps.AutoMerge = publish.AutoMergePolicy{Enabled: true}
@@ -514,7 +514,7 @@ func (readDownForge) PullRequest(context.Context, int) (publish.PullRequest, err
 // never adopts or arms the pull request, and completes once the forge is back.
 func TestRejectionSurvivesAForgeReadOutageAndARetry(t *testing.T) {
 	f := newAgenticFixture(t, nil, curator.Budget{}, nil)
-	ctx := context.Background()
+	ctx := t.Context()
 	forge := &armedForge{recordingForge: f.forge}
 	f.activities.Steps.Publisher = forge
 	f.activities.Steps.AutoMerge = publish.AutoMergePolicy{Enabled: true}

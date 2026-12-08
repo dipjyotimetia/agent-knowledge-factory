@@ -2,7 +2,6 @@
 package testutil
 
 import (
-	"context"
 	"net/url"
 	"os"
 	"testing"
@@ -44,7 +43,7 @@ func OperatorDSN() string {
 // OpenOperator connects as the operator role after OpenMigrated has run.
 func OpenOperator(t *testing.T) *postgres.DB {
 	t.Helper()
-	db, err := postgres.Open(context.Background(), OperatorDSN())
+	db, err := postgres.Open(t.Context(), OperatorDSN())
 	if err != nil {
 		t.Fatalf("operator database: %v", err)
 	}
@@ -55,7 +54,7 @@ func OpenOperator(t *testing.T) *postgres.DB {
 // OpenMigrated migrates as the installer and returns the API connection.
 func OpenMigrated(t *testing.T) (admin *postgres.DB, app *postgres.DB) {
 	t.Helper()
-	ctx := context.Background()
+	ctx := t.Context()
 	ensureRole(t)
 	admin, err := postgres.Open(ctx, AdminDSN())
 	if err != nil {
@@ -79,7 +78,7 @@ func OpenMigrated(t *testing.T) (admin *postgres.DB, app *postgres.DB) {
 
 func ensureRole(t *testing.T) {
 	t.Helper()
-	ctx := context.Background()
+	ctx := t.Context()
 	pool, err := pgxpool.New(ctx, AdminDSN())
 	if err != nil {
 		t.Fatal(err)

@@ -83,7 +83,7 @@ func Test32FModelProposedContractNeedsGatesAndAHumanMerge(t *testing.T) {
 	ev := descriptorEvidence()
 	f := newAgenticFixtureWith(t, model, curator.Budget{}, nil, []curator.Evidence{ev})
 	model.replies = []string{agenticReply("propose_patch", f.contractDraft(ev, func(p string) string { return p }))}
-	ctx := context.Background()
+	ctx := t.Context()
 	actionable, err := f.activities.PrepareInvestigation(ctx, f.in)
 	if err != nil || !actionable {
 		t.Fatalf("prepare = %v %v", actionable, err)
@@ -157,7 +157,7 @@ func Test32CModelInventedContractFieldsOpenNoPullRequest(t *testing.T) {
 				t.Fatal("no page")
 			}
 			model.replies = []string{agenticReply("propose_patch", draft)}
-			ctx := context.Background()
+			ctx := t.Context()
 			actionable, err := f.activities.PrepareInvestigation(ctx, f.in)
 			if err != nil || actionable {
 				t.Fatalf("prepare = %v %v", actionable, err)
@@ -197,7 +197,7 @@ func Test32FDeterministicDescriptorFlowThroughTheAttemptPath(t *testing.T) {
 	ev := descriptorEvidence()
 	ev.SourceID = "distributed-systems"
 	f := newAgenticFixtureWith(t, nil, curator.Budget{}, nil, []curator.Evidence{ev})
-	ctx := context.Background()
+	ctx := t.Context()
 	// The descriptor comes from a registered, shareable source of this workspace.
 	store := sources.Store{DB: f.app, Workspace: f.ws}
 	if _, err := store.Reconcile(ctx, []config.Source{{ID: "distributed-systems", Provider: "github", Owner: "dipjyotimetia", Repo: "distributed-systems",

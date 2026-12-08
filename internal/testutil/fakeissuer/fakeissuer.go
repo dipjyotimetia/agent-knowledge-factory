@@ -16,6 +16,8 @@ import (
 	"math/big"
 	"net/http"
 	"net/http/httptest"
+	"slices"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -32,7 +34,7 @@ type Issuer struct {
 	// Audience is the aud claim of minted tokens.
 	Audience string
 
-	t      *testing.T
+	t      testing.TB
 	server *httptest.Server
 	mu     sync.Mutex
 	keys   map[string]crypto.Signer
@@ -48,7 +50,7 @@ type Issuer struct {
 }
 
 // New starts the issuer. It holds one RSA key with kid "k1".
-func New(t *testing.T) *Issuer {
+func New(t testing.TB) *Issuer {
 	t.Helper()
 	i := &Issuer{Name: "https://issuer.test", Audience: "https://akf.test/mcp", t: t, keys: map[string]crypto.Signer{}}
 	i.AddRSA("k1")
@@ -104,11 +106,8 @@ func (i *Issuer) add(kid string, key crypto.Signer) {
 func (i *Issuer) Unpublish(kid string) {
 	i.mu.Lock()
 	defer i.mu.Unlock()
-	for n, k := range i.order {
-		if k == kid {
-			i.order = append(i.order[:n], i.order[n+1:]...)
-			break
-		}
+	if n := slices.Index(i.order, kid); n >= 0 {
+		i.order = slices.Delete(i.order, n, n+1)
 	}
 }
 
@@ -129,7 +128,7 @@ func (i *Issuer) serve(w http.ResponseWriter, _ *http.Request) {
 		keys = append(keys, publicJWK(kid, i.keys[kid]))
 	}
 	i.mu.Unlock()
-	raw, _ := json.Marshal(map[string]any{"keys": keys})
+	raw, _ := json.Marshal(map[string]any{"keys": keys}) // cannot fail: maps of strings
 	w.Header().Set("Content-Type", "application/json")
 	_, _ = w.Write(raw)
 	if pad := i.Padding.Load(); pad > 0 {
@@ -145,8 +144,13 @@ func publicJWK(kid string, key crypto.Signer) map[string]string {
 		return map[string]string{"kty": "RSA", "kid": kid, "use": "sig", "alg": "RS256",
 			"n": b64(k.N.Bytes()), "e": b64(big.NewInt(int64(k.E)).Bytes())}
 	case *ecdsa.PrivateKey:
+		// Bytes is the uncompressed point 0x04 || X || Y, 32 bytes each on P-256.
+		point, err := k.PublicKey.Bytes()
+		if err != nil || len(point) != 65 {
+			return nil
+		}
 		return map[string]string{"kty": "EC", "kid": kid, "use": "sig", "alg": "ES256", "crv": "P-256",
-			"x": b64(k.X.FillBytes(make([]byte, 32))), "y": b64(k.Y.FillBytes(make([]byte, 32)))}
+			"x": b64(point[1:33]), "y": b64(point[33:])}
 	case ed25519.PrivateKey:
 		return map[string]string{"kty": "OKP", "kid": kid, "use": "sig", "alg": "EdDSA", "crv": "Ed25519",
 			"x": b64(k.Public().(ed25519.PublicKey))}
@@ -158,13 +162,7 @@ func publicJWK(kid string, key crypto.Signer) map[string]string {
 // minutes of life and the given scopes.
 func (i *Issuer) Claims(subject string, scopes ...string) jwt.MapClaims {
 	now := time.Now()
-	scope := ""
-	for n, s := range scopes {
-		if n > 0 {
-			scope += " "
-		}
-		scope += s
-	}
+	scope := strings.Join(scopes, " ")
 	return jwt.MapClaims{
 		"iss": i.Name, "aud": i.Audience, "sub": subject, "scope": scope,
 		"iat": now.Add(-time.Second).Unix(), "exp": now.Add(5 * time.Minute).Unix(),
@@ -221,7 +219,7 @@ func (i *Issuer) Foreign(claims jwt.MapClaims) string {
 }
 
 // NewRSAKey returns a throwaway RSA key that no issuer publishes.
-func NewRSAKey(t *testing.T) *rsa.PrivateKey {
+func NewRSAKey(t testing.TB) *rsa.PrivateKey {
 	t.Helper()
 	key, err := rsa.GenerateKey(rand.Reader, 2048)
 	if err != nil {

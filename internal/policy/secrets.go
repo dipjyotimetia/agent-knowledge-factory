@@ -42,10 +42,21 @@ var secretRules = []struct {
 
 // Redact replaces text that matches a secret rule. The original is not returned.
 func Redact(text string) string {
-	if len(ScanSecrets("text", text)) > 0 {
+	if HasSecret(text) {
 		return "[redacted]"
 	}
 	return text
+}
+
+// HasSecret reports whether text matches any secret rule. It applies the same
+// rules as Redact and ScanSecrets.
+func HasSecret(text string) bool {
+	for _, rule := range secretRules {
+		if rule.re.MatchString(text) {
+			return true
+		}
+	}
+	return false
 }
 
 // ScanSecrets returns one finding per rule that matches. Callers must not

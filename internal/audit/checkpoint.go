@@ -105,7 +105,7 @@ func VerifyCheckpoint(ctx context.Context, tx pgx.Tx, cp Checkpoint) (Report, er
 		return Report{}, fmt.Errorf("%w: chain_seq %d is missing", ErrCheckpointMismatch, cp.ChainSeq)
 	}
 	if err != nil {
-		return Report{}, err
+		return Report{}, fmt.Errorf("read checkpointed audit row: %w", err)
 	}
 	if !hmac.Equal([]byte(stored), []byte(cp.EventHash)) {
 		return Report{}, fmt.Errorf("%w: chain_seq %d was rewritten", ErrCheckpointMismatch, cp.ChainSeq)

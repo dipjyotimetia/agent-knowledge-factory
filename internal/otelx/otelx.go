@@ -5,6 +5,8 @@ package otelx
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"net/http"
 	"os"
 	"strconv"
@@ -38,16 +40,15 @@ func Start(ctx context.Context, service string) (func(context.Context) error, er
 		attribute.String("service.version", buildinfo.Version),
 	))
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("otel resource: %w", err)
 	}
 	traces, err := otlptracehttp.New(ctx)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("otlp trace exporter: %w", err)
 	}
 	metrics, err := otlpmetrichttp.New(ctx)
 	if err != nil {
-		_ = traces.Shutdown(ctx)
-		return nil, err
+		return nil, fmt.Errorf("otlp metric exporter: %w", errors.Join(err, traces.Shutdown(ctx)))
 	}
 	provider := sdktrace.NewTracerProvider(sdktrace.WithBatcher(traces), sdktrace.WithResource(res))
 	reader := sdkmetric.NewPeriodicReader(metrics, sdkmetric.WithInterval(15*time.Second))
@@ -77,7 +78,11 @@ func Middleware(next http.Handler) http.Handler {
 	counter, _ := otel.Meter("akf").Int64Counter("akf.http.requests")
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		holder := &routeHolder{}
-		ctx, span := otel.Tracer("akf").Start(context.WithValue(r.Context(), routeKey{}, holder), "HTTP "+r.Method)
+		// A caller's traceparent makes this span its child. Only the trace
+		// context is read: Start installs the W3C trace context propagator
+		// alone, so no baggage is accepted from the request.
+		parent := otel.GetTextMapPropagator().Extract(r.Context(), propagation.HeaderCarrier(r.Header))
+		ctx, span := otel.Tracer("akf").Start(context.WithValue(parent, routeKey{}, holder), "HTTP "+r.Method)
 		defer span.End()
 		rec := &statusResponse{ResponseWriter: w, status: http.StatusOK}
 		next.ServeHTTP(rec, r.WithContext(ctx))

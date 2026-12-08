@@ -14,7 +14,7 @@ import (
 // 36-F: a report reads one consistent snapshot. The transaction is read-only,
 // repeatable read, scoped to the workspace and bounded by a statement timeout.
 func Test36FSnapshotTransactionIsReadOnlyConsistentAndBounded(t *testing.T) {
-	ctx := context.Background()
+	ctx := t.Context()
 	admin, app := testutil.OpenMigrated(t)
 	_ = admin
 	err := app.WithWorkspaceSnapshot(ctx, "some-workspace", 3*time.Second, func(ctx context.Context, tx pgx.Tx) error {
