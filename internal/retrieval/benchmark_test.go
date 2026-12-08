@@ -113,8 +113,9 @@ func Test34DBenchmarkReport(t *testing.T) {
 	for _, q := range reports[retrieval.ModeSections].Queries {
 		t.Logf("sections %-22s %-10s hits=%d/%d first=%d returned=%d forbidden=%v", q.ID, q.Kind, q.Hits, q.Relevant, q.FirstRank, q.Returned, q.ForbiddenReturned)
 	}
+	contexts := contextReports(t, r, b)
 	if out := os.Getenv("AKF_BENCH_OUT"); out != "" {
-		raw, err := json.MarshalIndent(reports, "", " ")
+		raw, err := json.MarshalIndent(map[string]any{"search": reports, "context": contexts}, "", " ")
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -146,6 +147,17 @@ func Test34DDatasetIsWellFormed(t *testing.T) {
 	b, corpus := benchDataset(t)
 	if len(b.Cases) < 30 {
 		t.Fatalf("%d cases", len(b.Cases))
+	}
+	// ADR 0024: relational cases exist on both splits, and their held-out
+	// cases were written before expansion was tuned on the dev ones.
+	relational := map[string]int{}
+	for _, c := range b.Cases {
+		if c.Kind == evaluations.KindRelational {
+			relational[c.Split]++
+		}
+	}
+	if relational[evaluations.SplitDev] < 5 || relational[evaluations.SplitHeldOut] < 5 {
+		t.Fatalf("relational cases by split: %v", relational)
 	}
 	r, _, _ := benchRig(t, b, corpus)
 	svc := r.reader(retrieval.DefaultConfig())

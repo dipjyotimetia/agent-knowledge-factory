@@ -119,7 +119,7 @@ func NewInvestigationStore(cfg config.Config, db *postgres.DB) investigation.Sto
 // through lookup only when a connector is built.
 func NewSyncer(cfg config.Config, db *postgres.DB, lookup func(string) string) *sources.Syncer {
 	return &sources.Syncer{
-		Store:         sources.Store{DB: db, Workspace: cfg.Workspace.ID},
+		DB: db, Workspace: cfg.Workspace.ID,
 		Sources:       cfg.Sources,
 		Lookup:        lookup,
 		AllowLoopback: cfg.Dev,

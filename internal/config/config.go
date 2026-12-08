@@ -565,6 +565,9 @@ type Lifecycle struct {
 	// StructuredClaims extracts numeric limits, status and enum values, owners,
 	// versions and must/never rules in addition to claim_patterns.
 	StructuredClaims bool `yaml:"structured_claims" json:",omitempty"`
+	// GraphStopEntities lists entity names that make no shares-entity edge in
+	// the knowledge graph (ADR 0024), such as a domain-wide "customer".
+	GraphStopEntities []string `yaml:"graph_stop_entities" json:",omitempty"`
 }
 
 // LifecycleOwner maps a path prefix to an owner.
@@ -576,14 +579,15 @@ type LifecycleOwner struct {
 // Set reports whether any lifecycle field is configured.
 func (l Lifecycle) Set() bool {
 	return l.DefaultOwner != "" || len(l.Owners) > 0 || l.ReviewLead != "" || len(l.CriticalTypes) > 0 || l.CriticalGrace != "" ||
-		l.OrdinaryMaxOverdue != "" || len(l.ClaimPatterns) > 0 || len(l.Authority) > 0 || l.StructuredClaims
+		l.OrdinaryMaxOverdue != "" || len(l.ClaimPatterns) > 0 || len(l.Authority) > 0 || l.StructuredClaims ||
+		len(l.GraphStopEntities) > 0
 }
 
 // Policy converts the configuration into the validated lifecycle policy.
 func (l Lifecycle) Policy() (lifecycle.Policy, error) {
 	pol := lifecycle.Policy{Configured: l.Set(), DefaultOwner: l.DefaultOwner, CriticalTypes: l.CriticalTypes,
-		Structured: l.StructuredClaims,
-		Patterns:   append([]lifecycle.ClaimPattern(nil), l.ClaimPatterns...), Authority: append([]lifecycle.AuthorityRule(nil), l.Authority...)}
+		Structured: l.StructuredClaims, GraphStopEntities: append([]string(nil), l.GraphStopEntities...),
+		Patterns: append([]lifecycle.ClaimPattern(nil), l.ClaimPatterns...), Authority: append([]lifecycle.AuthorityRule(nil), l.Authority...)}
 	for _, o := range l.Owners {
 		pol.Owners = append(pol.Owners, lifecycle.OwnerRule{Prefix: o.Prefix, Owner: o.Owner})
 	}

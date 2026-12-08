@@ -14,7 +14,7 @@ verified: { by: "human:seed", at: "2026-10-02T00:00:00Z" }
 # Runtime
 
 Avro is the default wire format. Set `KAFKA_VALUE_FORMAT=json` to publish UTF-8 JSON instead.
-The registry address is read from `SCHEMA_REGISTRY_URL`.
+The registry address is read from `SCHEMA_REGISTRY_URL`. See [subjects](/events/schema-subjects.md).
 
 # Outbox
 

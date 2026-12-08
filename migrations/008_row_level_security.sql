@@ -29,7 +29,7 @@ BEGIN
         'source_checkpoints', 'source_objects', 'source_changes', 'source_sync_runs', 'source_access_state',
         'source_webhook_receipts', 'source_sync_requests',
         -- knowledge index
-        'knowledge_sections', 'knowledge_embeddings', 'knowledge_ann_embeddings',
+        'knowledge_sections', 'knowledge_embeddings', 'knowledge_ann_embeddings', 'knowledge_edges',
         -- gaps
         'gap_retrieval_cases',
         -- feedback

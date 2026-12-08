@@ -37,7 +37,7 @@ func TestReportGapStoreFailureIsRetryableOnlyWhenTransient(t *testing.T) {
 		{&pgconn.PgError{Code: "23514", Message: "AKIA-check"}, "internal_error:"},
 		{errors.New("scan: AKIA-column"), "internal_error:"},
 	} {
-		store := &failingStore{recorder: recorder{Memory: gaps.NewMemory()}, err: tc.err}
+		store := &failingStore{Memory: gaps.NewMemory(), err: tc.err}
 		ctx := context.Background()
 		server := mcpserver.New(mcpserver.Deps{WorkspaceID: "banking-demo", AgentID: "qe", ActorID: "actor-x", Reader: fakeReader{}, Retrieval: fakeReader{}, Gaps: store})
 		left, right := mcp.NewInMemoryTransports()

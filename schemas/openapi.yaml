@@ -1029,7 +1029,7 @@ components:
                   revision: { type: string }
                   section_id: { type: string }
                   heading_path: { type: string }
-                  reason: { type: string }
+                  reason: { type: string, enum: [match, referenced, caveat, related], description: "match: the section matched the query. referenced: a link in matched text leads to it. caveat: it qualifies another item of the bundle. related: graph expansion reached it by a knowledge edge from a matched item; its citation names the edge kind and the seed." }
                   text: { type: string }
                   fence_open: { type: string, description: Line to render before text when it starts inside fenced code. }
                   fence_close: { type: string, description: Line to render after text when it ends inside fenced code. }
@@ -1050,6 +1050,8 @@ components:
                   section_id: { type: string }
                   byte_start: { type: integer }
                   byte_end: { type: integer }
+                  edge_kind: { type: string, enum: [links-to, implements, reads, shares-entity], description: Only on the citation of a related item. The kind of the knowledge edge that led to it. }
+                  seed_uri: { type: string, description: Only on the citation of a related item. The matched item it was reached from. }
             warnings: { type: [array, "null"], items: { type: string } }
             token_budget: { type: integer }
             budget_used: { type: integer }

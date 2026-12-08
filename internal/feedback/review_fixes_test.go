@@ -47,7 +47,7 @@ func TestModelCountersIgnoreRowsReclassifiedMeanwhile(t *testing.T) {
 	r := newRig(t)
 	ctx := t.Context()
 	id := r.submit("agent-a", "kb://fixture/a", "Plain remark about the doc.").ID
-	model := &racingModel{fakeModel: fakeModel{out: feedback.ModelOutput{Kind: feedback.KindDomainCorrection, Scope: feedback.ScopeWorkspace}}}
+	model := &racingModel{out: feedback.ModelOutput{Kind: feedback.KindDomainCorrection, Scope: feedback.ScopeWorkspace}}
 	model.onCall = func() {
 		if _, err := r.store.Dismiss(ctx, r.reviewer("rev-1"), id, "noise", ""); err != nil {
 			t.Error(err)

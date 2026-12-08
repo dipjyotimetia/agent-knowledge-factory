@@ -19,3 +19,4 @@ Start a payment with `PaymentService.InitiatePayment`. The request carries `debt
 
 Every request must set `idempotencyKey`. Reusing a key with a different body fails with `ALREADY_EXISTS`.
 Reusing it with the same body returns the first result.
+See [the retry procedure](/skills/payment-retry/SKILL.md) and [the cap](/payments/payment-limits.md).

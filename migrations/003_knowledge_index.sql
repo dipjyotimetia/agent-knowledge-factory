@@ -86,6 +86,32 @@ CREATE TABLE knowledge_sections (
 -- Release pruning and the embedding purge look rows up by digest.
 CREATE INDEX knowledge_sections_digest ON knowledge_sections (workspace_id, body_digest);
 
+-- Knowledge edges of one indexed revision (ADR 0024), derived by the index
+-- from the approved Git tree (internal/knowledge/graph): links between items,
+-- supersession, and items that make deterministic claims about the same
+-- entity. Like knowledge_sections they hang off the source item's row, so they
+-- follow staging, promotion, rollback and pruning with it. The target is a URI,
+-- not a row: whether it may be served is decided at read time by the same
+-- visibility statement as every other read, never here. A model-proposed claim
+-- never writes a row, and nothing here is read unless graph expansion is on.
+CREATE TABLE knowledge_edges (
+    workspace_id text NOT NULL REFERENCES workspaces (id),
+    knowledge_item_id uuid NOT NULL,
+    ordinal integer NOT NULL CHECK (ordinal BETWEEN 0 AND 9999),
+    kind text NOT NULL CHECK (kind IN ('links-to', 'shares-entity', 'implements', 'reads', 'supersedes')),
+    target_uri text NOT NULL CHECK (length(target_uri) BETWEEN 1 AND 1000),
+    -- The section of the source item the edge was found in, or '' when the
+    -- edge comes from frontmatter or a claim.
+    section_id text NOT NULL DEFAULT '' CHECK (section_id = '' OR section_id ~ '^s[0-9]{1,4}-[a-f0-9]{12}$'),
+    -- For shares-entity: a digest of (domain, entity). Never the text.
+    key_digest text NOT NULL DEFAULT '' CHECK (key_digest ~ '^[a-f0-9]{0,64}$'),
+    CHECK ((kind = 'shares-entity') = (key_digest <> '')),
+    PRIMARY KEY (workspace_id, knowledge_item_id, ordinal),
+    FOREIGN KEY (workspace_id, knowledge_item_id) REFERENCES knowledge_items (workspace_id, id) ON DELETE CASCADE
+);
+CREATE INDEX knowledge_edges_target ON knowledge_edges (workspace_id, target_uri);
+CREATE INDEX knowledge_edges_key ON knowledge_edges (workspace_id, key_digest) WHERE key_digest <> '';
+
 -- A content-addressed cache of embeddings, only ever written when an operator
 -- configured an embedding provider and approved the data policy for it. A row
 -- is valid for one model, one model version and one dimension, and for exactly

@@ -8,6 +8,7 @@ Read **Changed** before upgrading a pre-release installation: several changes re
 
 ### Changed
 
+- Database: `003_knowledge_index.sql` gains the `knowledge_edges` table and `008_row_level_security.sql` puts it under row-level security ([ADR 0024](docs/adr/0024-graph-expansion-retrieval.md)). Recreate a database created from `main` before this change, then re-index so the active release has edges.
 - Database: the baseline migrations `001`, `003`, `005` and `007` were edited in place (audit chain uniqueness, the knowledge index and its section `fence` column, held publication candidates, withdrawal checks). A database created from `main` before this change fails with `migration <file> changed after it was applied`: recreate it. The baseline (`001` to `008`) is frozen from `v0.1.0`.
 - Search index: sections now avoid cutting inside fenced code, and a section id is derived from its ordinal and text, so documents with code fences get new section ids and citations. Re-index with a fresh bootstrap (`kfactory index --bootstrap`; recreating the database, above, needs one anyway), and expect section ids that clients stored earlier to stop resolving.
 - HTTP API and MCP: an agent token without `actor_id` is refused with `403 actor_required` on the gap routes (report and list), as on the experience routes. Config load warns about such a token.
@@ -41,6 +42,7 @@ Read **Changed** before upgrading a pre-release installation: several changes re
 
 ### Added
 
+- Retrieval: graph expansion for `knowledge.context` and `POST /v1/context` ([ADR 0024](docs/adr/0024-graph-expansion-retrieval.md)). The index derives edges from the approved tree, and context assembly can add `related` sections whose citation carries `edge_kind` and `seed_uri`. It is off by default; `SEARCH_GRAPH_WEIGHT`, `SEARCH_GRAPH_DEPTH`, `SEARCH_GRAPH_KINDS` and `SEARCH_GRAPH_MAX_RELATED` turn it on, and lexical mode refuses it. The held-out benchmark did not meet the adoption rule, so turn it on only after the same comparison passes on your own labelled cases. New warnings: `graph-index-incomplete`, `graph-pool-capped`. New lifecycle policy field `graph_stop_entities`.
 - `GET /v1/knowledge` without `uri` lists item metadata of the active release (paged, no body). MCP tools `knowledge.list` and `knowledge.list_gaps` match the REST lists. `GET /v1/gaps` pages with `limit` and `next_cursor`.
 - Gap validation errors name the field and reason (`400 invalid_report` with `field` and `reason` on HTTP; `gap rejected: invalid_report field=... reason=...` on MCP), never the value. MCP tool errors start with a stable code, and `sdk/go/akf` maps each to the REST status.
 - `AKF_LOG_LEVEL` (debug, info, warn, error) for factoryd and factory-worker. The worker and `kfactory` also warn when `AKF_DEV` is on.

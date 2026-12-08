@@ -8,7 +8,7 @@ import (
 	"github.com/jackc/pgx/v5"
 )
 
-var retrievalTables = []string{"knowledge_sections", "knowledge_embeddings"}
+var retrievalTables = []string{"knowledge_sections", "knowledge_edges", "knowledge_embeddings"}
 
 // A fresh install has the retrieval tables under forced row-level security,
 // readable by the app role.

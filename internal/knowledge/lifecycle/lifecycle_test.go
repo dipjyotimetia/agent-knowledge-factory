@@ -278,3 +278,30 @@ func Test33APolicyValidationAndVersion(t *testing.T) {
 		}
 	}
 }
+
+// The graph stop-list (ADR 0024) joins the version only when it is set, so a
+// policy without one keeps the version every earlier release recorded, and
+// it is validated like an entity name.
+func TestGraphStopEntitiesVersionAndValidation(t *testing.T) {
+	base := lifecycle.Policy{Configured: true, DefaultOwner: "o"}
+	const unchanged = "the version of a policy without a stop-list"
+	empty := base
+	empty.GraphStopEntities = []string{}
+	if base.Version() != empty.Version() {
+		t.Fatal(unchanged + " changed")
+	}
+	a, b := base, base
+	a.GraphStopEntities = []string{"Customer", "account"}
+	b.GraphStopEntities = []string{"account", "customer"}
+	if err := a.Prepare(); err != nil {
+		t.Fatal(err)
+	}
+	if a.Version() == base.Version() || a.Version() != b.Version() {
+		t.Fatal("the stop-list is not part of the version, or its order and case are")
+	}
+	bad := base
+	bad.GraphStopEntities = []string{"no spaces allowed"}
+	if err := bad.Prepare(); err == nil {
+		t.Fatal("an invalid stop entity was accepted")
+	}
+}

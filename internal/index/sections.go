@@ -4,9 +4,12 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"slices"
+	"strconv"
 	"strings"
 	"time"
 
+	"github.com/dipjyotimetia/agent-knowledge-factory/internal/knowledge/graph"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/knowledge/sections"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/policy"
 	"github.com/jackc/pgx/v5"
@@ -56,9 +59,17 @@ type SectionQuery struct {
 	// Probe runs the availability, revision and session checks and reads no rows.
 	Probe bool
 	// Mode is "match" (default), "refs" (the first sections of the URIs),
-	// "caveats" (caveat sections of the URIs) or "all" (every visible section).
+	// "caveats" (caveat sections of the URIs), "all" (every visible section)
+	// or "neighbours" (sections of the items the edges of the URIs lead to,
+	// ADR 0024).
 	Mode string
 	URIs []string
+	// Kinds are the edge kinds a neighbours read follows. Supersedes is never
+	// followed, whatever is asked.
+	Kinds []string
+	// Depth is the number of hops of a neighbours read: 1, or 2 when the
+	// operator enabled it. Anything else is 1.
+	Depth int
 	// QueryVector is set by the vector fusion path. When its length is
 	// ANNDimension the nearest neighbours are read from the pgvector index.
 	QueryVector []float32
@@ -89,6 +100,18 @@ type SectionHit struct {
 	// SectionMatched counts query terms found in the section itself, not only
 	// in the item's title.
 	SectionMatched int
+	// Via lists the edge paths a neighbours read reached this item by. It is
+	// empty for every other mode.
+	Via []Via
+}
+
+// Via is one path from a seed item to a neighbour: the seed, the section of
+// the seed the first edge was found in ("" when it came from frontmatter or a
+// claim) and the edge kind of each hop.
+type Via struct {
+	Seed        string
+	SeedSection string
+	Kinds       []string
 }
 
 // Conflict is an open claim conflict that names an item. Only its identity and
@@ -107,6 +130,10 @@ type SectionPool struct {
 	Hits      []SectionHit
 	Saturated bool
 	Conflicts []Conflict
+	// EdgesIndexed is set by a neighbours read when the revision has at least
+	// one knowledge edge. A revision indexed before edges existed has none,
+	// and expansion then reports graph-index-incomplete.
+	EdgesIndexed bool
 }
 
 const caveatHeadings = `(caveat|limitation|warning|exception|known issue|do not|must not|deprecat)`
@@ -125,7 +152,16 @@ const caveatHeadings = `(caveat|limitation|warning|exception|known issue|do not|
 // leakproof, so PostgreSQL does not use a GIN index for them on the app role:
 // this statement reads the release's sections, and the stored vectors are what
 // keep that read cheap (ADR 0018).
-var sectionFromSQL = `
+var sectionFromSQL = sectionFrom(uriFilterSQL)
+
+// uriFilterSQL restricts a section read to the URIs of $14 when any are given.
+const uriFilterSQL = `
+	  AND (cardinality($14::text[]) = 0 OR ki.uri = ANY($14::text[]))`
+
+// sectionFrom is the visibility statement with filter as its URI restriction.
+// Every reader but the neighbour read uses uriFilterSQL.
+func sectionFrom(filter string) string {
+	return `
 	FROM knowledge_items ki
 	JOIN knowledge_search_index si ON (ki.workspace_id,ki.id) = (si.workspace_id,si.knowledge_item_id)
 	JOIN scope ON scope.sha = si.git_sha AND ki.git_sha = scope.sha
@@ -149,10 +185,10 @@ var sectionFromSQL = `
 	  AND si.approved = true AND ki.approved = true
 	  AND si.status = 'stable' AND ki.status = 'stable'
 	  AND ($2 <> 'published' OR (coalesce(si.superseded_by, '') = '' AND coalesce(ki.superseded_by, '') = ''))` +
-	itemServedSQL(11) + `
+		itemServedSQL(11) + `
 	  AND (cardinality($7::text[]) = 0 OR ki.item_type = ANY($7::text[]))
-	  AND ($12::text = '' OR coalesce(ki.metadata->'lifecycle'->>'domain', ki.metadata->'data_access'->>'domain', '') = $12::text)
-	  AND (cardinality($14::text[]) = 0 OR ki.uri = ANY($14::text[]))
+	  AND ($12::text = '' OR coalesce(ki.metadata->'lifecycle'->>'domain', ki.metadata->'data_access'->>'domain', '') = $12::text)` +
+		filter + `
 	  AND (CASE $16::text
 	        WHEN 'match' THEN (sec.mdoc @@ m.tsq OR ki.title % $15 OR EXISTS (
 	          SELECT 1 FROM unnest($10::text[]) AS ident,
@@ -161,6 +197,7 @@ var sectionFromSQL = `
 	        WHEN 'all' THEN true
 	        WHEN 'refs' THEN sec.ordinal < 3
 	        ELSE sec.heading_path ~* '` + caveatHeadings + `' END)`
+}
 
 var sectionPoolSQL = `
 	SELECT p.uri, p.title, p.description, p.git_sha, p.path, p.item_type, p.trust_tier, p.stale, p.warnings, p.metadata, p.last_reviewed_at,
@@ -188,6 +225,128 @@ const sectionConflictSQL = `
 	  AND scope.release_id IS NOT NULL AND c.last_release_id = scope.release_id
 	ORDER BY c.id`
 
+// NeighbourPool bounds the sections one neighbours read returns.
+const NeighbourPool = 50
+
+// neighbourFanout bounds the edges followed out of one item in one hop, so a
+// very common entity key cannot fan a read out without bound.
+const neighbourFanout = 64
+
+// neighbourTimeout is the transaction-local statement_timeout of a
+// neighbours read. A fan-out the row bounds do not catch fails that one read
+// instead of holding the snapshot.
+const neighbourTimeout = "5s"
+
+// neighbourWalkSQL finds the neighbours of the seed items $14 in the revision
+// in scope. It follows the edge kinds $17 for at most $18 hops (1 or 2):
+// stored edges by target URI, and shares-entity through the other items of
+// the same revision that carry the same key digest. Supersedes is never
+// followed. Every hop lands on an item of the same revision that passes the
+// same approval, stability, supersession and itemServedSQL checks as any read,
+// so a second hop never passes through an item that may not be served. A step
+// to a URI already on the path is not taken (cycle guard). Seeds are never
+// their own neighbours. The LATERAL subqueries fix the join order (a walk row,
+// then its edges, then the target item by its unique key), so a revision
+// whose statistics are not yet gathered cannot be planned as a scan of all
+// its items per edge.
+var neighbourWalkSQL = `
+	, seeds AS (
+		SELECT ki.id, ki.uri FROM knowledge_items ki, scope
+		WHERE ki.workspace_id = $1 AND ki.git_sha = scope.sha AND ki.uri = ANY($14::text[])
+	), walk AS (
+		SELECT s.id, s.uri, s.uri AS seed, ''::text AS seed_section, ARRAY[]::text[] AS kinds, 0 AS depth, ARRAY[s.uri] AS path
+		FROM seeds s
+		UNION ALL
+		SELECT ki.id, ki.uri, w.seed, CASE WHEN w.depth = 0 THEN x.section_id ELSE w.seed_section END,
+		       w.kinds || x.kind, w.depth + 1, w.path || ki.uri
+		FROM walk w
+		CROSS JOIN scope
+		CROSS JOIN LATERAL (
+			SELECT y.kind, y.uri, y.section_id FROM (
+				SELECT e.kind, e.target_uri AS uri, e.section_id, e.ordinal
+				FROM knowledge_edges e
+				WHERE e.workspace_id = $1 AND e.knowledge_item_id = w.id
+				  AND e.kind = ANY($17::text[]) AND e.kind NOT IN ('shares-entity', 'supersedes')
+				UNION ALL
+				SELECT 'shares-entity', o.uri, '', 10000
+				FROM knowledge_edges e
+				CROSS JOIN LATERAL (
+					SELECT e2.knowledge_item_id FROM knowledge_edges e2
+					WHERE e2.workspace_id = e.workspace_id AND e2.key_digest = e.key_digest
+					  AND e2.kind = 'shares-entity' AND e2.knowledge_item_id <> e.knowledge_item_id
+					OFFSET 0 -- keeps the join order: edges of this item first
+				) e2
+				CROSS JOIN LATERAL (
+					SELECT o.uri FROM knowledge_items o
+					WHERE o.workspace_id = $1 AND o.id = e2.knowledge_item_id AND o.git_sha = scope.sha
+					LIMIT 1
+				) o
+				WHERE e.workspace_id = $1 AND e.knowledge_item_id = w.id AND e.kind = 'shares-entity'
+				  AND 'shares-entity' = ANY($17::text[])
+			) y
+			WHERE NOT (y.uri = ANY(w.path))
+			ORDER BY y.ordinal, y.uri
+			LIMIT ` + strconv.Itoa(neighbourFanout) + `
+		) x
+		CROSS JOIN LATERAL (
+			SELECT ki.id, ki.uri FROM knowledge_items ki
+			WHERE ki.workspace_id = $1 AND ki.git_sha = scope.sha AND ki.uri = x.uri
+			  AND ki.approved = true AND ki.status = 'stable'
+			  AND ($2 <> 'published' OR coalesce(ki.superseded_by, '') = '')` + itemServedSQL(11) + `
+			LIMIT 1
+		) ki
+		WHERE w.depth < $18::int
+	), nb AS (
+		SELECT w.uri, array_agg(w.seed ORDER BY w.seed, w.seed_section, w.kinds) AS seeds,
+		       array_agg(w.seed_section ORDER BY w.seed, w.seed_section, w.kinds) AS seed_sections,
+		       array_agg(array_to_string(w.kinds, ',') ORDER BY w.seed, w.seed_section, w.kinds) AS kinds
+		FROM walk w
+		WHERE w.depth >= 1 AND NOT (w.uri = ANY($14::text[]))
+		GROUP BY w.uri
+	)`
+
+// neighbourFilterSQL keeps the sections of neighbour items: the first section
+// of each, and any section that matches the query text.
+const neighbourFilterSQL = `
+	  AND ki.uri IN (SELECT uri FROM nb)
+	  AND (sec.ordinal = 0 OR sec.mdoc @@ m.tsq)`
+
+// sectionNeighbourSQL reads the neighbour sections through the one
+// visibility statement, with the same features as sectionPoolSQL and the
+// paths each item was reached by. First sections come first, then matches.
+var sectionNeighbourSQL = neighbourWalkSQL + `
+	SELECT p.uri, p.title, p.description, p.git_sha, p.path, p.item_type, p.trust_tier, p.stale, p.warnings, p.metadata, p.last_reviewed_at,
+	       p.ordinal, p.section_id, p.heading_path, p.body, p.body_digest, p.byte_start, p.byte_end, p.legacy, p.fence, p.lex, p.tsim, p.idents,
+	       (SELECT count(*) FROM unnest($13::text[]) AS t WHERE numnode(to_tsquery(get_current_ts_config(), t)) > 0)::int,
+	       (SELECT count(*) FROM unnest($13::text[]) AS t WHERE numnode(to_tsquery(get_current_ts_config(), t)) > 0 AND p.mdoc @@ to_tsquery(get_current_ts_config(), t))::int,
+	       (SELECT count(*) FROM unnest($13::text[]) AS t WHERE numnode(to_tsquery(get_current_ts_config(), t)) > 0 AND p.sdoc @@ to_tsquery(get_current_ts_config(), t))::int,
+	       nb.seeds, nb.seed_sections, nb.kinds
+	FROM (
+		SELECT ki.uri, ki.title, ki.description, ki.git_sha, ki.path, ki.item_type, ki.trust_tier, ki.stale, ki.warnings, ki.metadata, ki.last_reviewed_at,
+		       sec.ordinal, sec.section_id, sec.heading_path, sec.body, sec.body_digest, sec.byte_start, sec.byte_end, sec.legacy, sec.fence,
+		       sec.mdoc, sec.sdoc,
+		       coalesce(ts_rank_cd('{0.1,0.2,0.4,1.0}'::float4[], sec.mdoc, m.tsq, 32), 0)::float8 AS lex,
+		       similarity(ki.title, $15::text)::float8 AS tsim,
+		       m.idents::int AS idents
+` + sectionFrom(neighbourFilterSQL) + `
+		ORDER BY (sec.ordinal = 0) DESC, lex DESC, ki.uri, sec.ordinal
+		LIMIT $9
+	) p
+	JOIN nb ON nb.uri = p.uri
+	ORDER BY (p.ordinal = 0) DESC, p.lex DESC, p.uri, p.ordinal`
+
+// neighbourKinds is the edge kinds a neighbours read may follow: those asked
+// for, without supersedes, in a stable order.
+func neighbourKinds(asked []string) []string {
+	out := []string{}
+	for _, k := range graph.Kinds {
+		if k != graph.KindSupersedes && slices.Contains(asked, k) {
+			out = append(out, k)
+		}
+	}
+	return out
+}
+
 // sectionPool reads the visible sections for q. It is the only place section
 // retrieval touches the database, so every reader goes through the same gates.
 func (s *Service) sectionPool(ctx context.Context, scope readScope, q SectionQuery) (SectionPool, error) {
@@ -197,6 +356,14 @@ func (s *Service) sectionPool(ctx context.Context, scope readScope, q SectionQue
 	}
 	if q.Pool <= 0 || q.Pool > 500 {
 		q.Pool = 100
+	}
+	neighbours := q.Mode == "neighbours"
+	kinds, depth := neighbourKinds(q.Kinds), 1
+	if neighbours {
+		q.Pool = min(q.Pool, NeighbourPool)
+		if q.Depth == 2 {
+			depth = 2
+		}
 	}
 	types, uris, terms, idents := nonNil(q.Types), nonNil(q.URIs), nonNil(q.Terms), nonNil(q.Idents)
 	err := s.DB.WithWorkspaceRead(ctx, scope.workspace, func(ctx context.Context, tx pgx.Tx) error {
@@ -217,8 +384,26 @@ func (s *Service) sectionPool(ctx context.Context, scope readScope, q SectionQue
 		if _, err := tx.Exec(ctx, `SELECT set_config('pg_trgm.similarity_threshold','0.2',true)`); err != nil {
 			return err
 		}
-		rows, err := tx.Query(ctx, readScopeSQL+sectionPoolSQL,
-			append(scope.args(), types, q.Tsquery, q.Pool, idents, s.now(), q.Domain, terms, uris, q.Text, q.Mode)...)
+		statement := readScopeSQL + sectionPoolSQL
+		args := append(scope.args(), types, q.Tsquery, q.Pool, idents, s.now(), q.Domain, terms, uris, q.Text, q.Mode)
+		if neighbours {
+			if len(uris) == 0 || len(kinds) == 0 {
+				return nil
+			}
+			if err := tx.QueryRow(ctx, readScopeSQL+`SELECT EXISTS (SELECT 1 FROM knowledge_items ki
+				JOIN knowledge_edges e ON (e.workspace_id, e.knowledge_item_id) = (ki.workspace_id, ki.id), scope
+				WHERE ki.workspace_id = $1 AND ki.git_sha = scope.sha)`, scope.args()...).Scan(&pool.EdgesIndexed); err != nil {
+				return err
+			}
+			if _, err := tx.Exec(ctx, `SELECT set_config('statement_timeout', $1, true)`, neighbourTimeout); err != nil {
+				return err
+			}
+			// The section filter is in neighbourFilterSQL; mode "all" lets it decide.
+			args[15] = "all"
+			statement = strings.Replace(readScopeSQL, "WITH scope", "WITH RECURSIVE scope", 1) + sectionNeighbourSQL
+			args = append(args, kinds, depth)
+		}
+		rows, err := tx.Query(ctx, statement, args...)
 		if err != nil {
 			return err
 		}
@@ -229,11 +414,17 @@ func (s *Service) sectionPool(ctx context.Context, scope readScope, q SectionQue
 			var h SectionHit
 			var warnings, meta []byte
 			var reviewed *time.Time
-			if err := rows.Scan(&h.URI, &h.Title, &h.Description, &h.Revision, &h.Path, &h.ItemType, &h.TrustTier, &h.Stale, &warnings, &meta, &reviewed,
+			dest := []any{&h.URI, &h.Title, &h.Description, &h.Revision, &h.Path, &h.ItemType, &h.TrustTier, &h.Stale, &warnings, &meta, &reviewed,
 				&h.Ordinal, &h.SectionID, &h.HeadingPath, &h.Text, &h.BodyDigest, &h.ByteStart, &h.ByteEnd, &h.Legacy, &h.Fence,
-				&h.Lex, &h.TitleSim, &h.Idents, &h.TermsTotal, &h.TermsMatched, &h.SectionMatched); err != nil {
+				&h.Lex, &h.TitleSim, &h.Idents, &h.TermsTotal, &h.TermsMatched, &h.SectionMatched}
+			var seeds, seedSections, hops []string
+			if neighbours {
+				dest = append(dest, &seeds, &seedSections, &hops)
+			}
+			if err := rows.Scan(dest...); err != nil {
 				return err
 			}
+			h.Via = viaPaths(seeds, seedSections, hops)
 			if h.Revision != info.SHA {
 				return ErrRevisionChanged
 			}
@@ -369,6 +560,25 @@ func (s *Service) enter(ctx context.Context, tx pgx.Tx, scope readScope) (Releas
 	return info, true, nil
 }
 
+// viaPaths rebuilds the paths of a neighbour from the parallel arrays the
+// statement aggregates, without repeats, in the statement's order.
+func viaPaths(seeds, seedSections, hops []string) []Via {
+	var out []Via
+	seen := map[string]bool{}
+	for i := range seeds {
+		if i >= len(seedSections) || i >= len(hops) {
+			break
+		}
+		key := seeds[i] + "\n" + seedSections[i] + "\n" + hops[i]
+		if seen[key] || hops[i] == "" {
+			continue
+		}
+		seen[key] = true
+		out = append(out, Via{Seed: seeds[i], SeedSection: seedSections[i], Kinds: strings.Split(hops[i], ",")})
+	}
+	return out
+}
+
 func nonNil(in []string) []string {
 	if in == nil {
 		return []string{}
@@ -434,3 +644,25 @@ func (r PublishedReader) PolicyVersion() string { return r.service.PolicyVersion
 
 // PolicyVersion is the lifecycle and authority policy version of the reader.
 func (r EvaluationReader) PolicyVersion() string { return r.service.PolicyVersion() }
+
+// insertEdges writes the knowledge edges of one item (ADR 0024). They hang
+// off the item row like its sections, so they are staged, promoted, rolled
+// back and pruned with it. Only URIs, section ids and key digests are stored.
+func insertEdges(ctx context.Context, tx pgx.Tx, workspace string, itemID any, edges []graph.Edge) error {
+	if len(edges) == 0 {
+		return nil
+	}
+	batch := &pgx.Batch{}
+	for _, e := range edges {
+		batch.Queue(`INSERT INTO knowledge_edges (workspace_id, knowledge_item_id, ordinal, kind, target_uri, section_id, key_digest)
+			VALUES ($1, $2, $3, $4, $5, $6, $7)`, workspace, itemID, e.Ordinal, e.Kind, e.Target, e.SectionID, e.KeyDigest)
+	}
+	results := tx.SendBatch(ctx, batch)
+	for range edges {
+		if _, err := results.Exec(); err != nil {
+			_ = results.Close()
+			return err
+		}
+	}
+	return results.Close()
+}

@@ -403,7 +403,7 @@ func (m *Memory) PullRequest(_ context.Context, number int) (PullRequest, error)
 	if !ok {
 		return PullRequest{}, errors.New("fixture PR missing")
 	}
-	result := PullRequest{Result: Result{Number: number, Branch: pr.branch, HeadSHA: pr.head}, BaseSHA: pr.base, MergeSHA: pr.merge, State: "open"}
+	result := PullRequest{Number: number, Branch: pr.branch, HeadSHA: pr.head, BaseSHA: pr.base, MergeSHA: pr.merge, State: "open"}
 	if pr.merged {
 		result.State = "closed"
 	}

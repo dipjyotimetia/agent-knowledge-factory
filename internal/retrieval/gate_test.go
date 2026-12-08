@@ -61,7 +61,7 @@ func Test34DGateDetectsNewDeletedAndReorderedDocuments(t *testing.T) {
 		return rep
 	}
 	baseline := run(retrieval.EvaluationSource(svc.BaselineForEvaluation(r.ws, releaseID, sha)))
-	if baseline.All.Answerable != 31 || baseline.All.NoAnswer != 8 || baseline.Cases != 39 {
+	if baseline.All.Answerable != 41 || baseline.All.NoAnswer != 8 || baseline.Cases != 49 {
 		t.Fatalf("denominators: %+v", baseline.All)
 	}
 	files := corpusFiles(t, corpus)
@@ -111,8 +111,8 @@ func Test34DGateDetectsNewDeletedAndReorderedDocuments(t *testing.T) {
 	// the citation spans, and does not change which pages are returned, so the
 	// gate does not call it a regression.
 	reordered := candidate(func(f map[string]string) {
-		f["events/movement-lifecycle.md"] = strings.Replace(f["events/movement-lifecycle.md"], "# Contract\n\nTopic `movement-lifecycle-v1` is produced by the transactions-service outbox.\nEach record is one state change of one movement.\n\n", "", 1)
-		f["events/movement-lifecycle.md"] += "\n# Contract\n\nTopic `movement-lifecycle-v1` is produced by the transactions-service outbox.\nEach record is one state change of one movement.\n"
+		f["events/movement-lifecycle.md"] = strings.Replace(f["events/movement-lifecycle.md"], "# Contract\n\nTopic `movement-lifecycle-v1` is produced by the transactions-service outbox.\nEach record is one state change of one movement.\nSee [the field list](/events/movement-fields.md) and [dead letters](/events/dead-letter.md).\n\n", "", 1)
+		f["events/movement-lifecycle.md"] += "\n# Contract\n\nTopic `movement-lifecycle-v1` is produced by the transactions-service outbox.\nEach record is one state change of one movement.\nSee [the field list](/events/movement-fields.md) and [dead letters](/events/dead-letter.md).\n"
 	})
 	var changedSections bool
 	for i, q := range reordered.Queries {

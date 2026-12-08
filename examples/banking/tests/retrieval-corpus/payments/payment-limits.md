@@ -14,7 +14,7 @@ verified: { by: "human:seed", at: "2026-10-02T00:00:00Z" }
 
 # Limits
 
-The daily payment limit is 10,000 AUD for the retail tier and 250,000 AUD for the business tier.
+The daily payment limit is 10,000 AUD for the retail tier and 250,000 AUD for the business tier. See [customer tiers](/accounts/kyc-tiers.md).
 
 # Caveats
 

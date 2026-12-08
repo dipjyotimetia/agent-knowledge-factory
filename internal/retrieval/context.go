@@ -75,7 +75,8 @@ func (e Engine) Context(ctx context.Context, src Source, req ContextRequest) (Co
 		b.Warnings = appendUnique(b.Warnings, w)
 	}
 	a := &assembler{bundle: b, budget: req.TokenBudget, conflicts: r.conflicts, seen: map[string]bool{}, perItem: map[string]int{},
-		caveated: map[string]bool{}, paths: map[string]string{}, base: append([]string(nil), b.Warnings...)}
+		caveated: map[string]bool{}, paths: map[string]string{}, base: append([]string(nil), b.Warnings...),
+		via: map[string]index.Via{}, related: map[string]bool{}}
 	// Counters and the status are priced at their widest, so the final values
 	// can only be smaller than what every addition was checked against.
 	a.bundle.BudgetUsed, a.bundle.OmittedCount, a.bundle.Status = req.TokenBudget, 9999, widestStatus
@@ -101,6 +102,11 @@ func (e Engine) Context(ctx context.Context, src Source, req ContextRequest) (Co
 		}
 		if err := a.considerWithCaveats(ctx, caveats, c.hit, ReasonMatch); err != nil {
 			return ContextBundle{}, fmt.Errorf("assemble context: %w", err)
+		}
+	}
+	if e.config().Graph.on() {
+		if err := e.expand(ctx, src, a, r, req, candidates); err != nil {
+			return ContextBundle{}, fmt.Errorf("context graph expansion: %w", err)
 		}
 	}
 	if err := e.references(ctx, src, a, req); err != nil {
@@ -261,6 +267,10 @@ type assembler struct {
 	sets []int
 	// base is the bundle's warnings before any item was added.
 	base []string
+	// via is the edge path of each related section, by (uri, section), and
+	// related the items graph expansion added.
+	via     map[string]index.Via
+	related map[string]bool
 }
 
 // widestStatus is the longest status a bundle with items can end with. Every
@@ -308,7 +318,7 @@ func (a *assembler) consider(h index.SectionHit, reason string, caveats []index.
 		// Already in the bundle, for example as the caveat of a better section.
 		return
 	}
-	if (reason == ReasonMatch && a.perItem[h.URI] >= maxPerItem) || a.overlaps(h.Text) {
+	if ((reason == ReasonMatch || reason == ReasonRelated) && a.perItem[h.URI] >= maxPerItem) || a.overlaps(h.Text) {
 		a.omitted++
 		return
 	}
@@ -336,8 +346,11 @@ func (a *assembler) consider(h index.SectionHit, reason string, caveats []index.
 		a.paths[s.URI] = s.Path
 		a.shingles = append(a.shingles, shingle(s.Text))
 	}
-	if reason == ReasonMatch {
+	if reason == ReasonMatch || reason == ReasonRelated {
 		a.perItem[h.URI]++
+	}
+	if reason == ReasonRelated {
+		a.related[h.URI] = true
 	}
 	a.caveated[h.URI] = true
 }
@@ -351,6 +364,9 @@ func (a *assembler) extend(set []index.SectionHit, reasons []string) (ContextBun
 	for i, s := range set {
 		it := a.item(s, reasons[i])
 		cite := Citation{ID: fmt.Sprintf("c%d", len(next.Items)+1), URI: s.URI, ReleaseSHA: s.Revision, SectionID: s.SectionID, ByteStart: s.ByteStart, ByteEnd: s.ByteEnd}
+		if v, ok := a.via[s.URI+"#"+s.SectionID]; ok && reasons[i] == ReasonRelated && len(v.Kinds) > 0 {
+			cite.EdgeKind, cite.SeedURI = v.Kinds[len(v.Kinds)-1], v.Seed
+		}
 		it.Citation = cite.ID
 		next.Items = append(next.Items, it)
 		next.Citations = append(next.Citations, cite)
@@ -439,7 +455,9 @@ func (e Engine) references(ctx context.Context, src Source, a *assembler, req Co
 		have[en.item.URI] = true
 	}
 	for _, en := range a.entries {
-		if en.item.Reason == ReasonReferenced {
+		// Links are followed from what matched, not from what a link or an
+		// edge brought in, so each stays one hop.
+		if en.item.Reason == ReasonReferenced || en.item.Reason == ReasonRelated {
 			continue
 		}
 		prefix, dir, ok := uriBase(en.item.URI, a.paths[en.item.URI])

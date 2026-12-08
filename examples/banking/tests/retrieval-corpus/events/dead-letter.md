@@ -18,6 +18,7 @@ A record that fails decoding three times is written to `movement-lifecycle-v1.dl
 # Replay
 
 Fix the consumer, then replay the dead-letter topic into the main topic in order.
+If the topic keeps growing, follow [escalation](/platform/oncall-runbook.md).
 
 # Caveats
 

@@ -23,7 +23,7 @@ Set `SEARCH_MODE` on every process. An unknown value stops the process with `unk
 | `sections` | Section ranking: heading and title weighting, exact symbol matches, a coverage threshold that lets a query find nothing, `task_kind` as a ranking hint. `knowledge.context` always uses section ranking whatever the mode. |
 | `vector`, `hybrid-rrf` | Section ranking fused with cosine over cached embeddings by reciprocal rank fusion (k = 60). Opt-in. Lexical stays the default until a held-out gain. |
 
-Other variables: `SEARCH_SECTION_BYTES` (index-time section size, 256 to 16384, default 2048), `SEARCH_MIN_COVERAGE` (0 to 1, default 0.5), `SEARCH_VECTOR_STRICT=1`, `SEARCH_TEXT_SEARCH_CONFIG` (see below), `SEARCH_FRESHNESS_WEIGHT` and `SEARCH_AUTHORITY_WEIGHT` (0 to 10, default 0).
+Other variables: `SEARCH_SECTION_BYTES` (index-time section size, 256 to 16384, default 2048), `SEARCH_MIN_COVERAGE` (0 to 1, default 0.5), `SEARCH_VECTOR_STRICT=1`, `SEARCH_TEXT_SEARCH_CONFIG` (see below), `SEARCH_FRESHNESS_WEIGHT` and `SEARCH_AUTHORITY_WEIGHT` (0 to 10, default 0), and the graph expansion variables below.
 
 ### Text-search configuration (`retrieval.text_search_config`)
 
@@ -42,6 +42,21 @@ A non-default configuration is part of `Config.Digest()` and of the release-gate
 `SEARCH_FRESHNESS_WEIGHT` adds `weight * 1/(1+days/90)` since the item's newest human review (0 when none is recorded). `SEARCH_AUTHORITY_WEIGHT` adds `weight * tier`, where human-reviewed is 1, machine-confirmed is 0.5 and anything else is 0. They apply to section ranking (`sections`, `vector`, `hybrid-rrf` and `knowledge.context`), not to the whole-item `lexical` mode. They only reorder sections that are already eligible. At the default of 0 they are left out of the configuration digest. Measure on your own benchmark before you raise them.
 
 `retrieval.Config.ID()` is a log-safe identifier of the ranking (`kf34-sections-v1/<mode>/<digest12>`). The whole configuration, including weights, is in `Config.Digest()`. The release gate binds it into the evaluator digest of a receipt (`retrieval-v3/...`) for every mode, `lexical` included.
+
+### Graph expansion (ADR 0024)
+
+`knowledge.context` can add items that the selected matches link to or share a contract entity with. It is **off by default** and applies to context assembly only: search and the release gate's search phase are unchanged. On the repository benchmark it raised recall but lowered the bundle precision proxy, so it did not pass the ADR 0024 adoption rule (see [Benchmark](#benchmark)). Turn it on for a workspace only after the same comparison on that workspace's own labelled cases passes.
+
+| Variable | Meaning |
+|---|---|
+| `SEARCH_GRAPH_WEIGHT` | Above 0 turns expansion on (0 to 10, default 0). A related section scores `weight * max over paths(seed score * product of kind weights)`, plus its own section score when it is eligible on its own. |
+| `SEARCH_GRAPH_KINDS` | `kind=weight,...` with weights 0 to 1; a bare kind means 1. Kinds are `links-to`, `implements`, `reads` and `shares-entity`. Default `links-to=1,implements=1,reads=1,shares-entity=0.5`. `supersedes` is stored but never followed and is refused here. |
+| `SEARCH_GRAPH_DEPTH` | 1 (default) or 2 hops. Every intermediate item must itself be served. |
+| `SEARCH_GRAPH_MAX_RELATED` | Most related items added per bundle, 0 to 8 (0 means the context section limit). |
+
+Expansion is refused in `lexical` mode, because it extends a section ranking. Edges are derived at index time from the approved tree (`knowledge_edges`, at most 64 per item; extra edges are dropped with a log warning) and staged, promoted and pruned with the release. Claims extracted by a model make no edge. `lifecycle.graph_stop_entities` lists entity names, such as a shared `Money` type, that are too common to relate items by; it is part of the lifecycle policy version, so changing it needs a reindex.
+
+Neighbours are read after all matches, through the same visibility statement as every other read, in the same snapshot, at most 50 rows per request, a fan-out of 64 edges per item per hop and a 5 second statement timeout. A related item has `reason: related` and its citation carries `edge_kind` (the kind of the last hop) and `seed_uri` (the matched item it was reached from). Warnings: `graph-index-incomplete` (the release has no edges, for example one indexed before edges existed; republish to fix) and `graph-pool-capped` (the 50-row read was full). At weight 0 the graph block is left out of `Config.Digest()` and bundles are byte-identical to a build without expansion (`TestGraphOffIsByteIdentical`).
 
 ### How a section is ranked
 
@@ -65,8 +80,8 @@ Input is `query`, `type`, `limit`, `domain`, `task_kind` (`answer`, `procedure`,
 
 Returns a `ContextBundle`: `release_sha`, `release_id`, `release_session_id`, `policy_version`, `ranking_version`, `mode`, `status`, `untrusted_content` (always true), `notice`, `items[]`, `citations[]`, `warnings[]`, `token_budget`, `budget_used`, `estimator` and `omitted_count`.
 
-- Each item is a whole section: `uri`, `type`, `title`, `revision`, `section_id`, `heading_path`, `text`, `source_refs`, `trust_tier`, `stale`, `last_reviewed`, `warnings`, a `citation` id and a `reason` (`match`, `referenced` or `caveat`). A data-access item carries its typed `data_access` contract, which describes access and was not executed.
-- A citation is `{id, uri, release_sha, section_id, byte_start, byte_end}`. `text` is exactly bytes `byte_start` to `byte_end` of the item body at that revision. Sections are cut outside fenced code where they can be. A code block larger than a section is cut at line boundaries, and an item whose text starts or ends inside it carries `fence_open` (the opening fence line, with its info string) and `fence_close`: render them before and after `text` for balanced Markdown. `text` itself is never altered. `uri` and `release_sha` are the shape of an experience `knowledge_refs` entry, and `ContextBundle.KnowledgeRefs()` returns them.
+- Each item is a whole section: `uri`, `type`, `title`, `revision`, `section_id`, `heading_path`, `text`, `source_refs`, `trust_tier`, `stale`, `last_reviewed`, `warnings`, a `citation` id and a `reason` (`match`, `referenced`, `caveat`, or `related` when graph expansion is on). A data-access item carries its typed `data_access` contract, which describes access and was not executed.
+- A citation is `{id, uri, release_sha, section_id, byte_start, byte_end}`, plus `edge_kind` and `seed_uri` on a `related` item. `text` is exactly bytes `byte_start` to `byte_end` of the item body at that revision. Sections are cut outside fenced code where they can be. A code block larger than a section is cut at line boundaries, and an item whose text starts or ends inside it carries `fence_open` (the opening fence line, with its info string) and `fence_close`: render them before and after `text` for balanced Markdown. `text` itself is never altered. `uri` and `release_sha` are the shape of an experience `knowledge_refs` entry, and `ContextBundle.KnowledgeRefs()` returns them.
 - The budget is an estimate, not a tokenizer: `utf8-bytes/3`, rounded up per bundle, which over-counts English prose and code. `budget_used` is the estimate of the serialised bundle, citations, warnings and envelope included, and never exceeds `token_budget` (256 to 8000, default 2000). Sections are never cut: one that does not fit is skipped and counted in `omitted_count`.
 - Advice is not returned without its caveat. The sections of an item whose heading names a caveat, limitation, warning, exception or similar are fetched with it, for every item that contributes a fragment (a referenced skill or data-access page included), in rank order and in batches. If they do not fit in the budget, the advice section is skipped too. An item whose caveat sections exceed what one read returns (500) is left out and named in a `caveats-incomplete:<uri>` warning. Caveats are looked up only for a section that still fits the remaining budget on its own, so a full bundle stops reading them; a section that cannot fit is left out without a lookup (and so without a `caveats-incomplete` warning). A request makes at most one caveat read per 10 candidates that fit on their own (at most 10 for the 100 candidates considered), plus one single-item retry per item in a batch that hits the 500-row bound. Item warnings (`stale`, `review-overdue`, `contract-review-overdue`, `open-conflict`, `instruction-like-text`, `sections-not-indexed`) travel with the text and are priced into the budget.
 - Text that repeats another selected section (word four-gram overlap of 0.8 or more) is omitted once. Links in selected text to skills and data-access contracts of the same release are followed (at most 8), and those items appear once with reason `referenced`.
@@ -81,7 +96,7 @@ Errors use the standard `{code, message, request_id}` shape with a stable `code`
 
 ## Benchmark
 
-`examples/banking/tests/retrieval-cases.json` holds 39 synthetic labelled queries over `examples/banking/tests/retrieval-corpus` (identifier 10, paraphrase 8, ambiguous 5, no-answer 6, stale or forbidden 5, multi-domain 5; 19 held-out). Each case has relevant URIs, forbidden URIs and an `expect_text` for answer support, which is reported apart from ranking. The golden labels never reach the curator prompt.
+`examples/banking/tests/retrieval-cases.json` holds 49 synthetic labelled queries over `examples/banking/tests/retrieval-corpus` (identifier 10, paraphrase 8, ambiguous 5, no-answer 6, stale or forbidden 5, multi-domain 5, relational 10; 24 held-out). A relational case (ADR 0024) needs a second page that shares few words with the query and is linked from a page that matches it; the kind is optional in other datasets. Each case has relevant URIs, forbidden URIs and an `expect_text` for answer support, which is reported apart from ranking. The golden labels never reach the curator prompt.
 
 ```bash
 export AKF_TEST_ADMIN_DSN=... AKF_TEST_APP_DSN=...
@@ -91,18 +106,29 @@ AKF_BENCH_OUT=/tmp/retrieval-report.json go test ./internal/retrieval -run '^Tes
 
 The JSON has every query's metrics (`hits`, `relevant`, `considered`, `first_rank`, results, section ids, forbidden returned) and both denominators. Precision@k divides by the results returned within the top k. No-answer cases are counted apart (`no_answer`) and are excluded from precision, recall, MRR and nDCG, which use the `answerable` denominator.
 
-Measured on 2026-11-30 on an arm64 laptop against a local PostgreSQL, k = 5, indexed and read at the fixed clock 2026-11-30:
+Measured on 2026-12-08 in a 4-core amd64 container against a local PostgreSQL 16, k = 5, indexed and read at the fixed clock 2026-11-30. The relational cases and the cross-links they rely on were added on that day, so these numbers are not comparable with earlier ones.
 
 | Mode | Split | Answerable + no-answer | P@5 | R@5 | MRR | nDCG@5 | Critical R@5 | No-answer false positives | Forbidden returned | p50 / p95 latency |
 |---|---|---|---|---|---|---|---|---|---|---|
-| lexical (baseline) | all | 31 + 8 | 0.609 | 0.726 | 0.726 | 0.716 | 0.722 | 2 of 8 | 0 | 3.6 / 8.6 ms |
-| lexical | held-out | 15 + 4 | 0.613 | 0.767 | 0.767 | 0.746 | 0.750 | 1 of 4 | 0 | 4.2 / 8.6 ms |
-| sections | all | 31 + 8 | 0.730 | 0.984 | 0.984 | 0.976 | 0.944 | 0 of 8 | 0 | 6.5 / 26.8 ms |
-| sections | held-out | 15 + 4 | 0.763 | 0.967 | 1.000 | 0.976 | 0.917 | 0 of 4 | 0 | 6.2 / 26.8 ms |
+| lexical (baseline) | all | 41 + 8 | 0.582 | 0.622 | 0.671 | 0.625 | 0.643 | 2 of 8 | 0 | 5.0 / 10.2 ms |
+| lexical | held-out | 20 + 4 | 0.560 | 0.650 | 0.675 | 0.640 | 0.667 | 1 of 4 | 0 | 5.0 / 10.2 ms |
+| sections | all | 41 + 8 | 0.696 | 0.841 | 0.915 | 0.850 | 0.714 | 0 of 8 | 0 | 6.3 / 12.1 ms |
+| sections | held-out | 20 + 4 | 0.672 | 0.800 | 0.900 | 0.820 | 0.722 | 0 of 4 | 0 | 6.1 / 12.1 ms |
 
-Acceptance rule (held-out, against the lexical baseline): critical recall@5 and MRR do not decrease, nothing forbidden is returned. Sections pass it (0.917 against 0.750, and 1.000 against 0.767). The existing evaluation `examples/banking/tests/cases.json` passes 9 of 11 under lexical and 10 of 11 under sections, with no case lost. Latency is measured, not a target: the section path costs roughly twice the lexical path at the median on this corpus. Latency never gates a release.
+Acceptance rule (held-out, against the lexical baseline): critical recall@5 and MRR do not decrease, nothing forbidden is returned. Sections pass it (0.722 against 0.667, and 0.900 against 0.675). The existing evaluation `examples/banking/tests/cases.json` passes 9 of 11 under lexical and 10 of 11 under sections, with no case lost. Latency is measured, not a target. Latency never gates a release.
 
-Limits of these numbers: the corpus and the labels were written by the same hand, and the corpus descriptions paraphrase the page text, which helps any method that reads descriptions. 39 queries over 21 pages say which mode is better on this fixture, not how a mode performs on your knowledge. Replace the dataset with labelled queries from your own workspace before drawing a conclusion. The vector row of the test double (`Test34DBenchmarkIncludesTheTestOnlyVectorMode`) uses a fixed-vocabulary embedder written for the test. It checks fusion, filtering and fallback and says nothing about any real model: with it the no-answer false positives rise to 4 of 8, which is why the vector similarity floor (`vector_min_cosine`, fixed at 0.2 in `retrieval.DefaultConfig`) would need calibrating per model on the no-answer cases. It is not operator-configurable today.
+The same report scores `knowledge.context` with graph expansion off and on (`context-off`, `context-graph`, with `SEARCH_GRAPH_WEIGHT=1`, depth 1, default kinds and `SEARCH_GRAPH_MAX_RELATED=2`, chosen on the dev split only). Ranked URIs are the bundle's items in bundle order; the bundle precision proxy is the share of bundle sections whose URI is labelled relevant, over answerable cases with a non-empty bundle.
+
+| Context | Split | R@5 | MRR | Critical R@5 | Bundle precision | No-answer false positives | Forbidden returned | p50 / p95 latency |
+|---|---|---|---|---|---|---|---|---|
+| expansion off | held-out | 0.812 | 0.900 | 0.750 | 0.760 | 0 of 4 | 0 | 5.8 / 8.6 ms |
+| expansion on | held-out | 0.887 | 0.900 | 0.861 | 0.501 | 0 of 4 | 0 | 9.5 / 13.8 ms |
+| expansion off | dev | 0.881 | 0.929 | 0.700 | 0.747 | 0 of 4 | 0 | 6.1 / 8.8 ms |
+| expansion on | dev | 0.952 | 0.929 | 0.800 | 0.568 | 0 of 4 | 0 | 10.1 / 14.6 ms |
+
+Expansion raises recall and critical recall and leaves MRR unchanged, as it must, because related items come after every match. It lowers the bundle precision proxy by about a third, so it fails the ADR 0024 adoption rule and stays off. On 15,000 generated sections (`AKF_GRAPH_SCALE=1 go test ./internal/retrieval -run '^TestGraphExpansionLatencyAtScale$' -v`) a narrow context call took 4.4 s p50 off and 8.6 s p50 on in the same container, where each section-pool statement already takes about 2 s; a broad query whose matches fill the bundle makes no neighbour read.
+
+Limits of these numbers: the corpus and the labels were written by the same hand, and the corpus descriptions paraphrase the page text, which helps any method that reads descriptions. 49 queries over 21 pages say which mode is better on this fixture, not how a mode performs on your knowledge. Replace the dataset with labelled queries from your own workspace before drawing a conclusion. The vector row of the test double (`Test34DBenchmarkIncludesTheTestOnlyVectorMode`) uses a fixed-vocabulary embedder written for the test. It checks fusion, filtering and fallback and says nothing about any real model: with it the no-answer false positives rise to 4 of 8, which is why the vector similarity floor (`vector_min_cosine`, fixed at 0.2 in `retrieval.DefaultConfig`) would need calibrating per model on the no-answer cases. It is not operator-configurable today.
 
 ### The release gate
 

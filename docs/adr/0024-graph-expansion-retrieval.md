@@ -1,8 +1,8 @@
 # ADR 0024: Graph expansion over the approved release (GraphRAG-style context)
 
-**Status:** Proposed
+**Status:** Accepted (implemented; expansion stays off by default, see Update)
 **Date:** 2026-12-08
-**Amends (if accepted):** [ADR 0002](0002-knowledge-storage.md) (the "no graph database" decision is kept, and a derived edge table is added beside the index) and [ADR 0006](0006-retrieval-sections-and-vector.md) (context assembly gains a bounded, gated expansion step)
+**Amends:** [ADR 0002](0002-knowledge-storage.md) (the "no graph database" decision is kept, and a derived edge table is added beside the index) and [ADR 0006](0006-retrieval-sections-and-vector.md) (context assembly gains a bounded, gated expansion step)
 
 ## Context
 
@@ -152,7 +152,12 @@ Add a section-pool mode `"neighbours"` to `index.SectionQuery`, beside
    revoked, out-of-scope, expired or quarantined item returns nothing.
 4. Depth is **one hop** in the first version. A second hop is a recursive CTE
    with `depth <= 2` and a row limit. It needs its own benchmark result before
-   it is enabled, because the number of rows grows quickly with each hop.
+   it is enabled, because the number of rows grows quickly with each hop. The
+   CTE carries a cycle guard (the path of URIs visited, and a step to a URI
+   already on the path is not taken), so `a → b → a` adds nothing. The read
+   runs under a transaction-local `statement_timeout`, so a fan-out that the
+   row limit does not catch fails that one context call instead of holding the
+   snapshot.
 5. The read returns at most `NeighbourPool = 50` sections: the first section of
    each neighbour, plus sections that match the query text in that neighbour,
    scored with the same `lexicalScore`.
@@ -237,10 +242,26 @@ regression.
 
 ### 7. What is explicitly not decided here
 
-- **No graph database or extension.** No Neo4j or Apache AGE. A recursive CTE
-  over one indexed table is enough for one or two hops on a release of
-  thousands of items. Anything else needs its own ADR, and it would have to
-  meet the same RLS, snapshot and visibility rules.
+- **No graph database or extension.** No Neo4j or Apache AGE. Both were
+  evaluated on their merits, not only excluded by ADR 0002 (see Alternatives
+  considered). The deciding facts are relational: visibility
+  (`itemServedSQL`, `releaseServableSQL`) must be applied in the same
+  `REPEATABLE READ` snapshot as the ranked pool and with the same
+  `release_session_id` (ADR 0018); edges keyed by the item row cascade through
+  staging, promotion, rollback and pruning like `knowledge_sections`; the app
+  role is `NOSUPERUSER NOBYPASSRLS`; CI and Compose pin the
+  `pgvector/pgvector:pg19` image; and the Helm chart takes an external
+  database URL. A recursive CTE over one indexed table is enough for one or
+  two hops on a release of thousands of items. If a graph store is ever
+  forced, Apache AGE is the preferred fallback, because it stays in the same
+  database and the same transaction. Neo4j is ruled out because it cannot share
+  the snapshot. Revisit this decision only on one of these triggers: a depth
+  greater than 2 that shows a benchmark gain, a need for graph analytics
+  (communities, centrality, paths), millions of edges per release, or
+  traversal across releases. The first step on a trigger is PostgreSQL's own
+  SQL/PGQ (`GRAPH_TABLE`) over the same tables, before any extension.
+  Anything else needs its own ADR, and it would have to meet the same RLS,
+  snapshot and visibility rules.
 - **No model-written community summaries.** Summaries of clusters would be
   model text that no reviewer approved. If they are wanted later, the curator
   can propose them as ordinary OKF concepts through the normal evidence, PR and
@@ -331,12 +352,90 @@ Each step is one pull request and leaves `make check` green:
    gain and document the operator setting. The outcome is written as an
    `Update` section of this ADR.
 
+## Update (2026-12-08): implemented, and expansion stays off
+
+All five steps of the implementation plan are in the code. The edge table is in
+`migrations/003_knowledge_index.sql` and its row-level security in
+`migrations/008`.
+
+**Benchmark result (decision 6).** `retrieval-cases.json` gained ten relational
+cases, five dev and five held-out. The held-out cases were written and committed
+with the dev ones, before expansion was run on any of them. The setting compared
+with expansion off was chosen on the dev split only: weight 1, depth 1, default
+kinds and `SEARCH_GRAPH_MAX_RELATED=2`. On dev every weight from 0.25 to 2 gave
+the same result, because a neighbour only fills budget the matches left. Of the
+settings with the highest dev recall, `MaxRelated` 2 lost the least bundle
+precision. Results are from `knowledge.context`, k = 5, PostgreSQL 16 in a
+4-core container:
+
+| Held-out (20 answerable + 4 no-answer) | Off | On |
+|---|---|---|
+| Recall@5 | 0.812 | 0.887 |
+| Critical recall@5 | 0.750 | 0.861 |
+| MRR | 0.900 | 0.900 |
+| Forbidden exposures | 0 | 0 |
+| No-answer false positives | 0 of 4 | 0 of 4 |
+| Bundle precision proxy | 0.760 | 0.501 |
+| Context latency p50 / p95 (benchmark corpus) | 5.8 / 8.6 ms | 9.5 / 13.8 ms |
+
+On dev: recall 0.881 to 0.952, critical recall 0.700 to 0.800, MRR 0.929 to
+0.929, precision proxy 0.747 to 0.568. No dev setting kept the precision
+proxy: the best was 0.580, with `MaxRelated` 1, which also lost half the recall
+gain.
+
+Criterion 2 holds: critical recall rises strictly, MRR does not fall, forbidden
+exposure stays zero and no-answer false positives do not rise. Criterion 3
+fails: the precision proxy falls by about a third, because a neighbour is added
+to most bundles, not only to those of relational queries. Two of the five
+held-out relational cases gain nothing, because no page matched their query, so
+there was no seed. **Expansion therefore stays off by default.** No operator
+setting is recommended. A workspace may turn it on only after the same
+comparison, on its own labelled cases, passes all four criteria.
+
+**Latency (criterion 4).** `TestGraphExpansionLatencyAtScale` (opt-in,
+`AKF_GRAPH_SCALE=1`) indexes 3,000 generated items with 15,000 sections and
+9,000 edges. In the same container, where each section-pool statement already
+took about 2 s:
+
+- A narrow query took 4.4 s p50 (6.2 s p95) with expansion off and 8.6 s p50
+  (9.9 s p95) with it on. Depth 2 took 9.8 s p50 (10.2 s p95).
+- A broad query, whose matches fill the eight sections, makes no neighbour read.
+
+The first version of the neighbour statement was planned as a scan of every
+item of the revision per edge on a freshly indexed release, and hit its 5 s
+`statement_timeout`. The walk now fixes the join order with `LATERAL`
+subqueries. These numbers come from a shared container, not from the ADR 0018
+host, and say how expansion compares with off, not what production latency is.
+
+**Deviations from the text above.**
+
+- A data-access `source_ref` names a registry source, not an item, so it makes
+  no `reads` edge. `reads` comes from links to a contract. The contract and
+  concept relation is covered by `shares-entity` on the contract's entity.
+- A `shares-entity` edge is stored only for a key that at least two items of
+  the release hold. Its `target_uri` is the item itself, and the read joins on
+  `key_digest`. The stop-list (`lifecycle.graph_stop_entities`) matches entity
+  names only, and it is part of the lifecycle policy version.
+- Dropped edges past `MaxEdgesPerItem` are logged as a warning at index time.
+  They are not an item warning.
+- `SEARCH_GRAPH_MAX_RELATED` is an extra variable (0 to 8). The `Graph` field
+  uses `omitzero`, so the zero block stays out of `Config.Digest`.
+  `TestGraphOffIsByteIdentical` pins the digests and every bundle of the
+  dataset against goldens produced by the engine before step 4.
+- `edge_kind` in a citation is the kind of the last hop. `references()` does
+  not repeat an item already taken as `related`.
+- `graph-index-incomplete` fires when the release has no edges at all. A
+  neighbour read is skipped when the matches already fill the section limit.
+- Depth 2 is implemented behind `SEARCH_GRAPH_DEPTH=2`. Every intermediate item
+  must itself be served. It has no benchmark result of its own and is not
+  recommended.
+
 ## Alternatives considered
 
 | Alternative | Why not |
 |---|---|
-| A graph database (Neo4j) next to PostgreSQL | It adds a second store that must follow promotion, rollback, revocation and RLS exactly like the index. That duplicates the one visibility statement ADR 0023 consolidated. ADR 0002 already decided against it |
-| Apache AGE (a graph extension in PostgreSQL) | It needs a superuser-created extension, and its Cypher functions would have to be shown leakproof under forced RLS. One or two hops do not need it |
+| A graph database (Neo4j) next to PostgreSQL | It cannot share the `REPEATABLE READ` transaction of the ranked pool or its `release_session_id`, so a neighbour could come from a different release than the matches, or from one that a revocation or quarantine already closed. It also needs a dual write that must follow staging, promotion, rollback, revocation and pruning exactly like the index (duplicating the one visibility statement ADR 0023 consolidated), a new network edge and a new secret, and it adds a Cypher injection surface. ADR 0002 already decided against it |
+| Apache AGE (a graph extension in PostgreSQL) | It is not in the pinned `pgvector/pgvector:pg19` image and is not offered by every managed PostgreSQL. For a non-superuser role it needs `LOAD` or a preload setting and `ag_catalog` on the search path. Its label tables have no foreign key or cascade to `knowledge_items`, so edges would not follow staging, promotion and pruning by themselves, and row-level security on those tables is unproven. One or two hops do not need it. It stays the preferred fallback if a graph store is ever forced, because it keeps the read in the same database and transaction (see decision 7) |
 | LLM entity and relationship extraction (classic GraphRAG) | The resulting graph is model output that no reviewer approved, and it adds a model call at index time. It conflicts with "context is assembled, not generated" and with how claim authority works |
 | Use `knowledge_claims` directly at query time | It is release-scoped and written after promotion, so a private candidate has none, and candidate and baseline could not be ranked the same way |
 | Only widen `references()` to all item types | It is the cheapest change, but it stays one hop over links in the selected text and cannot express shared entities. It is still a fallback if decision 6 shows no gain for `shares-entity` |

@@ -122,6 +122,12 @@ type Citation struct {
 	SectionID  string `json:"section_id"`
 	ByteStart  int    `json:"byte_start"`
 	ByteEnd    int    `json:"byte_end"`
+	// EdgeKind and SeedURI are set only on the citation of an item with
+	// reason related (graph expansion, ADR 0024): the kind of the edge that
+	// led to it (the last hop's, at depth 2) and the matched item it was
+	// reached from. They say why the text is there; they are not a ranking.
+	EdgeKind string `json:"edge_kind,omitempty"`
+	SeedURI  string `json:"seed_uri,omitempty"`
 }
 
 // ContextItem is one section of approved text with its provenance. Text is
@@ -157,6 +163,10 @@ const (
 	ReasonMatch      = "match"
 	ReasonReferenced = "referenced"
 	ReasonCaveat     = "caveat"
+	// ReasonRelated marks an item graph expansion added because an edge leads
+	// to it from a matched item (ADR 0024). Its citation names the edge kind
+	// and the seed.
+	ReasonRelated = "related"
 )
 
 // ContextBundle is assembled approved text for one query at one release.

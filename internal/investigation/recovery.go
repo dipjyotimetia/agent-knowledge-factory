@@ -38,7 +38,7 @@ func (s Store) Live(ctx context.Context, after string) ([]LiveAttempt, error) {
 		}
 		defer rows.Close()
 		for rows.Next() {
-			a := LiveAttempt{Input: Input{WorkspaceID: s.Workspace}}
+			a := LiveAttempt{WorkspaceID: s.Workspace}
 			if err := rows.Scan(&a.GapID, &a.AttemptID, &a.BaseReleaseID, &a.PolicyVersion, &a.StartedAt); err != nil {
 				return err
 			}

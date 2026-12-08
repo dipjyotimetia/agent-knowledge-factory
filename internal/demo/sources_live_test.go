@@ -62,7 +62,7 @@ func Test31LiveSyncSourcesRestartAndReplay(t *testing.T) {
 	src := config.Source{ID: "chat", Provider: "slack", Mode: "tracked", BaseURL: srv.URL, AllowHosts: []string{strings.TrimPrefix(srv.URL, "http://")}, Channel: "C1",
 		CredentialRef: "env:LIVE_TOKEN", WorkspaceShareable: true, ShareableUntil: "2099-01-01T00:00:00Z", MaxRequests: 100}
 	newSyncer := func() *sources.Syncer {
-		return &sources.Syncer{Store: sources.Store{DB: app, Workspace: ws}, Sources: []config.Source{src}, AllowLoopback: true,
+		return &sources.Syncer{DB: app, Workspace: ws, Sources: []config.Source{src}, AllowLoopback: true,
 			Lookup: func(string) string { return "live-token-sentinel" }}
 	}
 	var c client.Client
