@@ -65,11 +65,10 @@ func TestWorkspaceIsolation(t *testing.T) {
 	ensureAppRole(t, adminDSN)
 	resetWorkspaces(t, adminDSN)
 
-	admin, err := postgres.Open(ctx, adminDSN)
+	admin, err := postgres.OpenInstaller(ctx, adminDSN)
 	if err != nil {
 		t.Fatalf("installer database: %v", err)
 	}
-	admin.Installer = true
 	t.Cleanup(admin.Close)
 	if err := admin.Migrate(ctx, migrations.Files); err != nil {
 		t.Fatal(err)

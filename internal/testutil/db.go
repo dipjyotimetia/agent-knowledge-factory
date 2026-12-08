@@ -56,11 +56,10 @@ func OpenMigrated(t *testing.T) (admin *postgres.DB, app *postgres.DB) {
 	t.Helper()
 	ctx := t.Context()
 	ensureRole(t)
-	admin, err := postgres.Open(ctx, AdminDSN())
+	admin, err := postgres.OpenInstaller(ctx, AdminDSN())
 	if err != nil {
 		t.Fatalf("installer database: %v", err)
 	}
-	admin.Installer = true
 	t.Cleanup(admin.Close)
 	if err := admin.Migrate(ctx, migrations.Files); err != nil {
 		t.Fatal(err)

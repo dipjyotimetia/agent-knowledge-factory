@@ -16,16 +16,20 @@ import (
 // repository must not silently keep the stored one.
 func TestEnsureWorkspaceIsIdempotent(t *testing.T) {
 	ctx := t.Context()
-	admin, err := postgres.Open(ctx, adminDatabaseURL())
+	plain, err := postgres.Open(ctx, adminDatabaseURL())
+	if err != nil {
+		t.Fatalf("superuser database: %v", err)
+	}
+	t.Cleanup(plain.Close)
+	ws := postgres.Workspace{ID: "ensure-ws", DisplayName: "Ensure", KnowledgeRepo: "acme/knowledge", KnowledgeRoot: "kb"}
+	if _, _, err := plain.EnsureWorkspace(ctx, ws); err == nil {
+		t.Fatal("a connection that is not the installer created a workspace")
+	}
+	admin, err := postgres.OpenInstaller(ctx, adminDatabaseURL())
 	if err != nil {
 		t.Fatalf("installer database: %v", err)
 	}
 	t.Cleanup(admin.Close)
-	ws := postgres.Workspace{ID: "ensure-ws", DisplayName: "Ensure", KnowledgeRepo: "acme/knowledge", KnowledgeRoot: "kb"}
-	if _, _, err := admin.EnsureWorkspace(ctx, ws); err == nil {
-		t.Fatal("a connection that is not the installer created a workspace")
-	}
-	admin.Installer = true
 	if err := admin.Migrate(ctx, migrations.Files); err != nil {
 		t.Fatal(err)
 	}
@@ -73,12 +77,11 @@ func TestEnsureWorkspaceIsIdempotent(t *testing.T) {
 // existing workspace and reported; a zero retention keeps the stored one.
 func TestEnsureWorkspaceAppliesConfigChanges(t *testing.T) {
 	ctx := t.Context()
-	admin, err := postgres.Open(ctx, adminDatabaseURL())
+	admin, err := postgres.OpenInstaller(ctx, adminDatabaseURL())
 	if err != nil {
 		t.Fatalf("installer database: %v", err)
 	}
 	t.Cleanup(admin.Close)
-	admin.Installer = true
 	if err := admin.Migrate(ctx, migrations.Files); err != nil {
 		t.Fatal(err)
 	}

@@ -15,12 +15,11 @@ import (
 
 func TestMigrateIsSafeConcurrently(t *testing.T) {
 	ctx := t.Context()
-	admin, err := postgres.Open(ctx, adminDatabaseURL())
+	admin, err := postgres.OpenInstaller(ctx, adminDatabaseURL())
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(admin.Close)
-	admin.Installer = true
 	var wg sync.WaitGroup
 	errs := make([]error, 2)
 	for i := range errs {
@@ -52,12 +51,11 @@ func TestMigrationChecksumAndOrder(t *testing.T) {
 	t.Cleanup(func() {
 		_, _ = parent.Exec(context.Background(), "DROP DATABASE "+pgx.Identifier{name}.Sanitize())
 	})
-	admin, err := postgres.Open(ctx, withDatabaseName(t, adminDatabaseURL(), name))
+	admin, err := postgres.OpenInstaller(ctx, withDatabaseName(t, adminDatabaseURL(), name))
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(admin.Close)
-	admin.Installer = true
 	files := fstest.MapFS{
 		"002_second.sql": &fstest.MapFile{Data: []byte("SELECT 1;\n")},
 	}

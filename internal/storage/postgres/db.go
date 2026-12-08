@@ -24,12 +24,14 @@ import (
 // missing row.
 var ErrNotFound = errors.New("not found")
 
-// DB is a connection pool. Installer is true only for the migration and
-// bootstrap connection. The HTTP server must be given Installer=false so a
-// request handler cannot create tenants or skip row-level security.
+// DB is a connection pool. Only a pool from OpenInstaller is the installer:
+// it may migrate, grant roles and create tenants. The flag is fixed when the
+// pool is opened, so the HTTP server's pool cannot be switched into the
+// installer and a request handler cannot create tenants or skip row-level
+// security.
 type DB struct {
 	pool             *pgxpool.Pool
-	Installer        bool
+	installer        bool
 	StatementTimeout time.Duration
 	// Retention is the per-class retention policy EnforceRetention applies
 	// when its options carry none. The zero value is the historical behavior
@@ -46,6 +48,18 @@ type Options struct {
 // Open connects to Postgres with the historical pool size.
 func Open(ctx context.Context, databaseURL string) (*DB, error) {
 	return OpenWith(ctx, databaseURL, Options{MaxConns: 8})
+}
+
+// OpenInstaller connects with the historical pool size and marks the pool as
+// the installer for migration and bootstrap. Use it only for the migration
+// role, never for a pool that serves requests.
+func OpenInstaller(ctx context.Context, databaseURL string) (*DB, error) {
+	db, err := Open(ctx, databaseURL)
+	if err != nil {
+		return nil, err
+	}
+	db.installer = true
+	return db, nil
 }
 
 // OpenWith connects to Postgres with an explicit pool size and statement timeout.
@@ -188,7 +202,7 @@ func (db *DB) WithWorkspace(ctx context.Context, workspaceID string, fn func(ctx
 // Files are executed with the simple query protocol so a migration can
 // contain more than one statement, including DO blocks.
 func (db *DB) Migrate(ctx context.Context, files fs.FS) error {
-	if !db.Installer {
+	if !db.installer {
 		return errors.New("migrations require the installer database connection")
 	}
 	conn, err := db.pool.Acquire(ctx)
@@ -281,7 +295,7 @@ func execSimple(ctx context.Context, conn *pgx.Conn, sql string) error {
 // GrantAppRole lets the non-superuser API role use the migrated tables.
 // schema_migrations stays installer-only.
 func (db *DB) GrantAppRole(ctx context.Context, role string) error {
-	if !db.Installer {
+	if !db.installer {
 		return errors.New("grants require the installer database connection")
 	}
 	if role != "akf_app" {
@@ -517,7 +531,7 @@ type Workspace struct {
 // legal hold does not block the change: while it is set, retention deletes
 // nothing whatever the window.
 func (db *DB) EnsureWorkspace(ctx context.Context, ws Workspace) (created bool, changed []string, err error) {
-	if !db.Installer {
+	if !db.installer {
 		return false, nil, errors.New("create workspace requires the installer database connection")
 	}
 	retention := ws.RetentionDays
@@ -571,7 +585,7 @@ func (db *DB) EnsureWorkspace(ctx context.Context, ws Workspace) (created bool, 
 
 // CreateWorkspace inserts a tenant. Only the installer connection may call it.
 func (db *DB) CreateWorkspace(ctx context.Context, ws Workspace) error {
-	if !db.Installer {
+	if !db.installer {
 		return errors.New("create workspace requires the installer database connection")
 	}
 	if ws.RetentionDays == 0 {

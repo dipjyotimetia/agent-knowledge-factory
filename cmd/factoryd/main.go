@@ -72,11 +72,10 @@ func openDatabases(ctx context.Context, cfg config.Config, log *slog.Logger) (*p
 			}
 			log.Warn("serving with the same database role used for migrations; set AKF_INSTALLER_DATABASE_URL so the API role is not a superuser")
 		} else {
-			installer, err := postgres.Open(ctx, cfg.InstallerDatabaseURL)
+			installer, err := postgres.OpenInstaller(ctx, cfg.InstallerDatabaseURL)
 			if err != nil {
 				return nil, fmt.Errorf("open installer database: %w", err)
 			}
-			installer.Installer = true
 			migrateErr := installer.Migrate(ctx, migrations.Files)
 			if migrateErr == nil {
 				migrateErr = installer.GrantAppRole(ctx, "akf_app")
@@ -96,12 +95,19 @@ func openDatabases(ctx context.Context, cfg config.Config, log *slog.Logger) (*p
 		return nil, fmt.Errorf("check api role: %w", err)
 	}
 	if migrate != "0" && cfg.InstallerDatabaseURL == "" && cfg.Dev {
-		app.Installer = true
-		if err := app.Migrate(ctx, migrations.Files); err != nil {
+		// Dev only: migrate through a short-lived installer pool on the same
+		// URL, so the serving pool is never the installer.
+		installer, err := postgres.OpenInstaller(ctx, cfg.DatabaseURL)
+		if err != nil {
+			app.Close()
+			return nil, fmt.Errorf("open installer database: %w", err)
+		}
+		err = installer.Migrate(ctx, migrations.Files)
+		installer.Close()
+		if err != nil {
 			app.Close()
 			return nil, fmt.Errorf("migrate: %w", err)
 		}
-		app.Installer = false
 	}
 	return app, nil
 }

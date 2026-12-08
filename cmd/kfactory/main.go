@@ -91,12 +91,11 @@ func newInit() *cobra.Command {
 				return errors.New("set AKF_INSTALLER_DATABASE_URL")
 			}
 			ctx := cmd.Context()
-			db, err := postgres.Open(ctx, dsn)
+			db, err := postgres.OpenInstaller(ctx, dsn)
 			if err != nil {
 				return fmt.Errorf("open database: %w", err)
 			}
 			defer db.Close()
-			db.Installer = true
 			if err := db.Migrate(ctx, migrations.Files); err != nil {
 				return fmt.Errorf("migrate: %w", err)
 			}
