@@ -119,7 +119,7 @@ func readFile(path string) (string, error) {
 	if err != nil {
 		return "", errors.New("cannot be read")
 	}
-	defer func() { _ = f.Close() }()
+	defer func() { _ = f.Close() }() // read-only file: a close error loses nothing
 	info, err := f.Stat()
 	if err != nil || !info.Mode().IsRegular() {
 		return "", errors.New("is not a regular file")

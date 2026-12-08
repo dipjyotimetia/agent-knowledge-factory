@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/auth"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/domain"
@@ -15,8 +16,12 @@ import (
 	"github.com/jackc/pgx/v5"
 )
 
+// ErrNotFound means the trace, or the attempt that would link it, does not
+// exist or is not visible to the caller. Refusals use it too, so a caller
+// cannot tell "forbidden" from "absent".
 var ErrNotFound = errors.New("trace not found")
 
+// Store reads and writes sanitized trace records.
 type Store struct {
 	DB *postgres.DB
 }
@@ -49,7 +54,7 @@ func (s Store) Import(ctx context.Context, operator auth.Principal, runID, owner
 		return err
 	})
 	if err != nil {
-		return "", err
+		return "", fmt.Errorf("import trace: %w", err)
 	}
 	return "trace:" + id, nil
 }
@@ -66,14 +71,19 @@ func AuthorizeLink(ctx context.Context, tx pgx.Tx, principal auth.Principal, run
 		WHERE workspace_id=$1 AND id=$2 AND agent_run_id=$3
 		  AND (owner_actor=$4 OR $5) AND status='ready' AND expires_at>clock_timestamp()
 		FOR KEY SHARE`, principal.WorkspaceID, id, runID, principal.ActorID, principal.Role == auth.RoleCurator).Scan(&found)
-	if errors.Is(err, pgx.ErrNoRows) {
+	switch {
+	case errors.Is(err, pgx.ErrNoRows):
 		return ErrNotFound
+	case err != nil:
+		return fmt.Errorf("authorize trace link: %w", err)
 	}
-	return err
+	return nil
 }
 
 // GetForInvestigation derives the link and authority from the persisted
 // attempt and records a fixed outcome under the activity's transaction fence.
+// An attempt that is missing or no longer running is ErrNotFound. A gap with
+// no trace returns an empty transcript.
 func (s Store) GetForInvestigation(ctx context.Context, workspace, attemptID string) (Transcript, error) {
 	var doc Transcript
 	err := s.DB.WithWorkspace(ctx, workspace, func(ctx context.Context, tx pgx.Tx) error {
@@ -88,8 +98,13 @@ func (s Store) GetForInvestigation(ctx context.Context, workspace, attemptID str
 			  AND t.agent_run_id=g.agent_run_id AND (t.owner_actor=g.trace_actor OR g.trace_curator)
 			  AND t.status='ready' AND t.expires_at>clock_timestamp()
 			WHERE a.workspace_id=$1 AND a.id=$2 AND a.state='running'`, workspace, attemptID).Scan(&ref, &raw)
-		if err != nil || ref == nil {
+		switch {
+		case errors.Is(err, pgx.ErrNoRows):
+			return ErrNotFound
+		case err != nil:
 			return err
+		case ref == nil:
+			return nil
 		}
 		outcome := "unavailable"
 		if len(raw) != 0 && json.Unmarshal(raw, &doc) == nil {
@@ -101,5 +116,8 @@ func (s Store) GetForInvestigation(ctx context.Context, workspace, attemptID str
 			workspace, attemptID, outcome)
 		return err
 	})
-	return doc, err
+	if err != nil {
+		return Transcript{}, fmt.Errorf("read trace for investigation: %w", err)
+	}
+	return doc, nil
 }

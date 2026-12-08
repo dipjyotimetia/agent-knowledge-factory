@@ -13,16 +13,22 @@ import (
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/policy"
 )
 
+// MaxBytes caps one imported trace document.
 const MaxBytes = 1 << 20
+
 const maxTurns = 200
 
+// ErrInvalid means a trace document is malformed, too large or carries a
+// field outside the accepted grammar.
 var ErrInvalid = errors.New("invalid trace document")
 
+// Turn is one message of a transcript.
 type Turn struct {
 	Role string `json:"role"`
 	Text string `json:"text"`
 }
 
+// Transcript is a normalized, sanitized conversation.
 type Transcript struct {
 	Turns []Turn `json:"turns"`
 }
@@ -85,12 +91,14 @@ func ImportJSON(raw []byte) (Transcript, error) {
 	default:
 		return Transcript{}, ErrInvalid
 	}
-	if _, err := d.Token(); err != io.EOF || len(out.Turns) == 0 {
+	if _, err := d.Token(); !errors.Is(err, io.EOF) || len(out.Turns) == 0 {
 		return Transcript{}, ErrInvalid
 	}
 	return out, nil
 }
 
+// next returns the next token, or nil on a decode error, which no caller
+// accepts, so a malformed document is rejected.
 func next(d *json.Decoder) json.Token {
 	token, _ := d.Token()
 	return token

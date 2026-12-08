@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -33,12 +34,7 @@ func BuildLinksTx(ctx context.Context, tx pgx.Tx, workspace, releaseID, itemSHA,
 	if err != nil {
 		return res, err
 	}
-	known := func(source, location string) bool {
-		var ok bool
-		err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM source_objects WHERE workspace_id=$1 AND source_id=$2 AND location=$3)`,
-			workspace, source, location).Scan(&ok)
-		return err == nil && ok
-	}
+	objects := &objectLookup{ctx: ctx, tx: tx, workspace: workspace}
 	rows, err := tx.Query(ctx, `SELECT uri, coalesce(metadata->'sources','[]'::jsonb),
 		coalesce(metadata->'data_access'->'source_ref'->>'connection_id',''), coalesce(metadata->'data_access'->'source_ref'->>'resource_id','')
 		FROM knowledge_items WHERE workspace_id=$1 AND git_sha=$2 ORDER BY uri`,
@@ -60,7 +56,10 @@ func BuildLinksTx(ctx context.Context, tx pgx.Tx, workspace, releaseID, itemSHA,
 			rows.Close()
 			return res, err
 		}
-		_ = json.Unmarshal(raw, &it.resources)
+		if err := json.Unmarshal(raw, &it.resources); err != nil {
+			rows.Close()
+			return res, fmt.Errorf("decode cited sources of %s: %w", it.uri, err)
+		}
 		items = append(items, it)
 	}
 	rows.Close()
@@ -72,7 +71,10 @@ func BuildLinksTx(ctx context.Context, tx pgx.Tx, workspace, releaseID, itemSHA,
 		seen := map[Ref]bool{}
 		refs := make([]Ref, 0, len(it.resources)+1)
 		for _, resource := range it.resources {
-			ref, ok := Resolve(resource, conns, known)
+			ref, ok := Resolve(resource, conns, objects.known)
+			if objects.err != nil {
+				return res, objects.err
+			}
 			if !ok {
 				res.Unresolved++
 				continue

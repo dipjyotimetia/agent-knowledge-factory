@@ -2,6 +2,7 @@ package sources
 
 import (
 	"context"
+	"fmt"
 
 	"github.com/jackc/pgx/v5"
 )
@@ -34,15 +35,13 @@ func GateTx(ctx context.Context, tx pgx.Tx, workspace string, resources []string
 	if err != nil {
 		return "", err
 	}
-	known := func(source, location string) bool {
-		var ok bool
-		err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM source_objects WHERE workspace_id=$1 AND source_id=$2 AND location=$3)`,
-			workspace, source, location).Scan(&ok)
-		return err == nil && ok
-	}
+	objects := &objectLookup{ctx: ctx, tx: tx, workspace: workspace}
 	checked := map[Ref]bool{}
 	for _, resource := range resources {
-		ref, ok := Resolve(resource, conns, known)
+		ref, ok := Resolve(resource, conns, objects.known)
+		if objects.err != nil {
+			return "", objects.err
+		}
 		if !ok {
 			return GateUnregistered, nil
 		}
@@ -66,7 +65,9 @@ func GateTx(ctx context.Context, tx pgx.Tx, workspace string, resources []string
 // Promotion calls it under the workspace lock, after the links are built.
 func LinksAllowedTx(ctx context.Context, tx pgx.Tx, workspace, releaseID string) (bool, error) {
 	var denied bool
-	err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM knowledge_source_links l WHERE l.workspace_id=$1 AND l.release_id=$2
-		AND NOT (l.link_state='active' AND source_access_allowed(l.workspace_id,l.source_id,l.location)))`, workspace, releaseID).Scan(&denied)
-	return !denied, err
+	if err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM knowledge_source_links l WHERE l.workspace_id=$1 AND l.release_id=$2
+		AND NOT (l.link_state='active' AND source_access_allowed(l.workspace_id,l.source_id,l.location)))`, workspace, releaseID).Scan(&denied); err != nil {
+		return false, fmt.Errorf("check release links: %w", err)
+	}
+	return !denied, nil
 }

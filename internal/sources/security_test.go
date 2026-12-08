@@ -138,7 +138,7 @@ func Test31DRequestBudgetStopsTheNextCall(t *testing.T) {
 		t.Fatalf("%d snapshots stored with no budget to fetch them", n)
 	}
 	// The database refuses to record more than the limit, whatever the code does.
-	err := r.app.WithWorkspace(context.Background(), r.ws, func(ctx context.Context, tx pgx.Tx) error {
+	err := r.app.WithWorkspace(t.Context(), r.ws, func(ctx context.Context, tx pgx.Tx) error {
 		_, err := tx.Exec(ctx, `UPDATE source_sync_runs SET requests_used=request_limit+1 WHERE workspace_id=$1`, r.ws)
 		return err
 	})
@@ -185,7 +185,7 @@ func Test31CSameVersionDifferentDigestIsRejected(t *testing.T) {
 	f.commit(a, map[string]string{"docs/a.md": "served now\n"})
 	f.point("main", a)
 	s := r.syncer([]config.Source{trackedGitHub(f, "kb")})
-	if _, err := s.Reconcile(context.Background(), s.Sources); err != nil {
+	if _, err := s.Reconcile(t.Context(), s.Sources); err != nil {
 		t.Fatal(err)
 	}
 	// An earlier row for the same version, with other bytes. Retention has
@@ -198,7 +198,7 @@ func Test31CSameVersionDifferentDigestIsRejected(t *testing.T) {
 		_, err := tx.Exec(ctx, `UPDATE source_snapshots SET content='' WHERE workspace_id=$1`, r.ws)
 		return err
 	})
-	res, err := s.SyncSource(context.Background(), "kb", "test")
+	res, err := s.SyncSource(t.Context(), "kb", "test")
 	if err != nil || res.Rejected != 1 || res.Snapshots != 0 {
 		t.Fatalf("sync over a conflicting version: %+v %v", res, err)
 	}
@@ -213,7 +213,7 @@ func Test31CSameVersionDifferentDigestIsRejected(t *testing.T) {
 		t.Fatalf("conflict audit records = %d", n)
 	}
 	// The database refuses a direct rewrite too.
-	err = r.app.WithWorkspace(context.Background(), r.ws, func(ctx context.Context, tx pgx.Tx) error {
+	err = r.app.WithWorkspace(t.Context(), r.ws, func(ctx context.Context, tx pgx.Tx) error {
 		_, err := tx.Exec(ctx, `UPDATE source_snapshots SET digest='sha256:forged' WHERE workspace_id=$1`, r.ws)
 		return err
 	})
@@ -225,7 +225,7 @@ func Test31CSameVersionDifferentDigestIsRejected(t *testing.T) {
 			Digest: "sha256:z", Classification: "contract", Content: "z body\n"})
 		return err
 	})
-	err = r.app.WithWorkspace(context.Background(), r.ws, func(ctx context.Context, tx pgx.Tx) error {
+	err = r.app.WithWorkspace(t.Context(), r.ws, func(ctx context.Context, tx pgx.Tx) error {
 		_, err := tx.Exec(ctx, `UPDATE source_snapshots SET content='rewritten' WHERE workspace_id=$1 AND location=$2`, r.ws, loc+"docs/z.md")
 		return err
 	})
@@ -266,27 +266,27 @@ func Test31FWorkspacesAreIsolated(t *testing.T) {
 		}
 	}
 	// A's decision is invisible to B, and revoking in A leaves B alone.
-	if d, err := (sources.Access{DB: b.app, Workspace: b.ws}).Decide(context.Background(), sources.Ref{SourceID: "kb"}); err != nil || !d.Allowed {
+	if d, err := (sources.Access{DB: b.app, Workspace: b.ws}).Decide(t.Context(), sources.Ref{SourceID: "kb"}); err != nil || !d.Allowed {
 		t.Fatalf("B's own decision: %+v %v", d, err)
 	}
-	if _, err := a.store().Revoke(context.Background(), sources.RevokeRequest{SourceID: "kb", Kind: sources.KindOperator, Reason: "test", Actor: "ops-1", Purge: true}); err != nil {
+	if _, err := a.store().Revoke(t.Context(), sources.RevokeRequest{SourceID: "kb", Kind: sources.KindOperator, Reason: "test", Actor: "ops-1", Purge: true}); err != nil {
 		t.Fatal(err)
 	}
-	if d, _ := (sources.Access{DB: a.app, Workspace: a.ws}).Decide(context.Background(), sources.Ref{SourceID: "kb"}); d.Allowed {
+	if d, _ := (sources.Access{DB: a.app, Workspace: a.ws}).Decide(t.Context(), sources.Ref{SourceID: "kb"}); d.Allowed {
 		t.Fatal("A is still allowed after its revocation")
 	}
-	if d, _ := (sources.Access{DB: b.app, Workspace: b.ws}).Decide(context.Background(), sources.Ref{SourceID: "kb"}); !d.Allowed {
+	if d, _ := (sources.Access{DB: b.app, Workspace: b.ws}).Decide(t.Context(), sources.Ref{SourceID: "kb"}); !d.Allowed {
 		t.Fatal("revoking in A withdrew B")
 	}
 	if got := b.snapshots(""); len(got) != 1 || got[0].Content == "" {
 		t.Fatalf("revoking in A purged B's body: %+v", got)
 	}
 	// A resource of A does not resolve in B, and B cannot revoke A's source.
-	reason, err := b.store().Gate(context.Background(), []string{"github://acme/docs/docs/a.md"})
+	reason, err := b.store().Gate(t.Context(), []string{"github://acme/docs/docs/a.md"})
 	if err != nil || reason != sources.GateUnregistered {
 		t.Fatalf("A's resource in B: %q %v", reason, err)
 	}
-	if _, err := b.store().Revoke(context.Background(), sources.RevokeRequest{SourceID: "ghost", Kind: sources.KindOperator, Reason: "test", Actor: "ops"}); err == nil {
+	if _, err := b.store().Revoke(t.Context(), sources.RevokeRequest{SourceID: "ghost", Kind: sources.KindOperator, Reason: "test", Actor: "ops"}); err == nil {
 		t.Fatal("revoked an unregistered source")
 	}
 }
@@ -306,10 +306,10 @@ func Test31FScopeIsEnforcedByTheConnector(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := connector.Fetch(context.Background(), ingestionRef("wiki", "notion://stranger", "2026-11-01T00:00:00Z")); err == nil {
+	if _, err := connector.Fetch(t.Context(), ingestionRef("wiki", "notion://stranger", "2026-11-01T00:00:00Z")); err == nil {
 		t.Fatal("fetched a page outside the allowlisted roots")
 	}
-	if _, err := connector.Fetch(context.Background(), ingestionRef("wiki", "notion://../etc", "x")); err == nil {
+	if _, err := connector.Fetch(t.Context(), ingestionRef("wiki", "notion://../etc", "x")); err == nil {
 		t.Fatal("fetched a malformed location")
 	}
 	if got := r.snapshots("notion://stranger"); len(got) != 0 {
@@ -326,7 +326,7 @@ func Test31FScopeIsEnforcedByTheConnector(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := slackConn.Fetch(context.Background(), ingestionRef("chat", "slack://C999/1700000001.000100", "1700000001.000100")); err == nil {
+	if _, err := slackConn.Fetch(t.Context(), ingestionRef("chat", "slack://C999/1700000001.000100", "1700000001.000100")); err == nil {
 		t.Fatal("fetched a message from another channel")
 	}
 }
@@ -362,7 +362,7 @@ func Test31FCredentialNeverPersisted(t *testing.T) {
 	if err := bad.Validate(); err == nil {
 		t.Fatal("a literal credential validated as a reference")
 	}
-	err := r.admin.WithWorkspace(context.Background(), r.ws, func(ctx context.Context, tx pgx.Tx) error {
+	err := r.admin.WithWorkspace(t.Context(), r.ws, func(ctx context.Context, tx pgx.Tx) error {
 		_, err := tx.Exec(ctx, `UPDATE source_connections SET credential_ref='ghp_abcdefghijklmnopqrstuvwxyz0123456789' WHERE workspace_id=$1`, r.ws)
 		return err
 	})
@@ -380,7 +380,7 @@ func TestFirstProviderDenialRevokesWithoutPurge(t *testing.T) {
 	s := r.syncer([]config.Source{trackedSlack(f, "chat")})
 	mustSync(t, s, "chat")
 	f.infoError = "channel_not_found"
-	res, err := s.SyncSource(context.Background(), "chat", "test")
+	res, err := s.SyncSource(t.Context(), "chat", "test")
 	if err != nil || res.Outcome != "revoked" {
 		t.Fatalf("first denial: %+v %v", res, err)
 	}
@@ -390,7 +390,7 @@ func TestFirstProviderDenialRevokesWithoutPurge(t *testing.T) {
 	if n := r.count(`SELECT count(*) FROM source_access_state WHERE workspace_id=$1 AND state='deny' AND reason_code='provider-denied'`); n != 1 {
 		t.Fatalf("source not denied: %d", n)
 	}
-	res, err = s.SyncSource(context.Background(), "chat", "test")
+	res, err = s.SyncSource(t.Context(), "chat", "test")
 	if err != nil || res.Outcome != "revoked" {
 		t.Fatalf("second denial: %+v %v", res, err)
 	}
@@ -409,7 +409,7 @@ func Test31FDeletionPurgeAndAuditProof(t *testing.T) {
 	s := r.syncer([]config.Source{trackedSlack(f, "chat")})
 	mustSync(t, s, "chat")
 	f.tombstone("1700000002.000100")
-	res, err := s.SyncSource(context.Background(), "chat", "test")
+	res, err := s.SyncSource(t.Context(), "chat", "test")
 	if err != nil || res.Tombstones != 1 {
 		t.Fatalf("deletion scan: %+v %v", res, err)
 	}
@@ -434,7 +434,7 @@ func Test31FDeletionPurgeAndAuditProof(t *testing.T) {
 	}
 	r.tx(func(ctx context.Context, tx pgx.Tx) error { return audit.Verify(ctx, tx, r.ws) })
 	// A purged body cannot be restored, even by a later fetch of the same version.
-	err = r.app.WithWorkspace(context.Background(), r.ws, func(ctx context.Context, tx pgx.Tx) error {
+	err = r.app.WithWorkspace(t.Context(), r.ws, func(ctx context.Context, tx pgx.Tx) error {
 		_, err := tx.Exec(ctx, `UPDATE source_snapshots SET content='back' WHERE workspace_id=$1 AND location='slack://C1/1700000002.000100'`, r.ws)
 		return err
 	})
@@ -453,13 +453,13 @@ func Test31FRetentionRemovesBodiesAndKeepsReceipts(t *testing.T) {
 	f.point("main", a)
 	s := r.syncer([]config.Source{trackedGitHub(f, "kb")})
 	mustSync(t, s, "kb")
-	if err := r.admin.WithWorkspace(context.Background(), r.ws, func(ctx context.Context, tx pgx.Tx) error {
+	if err := r.admin.WithWorkspace(t.Context(), r.ws, func(ctx context.Context, tx pgx.Tx) error {
 		_, err := tx.Exec(ctx, `UPDATE source_snapshots SET observed_at = now() - interval '90 days' WHERE workspace_id=$1`, r.ws)
 		return err
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if err := r.app.EnforceRetention(context.Background(), r.ws); err != nil {
+	if err := r.app.EnforceRetention(t.Context(), r.ws); err != nil {
 		t.Fatal(err)
 	}
 	if got := r.snapshots(""); len(got) != 0 {
@@ -473,7 +473,7 @@ func Test31FRetentionRemovesBodiesAndKeepsReceipts(t *testing.T) {
 		t.Fatalf("object = %q", got)
 	}
 	before := f.fetchCount("docs/a.md", a)
-	if res, err := s.SyncSource(context.Background(), "kb", "test"); err != nil || res.Snapshots != 0 || f.fetchCount("docs/a.md", a) != before {
+	if res, err := s.SyncSource(t.Context(), "kb", "test"); err != nil || res.Snapshots != 0 || f.fetchCount("docs/a.md", a) != before {
 		t.Fatalf("an expired body was fetched again: %+v %v", res, err)
 	}
 }

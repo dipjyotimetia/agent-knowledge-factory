@@ -61,6 +61,7 @@ func (w WebhookIngest) now() time.Time {
 // replayed under a fresh timestamp without the secret.
 func SignEvent(secret, timestamp string, body []byte) string {
 	mac := hmac.New(sha256.New, []byte(secret))
+	// cannot fail: hash.Hash.Write never returns an error.
 	_, _ = mac.Write([]byte(timestamp))
 	_, _ = mac.Write([]byte{'.'})
 	_, _ = mac.Write(body)
@@ -140,7 +141,10 @@ func (w WebhookIngest) Accept(ctx context.Context, workspace, sourceID, timestam
 		result.Status, result.ID = "accepted", id
 		return nil
 	})
-	return result, err
+	if err != nil {
+		return WebhookResult{}, fmt.Errorf("source webhook store: %w", err)
+	}
+	return result, nil
 }
 
 type webhookBody struct {
