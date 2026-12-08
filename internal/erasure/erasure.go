@@ -533,6 +533,18 @@ func Reapply(ctx context.Context, db *postgres.DB, workspace, actor string, entr
 					res.Revoked++
 				}
 			}
+			// A backup older than the events' expiry restores events the
+			// erasure never saw, so the ledger does not name them. The term
+			// is not stored, so every event of a listed run is scrubbed before
+			// purge reduces the run again; otherwise they rebuild the term.
+			if runs := e.Targets["experience_run_summaries"]; len(runs) > 0 {
+				tag, err := tx.Exec(ctx, `UPDATE experience_events SET correction_text=NULL, attributes='{}'::jsonb
+					WHERE workspace_id=$1 AND run_id = ANY($2::text[]) AND (correction_text IS NOT NULL OR attributes<>'{}'::jsonb)`, workspace, runs)
+				if err != nil {
+					return fmt.Errorf("erase experience_events: %w", err)
+				}
+				res.Counts["experience_events"] += tag.RowsAffected()
+			}
 			if err := purge(ctx, tx, workspace, targets(e.Targets), res.Counts); err != nil {
 				return err
 			}

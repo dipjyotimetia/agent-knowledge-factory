@@ -385,6 +385,36 @@ func TestTermErasureScrubsRunSummaries(t *testing.T) {
 	}
 }
 
+// A backup older than the events' expiry restores events the erasure never
+// saw, so the ledger does not name them. The re-apply scrubs the events of
+// every run the ledger names before it reduces the run again, so the restored
+// events cannot rebuild the term into the summary.
+func TestReapplyScrubsRestoredEventsOfListedRuns(t *testing.T) {
+	r := setup(t)
+	ctx := context.Background()
+	const started, completed = `{"agent_version":"jane-q-example-agent"}`, `{"check_ref":"ci/jane-q-example","check_outcome":"success"}`
+	r.seedRun(t, "run-expired", started, completed)
+	r.exec(t, `DELETE FROM experience_events WHERE workspace_id=$1 AND run_id='run-expired'`)
+	if _, err := erasure.Apply(ctx, r.op, r.ws, erasure.Request{Term: "Jane-Q-Example", Reason: "data-subject-request", Actor: "ops"}); err != nil {
+		t.Fatal(err)
+	}
+	entries, err := erasure.Export(ctx, r.op, r.ws)
+	if err != nil || len(entries) != 1 || len(entries[0].Targets["experience_events"]) != 0 {
+		t.Fatalf("export: %v %+v", err, entries)
+	}
+	// The restore brings back the summary and the expired events.
+	r.seedRun(t, "run-expired", started, completed)
+	if _, err := erasure.Reapply(ctx, r.op, r.ws, "ops", entries); err != nil {
+		t.Fatal(err)
+	}
+	if got := r.summary(t, "run-expired"); strings.Contains(got, "jane") {
+		t.Fatalf("restored events rebuilt the term: %s", got)
+	}
+	if n := r.count(t, `SELECT count(*) FROM experience_events WHERE workspace_id=$1 AND attributes::text ILIKE '%jane%'`); n != 0 {
+		t.Fatalf("restored events still name the term: %d", n)
+	}
+}
+
 func TestTermErasureIgnoresAttributeNames(t *testing.T) {
 	r := setup(t)
 	ctx := context.Background()
