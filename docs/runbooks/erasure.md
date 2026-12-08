@@ -13,7 +13,7 @@ One transaction:
 | Target | Effect |
 |---|---|
 | source object | Revokes the object through the source revocation path (links revoked for every release, object recorded as revoked, generation advanced, snapshot bodies purged, gap provenance resting on them rejected). Deletes embeddings of sections of items that cite it and curator payloads of attempts that used its snapshots. |
-| term | Empties snapshot bodies that contain it (purge receipt `erasure`), deletes query logs, traces and curator payloads that contain it, removes feedback text that contains it, deletes embeddings of sections that contain it. |
+| term | Empties snapshot bodies that contain it (purge receipt `erasure`), deletes query logs, traces and curator payloads that contain it, removes feedback text that contains it, clears the correction text and attributes of experience events that contain it (the event itself is kept; only the operator role may change it), deletes embeddings of sections that contain it. |
 
 Matching is case-insensitive substring matching on the stored text (JSON text for
 payloads). A term must be at least 4 characters. An erasure that matches more than

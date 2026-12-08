@@ -246,3 +246,40 @@ func TestSourceObjectErasureRevokesAndReapplies(t *testing.T) {
 		t.Fatal("object not re-revoked by digest")
 	}
 }
+
+func TestTermErasureScrubsExperienceCorrectionText(t *testing.T) {
+	r := setup(t)
+	ctx := context.Background()
+	corrected, attributed, other := uuid.NewString(), uuid.NewString(), uuid.NewString()
+	insert := `INSERT INTO experience_events(workspace_id,id,actor_id,client_event_id,run_id,schema_version,event_type,sequence,occurred_at,received_at,
+		source,correction_text,attributes,payload_digest,expires_at)
+		VALUES ($1,$2,'agent',$3,'run-1',1,$4,$5,now(),now(),'native',$6,$7::jsonb,repeat('d',64),now()+interval '1 day')`
+	r.exec(t, insert, corrected, "c1", "human.corrected", 1, "Ask Jane Q. Example instead", `{}`)
+	r.exec(t, insert, attributed, "c2", "tool.completed", 2, nil, `{"note":"paged jane q. example"}`)
+	r.exec(t, insert, other, "c3", "human.corrected", 3, "Use the newer runbook", `{"k":"v"}`)
+
+	// The runtime role still cannot edit an event.
+	if err := r.app.WithWorkspace(ctx, r.ws, func(ctx context.Context, tx pgx.Tx) error {
+		_, err := tx.Exec(ctx, `UPDATE experience_events SET correction_text=NULL WHERE workspace_id=$1`, r.ws)
+		return err
+	}); err == nil {
+		t.Fatal("the app role updated an experience event")
+	}
+
+	rep, err := erasure.Apply(ctx, r.op, r.ws, erasure.Request{Term: subject, Reason: "data-subject-request", Actor: "ops"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rep.Counts["experience_events"] != 2 {
+		t.Fatalf("counts = %v", rep.Counts)
+	}
+	if n := r.count(t, `SELECT count(*) FROM experience_events WHERE workspace_id=$1 AND (strpos(lower(coalesce(correction_text,'')),'jane')>0 OR strpos(lower(attributes::text),'jane')>0)`); n != 0 {
+		t.Fatalf("%d events still hold the term", n)
+	}
+	if n := r.count(t, `SELECT count(*) FROM experience_events WHERE workspace_id=$1`); n != 3 {
+		t.Fatalf("events = %d, the events themselves are kept", n)
+	}
+	if n := r.count(t, `SELECT count(*) FROM experience_events WHERE workspace_id=$1 AND id=$2 AND correction_text='Use the newer runbook' AND attributes='{"k":"v"}'::jsonb`, other); n != 1 {
+		t.Fatal("an unrelated event was changed")
+	}
+}

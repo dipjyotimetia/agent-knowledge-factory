@@ -232,6 +232,7 @@ func eraseTerm(ctx context.Context, tx pgx.Tx, ws, term string, found targets, r
 		{"curator_payloads", `SELECT attempt_id::text||':'||seq::text FROM curator_payloads WHERE workspace_id=$1 AND ` + match("payload::text")},
 		{"trace_records", `SELECT id::text FROM trace_records WHERE workspace_id=$1 AND ` + match("sanitised_payload::text")},
 		{"feedback", `SELECT id::text FROM feedback WHERE workspace_id=$1 AND observation<>'' AND ` + match("observation")},
+		{"experience_events", `SELECT id::text FROM experience_events WHERE workspace_id=$1 AND (` + match("correction_text") + ` OR ` + match("attributes::text") + `)`},
 		{"embeddings", `SELECT DISTINCT body_digest FROM knowledge_sections WHERE workspace_id=$1 AND ` + match("body")},
 	}
 	for _, q := range queries {
@@ -318,6 +319,10 @@ func purge(ctx context.Context, tx pgx.Tx, ws string, found targets, counts map[
 		{"trace_records", `DELETE FROM trace_records WHERE workspace_id=$1 AND id::text = ANY($2::text[])`},
 		{"feedback", `UPDATE feedback SET observation='', content_removed_at=coalesce(content_removed_at, clock_timestamp())
 			WHERE workspace_id=$1 AND id::text = ANY($2::text[]) AND observation<>''`},
+		// The event stays, so run summaries and correction counts still match
+		// it; its free text is removed. Only the operator role may UPDATE it.
+		{"experience_events", `UPDATE experience_events SET correction_text=NULL, attributes='{}'::jsonb
+			WHERE workspace_id=$1 AND id::text = ANY($2::text[]) AND (correction_text IS NOT NULL OR attributes<>'{}'::jsonb)`},
 	}
 	for _, s := range statements {
 		keys := found[s.table]

@@ -436,6 +436,9 @@ func grantOperator(ctx context.Context, db *DB) error {
 			GRANT INSERT, UPDATE ON release_quarantines TO akf_operator;
 			GRANT UPDATE ON gap_release_effects TO akf_operator;
 			GRANT INSERT ON knowledge_withdrawals TO akf_operator;
+			-- Erasure scrubs the free text of an experience event. The
+			-- runtime role keeps no UPDATE on experience_events.
+			GRANT UPDATE (correction_text, attributes) ON experience_events TO akf_operator;
 		END IF;
 	END $$`)
 	if err != nil {
