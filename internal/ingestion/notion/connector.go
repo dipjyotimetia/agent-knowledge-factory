@@ -100,8 +100,13 @@ func (c *Connector) get(ctx context.Context, path string, q url.Values) (*safeht
 		return resp, nil
 	case resp.Status == http.StatusUnauthorized:
 		return nil, ingestion.ErrUnauthorized
-	case resp.Status == http.StatusNotFound || resp.Status == http.StatusForbidden:
+	case resp.Status == http.StatusNotFound:
 		return nil, ingestion.ErrNotFound
+	case resp.Status == http.StatusForbidden:
+		// restricted_resource: the integration lacks a capability. That is
+		// a refusal, not a vanished page: as ErrNotFound a sync would skip
+		// the page and move the cursor past it.
+		return nil, errForbidden
 	case resp.Status == http.StatusTooManyRequests:
 		return nil, ingestion.ErrRateLimited
 	case resp.Status >= 500:
@@ -109,6 +114,11 @@ func (c *Connector) get(ctx context.Context, path string, q url.Values) (*safeht
 	}
 	return nil, fmt.Errorf("notion status %d", resp.Status)
 }
+
+// errForbidden is a 403. It is ErrUnauthorized, so a sync stops without
+// moving its checkpoint, and Permissions still reads it as a confirmed
+// denial, as it did when 403 was mapped to ErrNotFound.
+var errForbidden = fmt.Errorf("%w: forbidden", ingestion.ErrUnauthorized)
 
 func mapErr(err error) error {
 	var rl *safehttp.RateLimitError
@@ -427,7 +437,7 @@ func (c *Connector) Permissions(ctx context.Context, ref ingestion.SourceRef) (i
 	switch {
 	case err == nil:
 		state.Status, state.Proof, state.Code = ingestion.PermissionGranted, ingestion.ProofNone, "reachable"
-	case errors.Is(err, ingestion.ErrNotFound):
+	case errors.Is(err, ingestion.ErrNotFound), errors.Is(err, errForbidden):
 		state.Status, state.Proof, state.Code = ingestion.PermissionDenied, ingestion.ProofProvider, "not-found"
 	case errors.Is(err, ingestion.ErrRateLimited), errors.Is(err, ingestion.ErrUnauthorized), errors.Is(err, ingestion.ErrBudgetExhausted),
 		errors.Is(err, context.Canceled), errors.Is(err, context.DeadlineExceeded):

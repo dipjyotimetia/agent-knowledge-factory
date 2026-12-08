@@ -124,6 +124,13 @@ func (a *Adapter) limit() int {
 	return maxBytes
 }
 
+// contentsLimit bounds a contents API response: the document base64-encoded
+// (4/3, plus a newline every 60 characters) and the JSON around it. The
+// decoded document is still held to limit by decodeContents.
+func (a *Adapter) contentsLimit() int {
+	return a.limit()/3*4 + a.limit()/40 + 4096
+}
+
 // Fetch loads path at a commit SHA. etag may be empty. A 304 sets NotModified
 // and leaves Content empty so the caller keeps the copy it already verified.
 func (a *Adapter) Fetch(ctx context.Context, path, rev, etag string) (Snapshot, error) {
@@ -141,7 +148,10 @@ func (a *Adapter) Fetch(ctx context.Context, path, rev, etag string) (Snapshot, 
 	if err != nil {
 		return Snapshot{}, err
 	}
-	body, header, status, err := a.get(ctx, endpoint, etag)
+	body, header, status, err := a.get(ctx, endpoint, etag, a.contentsLimit())
+	if errors.Is(err, safehttp.ErrTooLarge) {
+		return Snapshot{}, fmt.Errorf("%w: github contents exceed the byte limit", ingestion.ErrContentRejected)
+	}
 	if err != nil {
 		return Snapshot{}, err
 	}
@@ -235,9 +245,9 @@ func (a *Adapter) visibility(ctx context.Context) (ACL, error) {
 		Host:   base.Host,
 		Path:   fmt.Sprintf("/repos/%s/%s", url.PathEscape(a.Allow.Owner), url.PathEscape(a.Allow.Repo)),
 	}
-	body, _, status, err := a.get(ctx, endpoint, "")
+	body, _, status, err := a.get(ctx, endpoint, "", safehttp.ListingMaxBytes)
 	if err != nil {
-		return ACL{}, err
+		return ACL{}, listingErr(err)
 	}
 	if status != http.StatusOK {
 		return ACL{}, statusError("github repo", status)
@@ -263,7 +273,10 @@ func (a *Adapter) visibility(ctx context.Context) (ACL, error) {
 	return acl, nil
 }
 
-func (a *Adapter) get(ctx context.Context, endpoint *url.URL, etag string) ([]byte, http.Header, int, error) {
+// get reads one response of at most limit bytes. A larger body is
+// safehttp.ErrTooLarge; the caller decides whether that is a per-object
+// rejection (content) or a source failure (a listing).
+func (a *Adapter) get(ctx context.Context, endpoint *url.URL, etag string, limit int) ([]byte, http.Header, int, error) {
 	var lastErr error
 	attempts := a.MaxRetries + 1
 	if attempts < 1 {
@@ -298,7 +311,7 @@ func (a *Adapter) get(ctx context.Context, endpoint *url.URL, etag string) ([]by
 			}
 			continue
 		}
-		body, readErr := readLimited(resp, a.limit())
+		body, readErr := readLimited(resp, limit)
 		_ = resp.Body.Close()
 		if readErr != nil {
 			return nil, nil, resp.StatusCode, readErr
@@ -426,34 +439,55 @@ func sanitize(err error, token string) error {
 
 func readLimited(resp *http.Response, limit int) ([]byte, error) {
 	if resp.ContentLength > int64(limit) {
-		return nil, fmt.Errorf("%w: github response exceeds %d bytes", ingestion.ErrContentRejected, limit)
+		return nil, safehttp.ErrTooLarge
 	}
 	body, err := io.ReadAll(io.LimitReader(resp.Body, int64(limit)+1))
 	if err != nil {
 		return nil, err
 	}
 	if len(body) > limit {
-		return nil, fmt.Errorf("%w: github response exceeds %d bytes", ingestion.ErrContentRejected, limit)
+		return nil, safehttp.ErrTooLarge
 	}
 	return body, nil
 }
 
+// listingErr turns an oversized listing or metadata response into a source
+// failure. It is not a content rejection: skipping a listing would skip every
+// object in it, so the source stops and its checkpoint stays put.
+func listingErr(err error) error {
+	if errors.Is(err, safehttp.ErrTooLarge) {
+		return fmt.Errorf("%w: github listing exceeds %d bytes", ingestion.ErrUnavailable, safehttp.ListingMaxBytes)
+	}
+	return err
+}
+
 // statusError maps an unexpected status to a stable sentinel. A refused
 // credential and a transient failure are different outcomes and neither is
-// evidence that the object was deleted.
+// evidence that the object was deleted. A 403 that is not a rate limit (get
+// already turned those into ErrRateLimited) is a refusal, not a vanished
+// object: as ErrNotFound the sync would skip it and move the cursor past a
+// change that an incremental scan never lists again.
 func statusError(what string, status int) error {
 	switch {
 	case status == http.StatusUnauthorized:
 		return fmt.Errorf("%s: %w", what, ingestion.ErrUnauthorized)
 	case status == http.StatusForbidden:
-		return fmt.Errorf("%s: status %d: %w", what, status, ingestion.ErrNotFound)
+		return fmt.Errorf("%s: status %d: %w", what, status, ingestion.ErrUnauthorized)
 	case status >= 500:
 		return fmt.Errorf("%s: status %d: %w", what, status, ingestion.ErrUnavailable)
 	}
 	return fmt.Errorf("%s: status %d", what, status)
 }
 
+// decodeContents reads a contents API response for one file. The answer is
+// for an immutable commit, so a response that is not a readable file (a
+// directory listing, a symlink or submodule, encoding "none" for a file too
+// large for the API, or undecodable content) is a content rejection of that
+// object, never a source failure that would hold the checkpoint for good.
 func decodeContents(body []byte, limit int) ([]byte, error) {
+	if trimmed := strings.TrimSpace(string(body[:min(len(body), 64)])); strings.HasPrefix(trimmed, "[") {
+		return nil, fmt.Errorf("%w: github contents is a directory", ingestion.ErrContentRejected)
+	}
 	var payload struct {
 		Type     string `json:"type"`
 		Encoding string `json:"encoding"`
@@ -461,25 +495,39 @@ func decodeContents(body []byte, limit int) ([]byte, error) {
 		Size     int    `json:"size"`
 	}
 	if err := json.Unmarshal(body, &payload); err != nil {
-		return nil, fmt.Errorf("github contents: %w", err)
+		return nil, fmt.Errorf("github contents: %w", ingestion.ErrUnavailable)
 	}
 	if payload.Type != "" && payload.Type != "file" {
-		return nil, fmt.Errorf("github contents: type %s", payload.Type)
+		return nil, fmt.Errorf("%w: github contents type %s", ingestion.ErrContentRejected, safeWord(payload.Type))
 	}
 	if payload.Size > limit {
 		return nil, fmt.Errorf("%w: github contents size %d", ingestion.ErrContentRejected, payload.Size)
 	}
 	if payload.Encoding != "" && payload.Encoding != "base64" {
-		return nil, fmt.Errorf("github contents: encoding %s", payload.Encoding)
+		return nil, fmt.Errorf("%w: github contents encoding %s", ingestion.ErrContentRejected, safeWord(payload.Encoding))
 	}
 	decoded, err := base64.StdEncoding.DecodeString(strings.ReplaceAll(payload.Content, "\n", ""))
 	if err != nil {
-		return nil, fmt.Errorf("github contents: %w", err)
+		return nil, fmt.Errorf("%w: github contents encoding", ingestion.ErrContentRejected)
 	}
 	if len(decoded) > limit {
 		return nil, fmt.Errorf("%w: github contents decoded size %d", ingestion.ErrContentRejected, len(decoded))
 	}
 	return decoded, nil
+}
+
+// safeWord keeps a provider-supplied enum short and plain before it goes
+// into an error that may be stored.
+func safeWord(s string) string {
+	if len(s) > 20 {
+		s = s[:20]
+	}
+	for _, r := range s {
+		if (r < 'a' || r > 'z') && r != '_' && r != '-' {
+			return "other"
+		}
+	}
+	return s
 }
 
 func schemeAllowed(u *url.URL) bool {
