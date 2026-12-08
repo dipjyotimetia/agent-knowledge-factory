@@ -86,6 +86,12 @@ type Service struct {
 	// promotion transaction (notify.go). Off unless notifications are
 	// configured.
 	NotifyReleases bool
+	// AllowURIPrefixChange lets a release change the bundle's
+	// x-akf-uri-prefix against the baseline. Off, such a release is rejected
+	// (uri-prefix-changed): a new prefix renames every item, which breaks the
+	// URI keys of feedback and experience links. AKF_ALLOW_URI_PREFIX_CHANGE=1
+	// turns it on for one deployment.
+	AllowURIPrefixChange bool
 
 	hooks testHooks
 }
@@ -297,6 +303,10 @@ func (s *Service) finish(ctx context.Context, op operation, state, reason string
 		}
 		return s.finishTx(ctx, tx, op, state, reason)
 	})
+}
+
+func (s *Service) allowURIPrefixChange() bool {
+	return s.AllowURIPrefixChange || os.Getenv("AKF_ALLOW_URI_PREFIX_CHANGE") == "1"
 }
 
 func (s *Service) maxAttempts() int {

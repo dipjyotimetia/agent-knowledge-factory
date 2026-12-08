@@ -229,6 +229,17 @@ func (s *Service) evaluate(ctx context.Context, op operation, proposal string, b
 	if err != nil {
 		return reject("invalid-bundle")
 	}
+	if base.SHA != "" && !s.allowURIPrefixChange() {
+		previous, err := s.Forge.Tree(ctx, base.SHA)
+		if err != nil {
+			return receipt, err
+		}
+		// index.md is outside the merge-evidence check, so the prefix is
+		// pinned here: a new prefix gives every item a new URI.
+		if curator.URIPrefix(previous) != curator.URIPrefix(files) {
+			return reject("uri-prefix-changed")
+		}
+	}
 	// Every item that cites a source, concept or skill, is gated on it: a
 	// mined skill quotes its source as a concept does.
 	cited := make([][]string, 0, len(bundle.Concepts)+len(loaded))

@@ -313,3 +313,19 @@ func Test25EBootstrapResumeInstallsFirstVerifiedRelease(t *testing.T) {
 		t.Fatalf("status after bootstrap %+v %v", after, err)
 	}
 }
+
+// Quarantined content is denied by its digest at any path: a fix-forward that
+// moves the invalid file unchanged is still refused.
+func TestQuarantinedContentIsDeniedAfterARename(t *testing.T) {
+	f := newControlFixture(t)
+	ctx := t.Context()
+	held, _ := f.rolledBack(t)
+	f.commit(func(files map[string]string) {
+		files["alpha-moved.md"] = files["alpha.md"]
+		delete(files, "alpha.md")
+	})
+	res, err := f.control.Resume(ctx, f.req(held.Generation, "remediation-reviewed", ""))
+	if !errors.Is(err, ErrResumeRejected) || res.Outcome != "quarantined-change" {
+		t.Fatalf("moved invalid content: %+v %v", res, err)
+	}
+}

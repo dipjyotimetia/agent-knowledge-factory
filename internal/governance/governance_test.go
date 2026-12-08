@@ -493,6 +493,37 @@ func Test33DRemediationLiftsOnlyAChangedText(t *testing.T) {
 	}
 }
 
+// A withdrawal denies the withdrawn text at any URI: moving the item to a new
+// path unchanged does not serve it again, and a rollback target carrying it is
+// listed as withdrawn.
+func TestWithdrawalDeniesTheTextAfterARename(t *testing.T) {
+	r := newRig(t, testPolicy(t))
+	r.install(map[string]string{"bad.md": note("Bad guidance", owned, "Bad guidance says use the old topic.")})
+	ctx := t.Context()
+	if _, err := r.operator().Withdraw(ctx, governance.WithdrawRequest{URI: "kb://t/bad", Reason: "incident", Actor: "ops"}); err != nil {
+		t.Fatal(err)
+	}
+	_, sha := r.install(map[string]string{
+		"bad-v2.md": note("Bad guidance", owned, "Bad guidance says use the old topic."),
+		"other.md":  note("Other guidance", owned, "Other guidance is fine."),
+	})
+	if got := r.searchURIs("guidance"); len(got) != 1 || got[0] != "kb://t/other" {
+		t.Fatalf("renamed withdrawn text served: %v", got)
+	}
+	if _, err := r.reader().Get(ctx, r.ws, "kb://t/bad-v2", ""); !errors.Is(err, index.ErrNotFound) {
+		t.Fatalf("get of the renamed text: %v", err)
+	}
+	var listed []string
+	r.tx(func(ctx context.Context, tx pgx.Tx) error {
+		var err error
+		listed, err = governance.WithdrawnInTx(ctx, tx, r.ws, sha)
+		return err
+	})
+	if len(listed) != 1 || listed[0] != "kb://t/bad-v2" {
+		t.Fatalf("withdrawn in tree: %v", listed)
+	}
+}
+
 // 33-D: a source revocation (KF-31) remains the single source decision. This
 // only records the transition in the lifecycle history, with no text.
 func Test33DSourceRevocationIsRecordedInTheLifecycleHistory(t *testing.T) {

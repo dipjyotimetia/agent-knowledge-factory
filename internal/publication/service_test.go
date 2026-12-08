@@ -342,8 +342,11 @@ func heldPublicationService(t *testing.T) (*Service, map[string]string) {
 	files := map[string]string{
 		"index.md": "---\nokf_version: \"0.3\"\nx-akf-uri-prefix: kb://release\n---\n# Release\n",
 	}
+	// Each item has its own description, so no two carry the same text: a
+	// withdrawal or quarantine denies its text by digest at any path.
 	for _, name := range []string{"alpha.md", "beta.md", "gamma.md"} {
-		files[name] = "---\ntype: Note\ntitle: Pipeline protocol\nstatus: stable\nsources:\n  - resource: github://fixture/sources/policy.md\n---\n\nThe pipeline protocol marker is `teal`.\n"
+		files[name] = "---\ntype: Note\ntitle: Pipeline protocol\ndescription: The " + strings.TrimSuffix(name, ".md") +
+			" note.\nstatus: stable\nsources:\n  - resource: github://fixture/sources/policy.md\n---\n\nThe pipeline protocol marker is `teal`.\n"
 	}
 	forge := publish.NewMemory(strings.Repeat("a", 40), files)
 	identity, _, err := forge.Resolve(ctx)
