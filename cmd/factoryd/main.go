@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"strings"
 	"syscall"
 	"time"
 
@@ -108,7 +109,11 @@ func main() {
 	configPath := flag.String("config", os.Getenv("AKF_CONFIG"), "path to a YAML config file")
 	mcpMode := flag.Bool("mcp", false, "also serve the knowledge MCP server on stdio")
 	flag.Parse()
-	log := slog.New(logHandler(os.Getenv("AKF_LOG_FORMAT")))
+	logH, levelOK := logHandler(os.Getenv("AKF_LOG_FORMAT"), os.Getenv("AKF_LOG_LEVEL"))
+	log := slog.New(logH)
+	if !levelOK {
+		log.Warn("AKF_LOG_LEVEL is not debug, info, warn or error; logging at info")
+	}
 	cfg, err := config.Load(*configPath, os.Getenv)
 	if err != nil {
 		log.Error("config", "err", err)
@@ -361,9 +366,26 @@ func serveHTTP(ctx context.Context, log *slog.Logger, addr string, handler http.
 }
 
 // logHandler returns a JSON handler when format is "json" and text otherwise.
-func logHandler(format string) slog.Handler {
-	if format == "json" {
-		return slog.NewJSONHandler(os.Stderr, nil)
+// level is AKF_LOG_LEVEL: debug, info, warn or error, empty meaning info.
+// Any other value logs at info and returns false so the caller can warn.
+func logHandler(format, level string) (slog.Handler, bool) {
+	var lvl slog.Level
+	ok := true
+	switch strings.ToLower(strings.TrimSpace(level)) {
+	case "debug":
+		lvl = slog.LevelDebug
+	case "", "info":
+		lvl = slog.LevelInfo
+	case "warn":
+		lvl = slog.LevelWarn
+	case "error":
+		lvl = slog.LevelError
+	default:
+		lvl, ok = slog.LevelInfo, false
 	}
-	return slog.NewTextHandler(os.Stderr, nil)
+	opts := &slog.HandlerOptions{Level: lvl}
+	if format == "json" {
+		return slog.NewJSONHandler(os.Stderr, opts), ok
+	}
+	return slog.NewTextHandler(os.Stderr, opts), ok
 }

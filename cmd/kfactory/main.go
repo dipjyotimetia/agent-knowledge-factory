@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log/slog"
 	"os"
+	"strings"
 
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/audit"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/buildinfo"
@@ -27,6 +28,13 @@ func newRoot() *cobra.Command {
 	root := &cobra.Command{
 		Use:   "kfactory",
 		Short: "Operate the Agent Knowledge Factory",
+		// config.Load honours AKF_DEV for every command, as in factoryd and the worker.
+		PersistentPreRun: func(cmd *cobra.Command, _ []string) {
+			switch strings.ToLower(strings.TrimSpace(os.Getenv("AKF_DEV"))) {
+			case "1", "true", "yes", "on":
+				fmt.Fprintln(cmd.ErrOrStderr(), "warning: AKF_DEV is enabled; development tokens are accepted and safety checks are relaxed. Do not use it in production.")
+			}
+		},
 	}
 	root.AddCommand(newVersion(), newInit(), newValidate(), newSearch(), newIndexCmd(), newGaps(), newTraces(), newExperience(), newLearning(), newFeedback(), newSources(), newCurate(), newEval(), newRetain(), newExport(), newAudit(), newPublication(), newKnowledge(), newMetrics(), newImport(), newErasure(), newLegalHold())
 	return root

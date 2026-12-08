@@ -44,7 +44,11 @@ import (
 )
 
 func main() {
-	log := slog.New(logHandler(os.Getenv("AKF_LOG_FORMAT")))
+	logH, levelOK := logHandler(os.Getenv("AKF_LOG_FORMAT"), os.Getenv("AKF_LOG_LEVEL"))
+	log := slog.New(logH)
+	if !levelOK {
+		log.Warn("AKF_LOG_LEVEL is not debug, info, warn or error; logging at info")
+	}
 	log.Info("factory-worker", "version", buildinfo.Version)
 	if len(os.Args) > 1 && os.Args[1] == "--check" {
 		return
@@ -64,6 +68,9 @@ func main() {
 	if err != nil {
 		log.Error("config", "err", err)
 		os.Exit(1)
+	}
+	if cfg.Dev {
+		log.Warn("AKF_DEV is enabled; the database role check, the branch ruleset opt-out and loopback source hosts are relaxed and must not be used in production")
 	}
 	for _, warning := range cfg.Warnings {
 		log.Warn(warning)
@@ -617,9 +624,26 @@ func pollPublications(ctx context.Context, log *slog.Logger, service *publicatio
 }
 
 // logHandler returns a JSON handler when format is "json" and text otherwise.
-func logHandler(format string) slog.Handler {
-	if format == "json" {
-		return slog.NewJSONHandler(os.Stderr, nil)
+// level is AKF_LOG_LEVEL: debug, info, warn or error, empty meaning info.
+// Any other value logs at info and returns false so the caller can warn.
+func logHandler(format, level string) (slog.Handler, bool) {
+	var lvl slog.Level
+	ok := true
+	switch strings.ToLower(strings.TrimSpace(level)) {
+	case "debug":
+		lvl = slog.LevelDebug
+	case "", "info":
+		lvl = slog.LevelInfo
+	case "warn":
+		lvl = slog.LevelWarn
+	case "error":
+		lvl = slog.LevelError
+	default:
+		lvl, ok = slog.LevelInfo, false
 	}
-	return slog.NewTextHandler(os.Stderr, nil)
+	opts := &slog.HandlerOptions{Level: lvl}
+	if format == "json" {
+		return slog.NewJSONHandler(os.Stderr, opts), ok
+	}
+	return slog.NewTextHandler(os.Stderr, opts), ok
 }
