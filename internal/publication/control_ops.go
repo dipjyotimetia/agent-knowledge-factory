@@ -865,7 +865,7 @@ func (s *Service) finishAndHold(ctx context.Context, op operation, reason string
 			Scan(&generation, &held, &releaseID, &receiptID); err != nil {
 			return err
 		}
-		if err := s.lockOperation(ctx, tx, op); err != nil {
+		if err := s.lockFinish(ctx, tx, op); err != nil {
 			return err
 		}
 		if err := s.finishTx(ctx, tx, op, "rejected", reason); err != nil {

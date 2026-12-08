@@ -9,6 +9,7 @@ import (
 	"os"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/audit"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/evaluations"
@@ -218,17 +219,26 @@ func (s *Service) Baseline(ctx context.Context) (Baseline, error) {
 	return base, err
 }
 
+// leaseDuration is how long a claim is exclusive. runDeadline bounds one run
+// strictly below it, and finishTimeout bounds the terminal write that follows,
+// so a run that hits its deadline still records its result inside the lease.
+const (
+	leaseDuration = 5 * time.Minute
+	runDeadline   = leaseDuration - time.Minute
+	finishTimeout = 30 * time.Second
+)
+
 func (s *Service) claim(ctx context.Context) (operation, error) {
 	var op operation
 	err := s.DB.WithWorkspace(ctx, s.Workspace, func(ctx context.Context, tx pgx.Tx) error {
 		return tx.QueryRow(ctx, `UPDATE publication_operations SET state='validating',lease_token=lease_token+1,
-            attempts=attempts+1, lease_until=now()+interval '5 minutes' WHERE (workspace_id,id) = (
+            attempts=attempts+1, lease_until=now()+make_interval(secs => $5) WHERE (workspace_id,id) = (
                 SELECT workspace_id,id FROM publication_operations WHERE workspace_id=$1
                 AND repository=$2 AND branch=$3 AND installation=$4 AND available_at<=now()
                 AND (state='queued' OR (state IN ('validating','staged') AND lease_until<=now()))
                 ORDER BY available_at,created_at LIMIT 1 FOR UPDATE SKIP LOCKED
             ) RETURNING id::text, trigger,coalesce(proposal_id::text,''),lease_token,attempts`,
-			s.Workspace, s.Identity.Repository, s.Identity.Branch, s.Identity.Installation).Scan(&op.id, &op.trigger, &op.proposal, &op.token, &op.attempts)
+			s.Workspace, s.Identity.Repository, s.Identity.Branch, s.Identity.Installation, leaseDuration.Seconds()).Scan(&op.id, &op.trigger, &op.proposal, &op.token, &op.attempts)
 	})
 	return op, err
 }
@@ -246,9 +256,27 @@ func (s *Service) lockOperation(ctx context.Context, tx pgx.Tx, op operation) er
 	return err
 }
 
+// lockFinish locks the operation for a terminal write. Only the lease token is
+// fenced, not the lease expiry: every claim increments the token, so a matching
+// token means no other worker has claimed the operation since, and a run whose
+// lease lapsed can still record its result (or its retry exhaustion) instead of
+// leaving the row to be reclaimed forever. A stale worker gets ErrStale.
+func (s *Service) lockFinish(ctx context.Context, tx pgx.Tx, op operation) error {
+	if op.id == "" {
+		return nil
+	}
+	var id string
+	err := tx.QueryRow(ctx, `SELECT id::text FROM publication_operations WHERE workspace_id=$1 AND id=$2 AND lease_token=$3
+        AND state IN ('validating','staged') FOR UPDATE`, s.Workspace, op.id, op.token).Scan(&id)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return ErrStale
+	}
+	return err
+}
+
 func (s *Service) finish(ctx context.Context, op operation, state, reason string) error {
 	return s.DB.WithWorkspace(ctx, s.Workspace, func(ctx context.Context, tx pgx.Tx) error {
-		if err := s.lockOperation(ctx, tx, op); err != nil {
+		if err := s.lockFinish(ctx, tx, op); err != nil {
 			return err
 		}
 		return s.finishTx(ctx, tx, op, state, reason)
@@ -274,7 +302,7 @@ func (s *Service) maxAttempts() int {
 // stops at 15 minutes. attempts was incremented when the row was claimed.
 func (s *Service) finishRetry(ctx context.Context, op operation, reason string) error {
 	return s.DB.WithWorkspace(ctx, s.Workspace, func(ctx context.Context, tx pgx.Tx) error {
-		if err := s.lockOperation(ctx, tx, op); err != nil {
+		if err := s.lockFinish(ctx, tx, op); err != nil {
 			return err
 		}
 		if _, err := tx.Exec(ctx, `UPDATE publication_operations SET state='queued',lease_until=NULL,

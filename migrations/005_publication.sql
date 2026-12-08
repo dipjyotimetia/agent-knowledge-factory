@@ -46,7 +46,7 @@ CREATE INDEX publication_pending ON publication_operations(workspace_id, availab
 CREATE UNIQUE INDEX publication_periodic_pending ON publication_operations(workspace_id)
     WHERE trigger = 'reconcile' AND state IN ('queued', 'validating', 'staged');
 CREATE INDEX publication_operations_finished ON publication_operations (workspace_id, created_at)
-    WHERE state IN ('rejected', 'promoted', 'superseded');
+    WHERE state IN ('rejected', 'promoted', 'superseded', 'held');
 
 CREATE TABLE publication_candidates (
     workspace_id text NOT NULL REFERENCES workspaces(id),

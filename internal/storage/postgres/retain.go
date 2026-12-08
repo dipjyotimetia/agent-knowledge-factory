@@ -90,9 +90,11 @@ func (db *DB) EnforceRetention(ctx context.Context, workspaceID string, option .
 		{"knowledge_claims", `DELETE FROM knowledge_claims c WHERE c.ctid IN (SELECT c.ctid FROM knowledge_claims c WHERE c.workspace_id=$1 AND c.created_at < now() - make_interval(days => $2) AND NOT EXISTS (SELECT 1 FROM workspaces w WHERE w.id=c.workspace_id AND w.active_release_id=c.release_id) LIMIT $3)`, []any{workspaceID, d(ClassClaims)}},
 		// Finished publication operations are an unbounded queue history. One
 		// with a receipt or a candidate is kept: the receipt is the evidence a
-		// release was gated, and it references the operation.
+		// release was gated, and it references the operation. 'held' is
+		// finished too: promotion was refused by a hold, and a resume enqueues
+		// a new operation.
 		{"publication_operations", `DELETE FROM publication_operations o WHERE o.ctid IN (SELECT o.ctid FROM publication_operations o WHERE o.workspace_id=$1
-			AND o.state IN ('rejected','promoted','superseded') AND o.created_at < now() - make_interval(days => $2)
+			AND o.state IN ('rejected','promoted','superseded','held') AND o.created_at < now() - make_interval(days => $2)
 			AND NOT EXISTS (SELECT 1 FROM publication_receipts r WHERE (r.workspace_id,r.operation_id)=(o.workspace_id,o.id))
 			AND NOT EXISTS (SELECT 1 FROM publication_candidates c WHERE (c.workspace_id,c.operation_id)=(o.workspace_id,o.id)) LIMIT $3)`, []any{workspaceID, d(ClassOperations)}},
 		{"webhook_deliveries", `DELETE FROM webhook_deliveries d WHERE d.ctid IN (SELECT d.ctid FROM webhook_deliveries d WHERE d.workspace_id=$1 AND d.received_at < now() - make_interval(days => $2) AND NOT EXISTS (SELECT 1 FROM publication_operations o WHERE (o.workspace_id, o.delivery_id)=(d.workspace_id, d.delivery_id)) LIMIT $3)`, []any{workspaceID, d(ClassWebhookDeliveries)}},

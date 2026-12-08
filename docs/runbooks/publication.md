@@ -43,6 +43,24 @@ restarts reclaim expired leases. If the stage and inputs still match, the worker
 release-to-PR links even if the worker stopped after installing the index.
 Investigate history divergence in Git before requesting another release.
 
+The worker enqueues a `reconcile` operation every minute. When a receipt from
+the last 6 hours already covers the same head, baseline, generation, policy,
+dataset and evaluator, and it was rejected, or it passed while the workspace is
+held, that reconcile finishes `rejected` or `held` without staging or scoring
+again. A rollback therefore costs one gate run for the held head, not one a
+minute. A push, an operator request (`kfactory release`), a resume or changed
+inputs evaluate at once. Changes the receipt does not bind, such as a newly
+registered source or new evidence, are picked up by the next reconcile after
+6 hours, or at once by an operator request.
+
+One run is bounded at 4 minutes, inside its 5-minute lease. The run's result
+(retry, rejection, hold) is written with its own short deadline, so a run that
+times out still counts toward `AKF_PUBLICATION_MAX_ATTEMPTS` and a failed
+`resume` returns the workspace to held. The terminal write is fenced by the
+lease token: a worker whose operation was reclaimed by another cannot
+overwrite it. Retention removes finished `held` operations with no receipt,
+like `rejected`, `promoted` and `superseded` ones.
+
 Only an explicit entry in `gap_retrieval_cases` may establish targeted
 retrieval proof. Link the workspace, gap and case ID before the applicable
 release, as the operator:

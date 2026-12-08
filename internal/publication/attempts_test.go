@@ -129,3 +129,102 @@ func TestStaleReclaimsCountTowardExhaustion(t *testing.T) {
 		}
 	}
 }
+
+// hookForge runs a hook in place of resolving the head, then fails the run.
+type hookForge struct {
+	*publish.Memory
+	hook func(context.Context) error
+}
+
+func (f hookForge) Resolve(ctx context.Context) (publish.Identity, string, error) {
+	return publish.Identity{}, "", f.hook(ctx)
+}
+
+func newAttemptService(t *testing.T, prefix string, maxAttempts int, hook func(context.Context) error) (*Service, *postgres.DB) {
+	t.Helper()
+	admin, app := testutil.OpenMigrated(t)
+	ctx := context.Background()
+	ws := prefix + strings.ReplaceAll(uuid.NewString(), "-", "")[:12]
+	base := publish.NewMemory(strings.Repeat("a", 40), map[string]string{"index.md": "x"})
+	identity, _, err := base.Resolve(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := admin.CreateWorkspace(ctx, postgres.Workspace{ID: ws, DisplayName: ws, KnowledgeRepo: identity.Repository}); err != nil {
+		t.Fatal(err)
+	}
+	svc := &Service{DB: app, Forge: hookForge{Memory: base, hook: hook}, Workspace: ws, Identity: identity, MaxAttempts: maxAttempts}
+	if _, err := svc.RequestRelease(ctx, Request{Trigger: "push", DeliveryID: prefix + "1"}); err != nil {
+		t.Fatal(err)
+	}
+	return svc, admin
+}
+
+// A run that hits its deadline still records its retry and, once attempts are
+// exhausted, its rejection: the terminal write does not use the dead context.
+func TestDeadlineRunRecordsItsResult(t *testing.T) {
+	waitForDeadline := func(ctx context.Context) error {
+		<-ctx.Done()
+		return ctx.Err()
+	}
+	for _, tc := range []struct {
+		max           int
+		state, reason string
+	}{{2, "queued", "transient-error"}, {1, "rejected", "retry-exhausted"}} {
+		svc, _ := newAttemptService(t, "deadline-", tc.max, waitForDeadline)
+		run, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
+		ok, err := svc.Process(run)
+		cancel()
+		if !ok || !errors.Is(err, context.DeadlineExceeded) {
+			t.Fatalf("max %d: ok=%v err=%v", tc.max, ok, err)
+		}
+		state, attempts, _, reason := publicationRow(t, svc.DB, svc.Workspace)
+		if state != tc.state || reason != tc.reason || attempts != 1 {
+			t.Fatalf("max %d: state=%s reason=%s attempts=%d", tc.max, state, reason, attempts)
+		}
+	}
+}
+
+// When the lease lapsed but no other worker reclaimed the operation, the
+// retry-exhausted rejection still commits. When another worker did reclaim it
+// (the lease token moved on), the stale worker's write is refused.
+func TestTerminalWriteIsFencedByLeaseTokenNotExpiry(t *testing.T) {
+	var admin *postgres.DB
+	var ws string
+	tamper := func(query, msg string) func(context.Context) error {
+		return func(context.Context) error {
+			if err := admin.WithWorkspace(context.Background(), ws, func(ctx context.Context, tx pgx.Tx) error {
+				_, err := tx.Exec(ctx, query, ws)
+				return err
+			}); err != nil {
+				return err
+			}
+			return errors.New(msg)
+		}
+	}
+	svc, a := newAttemptService(t, "lapsed-", 1, tamper(`UPDATE publication_operations SET lease_until=now()-interval '1 second' WHERE workspace_id=$1`,
+		"temporary outage after the lease lapsed"))
+	admin, ws = a, svc.Workspace
+	if ok, err := svc.Process(context.Background()); !ok || err == nil || errors.Is(err, ErrStale) {
+		t.Fatalf("ok=%v err=%v", ok, err)
+	}
+	if state, _, _, reason := publicationRow(t, svc.DB, ws); state != "rejected" || reason != "retry-exhausted" {
+		t.Fatalf("lapsed lease: state=%s reason=%s", state, reason)
+	}
+
+	svc, a = newAttemptService(t, "reclaimed-", 1, tamper(`UPDATE publication_operations SET lease_token=lease_token+1 WHERE workspace_id=$1`,
+		"temporary outage after another worker reclaimed"))
+	admin, ws = a, svc.Workspace
+	if ok, err := svc.Process(context.Background()); !ok || err == nil {
+		t.Fatalf("ok=%v err=%v", ok, err)
+	}
+	var state string
+	if err := svc.DB.WithWorkspace(context.Background(), ws, func(ctx context.Context, tx pgx.Tx) error {
+		return tx.QueryRow(ctx, `SELECT state FROM publication_operations WHERE workspace_id=$1`, ws).Scan(&state)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if state != "validating" {
+		t.Fatalf("stale worker overwrote the newer claimant: state=%s", state)
+	}
+}
