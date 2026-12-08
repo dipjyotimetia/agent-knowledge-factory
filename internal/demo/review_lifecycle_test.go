@@ -346,3 +346,149 @@ func TestFailedDisarmKeepsTheRejectionPending(t *testing.T) {
 		t.Fatalf("retry %+v %v", review, err)
 	}
 }
+
+// enabledRequests counts the requests that could arm auto-merge.
+func (f *armedForge) enabledRequests() int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	n := 0
+	for _, req := range f.got {
+		if req.Policy.Enabled && !req.Policy.Killed {
+			n++
+		}
+	}
+	return n
+}
+
+// endPendingPR records the attempt as it is after its open step ran out of
+// retries while a pull request may exist.
+func endPendingPR(t *testing.T, f *agenticFixture) {
+	t.Helper()
+	ctx := context.Background()
+	if err := f.app.WithWorkspace(ctx, f.ws, func(ctx context.Context, tx pgx.Tx) error {
+		_, err := tx.Exec(ctx, `UPDATE operation_ledger SET status='failed',lease_until=NULL WHERE workspace_id=$1 AND attempt_id=$2 AND kind='open'`, f.ws, f.in.AttemptID)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.store.End(ctx, f.in, "failed"); err != nil {
+		t.Fatal(err)
+	}
+	if n := f.count(`SELECT count(*) FROM investigation_attempts WHERE workspace_id=$1 AND id=$2 AND result='pending-pr-failed'`, f.ws, f.in.AttemptID); n != 1 {
+		t.Fatal("the attempt did not end pending-pr-failed")
+	}
+}
+
+// failingCreate refuses to open a pull request, as a 5xx from the forge would.
+type failingCreate struct{ *recordingForge }
+
+func (failingCreate) CreatePullRequest(context.Context, publish.Request) (publish.Result, error) {
+	return publish.Result{}, &publish.HTTPError{Method: "POST", Status: 502}
+}
+
+// An operator retry evaluates the tree again. When the gate now rejects it
+// and no pull request exists, none is opened.
+func TestRetriedOpenRunsTheGateAgain(t *testing.T) {
+	f := newAgenticFixture(t, nil, curator.Budget{}, nil)
+	ctx := context.Background()
+	f.activities.Steps.Rules = []curator.Rule{curator.BankingDedupeRule()}
+	if actionable, err := f.activities.PrepareInvestigation(ctx, f.in); err != nil || !actionable {
+		t.Fatalf("prepare = %v %v", actionable, err)
+	}
+	f.activities.Steps.Publisher = failingCreate{f.forge}
+	if err := f.activities.OpenInvestigation(ctx, f.in); err == nil {
+		t.Fatal("the create did not fail")
+	}
+	endPendingPR(t, f)
+	// The gate would now reject the tree (here: the policy is unavailable).
+	f.release.PolicyDigest = ""
+	f.activities.Steps.Publisher = f.forge
+	retried, err := f.store.RetryPendingPR(ctx, f.gap.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := f.activities.OpenInvestigation(ctx, retried); err == nil {
+		t.Fatal("a retried open passed without a gate evaluation")
+	}
+	if _, err := f.forge.PullRequest(ctx, 1); err == nil {
+		t.Fatal("a pull request was opened without a passed evaluation")
+	}
+}
+
+// A retry after the base moved may adopt the pull request on the branch, but
+// no evaluation covers it, so it is never armed, then or on a later check.
+func TestAdoptedPullRequestIsNotArmed(t *testing.T) {
+	f := newAgenticFixture(t, nil, curator.Budget{}, nil)
+	ctx := context.Background()
+	openDeterministic(t, f)
+	endPendingPR(t, f)
+	landRelease(t, f)
+	forge := &armedForge{recordingForge: f.forge}
+	f.activities.Steps.Publisher = forge
+	f.activities.Steps.AutoMerge = publish.AutoMergePolicy{Enabled: true}
+	retried, err := f.store.RetryPendingPR(ctx, f.gap.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := f.activities.OpenInvestigation(ctx, retried); err != nil {
+		t.Fatalf("adopt: %v", err)
+	}
+	if review, err := f.activities.CheckInvestigationReview(ctx, retried, false); err != nil || review.State != "review" {
+		t.Fatalf("review %+v %v", review, err)
+	}
+	if n := forge.enabledRequests(); n != 0 {
+		t.Fatalf("an adopted pull request was offered for auto-merge %d time(s)", n)
+	}
+	if _, err := f.forge.PullRequest(ctx, 2); err == nil {
+		t.Fatal("a second pull request was opened")
+	}
+}
+
+// A rejection is persisted before the disarm. When every disarm fails and
+// the attempt ends pending-pr-failed, an operator retry resumes the disarm
+// and closes the rejection; it never re-arms or reopens the proposal.
+func TestRejectionSurvivesAFailedDisarmAndARetry(t *testing.T) {
+	f := newAgenticFixture(t, nil, curator.Budget{}, nil)
+	ctx := context.Background()
+	forge := &armedForge{recordingForge: f.forge, downKill: true}
+	f.activities.Steps.Publisher = forge
+	f.activities.Steps.AutoMerge = publish.AutoMergePolicy{Enabled: true}
+	openDeterministic(t, f)
+	if _, err := f.activities.CheckInvestigationReview(ctx, f.in, true); err == nil {
+		t.Fatal("a failed disarm completed the rejection")
+	}
+	if n := f.count(`SELECT count(*) FROM proposals WHERE workspace_id=$1 AND id=$2 AND approval_status='rejected'`, f.ws, f.in.AttemptID); n != 1 {
+		t.Fatal("the rejection was not persisted before the disarm")
+	}
+	if n := f.count(`SELECT count(*) FROM audit_events WHERE workspace_id=$1 AND object_id=$2 AND action='proposal-declined'`, f.ws, f.in.AttemptID); n != 1 {
+		t.Fatal("the rejection was not audited")
+	}
+	// The signal is gone (a new workflow run): the persisted rejection stands.
+	if _, err := f.activities.CheckInvestigationReview(ctx, f.in, false); err == nil {
+		t.Fatal("a check without the signal forgot the rejection")
+	}
+	endPendingPR(t, f)
+	armed := forge.enabledRequests()
+	retried, err := f.store.RetryPendingPR(ctx, f.gap.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n := f.count(`SELECT count(*) FROM investigation_attempts WHERE workspace_id=$1 AND id=$2 AND state='review'`, f.ws, retried.AttemptID); n != 1 {
+		t.Fatal("the retry did not resume the review-only disarm path")
+	}
+	if err := f.activities.OpenInvestigation(ctx, retried); err == nil {
+		t.Fatal("a declined proposal was opened again")
+	}
+	forge.mu.Lock()
+	forge.downKill = false
+	forge.mu.Unlock()
+	if review, err := f.activities.CheckInvestigationReview(ctx, retried, false); err != nil || review.State != "completed" {
+		t.Fatalf("resumed rejection %+v %v", review, err)
+	}
+	if n := forge.enabledRequests(); n != armed {
+		t.Fatal("a declined proposal was offered for auto-merge again")
+	}
+	if gap, err := f.gapStore.Status(ctx, f.ws, f.gap.ID); err != nil || gap.State != domain.StateRejected {
+		t.Fatalf("gap %+v %v", gap, err)
+	}
+}

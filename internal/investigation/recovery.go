@@ -49,36 +49,83 @@ func (s Store) Live(ctx context.Context, after string) ([]LiveAttempt, error) {
 	return out, err
 }
 
-// Stranded lists running attempts that are not dispatched and are pinned to
-// an older policy. Dispatch starts a running attempt only under the current
-// policy, so these would hold a slot forever.
-func (s Store) Stranded(ctx context.Context) ([]Input, error) {
-	var out []Input
-	err := s.DB.WithWorkspace(ctx, s.Workspace, func(ctx context.Context, tx pgx.Tx) error {
-		rows, err := tx.Query(ctx, `SELECT gap_id::text,id::text,base_release_id::text,policy_version FROM investigation_attempts
-            WHERE workspace_id=$1 AND state='running' AND started_at IS NULL AND base_release_id IS NOT NULL AND policy_version<>$2
-            ORDER BY id LIMIT $3`, s.Workspace, s.PolicyVersion, LivePageSize)
+// EndStranded ends running attempts that are not dispatched and are pinned
+// to an older policy. Dispatch starts a running attempt only under the
+// current policy, so these would hold a slot forever.
+//
+// A running attempt counts only once StrandedAfter has passed since it was
+// promoted, so a rolling configuration change does not end an attempt that a
+// replica still on the old policy has just promoted and is about to start.
+// A queued attempt pinned to an older policy is never promoted either; it is
+// cancelled (result policy-changed) and its gap is offered again by the
+// drain under the current policy. Each attempt is re-checked under its row
+// lock before it is ended.
+func (s Store) EndStranded(ctx context.Context) error {
+	return s.DB.WithWorkspace(ctx, s.Workspace, func(ctx context.Context, tx pgx.Tx) error {
+		queued, err := tx.Query(ctx, `UPDATE investigation_attempts SET state='cancelled',result='policy-changed',ended_at=now()
+            WHERE (workspace_id,id) IN (SELECT workspace_id,id FROM investigation_attempts
+                WHERE workspace_id=$1 AND state='queued' AND policy_version<>$2 ORDER BY id LIMIT $3 FOR UPDATE SKIP LOCKED)
+            RETURNING id::text`, s.Workspace, s.PolicyVersion, LivePageSize)
 		if err != nil {
 			return err
 		}
-		defer rows.Close()
+		var cancelled []string
+		for queued.Next() {
+			var id string
+			if err := queued.Scan(&id); err != nil {
+				queued.Close()
+				return err
+			}
+			cancelled = append(cancelled, id)
+		}
+		queued.Close()
+		if err := queued.Err(); err != nil {
+			return err
+		}
+		for _, id := range cancelled {
+			if _, err := audit.Append(ctx, tx, s.Workspace, audit.Event{Actor: "investigation", Action: "attempt-cancelled",
+				ObjectType: "attempt", ObjectID: id, Details: map[string]string{"reason": "policy-changed"}}); err != nil {
+				return err
+			}
+		}
+		rows, err := tx.Query(ctx, `SELECT gap_id::text,id::text,base_release_id::text,policy_version FROM investigation_attempts
+            WHERE workspace_id=$1 AND state='running' AND started_at IS NULL AND base_release_id IS NOT NULL AND policy_version<>$2
+            AND coalesce(promoted_at,created_at) < now()-make_interval(secs=>$4)
+            ORDER BY id LIMIT $3 FOR UPDATE SKIP LOCKED`, s.Workspace, s.PolicyVersion, LivePageSize, StrandedAfter.Seconds())
+		if err != nil {
+			return err
+		}
+		var stranded []Input
 		for rows.Next() {
 			in := Input{WorkspaceID: s.Workspace}
 			if err := rows.Scan(&in.GapID, &in.AttemptID, &in.BaseReleaseID, &in.PolicyVersion); err != nil {
+				rows.Close()
 				return err
 			}
-			out = append(out, in)
+			stranded = append(stranded, in)
 		}
-		return rows.Err()
+		rows.Close()
+		if err := rows.Err(); err != nil {
+			return err
+		}
+		for _, in := range stranded {
+			if err := s.endTx(ctx, tx, in, "failed"); err != nil {
+				return err
+			}
+		}
+		return nil
 	})
-	return out, err
 }
+
+// StrandedAfter is how long after its promotion an undispatched running
+// attempt pinned to an older policy is left before it is ended.
+const StrandedAfter = 10 * time.Minute
 
 // lockDispatch locks a live attempt and reports whether it is still the
 // dispatch the caller observed.
 func (s Store) lockDispatch(ctx context.Context, tx pgx.Tx, a LiveAttempt) (bool, error) {
 	var same bool
-	err := tx.QueryRow(ctx, `SELECT started_at=$3 AND state IN ('running','review','parked') FROM investigation_attempts
+	err := tx.QueryRow(ctx, `SELECT coalesce(started_at=$3,false) AND state IN ('running','review','parked') FROM investigation_attempts
         WHERE (workspace_id,id)=($1,$2) FOR UPDATE`, s.Workspace, a.AttemptID, a.StartedAt).Scan(&same)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return false, nil
@@ -167,6 +214,26 @@ func (s Store) RetryPendingPR(ctx context.Context, gap string) (Input, error) {
 		if live || !prepared {
 			return ErrTerminal
 		}
+		var declined bool
+		if err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM investigation_attempts a JOIN proposals p
+            ON p.workspace_id=a.workspace_id AND p.id=a.proposal_id
+            WHERE (a.workspace_id,a.id)=($1,$2) AND p.approval_status='rejected')`, s.Workspace, id).Scan(&declined); err != nil {
+			return err
+		}
+		if declined {
+			// A reviewer rejected the proposal and the disarm never
+			// succeeded. The retry resumes that path, review-only: the check
+			// disarms auto-merge and completes the rejection. It never reopens
+			// the open step, and it takes no running slot.
+			if _, err := tx.Exec(ctx, `UPDATE investigation_attempts SET state='review',result='operator-retry',started_at=NULL,review_at=now()
+                WHERE (workspace_id,id)=($1,$2)`, s.Workspace, id); err != nil {
+				return err
+			}
+			in = s.input(canonical, id, base)
+			_, err := audit.Append(ctx, tx, s.Workspace, audit.Event{Actor: "operator", Action: "attempt-pr-retry", ObjectType: "attempt", ObjectID: id,
+				Details: map[string]string{"resume": "declined"}})
+			return err
+		}
 		maxConcurrent := s.MaxConcurrent
 		if maxConcurrent <= 0 {
 			maxConcurrent = 4
@@ -186,7 +253,7 @@ func (s Store) RetryPendingPR(ctx context.Context, gap string) (Input, error) {
             WHERE (workspace_id,attempt_id,kind,operation_key)=($1,$2,'open','step')`, s.Workspace, id); err != nil {
 			return err
 		}
-		if _, err := tx.Exec(ctx, `UPDATE investigation_attempts SET state='running',result='operator-retry',started_at=NULL
+		if _, err := tx.Exec(ctx, `UPDATE investigation_attempts SET state='running',result='operator-retry',started_at=NULL,promoted_at=now()
             WHERE (workspace_id,id)=($1,$2)`, s.Workspace, id); err != nil {
 			return err
 		}

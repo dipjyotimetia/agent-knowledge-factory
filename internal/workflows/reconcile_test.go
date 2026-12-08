@@ -80,7 +80,7 @@ func TestReconcileEndsAttemptsWhoseWorkflowClosed(t *testing.T) {
 	for _, in := range starts {
 		byID[in.AttemptID] = in
 	}
-	if err := (AttemptStarter{Client: c, Store: store}).Reconcile(ctx); err == nil {
+	if next, err := (AttemptStarter{Client: c, Store: store}).Reconcile(ctx, ""); err == nil || next != "" {
 		t.Fatal("a failed describe was not reported")
 	}
 	attempt := func(in investigation.Input) (string, bool) {
@@ -112,9 +112,15 @@ func TestReconcileEndsAttemptsWhoseWorkflowClosed(t *testing.T) {
 	// forever, so it is ended.
 	changed := store
 	changed.PolicyVersion = "v2"
+	if err := admin.WithWorkspace(ctx, ws, func(ctx context.Context, tx pgx.Tx) error {
+		_, err := tx.Exec(ctx, `UPDATE investigation_attempts SET promoted_at=now()-interval '1 hour' WHERE workspace_id=$1`, ws)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
 	c2 := &mocks.Client{}
 	c2.On("DescribeWorkflowExecution", mock.Anything, investigation.WorkflowID(starts[0]), "").Return(describe(enums.WORKFLOW_EXECUTION_STATUS_RUNNING), nil)
-	if err := (AttemptStarter{Client: c2, Store: changed}).Reconcile(ctx); err != nil {
+	if _, err := (AttemptStarter{Client: c2, Store: changed}).Reconcile(ctx, ""); err != nil {
 		t.Fatal(err)
 	}
 	if s, _ := attempt(starts[2]); s != "failed" {
@@ -193,5 +199,21 @@ func TestReconcileLeavesARedispatchedAttempt(t *testing.T) {
 	}
 	if state != "running" || !started {
 		t.Fatalf("a newer dispatch was changed: %s started=%v", state, started)
+	}
+	// Cleared since the listing (redispatched by another replica, or an
+	// operator retry): not the same dispatch, and not an error.
+	if err := admin.WithWorkspace(ctx, ws, func(ctx context.Context, tx pgx.Tx) error {
+		_, err := tx.Exec(ctx, `UPDATE investigation_attempts SET started_at=NULL WHERE workspace_id=$1 AND id=$2`, ws, starts[0].AttemptID)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.EndDispatch(ctx, listed[0], "failed"); err != nil {
+		t.Fatalf("an undispatched attempt: %v", err)
+	}
+	if err := admin.WithWorkspace(ctx, ws, func(ctx context.Context, tx pgx.Tx) error {
+		return tx.QueryRow(ctx, `SELECT state FROM investigation_attempts WHERE workspace_id=$1 AND id=$2`, ws, starts[0].AttemptID).Scan(&state)
+	}); err != nil || state != "running" {
+		t.Fatalf("an undispatched attempt was ended: %s %v", state, err)
 	}
 }

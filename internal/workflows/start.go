@@ -83,32 +83,35 @@ func (t AttemptStarter) Dispatch(ctx context.Context) error {
 // server, a worker pointed at another namespace) is not ended: its dispatch
 // is cleared and Dispatch starts it again. An attempt whose workflow is
 // still running, or whose state cannot be read, is left alone, and an
-// attempt dispatched again since it was listed is not touched. A running
-// attempt pinned to an older policy that is not dispatched is ended, since
-// Dispatch starts running attempts only under the current policy.
+// attempt dispatched again since it was listed is not touched. Attempts
+// pinned to an older policy that can never be dispatched (queued, or running
+// but not started for StrandedAfter) are ended by Store.EndStranded.
 //
-// Every live attempt is visited, a page at a time, and a failure on one does
-// not stop the others: the errors are joined.
-func (t AttemptStarter) Reconcile(ctx context.Context) error {
-	var errs []error
-	stranded, err := t.Store.Stranded(ctx)
-	errs = append(errs, err)
-	for _, in := range stranded {
-		errs = append(errs, t.Store.End(ctx, in, "failed"))
+// One call visits one page of live attempts after the cursor and returns the
+// cursor for the next call, empty after the last page, so the caller rotates
+// through every attempt across calls and one call's deadline never starves
+// the later pages. A failure on one attempt does not stop the others: the
+// errors are joined.
+func (t AttemptStarter) Reconcile(ctx context.Context, after string) (string, error) {
+	errs := []error{t.Store.EndStranded(ctx)}
+	page, err := t.Store.Live(ctx, after)
+	if err != nil {
+		return after, errors.Join(append(errs, err)...)
 	}
-	for after := ""; ; {
-		page, err := t.Store.Live(ctx, after)
-		if err != nil {
-			return errors.Join(append(errs, err)...)
+	done := after
+	for _, attempt := range page {
+		if ctx.Err() != nil {
+			// The next call resumes after the last attempt visited.
+			return done, errors.Join(append(errs, ctx.Err())...)
 		}
-		for _, attempt := range page {
-			errs = append(errs, t.reconcileOne(ctx, attempt))
-		}
-		if len(page) < investigation.LivePageSize {
-			return errors.Join(errs...)
-		}
-		after = page[len(page)-1].AttemptID
+		errs = append(errs, t.reconcileOne(ctx, attempt))
+		done = attempt.AttemptID
 	}
+	next := ""
+	if len(page) == investigation.LivePageSize {
+		next = page[len(page)-1].AttemptID
+	}
+	return next, errors.Join(errs...)
 }
 
 func (t AttemptStarter) reconcileOne(ctx context.Context, attempt investigation.LiveAttempt) error {

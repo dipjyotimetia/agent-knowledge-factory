@@ -528,6 +528,9 @@ func pollInvestigations(ctx context.Context, log *slog.Logger, starter workflows
 	ticker := time.NewTicker(3 * time.Second)
 	defer ticker.Stop()
 	nextReconcile := time.Now().Add(time.Minute)
+	// cursor rotates reconciliation through every live attempt across ticks:
+	// one page per tick, resuming where the last tick stopped.
+	cursor := ""
 	for {
 		select {
 		case <-ctx.Done():
@@ -542,10 +545,14 @@ func pollInvestigations(ctx context.Context, log *slog.Logger, starter workflows
 			if time.Now().Before(nextReconcile) {
 				continue
 			}
-			nextReconcile = time.Now().Add(reconcileEvery)
 			run, cancel = context.WithTimeout(ctx, time.Minute)
-			err = starter.Reconcile(run)
+			cursor, err = starter.Reconcile(run, cursor)
 			cancel()
+			// More pages are visited on the next ticks; a full pass waits
+			// reconcileEvery before it starts again.
+			if cursor == "" {
+				nextReconcile = time.Now().Add(reconcileEvery)
+			}
 			if err != nil {
 				log.Warn("attempt reconciliation incomplete", "err", err)
 			}

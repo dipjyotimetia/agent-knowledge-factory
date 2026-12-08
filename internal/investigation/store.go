@@ -128,7 +128,7 @@ func (s Store) Starts(ctx context.Context) ([]Input, error) {
 			if err := tx.QueryRow(ctx, `SELECT count(*) FROM investigation_attempts WHERE workspace_id=$1 AND state='running'`, s.Workspace).Scan(&active); err != nil {
 				return err
 			}
-			if _, err := tx.Exec(ctx, `UPDATE investigation_attempts SET state='running',base_release_id=$2,
+			if _, err := tx.Exec(ctx, `UPDATE investigation_attempts SET state='running',base_release_id=$2,promoted_at=now(),
                 target_case_ids=ARRAY(SELECT c.case_id FROM gap_retrieval_cases c WHERE
                     (c.workspace_id,c.gap_id)=(investigation_attempts.workspace_id,investigation_attempts.gap_id) ORDER BY c.case_id) WHERE (workspace_id,id) IN (
                 SELECT workspace_id,id FROM investigation_attempts WHERE workspace_id=$1 AND state='queued'
@@ -222,10 +222,15 @@ func (s Store) Page(ctx context.Context, after string) ([]string, error) {
 		// (ResultTransient: provider outage or rate limit, wall time): no
 		// attempt is live, the last one ended at least MinRetryDelay ago, and
 		// the gap has had fewer than MaxAutoAttempts attempts. A deterministic
-		// stop (budget, provider refusal) waits for an operator.
+		// stop (budget, provider refusal) waits for an operator. A gap whose
+		// queued attempt was cancelled because the policy changed is offered
+		// again under the current policy.
 		rows, err := tx.Query(ctx, `SELECT id::text FROM gap_reports g WHERE workspace_id=$1 AND id>coalesce(NULLIF($2,'')::uuid,'00000000-0000-0000-0000-000000000000')
             AND canonical_gap_id IS NULL AND state IN ('new','triaged','investigating')
             AND (NOT EXISTS (SELECT 1 FROM investigation_attempts a WHERE a.workspace_id=g.workspace_id AND a.gap_id=g.id)
+              OR (SELECT a.state='cancelled' AND a.result='policy-changed'
+                     FROM investigation_attempts a WHERE a.workspace_id=g.workspace_id AND a.gap_id=g.id
+                     ORDER BY a.created_at DESC, a.id DESC LIMIT 1)
               OR (g.state='triaged'
                 AND (SELECT count(*) FROM investigation_attempts a WHERE a.workspace_id=g.workspace_id AND a.gap_id=g.id) < $3
                 AND (SELECT a.state='completed' AND a.result=$5 AND coalesce(a.ended_at,a.created_at) < now()-make_interval(secs=>$4)
