@@ -33,8 +33,9 @@ func newChainRig(t *testing.T, ws string) *chainRig {
 		t.Fatal(err)
 	}
 	cleanup := func() {
-		_, _ = pool.Exec(t.Context(), "DELETE FROM audit_events WHERE workspace_id = $1", ws)
-		_, _ = pool.Exec(t.Context(), "DELETE FROM workspaces WHERE id = $1", ws)
+		// Also runs from t.Cleanup, after t.Context is cancelled.
+		_, _ = pool.Exec(context.Background(), "DELETE FROM audit_events WHERE workspace_id = $1", ws)
+		_, _ = pool.Exec(context.Background(), "DELETE FROM workspaces WHERE id = $1", ws)
 	}
 	cleanup()
 	t.Cleanup(func() { cleanup(); pool.Close(); audit.Configure(nil) })

@@ -62,9 +62,11 @@ type Service struct {
 	// the generic hypothesis text. Nil uses BuildReport.
 	Reports map[learning.Kind]ReportBuilder
 
-	// AfterScan runs once after a scan has read experience and feedback. A kind
-	// that derives records from stored state (KF-30 synthesis receipts) uses it.
-	// An error is returned by Scan after the checkpoint has already committed.
+	// AfterScan runs once after a scan has committed its experience page,
+	// even when a later step (feedback or the conflict scan) fails; that
+	// step's error then wins. A kind that derives records from stored state
+	// (KF-30 synthesis receipts) uses it, so it must be idempotent. An error
+	// is returned by Scan after the checkpoint has already committed.
 	AfterScan func(context.Context) error
 
 	// BeforeCommit is a test seam called inside the scan transaction after

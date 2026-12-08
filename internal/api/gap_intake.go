@@ -120,8 +120,12 @@ func decodeJSON(w http.ResponseWriter, r *http.Request, limit int64, dst any, st
 	if err := dec.Decode(dst); err != nil {
 		return fmt.Errorf("decode body: %w", err)
 	}
-	// Anything after the first value, even bytes past the limit, is
-	// trailing data: the value itself fitted.
+	// Lenient bodies keep the historical behaviour of ignoring what follows
+	// the first value. For strict ones, anything after it, even bytes past
+	// the limit, is trailing data: the value itself fitted.
+	if !strict {
+		return nil
+	}
 	if err := dec.Decode(new(any)); !errors.Is(err, io.EOF) {
 		return errTrailingData
 	}

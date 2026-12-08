@@ -134,3 +134,31 @@ func TestOTLPExportCarriesTheRequestIDAndNotTheQuery(t *testing.T) {
 		t.Fatal("request id was not exported")
 	}
 }
+
+// A caller cannot switch tracing off: a traceparent whose sampled flag is
+// clear still yields a recorded, sampled span in the caller's trace.
+func TestRemoteNotSampledFlagIsIgnored(t *testing.T) {
+	spans := tracetest.NewSpanRecorder()
+	provider := sdktrace.NewTracerProvider(sdktrace.WithSpanProcessor(spans), sdktrace.WithSampler(otelx.Sampler()))
+	previous, previousProp := otel.GetTracerProvider(), otel.GetTextMapPropagator()
+	otel.SetTracerProvider(provider)
+	otel.SetTextMapPropagator(propagation.TraceContext{})
+	t.Cleanup(func() {
+		otel.SetTracerProvider(previous)
+		otel.SetTextMapPropagator(previousProp)
+	})
+	h := otelx.Middleware(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
+	req := httptest.NewRequest(http.MethodGet, "/v1/search", nil)
+	req.Header.Set("traceparent", "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-00")
+	h.ServeHTTP(httptest.NewRecorder(), req)
+	ended := spans.Ended()
+	if len(ended) != 1 {
+		t.Fatalf("an unsampled traceparent suppressed the span: %d spans", len(ended))
+	}
+	if !ended[0].SpanContext().IsSampled() {
+		t.Fatal("the request span is not sampled")
+	}
+	if ended[0].SpanContext().TraceID().String() != "4bf92f3577b34da6a3ce929d0e0e4736" {
+		t.Fatalf("trace id %s", ended[0].SpanContext().TraceID())
+	}
+}

@@ -187,6 +187,9 @@ func run(log *slog.Logger) error {
 		return fail("database", err)
 	}
 	defer db.Close()
+	// Deferred after db.Close so it runs first: the pollers on workerCtx stop
+	// before the pool waits for their connections. stop is idempotent.
+	defer stop()
 	db.Retention = cfg.Retention.Policy()
 	go telemetry.WatchPool(workerCtx, 15*time.Second, db.PoolSnapshot)
 	if err := db.CheckUnprivileged(ctx); err != nil && !cfg.Dev {

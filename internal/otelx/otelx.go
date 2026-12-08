@@ -50,7 +50,7 @@ func Start(ctx context.Context, service string) (func(context.Context) error, er
 	if err != nil {
 		return nil, fmt.Errorf("otlp metric exporter: %w", errors.Join(err, traces.Shutdown(ctx)))
 	}
-	provider := sdktrace.NewTracerProvider(sdktrace.WithBatcher(traces), sdktrace.WithResource(res))
+	provider := sdktrace.NewTracerProvider(sdktrace.WithBatcher(traces), sdktrace.WithResource(res), sdktrace.WithSampler(sampler()))
 	reader := sdkmetric.NewPeriodicReader(metrics, sdkmetric.WithInterval(15*time.Second))
 	meter := sdkmetric.NewMeterProvider(sdkmetric.WithReader(reader), sdkmetric.WithResource(res))
 	otel.SetTracerProvider(provider)
@@ -63,6 +63,15 @@ func Start(ctx context.Context, service string) (func(context.Context) error, er
 		}
 		return err
 	}, nil
+}
+
+// sampler samples every request. A remote caller's sampled flag must not
+// turn tracing off, so requests, including refused ones, are recorded
+// whatever the incoming traceparent says. The remote context only supplies
+// the trace and parent IDs.
+func sampler() sdktrace.Sampler {
+	return sdktrace.ParentBased(sdktrace.AlwaysSample(),
+		sdktrace.WithRemoteParentNotSampled(sdktrace.AlwaysSample()))
 }
 
 // Middleware records one span and one request counter per HTTP call. The
