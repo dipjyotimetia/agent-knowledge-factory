@@ -290,7 +290,7 @@ func (g *GitHub) statusError(method string, status int, header http.Header, body
 		out.RateLimited, out.RetryAfter = true, d
 	} else if status == http.StatusTooManyRequests {
 		out.RateLimited = true
-	} else if bytes.Contains(bytes.ToLower(body[:min(len(body), peekLimit)]), []byte("rate limit")) {
+	} else if bytes.Contains(bytes.ToLower(body[:min(len(body), peekLimit)]), []byte("secondary rate limit")) {
 		out.RateLimited, out.RetryAfter = true, secondaryLimitWait
 	}
 	return out
