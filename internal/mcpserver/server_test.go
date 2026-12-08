@@ -155,7 +155,7 @@ func (fakeReader) Get(_ context.Context, workspaceID, uri, _ string) (index.Item
 		return index.Item{}, index.ErrNotFound
 	}
 	return index.Item{
-		Hit:  index.Hit{URI: uri, Revision: "fixture-sha", Title: "Movement lifecycle events"},
+		URI: uri, Revision: "fixture-sha", Title: "Movement lifecycle events",
 		Body: "External consumers must deduplicate by `movementId`.",
 	}, nil
 }

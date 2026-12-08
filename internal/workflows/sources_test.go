@@ -73,7 +73,7 @@ func Test31BSyncWorkflowOrdersStepsAndIsolatesSourceFailures(t *testing.T) {
 
 // A workspace the activities were not built for is refused without effect.
 func Test31BSourceActivitiesRejectAnotherWorkspace(t *testing.T) {
-	a := &workflows.SourceActivities{Syncer: &sources.Syncer{Store: sources.Store{Workspace: "ws"}}}
+	a := &workflows.SourceActivities{Syncer: &sources.Syncer{Workspace: "ws"}}
 	if _, err := a.ReconcileSources(t.Context(), "other"); err == nil {
 		t.Fatal("reconciled another workspace")
 	}
