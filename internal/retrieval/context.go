@@ -223,6 +223,11 @@ func (a *assembler) considerWithCaveats(ctx context.Context, caveats *caveatRead
 	if a.seen[h.URI+"#"+h.SectionID] {
 		return nil
 	}
+	if !a.fitsAlone(h, reason) {
+		// consider would refuse it for the budget whatever its caveats are.
+		a.omitted++
+		return nil
+	}
 	list, complete, err := caveats.get(ctx, h.URI)
 	if err != nil {
 		return err
@@ -319,21 +324,7 @@ func (a *assembler) consider(h index.SectionHit, reason string, caveats []index.
 			}
 		}
 	}
-	next := a.bundle
-	next.Items = append([]ContextItem(nil), a.bundle.Items...)
-	next.Citations = append([]Citation(nil), a.bundle.Citations...)
-	next.Warnings = append([]string(nil), a.bundle.Warnings...)
-	for i, s := range set {
-		it := a.item(s, reasons[i])
-		cite := Citation{ID: fmt.Sprintf("c%d", len(next.Items)+1), URI: s.URI, ReleaseSHA: s.Revision, SectionID: s.SectionID, ByteStart: s.ByteStart, ByteEnd: s.ByteEnd}
-		it.Citation = cite.ID
-		next.Items = append(next.Items, it)
-		next.Citations = append(next.Citations, cite)
-		for _, w := range it.Warnings {
-			next.Warnings = appendUnique(next.Warnings, w+":"+s.URI)
-		}
-	}
-	cost := jsonTokens(next)
+	next, cost := a.extend(set, reasons)
 	if cost > a.budget {
 		a.omitted++
 		return
@@ -350,6 +341,33 @@ func (a *assembler) consider(h index.SectionHit, reason string, caveats []index.
 		a.perItem[h.URI]++
 	}
 	a.caveated[h.URI] = true
+}
+
+// extend returns the bundle with set appended and its priced size.
+func (a *assembler) extend(set []index.SectionHit, reasons []string) (ContextBundle, int) {
+	next := a.bundle
+	next.Items = append([]ContextItem(nil), a.bundle.Items...)
+	next.Citations = append([]Citation(nil), a.bundle.Citations...)
+	next.Warnings = append([]string(nil), a.bundle.Warnings...)
+	for i, s := range set {
+		it := a.item(s, reasons[i])
+		cite := Citation{ID: fmt.Sprintf("c%d", len(next.Items)+1), URI: s.URI, ReleaseSHA: s.Revision, SectionID: s.SectionID, ByteStart: s.ByteStart, ByteEnd: s.ByteEnd}
+		it.Citation = cite.ID
+		next.Items = append(next.Items, it)
+		next.Citations = append(next.Citations, cite)
+		for _, w := range it.Warnings {
+			next.Warnings = appendUnique(next.Warnings, w+":"+s.URI)
+		}
+	}
+	return next, jsonTokens(next)
+}
+
+// fitsAlone reports whether h, without any caveat, still fits the budget. A
+// set with caveats only costs more, so a section that does not fit alone is
+// left out without reading its item's caveats.
+func (a *assembler) fitsAlone(h index.SectionHit, reason string) bool {
+	_, cost := a.extend([]index.SectionHit{h}, []string{reason})
+	return cost <= a.budget
 }
 
 var wordSplit = func(r rune) bool { return !unicode.IsLetter(r) && !unicode.IsDigit(r) }

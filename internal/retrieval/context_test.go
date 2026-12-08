@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/experience"
+	"github.com/dipjyotimetia/agent-knowledge-factory/internal/index"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/retrieval"
 )
 
@@ -498,6 +499,57 @@ func TestEveryContextItemArrivesWithItsCaveats(t *testing.T) {
 	for _, it := range b.Items {
 		if !caveated[it.URI] {
 			t.Fatalf("%s returned without its caveat (items %d, warnings %v)", it.URI, len(b.Items), b.Warnings)
+		}
+	}
+}
+
+// caveatCounter counts the caveat reads a context request makes.
+type caveatCounter struct {
+	retrieval.Source
+	reads int
+}
+
+func (c *caveatCounter) Sections(ctx context.Context, q index.SectionQuery, session string) (index.SectionPool, error) {
+	if q.Mode == "caveats" {
+		c.reads++
+	}
+	return c.Source.Sections(ctx, q, session)
+}
+
+// Once the bundle is full, the remaining candidates do not fit even without
+// caveats, so their caveats are not read. The items returned are the same.
+func TestFullBundleStopsReadingCaveats(t *testing.T) {
+	r := newRig(t)
+	files := map[string]string{}
+	for i := 0; i < 60; i++ {
+		files[fmt.Sprintf("a%02d.md", i)] = page(fmt.Sprintf("Settlement code ledger entry %02d", i), owned,
+			fmt.Sprintf("# Rule\n\nThe settlement code is noted here for ledger entry %02d.\n\n# Caveats\n\nCheck the counterparty of entry %02d first.\n", i, i))
+	}
+	r.install(files)
+	run := func(budget int) (retrieval.ContextBundle, int) {
+		src := &caveatCounter{Source: retrieval.PublishedSource(r.reader(retrieval.DefaultConfig()), r.ws)}
+		b, err := r.engine(retrieval.ModeSections).Context(context.Background(), src, retrieval.ContextRequest{Query: "settlement code ledger entry", TokenBudget: budget})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return b, src.reads
+	}
+	b, reads := run(900)
+	if len(b.Items) == 0 {
+		t.Fatal("no items fit")
+	}
+	if reads > 1 {
+		t.Fatalf("a full bundle read caveats %d times for %d items", reads, len(b.Items))
+	}
+	for _, it := range b.Items {
+		if it.Reason == retrieval.ReasonMatch {
+			found := false
+			for _, c := range b.Items {
+				found = found || (c.URI == it.URI && c.Reason == retrieval.ReasonCaveat)
+			}
+			if !found {
+				t.Fatalf("%s returned without its caveat", it.URI)
+			}
 		}
 	}
 }
