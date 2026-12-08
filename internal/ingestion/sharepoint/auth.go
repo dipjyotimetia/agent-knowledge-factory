@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/ingestion"
+	"github.com/dipjyotimetia/agent-knowledge-factory/sdk/go/akfsource"
 	"github.com/golang-jwt/jwt/v5"
 	"github.com/google/uuid"
 )
@@ -103,25 +104,109 @@ func parseCertPEM(raw string) (*rsa.PrivateKey, *x509.Certificate, error) {
 	return key, cert, nil
 }
 
-func permissionTags(perms []permission) []string {
+// permissionTags maps Graph item permissions to authz tags:
+//
+//   - an Entra user or group becomes user:<object-id> or group:<object-id>;
+//   - a SharePoint site group (Owners, Members, Visitors and custom groups,
+//     which is how inherited site permissions appear) becomes
+//     spgroup:<web-id>:<group-id>, where web-id is the last component of the
+//     site id, so the site-local group number cannot collide across sites.
+//
+// Any other grant (a site user, an application, a device, a sharing link
+// that names no one, or an id that does not parse) cannot be mapped to a
+// caller principal. It adds acl:unknown, so an item whose only grants are
+// unmappable is hidden rather than stored with no tags, which acl: workspace
+// would read as visible to everyone. acl:unknown next to mapped tags hides
+// nothing from the principals that are mapped.
+func permissionTags(site string, perms []permission) []string {
 	var tags []string
+	unknown := false
 	add := func(kind, id string) {
 		id = strings.ToLower(strings.TrimSpace(id))
-		if len(id) < 8 || strings.ContainsAny(id, " /") {
+		if len(id) < 8 || strings.ContainsAny(id, " /:") {
+			unknown = true
 			return
 		}
 		tags = append(tags, kind+":"+id)
 	}
-	for _, p := range perms {
-		add("user", p.GrantedToV2.User.ID)
-		add("group", p.GrantedToV2.Group.ID)
-		for _, id := range p.GrantedToIdentitiesV2 {
-			add("user", id.User.ID)
-			add("group", id.Group.ID)
+	web := siteWebID(site)
+	addSet := func(set identitySet) bool {
+		found := false
+		if set.User != nil {
+			add("user", set.User.ID)
+			found = true
 		}
+		if set.Group != nil {
+			add("group", set.Group.ID)
+			found = true
+		}
+		if set.SiteGroup != nil {
+			id := strings.TrimSpace(set.SiteGroup.ID)
+			if web == "" || !siteGroupID(id) {
+				unknown = true
+			} else {
+				tags = append(tags, "spgroup:"+web+":"+id)
+			}
+			found = true
+		}
+		if set.SiteUser != nil || set.Application != nil || set.Device != nil {
+			if set.User == nil && set.Group == nil && set.SiteGroup == nil {
+				unknown = true
+			}
+			found = true
+		}
+		return found
+	}
+	for _, p := range perms {
+		found := addSet(p.GrantedToV2)
+		for _, set := range p.GrantedToIdentitiesV2 {
+			if addSet(set) {
+				found = true
+			}
+		}
+		if !found && p.Link != nil {
+			// A sharing link that names no identity (an organization or
+			// anonymous link) reaches people this connector cannot list.
+			unknown = true
+		}
+	}
+	if unknown {
+		tags = append(tags, akfsource.TagACLUnknown)
 	}
 	if tags == nil {
 		return []string{}
 	}
 	return tags
+}
+
+// siteWebID is the web id of a Graph site id ("host,site-guid,web-guid"),
+// lowercased, or the whole id when it has no commas. It is "" when the id
+// cannot form a tag.
+func siteWebID(site string) string {
+	if i := strings.LastIndex(site, ","); i >= 0 {
+		site = site[i+1:]
+	}
+	site = strings.ToLower(strings.TrimSpace(site))
+	if site == "" || len(site) > 64 {
+		return ""
+	}
+	for _, r := range site {
+		if (r < 'a' || r > 'z') && (r < '0' || r > '9') && r != '-' && r != '.' && r != '_' {
+			return ""
+		}
+	}
+	return site
+}
+
+// siteGroupID accepts the numeric id Graph gives a SharePoint site group.
+func siteGroupID(id string) bool {
+	if id == "" || len(id) > 12 {
+		return false
+	}
+	for _, r := range id {
+		if r < '0' || r > '9' {
+			return false
+		}
+	}
+	return true
 }
