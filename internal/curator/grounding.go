@@ -561,8 +561,7 @@ func isStructural(s string, front map[string]bool) bool {
 // are prose.
 func frontSentences(doc, hunk string, start int) map[string]bool {
 	out := map[string]bool{}
-	fm, _, ok := splitFront(doc)
-	end := 4 + len(fm) + 4
+	_, end, ok := splitFront(doc)
 	if !ok || start < 0 || start >= end {
 		return out
 	}
