@@ -170,6 +170,35 @@ func TestFrontmatterAtEOFAndHeadingEdges(t *testing.T) {
 	}
 }
 
+// A concept saved with a UTF-8 byte order mark, or with blank lines before its
+// frontmatter, is still a concept: it must not leave the release silently.
+func TestBOMAndLeadingBlankLinesKeepTheConcept(t *testing.T) {
+	root := t.TempDir()
+	mustWrite(t, filepath.Join(root, "index.md"), "\ufeff---\nokf_version: \"0.3\"\n---\n\n# Index\n")
+	mustWrite(t, filepath.Join(root, "bom.md"), "\ufeff---\ntype: Note\ntitle: With BOM\n---\n\nBody.\n")
+	mustWrite(t, filepath.Join(root, "blank.md"), "\n\n---\ntype: Note\ntitle: With blank lines\n---\n\nBody.\n")
+	mustWrite(t, filepath.Join(root, "README.md"), "\ufeff# Readme\n\nNot a concept.\n")
+	bundle, err := okf.Load(root, okf.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bundle.Conformant() {
+		t.Fatalf("unexpected errors: %+v", bundle.Diagnostics)
+	}
+	if c := concept(t, bundle, "bom"); c.Title != "With BOM" || strings.HasPrefix(c.Body, "\ufeff") {
+		t.Fatalf("bom concept: %+v", c)
+	}
+	if c := concept(t, bundle, "blank"); c.Title != "With blank lines" {
+		t.Fatalf("blank concept: %+v", c)
+	}
+	if bundle.Version != "0.3" {
+		t.Fatalf("index frontmatter with BOM not read: %q", bundle.Version)
+	}
+	if len(bundle.Concepts) != 2 {
+		t.Fatalf("concepts %d, want 2", len(bundle.Concepts))
+	}
+}
+
 func concept(t *testing.T, bundle *okf.Bundle, id string) okf.Concept {
 	t.Helper()
 	for _, c := range bundle.Concepts {

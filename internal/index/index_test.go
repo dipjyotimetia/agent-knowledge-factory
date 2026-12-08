@@ -2,11 +2,14 @@ package index_test
 
 import (
 	"context"
+	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"runtime"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/evaluations"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/index"
@@ -302,50 +305,122 @@ func TestSearchArmsKeepKnownHits(t *testing.T) {
 	}
 }
 
-func TestSearchPlanUsesIndexes(t *testing.T) {
-	if testing.Short() {
-		t.Skip("index plan")
-	}
-	admin, _ := testutil.OpenMigrated(t)
+// The lexical search applies the read scope inside its candidate arms: the
+// match operators read the searched revision only, not every retained release.
+// The app role cannot use a GIN index for those operators (ADR 0018), so this
+// is what bounds the work.
+func TestLexicalSearchReadsOnlyTheSearchedRevision(t *testing.T) {
+	admin, app := testutil.OpenMigrated(t)
 	ctx := context.Background()
-	ws := "plan-" + strings.ReplaceAll(strings.ToLower(t.Name()), "/", "-")
+	const ws = "lexical-scope"
 	reset(t, ws)
-	mustWorkspace(t, admin, postgres.Workspace{ID: ws, DisplayName: ws, KnowledgeRepo: "k"})
-	if err := admin.WithWorkspace(ctx, ws, func(ctx context.Context, tx pgx.Tx) error {
-		_, err := tx.Exec(ctx, `INSERT INTO knowledge_items(id,workspace_id,uri,item_type,title,body,git_sha,path,status,trust_tier,approved)
-			SELECT gen_random_uuid(), $1, 'kb://plan/'||g, 'concept', 'event '||g,
-			       CASE WHEN g % 250 = 0 THEN 'body raretoken '||g ELSE 'plain body '||g END,
-			       'fixture-sha', 'p/'||g||'.md', 'stable', 'secondary', true
-			FROM generate_series(1, 5000) g`, ws)
-		return err
+	bundle := func(n int) string {
+		dir := t.TempDir()
+		body := "---\nokf_version: \"0.3\"\nx-akf-uri-prefix: kb://scope\n---\n\n# Scope\n"
+		if err := os.WriteFile(filepath.Join(dir, "index.md"), []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		for i := range n {
+			note := fmt.Sprintf("---\ntype: Note\ntitle: Note %d\nstatus: stable\n---\n\nraretoken_x body %d.\n", i, i)
+			if err := os.WriteFile(filepath.Join(dir, fmt.Sprintf("n%d.md", i)), []byte(note), 0o644); err != nil {
+				t.Fatal(err)
+			}
+		}
+		return dir
+	}
+	old, current := bundle(200), bundle(2)
+	mustWorkspace(t, admin, postgres.Workspace{ID: ws, DisplayName: ws, KnowledgeRepo: "k", KnowledgeRoot: current})
+	svc := index.NewFixture(app)
+	if err := svc.Reindex(ctx, ws, "old-sha", old); err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.Reindex(ctx, ws, "new-sha", current); err != nil {
+		t.Fatal(err)
+	}
+	hits, err := svc.Search(ctx, ws, "raretoken_x", "", 10)
+	if err != nil || len(hits) != 2 {
+		t.Fatalf("hits=%+v err=%v", hits, err)
+	}
+	var plan []byte
+	if err := app.WithWorkspaceRead(ctx, ws, func(ctx context.Context, tx pgx.Tx) error {
+		// A table this small is cheaper to scan whole. Turning sequential
+		// scans off asks whether a revision predicate can bound each arm.
+		if _, err := tx.Exec(ctx, `SET LOCAL enable_seqscan = off`); err != nil {
+			return err
+		}
+		return tx.QueryRow(ctx, "EXPLAIN (ANALYZE, FORMAT JSON) "+index.LexicalSearchSQL(),
+			ws, "published", "", "", "", true, "", "raretoken_x", 30, []string{`%raretoken\_x%`}, time.Now(), "").Scan(&plan)
 	}); err != nil {
 		t.Fatal(err)
 	}
-	pool, err := pgxpool.New(ctx, testutil.AdminDSN())
+	var nodes []any
+	if err := json.Unmarshal(plan, &nodes); err != nil {
+		t.Fatal(err)
+	}
+	// Every scan that applies a match operator (@@, % or ILIKE) examines at
+	// most the searched revision's rows: those it returned plus those its
+	// filter removed.
+	var most float64
+	arms := 0
+	var walk func(v any)
+	walk = func(v any) {
+		switch n := v.(type) {
+		case map[string]any:
+			filter, _ := n["Filter"].(string)
+			if rel, _ := n["Relation Name"].(string); (rel == "knowledge_items" || rel == "knowledge_search_index") &&
+				(strings.Contains(filter, "@@") || strings.Contains(filter, " % ") || strings.Contains(filter, "~~*")) {
+				arms++
+				rows, _ := n["Actual Rows"].(float64)
+				removed, _ := n["Rows Removed by Filter"].(float64)
+				loops, _ := n["Actual Loops"].(float64)
+				most = max(most, (rows+removed)*max(loops, 1))
+			}
+			for _, child := range n {
+				walk(child)
+			}
+		case []any:
+			for _, child := range n {
+				walk(child)
+			}
+		}
+	}
+	walk(nodes)
+	if arms == 0 || most > 10 {
+		t.Fatalf("%d match scans, one examined %v rows; the searched revision has 2 items:\n%s", arms, most, plan)
+	}
+}
+
+// An identifier is matched literally in a section read: "_" and "%" in it are
+// not LIKE wildcards.
+func TestSectionIdentifierIsMatchedLiterally(t *testing.T) {
+	admin, app := testutil.OpenMigrated(t)
+	ctx := context.Background()
+	const ws = "section-ident"
+	reset(t, ws)
+	dir := t.TempDir()
+	write := func(name, body string) {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write("index.md", "---\nokf_version: \"0.3\"\nx-akf-uri-prefix: kb://ident\n---\n\n# Ident\n")
+	write("exact.md", "---\ntype: Note\ntitle: Exact\nstatus: stable\n---\n\nThe field is acct_id here.\n")
+	write("near.md", "---\ntype: Note\ntitle: Near\nstatus: stable\n---\n\nThe field is acctXid here.\n")
+	mustWorkspace(t, admin, postgres.Workspace{ID: ws, DisplayName: ws, KnowledgeRepo: "k", KnowledgeRoot: dir})
+	svc := index.NewFixture(app)
+	if err := svc.Reindex(ctx, ws, "ident-sha", dir); err != nil {
+		t.Fatal(err)
+	}
+	pool, err := svc.Published().SectionPool(ctx, ws, "", index.SectionQuery{Text: "acct_id", Tsquery: "zzzznomatch", Idents: []string{"acct_id"}, Pool: 10})
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer pool.Close()
-	conn, err := pool.Acquire(ctx)
-	if err != nil {
-		t.Fatal(err)
+	var uris []string
+	for _, h := range pool.Hits {
+		uris = append(uris, h.URI)
 	}
-	defer conn.Release()
-	if _, err := conn.Exec(ctx, `ANALYZE knowledge_items`); err != nil {
-		t.Fatal(err)
-	}
-	// A small table can be cheaper to scan than to probe. Turning sequential
-	// scans off asks whether the trigram index can serve the predicate. Postgres
-	// still sequential-scans when no index applies.
-	if _, err := conn.Exec(ctx, `SET enable_seqscan = off`); err != nil {
-		t.Fatal(err)
-	}
-	var plan string
-	if err := conn.QueryRow(ctx, `EXPLAIN (FORMAT JSON) SELECT id FROM knowledge_items WHERE body ILIKE '%raretoken%'`).Scan(&plan); err != nil {
-		t.Fatal(err)
-	}
-	if strings.Contains(plan, "Seq Scan on knowledge_items") || !strings.Contains(plan, "Bitmap Index Scan") {
-		t.Fatalf("plan:\n%s", plan)
+	if len(uris) != 1 || uris[0] != "kb://ident/exact" {
+		t.Fatalf("sections matched %v, want only kb://ident/exact", uris)
 	}
 }
 

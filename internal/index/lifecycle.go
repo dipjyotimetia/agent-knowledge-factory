@@ -45,14 +45,25 @@ func lifecycleServedSQL(now int) string {
 			  AND NOT knowledge_withdrawn(ki.workspace_id, ki.uri, ki.title, ki.description, ki.body, $2::text <> 'candidate')`, now)
 }
 
-// attachLifecycle adds the stored lifecycle view and the overdue warning. A
-// block that does not decode is a read failure: the item is not served.
+// attachLifecycle adds the stored lifecycle view, the overdue warning and the
+// read-time stale decision. A block that does not decode is a read failure: the
+// item is not served.
 func attachLifecycle(hit *Hit, meta []byte, now time.Time) bool {
 	var wrapper struct {
-		Lifecycle json.RawMessage `json:"lifecycle"`
+		Lifecycle  json.RawMessage `json:"lifecycle"`
+		StaleAfter string          `json:"stale_after"`
 	}
 	if err := json.Unmarshal(meta, &wrapper); err != nil {
 		return false
+	}
+	if wrapper.StaleAfter != "" {
+		at, err := time.Parse(time.RFC3339Nano, wrapper.StaleAfter)
+		if err != nil || !now.Before(at) {
+			hit.Stale = true
+		}
+	}
+	if hit.Stale {
+		hit.Warnings = appendUnique(hit.Warnings, "stale")
 	}
 	if len(wrapper.Lifecycle) == 0 {
 		return true

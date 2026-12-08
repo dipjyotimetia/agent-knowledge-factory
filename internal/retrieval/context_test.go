@@ -430,6 +430,109 @@ func Test34CCitationsAreCompatibleWithExperienceReferences(t *testing.T) {
 	}
 }
 
+// A section cut from a code block larger than a section keeps its exact cited
+// text and carries the fence lines a reader renders around it, so the rendered
+// item is balanced Markdown.
+func TestContextItemCarriesTheFenceOfAnOversizeCodeBlock(t *testing.T) {
+	r := newRig(t)
+	code := "```sql\n" + strings.Repeat("SELECT settlement_total FROM ledger_entries;\n", 120) + "```"
+	r.install(map[string]string{"query.md": page("Settlement query", owned, "# Query\n\nRun this settlement query.\n\n"+code+"\n")})
+	src := retrieval.PublishedSource(r.reader(retrieval.DefaultConfig()), r.ws)
+	b, err := r.engine(retrieval.ModeSections).Context(context.Background(), src, retrieval.ContextRequest{Query: "settlement_total ledger_entries", TokenBudget: 8000})
+	if err != nil {
+		t.Fatal(err)
+	}
+	wrapped := 0
+	for _, it := range b.Items {
+		rendered := it.Text
+		if it.FenceOpen != "" {
+			wrapped++
+			if it.FenceOpen != "```sql" || strings.HasPrefix(it.Text, "```sql") {
+				t.Fatalf("fence_open %q on %q", it.FenceOpen, it.Text[:20])
+			}
+			rendered = it.FenceOpen + "\n" + rendered
+		}
+		if it.FenceClose != "" {
+			wrapped++
+			rendered += "\n" + it.FenceClose
+		}
+		if strings.Count(rendered, "```")%2 != 0 {
+			t.Fatalf("rendered item is unbalanced:\n%s", rendered)
+		}
+	}
+	if wrapped == 0 {
+		t.Fatalf("no item starts or ends inside the code block: %d items", len(b.Items))
+	}
+}
+
+// Advice is never returned without its caveat, even when the caveat sections
+// of all candidates exceed one read's row bound: every item in the bundle
+// arrives with its caveats.
+func TestEveryContextItemArrivesWithItsCaveats(t *testing.T) {
+	r := newRig(t)
+	files := map[string]string{
+		"zebra.md": page("Zebra handbook", owned, "# Rule\n\nSet `settlement_code` on every ledger entry.\n\n# Caveats\n\nNever use this for reversals."),
+	}
+	for i := 0; i < 60; i++ {
+		body := fmt.Sprintf("# Rule\n\nThe settlement code is noted here for entry %02d.\n", i)
+		for k := 1; k <= 5; k++ {
+			body += fmt.Sprintf("\n# Caveat %d\n\nLimitation %d of note %02d: check the counterparty first.\n", k, k, i)
+		}
+		files[fmt.Sprintf("a%02d.md", i)] = page(fmt.Sprintf("Settlement code ledger entry %02d", i), owned, body)
+	}
+	r.install(files)
+	src := retrieval.PublishedSource(r.reader(retrieval.DefaultConfig()), r.ws)
+	b, err := r.engine(retrieval.ModeSections).Context(context.Background(), src, retrieval.ContextRequest{Query: "settlement_code ledger entry", TokenBudget: 8000})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(b.Items) == 0 {
+		t.Fatal("no items")
+	}
+	caveated := map[string]bool{}
+	for _, it := range b.Items {
+		if it.Reason == retrieval.ReasonCaveat || strings.HasPrefix(it.HeadingPath, "Caveat") {
+			caveated[it.URI] = true
+		}
+	}
+	for _, it := range b.Items {
+		if !caveated[it.URI] {
+			t.Fatalf("%s returned without its caveat (items %d, warnings %v)", it.URI, len(b.Items), b.Warnings)
+		}
+	}
+}
+
+// An item with more caveat sections than one read can return is left out with
+// a caveats-incomplete warning instead of being served with some of them.
+func TestItemWithTooManyCaveatsIsWithheldWithAWarning(t *testing.T) {
+	r := newRig(t)
+	body := "# Rule\n\nSet `settlement_code` on every ledger entry.\n"
+	for k := 0; k < 520; k++ {
+		body += fmt.Sprintf("\n# Caveat %d\n\nLimit %d.\n", k, k)
+	}
+	r.install(map[string]string{
+		"huge.md":  page("Huge handbook", owned, body),
+		"small.md": page("Small handbook", owned, "# Rule\n\nThe settlement_code is set per ledger entry.\n\n# Caveats\n\nNot for reversals.\n"),
+	})
+	src := retrieval.PublishedSource(r.reader(retrieval.DefaultConfig()), r.ws)
+	b, err := r.engine(retrieval.ModeSections).Context(context.Background(), src, retrieval.ContextRequest{Query: "settlement_code ledger entry", TokenBudget: 8000})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, it := range b.Items {
+		if strings.HasSuffix(it.URI, "/huge") {
+			t.Fatalf("an item whose caveats were not all read was served: %+v", it)
+		}
+	}
+	found := false
+	for _, w := range b.Warnings {
+		found = found || strings.HasPrefix(w, "caveats-incomplete:") && strings.HasSuffix(w, "/huge")
+	}
+	if !found {
+		t.Fatalf("warnings %v", b.Warnings)
+	}
+}
+
 // 34-C: with more candidates than the caveat read covers, the cut keeps the best
 // ranked items, so a top item whose URI sorts last still arrives with its caveat.
 func Test34CCaveatSurvivesManyCandidatesForALateSortingTopItem(t *testing.T) {

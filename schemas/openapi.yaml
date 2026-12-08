@@ -978,6 +978,8 @@ components:
                   heading_path: { type: string }
                   reason: { type: string }
                   text: { type: string }
+                  fence_open: { type: string, description: Line to render before text when it starts inside fenced code. }
+                  fence_close: { type: string, description: Line to render after text when it ends inside fenced code. }
                   source_refs: { type: array, items: { type: string } }
                   trust_tier: { type: string }
                   stale: { type: boolean }

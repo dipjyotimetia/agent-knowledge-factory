@@ -137,6 +137,45 @@ func Test33DPromotionOfChangedTextLiftsTheWithdrawal(t *testing.T) {
 	f.verifyAudit(t)
 }
 
+// 33-D: lifting a withdrawal does not make the withdrawn text servable again.
+// A rollback to the release that carried it is refused, and a later commit that
+// restores the text promotes without serving that item.
+func Test33DLiftedWithdrawalStillDeniesTheWithdrawnText(t *testing.T) {
+	f := newControlFixture(t)
+	ctx := context.Background()
+	a := f.base
+	f.withdraw(t, "kb://release/alpha")
+	b := f.publish(t, blueAlpha) // remediation lifts the withdrawal
+	if n := f.count(t, `SELECT count(*) FROM knowledge_withdrawals WHERE workspace_id=$1 AND NOT active`); n != 1 {
+		t.Fatalf("lifted withdrawals %d", n)
+	}
+	_, err := f.control.Rollback(ctx, f.req(b.Generation, "bad-release", a.SHA))
+	if code := targetCode(t, err); code != "withdrawn" {
+		t.Fatalf("rollback to the withdrawn text: refused with %q (%v)", code, err)
+	}
+	if after := f.baseline(t); after.SHA != b.SHA || after.ReleaseID != b.ReleaseID {
+		t.Fatalf("pointer moved: %+v", after)
+	}
+	if item, err := f.svc.Index.Get(ctx, f.svc.Workspace, "kb://release/alpha", ""); err != nil || !strings.Contains(item.Body, "blue") {
+		t.Fatalf("the remediated text: %+v %v", item, err)
+	}
+	f.verifyAudit(t)
+
+	// A forward commit that puts the withdrawn text back promotes, and the item
+	// is not served.
+	f = newControlFixture(t)
+	f.withdraw(t, "kb://release/alpha")
+	f.publish(t, blueAlpha)
+	f.publish(t, restoreAlpha)
+	if _, err := f.svc.Index.Get(ctx, f.svc.Workspace, "kb://release/alpha", ""); !errors.Is(err, index.ErrNotFound) {
+		t.Fatalf("restored withdrawn text served: %v", err)
+	}
+	if _, err := f.svc.Index.Get(ctx, f.svc.Workspace, "kb://release/gamma", ""); err != nil {
+		t.Fatalf("an unaffected item: %v", err)
+	}
+	f.verifyAudit(t)
+}
+
 // 33-E: the release gate rejects invalid lifecycle metadata for any item, and
 // with a configured policy a new item without an owner. A legacy item is edited
 // without complaint. A new item is evaluated the way the curator's proposal is.

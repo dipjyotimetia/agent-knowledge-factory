@@ -61,7 +61,7 @@ func Append(ctx context.Context, tx pgx.Tx, workspaceID string, event Event) (st
 	err := tx.QueryRow(ctx, `
 		SELECT event_hash, chain_seq FROM audit_events
 		WHERE workspace_id = $1
-		ORDER BY chain_seq DESC, created_at DESC
+		ORDER BY chain_seq DESC
 		LIMIT 1
 	`, workspaceID).Scan(&prev, &seq)
 	if errors.Is(err, pgx.ErrNoRows) {

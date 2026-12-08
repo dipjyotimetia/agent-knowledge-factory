@@ -10,6 +10,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
+	"sort"
 	"strings"
 	"unicode/utf8"
 )
@@ -27,11 +28,20 @@ const (
 	MaxSections = 2000
 	// MaxHeadingPath bounds the stored heading path in bytes.
 	MaxHeadingPath = 500
+	// MaxFence bounds the stored opening fence line in bytes.
+	MaxFence = 256
 )
 
 // Section is one citable span of an item's body. Text is exactly
 // body[Start:End]. Digest is the SHA-256 of Text, which is the content address
 // used by the embedding cache and the citation.
+//
+// Fence is the opening line (marker and info string, for example "```go") of
+// the fenced code block that is still open at Start, or "" when Start is
+// outside fenced code. The split prefers to cut outside fences, so this is set
+// only when one fenced block is larger than a section. Text is never altered
+// to balance a fence, because a citation promises the exact bytes; Wrap
+// returns the lines a reader puts around Text instead.
 type Section struct {
 	Ordinal     int
 	ID          string
@@ -40,6 +50,7 @@ type Section struct {
 	Start       int
 	End         int
 	Digest      string
+	Fence       string
 }
 
 // ID is the stable identifier of a section: its ordinal and a prefix of its
@@ -123,16 +134,36 @@ func Split(body string, maxBytes int) []Section {
 			if len(out) >= MaxSections {
 				return out
 			}
-			text := body[piece[0]:piece[1]]
+			text := body[piece.start:piece.end]
 			if strings.TrimSpace(text) == "" || onlyHeading(text, sp.path) {
 				continue
 			}
 			digest := Digest(text)
 			ord := len(out)
-			out = append(out, Section{Ordinal: ord, ID: ID(ord, digest), HeadingPath: sp.path, Text: text, Start: piece[0], End: piece[1], Digest: digest})
+			out = append(out, Section{Ordinal: ord, ID: ID(ord, digest), HeadingPath: sp.path, Text: text, Start: piece.start, End: piece.end,
+				Digest: digest, Fence: piece.fence})
 		}
 	}
 	return out
+}
+
+// Wrap returns the lines to put before and after a section's text so that a
+// Markdown reader sees balanced fenced code: the opening fence line when the
+// text starts inside a fence, and a closing fence when the text (after that
+// opening line) ends inside one. Both are "" for balanced text.
+func Wrap(text, fence string) (before, after string) {
+	var f Fence
+	if fence != "" {
+		before = fence + "\n"
+		f.Line(fence)
+	}
+	for _, ln := range strings.Split(text, "\n") {
+		f.Line(strings.TrimSuffix(ln, "\r"))
+	}
+	if f.n > 0 {
+		after = strings.Repeat(string(f.marker), f.n)
+	}
+	return before, after
 }
 
 // Fence tracks fenced code blocks line by line. A block opened with a run of
@@ -141,6 +172,16 @@ func Split(body string, maxBytes int) []Section {
 type Fence struct {
 	marker byte
 	n      int
+	open   string // the opening line, bounded by MaxFence
+}
+
+// Open returns the opening line of the fenced block the lines fed so far
+// leave open, or "".
+func (f *Fence) Open() string {
+	if f.n == 0 {
+		return ""
+	}
+	return f.open
 }
 
 // Line feeds one line (without its newline) and reports whether it is a fence
@@ -158,6 +199,7 @@ func (f *Fence) Line(text string) bool {
 	if f.n == 0 {
 		if run >= 3 && (marker == '~' || !strings.Contains(trimmed[run:], "`")) {
 			f.marker, f.n = marker, run
+			f.open = clipFence(strings.TrimRight(trimmed, " \t\r"))
 			return true
 		}
 		return false
@@ -216,45 +258,110 @@ func heading(text string) (level int, title string, ok bool) {
 	if rest != "" && rest[0] != ' ' && rest[0] != '\t' {
 		return 0, "", false
 	}
-	title = strings.TrimSpace(strings.TrimRight(strings.TrimSpace(rest), "#"))
+	// A closing run of '#' counts only when it is preceded by a space or tab
+	// (CommonMark), so "# C#" is the heading "C#".
+	t := strings.TrimRight(rest, " \t")
+	j := len(t)
+	for j > 0 && t[j-1] == '#' {
+		j--
+	}
+	if j < len(t) && (j == 0 || t[j-1] == ' ' || t[j-1] == '\t') {
+		t = t[:j]
+	}
+	title = strings.TrimSpace(t)
 	if title == "" {
 		return 0, "", false
 	}
 	return n, title, true
 }
 
-func clipPath(path string) string {
-	if len(path) <= MaxHeadingPath {
-		return path
+func clipPath(path string) string { return clip(path, MaxHeadingPath) }
+
+func clipFence(line string) string { return clip(line, MaxFence) }
+
+func clip(s string, n int) string {
+	if len(s) <= n {
+		return s
 	}
-	cut := MaxHeadingPath
-	for cut > 0 && !utf8.RuneStart(path[cut]) {
+	cut := n
+	for cut > 0 && !utf8.RuneStart(s[cut]) {
 		cut--
 	}
-	return path[:cut]
+	return s[:cut]
+}
+
+// piece is one chunk of a span and the fence line open at its start.
+type piece struct {
+	start, end int
+	fence      string
 }
 
 // chunk returns [start,end) byte ranges inside body[start:end], each at most
-// maxBytes, trimmed of leading and trailing blank space. It prefers paragraph
-// breaks, then line breaks, then rune boundaries.
-func chunk(body string, start, end, maxBytes int) [][2]int {
+// maxBytes, trimmed of leading and trailing blank space. A span starts outside
+// fenced code (a heading is never read inside a fence). Cut points are line
+// starts: it prefers a paragraph break outside fenced code, then a line break
+// outside fenced code, then a line break inside a fenced block that is larger
+// than maxBytes, then a rune boundary. Each piece records the fence open at
+// its start.
+func chunk(body string, start, end, maxBytes int) []piece {
 	start, end = trim(body, start, end)
 	if start >= end {
 		return nil
 	}
 	if end-start <= maxBytes {
-		return [][2]int{{start, end}}
+		return []piece{{start: start, end: end}}
 	}
-	var out [][2]int
+	// open[i] is the fence open before the line that starts at starts[i].
+	var starts []int
+	var open []string
+	var f Fence
+	for pos := start; pos < end; {
+		starts = append(starts, pos)
+		open = append(open, f.Open())
+		nl := strings.IndexByte(body[pos:end], '\n')
+		if nl < 0 {
+			f.Line(body[pos:end])
+			break
+		}
+		f.Line(body[pos : pos+nl])
+		pos += nl + 1
+	}
+	// fenceAt is the fence open before the line that contains pos: a piece
+	// starts at a line start, or inside a line only after trimmed spaces or a
+	// rune cut of an over-long line, and that line is part of the piece.
+	fenceAt := func(pos int) string {
+		i := sort.SearchInts(starts, pos+1) - 1
+		if i < 0 {
+			return ""
+		}
+		return open[i]
+	}
+	var out []piece
 	for start < end {
 		if end-start <= maxBytes {
-			out = append(out, [2]int{start, end})
+			s, e := trim(body, start, end)
+			out = append(out, piece{start: s, end: e, fence: fenceAt(s)})
 			break
 		}
 		limit := start + maxBytes
-		cut := lastBreak(body, start, limit, "\n\n")
-		if cut <= start {
-			cut = lastBreak(body, start, limit, "\n")
+		cut := -1
+		for _, outside := range []bool{true, false} {
+			for _, para := range []bool{true, false} {
+				if cut > start || (!outside && para) {
+					continue
+				}
+				for i := sort.SearchInts(starts, limit+1) - 1; i >= 0 && starts[i] > start; i-- {
+					p := starts[i]
+					if outside && open[i] != "" {
+						continue
+					}
+					if para && !(p-2 >= start && body[p-2] == '\n' && body[p-1] == '\n') {
+						continue
+					}
+					cut = p
+					break
+				}
+			}
 		}
 		if cut <= start {
 			cut = limit
@@ -267,7 +374,7 @@ func chunk(body string, start, end, maxBytes int) [][2]int {
 		}
 		s, e := trim(body, start, cut)
 		if s < e {
-			out = append(out, [2]int{s, e})
+			out = append(out, piece{start: s, end: e, fence: fenceAt(s)})
 		}
 		start = cut
 		for start < end && (body[start] == '\n' || body[start] == '\r') {
@@ -275,14 +382,6 @@ func chunk(body string, start, end, maxBytes int) [][2]int {
 		}
 	}
 	return out
-}
-
-func lastBreak(body string, start, limit int, sep string) int {
-	idx := strings.LastIndex(body[start:limit], sep)
-	if idx < 0 {
-		return -1
-	}
-	return start + idx + len(sep)
 }
 
 func trim(body string, start, end int) (int, int) {

@@ -23,12 +23,6 @@ CREATE TABLE knowledge_items (
     stale BOOLEAN NOT NULL DEFAULT FALSE,
     warnings JSONB NOT NULL DEFAULT '[]'::jsonb,
     headings TEXT NOT NULL DEFAULT '',
-    search_vector tsvector GENERATED ALWAYS AS (
-        setweight(to_tsvector('english', coalesce(title, '')), 'A')
-        || setweight(to_tsvector('english', coalesce(description, '')), 'B')
-        || setweight(to_tsvector('english', coalesce(headings, '')), 'B')
-        || setweight(to_tsvector('english', coalesce(body, '')), 'D')
-    ) STORED,
     created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
     -- Derived from the human verification events in Git when a release is
     -- indexed. NULL means no human review is recorded.
@@ -38,9 +32,10 @@ CREATE TABLE knowledge_items (
     -- own workspace.
     CONSTRAINT knowledge_items_workspace_id_key UNIQUE (workspace_id, id)
 );
-CREATE INDEX knowledge_items_fts_idx ON knowledge_items USING GIN (search_vector);
-CREATE INDEX knowledge_items_title_trgm_idx ON knowledge_items USING GIN (title gin_trgm_ops);
-CREATE INDEX knowledge_items_body_trgm_idx ON knowledge_items USING GIN (body gin_trgm_ops);
+-- No GIN index for the full-text and trigram operators: under FORCE ROW LEVEL
+-- SECURITY they are not leakproof, so PostgreSQL never uses one on the app or
+-- operator role, and no superuser path runs them (ADR 0018, decision 4). A
+-- search reads the rows of one revision through this index instead.
 CREATE INDEX knowledge_items_workspace_sha_idx ON knowledge_items (workspace_id, git_sha);
 
 -- Derived and rebuildable. Search reads this table, filtered to the workspace
@@ -55,7 +50,6 @@ CREATE TABLE knowledge_search_index (
     status TEXT NOT NULL,
     superseded_by TEXT
 );
-CREATE INDEX knowledge_search_index_fts_idx ON knowledge_search_index USING GIN (document);
 CREATE INDEX knowledge_search_index_scope_idx ON knowledge_search_index (workspace_id, git_sha, approved);
 
 -- One row per citable section of an item. The text is the exact byte range
@@ -78,13 +72,15 @@ CREATE TABLE knowledge_sections (
     body_digest text NOT NULL CHECK (body_digest ~ '^[a-f0-9]{64}$'),
     byte_start integer NOT NULL CHECK (byte_start >= 0),
     byte_end integer NOT NULL CHECK (byte_end > byte_start),
+    -- The opening line of the fenced code block open at byte_start, or ''.
+    -- body stays the exact bytes; a reader wraps it (sections.Wrap).
+    fence text NOT NULL DEFAULT '' CHECK (octet_length(fence) <= 256),
     search_config text CHECK (search_config IS NULL OR length(search_config) BETWEEN 1 AND 63),
     search_section tsvector,
     search_document tsvector,
     PRIMARY KEY (workspace_id, knowledge_item_id, ordinal),
     FOREIGN KEY (workspace_id, knowledge_item_id) REFERENCES knowledge_items (workspace_id, id) ON DELETE CASCADE
 );
-CREATE INDEX knowledge_sections_body_trgm_idx ON knowledge_sections USING GIN (body gin_trgm_ops);
 -- Release pruning and the embedding purge look rows up by digest.
 CREATE INDEX knowledge_sections_digest ON knowledge_sections (workspace_id, body_digest);
 

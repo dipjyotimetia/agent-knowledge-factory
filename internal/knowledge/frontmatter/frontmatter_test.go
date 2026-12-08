@@ -16,6 +16,12 @@ func TestSplitAcceptsEveryClosingLineEnding(t *testing.T) {
 		{"---\nk: v\n", "", "---\nk: v\n", false},
 		{"---\nk: v\n----\nbody", "", "---\nk: v\n----\nbody", false},
 		{"no frontmatter", "", "no frontmatter", false},
+		// A byte order mark or blank lines before the delimiter are tolerated.
+		{"\ufeff---\nk: v\n---\nbody", "k: v", "body", true},
+		{"\n\n---\nk: v\n---\nbody", "k: v", "body", true},
+		{"\ufeff \r\n\t\n---\r\nk: v\r\n---\r\nbody", "k: v", "body", true},
+		{"\ufeff# Readme\n", "", "\ufeff# Readme\n", false},
+		{"\n\n# Readme\n---\nk: v\n---\n", "", "\n\n# Readme\n---\nk: v\n---\n", false},
 	} {
 		fm, body, has := Split(tc.in)
 		if fm != tc.fm || body != tc.body || has != tc.has {

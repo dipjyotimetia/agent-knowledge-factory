@@ -12,7 +12,7 @@ The first retrieval question is whether an agent sees the approved revision of t
 - Default retrieval is PostgreSQL full text search (`english` configuration) plus title trigram and heading text.
 - Queries are filtered by workspace and by the published Git SHA before ranking.
 - Draft, deprecated, superseded, and unapproved rows are excluded from the default search.
-- Stale but still approved documents may be returned with a warning. A `stale_after` value that does not parse is treated as not fresh.
+- Stale but still approved documents may be returned with a warning. A `stale_after` value that does not parse is treated as not fresh. Staleness is decided when the item is read, with the service clock, from the stored `stale_after`, so a date that passes after publication is reported without a new release.
 - Query logs used later for retrieval tuning must be redacted before they are sent to a curator.
 
 ## Consequences

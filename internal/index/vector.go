@@ -164,7 +164,7 @@ func (s *Service) vectorPool(ctx context.Context, scope readScope, q SectionQuer
 		rows, err := tx.Query(ctx, readScopeSQL+`
 			SELECT ki.uri, ki.title, ki.description, ki.git_sha, ki.path, ki.item_type, ki.trust_tier, ki.stale, ki.warnings, ki.metadata, ki.last_reviewed_at,
 			       sec.ordinal, sec.section_id, sec.heading_path, sec.body, sec.body_digest, sec.byte_start, sec.byte_end, sec.legacy,
-			       `+cosineSQL+`
+			       `+cosineSQL+`, sec.fence
 			`+sectionFromSQL+paramTouch+embeddedExistsSQL+`
 			ORDER BY `+order+`
 			LIMIT $9`, qargs...)
@@ -188,7 +188,7 @@ func (s *Service) scanEmbedded(rows pgx.Rows, info ReleaseInfo, out *VectorPool)
 		var warnings, meta []byte
 		var reviewed *time.Time
 		if err := rows.Scan(&h.URI, &h.Title, &h.Description, &h.Revision, &h.Path, &h.ItemType, &h.TrustTier, &h.Stale, &warnings, &meta, &reviewed,
-			&h.Ordinal, &h.SectionID, &h.HeadingPath, &h.Text, &h.BodyDigest, &h.ByteStart, &h.ByteEnd, &h.Legacy, &h.Cosine); err != nil {
+			&h.Ordinal, &h.SectionID, &h.HeadingPath, &h.Text, &h.BodyDigest, &h.ByteStart, &h.ByteEnd, &h.Legacy, &h.Cosine, &h.Fence); err != nil {
 			return err
 		}
 		if h.Revision != info.SHA {
@@ -284,7 +284,7 @@ func (s *Service) annPool(ctx context.Context, scope readScope, q SectionQuery, 
 		sec, err := tx.Query(ctx, readScopeSQL+`
 			SELECT ki.uri, ki.title, ki.description, ki.git_sha, ki.path, ki.item_type, ki.trust_tier, ki.stale, ki.warnings, ki.metadata, ki.last_reviewed_at,
 			       sec.ordinal, sec.section_id, sec.heading_path, sec.body, sec.body_digest, sec.byte_start, sec.byte_end, sec.legacy,
-			       `+cosineSQL+`
+			       `+cosineSQL+`, sec.fence
 			`+sectionFromSQL+paramTouch+embeddedExistsSQL+`
 			  AND sec.body_digest = ANY($21::text[])
 			ORDER BY 20 DESC, ki.uri, sec.ordinal

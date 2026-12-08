@@ -241,7 +241,7 @@ func TestRetentionDeletesFinishedOperationsWithoutReceipts(t *testing.T) {
 	ws := newRetentionWorkspace(t, admin, 30)
 	exec(t, admin, ws, `INSERT INTO publication_operations(workspace_id,id,trigger,repository,branch,state,created_at)
 		SELECT $1,gen_random_uuid(),'reconcile','fixture/knowledge','main',s,now()-interval '200 days'
-		FROM unnest(ARRAY['superseded','promoted','queued']) s`)
+		FROM unnest(ARRAY['superseded','promoted','held','queued']) s`)
 	withReceipt := uuid.NewString()
 	exec(t, admin, ws, `INSERT INTO publication_operations(workspace_id,id,trigger,repository,branch,state,created_at)
 		VALUES ($1,$2,'push','fixture/knowledge','main','promoted',now()-interval '200 days')`, withReceipt)
