@@ -238,6 +238,19 @@ func mustWorkspace(t *testing.T, admin *postgres.DB, ws postgres.Workspace) {
 	}
 }
 
+func analyzeIndexTables(t *testing.T) {
+	t.Helper()
+	ctx := context.Background()
+	pool, err := pgxpool.New(ctx, testutil.AdminDSN())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer pool.Close()
+	if _, err := pool.Exec(ctx, "ANALYZE knowledge_items, knowledge_search_index"); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func reset(t *testing.T, ids ...string) {
 	t.Helper()
 	ctx := context.Background()
@@ -341,6 +354,13 @@ func TestLexicalSearchReadsOnlyTheSearchedRevision(t *testing.T) {
 	if err != nil || len(hits) != 2 {
 		t.Fatalf("hits=%+v err=%v", hits, err)
 	}
+	// The suite shares one database. Statistics gathered before this
+	// workspace's rows existed estimate it at about one row, so every index
+	// on workspace_id costs the same and the planner may pick one that cannot
+	// bound the revision. A deployment's statistics include its workspace
+	// (autovacuum analyzes after a release is indexed), so analyze here to
+	// ask the same question of the query it will see.
+	analyzeIndexTables(t)
 	var plan []byte
 	if err := app.WithWorkspaceRead(ctx, ws, func(ctx context.Context, tx pgx.Tx) error {
 		// A table this small is cheaper to scan whole. Turning sequential
