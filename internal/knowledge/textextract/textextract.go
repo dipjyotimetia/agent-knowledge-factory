@@ -278,8 +278,11 @@ func docxText(raw []byte, markdown bool) (string, error) {
 // rich-media, open-action or encryption features. A name that starts with one
 // of them is refused, as the earlier substring scan did: /EmbeddedFiles is
 // caught by EmbeddedFile, and /JS catches /JSx and /JS#00 too, at the price of
-// refusing an unusual name such as /JSONSchema.
-var pdfUnsafePrefix = []string{"JS", "JavaScript", "Launch", "EmbeddedFile", "RichMedia", "OpenAction", "Encrypt"}
+// refusing an unusual name such as /JSONSchema. FFilter and FDecodeParms
+// mark a stream whose data lives in an external file, which the scan cannot
+// read. A bare /F (the external file itself) is not refused: it is too common
+// a key (font resources, annotation flags) to tell apart by name.
+var pdfUnsafePrefix = []string{"JS", "JavaScript", "Launch", "EmbeddedFile", "RichMedia", "OpenAction", "Encrypt", "FFilter", "FDecodeParms"}
 
 // pdfUnsafe reports whether data holds an unsafe PDF name. Every "/" starts a
 // candidate name, whether or not it sits inside a string, so text that merely
@@ -346,14 +349,17 @@ func hexVal(c byte) (byte, bool) {
 }
 
 // PDF pulls the text shown by Tj, TJ, ' and " in a small PDF. A file with
-// script, launch, embedded-file or encryption markers is refused. Every
-// stream is classified by the /Filter of its dictionary: Flate streams must
-// inflate cleanly within max bytes in total, image-only filters (DCT, JPX,
-// CCITTFax, JBIG2) are skipped, unfiltered streams are read as they are, and
-// any other filter, an indirect /Filter or a stream that does not inflate
-// refuses the file, because text in it could not be scanned. Strings are read
-// as single bytes: CID fonts and ToUnicode maps are not interpreted, and a
-// string that is not clean text is dropped.
+// script, launch, embedded-file, external-file or encryption markers is
+// refused. Every stream is classified by every /Filter in its dictionary
+// region: Flate streams must inflate cleanly within max bytes in total, and a
+// PNG or TIFF predictor is undone and both forms are scanned; image-only
+// filters (DCT, JPX, CCITTFax, JBIG2) are skipped on an image XObject only;
+// unfiltered streams are read as they are. Any other filter, an indirect
+// /Filter or /DecodeParms, unreadable predictor parameters, a stream without
+// endstream or one that does not inflate refuses the file, because text in it
+// could not be scanned. Strings are read as single bytes: CID fonts and
+// ToUnicode maps are not interpreted, and a string that is not clean text is
+// dropped.
 func PDF(raw []byte, max int) (string, error) {
 	if max <= 0 {
 		max = DefaultMax
@@ -400,12 +406,14 @@ var (
 )
 
 // inflatePDF returns the decoded bytes of every stream: Flate streams
-// inflated, unfiltered streams as they are, image streams left out. It is
-// refused when a stream has a filter it cannot read, when a Flate stream does
-// not inflate cleanly, when the inflated total passes max, when there are
-// more than maxPDFStreams streams, or when streams exist and none yields
-// bytes. The bytes recovered from a broken Flate stream are scanned first, so
-// an unsafe one is reported as such.
+// inflated (and, with a predictor, also un-predicted), unfiltered streams as
+// they are, image streams left out. It is refused when a stream has no
+// endstream, a filter it cannot read or a skippable filter on something that
+// is not an image, when a Flate stream does not inflate cleanly or its
+// predictor parameters cannot be read, when the inflated total passes max,
+// when there are more than maxPDFStreams streams, or when streams exist and
+// none yields bytes. The bytes recovered from a broken Flate stream are
+// scanned first, so an unsafe one is reported as such.
 func inflatePDF(raw []byte, max int) ([]byte, error) {
 	var out bytes.Buffer
 	rest := raw
@@ -425,7 +433,8 @@ func inflatePDF(raw []byte, max int) ([]byte, error) {
 		}
 		end := bytes.Index(rest, []byte("endstream"))
 		if end < 0 {
-			break
+			// A reader takes /Length bytes; nothing here can be scanned.
+			return nil, reject("pdf stream")
 		}
 		chunk := rest[:end]
 		rest = rest[end+len("endstream"):]
@@ -433,22 +442,29 @@ func inflatePDF(raw []byte, max int) ([]byte, error) {
 		if streams > maxPDFStreams {
 			return nil, reject("pdf streams")
 		}
-		filters, flate, ok := pdfStreamFilters(dict)
+		info, ok := pdfStreamFilters(dict)
 		if !ok {
 			return nil, reject("pdf filter")
 		}
-		if !flate {
+		if !info.flate {
 			// Not decoded here. A "stream" inside it means the stream
 			// boundaries are not what they seem (a keyword in a string
 			// swallowing a real stream), so the file is refused.
 			if bytes.Contains(chunk, []byte("stream")) {
 				return nil, reject("pdf stream")
 			}
-			if len(filters) == 0 {
+			if !info.filtered {
 				out.Write(chunk)
 				out.WriteByte('\n')
+			} else if !pdfImageDict(pdfLastDict(dict)) {
+				// Image filters are skipped only on an image XObject.
+				return nil, reject("pdf filter")
 			}
 			continue
+		}
+		pred, ok := pdfPredictor(dict)
+		if !ok {
+			return nil, reject("pdf predictor")
 		}
 		data, err := inflateStream(chunk, max-inflated)
 		if err != nil {
@@ -461,6 +477,14 @@ func inflatePDF(raw []byte, max int) ([]byte, error) {
 		out.Write(data)
 		// A separator, so a token cannot run across two streams.
 		out.WriteByte('\n')
+		if pred.predictor > 1 {
+			un, ok := pdfUnpredict(data, pred)
+			if !ok {
+				return nil, reject("pdf predictor")
+			}
+			out.Write(un)
+			out.WriteByte('\n')
+		}
 	}
 	if out.Len() == 0 {
 		if streams > 0 {
@@ -471,8 +495,11 @@ func inflatePDF(raw []byte, max int) ([]byte, error) {
 	return out.Bytes(), nil
 }
 
-// pdfStreamKeyword returns the offset of the next "stream" keyword in data
-// that is not part of "endstream" or of a longer word, or -1.
+// pdfStreamKeyword returns the offset of the next "stream" that is not the
+// end of "endstream", or -1. Any other occurrence counts, glued to a number
+// (/Length 77stream) or to a word, because lenient readers accept such a
+// keyword. A "stream" in a string outside a stream is misread as a keyword,
+// and the file is then usually refused: that is the safe side.
 func pdfStreamKeyword(data []byte) int {
 	off := 0
 	for {
@@ -481,68 +508,396 @@ func pdfStreamKeyword(data []byte) int {
 			return -1
 		}
 		i += off
-		next := i + len("stream")
-		if (i == 0 || pdfDelim(data[i-1])) && (next == len(data) || pdfDelim(data[next])) {
+		if i < 3 || string(data[i-3:i]) != "end" {
 			return i
 		}
-		off = next
+		off = i + len("stream")
 	}
 }
 
+type pdfFilterInfo struct {
+	flate    bool // some name in the region is a Flate filter
+	filtered bool // the region has a /Filter key
+}
+
 // pdfStreamFilters classifies the stream whose dictionary ends dict (the
-// bytes since the previous stream). filters is the value of the last /Filter
-// key; flate is true when any name in dict is a Flate filter, so a decoy
-// cannot make a Flate stream look unfiltered. ok is false when the /Filter
-// value is not a name or an array of names (an indirect reference, say) or
-// names a filter that is neither Flate nor image-only.
-func pdfStreamFilters(dict []byte) (filters []string, flate, ok bool) {
-	filterAt := -1
+// bytes since the previous stream). Every /Filter in the region counts,
+// whether in a nested dictionary, a string or a comment, so a decoy cannot
+// hide the real one: each value must be a name or an array of names, each a
+// Flate or an image-only filter, or ok is false. flate is true when any name
+// in the region is a Flate filter.
+func pdfStreamFilters(dict []byte) (info pdfFilterInfo, ok bool) {
 	for i := 0; i < len(dict); i++ {
 		if dict[i] != '/' {
 			continue
 		}
 		j := pdfNameEnd(dict, i+1)
 		name := pdfDecodeName(dict[i+1 : j])
+		i = j - 1
 		if pdfFlateFilters[name] {
-			flate = true
+			info.flate = true
 		}
-		if name == "Filter" {
-			filterAt = j
+		if name != "Filter" {
+			continue
+		}
+		info.filtered = true
+		filters, ok := pdfNameValue(dict, j)
+		if !ok {
+			return info, false
+		}
+		for _, f := range filters {
+			switch {
+			case pdfFlateFilters[f]:
+				info.flate = true
+			case !pdfSkipFilters[f]:
+				return info, false
+			}
+		}
+	}
+	return info, true
+}
+
+// pdfNameValue reads the value at i: a name, or an array of names. ok is
+// false for anything else (an indirect reference, a number, null).
+func pdfNameValue(d []byte, i int) ([]string, bool) {
+	i = pdfSkipSpace(d, i)
+	switch {
+	case i < len(d) && d[i] == '/':
+		j := pdfNameEnd(d, i+1)
+		return []string{pdfDecodeName(d[i+1 : j])}, true
+	case i < len(d) && d[i] == '[':
+		var names []string
+		for i = pdfSkipSpace(d, i+1); ; i = pdfSkipSpace(d, i) {
+			if i >= len(d) || (d[i] != '/' && d[i] != ']') {
+				return nil, false
+			}
+			if d[i] == ']' {
+				return names, true
+			}
+			j := pdfNameEnd(d, i+1)
+			names = append(names, pdfDecodeName(d[i+1:j]))
+			i = j
+		}
+	}
+	return nil, false
+}
+
+// pdfSkipToken returns the end of the string, comment or other single byte
+// at d[i], so a lexer does not read delimiters inside strings.
+func pdfSkipToken(d []byte, i int) int {
+	switch d[i] {
+	case '%':
+		for i < len(d) && d[i] != '\n' && d[i] != '\r' {
+			i++
+		}
+		return i
+	case '(':
+		depth := 0
+		for ; i < len(d); i++ {
+			switch d[i] {
+			case '\\':
+				i++
+			case '(':
+				depth++
+			case ')':
+				depth--
+				if depth == 0 {
+					return i + 1
+				}
+			}
+		}
+		return i
+	case '<':
+		if i+1 < len(d) && d[i+1] == '<' {
+			return i + 2
+		}
+		for i < len(d) && d[i] != '>' {
+			i++
+		}
+		return min(i+1, len(d))
+	}
+	return i + 1
+}
+
+// pdfLastDict returns the last top-level dictionary in region when only
+// whitespace or comments follow it (the stream's own dictionary), or nil.
+func pdfLastDict(region []byte) []byte {
+	depth, start, lastStart, lastEnd := 0, 0, -1, -1
+	for i := 0; i < len(region); {
+		switch {
+		case region[i] == '<' && i+1 < len(region) && region[i+1] == '<':
+			if depth == 0 {
+				start = i
+			}
+			depth++
+			i += 2
+		case region[i] == '>' && i+1 < len(region) && region[i+1] == '>' && depth > 0:
+			depth--
+			i += 2
+			if depth == 0 {
+				lastStart, lastEnd = start, i
+			}
+		default:
+			i = pdfSkipToken(region, i)
+		}
+	}
+	if lastEnd < 0 || depth != 0 || pdfSkipSpace(region, lastEnd) != len(region) {
+		return nil
+	}
+	return region[lastStart:lastEnd]
+}
+
+// pdfImageDict reports whether d is an image XObject dictionary: every
+// top-level /Subtype is /Image, there is at least one, and no name anywhere
+// in it (strings included) says object stream, cross-reference stream or
+// form.
+func pdfImageDict(d []byte) bool {
+	if d == nil {
+		return false
+	}
+	for i := 0; i < len(d); i++ {
+		if d[i] != '/' {
+			continue
+		}
+		j := pdfNameEnd(d, i+1)
+		switch pdfDecodeName(d[i+1 : j]) {
+		case "ObjStm", "XRef", "Form":
+			return false
 		}
 		i = j - 1
 	}
-	if filterAt < 0 {
-		return nil, flate, true
-	}
-	i := pdfSkipSpace(dict, filterAt)
-	switch {
-	case i < len(dict) && dict[i] == '/':
-		j := pdfNameEnd(dict, i+1)
-		filters = append(filters, pdfDecodeName(dict[i+1:j]))
-	case i < len(dict) && dict[i] == '[':
-		for i = pdfSkipSpace(dict, i+1); ; i = pdfSkipSpace(dict, i) {
-			if i >= len(dict) || (dict[i] != '/' && dict[i] != ']') {
-				return nil, flate, false
-			}
-			if dict[i] == ']' {
-				break
-			}
-			j := pdfNameEnd(dict, i+1)
-			filters = append(filters, pdfDecodeName(dict[i+1:j]))
-			i = j
-		}
-	default:
-		return nil, flate, false
-	}
-	for _, f := range filters {
+	image := false
+	depth := 0
+	for i := 0; i < len(d); {
 		switch {
-		case pdfFlateFilters[f]:
-			flate = true
-		case !pdfSkipFilters[f]:
-			return nil, flate, false
+		case d[i] == '<' && i+1 < len(d) && d[i+1] == '<':
+			depth++
+			i += 2
+		case d[i] == '>' && i+1 < len(d) && d[i+1] == '>':
+			depth--
+			i += 2
+		case d[i] == '/':
+			j := pdfNameEnd(d, i+1)
+			if depth == 1 && pdfDecodeName(d[i+1:j]) == "Subtype" {
+				v, ok := pdfNameValue(d, j)
+				if !ok || len(v) != 1 || v[0] != "Image" {
+					return false
+				}
+				image = true
+			}
+			i = j
+		default:
+			i = pdfSkipToken(d, i)
 		}
 	}
-	return filters, flate, true
+	return image
+}
+
+type pdfPred struct{ predictor, colors, bpc, columns int }
+
+var pdfIndirect = regexp.MustCompile(`(^|[\s\[\]<>/(])\d+\s+\d+\s+R($|[\s\[\]<>/(])`)
+
+// pdfPredictor reads the predictor parameters of a Flate stream from every
+// /DecodeParms in the region. A value that is not a dictionary, an array of
+// dictionaries or null, an indirect reference inside one, a parameter that
+// is not a plain integer in range, or two different values for one
+// parameter make ok false: a reader would apply a predictor the scan could
+// not undo. Predictor 1 (or none) means no predictor.
+func pdfPredictor(region []byte) (pdfPred, bool) {
+	p := pdfPred{predictor: 1, colors: 1, bpc: 8, columns: 1}
+	seen := map[string]int{}
+	for i := 0; i < len(region); i++ {
+		if region[i] != '/' {
+			continue
+		}
+		j := pdfNameEnd(region, i+1)
+		name := pdfDecodeName(region[i+1 : j])
+		i = j - 1
+		if name != "DecodeParms" {
+			continue
+		}
+		k := pdfSkipSpace(region, j)
+		var ext []byte
+		switch {
+		case bytes.HasPrefix(region[k:], []byte("null")):
+			continue
+		case bytes.HasPrefix(region[k:], []byte("<<")), bytes.HasPrefix(region[k:], []byte("[")):
+			e := pdfValueEnd(region, k)
+			if e < 0 {
+				return p, false
+			}
+			ext = region[k:e]
+			// A nested /DecodeParms is read with this one, not again,
+			// so deep nesting costs linear time.
+			i = e - 1
+		default:
+			return p, false
+		}
+		if pdfIndirect.Match(ext) {
+			return p, false
+		}
+		for a := 0; a < len(ext); a++ {
+			if ext[a] != '/' {
+				continue
+			}
+			b := pdfNameEnd(ext, a+1)
+			key := pdfDecodeName(ext[a+1 : b])
+			a = b - 1
+			switch key {
+			case "Predictor", "Colors", "BitsPerComponent", "Columns":
+			default:
+				continue
+			}
+			v, ok := pdfInt(ext, b)
+			if !ok {
+				return p, false
+			}
+			if old, dup := seen[key]; dup && old != v {
+				return p, false
+			}
+			seen[key] = v
+		}
+	}
+	if v, ok := seen["Predictor"]; ok {
+		p.predictor = v
+	}
+	if v, ok := seen["Colors"]; ok {
+		p.colors = v
+	}
+	if v, ok := seen["BitsPerComponent"]; ok {
+		p.bpc = v
+	}
+	if v, ok := seen["Columns"]; ok {
+		p.columns = v
+	}
+	switch {
+	case p.predictor == 1:
+		return p, true
+	case p.predictor != 2 && (p.predictor < 10 || p.predictor > 15):
+		return p, false
+	case p.colors < 1 || p.colors > 32 || p.columns < 1 || p.columns > 1<<20:
+		return p, false
+	case p.bpc != 1 && p.bpc != 2 && p.bpc != 4 && p.bpc != 8 && p.bpc != 16:
+		return p, false
+	case p.predictor == 2 && p.bpc != 8:
+		// TIFF differencing is undone only for 8-bit components.
+		return p, false
+	}
+	return p, true
+}
+
+// pdfValueEnd returns the end of the dictionary or array that starts at
+// d[i], or -1 when it is not closed.
+func pdfValueEnd(d []byte, i int) int {
+	depth := 0
+	for i < len(d) {
+		switch {
+		case d[i] == '<' && i+1 < len(d) && d[i+1] == '<', d[i] == '[':
+			depth++
+			if d[i] == '<' {
+				i++
+			}
+			i++
+		case d[i] == '>' && i+1 < len(d) && d[i+1] == '>', d[i] == ']':
+			depth--
+			if d[i] == '>' {
+				i++
+			}
+			i++
+			if depth == 0 {
+				return i
+			}
+		default:
+			i = pdfSkipToken(d, i)
+		}
+	}
+	return -1
+}
+
+// pdfInt reads a non-negative integer value at i that is not the start of
+// an indirect reference.
+func pdfInt(d []byte, i int) (int, bool) {
+	i = pdfSkipSpace(d, i)
+	j := i
+	for j < len(d) && d[j] >= '0' && d[j] <= '9' && j-i < 8 {
+		j++
+	}
+	if j == i || (j < len(d) && !pdfDelim(d[j])) {
+		return 0, false
+	}
+	n := 0
+	for _, c := range d[i:j] {
+		n = n*10 + int(c-'0')
+	}
+	return n, true
+}
+
+// pdfUnpredict undoes a TIFF (2) or PNG (10 to 15) predictor. Each PNG row
+// carries its own filter type; a type above 4 makes ok false. A short last
+// row is decoded as far as it goes. Working buffers never exceed the data.
+func pdfUnpredict(data []byte, p pdfPred) ([]byte, bool) {
+	bpp := (p.colors*p.bpc + 7) / 8
+	rowLen := (p.colors*p.bpc*p.columns + 7) / 8
+	if p.predictor == 2 {
+		out := append([]byte(nil), data...)
+		for off := 0; off < len(out); off += rowLen {
+			row := out[off:min(off+rowLen, len(out))]
+			for j := bpp; j < len(row); j++ {
+				row[j] += row[j-bpp]
+			}
+		}
+		return out, true
+	}
+	width := min(rowLen, len(data))
+	prev, cur := make([]byte, width), make([]byte, width)
+	out := make([]byte, 0, len(data))
+	for off := 0; off < len(data); off += rowLen + 1 {
+		t := data[off]
+		row := data[off+1 : min(off+1+rowLen, len(data))]
+		for j, x := range row {
+			var a, c byte
+			if j >= bpp {
+				a, c = cur[j-bpp], prev[j-bpp]
+			}
+			b := prev[j]
+			switch t {
+			case 0:
+			case 1:
+				x += a
+			case 2:
+				x += b
+			case 3:
+				x += byte((int(a) + int(b)) / 2)
+			case 4:
+				x += paeth(a, b, c)
+			default:
+				return nil, false
+			}
+			cur[j] = x
+		}
+		out = append(out, cur[:len(row)]...)
+		prev, cur = cur, prev
+	}
+	return out, true
+}
+
+func paeth(a, b, c byte) byte {
+	p := int(a) + int(b) - int(c)
+	pa, pb, pc := abs(p-int(a)), abs(p-int(b)), abs(p-int(c))
+	switch {
+	case pa <= pb && pa <= pc:
+		return a
+	case pb <= pc:
+		return b
+	}
+	return c
+}
+
+func abs(x int) int {
+	if x < 0 {
+		return -x
+	}
+	return x
 }
 
 func pdfNameEnd(data []byte, j int) int {

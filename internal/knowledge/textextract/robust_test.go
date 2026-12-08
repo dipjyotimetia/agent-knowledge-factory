@@ -147,7 +147,7 @@ func TestPDFSkipsNonFlateStreams(t *testing.T) {
 	if err != nil || got != "Daily limit 500" {
 		t.Fatalf("image last: %q %v", got, err)
 	}
-	for _, f := range []string{"/Filter [/DCTDecode]", "/Filter /JPXDecode", "/Filter /CCITTFaxDecode", "/Filter /JBIG2Decode"} {
+	for _, f := range []string{"/Subtype /Image /Filter [/DCTDecode]", "/Subtype/Image/Filter/JPXDecode", "/Subtype /Image /Filter /CCITTFaxDecode", "/Subtype /Image /Filter /JBIG2Decode /DecodeParms << /JBIG2Globals 9 0 R >>"} {
 		got, err = textextract.PDF(pdfWithDicts(f, image, flate, text), 1<<20)
 		if err != nil || got != "Daily limit 500" {
 			t.Fatalf("%s: %q %v", f, got, err)
@@ -331,4 +331,175 @@ func FuzzPDF(f *testing.F) {
 			t.Fatalf("over cap: %d", len(got))
 		}
 	})
+}
+
+// A stream keyword with no endstream is refused: a reader takes /Length bytes.
+func TestPDFStreamWithoutEndRefused(t *testing.T) {
+	text := zlibStream(t, "BT (fine) Tj ET")
+	js := hiddenStream(t, "<< /S /JavaScript >>")
+	raw := append(pdfWithStreams(text), []byte("9 0 obj << /Filter /FlateDecode >> stream\n"+js)...)
+	mustRefuse(t, "no endstream", raw, 1<<20)
+}
+
+// Every /Filter in the dictionary region counts, not only the last one.
+func TestPDFFilterDecoysRefused(t *testing.T) {
+	text := zlibStream(t, "BT (fine) Tj ET")
+	for _, d := range []string{
+		"/Subtype /Image /Filter /ASCIIHexDecode /DecodeParms << /Filter /DCTDecode >>",
+		"/Subtype /Image /Filter /ASCIIHexDecode /Filter /DCTDecode",
+		"/Subtype /Image /Filter /ASCIIHexDecode /T (/Filter /DCTDecode)",
+		"/Subtype /Image /Filter /ASCIIHexDecode %/Filter /DCTDecode\n",
+		"/Subtype /Image /Filter 9 0 R /X << /Filter /DCTDecode >>",
+	} {
+		mustRefuse(t, d, pdfWithDicts("/Filter /FlateDecode", text, d, "3C3C2F532F4A61766153637269707420"), 1<<20)
+	}
+}
+
+// A keyword glued to a number is still a stream keyword.
+func TestPDFGluedStreamKeyword(t *testing.T) {
+	text := zlibStream(t, "BT (fine) Tj ET")
+	js := hiddenStream(t, "<< /S /JavaScript >>")
+	raw := append(pdfWithStreams(text), []byte(fmt.Sprintf("9 0 obj << /Filter /FlateDecode /Length %dstream\n%s\nendstream endobj\n", len(js), js))...)
+	mustRefuse(t, "glued keyword", raw, 1<<20)
+}
+
+// Image-only filters are skipped only on an image XObject.
+func TestPDFImageFilterNeedsImage(t *testing.T) {
+	text := zlibStream(t, "BT (fine) Tj ET")
+	image := "\xff\xd8\xff\xe0 jpeg bytes"
+	for _, d := range []string{
+		"/Filter /DCTDecode",
+		"/Filter /CCITTFaxDecode",
+		"/Type /ObjStm /Subtype /Image /Filter /JBIG2Decode",
+		"/Type /XRef /Subtype /Image /Filter /DCTDecode",
+		"/Subtype /Form /Filter /JPXDecode",
+		"/Subtype /Image /Subtype /Form /Filter /DCTDecode",
+		"/X << /Subtype /Image >> /Filter /DCTDecode",
+	} {
+		mustRefuse(t, d, pdfWithDicts("/Filter /FlateDecode", text, d, image), 1<<20)
+	}
+	// The image dictionary must be the one the keyword follows.
+	raw := []byte("%PDF-1.4\n1 0 obj << /Subtype /Image /Filter /DCTDecode >> endobj 2 0 obj (x) stream\n" + image + "\nendstream endobj\n")
+	mustRefuse(t, "dictionary not adjacent", append(pdfWithStreams(text), raw...), 1<<20)
+}
+
+// pngSub encodes rows with the PNG Sub filter (one byte per pixel).
+func pngSub(data []byte, columns int) []byte {
+	var out []byte
+	for off := 0; off < len(data); off += columns {
+		row := data[off:min(off+columns, len(data))]
+		out = append(out, 1)
+		for j := range row {
+			var left byte
+			if j > 0 {
+				left = row[j-1]
+			}
+			out = append(out, row[j]-left)
+		}
+	}
+	return out
+}
+
+// pngUp encodes rows with the PNG Up filter.
+func pngUp(data []byte, columns int) []byte {
+	var out []byte
+	prev := make([]byte, columns)
+	for off := 0; off < len(data); off += columns {
+		row := data[off:min(off+columns, len(data))]
+		out = append(out, 2)
+		for j := range row {
+			out = append(out, row[j]-prev[j])
+		}
+		copy(prev, row)
+	}
+	return out
+}
+
+func tiffDiff(data []byte, columns int) []byte {
+	out := append([]byte(nil), data...)
+	for off := 0; off < len(data); off += columns {
+		end := min(off+columns, len(data))
+		for j := end - 1; j > off; j-- {
+			out[j] = data[j] - data[j-1]
+		}
+	}
+	return out
+}
+
+// A predictor hides names from a scan of the inflated bytes; the scan reads
+// the un-predicted bytes too, and refuses parameters it cannot read.
+func TestPDFPredictor(t *testing.T) {
+	text := zlibStream(t, "BT (fine) Tj ET")
+	body := []byte("1 0 << /S /JavaScript /JS (app.alert(1)) >>" + strings.Repeat(" ", 256))
+	sub := zlibStream(t, string(pngSub(body, 8)))
+	if strings.Contains(sub, "JavaScript") {
+		t.Fatal("fixture holds plain text")
+	}
+	ok := pngSub([]byte(strings.Repeat("plain ", 40)), 8)
+	if bytes.Contains(ok, []byte("JavaScript")) {
+		t.Fatal("fixture")
+	}
+	mustRefuse(t, "png sub", pdfWithDicts("/Filter /FlateDecode", text, "/Type /ObjStm /Filter /FlateDecode /DecodeParms << /Predictor 12 /Columns 8 >>", sub), 1<<20)
+	mustRefuse(t, "png in array", pdfWithDicts("/Filter /FlateDecode", text, "/Type /ObjStm /Filter [/FlateDecode] /DecodeParms [<< /Predictor 15 /Columns 8 >>]", sub), 1<<20)
+	tiff := hiddenStream(t, string(tiffDiff(body, 8)))
+	mustRefuse(t, "tiff", pdfWithDicts("/Filter /FlateDecode", text, "/Type /ObjStm /Filter /FlateDecode /DecodeParms << /Predictor 2 /Columns 8 >>", tiff), 1<<20)
+
+	plain := zlibStream(t, string(ok))
+	for _, d := range []string{
+		"/DecodeParms 5 0 R",
+		"/DecodeParms << /Predictor 12 /Columns 5 0 R >>",
+		"/DecodeParms << /Predictor 7 /Columns 8 >>",
+		"/DecodeParms << /Predictor 12 /Columns 8 /BitsPerComponent 3 >>",
+		"/DecodeParms << /Predictor 2 /Columns 8 /BitsPerComponent 16 >>",
+		"/DecodeParms << /Predictor 12 /Columns 8.5 >>",
+		"/DecodeParms << /Predictor 12 /Columns 8 >> /X << /DecodeParms << /Predictor 12 /Columns 9 >> >>",
+		"/DecodeParms [null 5 0 R]",
+		"/DecodeParms << /Predictor 12 /Columns 8 (",
+	} {
+		mustRefuse(t, d, pdfWithDicts("/Filter /FlateDecode", text, "/Filter /FlateDecode "+d, plain), 1<<20)
+	}
+	// A bad PNG row type is refused.
+	bad := append([]byte(nil), ok...)
+	bad[0] = 9
+	mustRefuse(t, "row type", pdfWithDicts("/Filter /FlateDecode", text, "/Filter /FlateDecode /DecodeParms << /Predictor 12 /Columns 8 >>", zlibStream(t, string(bad))), 1<<20)
+}
+
+// An ordinary PDF 1.5 file with a compressed, PNG-predicted cross-reference
+// stream (and an object stream) stays readable.
+func TestPDFXRefStreamWithPredictorAccepted(t *testing.T) {
+	content := zlibStream(t, "BT /F1 12 Tf (Daily limit 500) Tj ET")
+	objstm := zlibStream(t, "4 0 5 40 << /Type /Page /Parent 2 0 R /Contents 3 0 R >> << /Type /Pages /Kids [1 0 R] /Count 1 >>")
+	var rows []byte
+	for i := 0; i < 8; i++ {
+		rows = append(rows, 1, byte(i), byte(i*7), 0)
+	}
+	xref := zlibStream(t, string(pngUp(rows, 4)))
+	var b strings.Builder
+	b.WriteString("%PDF-1.5\n%\xe2\xe3\xcf\xd3\n")
+	fmt.Fprintf(&b, "3 0 obj << /Length %d /Filter /FlateDecode >> stream\n%s\nendstream endobj\n", len(content), content)
+	fmt.Fprintf(&b, "6 0 obj << /Type /ObjStm /N 2 /First 8 /Length %d /Filter /FlateDecode >> stream\n%s\nendstream endobj\n", len(objstm), objstm)
+	fmt.Fprintf(&b, "7 0 obj << /Type /XRef /Size 8 /W [1 2 1] /Root 1 0 R /Length %d /Filter /FlateDecode /DecodeParms << /Columns 4 /Predictor 12 >> >> stream\n%s\nendstream endobj\n", len(xref), xref)
+	b.WriteString("startxref\n0\n%%EOF\n")
+	got, err := textextract.PDF([]byte(b.String()), 1<<20)
+	if err != nil || got != "Daily limit 500" {
+		t.Fatalf("xref stream pdf: %q %v", got, err)
+	}
+}
+
+// Streams whose data lives in an external file are refused.
+func TestPDFExternalStreamRefused(t *testing.T) {
+	text := zlibStream(t, "BT (fine) Tj ET")
+	mustRefuse(t, "FFilter", pdfWithDicts("/Filter /FlateDecode", text, "/F (data.bin) /FFilter /ASCIIHexDecode", ""), 1<<20)
+	mustRefuse(t, "FDecodeParms", pdfWithDicts("/Filter /FlateDecode /FDecodeParms << >>", text), 1<<20)
+}
+
+// Deeply nested dictionaries and filters stay linear.
+func TestPDFNestedParamsBounded(t *testing.T) {
+	n := 40000
+	region := "/Filter /FlateDecode " + strings.Repeat("/DecodeParms << ", n) + strings.Repeat(">> ", n)
+	start := time.Now()
+	_, _ = textextract.PDF(pdfWithDicts(region, zlibStream(t, "BT (x) Tj ET")), 1<<20)
+	if d := time.Since(start); d > time.Second {
+		t.Fatalf("too slow: %v", d)
+	}
 }

@@ -26,13 +26,25 @@ SharePoint connector uses. It runs no external tool and has fixed limits: at
 most 64 zip entries, a compression ratio of at most 100 per entry, and an
 uncompressed size within `--max-file-bytes`. A PDF with a name that starts
 with `/JavaScript`, `/JS`, `/Launch`, `/EmbeddedFile`, `/RichMedia`,
-`/OpenAction` or `/Encrypt` is refused, inside Flate streams too. A PDF is
-also refused when a Flate stream does not inflate cleanly (a bad checksum or a
-truncation included), when its streams inflate past `--max-file-bytes` in
-total, when it has more than 1024 streams, or when a stream uses a filter other
-than Flate and the image-only DCT, JPX, CCITTFax and JBIG2 (LZW, ASCIIHex,
-ASCII85, RunLength, Crypt, an unknown filter or an indirect `/Filter`),
-because the text in it could not be scanned. Scanned PDFs with no text layer produce no text and are skipped as
+`/OpenAction`, `/Encrypt`, `/FFilter` or `/FDecodeParms` is refused, inside
+Flate streams too (a PNG or TIFF predictor is undone and both forms are
+scanned). A PDF is also refused, because text in it could not be scanned,
+when:
+
+- a Flate stream does not inflate cleanly (a bad checksum or a truncation
+  included), or the streams inflate past `--max-file-bytes` in total;
+- it has more than 1024 streams, or a `stream` keyword with no `endstream`;
+- any `/Filter` in a stream's dictionary names something other than Flate and
+  the image-only DCT, JPX, CCITTFax and JBIG2 (LZW, ASCIIHex, ASCII85,
+  RunLength, Crypt, an unknown filter), or is an indirect reference;
+- a Flate stream's predictor parameters cannot be read (an indirect
+  `/DecodeParms`, conflicting or out-of-range values);
+- an image-only filter is used on a stream whose dictionary is not an image
+  XObject (`/Subtype /Image`, and no `ObjStm`, `XRef` or `Form`).
+
+Every `stream` that is not part of `endstream` counts as a stream keyword, so
+a PDF whose metadata strings contain the word `stream` may be refused. A bare
+`/F` (external file) key is not refused. Scanned PDFs with no text layer produce no text and are skipped as
 `extract-failed` or `empty`.
 
 Every generated file looks like this:
