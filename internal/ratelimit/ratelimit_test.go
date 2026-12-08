@@ -50,6 +50,41 @@ func TestLimiterSweepKeepsActiveBuckets(t *testing.T) {
 	}
 }
 
+// Once the map is past maxIdleBuckets and holds only active buckets, a sweep
+// runs at most once per sweepInterval instead of on every call.
+func TestLimiterSweepIsThrottled(t *testing.T) {
+	now := time.Unix(1_700_000_000, 0)
+	l := NewLimiter(1, func() time.Time { return now })
+	for i := 0; i < maxIdleBuckets; i++ {
+		l.buckets[fmt.Sprintf("active-%d", i)] = &bucket{tokens: 0, at: now}
+	}
+	if _, ok := l.Allow("first"); !ok {
+		t.Fatal("first call refused")
+	}
+	if !l.lastSweep.Equal(now) || len(l.buckets) != maxIdleBuckets+1 {
+		t.Fatalf("first sweep: last=%v buckets=%d", l.lastSweep, len(l.buckets))
+	}
+	// Full buckets added now are not dropped before the interval passes.
+	for i := 0; i < 10; i++ {
+		l.buckets[fmt.Sprintf("full-%d", i)] = &bucket{tokens: 1, at: now}
+	}
+	now = now.Add(sweepInterval / 2)
+	if _, ok := l.Allow("second"); !ok {
+		t.Fatal("second call refused")
+	}
+	if want := maxIdleBuckets + 12; len(l.buckets) != want {
+		t.Fatalf("swept inside the interval: buckets=%d want %d", len(l.buckets), want)
+	}
+	// After the interval every bucket untouched since the last sweep is full.
+	now = now.Add(sweepInterval)
+	if _, ok := l.Allow("third"); !ok {
+		t.Fatal("third call refused")
+	}
+	if len(l.buckets) != 1 || !l.lastSweep.Equal(now) {
+		t.Fatalf("sweep after the interval: buckets=%d last=%v", len(l.buckets), l.lastSweep)
+	}
+}
+
 func TestGateBoundsPerKey(t *testing.T) {
 	g := NewGate(1)
 	release, ok := g.Acquire("a")

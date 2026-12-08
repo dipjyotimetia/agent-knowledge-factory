@@ -11,6 +11,12 @@ import (
 // completely are dropped: a full bucket and an absent one behave the same.
 const maxIdleBuckets = 4096
 
+// sweepInterval is the least time between two sweeps. It is the time an empty
+// bucket takes to refill completely, so a sweep drops every bucket that was
+// not used since the previous one. Without it, a map of maxIdleBuckets active
+// buckets would be scanned on every call.
+const sweepInterval = time.Minute
+
 // Limiter is a per-key token bucket of n tokens per minute. The clock is
 // injected so tests need no sleeping.
 type Limiter struct {
@@ -18,6 +24,7 @@ type Limiter struct {
 	now       func() time.Time
 	mu        sync.Mutex
 	buckets   map[string]*bucket
+	lastSweep time.Time
 }
 
 type bucket struct {
@@ -39,8 +46,9 @@ func (l *Limiter) Allow(key string) (time.Duration, bool) {
 	defer l.mu.Unlock()
 	now := l.now()
 	rate := float64(l.perMinute) / 60.0
-	if len(l.buckets) >= maxIdleBuckets {
+	if len(l.buckets) >= maxIdleBuckets && (l.lastSweep.IsZero() || now.Sub(l.lastSweep) >= sweepInterval) {
 		l.sweep(now, rate)
+		l.lastSweep = now
 	}
 	b := l.buckets[key]
 	if b == nil {
@@ -56,6 +64,7 @@ func (l *Limiter) Allow(key string) (time.Duration, bool) {
 	return 0, true
 }
 
+// sweep drops the buckets that have refilled completely by now. l.mu is held.
 func (l *Limiter) sweep(now time.Time, rate float64) {
 	for key, b := range l.buckets {
 		if b.tokens+now.Sub(b.at).Seconds()*rate >= float64(l.perMinute) {
@@ -72,13 +81,13 @@ func RetryAfterSeconds(wait time.Duration) int {
 // Gate bounds in-flight calls per key. A call that would exceed the bound is
 // refused, never queued.
 type Gate struct {
-	max int
-	mu  sync.Mutex
-	n   map[string]int
+	limit int
+	mu    sync.Mutex
+	n     map[string]int
 }
 
-// NewGate builds a gate of max in-flight calls per key.
-func NewGate(max int) *Gate { return &Gate{max: max, n: map[string]int{}} }
+// NewGate builds a gate of limit in-flight calls per key.
+func NewGate(limit int) *Gate { return &Gate{limit: limit, n: map[string]int{}} }
 
 // Total is the number of calls in flight across every key.
 func (g *Gate) Total() int {
@@ -95,7 +104,7 @@ func (g *Gate) Total() int {
 func (g *Gate) Acquire(key string) (func(), bool) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
-	if g.n[key] >= g.max {
+	if g.n[key] >= g.limit {
 		return nil, false
 	}
 	g.n[key]++
