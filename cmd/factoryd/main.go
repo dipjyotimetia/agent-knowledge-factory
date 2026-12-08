@@ -307,7 +307,7 @@ func main() {
 			defer close(served)
 			serveHTTP(httpCtx, log, cfg.HTTPAddr, handler, tlsCert, tlsKey, timeoutsFor(cfg))
 		}()
-		err := mcpServer.Run(ctx, &mcp.StdioTransport{})
+		err := mcpServer.Run(ctx, mcpserver.RedactingTransport(&mcp.StdioTransport{}))
 		stopHTTP()
 		<-served
 		if err != nil && ctx.Err() == nil {
