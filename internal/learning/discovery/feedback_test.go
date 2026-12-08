@@ -1,7 +1,6 @@
 package discovery_test
 
 import (
-	"context"
 	"testing"
 
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/auth"
@@ -55,7 +54,7 @@ func Test29BDiscoveryCountsOnlyDurableCorrections(t *testing.T) {
 		t.Fatalf("dispatch = %+v gaps=%d", res, r.gapCount(t))
 	}
 	// Every correction text was stored as feedback with its own classification.
-	recs, err := store.List(context.Background(), r.ws, feedback.Filter{Channel: feedback.ChannelExperience}, experienceCursor(), 100)
+	recs, err := store.List(t.Context(), r.ws, feedback.Filter{Channel: feedback.ChannelExperience}, experienceCursor(), 100)
 	if err != nil || len(recs) != 6 {
 		t.Fatalf("feedback rows = %d %v", len(recs), err)
 	}
@@ -96,12 +95,12 @@ func Test29EAttestedFeedbackFeedsTheSharedMechanism(t *testing.T) {
 	if views := r.list(t, discovery.ListFilter{}); len(views) != 0 {
 		t.Fatalf("unknown corrections made candidates: %+v", views)
 	}
-	recs, err := store.List(context.Background(), r.ws, feedback.Filter{Status: feedback.StatusNew}, experienceCursor(), 100)
+	recs, err := store.List(t.Context(), r.ws, feedback.Filter{Status: feedback.StatusNew}, experienceCursor(), 100)
 	if err != nil || len(recs) != 2 {
 		t.Fatalf("queued feedback = %d %v", len(recs), err)
 	}
 	for _, rec := range recs {
-		if _, err := store.Decide(context.Background(), r.reviewer(), rec.ID, feedback.Decision{Kind: feedback.KindDomainCorrection, Scope: feedback.ScopeWorkspace,
+		if _, err := store.Decide(t.Context(), r.reviewer(), rec.ID, feedback.Decision{Kind: feedback.KindDomainCorrection, Scope: feedback.ScopeWorkspace,
 			Attest: true, ReasonCode: "confirmed"}); err != nil {
 			t.Fatal(err)
 		}
@@ -142,7 +141,7 @@ func Test29EAttestedFeedbackFeedsTheSharedMechanism(t *testing.T) {
 func Test29DReviewEditsOpenNoGapUntilClassified(t *testing.T) {
 	r := newRig(t)
 	store := r.withFeedback()
-	ctx := context.Background()
+	ctx := t.Context()
 	var fbIDs []string
 	for i := range 2 {
 		proposal := uuid.NewString()

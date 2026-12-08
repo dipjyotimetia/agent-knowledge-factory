@@ -4,7 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"sort"
+	"fmt"
+	"slices"
 	"time"
 
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/audit"
@@ -64,7 +65,7 @@ func (h Hook) Persist(ctx context.Context, tx pgx.Tx, workspace string, v any, n
 	}
 	steps, err := json.Marshal(obs.Steps)
 	if err != nil {
-		return discovery.HookResult{}, err
+		return discovery.HookResult{}, fmt.Errorf("marshal procedure steps: %w", err)
 	}
 	entities := obs.Entities
 	if entities == nil {
@@ -87,7 +88,7 @@ func (h Hook) Persist(ctx context.Context, tx pgx.Tx, workspace string, v any, n
 			counter_kind = CASE WHEN EXCLUDED.role='counterexample' THEN EXCLUDED.counter_kind ELSE procedure_run_links.counter_kind END`,
 		workspace, obs.Signature, obs.RunID, string(role), counterKind, obs.ActorID, obs.OutcomeProofID, obs.EventID, obs.TaskKind, obs.Scope,
 		entities, obs.ReleaseID, obs.AgentVersion, duration, steps, obs.ObservedAt, now); err != nil {
-		return discovery.HookResult{}, err
+		return discovery.HookResult{}, fmt.Errorf("store procedure run link: %w", err)
 	}
 	counters := map[string]int64{}
 	if role == RoleDuplicateProof {
@@ -99,7 +100,7 @@ func (h Hook) Persist(ctx context.Context, tx pgx.Tx, workspace string, v any, n
 	rows, err := tx.Query(ctx, `SELECT DISTINCT signature FROM procedure_run_links WHERE workspace_id=$1 AND task_kind=$2 AND scope=$3
 		AND signature<>$4 AND role='success' ORDER BY signature LIMIT 20`, workspace, obs.TaskKind, obs.Scope, obs.Signature)
 	if err != nil {
-		return discovery.HookResult{}, err
+		return discovery.HookResult{}, fmt.Errorf("read competing procedures: %w", err)
 	}
 	defer rows.Close()
 	for rows.Next() {
@@ -133,11 +134,11 @@ func (h Hook) Gate(ctx context.Context, tx pgx.Tx, in discovery.GateInput) (lear
 		FROM procedure_run_links WHERE workspace_id=$1 AND signature=$2 AND role='success' AND observed_at >= $3`,
 		in.Workspace, in.Group.Signature, since).Scan(&sum.support, &sum.actors, &sum.first, &sum.last)
 	if err != nil {
-		return in.Eval, err
+		return in.Eval, fmt.Errorf("summarise procedure runs: %w", err)
 	}
 	if err := tx.QueryRow(ctx, `SELECT count(*) FROM procedure_run_links WHERE workspace_id=$1 AND signature=$2 AND role='counterexample'
 		AND resolved_at IS NULL AND observed_at >= $3`, in.Workspace, in.Group.Signature, since).Scan(&sum.counter); err != nil {
-		return in.Eval, err
+		return in.Eval, fmt.Errorf("count counterexamples: %w", err)
 	}
 	if sum.support > 0 {
 		err = tx.QueryRow(ctx, `SELECT task_kind, scope, entities, steps FROM procedure_run_links WHERE workspace_id=$1 AND signature=$2
@@ -187,7 +188,7 @@ func (h Hook) Gate(ctx context.Context, tx pgx.Tx, in discovery.GateInput) (lear
 	for r := range reasons {
 		ev.Reasons = append(ev.Reasons, r)
 	}
-	sort.Strings(ev.Reasons)
+	slices.Sort(ev.Reasons)
 	if sum.support == 0 {
 		return ev, nil
 	}
@@ -211,7 +212,7 @@ func (h Hook) record(ctx context.Context, tx pgx.Tx, in discovery.GateInput, sum
 			first_run_at=EXCLUDED.first_run_at,last_run_at=EXCLUDED.last_run_at,updated_at=$14`,
 		in.Workspace, in.CandidateID, in.Group.Signature, sum.task, sum.scope, sum.entities, sum.steps, sum.support, sum.actors,
 		sum.counter, competing, lower, conflict, in.Now.UTC(), sum.first.UTC(), sum.last.UTC()); err != nil {
-		return err
+		return fmt.Errorf("record procedure candidate: %w", err)
 	}
 	if conflict {
 		var announced bool
@@ -241,7 +242,7 @@ func (h Hook) Detail(ctx context.Context, tx pgx.Tx, workspace, candidateID stri
 		return nil, nil
 	}
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("procedure detail: %w", err)
 	}
 	return d, nil
 }
@@ -251,5 +252,8 @@ func (h Hook) Detail(ctx context.Context, tx pgx.Tx, workspace, candidateID stri
 func (h Hook) Maintain(ctx context.Context, tx pgx.Tx, workspace string, now time.Time) error {
 	_, err := tx.Exec(ctx, `DELETE FROM procedure_run_links l USING workspaces w WHERE w.id=l.workspace_id AND l.workspace_id=$1
 		AND l.observed_at < $2::timestamptz - make_interval(days => w.retention_days)`, workspace, now.UTC())
-	return err
+	if err != nil {
+		return fmt.Errorf("expire procedure run links: %w", err)
+	}
+	return nil
 }

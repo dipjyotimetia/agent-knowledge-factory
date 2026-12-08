@@ -55,6 +55,7 @@ type RejectError struct {
 	Rules []string
 }
 
+// Error returns the rejection code.
 func (e *RejectError) Error() string { return "experience event rejected: " + e.Code }
 
 func reject(code string) *RejectError { return &RejectError{Code: code} }
@@ -112,7 +113,7 @@ func checkStructureDepth(raw []byte, limit int) error {
 	if err := walk(d, 0, limit); err != nil {
 		return err
 	}
-	if _, err := d.Token(); err != io.EOF {
+	if _, err := d.Token(); !errors.Is(err, io.EOF) {
 		return errors.New("trailing data")
 	}
 	return nil

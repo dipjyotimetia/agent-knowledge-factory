@@ -2,6 +2,7 @@ package learning
 
 import (
 	"context"
+	"fmt"
 )
 
 // gapLatencySQL measures canonical gaps created in the window. Percentiles use
@@ -43,7 +44,7 @@ func (s *Service) gapLatency(ctx context.Context, q *conn, w *window, _ *Complet
 	var p50, p95, v50, v95, o50, o95, oMax *float64
 	if err := q.row(ctx, gapLatencySQL, w.ws, w.from, w.to, w.asOf, w.task).
 		Scan(&total, &published, &verified, &closed, &open, &p50, &p95, &v50, &v95, &o50, &o95, &oMax); err != nil {
-		return Metric{}, err
+		return Metric{}, fmt.Errorf("gap latency: %w", err)
 	}
 	def := definition(GapResolutionLatency)
 	m := Metric{ID: def.ID, Name: def.Name, Evidence: def.Evidence, Unit: def.Unit, Value: p50, SampleSize: published,
@@ -101,7 +102,7 @@ func (s *Service) verifiedGaps(ctx context.Context, q *conn, w *window, _ *Compl
 	var published, valid, validRetrieval, validExecution, everVerified, invalidated, inactive, unverified int64
 	if err := q.row(ctx, verifiedSQL, w.ws, w.from, w.to, w.asOf, w.task).
 		Scan(&published, &valid, &validRetrieval, &validExecution, &everVerified, &invalidated, &inactive, &unverified); err != nil {
-		return Metric{}, err
+		return Metric{}, fmt.Errorf("verified gaps: %w", err)
 	}
 	m := w.rate(VerifiedGapRate, valid, published, w.cfg.MinSample)
 	m.Details = []Detail{
@@ -148,7 +149,7 @@ func (s *Service) knowledgeRecurrence(ctx context.Context, q *conn, w *window, _
 	var verified, elapsed, recurred, censored, censoredRecurred int64
 	if err := q.row(ctx, recurrenceSQL, w.ws, w.from, w.to, w.asOf, w.task, w.followDays).
 		Scan(&verified, &elapsed, &recurred, &censored, &censoredRecurred); err != nil {
-		return Metric{}, err
+		return Metric{}, fmt.Errorf("knowledge recurrence: %w", err)
 	}
 	m := w.rate(KnowledgeRecurrenceRate, recurred, elapsed, w.cfg.MinSample)
 	m.Details = []Detail{

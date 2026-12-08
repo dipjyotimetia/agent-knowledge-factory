@@ -111,7 +111,7 @@ func investigate(t *testing.T, s curator.ProcedureSynth, files map[string]string
 	ic := curator.InvestigationContext{AttemptID: "attempt-1", WorkspaceID: "ws-a", BaseReleaseID: "rel-1", GapID: "g1", PolicyVersion: "p1", AllowedSourceIDs: ids}
 	c := &curator.Curator{Backend: b, Ledger: curator.NewMemoryLedger(), Procedures: s, Registry: curator.ProcedureRegistry(),
 		Clock: func() time.Time { return time.Date(2026, 11, 30, 9, 0, 0, 0, time.UTC) }}
-	dec, err := c.Investigate(context.Background(), ic)
+	dec, err := c.Investigate(t.Context(), ic)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -38,7 +38,7 @@ func newRigWith(t *testing.T, retentionDays int, mutate func(*metricstest.Fixtur
 	if mutate != nil {
 		mutate(&r.fx)
 	}
-	if err := admin.CreateWorkspace(context.Background(), postgres.Workspace{ID: r.ws, DisplayName: r.ws, RetentionDays: retentionDays}); err != nil {
+	if err := admin.CreateWorkspace(t.Context(), postgres.Workspace{ID: r.ws, DisplayName: r.ws, RetentionDays: retentionDays}); err != nil {
 		t.Fatal(err)
 	}
 	r.ids = r.fx.Seed(t, admin, app, r.ws)

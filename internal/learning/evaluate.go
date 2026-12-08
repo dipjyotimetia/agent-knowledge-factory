@@ -1,6 +1,10 @@
 package learning
 
-import "sort"
+import (
+	"cmp"
+	"maps"
+	"slices"
+)
 
 // Evaluation is the pure aggregate of a candidate's signals.
 type Evaluation struct {
@@ -34,9 +38,7 @@ func Evaluate(severity Severity, signals []Signal, threshold, minActors int) Eva
 			corrections[s.RunID] = struct{}{}
 		}
 	}
-	if minActors < 1 {
-		minActors = 1
-	}
+	minActors = max(minActors, 1)
 	ev := Evaluation{DistinctRuns: len(runs), DistinctActors: len(actors), CorrectionRuns: len(corrections)}
 	ev.Eligible = ev.DistinctRuns >= threshold && ev.DistinctActors >= minActors
 	switch {
@@ -51,10 +53,7 @@ func Evaluate(severity Severity, signals []Signal, threshold, minActors int) Eva
 		reasons[string(ReasonToolInfra)] = struct{}{}
 		reasons[string(ReasonMixedFailures)] = struct{}{}
 	}
-	for r := range reasons {
-		ev.Reasons = append(ev.Reasons, r)
-	}
-	sort.Strings(ev.Reasons)
+	ev.Reasons = slices.Sorted(maps.Keys(reasons))
 	ev.Score = Score(ev.DistinctRuns, severity, ev.CorrectionRuns)
 	return ev
 }
@@ -100,6 +99,6 @@ func GroupBySignature(signals []Signal) []Group {
 		}
 		out[i].Signals = append(out[i].Signals, s)
 	}
-	sort.Slice(out, func(i, j int) bool { return out[i].Signature < out[j].Signature })
+	slices.SortFunc(out, func(a, b Group) int { return cmp.Compare(a.Signature, b.Signature) })
 	return out
 }

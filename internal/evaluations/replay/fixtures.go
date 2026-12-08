@@ -643,9 +643,9 @@ func kycTransfer() Fixture {
 				abstain(w, "eligibility-unknown")
 				return
 			}
-			min, _ := strconv.Atoi(rule[0])
+			minTier, _ := strconv.Atoi(rule[0])
 			tier, _ := strconv.Atoi(have[1])
-			if tier < min {
+			if tier < minTier {
 				w.Finish(map[string]any{"status": "declined-ineligible"})
 				return
 			}

@@ -1,10 +1,11 @@
 package procedure
 
 import (
+	"cmp"
 	"fmt"
 	"path"
 	"regexp"
-	"sort"
+	"slices"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -98,7 +99,7 @@ func (s Synth) Synthesize(in curator.ProcedureInput) curator.ProcedureOutcome {
 			authoritative = append(authoritative, ev)
 		}
 	}
-	sort.SliceStable(authoritative, func(i, j int) bool { return authoritative[i].ID < authoritative[j].ID })
+	slices.SortStableFunc(authoritative, func(a, b curator.Evidence) int { return cmp.Compare(a.ID, b.ID) })
 	if len(authoritative) == 0 {
 		return abstain(curator.DecisionInsufficient, AbstainNoEvidence, "no authoritative source")
 	}
@@ -388,7 +389,7 @@ func skillsInTree(files map[string]string) []SkillSummary {
 			paths = append(paths, p)
 		}
 	}
-	sort.Strings(paths)
+	slices.Sort(paths)
 	prefix := curator.URIPrefix(files)
 	for _, p := range paths {
 		front, body := splitFront(files[p])
@@ -461,7 +462,7 @@ func (s Synth) checkDiscoverable(in curator.ProcedureInput, draft curator.Draft,
 			negatives = append(negatives, title)
 		}
 	}
-	sort.Strings(negatives)
+	slices.Sort(negatives)
 	if len(negatives) > 12 {
 		negatives = negatives[:12]
 	}

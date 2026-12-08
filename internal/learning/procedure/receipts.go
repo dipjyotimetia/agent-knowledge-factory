@@ -3,6 +3,7 @@ package procedure
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strconv"
 	"time"
 
@@ -86,7 +87,10 @@ func (s Store) SyncReceipts(ctx context.Context, now time.Time) (SyncResult, err
 			cursorAt, cursorID = nextAt, nextID
 		}
 	})
-	return res, err
+	if err != nil {
+		return res, fmt.Errorf("sync procedure receipts: %w", err)
+	}
+	return res, nil
 }
 
 var receiptPageSize = 200

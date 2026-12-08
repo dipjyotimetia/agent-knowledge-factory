@@ -1,9 +1,11 @@
 package learning
 
 import (
+	"cmp"
 	"context"
+	"errors"
 	"fmt"
-	"sort"
+	"slices"
 )
 
 // runCounts are the counts of one cohort of completed runs. Every count is of
@@ -95,11 +97,11 @@ var groupKeys = map[string]string{"": "''::text", ByTaskKind: "task_kind", ByRel
 func (s *Service) runCohort(ctx context.Context, q *conn, w *window, by string) ([]runCounts, error) {
 	key, ok := groupKeys[by]
 	if !ok {
-		return nil, fmt.Errorf("unknown breakdown")
+		return nil, errors.New("unknown breakdown")
 	}
 	rows, err := q.rows(ctx, fmt.Sprintf(runCohortSQL, key, maxGroups+1), w.ws, w.from, w.to, w.asOf, w.task, w.release)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("run cohorts: %w", err)
 	}
 	defer rows.Close()
 	var out []runCounts
@@ -145,7 +147,7 @@ func sumRuns(groups []runCounts) runCounts {
 func (s *Service) runMetrics(ctx context.Context, q *conn, w *window, comp *Completeness) (runResults, error) {
 	totals, err := s.runCohort(ctx, q, w, "")
 	if err != nil {
-		return runResults{}, err
+		return runResults{}, fmt.Errorf("run totals: %w", err)
 	}
 	t := sumRuns(totals)
 	var groups []runCounts
@@ -202,7 +204,7 @@ func (w *window) breakdownOf(groups []runCounts, pick func(runCounts) (int64, in
 		return nil
 	}
 	b := &Breakdown{By: w.breakdown, MinGroup: w.cfg.SuppressBreakdownBelow, Groups: []Group{}}
-	sort.Slice(groups, func(i, j int) bool { return groups[i].Key < groups[j].Key })
+	slices.SortFunc(groups, func(a, b runCounts) int { return cmp.Compare(a.Key, b.Key) })
 	for _, g := range groups {
 		num, den := pick(g)
 		if den == 0 {

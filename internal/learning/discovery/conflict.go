@@ -114,7 +114,10 @@ func (s *Service) ScanConflicts(ctx context.Context) (ConflictResult, error) {
 		}
 		return err
 	})
-	return res, err
+	if err != nil {
+		return res, fmt.Errorf("retire conflict candidates: %w", err)
+	}
+	return res, nil
 }
 
 var safeValue = regexp.MustCompile(`^[A-Za-z0-9_.:/,-]{1,64}$`)
@@ -135,7 +138,7 @@ func (s *Service) conflictReport(ctx context.Context, workspace string, c learni
 			Scan(&predicate, &entity, &resolution, &reason, &scope, &uris, &owners, &targets, &claimIDs, &release, &preferred)
 	})
 	if err != nil {
-		return domain.GapReport{}, err
+		return domain.GapReport{}, fmt.Errorf("read conflict: %w", err)
 	}
 	type line struct {
 		uri, value, origin string
@@ -159,7 +162,7 @@ func (s *Service) conflictReport(ctx context.Context, workspace string, c learni
 		return rows.Err()
 	})
 	if err != nil {
-		return domain.GapReport{}, err
+		return domain.GapReport{}, fmt.Errorf("read conflict claims: %w", err)
 	}
 	var parts []string
 	for _, l := range lines {

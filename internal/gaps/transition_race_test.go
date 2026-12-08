@@ -1,7 +1,6 @@
 package gaps_test
 
 import (
-	"context"
 	"errors"
 	"sync"
 	"testing"
@@ -17,7 +16,7 @@ import (
 // move out of "new".
 func TestConcurrentTransitionsAreSerialised(t *testing.T) {
 	admin, app := testutil.OpenMigrated(t)
-	ctx := context.Background()
+	ctx := t.Context()
 	resetGaps(t, "banking-demo")
 	if err := admin.CreateWorkspace(ctx, postgres.Workspace{ID: "banking-demo", DisplayName: "Banking", KnowledgeRepo: "knowledge"}); err != nil {
 		t.Fatal(err)

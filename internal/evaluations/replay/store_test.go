@@ -64,7 +64,7 @@ func (f fixtureRun) run(ctx context.Context, t *testing.T, key string, runner Ru
 func Test35FEvaluationKeyIsIdempotentAndConflictsOnADifferentPayload(t *testing.T) {
 	f := newRun(t)
 	store := f.r.store()
-	ctx := context.Background()
+	ctx := t.Context()
 	a, err := store.Begin(ctx, f.ds, f.spec("key-1"))
 	if err != nil || a.Finished {
 		t.Fatalf("%+v %v", a, err)
@@ -97,7 +97,7 @@ func Test35FEvaluationKeyIsIdempotentAndConflictsOnADifferentPayload(t *testing.
 func Test35FReceiptBindsTheComparisonAndIsWrittenOnce(t *testing.T) {
 	f := newRun(t)
 	store := f.r.store()
-	ctx := context.Background()
+	ctx := t.Context()
 	c, rep, err := f.run(ctx, t, "key-receipt", FixtureRunner{})
 	if err != nil {
 		t.Fatal(err)
@@ -149,7 +149,7 @@ func Test35FReceiptBindsTheComparisonAndIsWrittenOnce(t *testing.T) {
 func Test35FCancelledComparisonResumesFromStoredTrials(t *testing.T) {
 	f := newRun(t)
 	store := f.r.store()
-	ctx, cancel := context.WithCancel(context.Background())
+	ctx, cancel := context.WithCancel(t.Context())
 	stopping := &countingRunner{onRun: func(n int64) {
 		if n == 12 {
 			cancel()
@@ -163,27 +163,27 @@ func Test35FCancelledComparisonResumesFromStoredTrials(t *testing.T) {
 	if stored == 0 || stored >= 32 {
 		t.Fatalf("stored %d", stored)
 	}
-	if v, err := store.Get(context.Background(), c.ID); err != nil || v.Finished {
+	if v, err := store.Get(t.Context(), c.ID); err != nil || v.Finished {
 		t.Fatalf("a cancelled comparison must not be finished: %+v %v", v, err)
 	}
 	resumed := &countingRunner{}
-	c2, rep, err := f.run(context.Background(), t, "key-resume", resumed)
+	c2, rep, err := f.run(t.Context(), t, "key-resume", resumed)
 	if err != nil || c2.ID != c.ID {
 		t.Fatalf("%v %s %s", err, c2.ID, c.ID)
 	}
 	if int(resumed.runs.Load()) != 32-stored {
 		t.Fatalf("resumed %d trials, %d were stored", resumed.runs.Load(), stored)
 	}
-	receipt, err := store.Finish(context.Background(), c2, rep, Decide(rep, DeterministicPolicy))
+	receipt, err := store.Finish(t.Context(), c2, rep, Decide(rep, DeterministicPolicy))
 	if err != nil {
 		t.Fatal(err)
 	}
 	// An uninterrupted run under another key has the same results digest.
-	c3, rep3, err := f.run(context.Background(), t, "key-whole", FixtureRunner{})
+	c3, rep3, err := f.run(t.Context(), t, "key-whole", FixtureRunner{})
 	if err != nil {
 		t.Fatal(err)
 	}
-	whole, err := store.Finish(context.Background(), c3, rep3, Decide(rep3, DeterministicPolicy))
+	whole, err := store.Finish(t.Context(), c3, rep3, Decide(rep3, DeterministicPolicy))
 	if err != nil || whole.ResultsDigest != receipt.ResultsDigest {
 		t.Fatalf("resumed %s vs whole %s: %v", receipt.ResultsDigest, whole.ResultsDigest, err)
 	}
@@ -198,7 +198,7 @@ func Test35FConcurrentCandidatesGetIndependentReceipts(t *testing.T) {
 	f := newRun(t)
 	other, otherID := f.r.candidate(f.r.tree("stale"))
 	store := f.r.store()
-	ctx := context.Background()
+	ctx := t.Context()
 	type result struct {
 		rec Receipt
 		err error
@@ -251,7 +251,7 @@ func Test35FConcurrentCandidatesGetIndependentReceipts(t *testing.T) {
 func Test35FTamperedReceiptIsDetected(t *testing.T) {
 	f := newRun(t)
 	store := f.r.store()
-	ctx := context.Background()
+	ctx := t.Context()
 	c, rep, err := f.run(ctx, t, "key-tamper", FixtureRunner{})
 	if err != nil {
 		t.Fatal(err)
@@ -318,7 +318,7 @@ func Test35FTamperedReceiptIsDetected(t *testing.T) {
 // replay against a release or a candidate of this one.
 func Test35FNoCrossWorkspaceReadsOrReplays(t *testing.T) {
 	f := newRun(t)
-	ctx := context.Background()
+	ctx := t.Context()
 	c, rep, err := f.run(ctx, t, "key-iso", FixtureRunner{})
 	if err != nil {
 		t.Fatal(err)
@@ -375,7 +375,7 @@ func Test35FNoCrossWorkspaceReadsOrReplays(t *testing.T) {
 func Test35ELinksAreExplicitImmutableAndPerGap(t *testing.T) {
 	f := newRun(t)
 	store := f.r.store()
-	ctx := context.Background()
+	ctx := t.Context()
 	gapA, gapB := uuid.NewString(), uuid.NewString()
 	for _, id := range []string{gapA, gapB} {
 		f.r.exec(`INSERT INTO gap_reports(id,workspace_id,agent_id,task_kind,category,summary,observed,expected,client_event_id,state,dedupe_signature,failure_signature)
@@ -431,7 +431,7 @@ func Test35ELinksAreExplicitImmutableAndPerGap(t *testing.T) {
 func Test35FReservationsAreDurableAndBounded(t *testing.T) {
 	f := newRun(t)
 	store := f.r.store()
-	ctx := context.Background()
+	ctx := t.Context()
 	c, err := store.Begin(ctx, f.ds, f.spec("key-reserve"))
 	if err != nil {
 		t.Fatal(err)

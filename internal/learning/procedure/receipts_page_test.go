@@ -1,7 +1,6 @@
 package procedure_test
 
 import (
-	"context"
 	"testing"
 
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/learning/procedure"
@@ -25,7 +24,7 @@ func TestSyncReceiptsPagesThroughAllLinkedCandidates(t *testing.T) {
 		t.Fatalf("linked candidates = %d, want 3", want)
 	}
 	defer procedure.SetReceiptPageSize(1)()
-	res, err := r.store.SyncReceipts(context.Background(), r.discClock.now())
+	res, err := r.store.SyncReceipts(t.Context(), r.discClock.now())
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -65,7 +65,7 @@ func Load(path string) ([]Case, error) {
 	}
 	var cases []Case
 	if err := json.Unmarshal(raw, &cases); err != nil {
-		return nil, err
+		return nil, fmt.Errorf("decode cases: %w", err)
 	}
 	if len(cases) < 20 {
 		return nil, fmt.Errorf("evaluation set has %d cases, want at least 20", len(cases))

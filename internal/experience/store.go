@@ -4,7 +4,9 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"sort"
+	"fmt"
+	"maps"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -74,9 +76,7 @@ func (s Store) Commit(ctx context.Context, in CommitInput) (Result, error) {
 		if in.Limits.ReceiptRetentionDays > 0 {
 			receipts = time.Duration(in.Limits.ReceiptRetentionDays) * 24 * time.Hour
 		}
-		if receipts < content {
-			receipts = content
-		}
+		receipts = max(receipts, content)
 		received, err := receiveTime(ctx, tx, in)
 		if err != nil {
 			return err
@@ -100,7 +100,7 @@ func (s Store) Commit(ctx context.Context, in CommitInput) (Result, error) {
 		return c.audit(ctx, res)
 	})
 	if err != nil {
-		return Result{}, err
+		return Result{}, fmt.Errorf("commit experience batch: %w", err)
 	}
 	return res, nil
 }
@@ -109,7 +109,7 @@ func (s Store) Commit(ctx context.Context, in CommitInput) (Result, error) {
 func receiveTime(ctx context.Context, tx pgx.Tx, in CommitInput) (time.Time, error) {
 	var last *time.Time
 	if err := tx.QueryRow(ctx, `SELECT max(received_at) FROM ingestion_receipts WHERE workspace_id=$1`, in.WorkspaceID).Scan(&last); err != nil {
-		return time.Time{}, err
+		return time.Time{}, fmt.Errorf("read last receive time: %w", err)
 	}
 	now := in.Now.UTC().Truncate(time.Microsecond)
 	if last != nil && !now.After(*last) {
@@ -170,7 +170,7 @@ func (c *commit) preflight(ctx context.Context) error {
 	var recent int
 	if err := c.tx.QueryRow(ctx, `SELECT count(*) FROM ingestion_receipts WHERE workspace_id=$1 AND actor_id=$2 AND received_at > $3`,
 		c.in.WorkspaceID, c.in.RateActor, c.received.Add(-time.Minute)).Scan(&recent); err != nil {
-		return err
+		return fmt.Errorf("count recent receipts: %w", err)
 	}
 	if recent+fresh > c.in.Limits.RatePerMinute {
 		return ErrRateLimited
@@ -186,7 +186,10 @@ func (c *commit) lookup(ctx context.Context, key itemKey) (*existing, error) {
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, nil
 	}
-	return &found, err
+	if err != nil {
+		return &found, fmt.Errorf("look up receipt: %w", err)
+	}
+	return &found, nil
 }
 
 func (c *commit) apply(ctx context.Context, item Item) (Receipt, error) {
@@ -264,7 +267,7 @@ func (c *commit) authorise(ctx context.Context, item Item) (*RejectError, error)
 			return reject(ReasonTraceUnavailable), nil
 		}
 	}
-	if max := c.in.Limits.MaxEventsPerRun; max > 0 && c.runCount[ev.RunID] >= max {
+	if limit := c.in.Limits.MaxEventsPerRun; limit > 0 && c.runCount[ev.RunID] >= limit {
 		return reject(ReasonRunLimit), nil
 	}
 	return nil, nil
@@ -276,7 +279,7 @@ func (c *commit) rejectItem(ctx context.Context, item Item, rej *RejectError) (R
 		(workspace_id,id,batch_id,position,actor_id,status,reason_code,received_at,expires_at)
 		VALUES ($1,$2,$3,$4,$5,'rejected',$6,$7,$8)`,
 		c.in.WorkspaceID, id, c.in.BatchID, item.Index, item.ActorID, rej.Code, c.received, c.received.Add(c.receipts)); err != nil {
-		return Receipt{}, err
+		return Receipt{}, fmt.Errorf("insert rejected receipt: %w", err)
 	}
 	c.rejected++
 	if len(rej.Rules) > 0 {
@@ -298,12 +301,12 @@ func (c *commit) accept(ctx context.Context, item Item) (Receipt, error) {
 	// within a batch. Batches are serialised, so the order holds across them.
 	eventID, err := uuid.NewV7()
 	if err != nil {
-		return Receipt{}, err
+		return Receipt{}, fmt.Errorf("new event id: %w", err)
 	}
 	id, receiptID := eventID.String(), uuid.NewString()
 	attrs, err := json.Marshal(ev.Attributes)
 	if err != nil {
-		return Receipt{}, err
+		return Receipt{}, fmt.Errorf("marshal event attributes: %w", err)
 	}
 	expires := c.received.Add(c.content)
 	if _, err := c.tx.Exec(ctx, `INSERT INTO experience_events (
@@ -315,7 +318,7 @@ func (c *commit) accept(ctx context.Context, item Item) (Receipt, error) {
 		string(c.in.Source), nullable(c.in.OperatorActor), nullable(ev.TraceID), nullable(ev.SpanID), nullable(ev.ParentSpanID),
 		nullable(ev.TaskKind), nullable(ev.ToolName), nullable(string(ev.Outcome)), ev.DurationMS, ev.InputTokens, ev.OutputTokens,
 		nullable(ev.ErrorCode), nullable(ev.CorrectionText), attrs, item.Decoded.Digest, expires); err != nil {
-		return Receipt{}, err
+		return Receipt{}, fmt.Errorf("insert experience event: %w", err)
 	}
 	kind := "retrieved"
 	if ev.Type == TypeKnowledgeUsed {
@@ -326,7 +329,7 @@ func (c *commit) accept(ctx context.Context, item Item) (Receipt, error) {
 			(workspace_id,event_id,ordinal,actor_id,run_id,link_kind,knowledge_uri,release_sha,observed_at)
 			VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)`,
 			c.in.WorkspaceID, id, i, item.ActorID, ev.RunID, kind, ref.URI, ref.ReleaseSHA, ev.OccurredAt); err != nil {
-			return Receipt{}, err
+			return Receipt{}, fmt.Errorf("insert knowledge link: %w", err)
 		}
 	}
 	reason := ""
@@ -338,7 +341,7 @@ func (c *commit) accept(ctx context.Context, item Item) (Receipt, error) {
 		VALUES ($1,$2,$3,$4,$5,$6,$7,'accepted',$8,$9,$10,$11)`,
 		c.in.WorkspaceID, receiptID, c.in.BatchID, item.Index, item.ActorID, ev.ClientEventID, id, nullable(reason),
 		item.Decoded.Digest, c.received, c.received.Add(c.receipts)); err != nil {
-		return Receipt{}, err
+		return Receipt{}, fmt.Errorf("insert accepted receipt: %w", err)
 	}
 	c.owners[ev.RunID] = item.ActorID
 	c.runCount[ev.RunID]++
@@ -356,11 +359,7 @@ func nullable(s string) any {
 }
 
 func (c *commit) reduceTouched(ctx context.Context) error {
-	runs := make([]string, 0, len(c.touched))
-	for run := range c.touched {
-		runs = append(runs, run)
-	}
-	sort.Strings(runs)
+	runs := slices.Sorted(maps.Keys(c.touched))
 	for _, run := range runs {
 		if err := reduceRun(ctx, c.tx, c.in.WorkspaceID, c.touched[run], run, c.received); err != nil {
 			return err
@@ -376,11 +375,7 @@ func (c *commit) audit(ctx context.Context, res Result) error {
 		actor = c.in.OperatorActor
 	}
 	if len(c.secrets) > 0 {
-		rules := make([]string, 0, len(c.secrets))
-		for rule := range c.secrets {
-			rules = append(rules, rule)
-		}
-		sort.Strings(rules)
+		rules := slices.Sorted(maps.Keys(c.secrets))
 		if _, err := audit.Append(ctx, c.tx, c.in.WorkspaceID, audit.Event{
 			Actor: actor, Action: "reject-secret", ObjectType: "experience_batch", ObjectID: c.in.BatchID,
 			Details: map[string]any{"redacted": true, "rules": rules},
@@ -396,7 +391,10 @@ func (c *commit) audit(ctx context.Context, res Result) error {
 		Actor: c.in.OperatorActor, Action: "experience-import", ObjectType: "experience_batch", ObjectID: c.in.BatchID,
 		Details: map[string]any{"source": string(c.in.Source), "accepted": accepted, "duplicate": duplicate, "rejected": rejected},
 	})
-	return err
+	if err != nil {
+		return fmt.Errorf("audit experience import: %w", err)
+	}
+	return nil
 }
 
 const eventColumns = `e.id::text, e.actor_id, e.client_event_id, e.run_id, e.event_type, e.sequence, e.occurred_at, e.received_at,
@@ -425,7 +423,7 @@ func scanEvent(row pgx.Row, workspace string) (StoredEvent, error) {
 func loadEvents(ctx context.Context, tx pgx.Tx, workspace, query string, args ...any) ([]StoredEvent, error) {
 	rows, err := tx.Query(ctx, query, args...)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("load experience events: %w", err)
 	}
 	defer rows.Close()
 	var out []StoredEvent
@@ -444,7 +442,7 @@ func attachRefs(ctx context.Context, tx pgx.Tx, workspace string, events []Store
 	rows, err := tx.Query(ctx, `SELECT l.event_id::text, l.knowledge_uri, l.release_sha FROM experience_knowledge_links l
 		WHERE l.workspace_id=$1 AND `+where+` ORDER BY l.event_id, l.ordinal`, append([]any{workspace}, args...)...)
 	if err != nil {
-		return err
+		return fmt.Errorf("load knowledge links: %w", err)
 	}
 	defer rows.Close()
 	index := map[string]int{}
@@ -591,7 +589,10 @@ func (s Store) ListEvents(ctx context.Context, workspace string, after Cursor, l
 		}
 		return attachRefs(ctx, tx, workspace, out, `l.event_id = ANY($2::uuid[])`, ids)
 	})
-	return out, err
+	if err != nil {
+		return out, fmt.Errorf("list experience events: %w", err)
+	}
+	return out, nil
 }
 
 func cursorArgs(c Cursor) (time.Time, string) {
@@ -650,7 +651,10 @@ func (s Store) ListLinks(ctx context.Context, workspace string, f LinkFilter, li
 		}
 		return rows.Err()
 	})
-	return out, err
+	if err != nil {
+		return out, fmt.Errorf("list knowledge links: %w", err)
+	}
+	return out, nil
 }
 
 const summaryColumns = `run_id, actor_id, reducer_version, created_at, updated_at, expires_at, status, complete, missing, outcome,
@@ -703,7 +707,10 @@ func (s Store) GetRun(ctx context.Context, workspace, runID, actor string) (Summ
 	if errors.Is(err, pgx.ErrNoRows) {
 		return Summary{}, ErrNotFound
 	}
-	return out, err
+	if err != nil {
+		return out, fmt.Errorf("get run summary: %w", err)
+	}
+	return out, nil
 }
 
 // ListRuns pages run summaries by (created_at, run_id), at most 100 per page.
@@ -731,7 +738,10 @@ func (s Store) ListRuns(ctx context.Context, workspace, actor string, after Curs
 		}
 		return rows.Err()
 	})
-	return out, err
+	if err != nil {
+		return out, fmt.Errorf("list run summaries: %w", err)
+	}
+	return out, nil
 }
 
 // RunCursor returns the position of a summary for ListRuns.
@@ -786,7 +796,10 @@ func (s Store) Stats(ctx context.Context, workspace string, now time.Time) (Stat
 		return tx.QueryRow(ctx, `SELECT coalesce(max(extract(epoch FROM (received_at - occurred_at)) * 1000), 0)::bigint
 			FROM experience_events WHERE workspace_id=$1 AND received_at > $2`, workspace, now.Add(-time.Hour)).Scan(&st.MaxIngestLagMillis)
 	})
-	return st, err
+	if err != nil {
+		return st, fmt.Errorf("experience stats: %w", err)
+	}
+	return st, nil
 }
 
 // Backlog is the unread tail of the event stream after a consumer checkpoint.
@@ -807,5 +820,8 @@ func (s Store) Backlog(ctx context.Context, workspace string, after Cursor) (Bac
 		u := b.OldestReceived.UTC()
 		b.OldestReceived = &u
 	}
-	return b, err
+	if err != nil {
+		return b, fmt.Errorf("experience backlog: %w", err)
+	}
+	return b, nil
 }

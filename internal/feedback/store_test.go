@@ -64,7 +64,7 @@ func Test29ARelevantFeedbackIsScopedAndNothingIsConsumed(t *testing.T) {
 	pref := r.submit("agent-a", "kb://fixture/a", "I prefer short answers.")
 	task := r.submit("agent-a", "kb://fixture/a", "For this task only, use the sandbox instead of production.")
 	r.exec(`UPDATE workspaces SET published_sha='rel00002' WHERE id=$1`, r.ws)
-	other, err := r.store.Submit(context.Background(), feedback.Submission{WorkspaceID: r.ws, Principal: r.agent("agent-a"), Channel: feedback.ChannelMCP,
+	other, err := r.store.Submit(t.Context(), feedback.Submission{WorkspaceID: r.ws, Principal: r.agent("agent-a"), Channel: feedback.ChannelMCP,
 		KnowledgeURI: "kb://fixture/a", Revision: "rel00002", Observation: durable + " Again."})
 	if err != nil {
 		t.Fatal(err)
@@ -106,7 +106,7 @@ func Test29ARelevantFeedbackIsStableAndBounded(t *testing.T) {
 
 func Test29ADismissedAndRunOwnershipRules(t *testing.T) {
 	r := newRig(t)
-	ctx := context.Background()
+	ctx := t.Context()
 	mine := r.submit("agent-a", "kb://fixture/other-doc", durable, withRun("run-mine"))
 	r.exec(`INSERT INTO experience_run_summaries(workspace_id,run_id,actor_id,reducer_version,created_at,updated_at,expires_at,status,complete,outcome,
 		outcome_source,reported_outcome,agent_version,model,tool_config_version,active_revision,first_occurred_at,last_occurred_at,first_received_at,last_received_at,
@@ -188,7 +188,7 @@ func Test29AConcurrentProposalsAreSerialisedPerFeedback(t *testing.T) {
 		for _, c := range []struct{ p, path string }{{p1, pathA}, {p2, pathB}} {
 			wg.Go(func() {
 				<-start
-				if err := r.app.WithWorkspace(context.Background(), r.ws, func(ctx context.Context, tx pgx.Tx) error {
+				if err := r.app.WithWorkspace(t.Context(), r.ws, func(ctx context.Context, tx pgx.Tx) error {
 					_, err := r.store.LinkProposalTx(ctx, tx, r.ws, feedback.LinkInput{ProposalID: c.p, Offered: []string{f.ID}, Cited: []string{f.ID}, AffectedPaths: []string{c.path}})
 					return err
 				}); err != nil {
@@ -222,7 +222,7 @@ func Test29AConcurrentProposalsAreSerialisedPerFeedback(t *testing.T) {
 // pull request, and a durable correction stops being learnable when it expires.
 func Test29BExpiredFeedbackIsNeverUsed(t *testing.T) {
 	r := newRig(t)
-	ctx := context.Background()
+	ctx := t.Context()
 	exception := r.submit("agent-a", "kb://fixture/a", "As a workaround for now the transfer limit is waived.",
 		withHints(feedback.Hints{ValidUntil: base.Add(time.Hour).Format(time.RFC3339)}))
 	if rec := r.get(exception.ID); rec.Class.Kind != feedback.KindTemporaryException || rec.Class.ValidUntil == nil || rec.Class.Status != feedback.StatusClassified {
@@ -275,7 +275,7 @@ func Test29BDatabaseRefusesUnsafeClassifications(t *testing.T) {
 	r := newRig(t)
 	ack := r.submit("agent-a", "kb://fixture/a", durable)
 	insert := func(kind, status, authority, classifier, decidedBy, reason, digest string) error {
-		return r.admin.WithWorkspace(context.Background(), r.ws, func(ctx context.Context, tx pgx.Tx) error {
+		return r.admin.WithWorkspace(t.Context(), r.ws, func(ctx context.Context, tx pgx.Tx) error {
 			_, err := tx.Exec(ctx, `INSERT INTO feedback_classifications(workspace_id,feedback_id,seq,kind,scope,scope_id,valid_from,authority,confidence_reason,status,classifier,
 				classifier_version,decided_by,reason_code,evidence_digest) VALUES($1,$2,9,$3,'actor','agent-a',now(),$4,'x',$5,$6,'v1',NULLIF($7,''),$8,$9)`,
 				r.ws, ack.ID, kind, authority, status, classifier, decidedBy, reason, digest)
@@ -296,13 +296,13 @@ func Test29BDatabaseRefusesUnsafeClassifications(t *testing.T) {
 			t.Errorf("%s was not refused by a check constraint: %v", c.name, c.err)
 		}
 	}
-	if err := r.admin.WithWorkspace(context.Background(), r.ws, func(ctx context.Context, tx pgx.Tx) error {
+	if err := r.admin.WithWorkspace(t.Context(), r.ws, func(ctx context.Context, tx pgx.Tx) error {
 		_, err := tx.Exec(ctx, `UPDATE feedback_classifications SET kind='unknown' WHERE workspace_id=$1`, r.ws)
 		return err
 	}); err == nil {
 		t.Error("classifications must be append-only even for the installer")
 	}
-	if err := r.admin.WithWorkspace(context.Background(), r.ws, func(ctx context.Context, tx pgx.Tx) error {
+	if err := r.admin.WithWorkspace(t.Context(), r.ws, func(ctx context.Context, tx pgx.Tx) error {
 		_, err := tx.Exec(ctx, `UPDATE feedback SET observation='changed', knowledge_uri='kb://x/y' WHERE workspace_id=$1`, r.ws)
 		return err
 	}); err == nil {
@@ -310,7 +310,7 @@ func Test29BDatabaseRefusesUnsafeClassifications(t *testing.T) {
 	}
 	// The runtime role may not rewrite or delete classifications at all.
 	for _, q := range []string{`UPDATE feedback_classifications SET kind='unknown'`, `DELETE FROM feedback_classifications`, `UPDATE feedback SET knowledge_uri='kb://x/y'`} {
-		if err := r.app.WithWorkspace(context.Background(), r.ws, func(ctx context.Context, tx pgx.Tx) error {
+		if err := r.app.WithWorkspace(t.Context(), r.ws, func(ctx context.Context, tx pgx.Tx) error {
 			_, err := tx.Exec(ctx, q)
 			return err
 		}); err == nil {
@@ -322,7 +322,7 @@ func Test29BDatabaseRefusesUnsafeClassifications(t *testing.T) {
 // 29-B/29-C: reviewer rules.
 func Test29BReviewerDecisionRules(t *testing.T) {
 	r := newRig(t)
-	ctx := context.Background()
+	ctx := t.Context()
 	team := r.submit("agent-a", "kb://fixture/a", durable, withHints(feedback.Hints{Scope: "team", ScopeID: "payments"}))
 	if rec := r.get(team.ID); rec.Class.Scope != feedback.ScopeTeam || rec.Class.Learnable(r.clk.now()) {
 		t.Fatalf("team scope must be metadata only: %+v", rec.Class)
@@ -393,7 +393,7 @@ func Test29BReviewerDecisionRules(t *testing.T) {
 // 29-C: identity, role, release and run ownership come from the server.
 func Test29CSubmissionIdentityAndReleaseAreServerDecided(t *testing.T) {
 	r := newRig(t)
-	ctx := context.Background()
+	ctx := t.Context()
 	ack := r.submit("agent-a", "kb://fixture/a", durable)
 	if got := r.text(`SELECT actor_id||'/'||actor_role||'/'||channel FROM feedback WHERE id::text=$1`, ack.ID); got != "agent-a/agent/mcp" {
 		t.Fatalf("stored identity = %s", got)
@@ -481,7 +481,7 @@ func isCode(err error, code string) bool {
 // 29-C: nothing crosses a workspace or an actor boundary.
 func Test29CCrossWorkspaceAndActorAreIsolated(t *testing.T) {
 	r := newRig(t)
-	ctx := context.Background()
+	ctx := t.Context()
 	ack := r.submit("agent-a", "kb://fixture/a", durable)
 	other := "fb-other-" + strings.TrimPrefix(r.ws, "fb-")
 	if err := r.admin.CreateWorkspace(ctx, workspaceFixture(other)); err != nil {

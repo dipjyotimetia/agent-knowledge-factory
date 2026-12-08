@@ -3,6 +3,7 @@ package discovery
 import (
 	"context"
 	"errors"
+	"fmt"
 	"time"
 
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/audit"
@@ -24,7 +25,7 @@ func (s *Service) MineSteering(ctx context.Context) (int, error) {
 	}
 	spans, err := s.steeringSpans(ctx)
 	if err != nil {
-		return 0, err
+		return 0, fmt.Errorf("read steering spans: %w", err)
 	}
 	// Newest first, so an old filed instruction never hides a newer one.
 	candidates := steering.MineAll(reverseSpans(spans))
@@ -42,7 +43,7 @@ func (s *Service) MineSteering(ctx context.Context) (int, error) {
 				s.WorkspaceID, rep.ClientEventID).Scan(&before)
 		})
 		if err != nil {
-			return 0, err
+			return 0, fmt.Errorf("count steering gaps: %w", err)
 		}
 		if before > 0 {
 			continue
@@ -69,7 +70,7 @@ func (s *Service) MineSteering(ctx context.Context) (int, error) {
 		return err
 	})
 	if err != nil {
-		return 0, err
+		return 0, fmt.Errorf("audit steering gap: %w", err)
 	}
 	if s.Starter != nil && gap.CanonicalID == "" {
 		if err := s.Starter.StartInvestigation(ctx, gap.ID); err != nil {
@@ -138,5 +139,8 @@ func (s *Service) steeringSpans(ctx context.Context) ([]steering.Span, error) {
 	for i, j := 0, len(out)-1; i < j; i, j = i+1, j-1 {
 		out[i], out[j] = out[j], out[i]
 	}
-	return out, err
+	if err != nil {
+		return out, fmt.Errorf("read steering spans: %w", err)
+	}
+	return out, nil
 }

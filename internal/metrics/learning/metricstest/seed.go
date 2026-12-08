@@ -6,7 +6,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
-	"sort"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -60,7 +60,7 @@ func (ids IDs) Resolve(cohort map[string]string) map[string]string {
 // the operator or the publication worker in production.
 func (f Fixture) Seed(t testing.TB, admin, app *postgres.DB, ws string) IDs {
 	t.Helper()
-	ctx := context.Background()
+	ctx := t.Context()
 	ids := IDs{Gaps: map[string]string{}, Proposals: map[string]string{}, Comparisons: map[string]string{}, Releases: map[string]string{}, Digests: map[string]string{}}
 	f.ingestRuns(t, app, ws)
 	exec := func(fn func(ctx context.Context, tx pgx.Tx) error) {
@@ -137,7 +137,7 @@ func (f Fixture) ingestRuns(t testing.TB, app *postgres.DB, ws string) {
 	cfg := config.Experience{Enabled: true, AllowCorrectionText: true, RateEventsPerMinute: 100000, MaxEventsPerRun: 100}
 	svc := experience.NewService(app, cfg)
 	runs := append([]Run(nil), f.Runs...)
-	sort.SliceStable(runs, func(i, j int) bool { return f.clockOf(runs[i]).Before(f.clockOf(runs[j])) })
+	slices.SortStableFunc(runs, func(a, b Run) int { return f.clockOf(a).Compare(f.clockOf(b)) })
 	for _, r := range runs {
 		raw, err := json.Marshal(map[string]any{"schema_version": 1, "events": f.envelopes(r)})
 		if err != nil {
@@ -146,7 +146,7 @@ func (f Fixture) ingestRuns(t testing.TB, app *postgres.DB, ws string) {
 		deliveries := max(r.Deliveries, 1)
 		for n := 0; n < deliveries; n++ {
 			svc.Clock = func() time.Time { return f.clockOf(r).Add(time.Duration(n) * time.Millisecond) }
-			res, err := svc.IngestNative(context.Background(), auth.Principal{WorkspaceID: ws, Role: auth.RoleAgent, ActorID: "fixture-" + r.ID}, raw)
+			res, err := svc.IngestNative(t.Context(), auth.Principal{WorkspaceID: ws, Role: auth.RoleAgent, ActorID: "fixture-" + r.ID}, raw)
 			if err != nil {
 				t.Fatalf("ingest %s: %v", r.ID, err)
 			}
@@ -388,10 +388,9 @@ func (f Fixture) seedReplay(ctx context.Context, tx pgx.Tx, ws string, ids *IDs)
 			return err
 		}
 	}
-	for name, r := range rp.Runners {
+	for _, r := range rp.Runners {
 		ids.Digests[r.AgentConfig] = digest("agent/" + r.AgentConfig)
 		ids.Digests[r.ToolConfig] = digest("tool/" + r.ToolConfig)
-		_ = name
 	}
 	for _, c := range rp.Comparisons {
 		runner := rp.Runners[c.Runner]

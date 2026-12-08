@@ -43,7 +43,7 @@ func newRig(t *testing.T) *rig {
 	t.Helper()
 	admin, app := testutil.OpenMigrated(t)
 	ws := "fb-" + uuid.NewString()
-	if err := admin.CreateWorkspace(context.Background(), postgres.Workspace{ID: ws, DisplayName: ws, KnowledgeRepo: "fixture/knowledge", PublishedSHA: release, RetentionDays: 30}); err != nil {
+	if err := admin.CreateWorkspace(t.Context(), postgres.Workspace{ID: ws, DisplayName: ws, KnowledgeRepo: "fixture/knowledge", PublishedSHA: release, RetentionDays: 30}); err != nil {
 		t.Fatal(err)
 	}
 	clk := &clock{at: base}

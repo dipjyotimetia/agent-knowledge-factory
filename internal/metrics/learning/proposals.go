@@ -21,7 +21,7 @@ func (s *Service) retrievalNoHit(ctx context.Context, q *conn, w *window, comp *
 		  AND operation <> 'list'`,
 		w.ws, w.from, w.to, w.asOf).Scan(&total, &empty)
 	if err != nil {
-		return Metric{}, err
+		return Metric{}, fmt.Errorf("retrieval no-hit: %w", err)
 	}
 	comp.Retrieval.ObservedEvents = total
 	m := w.rate(RetrievalNoHitRate, empty, total, w.cfg.MinSample)
@@ -70,7 +70,7 @@ func (s *Service) proposalAcceptance(ctx context.Context, q *conn, w *window, _ 
 	}
 	var merged, rejected, pending int64
 	if err := q.row(ctx, proposalSQL, w.ws, w.from, w.to, w.asOf, w.task).Scan(&merged, &rejected, &pending); err != nil {
-		return Metric{}, err
+		return Metric{}, fmt.Errorf("proposal acceptance: %w", err)
 	}
 	m := w.rate(ProposalAcceptanceRate, merged, merged+rejected, w.cfg.MinSample)
 	m.Details = []Detail{count("merged_proposals", merged), count("rejected_or_closed_unmerged_proposals", rejected), count("pending_proposals_at_as_of", pending)}
@@ -121,7 +121,7 @@ func (s *Service) curatorCost(ctx context.Context, q *conn, w *window) (Metric, 
 	}
 	var merged, known, in, out int64
 	if err := q.row(ctx, costSQL, w.ws, w.from, w.to, w.asOf, w.task).Scan(&merged, &known, &in, &out); err != nil {
-		return Metric{}, err
+		return Metric{}, fmt.Errorf("curator cost: %w", err)
 	}
 	def := definition(CuratorCostPerAccepted)
 	m := Metric{ID: def.ID, Name: def.Name, Evidence: def.Evidence, Unit: def.Unit, SampleSize: merged}

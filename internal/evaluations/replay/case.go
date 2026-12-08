@@ -2,13 +2,13 @@ package replay
 
 import (
 	"bytes"
+	"cmp"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
 	"regexp"
 	"slices"
-	"sort"
 	"strings"
 	"unicode/utf8"
 
@@ -296,7 +296,7 @@ func (c TaskCaseV1) Digest() string { return mustDigest(c) }
 // version, with cases ordered by id so the order of the file does not matter.
 func (d Dataset) Digest() string {
 	cases := slices.Clone(d.Cases)
-	sort.Slice(cases, func(i, j int) bool { return cases[i].CaseID < cases[j].CaseID })
+	slices.SortFunc(cases, func(a, b TaskCaseV1) int { return cmp.Compare(a.CaseID, b.CaseID) })
 	return mustDigest(struct {
 		SchemaVersion  int          `json:"schema_version"`
 		Name           string       `json:"name"`

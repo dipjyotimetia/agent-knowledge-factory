@@ -35,7 +35,7 @@ func newRig(t *testing.T) *rig {
 	t.Helper()
 	admin, app := testutil.OpenMigrated(t)
 	r := &rig{t: t, admin: admin, app: app, ws: "replay-" + uuid.NewString()}
-	if err := admin.CreateWorkspace(context.Background(), postgres.Workspace{ID: r.ws, DisplayName: r.ws}); err != nil {
+	if err := admin.CreateWorkspace(t.Context(), postgres.Workspace{ID: r.ws, DisplayName: r.ws}); err != nil {
 		t.Fatal(err)
 	}
 	return r

@@ -253,6 +253,7 @@ type InvalidError struct {
 	Message string
 }
 
+// Error returns the fixed, safe message.
 func (e *InvalidError) Error() string { return e.Message }
 
 // Is reports ErrInvalid.

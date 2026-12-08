@@ -3,7 +3,7 @@ package feedback
 import (
 	"crypto/sha256"
 	"encoding/hex"
-	"sort"
+	"slices"
 	"strings"
 	"unicode/utf8"
 )
@@ -160,7 +160,7 @@ func newChange(path, stage, kind string, removed, added []string) Change {
 // absent from a tree is an empty file there.
 func DiffTrees(from, to map[string]string, paths []string, stage string) []Change {
 	sorted := append([]string(nil), paths...)
-	sort.Strings(sorted)
+	slices.Sort(sorted)
 	var out []Change
 	for i, p := range sorted {
 		if i > 0 && p == sorted[i-1] {

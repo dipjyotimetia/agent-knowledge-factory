@@ -2,6 +2,7 @@ package feedback
 
 import (
 	"context"
+	"fmt"
 
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/experience"
 	"github.com/jackc/pgx/v5"
@@ -55,7 +56,10 @@ func (s Store) ListRelevantFeedback(ctx context.Context, workspace, attemptID st
 		out, err = s.RelevantTx(ctx, tx, workspace, attemptID, scope, knowledgeRefs, runIDs, release)
 		return err
 	})
-	return out, err
+	if err != nil {
+		return out, fmt.Errorf("list relevant feedback: %w", err)
+	}
+	return out, nil
 }
 
 // RelevantTx is ListRelevantFeedback inside the caller's transaction, so an
@@ -106,7 +110,7 @@ func (s Store) RelevantTx(ctx context.Context, tx pgx.Tx, workspace, attemptID s
 	// left, as it did when this was a join on the run summaries.
 	owners, err := experience.RunOwners(ctx, tx, workspace, runIDs)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("read run owners: %w", err)
 	}
 	ownedRuns, ownerActors := make([]string, 0, len(owners)), make([]string, 0, len(owners))
 	for run, actor := range owners {
@@ -136,7 +140,7 @@ func (s Store) RelevantTx(ctx context.Context, tx pgx.Tx, workspace, attemptID s
 		ORDER BY f.created_at, f.id LIMIT $10`,
 		workspace, attemptID, knowledgeRefs, runIDs, release, string(scope.Kind), scope.ID, now, digests, MaxRelevant, ownedRuns, ownerActors)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("query relevant feedback: %w", err)
 	}
 	defer rows.Close()
 	var out []Relevant

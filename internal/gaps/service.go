@@ -8,7 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"regexp"
-	"sort"
+	"slices"
 	"strings"
 	"time"
 
@@ -195,7 +195,7 @@ func (s *Service) report(ctx context.Context, report domain.GapReport, agentID s
 			var recent int
 			if err := tx.QueryRow(ctx, `SELECT count(*) FROM gap_reports WHERE workspace_id=$1 AND agent_id=$2
                 AND canonical_gap_id IS NULL AND created_at > now() - interval '24 hours'`, report.WorkspaceID, agentID).Scan(&recent); err != nil {
-				return err
+				return fmt.Errorf("count recent gaps: %w", err)
 			}
 			if recent >= limit {
 				return ErrDailyLimit
@@ -219,7 +219,7 @@ func (s *Service) report(ctx context.Context, report domain.GapReport, agentID s
 		if errors.As(err, &pgErr) && pgErr.Code == "23505" && !retried {
 			return s.report(ctx, report, agentID, principal, recurrenceOf, redacted, true)
 		}
-		return domain.Gap{}, err
+		return domain.Gap{}, fmt.Errorf("report gap: %w", err)
 	}
 	return gap, nil
 }
@@ -244,7 +244,10 @@ func (s *Service) Status(ctx context.Context, workspaceID, id string) (domain.Ga
 		}
 		return addDetails(ctx, tx, &gap, true)
 	})
-	return gap, err
+	if err != nil {
+		return domain.Gap{}, fmt.Errorf("gap status: %w", err)
+	}
+	return gap, nil
 }
 
 // Default and largest page of a gap list.
@@ -292,7 +295,7 @@ func (s *Service) StatusForAgent(ctx context.Context, workspaceID, id, agentID s
 		return addDetails(ctx, tx, &gap, false)
 	})
 	if err != nil {
-		return domain.Gap{}, err
+		return domain.Gap{}, fmt.Errorf("gap status: %w", err)
 	}
 	return gap, nil
 }
@@ -359,10 +362,13 @@ func (s *Service) listGaps(ctx context.Context, workspaceID, where, agentID stri
 		}
 		return rows.Err()
 	})
+	if err != nil {
+		return []domain.Gap{}, fmt.Errorf("list gaps: %w", err)
+	}
 	if out == nil {
 		out = []domain.Gap{}
 	}
-	return out, err
+	return out, nil
 }
 
 // Transition moves a gap and appends an event.
@@ -403,7 +409,10 @@ func (s *Service) Transition(ctx context.Context, workspaceID, id, to, actor, re
 		gap, err = loadGap(ctx, tx, id)
 		return err
 	})
-	return gap, err
+	if err != nil {
+		return domain.Gap{}, fmt.Errorf("transition gap: %w", err)
+	}
+	return gap, nil
 }
 
 // FeedbackAs stores an observation for the authenticated principal and
@@ -428,7 +437,7 @@ func (s *Service) Events(ctx context.Context, workspaceID, id string) ([]Event, 
 	err := s.DB.WithWorkspace(ctx, workspaceID, func(ctx context.Context, tx pgx.Tx) error {
 		rows, err := tx.Query(ctx, `
 			SELECT coalesce(from_state, ''), to_state, actor, reason
-			FROM gap_events WHERE gap_id = $1 ORDER BY created_at
+			FROM gap_events WHERE gap_id = $1 ORDER BY created_at, id
 		`, id)
 		if err != nil {
 			return err
@@ -443,7 +452,10 @@ func (s *Service) Events(ctx context.Context, workspaceID, id string) ([]Event, 
 		}
 		return rows.Err()
 	})
-	return out, err
+	if err != nil {
+		return nil, fmt.Errorf("gap events: %w", err)
+	}
+	return out, nil
 }
 
 func (s *Service) auditRejection(ctx context.Context, workspaceID, actor string, findings []policy.Finding) error {
@@ -453,20 +465,24 @@ func (s *Service) auditRejection(ctx context.Context, workspaceID, actor string,
 	}
 	details, err := json.Marshal(payload)
 	if err != nil {
-		return err
+		return fmt.Errorf("marshal secret rejection: %w", err)
 	}
-	raw := string(details)
-	for _, finding := range findings {
-		if strings.Contains(raw, finding.Rule) && strings.Contains(raw, "AKIA") {
-			return errors.New("refusing to write an audit record that still contains a secret")
-		}
+	// The payload holds only rule and field names. Scan it once more with every
+	// secret rule as the last guard before it reaches the audit log; the AKIA
+	// check keeps the earlier, narrower guard.
+	if raw := string(details); len(policy.ScanSecrets("audit", raw)) > 0 || strings.Contains(raw, "AKIA") {
+		return errors.New("refusing to write an audit record that still contains a secret")
 	}
-	return s.DB.WithWorkspace(ctx, workspaceID, func(ctx context.Context, tx pgx.Tx) error {
+	err = s.DB.WithWorkspace(ctx, workspaceID, func(ctx context.Context, tx pgx.Tx) error {
 		_, err := audit.Append(ctx, tx, workspaceID, audit.Event{
 			Actor: actor, Action: "reject-secret", ObjectType: "gap_report", Details: payload,
 		})
 		return err
 	})
+	if err != nil {
+		return fmt.Errorf("audit secret rejection: %w", err)
+	}
+	return nil
 }
 
 func scanReport(report domain.GapReport) []policy.Finding {
@@ -522,8 +538,8 @@ func redactReport(report domain.GapReport) (domain.GapReport, []policy.Finding) 
 }
 
 func signature(report domain.GapReport) string {
-	refs := append([]string{}, report.KnowledgeRefs...)
-	sort.Strings(refs)
+	refs := slices.Clone(report.KnowledgeRefs)
+	slices.Sort(refs)
 	payload := strings.Join([]string{
 		report.WorkspaceID,
 		report.Category,
@@ -593,7 +609,10 @@ func insertGap(ctx context.Context, tx pgx.Tx, gap domain.Gap, agentID string, p
 	`, gap.ID, report.WorkspaceID, agentID, report.AgentRunID, report.TaskKind, report.Category, report.Summary, report.Observed, report.Expected,
 		report.KnowledgeRefs, report.EvidenceRefs, report.TraceRef, report.ClientEventID, report.Severity, gap.State,
 		gap.DedupeSignature, gap.CanonicalID, principal.ActorID, principal.Role == auth.RoleCurator, recurrenceOf)
-	return err
+	if err != nil {
+		return fmt.Errorf("insert gap: %w", err)
+	}
+	return nil
 }
 
 func insertEvent(ctx context.Context, tx pgx.Tx, workspaceID, gapID, from, to, actor, reason string) error {
@@ -601,7 +620,10 @@ func insertEvent(ctx context.Context, tx pgx.Tx, workspaceID, gapID, from, to, a
 		INSERT INTO gap_events (id, workspace_id, gap_id, from_state, to_state, actor, reason)
 		VALUES ($1, $2, $3, NULLIF($4, ''), $5, $6, $7)
 	`, uuid.NewString(), workspaceID, gapID, from, to, actor, reason)
-	return err
+	if err != nil {
+		return fmt.Errorf("insert gap event: %w", err)
+	}
+	return nil
 }
 
 // selectGap is the column list scanGap reads.
@@ -635,7 +657,7 @@ func addDetails(ctx context.Context, tx pgx.Tx, gap *domain.Gap, withURL bool) e
 	if reasonStates[gap.State] {
 		var reason string
 		err := tx.QueryRow(ctx, `SELECT reason FROM gap_events WHERE gap_id = $1 AND to_state = $2
-			ORDER BY created_at DESC LIMIT 1`, gap.ID, gap.State).Scan(&reason)
+			ORDER BY created_at DESC, id DESC LIMIT 1`, gap.ID, gap.State).Scan(&reason)
 		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
 			return err
 		}
@@ -670,7 +692,7 @@ func addDetails(ctx context.Context, tx pgx.Tx, gap *domain.Gap, withURL bool) e
 		err := tx.QueryRow(ctx, `SELECT e.release_id::text, r.git_sha FROM gap_release_effects e
 			JOIN knowledge_releases r ON (r.workspace_id, r.id) = (e.workspace_id, e.release_id)
 			WHERE e.gap_id = $1 AND e.effect = 'effective'
-			ORDER BY e.recorded_at DESC LIMIT 1`, gap.ID).Scan(&release.ID, &release.SHA)
+			ORDER BY e.recorded_at DESC, e.release_id DESC LIMIT 1`, gap.ID).Scan(&release.ID, &release.SHA)
 		switch {
 		case err == nil:
 			gap.Release = &release
@@ -721,7 +743,7 @@ func (s *Service) Linked(ctx context.Context, workspaceID, id string) (domain.Ga
 			return err
 		}
 		rows, err := tx.Query(ctx, selectGap+`
-			FROM gap_reports WHERE canonical_gap_id = $1 ORDER BY created_at
+			FROM gap_reports WHERE canonical_gap_id = $1 ORDER BY created_at, id
 		`, canonicalID)
 		if err != nil {
 			return err
@@ -736,11 +758,15 @@ func (s *Service) Linked(ctx context.Context, workspaceID, id string) (domain.Ga
 		}
 		return rows.Err()
 	})
-	return canonical, related, err
+	if err != nil {
+		return domain.Gap{}, nil, fmt.Errorf("linked gaps: %w", err)
+	}
+	return canonical, related, nil
 }
 
-// ErrUnknownGap means the gap id does not name a gap of this workspace.
-var ErrUnknownGap = errors.New("gap not found")
+// ErrUnknownGap means the gap id does not name a gap of this workspace. It is
+// the same error as ErrNotFound, so either name matches with errors.Is.
+var ErrUnknownGap = ErrNotFound
 
 // LinkRetrievalCase records the explicit operator link that lets a retrieval
 // benchmark case prove a gap. The caller has checked the case against the
@@ -768,7 +794,10 @@ func (s *Service) LinkRetrievalCase(ctx context.Context, workspace, gapID, caseI
 	if errors.As(err, &pg) && pg.Code == "23503" {
 		return false, ErrUnknownGap
 	}
-	return created, err
+	if err != nil {
+		return false, fmt.Errorf("link retrieval case: %w", err)
+	}
+	return created, nil
 }
 
 // pullRequestState maps a proposal's approval status to the state of its pull

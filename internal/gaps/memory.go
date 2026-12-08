@@ -4,7 +4,7 @@ package gaps
 
 import (
 	"context"
-	"fmt"
+	"errors"
 	"sync"
 
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/auth"
@@ -15,7 +15,7 @@ import (
 )
 
 // ErrNotFound means the gap is not in this workspace.
-var ErrNotFound = fmt.Errorf("gap not found")
+var ErrNotFound = errors.New("gap not found")
 
 // Memory is a process-local gap store.
 type Memory struct {
@@ -35,6 +35,7 @@ func (m *Memory) Report(ctx context.Context, report domain.GapReport, agentID st
 	return m.ReportAs(ctx, report, agentID, auth.Principal{})
 }
 
+// ReportAs validates and stores a gap for an authenticated principal.
 func (m *Memory) ReportAs(_ context.Context, report domain.GapReport, agentID string, principal auth.Principal) (domain.Gap, error) {
 	if err := domain.ValidateReport(report); err != nil {
 		return domain.Gap{}, err
@@ -97,7 +98,7 @@ func (m *Memory) Feedback(_ context.Context, fb domain.Feedback) (string, error)
 		return "", err
 	}
 	if fb.KnowledgeURI == "" || fb.Revision == "" || fb.Observation == "" {
-		return "", fmt.Errorf("feedback is missing a required field")
+		return "", errors.New("feedback is missing a required field")
 	}
 	id := uuid.NewString()
 	m.mu.Lock()
