@@ -430,6 +430,41 @@ func Test34CCitationsAreCompatibleWithExperienceReferences(t *testing.T) {
 	}
 }
 
+// A section cut from a code block larger than a section keeps its exact cited
+// text and carries the fence lines a reader renders around it, so the rendered
+// item is balanced Markdown.
+func TestContextItemCarriesTheFenceOfAnOversizeCodeBlock(t *testing.T) {
+	r := newRig(t)
+	code := "```sql\n" + strings.Repeat("SELECT settlement_total FROM ledger_entries;\n", 120) + "```"
+	r.install(map[string]string{"query.md": page("Settlement query", owned, "# Query\n\nRun this settlement query.\n\n"+code+"\n")})
+	src := retrieval.PublishedSource(r.reader(retrieval.DefaultConfig()), r.ws)
+	b, err := r.engine(retrieval.ModeSections).Context(context.Background(), src, retrieval.ContextRequest{Query: "settlement_total ledger_entries", TokenBudget: 8000})
+	if err != nil {
+		t.Fatal(err)
+	}
+	wrapped := 0
+	for _, it := range b.Items {
+		rendered := it.Text
+		if it.FenceOpen != "" {
+			wrapped++
+			if it.FenceOpen != "```sql" || strings.HasPrefix(it.Text, "```sql") {
+				t.Fatalf("fence_open %q on %q", it.FenceOpen, it.Text[:20])
+			}
+			rendered = it.FenceOpen + "\n" + rendered
+		}
+		if it.FenceClose != "" {
+			wrapped++
+			rendered += "\n" + it.FenceClose
+		}
+		if strings.Count(rendered, "```")%2 != 0 {
+			t.Fatalf("rendered item is unbalanced:\n%s", rendered)
+		}
+	}
+	if wrapped == 0 {
+		t.Fatalf("no item starts or ends inside the code block: %d items", len(b.Items))
+	}
+}
+
 // 34-C: with more candidates than the caveat read covers, the cut keeps the best
 // ranked items, so a top item whose URI sorts last still arrives with its caveat.
 func Test34CCaveatSurvivesManyCandidatesForALateSortingTopItem(t *testing.T) {

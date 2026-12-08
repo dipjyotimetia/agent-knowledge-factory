@@ -125,7 +125,10 @@ type Citation struct {
 }
 
 // ContextItem is one section of approved text with its provenance. Text is
-// exactly the cited byte range of the item.
+// exactly the cited byte range of the item. FenceOpen and FenceClose are the
+// lines to render before and after Text when the section starts or ends inside
+// fenced code (a code block larger than a section); Text itself is not
+// altered.
 type ContextItem struct {
 	Citation     string   `json:"citation"`
 	URI          string   `json:"uri"`
@@ -136,6 +139,8 @@ type ContextItem struct {
 	HeadingPath  string   `json:"heading_path,omitempty"`
 	Reason       string   `json:"reason"`
 	Text         string   `json:"text"`
+	FenceOpen    string   `json:"fence_open,omitempty"`
+	FenceClose   string   `json:"fence_close,omitempty"`
 	SourceRefs   []string `json:"source_refs,omitempty"`
 	TrustTier    string   `json:"trust_tier"`
 	Stale        bool     `json:"stale"`

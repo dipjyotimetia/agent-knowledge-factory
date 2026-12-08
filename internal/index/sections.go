@@ -77,7 +77,10 @@ type SectionHit struct {
 	// Legacy is true for an item with no section rows (its body yields none).
 	// Its single section is a bounded prefix and is labelled so a caller can
 	// see that.
-	Legacy       bool
+	Legacy bool
+	// Fence is the opening line of the fenced code block Text starts inside,
+	// or "" (sections.Section.Fence). Text is still the exact bytes.
+	Fence        string
 	Lex          float64
 	TitleSim     float64
 	Idents       int
@@ -128,11 +131,11 @@ var sectionFromSQL = `
 	JOIN scope ON scope.sha = si.git_sha AND ki.git_sha = scope.sha
 	CROSS JOIN LATERAL (
 		SELECT s.ordinal, s.section_id, s.heading_path, s.body, s.body_digest, s.byte_start, s.byte_end, false AS legacy,
-		       s.search_section AS sdoc, s.search_document AS mdoc
+		       s.search_section AS sdoc, s.search_document AS mdoc, s.fence
 		FROM knowledge_sections s WHERE s.workspace_id = ki.workspace_id AND s.knowledge_item_id = ki.id
 		UNION ALL
 		SELECT 0, 's0-' || left(d.digest, 12), '', left(ki.body, 1500), d.digest, 0, octet_length(left(ki.body, 1500)), true,
-		       si.document, si.document || setweight(to_tsvector(get_current_ts_config(), ki.title), 'A') || setweight(to_tsvector(get_current_ts_config(), ki.description), 'B')
+		       si.document, si.document || setweight(to_tsvector(get_current_ts_config(), ki.title), 'A') || setweight(to_tsvector(get_current_ts_config(), ki.description), 'B'), ''
 		FROM (SELECT encode(sha256(convert_to(left(ki.body, 1500), 'UTF8')), 'hex') AS digest) d
 		WHERE ki.body <> '' AND NOT EXISTS (
 			SELECT 1 FROM knowledge_sections s WHERE s.workspace_id = ki.workspace_id AND s.knowledge_item_id = ki.id)
@@ -161,13 +164,13 @@ var sectionFromSQL = `
 
 var sectionPoolSQL = `
 	SELECT p.uri, p.title, p.description, p.git_sha, p.path, p.item_type, p.trust_tier, p.stale, p.warnings, p.metadata, p.last_reviewed_at,
-	       p.ordinal, p.section_id, p.heading_path, p.body, p.body_digest, p.byte_start, p.byte_end, p.legacy, p.lex, p.tsim, p.idents,
+	       p.ordinal, p.section_id, p.heading_path, p.body, p.body_digest, p.byte_start, p.byte_end, p.legacy, p.fence, p.lex, p.tsim, p.idents,
 	       (SELECT count(*) FROM unnest($13::text[]) AS t WHERE numnode(to_tsquery(get_current_ts_config(), t)) > 0)::int,
 	       (SELECT count(*) FROM unnest($13::text[]) AS t WHERE numnode(to_tsquery(get_current_ts_config(), t)) > 0 AND p.mdoc @@ to_tsquery(get_current_ts_config(), t))::int,
 	       (SELECT count(*) FROM unnest($13::text[]) AS t WHERE numnode(to_tsquery(get_current_ts_config(), t)) > 0 AND p.sdoc @@ to_tsquery(get_current_ts_config(), t))::int
 	FROM (
 		SELECT ki.uri, ki.title, ki.description, ki.git_sha, ki.path, ki.item_type, ki.trust_tier, ki.stale, ki.warnings, ki.metadata, ki.last_reviewed_at,
-		       sec.ordinal, sec.section_id, sec.heading_path, sec.body, sec.body_digest, sec.byte_start, sec.byte_end, sec.legacy,
+		       sec.ordinal, sec.section_id, sec.heading_path, sec.body, sec.body_digest, sec.byte_start, sec.byte_end, sec.legacy, sec.fence,
 		       sec.mdoc, sec.sdoc,
 		       coalesce(ts_rank_cd('{0.1,0.2,0.4,1.0}'::float4[], sec.mdoc, m.tsq, 32), 0)::float8 AS lex,
 		       similarity(ki.title, $15::text)::float8 AS tsim,
@@ -227,7 +230,7 @@ func (s *Service) sectionPool(ctx context.Context, scope readScope, q SectionQue
 			var warnings, meta []byte
 			var reviewed *time.Time
 			if err := rows.Scan(&h.URI, &h.Title, &h.Description, &h.Revision, &h.Path, &h.ItemType, &h.TrustTier, &h.Stale, &warnings, &meta, &reviewed,
-				&h.Ordinal, &h.SectionID, &h.HeadingPath, &h.Text, &h.BodyDigest, &h.ByteStart, &h.ByteEnd, &h.Legacy,
+				&h.Ordinal, &h.SectionID, &h.HeadingPath, &h.Text, &h.BodyDigest, &h.ByteStart, &h.ByteEnd, &h.Legacy, &h.Fence,
 				&h.Lex, &h.TitleSim, &h.Idents, &h.TermsTotal, &h.TermsMatched, &h.SectionMatched); err != nil {
 				return err
 			}
@@ -406,11 +409,11 @@ func insertSections(ctx context.Context, tx pgx.Tx, workspace string, itemID any
 	batch := &pgx.Batch{}
 	for _, sec := range secs {
 		batch.Queue(`INSERT INTO knowledge_sections (workspace_id, knowledge_item_id, ordinal, section_id, heading_path, body, body_digest, byte_start, byte_end,
-				search_config, search_section, search_document)
+				search_config, search_section, search_document, fence)
 			SELECT $1,$2,$3,$4,$5,$6,$7,$8,$9, $10, v.sdoc,
-			       v.sdoc || setweight(to_tsvector($10::regconfig, $11::text), 'A') || setweight(to_tsvector($10::regconfig, $12::text), 'B')
+			       v.sdoc || setweight(to_tsvector($10::regconfig, $11::text), 'A') || setweight(to_tsvector($10::regconfig, $12::text), 'B'), $13
 			FROM (SELECT setweight(to_tsvector($10::regconfig, $5::text), 'A') || setweight(to_tsvector($10::regconfig, $6::text), 'C') AS sdoc) v`,
-			workspace, itemID, sec.Ordinal, sec.ID, sec.HeadingPath, sec.Text, sec.Digest, sec.Start, sec.End, tsConfig, doc.Title, doc.Description)
+			workspace, itemID, sec.Ordinal, sec.ID, sec.HeadingPath, sec.Text, sec.Digest, sec.Start, sec.End, tsConfig, doc.Title, doc.Description, sec.Fence)
 	}
 	results := tx.SendBatch(ctx, batch)
 	for range secs {

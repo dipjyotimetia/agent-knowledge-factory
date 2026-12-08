@@ -72,6 +72,9 @@ CREATE TABLE knowledge_sections (
     body_digest text NOT NULL CHECK (body_digest ~ '^[a-f0-9]{64}$'),
     byte_start integer NOT NULL CHECK (byte_start >= 0),
     byte_end integer NOT NULL CHECK (byte_end > byte_start),
+    -- The opening line of the fenced code block open at byte_start, or ''.
+    -- body stays the exact bytes; a reader wraps it (sections.Wrap).
+    fence text NOT NULL DEFAULT '' CHECK (octet_length(fence) <= 256),
     search_config text CHECK (search_config IS NULL OR length(search_config) BETWEEN 1 AND 63),
     search_section tsvector,
     search_document tsvector,

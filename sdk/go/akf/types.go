@@ -105,6 +105,8 @@ type ContextItem struct {
 	HeadingPath  string          `json:"heading_path,omitempty"`
 	Reason       string          `json:"reason"`
 	Text         string          `json:"text"`
+	FenceOpen    string          `json:"fence_open,omitempty"`
+	FenceClose   string          `json:"fence_close,omitempty"`
 	SourceRefs   []string        `json:"source_refs,omitempty"`
 	TrustTier    string          `json:"trust_tier"`
 	Stale        bool            `json:"stale"`

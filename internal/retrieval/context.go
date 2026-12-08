@@ -11,6 +11,7 @@ import (
 	"unicode"
 
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/index"
+	"github.com/dipjyotimetia/agent-knowledge-factory/internal/knowledge/sections"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/policy"
 )
 
@@ -205,9 +206,13 @@ func (a *assembler) item(h index.SectionHit, reason string) ContextItem {
 		}
 	}
 	sort.Strings(warnings)
+	// Text stays the exact cited bytes. A section cut from a code block larger
+	// than a section carries the fence lines a reader renders around it.
+	before, after := sections.Wrap(h.Text, h.Fence)
 	return ContextItem{
 		URI: h.URI, Type: h.ItemType, Title: h.Title, Revision: h.Revision, SectionID: h.SectionID, HeadingPath: h.HeadingPath,
-		Reason: reason, Text: h.Text, SourceRefs: h.Sources, TrustTier: h.TrustTier, Stale: h.Stale, LastReviewed: h.LastReviewed,
+		Reason: reason, Text: h.Text, FenceOpen: strings.TrimSuffix(before, "\n"), FenceClose: after,
+		SourceRefs: h.Sources, TrustTier: h.TrustTier, Stale: h.Stale, LastReviewed: h.LastReviewed,
 		Warnings: warnings, DataAccess: h.DataAccess,
 	}
 }
