@@ -377,8 +377,17 @@ func feedbackDiscovery(db *postgres.DB, cfg config.Config, agentic *workflows.Ag
 	return d
 }
 
+// workerStopTimeout is how long a stopping worker lets in-flight activities
+// finish. It stays below the Helm chart's 120s termination grace period, so
+// SIGTERM drains activities instead of abandoning them to a timeout.
+const workerStopTimeout = 100 * time.Second
+
+func workerOptions() worker.Options {
+	return worker.Options{WorkerStopTimeout: workerStopTimeout}
+}
+
 func buildWorker(c client.Client, queue string) worker.Worker {
-	w := worker.New(c, queue, worker.Options{})
+	w := worker.New(c, queue, workerOptions())
 	w.RegisterWorkflow(workflows.InvestigateGapWorkflow)
 	w.RegisterWorkflow(workflows.DrainInvestigationsWorkflow)
 	w.RegisterWorkflow(workflows.RetainWorkspaceWorkflow)
@@ -511,9 +520,14 @@ func scheduleChanged(desc *client.ScheduleDescription, opts client.ScheduleOptio
 	return namedOK && wantOK && named != wantName
 }
 
+// reconcileEvery is how often the worker looks for attempts whose workflow
+// closed without ending them.
+const reconcileEvery = 5 * time.Minute
+
 func pollInvestigations(ctx context.Context, log *slog.Logger, starter workflows.AttemptStarter) {
 	ticker := time.NewTicker(3 * time.Second)
 	defer ticker.Stop()
+	nextReconcile := time.Now().Add(time.Minute)
 	for {
 		select {
 		case <-ctx.Done():
@@ -523,7 +537,17 @@ func pollInvestigations(ctx context.Context, log *slog.Logger, starter workflows
 			err := starter.Dispatch(run)
 			cancel()
 			if err != nil {
-				log.Warn("attempt dispatch incomplete")
+				log.Warn("attempt dispatch incomplete", "err", err)
+			}
+			if time.Now().Before(nextReconcile) {
+				continue
+			}
+			nextReconcile = time.Now().Add(reconcileEvery)
+			run, cancel = context.WithTimeout(ctx, time.Minute)
+			err = starter.Reconcile(run)
+			cancel()
+			if err != nil {
+				log.Warn("attempt reconciliation incomplete", "err", err)
 			}
 		}
 	}

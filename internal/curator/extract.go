@@ -40,7 +40,7 @@ func (r *run) extract(ctx context.Context) (ProposalDecision, bool, error) {
 	g := r.sess.Gap
 	req := Request{GapID: g.ID, Category: g.Category, Summary: g.Summary, Observed: g.Observed, Expected: g.Expected,
 		Suggested: g.Suggested, Feedback: feedback, Files: r.sess.Base.Files, Evidence: evs, Rules: r.c.Extractors, StrictSuggested: true,
-		Now: r.c.now(), DataAccess: r.c.DataAccess}
+		Now: r.c.now(), DataAccess: r.c.DataAccess, Paths: r.c.Paths}
 	prop, err := Propose(ctx, req)
 	row := Action{Step: -1, Kind: KindExtract, Name: "rules", InputDigest: DigestOf(g.ID), EvidenceIDs: ids}
 	if err != nil {

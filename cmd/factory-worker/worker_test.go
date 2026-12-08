@@ -5,6 +5,7 @@ import (
 	"errors"
 	"log/slog"
 	"testing"
+	"time"
 
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/config"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/feedback"
@@ -130,3 +131,12 @@ func TestCurationScheduleReportsACreateError(t *testing.T) {
 type pingFunc func(context.Context) error
 
 func (f pingFunc) Ping(ctx context.Context) error { return f(ctx) }
+
+// SIGTERM lets in-flight activities finish inside the Helm chart's 120s
+// termination grace period.
+func TestWorkerDrainsActivitiesWithinTheGracePeriod(t *testing.T) {
+	stop := workerOptions().WorkerStopTimeout
+	if stop <= 0 || stop >= 120*time.Second {
+		t.Fatalf("worker stop timeout = %s", stop)
+	}
+}

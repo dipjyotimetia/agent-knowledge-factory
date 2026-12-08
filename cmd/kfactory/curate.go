@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 
@@ -61,6 +62,20 @@ func newCurate() *cobra.Command {
 				return fmt.Errorf("gap id is required")
 			}
 			attempt, err := store.Enqueue(ctx, gapID)
+			if errors.Is(err, investigation.ErrTerminal) {
+				// A gap blocked by a pending pull request reopens that attempt's
+				// open step, which adopts the PR on its deterministic branch or
+				// opens it. Any other terminal gap keeps the original error.
+				retried, retryErr := store.RetryPendingPR(ctx, gapID)
+				if errors.Is(retryErr, investigation.ErrMismatch) {
+					return err
+				}
+				if retryErr != nil {
+					return retryErr
+				}
+				fmt.Fprintln(cmd.OutOrStdout(), "retrying-pr", retried.AttemptID)
+				return nil
+			}
 			if err != nil {
 				return err
 			}

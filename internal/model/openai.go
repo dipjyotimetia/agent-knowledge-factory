@@ -81,6 +81,18 @@ type OpenAI struct {
 	AllowedHosts []string
 }
 
+// defaultTimeout bounds one non-streaming completion of up to
+// HardMaxOutputTokens tokens. The curator's context deadline, from the
+// attempt's remaining wall budget, cuts a call off sooner.
+const defaultTimeout = 2 * time.Minute
+
+func (o *OpenAI) httpClient() *http.Client {
+	if o.HTTP != nil {
+		return o.HTTP
+	}
+	return &http.Client{Timeout: defaultTimeout}
+}
+
 // Name returns the configured model id.
 func (o *OpenAI) Name() string {
 	if o.Model == "" {
@@ -130,10 +142,7 @@ func (o *OpenAI) Complete(ctx context.Context, req Request) (Response, error) {
 	}
 	httpReq.Header.Set("Authorization", "Bearer "+o.APIKey)
 	httpReq.Header.Set("Content-Type", "application/json")
-	client := o.HTTP
-	if client == nil {
-		client = &http.Client{Timeout: 30 * time.Second}
-	}
+	client := o.httpClient()
 	// The credential must never follow a redirect to another host.
 	noRedirect := *client
 	noRedirect.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }

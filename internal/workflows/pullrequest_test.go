@@ -1,0 +1,100 @@
+package workflows
+
+import (
+	"errors"
+	"strings"
+	"testing"
+	"time"
+	"unicode/utf8"
+
+	"github.com/dipjyotimetia/agent-knowledge-factory/internal/curator"
+	"github.com/dipjyotimetia/agent-knowledge-factory/internal/publish"
+	"go.temporal.io/sdk/temporal"
+)
+
+// Hunks are validated against the pinned file, so they are applied there:
+// hunk 1's new text containing hunk 2's old text must not capture hunk 2.
+func TestProposalEditsApplyHunksAtTheirPinnedOffsets(t *testing.T) {
+	pinned := "intro\nalpha line\nmiddle\nbeta line\nend\n"
+	prepared := Prepared{Files: map[string]string{"guide.md": pinned}, Proposal: curator.Proposal{Edits: []curator.Edit{
+		{Path: "guide.md", Old: "alpha line", New: "alpha line now names beta line"},
+		{Path: "guide.md", Old: "beta line", New: "gamma line"},
+	}}}
+	files, _, err := proposalEdits(prepared)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := "intro\nalpha line now names beta line\nmiddle\ngamma line\nend\n"
+	if files["guide.md"] != want {
+		t.Fatalf("got %q, want %q", files["guide.md"], want)
+	}
+	overlap := prepared
+	overlap.Proposal.Edits = []curator.Edit{{Path: "guide.md", Old: "alpha line\nmiddle", New: "x"}, {Path: "guide.md", Old: "middle\nbeta", New: "y"}}
+	if _, _, err := proposalEdits(overlap); err == nil {
+		t.Fatal("overlapping hunks were applied")
+	}
+}
+
+// The title and body always fit the forge's limits, clipped on a character
+// boundary, and a request that fits is unchanged so its digest is stable.
+func TestPullRequestTextFitsTheForgeLimits(t *testing.T) {
+	short := curator.Proposal{Claims: []curator.Claim{{Claim: "Use eventId", EvidenceIDs: []string{"e1"}}}}
+	if prTitle(short) != "Knowledge: Use eventId" {
+		t.Fatalf("short title changed: %q", prTitle(short))
+	}
+	if got := prBodyWith(short, "--- a/x\n", ""); !strings.HasSuffix(got, "\n```\n--- a/x\n```\n") {
+		t.Fatalf("short body changed: %q", got)
+	}
+	long := curator.Proposal{Claims: []curator.Claim{{Claim: strings.Repeat("é", 400), EvidenceIDs: []string{"e1"}}}}
+	title := prTitle(long)
+	if len(title) > publish.MaxTitleBytes || !utf8.ValidString(title) || !strings.HasPrefix(title, "Knowledge: ") {
+		t.Fatalf("title %d bytes valid=%v", len(title), utf8.ValidString(title))
+	}
+	body := prBodyWith(long, strings.Repeat("+ü line\n", 20000), "")
+	if len(body) > publish.MaxBodyBytes || !utf8.ValidString(body) || !strings.Contains(body, "diff truncated") || !strings.HasSuffix(body, "```\n") {
+		t.Fatalf("body %d bytes valid=%v", len(body), utf8.ValidString(body))
+	}
+	req := publish.Request{Title: title, Body: body, Files: map[string]string{"guide.md": "x"}}
+	if err := publish.CheckRequestText(req); err != nil {
+		t.Fatalf("clipped request refused: %v", err)
+	}
+}
+
+// A primary or secondary rate limit is retryable with a backoff of at least
+// what the forge asked for. A permission 403 stays final.
+func TestRateLimitIsRetryableAndPermissionIsNot(t *testing.T) {
+	var app *temporal.ApplicationError
+	limited := safeActivityError(&publish.HTTPError{Method: "POST", Status: 403, RateLimited: true, RetryAfter: 2 * time.Minute})
+	if !errors.As(limited, &app) || app.NonRetryable() || app.NextRetryDelay() != 2*time.Minute {
+		t.Fatalf("rate limit: %v", limited)
+	}
+	quick := safeActivityError(&publish.HTTPError{Method: "GET", Status: 429, RateLimited: true})
+	if !errors.As(quick, &app) || app.NonRetryable() || app.NextRetryDelay() != 30*time.Second {
+		t.Fatalf("429: %v", quick)
+	}
+	refused := safeActivityError(&publish.HTTPError{Method: "POST", Status: 403})
+	if !errors.As(refused, &app) || !app.NonRetryable() {
+		t.Fatalf("permission 403: %v", refused)
+	}
+}
+
+// The retry window rides out more than a minute of outage, within the
+// ledger's step cap.
+func TestActivityRetryWindow(t *testing.T) {
+	policy := activityRetry()
+	total, interval := time.Duration(0), policy.InitialInterval
+	for range policy.MaximumAttempts - 1 {
+		total += min(interval, policy.MaximumInterval)
+		interval = time.Duration(float64(interval) * policy.BackoffCoefficient)
+	}
+	if total < time.Minute || total > 5*time.Minute {
+		t.Fatalf("retry window = %s", total)
+	}
+	var steps time.Duration
+	for attempt := int32(1); attempt < policy.MaximumAttempts; attempt++ {
+		steps += investigationRetryDelay(attempt)
+	}
+	if steps < time.Minute {
+		t.Fatalf("step retry window = %s", steps)
+	}
+}

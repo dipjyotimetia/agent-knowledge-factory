@@ -162,8 +162,19 @@ func (s Store) Started(ctx context.Context, in Input) error {
 }
 
 func (s Store) load(ctx context.Context, tx pgx.Tx, in Input, lock bool) (Attempt, error) {
+	if in.PolicyVersion != s.PolicyVersion {
+		return Attempt{Input: in}, ErrMismatch
+	}
+	return s.loadPinned(ctx, tx, in, lock)
+}
+
+// loadPinned loads the attempt under the policy version it was pinned to,
+// which may be older than the store's. Only operations that end or watch an
+// attempt use it; every curation step uses load, which requires the current
+// policy.
+func (s Store) loadPinned(ctx context.Context, tx pgx.Tx, in Input, lock bool) (Attempt, error) {
 	out := Attempt{Input: in}
-	if in.WorkspaceID != s.Workspace || in.PolicyVersion != s.PolicyVersion {
+	if in.WorkspaceID != s.Workspace || in.PolicyVersion == "" {
 		return out, ErrMismatch
 	}
 	for _, id := range []string{in.GapID, in.AttemptID, in.BaseReleaseID} {
@@ -196,10 +207,20 @@ func (s Store) Get(ctx context.Context, in Input) (Attempt, error) {
 func (s Store) Page(ctx context.Context, after string) ([]string, error) {
 	var out []string
 	err := s.DB.WithWorkspace(ctx, s.Workspace, func(ctx context.Context, tx pgx.Tx) error {
+		// A gap with no attempt is offered. So is a gap that is open again
+		// (triaged) because its last attempt ended with a transient abstention
+		// (provider outage, budget or wall time): no attempt is live, the last
+		// one ended without a proposal at least MinRetryDelay ago, and the gap
+		// has had fewer than MaxAutoAttempts attempts.
 		rows, err := tx.Query(ctx, `SELECT id::text FROM gap_reports g WHERE workspace_id=$1 AND id>coalesce(NULLIF($2,'')::uuid,'00000000-0000-0000-0000-000000000000')
             AND canonical_gap_id IS NULL AND state IN ('new','triaged','investigating')
-            AND NOT EXISTS (SELECT 1 FROM investigation_attempts a WHERE a.workspace_id=g.workspace_id AND a.gap_id=g.id)
-            ORDER BY id LIMIT 50`, s.Workspace, after)
+            AND (NOT EXISTS (SELECT 1 FROM investigation_attempts a WHERE a.workspace_id=g.workspace_id AND a.gap_id=g.id)
+              OR (g.state='triaged'
+                AND (SELECT count(*) FROM investigation_attempts a WHERE a.workspace_id=g.workspace_id AND a.gap_id=g.id) < $3
+                AND (SELECT a.state='completed' AND a.result='no-proposal' AND a.created_at < now()-make_interval(secs=>$4)
+                     FROM investigation_attempts a WHERE a.workspace_id=g.workspace_id AND a.gap_id=g.id
+                     ORDER BY a.created_at DESC, a.id DESC LIMIT 1)))
+            ORDER BY id LIMIT 50`, s.Workspace, after, MaxAutoAttempts, MinRetryDelay.Seconds())
 		if err != nil {
 			return err
 		}
@@ -216,6 +237,14 @@ func (s Store) Page(ctx context.Context, after string) ([]string, error) {
 	return out, err
 }
 
+// Automatic re-investigation of a transient abstention is bounded: a gap gets
+// at most MaxAutoAttempts attempts from the drain, at least MinRetryDelay
+// apart. An operator can still enqueue one with kfactory curate --gap.
+const (
+	MaxAutoAttempts = 3
+	MinRetryDelay   = time.Hour
+)
+
 func (s Store) BaseSHA(ctx context.Context, in Input) (string, error) {
 	var sha string
 	err := s.DB.WithWorkspace(ctx, s.Workspace, func(ctx context.Context, tx pgx.Tx) error {
@@ -229,7 +258,7 @@ func (s Store) BaseSHA(ctx context.Context, in Input) (string, error) {
 
 func (s Store) Transition(ctx context.Context, in Input, from, to, reason string) error {
 	return s.DB.WithWorkspace(ctx, s.Workspace, func(ctx context.Context, tx pgx.Tx) error {
-		attempt, err := s.load(ctx, tx, in, true)
+		attempt, err := s.loadPinned(ctx, tx, in, true)
 		if err != nil {
 			return err
 		}
@@ -312,7 +341,7 @@ func (s Store) Resume(ctx context.Context, id string) (Input, error) {
 
 func (s Store) Remind(ctx context.Context, in Input) error {
 	return s.DB.WithWorkspace(ctx, s.Workspace, func(ctx context.Context, tx pgx.Tx) error {
-		attempt, err := s.load(ctx, tx, in, true)
+		attempt, err := s.loadPinned(ctx, tx, in, true)
 		if err != nil {
 			return err
 		}
@@ -342,7 +371,7 @@ type ReviewClock struct {
 func (s Store) ReviewClock(ctx context.Context, in Input) (ReviewClock, error) {
 	var result ReviewClock
 	err := s.DB.WithWorkspace(ctx, s.Workspace, func(ctx context.Context, tx pgx.Tx) error {
-		attempt, err := s.load(ctx, tx, in, false)
+		attempt, err := s.loadPinned(ctx, tx, in, false)
 		if err != nil {
 			return err
 		}
@@ -362,7 +391,9 @@ func (s Store) End(ctx context.Context, in Input, state string) error {
 		return ErrMismatch
 	}
 	return s.DB.WithWorkspace(ctx, s.Workspace, func(ctx context.Context, tx pgx.Tx) error {
-		attempt, err := s.load(ctx, tx, in, true)
+		// An attempt pinned to an older curation policy can still be ended:
+		// a configuration change must not leave it holding a slot forever.
+		attempt, err := s.loadPinned(ctx, tx, in, true)
 		if err != nil {
 			return err
 		}
@@ -371,8 +402,11 @@ func (s Store) End(ctx context.Context, in Input, state string) error {
 		default:
 			return nil
 		}
+		// A reservation is written only after every local check passed, just
+		// before the create request. One marked failed is known to have no
+		// pull request (a stale base, or an operator retry that replaced it).
 		var mayHavePR bool
-		if err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM operation_ledger WHERE workspace_id=$1 AND attempt_id=$2 AND kind='pr')`,
+		if err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM operation_ledger WHERE workspace_id=$1 AND attempt_id=$2 AND kind='pr' AND status<>'failed')`,
 			s.Workspace, in.AttemptID).Scan(&mayHavePR); err != nil {
 			return err
 		}
