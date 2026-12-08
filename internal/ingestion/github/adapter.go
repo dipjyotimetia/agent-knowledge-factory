@@ -456,10 +456,15 @@ func readLimited(resp *http.Response, limit int) ([]byte, error) {
 // object in it, so the source stops and its checkpoint stays put.
 func listingErr(err error) error {
 	if errors.Is(err, safehttp.ErrTooLarge) {
-		return fmt.Errorf("%w: github listing exceeds %d bytes", ingestion.ErrUnavailable, safehttp.ListingMaxBytes)
+		return fmt.Errorf("%w: %w: %d bytes", ingestion.ErrUnavailable, errListingTooLarge, safehttp.ListingMaxBytes)
 	}
 	return err
 }
+
+// errListingTooLarge marks a listing over the cap. It is not
+// safehttp.ErrTooLarge, which the sync reads as a per-object rejection; a
+// caller with a smaller fallback (compare falls back to the tree) checks it.
+var errListingTooLarge = errors.New("github listing exceeds the listing cap")
 
 // statusError maps an unexpected status to a stable sentinel. A refused
 // credential and a transient failure are different outcomes and neither is

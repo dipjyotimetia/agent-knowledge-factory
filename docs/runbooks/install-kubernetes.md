@@ -6,7 +6,7 @@ The chart installs a `factoryd` Deployment and Service, a `factory-worker` Deplo
 
 ## What you need
 
-- Kubernetes 1.30 or later and Helm 3. factoryd uses the `preStop` sleep action, which needs 1.30. On an older cluster set `factoryd.preStopSleepSeconds: 0`.
+- Kubernetes (1.30 or later recommended) and Helm 3. factoryd uses the `preStop` sleep action, which needs 1.30. The chart renders it only when the cluster reports 1.30 or later (on `helm template`, pass `--kube-version`), so on an older cluster factoryd stops without the endpoint-drain pause.
 - The image and the chart. A release tag pushes `ghcr.io/dipjyotimetia/agent-knowledge-factory:<tag>` for linux/amd64 and linux/arm64, and the chart to `oci://ghcr.io/dipjyotimetia/charts/akf`. The chart's default image tag is its `appVersion`, which is the release tag. Before the first release, build and push the image yourself (`docker build -f deployments/Dockerfile .`) and set `image.repository` and `image.tag`, or `image.digest`.
 - PostgreSQL, set up as in the next section.
 - A Temporal frontend and a namespace for the factory.
@@ -125,6 +125,8 @@ helm install akf oci://ghcr.io/dipjyotimetia/charts/akf --version <chart-version
 # or, from a checkout:
 helm install akf deployments/helm/akf --namespace akf -f values.yaml
 ```
+
+A package that a release pushes to GHCR, the chart (`charts/akf`) and the image, is private until its owner changes the package visibility in the GitHub package settings. Until then `helm install oci://...` and image pulls fail with an authorization error unless you `helm registry login ghcr.io` (and set `imagePullSecrets`) with a token that can read packages, or install from a checkout.
 
 Helm first creates a hook copy of the config and runs the migration job: migrations, grants and the workspace row. Then it creates the ConfigMap and the Deployments. The pods carry a checksum of the config, so a later config change rolls them.
 

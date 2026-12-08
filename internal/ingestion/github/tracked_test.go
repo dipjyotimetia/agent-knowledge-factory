@@ -24,6 +24,7 @@ type fakeRepo struct {
 	treeEntries  int
 	truncated    bool
 	compareFiles int
+	comparePatch int
 	contents     map[string]func(w http.ResponseWriter)
 	pages        []string
 }
@@ -57,7 +58,7 @@ func (f *fakeRepo) serve(t *testing.T) *github.Connector {
 					if i%2 == 1 {
 						status = "removed"
 					}
-					files = append(files, map[string]any{"filename": fmt.Sprintf("docs/f%04d.md", i), "status": status, "sha": strings.Repeat("b", 40)})
+					files = append(files, map[string]any{"filename": fmt.Sprintf("docs/f%04d.md", i), "status": status, "sha": strings.Repeat("b", 40), "patch": strings.Repeat("+", f.comparePatch)})
 				}
 			}
 			_ = json.NewEncoder(w).Encode(map[string]any{"status": "ahead", "files": files})
@@ -112,6 +113,20 @@ func TestCompareAtFileCeilingRescans(t *testing.T) {
 	}
 	if len(page.Changes) != 0 || page.Flag != "diff-truncated" || string(page.Next) != "tree:"+newHead+":0" || !page.More {
 		t.Fatalf("300-file diff trusted: %d changes, flag %q, next %q", len(page.Changes), page.Flag, page.Next)
+	}
+}
+
+// A compare under the file ceiling can still pass the listing cap (long
+// patches). It rescans the tree rather than failing every run while the
+// range never shrinks.
+func TestCompareOverListingCapRescans(t *testing.T) {
+	f := &fakeRepo{compareFiles: 10, comparePatch: 1 << 20}
+	page, err := f.serve(t).Discover(context.Background(), ingestion.Scope{}, ingestion.Cursor("at:"+oldHead), 500)
+	if err != nil {
+		t.Fatalf("oversized compare: %v", err)
+	}
+	if len(page.Changes) != 0 || page.Flag != "diff-truncated" || string(page.Next) != "tree:"+newHead+":0" || !page.More {
+		t.Fatalf("oversized compare: %d changes, flag %q, next %q", len(page.Changes), page.Flag, page.Next)
 	}
 }
 

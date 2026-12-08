@@ -29,3 +29,19 @@ func TestForbiddenIsNotVanished(t *testing.T) {
 		t.Fatalf("permissions: %+v %v", state, err)
 	}
 }
+
+// A 403 that carries Retry-After is a limit: the permission check must not
+// read it as a denial, which would revoke the source and purge its evidence.
+func TestForbiddenRetryAfterIsNotDenial(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Retry-After", "1")
+		w.WriteHeader(http.StatusForbidden)
+		_, _ = w.Write([]byte(`{"object":"error","status":403}`))
+	}))
+	defer srv.Close()
+	conn := testConn(t, srv, "page-1", true)
+	state, err := conn.Permissions(context.Background(), ingestion.SourceRef{Location: "notion://page-1"})
+	if !errors.Is(err, ingestion.ErrRateLimited) || state.Status == ingestion.PermissionDenied {
+		t.Fatalf("permissions: %+v %v", state, err)
+	}
+}

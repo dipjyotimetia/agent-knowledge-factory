@@ -70,7 +70,7 @@ func main() {
 		os.Exit(1)
 	}
 	if cfg.Dev {
-		log.Warn("AKF_DEV is enabled; the database role check, the branch ruleset opt-out and loopback source hosts are relaxed and must not be used in production")
+		logDevMode(log)
 	}
 	for _, warning := range cfg.Warnings {
 		log.Warn(warning)
@@ -670,4 +670,11 @@ func logHandler(format, level string) (slog.Handler, bool) {
 		return slog.NewJSONHandler(os.Stderr, opts), ok
 	}
 	return slog.NewTextHandler(os.Stderr, opts), ok
+}
+
+// logDevMode reports that AKF_DEV is on. It logs at error level, the highest,
+// so AKF_LOG_LEVEL=error cannot hide it: it is a warning about the process's
+// own configuration, not a failed request.
+func logDevMode(log *slog.Logger) {
+	log.Error("WARNING: AKF_DEV is enabled; the database role check, the branch ruleset opt-out and loopback source hosts are relaxed and must not be used in production")
 }
