@@ -13,7 +13,7 @@ Git is the source of truth for approved knowledge and is never touched.
 
 ```yaml
 workspace:
-  retention_days: 30          # stored by `kfactory init`; the fallback window
+  retention_days: 30          # stored by `kfactory init` (a re-run applies a changed non-zero value); the fallback window
 retention:
   classes:                    # days per class; missing or 0 uses the default below
     query_logs: 14

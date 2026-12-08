@@ -140,7 +140,7 @@ export AKF_CONFIG=examples/banking/config.yaml
 go run ./cmd/kfactory init --workspace banking-demo
 ```
 
-`init` writes `workspace_id`, `display_name`, `knowledge_repo`, `knowledge_root`, and `retention_days` from the config. It stores the full owner and repository when configured.
+`init` writes `workspace_id`, `display_name`, `knowledge_repo`, `knowledge_root`, and `retention_days` from the config. It stores the full owner and repository when configured. On a workspace that already exists, `init` applies a changed `display_name` and a changed non-zero `retention_days` and prints them (`workspace <id> already initialized; updated retention_days 30 -> 90`). A different `knowledge_repo` (compared case-insensitively) or `knowledge_root` is an error; `init` never changes them, the published pointer or any hold.
 
 ### PostgreSQL version
 
@@ -382,7 +382,7 @@ File: path in `AKF_CONFIG`. Sample: `examples/banking/config.yaml`.
 | `workspace.knowledge_repo` | GitHub repo name, or `owner/repo` | `GITHUB_KNOWLEDGE_REPO` overrides it |
 | `workspace.knowledge_root` | Local knowledge directory | `AKF_KNOWLEDGE_ROOT` overrides it |
 | `workspace.default_branch` | Protected branch | `main` |
-| `workspace.retention_days` | Passed to `kfactory init` and stored on the workspace | database column default is 30 |
+| `workspace.retention_days` | Passed to `kfactory init` and stored on the workspace; a later `init` with a different non-zero value updates it, `0` keeps the stored value | database column default is 30 |
 | `sources[].id` | Stable source id (`^[a-z0-9][a-z0-9_.-]{0,62}$`). A source without one is not registered and is never authority | |
 | `sources[].provider` | `github` (or empty), `notion`, `slack` or `sharepoint` | `github` |
 | `sources[].mode` | `pinned` or `tracked` | `pinned` |
@@ -617,7 +617,7 @@ Config and workspace flags are `--config` and `--workspace` on every command tha
 | Command | Purpose |
 |---|---|
 | `kfactory version` | Print the version. |
-| `kfactory init --workspace <id>` | Migrate with the installer DSN and insert the workspace. |
+| `kfactory init --workspace <id>` | Migrate with the installer DSN and insert the workspace, or apply a changed display name and retention window to it. |
 | `kfactory validate <path>` | Validate an OKF bundle, the skills under it and any data-access contracts. |
 | `kfactory search <query> --type concept\|skill --limit 10` | Search the published index. |
 | `kfactory index --bootstrap` | Queue validation of the authoritative default-branch tree. |
@@ -730,7 +730,7 @@ Each audit row stores `prev_hash`, `event_hash`, and `chain_seq` (defined in `mi
 
 ### Retention and export
 
-`workspace.retention_days` is stored by `kfactory init`. The worker and `kfactory retain` delete `query_logs` and `source_snapshots` older than that many days, and the evidence links that pointed at those snapshots. They do not delete audit rows. The `retention:` config block overrides the window per data class, prunes the index rows of old superseded releases and purges unreferenced embeddings. A workspace legal hold (`kfactory legal-hold set`, `status`, `clear`) suspends all of it. See [retention](runbooks/retention.md) and, for data-subject and takedown requests, [erasure](runbooks/erasure.md).
+`workspace.retention_days` is stored by `kfactory init`, and re-running `init` with a different non-zero value updates the stored window. The worker and `kfactory retain` delete `query_logs` and `source_snapshots` older than that many days, and the evidence links that pointed at those snapshots. They do not delete audit rows. The `retention:` config block overrides the window per data class, prunes the index rows of old superseded releases and purges unreferenced embeddings. A workspace legal hold (`kfactory legal-hold set`, `status`, `clear`) suspends all of it. See [retention](runbooks/retention.md) and, for data-subject and takedown requests, [erasure](runbooks/erasure.md).
 
 ```bash
 kfactory retain --workspace banking-demo
