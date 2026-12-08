@@ -11,8 +11,9 @@ import (
 )
 
 // 34-B: a public surface cannot hold the candidate-reader capability. Public has
-// two read methods, both take a request that names no workspace, release or
-// candidate, and neither type nor method can return an evaluation reader.
+// three read methods of the active release (search, context, list), each takes
+// a request that names no workspace, release or candidate, and neither type nor
+// method can return an evaluation reader.
 func Test34BPublicTypeHasNoCandidateCapability(t *testing.T) {
 	typ := reflect.TypeOf(&retrieval.Public{})
 	var methods []string
@@ -31,11 +32,11 @@ func Test34BPublicTypeHasNoCandidateCapability(t *testing.T) {
 			}
 		}
 	}
-	if join(sorted(methods)) != "Context,Mode,Search" {
+	if join(sorted(methods)) != "Context,List,Mode,Search" {
 		t.Fatalf("Public methods: %v", methods)
 	}
 	// The request types carry no field that names what to read.
-	for _, typ := range []reflect.Type{reflect.TypeOf(retrieval.SearchRequest{}), reflect.TypeOf(retrieval.ContextRequest{})} {
+	for _, typ := range []reflect.Type{reflect.TypeOf(retrieval.SearchRequest{}), reflect.TypeOf(retrieval.ContextRequest{}), reflect.TypeOf(retrieval.ListRequest{})} {
 		for i := 0; i < typ.NumField(); i++ {
 			name := typ.Field(i).Name
 			for _, banned := range []string{"Workspace", "Candidate", "Revision", "Baseline", "SHA", "Release"} {
