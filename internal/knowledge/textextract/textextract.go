@@ -9,6 +9,7 @@ import (
 	"archive/zip"
 	"bytes"
 	"compress/flate"
+	"compress/zlib"
 	"encoding/xml"
 	"errors"
 	"io"
@@ -51,7 +52,6 @@ func HTML(raw string, max int) (string, error) {
 		return "", reject("html")
 	}
 	var b strings.Builder
-	lower := strings.ToLower(raw)
 	i := 0
 	skip := ""
 	for i < len(raw) && b.Len() < max {
@@ -60,13 +60,20 @@ func HTML(raw string, max int) (string, error) {
 			if end < 0 {
 				break
 			}
-			tag := lower[i+1 : i+end]
+			// Fold only the tag: strings.ToLower on the whole document
+			// changes byte lengths (for example U+0130), so offsets into
+			// raw would not address the same bytes of a lowered copy.
+			tag := asciiLower(raw[i+1 : i+end])
 			name := tagName(tag)
-			if name == "script" || name == "style" {
+			closing := strings.HasPrefix(tag, "/")
+			if skip != "" {
+				// Inside script or style only the matching end tag counts.
+				if closing && name == skip {
+					skip = ""
+				}
+			} else if !closing && (name == "script" || name == "style") {
 				skip = name
-			} else if skip != "" && strings.HasPrefix(tag, "/"+skip) {
-				skip = ""
-			} else if skip == "" && (name == "p" || name == "br" || name == "div" || name == "li" || strings.HasPrefix(name, "h")) {
+			} else if name == "p" || name == "br" || name == "div" || name == "li" || strings.HasPrefix(name, "h") {
 				b.WriteByte('\n')
 			}
 			i += end + 1
@@ -96,6 +103,16 @@ func HTML(raw string, max int) (string, error) {
 		return "", reject("empty page")
 	}
 	return text, nil
+}
+
+func asciiLower(s string) string {
+	b := []byte(s)
+	for i, c := range b {
+		if 'A' <= c && c <= 'Z' {
+			b[i] = c + ('a' - 'A')
+		}
+	}
+	return string(b)
 }
 
 func tagName(tag string) string {
@@ -257,14 +274,91 @@ func docxText(raw []byte, markdown bool) (string, error) {
 	return b.String(), nil
 }
 
-var pdfUnsafe = [][]byte{
-	[]byte("/JavaScript"), []byte("/JS"), []byte("/Launch"), []byte("/EmbeddedFile"),
-	[]byte("/RichMedia"), []byte("/OpenAction"), []byte("/Encrypt"),
+// pdfUnsafeExact and pdfUnsafePrefix are the PDF names that mark script,
+// launch, embedded-file, rich-media, open-action or encryption features. JS
+// must be the whole name; the others match any name that starts with them, as
+// the earlier substring scan did (so /EmbeddedFiles is caught by
+// EmbeddedFile).
+var (
+	pdfUnsafeExact  = []string{"JS"}
+	pdfUnsafePrefix = []string{"JavaScript", "Launch", "EmbeddedFile", "RichMedia", "OpenAction", "Encrypt"}
+)
+
+// pdfUnsafe reports whether data holds an unsafe PDF name. Every "/" starts a
+// candidate name, whether or not it sits inside a string, so text that merely
+// mentions /JavaScript is still refused. A name ends at PDF whitespace or a
+// delimiter and its #xx escapes are decoded first, so /J#61vaScript is caught
+// and /JSON is not mistaken for /JS.
+func pdfUnsafe(data []byte) bool {
+	for i := 0; i < len(data); i++ {
+		if data[i] != '/' {
+			continue
+		}
+		j := i + 1
+		for j < len(data) && !pdfDelim(data[j]) {
+			j++
+		}
+		name := pdfDecodeName(data[i+1 : j])
+		for _, bad := range pdfUnsafeExact {
+			if name == bad {
+				return true
+			}
+		}
+		for _, bad := range pdfUnsafePrefix {
+			if strings.HasPrefix(name, bad) {
+				return true
+			}
+		}
+		i = j - 1
+	}
+	return false
 }
 
-// PDF pulls literal text from a small PDF. A file with script, launch,
-// embedded-file or encryption markers is refused. Flate streams are inflated
-// only up to max bytes.
+func pdfDelim(c byte) bool {
+	switch c {
+	case 0, '\t', '\n', '\f', '\r', ' ', '(', ')', '<', '>', '[', ']', '{', '}', '/', '%':
+		return true
+	}
+	return false
+}
+
+func pdfDecodeName(raw []byte) string {
+	if bytes.IndexByte(raw, '#') < 0 {
+		return string(raw)
+	}
+	out := make([]byte, 0, len(raw))
+	for i := 0; i < len(raw); i++ {
+		if raw[i] == '#' && i+2 < len(raw) {
+			hi, ok1 := hexVal(raw[i+1])
+			lo, ok2 := hexVal(raw[i+2])
+			if ok1 && ok2 {
+				out = append(out, hi<<4|lo)
+				i += 2
+				continue
+			}
+		}
+		out = append(out, raw[i])
+	}
+	return string(out)
+}
+
+func hexVal(c byte) (byte, bool) {
+	switch {
+	case '0' <= c && c <= '9':
+		return c - '0', true
+	case 'a' <= c && c <= 'f':
+		return c - 'a' + 10, true
+	case 'A' <= c && c <= 'F':
+		return c - 'A' + 10, true
+	}
+	return 0, false
+}
+
+// PDF pulls the text shown by Tj, TJ, ' and " in a small PDF. A file with
+// script, launch, embedded-file or encryption markers is refused. Flate
+// streams are inflated only up to max bytes; other streams (images, fonts)
+// are skipped. Strings are read as single bytes: CID fonts and ToUnicode maps
+// are not interpreted, and a string that is not clean text is dropped.
 func PDF(raw []byte, max int) (string, error) {
 	if max <= 0 {
 		max = DefaultMax
@@ -272,10 +366,8 @@ func PDF(raw []byte, max int) (string, error) {
 	if len(raw) > max {
 		return "", reject("pdf")
 	}
-	for _, bad := range pdfUnsafe {
-		if bytes.Contains(raw, bad) {
-			return "", reject("unsafe pdf")
-		}
+	if pdfUnsafe(raw) {
+		return "", reject("unsafe pdf")
 	}
 	payload := raw
 	if bytes.Contains(raw, []byte("/FlateDecode")) {
@@ -284,13 +376,11 @@ func PDF(raw []byte, max int) (string, error) {
 			return "", err
 		}
 		payload = inflated
-		for _, bad := range pdfUnsafe {
-			if bytes.Contains(payload, bad) {
-				return "", reject("unsafe pdf")
-			}
+		if pdfUnsafe(payload) {
+			return "", reject("unsafe pdf")
 		}
 	}
-	text := pdfLiterals(payload, max)
+	text := pdfText(payload, max)
 	text = strings.TrimSpace(text)
 	if text == "" {
 		return "", reject("empty pdf")
@@ -298,9 +388,14 @@ func PDF(raw []byte, max int) (string, error) {
 	return text, nil
 }
 
+// inflatePDF concatenates every stream that inflates. A stream that does not
+// (an image, a font program, a filter other than Flate) is skipped wherever
+// it appears. The file is refused when streams exist and none inflates, or
+// when the inflated total passes max.
 func inflatePDF(raw []byte, max int) ([]byte, error) {
 	var out bytes.Buffer
 	rest := raw
+	streams := 0
 	for out.Len() < max {
 		start := bytes.Index(rest, []byte("stream"))
 		if start < 0 {
@@ -319,52 +414,253 @@ func inflatePDF(raw []byte, max int) ([]byte, error) {
 		}
 		chunk := rest[:end]
 		rest = rest[end+len("endstream"):]
-		r := flate.NewReader(bytes.NewReader(chunk))
-		n, err := io.Copy(&out, io.LimitReader(r, int64(max-out.Len()+1)))
-		_ = r.Close()
-		if err != nil && out.Len() == 0 {
-			return nil, reject("pdf stream")
+		streams++
+		data, ok, err := inflateStream(chunk, max-out.Len())
+		if err != nil {
+			return nil, err
 		}
-		if n > int64(max) || out.Len() > max {
-			return nil, reject("pdf stream")
+		if ok {
+			out.Write(data)
+			// A separator, so a token cannot run across two streams.
+			out.WriteByte('\n')
 		}
 	}
 	if out.Len() == 0 {
+		if streams > 0 {
+			return nil, reject("pdf stream")
+		}
 		return raw, nil
 	}
 	return out.Bytes(), nil
 }
 
-func pdfLiterals(raw []byte, max int) string {
+// inflateStream inflates one stream as zlib (the PDF FlateDecode format) or,
+// failing that, raw deflate. ok is false when neither decodes. The error is
+// set only when the stream inflates past limit.
+func inflateStream(chunk []byte, limit int) ([]byte, bool, error) {
+	if limit < 0 {
+		limit = 0
+	}
+	read := func(r io.ReadCloser) ([]byte, bool, error) {
+		defer func() { _ = r.Close() }()
+		data, err := io.ReadAll(io.LimitReader(r, int64(limit)+1))
+		if len(data) > limit {
+			return nil, false, reject("pdf stream")
+		}
+		if err != nil {
+			return nil, false, nil
+		}
+		return data, true, nil
+	}
+	if zr, err := zlib.NewReader(bytes.NewReader(chunk)); err == nil {
+		if data, ok, err := read(zr); err != nil || ok {
+			return data, ok, err
+		}
+	}
+	return read(flate.NewReader(bytes.NewReader(chunk)))
+}
+
+// pdfText walks content-stream tokens and writes the strings shown by the
+// text operators: Tj, ' and " write their string operand, TJ writes the
+// strings of its array joined (the numbers between them are kerning). Each
+// operator ends a line. A string that is the operand of any other operator,
+// such as a dictionary value, is not written.
+func pdfText(data []byte, max int) string {
 	var b strings.Builder
-	for i := 0; i < len(raw) && b.Len() < max; i++ {
-		if raw[i] != '(' {
-			continue
+	var operand, arr, lastArr []byte
+	haveOperand, inArr, haveArr := false, false, false
+	emit := func(s []byte) {
+		if len(s) == 0 || b.Len() >= max {
+			return
 		}
-		j := i + 1
-		var lit []byte
-		for j < len(raw) {
-			if raw[j] == '\\' && j+1 < len(raw) {
-				lit = append(lit, raw[j+1])
-				j += 2
-				continue
+		if b.Len()+len(s) > max {
+			cut := max - b.Len()
+			for cut > 0 && !utf8.RuneStart(s[cut]) {
+				cut--
 			}
-			if raw[j] == ')' {
-				break
-			}
-			lit = append(lit, raw[j])
-			j++
+			s = s[:cut]
 		}
-		tail := raw[j:]
-		if j < len(raw) && (bytes.Contains(tail[:min(len(tail), 12)], []byte("Tj")) || bytes.Contains(tail[:min(len(tail), 24)], []byte("TJ"))) {
-			if utf8.Valid(lit) {
-				b.Write(lit)
-				b.WriteByte('\n')
+		b.Write(s)
+		b.WriteByte('\n')
+	}
+	for i := 0; i < len(data) && b.Len() < max; {
+		c := data[i]
+		switch {
+		case c == '(' || (c == '<' && (i+1 >= len(data) || data[i+1] != '<')):
+			var s []byte
+			var n int
+			if c == '(' {
+				s, n = pdfLiteral(data[i:])
+			} else {
+				s, n = pdfHex(data[i:])
 			}
+			i += n
+			if !pdfCleanText(s) {
+				s = nil
+			}
+			if inArr {
+				arr = append(arr, s...)
+			} else {
+				operand, haveOperand = s, true
+			}
+		case c == '<' || c == '>':
+			i++
+		case c == '[':
+			inArr, arr = true, arr[:0]
+			i++
+		case c == ']':
+			if inArr {
+				lastArr, haveArr = append(lastArr[:0], arr...), true
+				inArr = false
+			}
+			i++
+		case c == '%':
+			for i < len(data) && data[i] != '\n' && data[i] != '\r' {
+				i++
+			}
+		case c == '/':
+			i++
+			for i < len(data) && !pdfDelim(data[i]) {
+				i++
+			}
+		case ('a' <= c && c <= 'z') || ('A' <= c && c <= 'Z') || c == '\'' || c == '"':
+			j := i + 1
+			if c != '\'' && c != '"' {
+				for j < len(data) && !pdfDelim(data[j]) {
+					j++
+				}
+			}
+			switch string(data[i:j]) {
+			case "Tj", "'", `"`:
+				if haveOperand {
+					emit(operand)
+				}
+			case "TJ":
+				if haveArr {
+					emit(lastArr)
+				}
+			}
+			if !inArr {
+				operand, haveOperand, haveArr = nil, false, false
+			}
+			i = j
+		default:
+			i++
 		}
-		i = j
 	}
 	return b.String()
+}
+
+// pdfLiteral decodes the literal string at d[0] == '('. It handles balanced
+// nested parentheses, the escapes \n \r \t \b \f \( \) \\, octal \ddd and
+// line continuations. n is the number of bytes consumed.
+func pdfLiteral(d []byte) ([]byte, int) {
+	var lit []byte
+	depth := 1
+	i := 1
+	for i < len(d) {
+		c := d[i]
+		switch c {
+		case '\\':
+			i++
+			if i >= len(d) {
+				return lit, i
+			}
+			e := d[i]
+			switch e {
+			case 'n':
+				lit = append(lit, '\n')
+			case 'r':
+				lit = append(lit, '\r')
+			case 't':
+				lit = append(lit, '\t')
+			case 'b', 'f':
+				// Backspace and form feed carry no text.
+			case '\r':
+				if i+1 < len(d) && d[i+1] == '\n' {
+					i++
+				}
+			case '\n':
+				// Line continuation.
+			case '0', '1', '2', '3', '4', '5', '6', '7':
+				v := int(e - '0')
+				for k := 0; k < 2 && i+1 < len(d) && d[i+1] >= '0' && d[i+1] <= '7'; k++ {
+					i++
+					v = v*8 + int(d[i]-'0')
+				}
+				lit = append(lit, byte(v))
+			default:
+				// \( \) \\ and any unknown escape: the backslash is dropped.
+				lit = append(lit, e)
+			}
+		case '(':
+			depth++
+			lit = append(lit, c)
+		case ')':
+			depth--
+			if depth == 0 {
+				return lit, i + 1
+			}
+			lit = append(lit, c)
+		default:
+			lit = append(lit, c)
+		}
+		i++
+	}
+	return lit, i
+}
+
+// pdfHex decodes the hex string at d[0] == '<'. Whitespace is ignored and an
+// odd final digit is padded with 0. A string holding any other byte decodes
+// to nothing. n is the number of bytes consumed.
+func pdfHex(d []byte) ([]byte, int) {
+	var out []byte
+	var hi byte
+	half, bad := false, false
+	i := 1
+	for ; i < len(d) && d[i] != '>'; i++ {
+		v, ok := hexVal(d[i])
+		if !ok {
+			switch d[i] {
+			case 0, '\t', '\n', '\f', '\r', ' ':
+			default:
+				bad = true
+			}
+			continue
+		}
+		if half {
+			out = append(out, hi<<4|v)
+		} else {
+			hi = v
+		}
+		half = !half
+	}
+	if half {
+		out = append(out, hi<<4)
+	}
+	if i < len(d) {
+		i++
+	}
+	if bad {
+		return nil, i
+	}
+	return out, i
+}
+
+// pdfCleanText reports whether a decoded string is valid UTF-8 without
+// control characters other than tab and line breaks. Glyph ids of CID fonts
+// and binary noise fail and are dropped rather than written as garbage (a NUL
+// would get the whole document rejected downstream).
+func pdfCleanText(s []byte) bool {
+	if !utf8.Valid(s) {
+		return false
+	}
+	for _, c := range s {
+		if (c < 0x20 && c != '\t' && c != '\n' && c != '\r') || c == 0x7f {
+			return false
+		}
+	}
+	return true
 }
 
 func readLimited(r io.Reader, max int) ([]byte, error) {
