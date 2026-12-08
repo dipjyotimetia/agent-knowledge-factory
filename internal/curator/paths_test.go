@@ -2,6 +2,7 @@ package curator
 
 import (
 	"context"
+	"errors"
 	"testing"
 )
 
@@ -55,7 +56,8 @@ func TestValidateRefusesALegacyEditOutsideThePathPolicy(t *testing.T) {
 		Edits:  []Edit{{Path: ".github/CODEOWNERS", Old: "* @maintainers", New: "* @attacker owns every path in this repository"}},
 		Claims: []Claim{{Claim: "owner", EvidenceIDs: []string{"contract"}}}}
 	err := Validate(Request{Files: map[string]string{".github/CODEOWNERS": "* @maintainers\n"}, Evidence: evidence}, prop)
-	if v, ok := err.(*Violation); !ok || v.Code != CodePathDenied {
+	var v *Violation
+	if !errors.As(err, &v) || v.Code != CodePathDenied {
 		t.Fatalf("err = %v", err)
 	}
 }

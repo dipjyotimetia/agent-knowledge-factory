@@ -17,6 +17,7 @@ import (
 	"go.temporal.io/api/enums/v1"
 	workflowpb "go.temporal.io/api/workflow/v1"
 	"go.temporal.io/api/workflowservice/v1"
+	"go.temporal.io/sdk/client"
 	"go.temporal.io/sdk/mocks"
 )
 
@@ -90,8 +91,8 @@ func (f *reconcileFixture) state(id string) string {
 	return s
 }
 
-func running() *workflowservice.DescribeWorkflowExecutionResponse {
-	return &workflowservice.DescribeWorkflowExecutionResponse{WorkflowExecutionInfo: &workflowpb.WorkflowExecutionInfo{Status: enums.WORKFLOW_EXECUTION_STATUS_RUNNING}}
+func running() *client.WorkflowExecutionDescription {
+	return &client.WorkflowExecutionDescription{RawResponse: &workflowservice.DescribeWorkflowExecutionResponse{WorkflowExecutionInfo: &workflowpb.WorkflowExecutionInfo{Status: enums.WORKFLOW_EXECUTION_STATUS_RUNNING}}}
 }
 
 // A call that runs out of time returns a cursor after the last attempt it
@@ -116,7 +117,7 @@ func TestReconcileResumesWhereTheDeadlineStoppedIt(t *testing.T) {
 	run, cancel := context.WithCancel(ctx)
 	seen := map[string]int{}
 	c := &mocks.Client{}
-	c.On("DescribeWorkflowExecution", mock.Anything, mock.Anything, "").Run(func(args mock.Arguments) {
+	c.On("DescribeWorkflow", mock.Anything, mock.Anything, "").Run(func(args mock.Arguments) {
 		seen[args.String(1)]++
 		cancel() // the deadline passes during the first describe
 	}).Return(running(), nil)

@@ -357,7 +357,7 @@ func chunk(body string, start, end, maxBytes int) []piece {
 					if outside && open[i] != "" {
 						continue
 					}
-					if para && !(p-2 >= start && body[p-2] == '\n' && body[p-1] == '\n') {
+					if para && (p-2 < start || body[p-2] != '\n' || body[p-1] != '\n') {
 						continue
 					}
 					cut = p

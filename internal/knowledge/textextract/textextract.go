@@ -955,7 +955,7 @@ func pdfUnpredict(data []byte, p pdfPred) ([]byte, bool) {
 			case 2:
 				x += b
 			case 3:
-				x += byte((int(a) + int(b)) / 2)
+				x += a>>1 + b>>1 + a&b&1 // floor((a+b)/2) without leaving byte
 			case 4:
 				x += paeth(a, b, c)
 			default:
@@ -1164,7 +1164,7 @@ func pdfLiteral(d []byte) ([]byte, int) {
 					i++
 					v = v*8 + int(d[i]-'0')
 				}
-				lit = append(lit, byte(v))
+				lit = append(lit, byte(v&0xff)) // PDF octal escapes are taken modulo 256
 			default:
 				// \( \) \\ and any unknown escape: the backslash is dropped.
 				lit = append(lit, e)

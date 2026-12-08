@@ -120,7 +120,7 @@ func (t AttemptStarter) Reconcile(ctx context.Context, after string) (string, er
 }
 
 func (t AttemptStarter) reconcileOne(ctx context.Context, attempt investigation.LiveAttempt) error {
-	desc, err := t.Client.DescribeWorkflowExecution(ctx, investigation.WorkflowID(attempt.Input), "")
+	desc, err := t.Client.DescribeWorkflow(ctx, investigation.WorkflowID(attempt.Input), "")
 	var missing *serviceerror.NotFound
 	switch {
 	case errors.As(err, &missing):
@@ -128,7 +128,7 @@ func (t AttemptStarter) reconcileOne(ctx context.Context, attempt investigation.
 	case err != nil:
 		return err
 	}
-	switch desc.GetWorkflowExecutionInfo().GetStatus() {
+	switch desc.RawResponse.GetWorkflowExecutionInfo().GetStatus() {
 	case enums.WORKFLOW_EXECUTION_STATUS_FAILED, enums.WORKFLOW_EXECUTION_STATUS_TIMED_OUT, enums.WORKFLOW_EXECUTION_STATUS_COMPLETED:
 		return t.Store.EndDispatch(ctx, attempt, "failed")
 	case enums.WORKFLOW_EXECUTION_STATUS_CANCELED, enums.WORKFLOW_EXECUTION_STATUS_TERMINATED:

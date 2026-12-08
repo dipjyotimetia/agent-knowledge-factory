@@ -11,7 +11,7 @@ import (
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/storage/postgres"
 )
 
-func listURIs(t *testing.T, ctx context.Context, p *retrieval.Public, ws string) string {
+func listURIs(ctx context.Context, t *testing.T, p *retrieval.Public, ws string) string {
 	t.Helper()
 	page, err := p.List(ctx, ws, retrieval.ListRequest{})
 	if err != nil {
@@ -38,7 +38,7 @@ func TestListHidesWhatEveryReadHides(t *testing.T) {
 	p := retrieval.NewPublic(r.reader(retrieval.DefaultConfig()), r.engine(retrieval.ModeSections))
 	bg := context.Background()
 	all := "kb://t/bad,kb://t/good,kb://t/wikipage,kb://t/zeta"
-	if got := listURIs(t, bg, p, r.ws); got != all {
+	if got := listURIs(bg, t, p, r.ws); got != all {
 		t.Fatalf("baseline: %s", got)
 	}
 	if n := r.count(`SELECT count(*) FROM query_logs WHERE workspace_id=$1 AND operation='list' AND query_redacted='[list]' AND cardinality(item_uris)=4`, r.ws); n != 1 {
@@ -54,23 +54,23 @@ func TestListHidesWhatEveryReadHides(t *testing.T) {
 		ON CONFLICT (workspace_id,source_id,location) DO UPDATE SET authz_tags='{group:finance}'`, r.ws)
 	tagged := postgres.WithAuthzTags(bg, []string{"group:finance"})
 	for name, ctx := range map[string]context.Context{"untagged": bg, "wrong tag": postgres.WithAuthzTags(bg, []string{"group:hr"})} {
-		if got := listURIs(t, ctx, p, r.ws); strings.Contains(got, "wikipage") {
+		if got := listURIs(ctx, t, p, r.ws); strings.Contains(got, "wikipage") {
 			t.Fatalf("%s caller listed a tagged object: %s", name, got)
 		}
 	}
-	if got := listURIs(t, tagged, p, r.ws); got != all {
+	if got := listURIs(tagged, t, p, r.ws); got != all {
 		t.Fatalf("tagged caller: %s", got)
 	}
 
 	r.exec(`UPDATE knowledge_items SET item_type='data-access',
 		metadata = metadata || '{"data_access":{"classification":"workspace-shareable","scope":"workspace"},"data_access_expires_at":"2000-01-01T00:00:00Z"}'::jsonb
 		WHERE workspace_id=$1 AND uri='kb://t/zeta'`, r.ws)
-	if got := listURIs(t, tagged, p, r.ws); strings.Contains(got, "zeta") {
+	if got := listURIs(tagged, t, p, r.ws); strings.Contains(got, "zeta") {
 		t.Fatalf("an expired contract was listed: %s", got)
 	}
 	r.exec(`UPDATE knowledge_items SET metadata = jsonb_set(metadata,'{lifecycle,serve_until}','"2001-01-01T00:00:00Z"')
 		WHERE workspace_id=$1 AND uri='kb://t/good' AND metadata ? 'lifecycle'`, r.ws)
-	if got := listURIs(t, tagged, p, r.ws); got != "kb://t/bad,kb://t/wikipage" {
+	if got := listURIs(tagged, t, p, r.ws); got != "kb://t/bad,kb://t/wikipage" {
 		t.Fatalf("a lifecycle past serve_until was listed: %s", got)
 	}
 
@@ -110,7 +110,7 @@ func TestListSkipsDraftsAndCandidatesAndMarksStale(t *testing.T) {
 		t.Fatal("the stale item is missing")
 	}
 	r.candidate(r.stager(), map[string]string{"cand.md": page("Candidate ledger", owned, "Candidate only.")})
-	if got := listURIs(t, context.Background(), p, r.ws); strings.Contains(got, "cand") {
+	if got := listURIs(context.Background(), t, p, r.ws); strings.Contains(got, "cand") {
 		t.Fatalf("a staged candidate was listed: %s", got)
 	}
 }

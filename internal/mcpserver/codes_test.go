@@ -172,7 +172,7 @@ func TestResourceReadIsMarkedUntrusted(t *testing.T) {
 func TestListToolsOverRealDatabase(t *testing.T) {
 	d := newDBRig(t)
 	d.reindex(d.wsA, "a1b2c3d", dbTree())
-	a, a2 := d.rig.connect(d.rig.token("agent-a")), d.rig.connect(d.rig.token("agent-a2"))
+	a, a2 := d.connect(d.token("agent-a")), d.connect(d.token("agent-a2"))
 
 	res, err := callTool(t, a, "knowledge.list", map[string]any{"limit": 1})
 	if err != nil || res.IsError {

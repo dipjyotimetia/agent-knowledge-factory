@@ -64,10 +64,15 @@ func serverError(text string) bool {
 	return ok && serverCodes[code]
 }
 
+// codeResourceNotFound is MCP's resource-not-found code (-32002). The SDK
+// deprecated its constant, but sdk/go/akf and existing clients read this code,
+// so the wire value stays.
+const codeResourceNotFound = -32002
+
 // resourceNotFound is a missing (or invisible) resource. Unlike
 // mcp.ResourceNotFoundError it carries no data: the URI is the caller's.
 func resourceNotFound() error {
-	return &jsonrpc.Error{Code: mcp.CodeResourceNotFound, Message: resourceNotFoundText}
+	return &jsonrpc.Error{Code: codeResourceNotFound, Message: resourceNotFoundText}
 }
 
 // redactSchemaErrors rewrites, before either transport sees it, a tool result
@@ -180,7 +185,9 @@ func (c redactingConn) Write(ctx context.Context, msg jsonrpc.Message) error {
 // server's, or the library's fixed ones, after redactSchemaErrors) and an
 // error the server wrote; anything else is the library wrapping caller input.
 func redactRPCError(err error) error {
-	if _, ok := err.(*jsonrpc.Error); ok {
+	// Only an unwrapped wire error is kept: a wrapper's text may hold caller
+	// input, so a wrapped one is handled below.
+	if _, ok := err.(*jsonrpc.Error); ok { //nolint:errorlint // deliberate: see comment above
 		return err
 	}
 	if serverError(err.Error()) {
@@ -204,25 +211,27 @@ func redactRPCError(err error) error {
 // own answer quotes the whole params object. initialize leaves capabilities
 // out: the library decodes them into an unexported type.
 var paramsDecoders = map[string]func([]byte) error{
-	"tools/call":                       decodeParams[mcp.CallToolParamsRaw],
-	"resources/read":                   decodeParams[mcp.ReadResourceParams],
-	"initialize":                       decodeParams[initializeWithoutCapabilities],
-	"ping":                             decodeParams[mcp.PingParams],
-	"server/discover":                  decodeParams[mcp.DiscoverParams],
-	"tools/list":                       decodeParams[mcp.ListToolsParams],
-	"resources/list":                   decodeParams[mcp.ListResourcesParams],
-	"resources/templates/list":         decodeParams[mcp.ListResourceTemplatesParams],
-	"resources/subscribe":              decodeParams[mcp.SubscribeParams],
-	"resources/unsubscribe":            decodeParams[mcp.UnsubscribeParams],
-	"subscriptions/listen":             decodeParams[mcp.SubscriptionsListenParams],
-	"prompts/list":                     decodeParams[mcp.ListPromptsParams],
-	"prompts/get":                      decodeParams[mcp.GetPromptParams],
-	"completion/complete":              decodeParams[mcp.CompleteParams],
-	"logging/setLevel":                 decodeParams[mcp.SetLoggingLevelParams],
+	"tools/call":               decodeParams[mcp.CallToolParamsRaw],
+	"resources/read":           decodeParams[mcp.ReadResourceParams],
+	"initialize":               decodeParams[initializeWithoutCapabilities],
+	"ping":                     decodeParams[mcp.PingParams],
+	"server/discover":          decodeParams[mcp.DiscoverParams],
+	"tools/list":               decodeParams[mcp.ListToolsParams],
+	"resources/list":           decodeParams[mcp.ListResourcesParams],
+	"resources/templates/list": decodeParams[mcp.ListResourceTemplatesParams],
+	"resources/subscribe":      decodeParams[mcp.SubscribeParams],
+	"resources/unsubscribe":    decodeParams[mcp.UnsubscribeParams],
+	"subscriptions/listen":     decodeParams[mcp.SubscriptionsListenParams],
+	"prompts/list":             decodeParams[mcp.ListPromptsParams],
+	"prompts/get":              decodeParams[mcp.GetPromptParams],
+	"completion/complete":      decodeParams[mcp.CompleteParams],
+	// The SDK still answers these deprecated methods during the deprecation
+	// window, so their params are checked like any other.
+	"logging/setLevel":                 decodeParams[mcp.SetLoggingLevelParams], //nolint:staticcheck // SA1019: method still served; see comment above
 	"notifications/initialized":        decodeParams[mcp.InitializedParams],
 	"notifications/cancelled":          decodeParams[mcp.CancelledParams],
 	"notifications/progress":           decodeParams[mcp.ProgressNotificationParams],
-	"notifications/roots/list_changed": decodeParams[mcp.RootsListChangedParams],
+	"notifications/roots/list_changed": decodeParams[mcp.RootsListChangedParams], //nolint:staticcheck // SA1019: method still served; see comment above
 }
 
 type initializeWithoutCapabilities struct {

@@ -16,6 +16,7 @@ import (
 	"go.temporal.io/api/serviceerror"
 	workflowpb "go.temporal.io/api/workflow/v1"
 	"go.temporal.io/api/workflowservice/v1"
+	"go.temporal.io/sdk/client"
 	"go.temporal.io/sdk/mocks"
 )
 
@@ -67,15 +68,15 @@ func TestReconcileEndsAttemptsWhoseWorkflowClosed(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	describe := func(status enums.WorkflowExecutionStatus) *workflowservice.DescribeWorkflowExecutionResponse {
-		return &workflowservice.DescribeWorkflowExecutionResponse{WorkflowExecutionInfo: &workflowpb.WorkflowExecutionInfo{Status: status}}
+	describe := func(status enums.WorkflowExecutionStatus) *client.WorkflowExecutionDescription {
+		return &client.WorkflowExecutionDescription{RawResponse: &workflowservice.DescribeWorkflowExecutionResponse{WorkflowExecutionInfo: &workflowpb.WorkflowExecutionInfo{Status: status}}}
 	}
 	// One describe fails, one workflow was terminated, and one is unknown to
 	// Temporal. Reconcile handles every attempt and reports the failure.
 	c := &mocks.Client{}
-	c.On("DescribeWorkflowExecution", mock.Anything, investigation.WorkflowID(starts[0]), "").Return(nil, serviceerror.NewUnavailable("down"))
-	c.On("DescribeWorkflowExecution", mock.Anything, investigation.WorkflowID(starts[1]), "").Return(describe(enums.WORKFLOW_EXECUTION_STATUS_TERMINATED), nil)
-	c.On("DescribeWorkflowExecution", mock.Anything, investigation.WorkflowID(starts[2]), "").Return(nil, serviceerror.NewNotFound("gone"))
+	c.On("DescribeWorkflow", mock.Anything, investigation.WorkflowID(starts[0]), "").Return(nil, serviceerror.NewUnavailable("down"))
+	c.On("DescribeWorkflow", mock.Anything, investigation.WorkflowID(starts[1]), "").Return(describe(enums.WORKFLOW_EXECUTION_STATUS_TERMINATED), nil)
+	c.On("DescribeWorkflow", mock.Anything, investigation.WorkflowID(starts[2]), "").Return(nil, serviceerror.NewNotFound("gone"))
 	byID := map[string]investigation.Input{}
 	for _, in := range starts {
 		byID[in.AttemptID] = in
@@ -119,7 +120,7 @@ func TestReconcileEndsAttemptsWhoseWorkflowClosed(t *testing.T) {
 		t.Fatal(err)
 	}
 	c2 := &mocks.Client{}
-	c2.On("DescribeWorkflowExecution", mock.Anything, investigation.WorkflowID(starts[0]), "").Return(describe(enums.WORKFLOW_EXECUTION_STATUS_RUNNING), nil)
+	c2.On("DescribeWorkflow", mock.Anything, investigation.WorkflowID(starts[0]), "").Return(describe(enums.WORKFLOW_EXECUTION_STATUS_RUNNING), nil)
 	if _, err := (AttemptStarter{Client: c2, Store: changed}).Reconcile(ctx, ""); err != nil {
 		t.Fatal(err)
 	}
