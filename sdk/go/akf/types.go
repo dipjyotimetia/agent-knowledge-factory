@@ -127,6 +127,11 @@ type Citation struct {
 	SectionID  string `json:"section_id"`
 	ByteStart  int    `json:"byte_start"`
 	ByteEnd    int    `json:"byte_end"`
+	// EdgeKind and SeedURI are set only for an item with reason related
+	// (graph expansion): the kind of the knowledge edge that led to it and
+	// the matched item it was reached from.
+	EdgeKind string `json:"edge_kind,omitempty"`
+	SeedURI  string `json:"seed_uri,omitempty"`
 }
 
 // ContextItem is one section of approved text with its provenance.

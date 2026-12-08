@@ -130,6 +130,10 @@ type SectionPool struct {
 	Hits      []SectionHit
 	Saturated bool
 	Conflicts []Conflict
+	// EdgesIndexed is set by a neighbours read when the revision has at least
+	// one knowledge edge. A revision indexed before edges existed has none,
+	// and expansion then reports graph-index-incomplete.
+	EdgesIndexed bool
 }
 
 const caveatHeadings = `(caveat|limitation|warning|exception|known issue|do not|must not|deprecat)`
@@ -369,6 +373,11 @@ func (s *Service) sectionPool(ctx context.Context, scope readScope, q SectionQue
 		if neighbours {
 			if len(uris) == 0 || len(kinds) == 0 {
 				return nil
+			}
+			if err := tx.QueryRow(ctx, readScopeSQL+`SELECT EXISTS (SELECT 1 FROM knowledge_items ki
+				JOIN knowledge_edges e ON (e.workspace_id, e.knowledge_item_id) = (ki.workspace_id, ki.id), scope
+				WHERE ki.workspace_id = $1 AND ki.git_sha = scope.sha)`, scope.args()...).Scan(&pool.EdgesIndexed); err != nil {
+				return err
 			}
 			if _, err := tx.Exec(ctx, `SELECT set_config('statement_timeout', $1, true)`, neighbourTimeout); err != nil {
 				return err

@@ -24,6 +24,7 @@ import (
 	"strings"
 
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/index"
+	"github.com/dipjyotimetia/agent-knowledge-factory/internal/knowledge/graph"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/knowledge/sections"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/storage/postgres"
 )
@@ -105,6 +106,85 @@ type Config struct {
 	// digest does not change. Changing it needs a reindex: the next
 	// publication rebuilds the release (docs/runbooks/retrieval.md).
 	TextSearchConfig string `json:"text_search_config,omitempty"`
+	// Graph is graph expansion of context assembly (ADR 0024). It is off at
+	// its zero value and then left out of Config.Digest, so a configuration
+	// without it keeps the digest it always had. RankingVersion is not bumped
+	// for it: the graph block is what tells the two rankings apart.
+	Graph GraphConfig `json:"graph,omitzero"`
+}
+
+// GraphConfig is graph expansion of context assembly (ADR 0024). Weight 0 is
+// off, and then every other field must be zero too.
+type GraphConfig struct {
+	// Weight scales a neighbour's edge score: 0..10, 0 = off.
+	Weight float64 `json:"weight,omitempty"`
+	// Depth is the number of hops: 1 (the default), or 2, which needs its
+	// own benchmark result before it is turned on.
+	Depth int `json:"depth,omitempty"`
+	// Kinds is the weight of each edge kind followed, 0..1. Empty is
+	// DefaultGraphKinds. A kind not listed is not followed. Supersedes is
+	// never followed and is refused.
+	Kinds map[string]float64 `json:"kinds,omitempty"`
+	// MaxRelated bounds the related items one bundle takes, 0..8. Zero is
+	// no bound beyond the bundle's own (maxContextSections).
+	MaxRelated int `json:"max_related,omitempty"`
+}
+
+// IsZero reports whether expansion is off. It is what keeps the block out of
+// Config.Digest.
+func (g GraphConfig) IsZero() bool {
+	return g.Weight == 0 && g.Depth == 0 && len(g.Kinds) == 0 && g.MaxRelated == 0
+}
+
+// DefaultGraphKinds are the kind weights used when Kinds is empty. They were
+// fixed before the relational benchmark was run: shares-entity is weighed at
+// half because an entity is a looser relation than a link a reviewer wrote.
+func DefaultGraphKinds() map[string]float64 {
+	return map[string]float64{graph.KindLinksTo: 1, graph.KindImplements: 1, graph.KindReads: 1, graph.KindSharesEntity: 0.5}
+}
+
+func (g GraphConfig) on() bool { return g.Weight > 0 }
+
+func (g GraphConfig) kinds() map[string]float64 {
+	if len(g.Kinds) == 0 {
+		return DefaultGraphKinds()
+	}
+	return g.Kinds
+}
+
+func (g GraphConfig) depth() int {
+	if g.Depth == 2 {
+		return 2
+	}
+	return 1
+}
+
+// validate checks the graph block against the mode it serves.
+func (g GraphConfig) validate(mode Mode) error {
+	if g.IsZero() {
+		return nil
+	}
+	if !(g.Weight > 0 && g.Weight <= 10) {
+		return errors.New("graph weight must be 0..10, and above 0 when any graph setting is given")
+	}
+	if mode == ModeLexical {
+		return errors.New("graph expansion needs the sections, vector or hybrid-rrf mode: lexical mode has no section to expand from")
+	}
+	if g.Depth < 0 || g.Depth > 2 {
+		return errors.New("graph depth must be 1 or 2")
+	}
+	for k, v := range g.Kinds {
+		if !graph.ValidKind(k) || k == graph.KindSupersedes {
+			return errors.New("graph kinds must be links-to, implements, reads or shares-entity")
+		}
+		if !(v >= 0 && v <= 1) {
+			return errors.New("graph kind weights must be 0..1")
+		}
+	}
+	if g.MaxRelated < 0 || g.MaxRelated > maxContextSections {
+		return fmt.Errorf("graph max related must be 0..%d", maxContextSections)
+	}
+	return nil
 }
 
 // DefaultConfig is the default: full-text search, unchanged.
@@ -158,7 +238,7 @@ func (c Config) Validate() error {
 	if !(c.VectorMinCosine >= -1 && c.VectorMinCosine <= 1) || c.VectorScanCap < 1 || c.VectorScanCap > 5000 {
 		return errors.New("vector bounds are invalid")
 	}
-	return nil
+	return c.Graph.validate(c.Mode)
 }
 
 // Digest is a SHA-256 over the canonical configuration and the ranking
@@ -194,6 +274,10 @@ func (c Config) ID() string {
 //	SEARCH_TEXT_SEARCH_CONFIG  retrieval.text_search_config (default english)
 //	SEARCH_FRESHNESS_WEIGHT    0..10, default 0
 //	SEARCH_AUTHORITY_WEIGHT    0..10, default 0
+//	SEARCH_GRAPH_WEIGHT        0..10, default 0 (graph expansion off)
+//	SEARCH_GRAPH_DEPTH         1 (default) or 2
+//	SEARCH_GRAPH_KINDS         kind=weight list, e.g. "links-to=1,reads=0.5"
+//	SEARCH_GRAPH_MAX_RELATED   0..8, default 0 (no extra bound)
 func FromEnv(getenv func(string) string) (Config, error) {
 	cfg := DefaultConfig()
 	switch raw := strings.ToLower(strings.TrimSpace(getenv("SEARCH_MODE"))); raw {
@@ -237,10 +321,61 @@ func FromEnv(getenv func(string) string) (Config, error) {
 			*w.dst = f
 		}
 	}
+	if err := graphFromEnv(getenv, &cfg.Graph); err != nil {
+		return Config{}, err
+	}
 	if err := cfg.Validate(); err != nil {
 		return Config{}, err
 	}
 	return cfg, nil
+}
+
+// graphFromEnv reads the SEARCH_GRAPH_* variables. A value that does not
+// parse is an error, never a silent default.
+func graphFromEnv(getenv func(string) string, g *GraphConfig) error {
+	if raw := strings.TrimSpace(getenv("SEARCH_GRAPH_WEIGHT")); raw != "" {
+		f, err := strconv.ParseFloat(raw, 64)
+		if err != nil {
+			return fmt.Errorf("SEARCH_GRAPH_WEIGHT: %w", err)
+		}
+		g.Weight = f
+	}
+	for _, v := range []struct {
+		name string
+		dst  *int
+	}{{"SEARCH_GRAPH_DEPTH", &g.Depth}, {"SEARCH_GRAPH_MAX_RELATED", &g.MaxRelated}} {
+		if raw := strings.TrimSpace(getenv(v.name)); raw != "" {
+			n, err := strconv.Atoi(raw)
+			if err != nil {
+				return fmt.Errorf("%s: %w", v.name, err)
+			}
+			*v.dst = n
+		}
+	}
+	raw := strings.TrimSpace(getenv("SEARCH_GRAPH_KINDS"))
+	if raw == "" {
+		return nil
+	}
+	g.Kinds = map[string]float64{}
+	for part := range strings.SplitSeq(raw, ",") {
+		name, weight, found := strings.Cut(strings.TrimSpace(part), "=")
+		name = strings.ToLower(strings.TrimSpace(name))
+		if name == "" {
+			return errors.New("SEARCH_GRAPH_KINDS: empty kind")
+		}
+		if _, dup := g.Kinds[name]; dup {
+			return errors.New("SEARCH_GRAPH_KINDS: a kind is listed twice")
+		}
+		f := 1.0
+		if found {
+			var err error
+			if f, err = strconv.ParseFloat(strings.TrimSpace(weight), 64); err != nil {
+				return fmt.Errorf("SEARCH_GRAPH_KINDS: %w", err)
+			}
+		}
+		g.Kinds[name] = f
+	}
+	return nil
 }
 
 // Apply installs the settings the index service owns. It must be called on the

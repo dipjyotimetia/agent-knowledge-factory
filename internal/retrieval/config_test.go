@@ -136,3 +136,59 @@ func TestTokensIsConservative(t *testing.T) {
 		}
 	}
 }
+
+// ADR 0024: graph expansion is configured by SEARCH_GRAPH_*, refused in
+// lexical mode, and validated like every other weight. At zero it is left out
+// of the digest; set, it joins it, without a RankingVersion bump.
+func TestGraphConfigEnvironmentValidationAndDigest(t *testing.T) {
+	cfg, err := FromEnv(env(map[string]string{"SEARCH_MODE": "sections", "SEARCH_GRAPH_WEIGHT": "0.5", "SEARCH_GRAPH_DEPTH": "1",
+		"SEARCH_GRAPH_KINDS": "links-to=1, reads=0.5,shares-entity", "SEARCH_GRAPH_MAX_RELATED": "3"}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := GraphConfig{Weight: 0.5, Depth: 1, Kinds: map[string]float64{"links-to": 1, "reads": 0.5, "shares-entity": 1}, MaxRelated: 3}
+	if cfg.Graph.Weight != want.Weight || cfg.Graph.Depth != 1 || cfg.Graph.MaxRelated != 3 || len(cfg.Graph.Kinds) != 3 ||
+		cfg.Graph.Kinds["reads"] != 0.5 || cfg.Graph.Kinds["shares-entity"] != 1 {
+		t.Fatalf("graph = %+v", cfg.Graph)
+	}
+	off := DefaultConfig()
+	off.Mode = ModeSections
+	if cfg.Digest() == off.Digest() {
+		t.Fatal("an expansion setting did not change the digest")
+	}
+	if !strings.Contains(cfg.ID(), RankingVersion) || RankingVersion != "kf34-sections-v1" {
+		t.Fatal("RankingVersion was bumped")
+	}
+	// A zero block is the configuration without one.
+	zero := off
+	zero.Graph = GraphConfig{Kinds: map[string]float64{}}
+	if zero.Digest() != off.Digest() {
+		t.Fatal("an empty graph block changed the digest")
+	}
+	for _, bad := range []map[string]string{
+		{"SEARCH_GRAPH_WEIGHT": "1"}, // lexical mode
+		{"SEARCH_MODE": "sections", "SEARCH_GRAPH_WEIGHT": "NaN"},
+		{"SEARCH_MODE": "sections", "SEARCH_GRAPH_WEIGHT": "11"},
+		{"SEARCH_MODE": "sections", "SEARCH_GRAPH_WEIGHT": "-1"},
+		{"SEARCH_MODE": "sections", "SEARCH_GRAPH_WEIGHT": "x"},
+		{"SEARCH_MODE": "sections", "SEARCH_GRAPH_WEIGHT": "1", "SEARCH_GRAPH_DEPTH": "3"},
+		{"SEARCH_MODE": "sections", "SEARCH_GRAPH_WEIGHT": "1", "SEARCH_GRAPH_DEPTH": "two"},
+		{"SEARCH_MODE": "sections", "SEARCH_GRAPH_WEIGHT": "1", "SEARCH_GRAPH_KINDS": "related"},
+		{"SEARCH_MODE": "sections", "SEARCH_GRAPH_WEIGHT": "1", "SEARCH_GRAPH_KINDS": "supersedes"},
+		{"SEARCH_MODE": "sections", "SEARCH_GRAPH_WEIGHT": "1", "SEARCH_GRAPH_KINDS": "reads=2"},
+		{"SEARCH_MODE": "sections", "SEARCH_GRAPH_WEIGHT": "1", "SEARCH_GRAPH_KINDS": "reads=NaN"},
+		{"SEARCH_MODE": "sections", "SEARCH_GRAPH_WEIGHT": "1", "SEARCH_GRAPH_KINDS": "reads,reads"},
+		{"SEARCH_MODE": "sections", "SEARCH_GRAPH_WEIGHT": "1", "SEARCH_GRAPH_KINDS": ",reads"},
+		{"SEARCH_MODE": "sections", "SEARCH_GRAPH_WEIGHT": "1", "SEARCH_GRAPH_MAX_RELATED": "9"},
+		{"SEARCH_MODE": "sections", "SEARCH_GRAPH_DEPTH": "1"}, // a setting without a weight
+	} {
+		if _, err := FromEnv(env(bad)); err == nil {
+			t.Fatalf("accepted %v", bad)
+		}
+	}
+	for _, m := range []string{"vector", "hybrid-rrf"} {
+		if _, err := FromEnv(env(map[string]string{"SEARCH_MODE": m, "SEARCH_GRAPH_WEIGHT": "1"})); err != nil {
+			t.Fatalf("%s: %v", m, err)
+		}
+	}
+}
