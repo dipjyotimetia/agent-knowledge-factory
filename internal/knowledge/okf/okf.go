@@ -84,6 +84,10 @@ func (b *Bundle) Conformant() bool {
 }
 
 // Concept is one OKF document. Index and log files are never concepts.
+//
+// Stale is the stale_after decision at load time. StaleAfter is the parsed
+// instant (zero when absent or malformed), so a reader can decide staleness at
+// read time with its own clock.
 type Concept struct {
 	ID             string
 	Path           string
@@ -95,9 +99,6 @@ type Concept struct {
 	StatusUnknown  bool
 	TrustTier      string
 	SupersededBy   string
-	// Stale is the stale_after decision at load time. StaleAfter is the
-	// parsed instant (zero when absent or malformed), so a reader can decide
-	// staleness at read time with its own clock.
 	Stale          bool
 	StaleAfter     time.Time
 	StaleMalformed bool
