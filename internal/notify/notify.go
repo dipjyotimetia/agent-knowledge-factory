@@ -36,9 +36,12 @@ import (
 // Event is the only event type.
 const Event = "release.published"
 
+// claimBatch bounds one tick's serial deliveries so that, at requestTimeout
+// each, they finish well inside claimLease. A claim that outlived its lease
+// could be claimed and delivered again by another worker replica.
 const (
 	maxResponseBytes = 64 << 10
-	claimBatch       = 20
+	claimBatch       = 8
 	claimLease       = 2 * time.Minute
 	fanOutWindow     = "7 days"
 	retainWindow     = "30 days"
