@@ -34,6 +34,9 @@ CREATE TABLE gap_reports (
     knowledge_refs TEXT[] NOT NULL DEFAULT '{}',
     evidence_refs TEXT[] NOT NULL DEFAULT '{}',
     trace_ref TEXT,
+    -- The reporter's optional structured edit ({path, old, new}). Untrusted:
+    -- the curator applies it only when pinned evidence grounds it.
+    suggested_edit JSONB,
     client_event_id TEXT NOT NULL,
     reported_severity TEXT NOT NULL DEFAULT '',
     state TEXT NOT NULL,

@@ -200,5 +200,26 @@ func ValidateReport(report GapReport) error {
 	if len(report.EvidenceRefs) > 20 {
 		return reportError("evidence_refs", ReasonTooMany)
 	}
+	if edit := report.Suggested; edit != nil {
+		for _, f := range []struct {
+			name, value string
+			max         int
+		}{
+			{"suggested_edit.path", edit.Path, MaxSuggestedPath},
+			{"suggested_edit.old", edit.Old, MaxSuggestedText},
+			{"suggested_edit.new", edit.New, MaxSuggestedText},
+		} {
+			if len(f.value) > f.max {
+				return reportError(f.name, ReasonTooLong)
+			}
+		}
+	}
 	return nil
 }
+
+// Bounds of a suggested edit, in bytes. The edit is stored with the gap and
+// read by the curator, so it is bounded like the other free-text fields.
+const (
+	MaxSuggestedPath = 512
+	MaxSuggestedText = 8000
+)
