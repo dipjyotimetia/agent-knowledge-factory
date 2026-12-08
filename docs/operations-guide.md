@@ -237,6 +237,8 @@ export TEMPORAL_TLS_SERVER_NAME=<frontend-name>
 
 `TEMPORAL_TLS_CERT` and `TEMPORAL_TLS_KEY` must both be set or both be empty. Those values are file paths. `TEMPORAL_TLS_CA` is a PEM file of CA certificates. `TEMPORAL_TLS_SERVER_NAME` is the TLS server name. `factoryd`, `kfactory`, and `factory-worker` share this dial. factoryd dials at start when `TEMPORAL_ADDRESS` is set and exits if it cannot; without it, reviewer actions answer 503. The Helm chart sets the same Temporal variables on both Deployments (`temporal.*`).
 
+Outside `AKF_DEV`, factoryd refuses to start when `AKF_DATABASE_URL` is empty, `workspace.workspace_id` is empty, or a token's `token_env` is unset. The worker and `kfactory`, which load the same file, only warn about an unset `token_env`.
+
 Run one `factory-worker` (or more) against the same task queue, with `AKF_DATABASE_URL`, `AKF_CONFIG`, and the GitHub App environment set. The worker exits if `workspace.knowledge_owner` or `workspace.knowledge_repo` is empty.
 
 #### Worker startup and replicas
@@ -324,7 +326,7 @@ Process environment overrides the YAML file passed with `-config`, `--config`, o
 | `AKF_HEALTH_ADDR` | Worker only. Address of a listener that serves `/healthz` and `/readyz` and nothing else, for Kubernetes probes. It exposes no counters, so it needs no token. `/readyz` is 503 until the worker has reached Postgres, the branch ruleset check and Temporal | unset | `:8081` |
 | `AKF_STARTUP_RETRY_TIMEOUT` | Worker only. Total time to keep retrying an unreachable Postgres, GitHub or Temporal at startup (backoff 1s doubling to 1m) before exiting. Empty or `0` retries until the process is stopped. Invalid configuration still exits at once | unset | `30m` |
 | `AKF_HTTP_READ_TIMEOUT` | HTTP server read timeout | `30s` | `30s` |
-| `AKF_HTTP_REQUEST_TIMEOUT` | Handler deadline for protected `/v1` routes. The body is `{"code":"timeout"}` | `30s` | `30s` |
+| `AKF_HTTP_REQUEST_TIMEOUT` | Handler deadline for protected `/v1` routes (503 `timeout`). The server's write timeout is the longest of this and `mcp.http.request_timeout` plus 10s (off when this is 0), and shutdown drains in-flight requests for that longest timeout plus 5s: set the pod's termination grace period above it | `30s` | `30s` |
 | `AKF_GITHUB_TIMEOUT` | HTTP timeout for GitHub App and API calls | `30s` | `30s` |
 | `AKF_GITHUB_MAX_RETRIES` | Retries of an idempotent GitHub GET after a network error, a 5xx or a rate limit, 0 to 10. `0` disables. Writes are never retried | `3` | `3` |
 | `AKF_GITHUB_MAX_RETRY_WAIT` | Longest single wait for `Retry-After` or `x-ratelimit-reset`. A longer wait is not taken: the call fails and the durable operation retries later | `1m` | `1m` |
@@ -466,7 +468,7 @@ File: path in `AKF_CONFIG`. Sample: `examples/banking/config.yaml`.
 | `execution_replay.seed_policy` | `none`, `per-trial` or `fixed:<n>`. Recorded in the receipt. A provider without seed support is reported as not reproducible. | `none` |
 | `execution_replay.require_proof` | A gap is verified only by execution proof, so a gap with no explicit link stays published. | `false` |
 | `traces.operator_actor_id`, `traces.run_owners` | Also used by `kfactory experience import` for the audited operator and delegated run owners. | empty |
-| `tokens[].actor_id` | Stable non-secret actor. Required to submit or read experience. `detector` is reserved for the discovery detector and is refused. | empty |
+| `tokens[].actor_id` | Stable non-secret actor. Required for an agent to submit or read experience and to report or read gaps (403 `actor_required` otherwise; config load warns). `detector` is reserved for the discovery detector and is refused. | empty |
 | `review.escalate_after` | Review SLA. A curator pull request still in review this long (at least `1h`) is escalated once: audit event, and the reviewers below are requested. Never closes or merges. See [Review SLA](runbooks/review-sla.md). | off |
 | `review.reviewers`, `review.team_reviewers` | GitHub logins and team slugs requested at escalation (15 in total). Need `escalate_after`. | none |
 | `notifications.webhooks[]` | `name` (lowercase id), `url` (https), `secret` (`env:NAME`). Signed release notifications. See [Release notifications](runbooks/release-notifications.md). | off |
@@ -572,9 +574,13 @@ Tools (`internal/mcpserver/server.go`):
 | `knowledge.get` | `uri`, optional `revision`, optional `workspace_id` | One approved item from the active release. A `revision`, when set, must equal the active release SHA, otherwise the item is not found. |
 | `knowledge.report_gap` | a gap report object | Stores the gap. Does not change knowledge. Queues an investigation attempt for the canonical gap in the durable queue, unless `AKF_PAUSE_INTAKE=1`. The worker dispatches it to Temporal (`InvestigateGapWorkflow`). |
 | `knowledge.submit_feedback` | `knowledge_uri` (a `kb://` URI), `revision` (a published release), `observation` (at most 4 KiB), optional `agent_run_id`, optional `source_event_id` (idempotency key), optional hints `kind`, `scope`, `scope_id`, `valid_until`, optional `workspace_id` | Stores an observation, never evidence. The reply is only your own acknowledgement (`id`, `status`, `duplicate`). The actor and role are the process binding, and a field that names either is refused. See [Human feedback](#human-feedback-kf-29). |
-| `knowledge.get_gap_status` | `gap_id`, optional `workspace_id` | Returns the gap record and `state`, only for a gap this credential's actor filed. Another actor's gap answers `gap not found`, as over HTTP. |
+| `knowledge.get_gap_status` | `gap_id`, optional `workspace_id` | Returns the gap record and `state`, with `created_at`, `updated_at` and, when recorded, `reason_code`, `pull_request` and the verifying `release`. Only for a gap this credential's actor filed. Another actor's gap and a malformed id answer `not_found: gap not found`, as over HTTP. |
+| `knowledge.list` | optional `type`, `cursor`, `limit` (1 to 200, default 50), `workspace_id` | Item metadata of the active release in URI order, no body or snippet, through the same visibility rules as search and get. Untrusted data. Pass `next_cursor` back as `cursor`. |
+| `knowledge.list_gaps` | optional `cursor`, `limit` (1 to 200, default 50), `workspace_id` | The gaps this credential's actor filed, newest first. Pass `next_cursor` back as `cursor`. |
 
-Resource template: `kb://{authority}/{+path}`, name `knowledge`, MIME type `text/markdown`. The banking lifecycle URI is `kb://banking/events/movement-lifecycle`.
+Resource template: `kb://{authority}/{+path}`, name `knowledge`, MIME type `text/markdown`. The banking lifecycle URI is `kb://banking/events/movement-lifecycle`. A resource read carries `untrusted_content`, `notice`, `revision` and `release_sha` in the content's `_meta`.
+
+Tool errors start with a stable code: `code: message`, or `gap rejected: code` for a refused report. A rejected report names the field and reason (`gap rejected: invalid_report field=summary reason=too_long`) and never the value. Codes: `invalid_report`, `secret_detected`, `daily_limit`, `actor_required`, `trace_not_found`, `not_found`, `request_cancelled`, `store_unavailable` (retry with the same `client_event_id`), `investigation_unavailable: gap <id> ...` (the gap is stored, its investigation was not queued), `unavailable`, `internal_error`. `sdk/go/akf` maps each to the REST status.
 
 Gap report fields required by `ValidateReport`: `agent_run_id`, `task_kind`, `category`, `summary`, `observed`, `expected`, `client_event_id`. Categories: `missing-procedure`, `stale-instruction`, `bad-data-access`, `contradictory-sources`, `retrieval-failure`, `execution-failure`. A copyable body is `schemas/examples/gap-report.json`. The same `client_event_id` dedupes. A secret-shaped report is rejected.
 
@@ -670,7 +676,7 @@ Bearer token: `Authorization: Bearer <token>`. The token's workspace is the only
 
 The machine-readable contract is [`schemas/openapi.yaml`](../schemas/openapi.yaml) (OpenAPI 3.1). It lists every route below, the auth schemes and the request and response shapes, and references the JSON schemas in `schemas/` where they exist. `internal/api/openapi_test.go` fails when a route is registered without a spec entry or the spec lists a route the server does not serve.
 
-Every error has one shape, except the 503 from the `/v1` handler deadline, whose body is exactly `{"code":"timeout"}`:
+Every error has one shape, including the 503 `timeout` from the `/v1` handler deadline and the JSON 404 `not_found` (unknown `/v1` path) and 405 `method_not_allowed` with `Allow` (known path, wrong method):
 
 ```json
 {"code": "not_found", "message": "gap not found", "request_id": "3f2c..."}
@@ -688,9 +694,10 @@ Every error has one shape, except the 503 from the `/v1` handler deadline, whose
 | `GET /v1/search?q=&type=&limit=&domain=&task_kind=&release_session_id=` | bearer | The response carries `release_sha`, `release_id`, `release_session_id`, `policy_version`, `ranking_version`, `mode` and `warnings`, and each result a `rank` (and `section_id` in section modes). An unknown `type`, `domain`, `task_kind` or session format is 400 `invalid_request`. A session whose release is no longer active is 409 `revision_changed`. Search always reads the active release. A `revision` parameter is refused with 400 `invalid_request`; send `release_session_id` to keep one release across calls. 503 when retrieval is not configured. Results carry `untrusted_content: true` and a `notice`. |
 | `POST /v1/context` | bearer | KF-34 bounded context bundle. Body: `query`, optional `types`, `domain`, `task_kind`, `token_budget` (256 to 8000, default 2000) and `release_session_id`, at most 16 KiB, unknown fields refused. Returns cited section text for the active release. 503 until retrieval is configured. See [Retrieval](runbooks/retrieval.md). |
 | `GET /v1/knowledge?uri=&revision=` | bearer | One item. |
-| `GET /v1/gaps` | bearer | `{"gaps":[...]}`. An agent sees only the gaps its own actor filed. `trace_ref` is never returned. |
-| `POST /v1/gaps` | bearer, agent or curator | Gap intake over HTTP, the same report shape as `knowledge.report_gap`. 503 when intake is not configured. |
-| `GET /v1/gaps/{id}` | bearer | One gap. |
+| `GET /v1/knowledge?type=&cursor=&limit=` | bearer | Without `uri`: a page of item metadata of the active release in URI order (`items`, `next_cursor`), no body or snippet, through the same visibility rules as search and get. `limit` 1 to 200, default 50. `revision` is refused (400). Untrusted data. |
+| `GET /v1/gaps?cursor=&limit=` | bearer | `{"gaps":[...],"next_cursor":"..."}`, newest first. `limit` 1 to 200, default 50; `next_cursor` is set when the page is full. An agent sees only the gaps its own actor filed, and an agent credential without `actor_id` is refused (403 `actor_required`). `trace_ref` is never returned. |
+| `POST /v1/gaps` | bearer, agent or curator | Gap intake over HTTP, the same report shape as `knowledge.report_gap`. An agent needs an `actor_id` (403 `actor_required`). A rejected report is 400 `invalid_report` with `field` and `reason`. A missing trace is 404 `trace_not_found`, a body over 64 KiB 413. When the gap is stored but its investigation cannot be queued: 503 `investigation_unavailable` with `gap_id`. A store failure is 503 `store_unavailable`. 503 when intake is not configured. |
+| `GET /v1/gaps/{id}` | bearer | One gap, with `created_at`, `updated_at` and, when recorded, `reason_code`, `pull_request` and `release`. A malformed id is 404. |
 | `POST /v1/gaps/{id}/approval` | bearer | A reviewer may signal rejection. A reviewer or curator may enqueue a merge hint. The merge hint returns HTTP 202 and an operation ID. The worker checks the exact PR through the forge. |
 | `GET /v1/proposals` | bearer, curator or reviewer (agents get 403) | Latest 50 proposals: id, decision, approval status, pull request URL. |
 | `GET /v1/evaluations` | bearer, curator or reviewer | Latest 50 evaluation runs: id, phase, passed, failed, critical regressions. Agents get 403. |

@@ -95,9 +95,21 @@ func failureFrom(status int, header http.Header, body []byte) *Error {
 		Code      string `json:"code"`
 		Message   string `json:"message"`
 		RequestID string `json:"request_id"`
+		Field     string `json:"field"`
+		Reason    string `json:"reason"`
+		GapID     string `json:"gap_id"`
 	}
 	_ = json.Unmarshal(body, &parsed)
 	e := &Error{Status: status, Code: parsed.Code, Message: parsed.Message, RequestID: parsed.RequestID}
+	if isField(parsed.Field) {
+		e.Field = parsed.Field
+	}
+	if isCode(parsed.Reason) {
+		e.Reason = parsed.Reason
+	}
+	if isField(parsed.GapID) {
+		e.GapID = parsed.GapID
+	}
 	if e.Code == "" {
 		e.Code = codeFromStatus(status)
 	}
@@ -175,6 +187,27 @@ func (b *restBackend) Call(ctx context.Context, op Op, in, out any) error {
 			return badInput(op)
 		}
 		method, path = http.MethodGet, "/v1/gaps/"+url.PathEscape(m["gap_id"])
+	case OpList:
+		r, ok := in.(ListRequest)
+		if !ok {
+			return badInput(op)
+		}
+		method, path, query = http.MethodGet, "/v1/knowledge", url.Values{}
+		setIf(query, "type", r.Type)
+		setIf(query, "cursor", r.Cursor)
+		if r.Limit > 0 {
+			query.Set("limit", strconv.Itoa(r.Limit))
+		}
+	case OpListGaps:
+		r, ok := in.(PageRequest)
+		if !ok {
+			return badInput(op)
+		}
+		method, path, query = http.MethodGet, "/v1/gaps", url.Values{}
+		setIf(query, "cursor", r.Cursor)
+		if r.Limit > 0 {
+			query.Set("limit", strconv.Itoa(r.Limit))
+		}
 	case OpSubmitEvents:
 		m, ok := in.(map[string]any)
 		if !ok {

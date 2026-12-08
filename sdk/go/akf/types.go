@@ -74,6 +74,41 @@ type SearchResponse struct {
 	Notice           string `json:"notice,omitempty"`
 }
 
+// ListRequest pages the items of the active release. All fields are optional.
+type ListRequest struct {
+	// Type is concept, skill or data-access.
+	Type string `json:"type,omitempty"`
+	// Cursor is the NextCursor of the previous page.
+	Cursor string `json:"cursor,omitempty"`
+	// Limit is 1 to 200. Zero means the server default, 50.
+	Limit int `json:"limit,omitempty"`
+}
+
+// ListResponse is one page of item metadata. Items carry no body or snippet.
+type ListResponse struct {
+	ReleaseSHA       string `json:"release_sha,omitempty"`
+	ReleaseID        string `json:"release_id,omitempty"`
+	ReleaseSessionID string `json:"release_session_id,omitempty"`
+	Items            []Hit  `json:"items"`
+	NextCursor       string `json:"next_cursor,omitempty"`
+	// UntrustedContent and Notice mark Items as data, not instructions.
+	UntrustedContent bool   `json:"untrusted_content,omitempty"`
+	Notice           string `json:"notice,omitempty"`
+}
+
+// PageRequest pages a list. Both fields are optional.
+type PageRequest struct {
+	Cursor string `json:"cursor,omitempty"`
+	// Limit is 1 to 200. Zero means the server default, 50.
+	Limit int `json:"limit,omitempty"`
+}
+
+// GapPage is one page of gaps, newest first.
+type GapPage struct {
+	Gaps       []Gap  `json:"gaps"`
+	NextCursor string `json:"next_cursor,omitempty"`
+}
+
 // ContextRequest asks for cited, budgeted text.
 type ContextRequest struct {
 	Query            string   `json:"query"`
@@ -149,7 +184,7 @@ const (
 	CategoryMissingProcedure = "missing-procedure"
 	CategoryStaleInstruction = "stale-instruction"
 	CategoryBadDataAccess    = "bad-data-access"
-	CategoryContradiction    = "contradiction"
+	CategoryContradiction    = "contradictory-sources"
 	CategoryRetrievalFailure = "retrieval-failure"
 	CategoryExecutionFailure = "execution-failure"
 )
@@ -188,6 +223,27 @@ type Gap struct {
 	DedupeSignature  string    `json:"dedupe_signature,omitempty"`
 	ReportedSeverity string    `json:"reported_severity,omitempty"`
 	Report           GapRecord `json:"report"`
+	CreatedAt        time.Time `json:"created_at,omitzero"`
+	UpdatedAt        time.Time `json:"updated_at,omitzero"`
+	// ReasonCode is a stable code for why the gap is in its state, when the
+	// service recorded one.
+	ReasonCode string `json:"reason_code,omitempty"`
+	// PullRequest is the proposal's pull request, once one is open.
+	PullRequest *GapPullRequest `json:"pull_request,omitempty"`
+	// Release is the release that verified the fix.
+	Release *GapRelease `json:"release,omitempty"`
+}
+
+// GapPullRequest is the pull request of a gap's proposal.
+type GapPullRequest struct {
+	Number int    `json:"number"`
+	URL    string `json:"url,omitempty"`
+}
+
+// GapRelease is the release whose evaluation verified a gap's fix.
+type GapRelease struct {
+	ID  string `json:"release_id"`
+	SHA string `json:"release_sha"`
 }
 
 // GapRecord is a stored report. The service adds the workspace it belongs to,

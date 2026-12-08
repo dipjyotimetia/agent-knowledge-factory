@@ -13,9 +13,11 @@ import (
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/auth"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/config"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/domain"
+	"github.com/dipjyotimetia/agent-knowledge-factory/internal/experience"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/gaps"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/publication"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/storage/postgres"
+	"github.com/google/uuid"
 )
 
 type readyFunc func(context.Context) error
@@ -90,8 +92,16 @@ func TestAgentCannotListProposals(t *testing.T) {
 
 type gapFunc func(context.Context, string, string) (domain.Gap, error)
 
-func (f gapFunc) List(context.Context, string) ([]domain.Gap, error) { return nil, nil }
+func (f gapFunc) ListPage(context.Context, string, experience.Cursor, int) ([]domain.Gap, error) {
+	return nil, nil
+}
+func (f gapFunc) ListForAgent(context.Context, string, string, experience.Cursor, int) ([]domain.Gap, error) {
+	return nil, nil
+}
 func (f gapFunc) Status(ctx context.Context, workspaceID, id string) (domain.Gap, error) {
+	return f(ctx, workspaceID, id)
+}
+func (f gapFunc) StatusForAgent(ctx context.Context, workspaceID, id, _ string) (domain.Gap, error) {
 	return f(ctx, workspaceID, id)
 }
 
@@ -112,7 +122,7 @@ func TestShowGapAndApprovalErrors(t *testing.T) {
 	srv.Gaps = gapFunc(func(context.Context, string, string) (domain.Gap, error) {
 		return domain.Gap{}, errors.New("database unavailable")
 	})
-	req := httptest.NewRequest(http.MethodGet, "/v1/gaps/gap-1", nil)
+	req := httptest.NewRequest(http.MethodGet, "/v1/gaps/"+uuid.NewString(), nil)
 	req.Header.Set("Authorization", "Bearer review-secret")
 	rec := httptest.NewRecorder()
 	srv.Handler().ServeHTTP(rec, req)

@@ -46,3 +46,9 @@ func (t *timedRetrieval) Context(ctx context.Context, workspace string, req retr
 	t.observe("context", start, err)
 	return bundle, err
 }
+
+// List is knowledge.list. It reads metadata only and is not timed by mode:
+// ranking does not apply to it.
+func (t *timedRetrieval) List(ctx context.Context, workspace string, req retrieval.ListRequest) (retrieval.ListResponse, error) {
+	return t.inner.List(ctx, workspace, req)
+}

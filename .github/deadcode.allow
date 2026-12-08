@@ -124,9 +124,12 @@ internal/testutil/temporal.go describeNamespace
 internal/testutil/temporal.go waitForNamespace
 sdk/go/akf/client.go Client.GapStatus
 sdk/go/akf/client.go Client.Get
+sdk/go/akf/client.go Client.List
+sdk/go/akf/client.go Client.ListGaps
 sdk/go/akf/client.go Client.Search
 sdk/go/akf/client.go Client.SubmitFeedback
 sdk/go/akf/client.go StaticToken
+sdk/go/akf/run.go Run.ExperienceDisabled
 sdk/go/akf/run.go Run.Pending
 sdk/go/akf/run.go Run.ReleaseSHA
 sdk/go/akf/run.go Run.Search

@@ -15,13 +15,18 @@ import (
 // writeCoded writes the error shape: code, message and request_id. The
 // message is fixed text and never echoes input.
 func writeCoded(w http.ResponseWriter, status int, code, message string) {
-	id := w.Header().Get("X-Request-ID")
-	if id == "" {
-		id = uuid.NewString()
-	}
 	writeJSON(w, status, map[string]string{
-		"code": code, "message": message, "request_id": id,
+		"code": code, "message": message, "request_id": responseRequestID(w),
 	})
+}
+
+// responseRequestID is the request ID the middleware set on the response, or a fresh
+// one when the handler runs without it.
+func responseRequestID(w http.ResponseWriter) string {
+	if id := w.Header().Get("X-Request-ID"); id != "" {
+		return id
+	}
+	return uuid.NewString()
 }
 
 // experienceAccess authenticates the caller for an experience route. The route

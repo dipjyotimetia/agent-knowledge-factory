@@ -169,6 +169,13 @@ func (s *Server) SetRateLimit(perMinute, concurrent int) {
 	}
 }
 
+// ActorLimits returns the /v1 per-actor quota and in-flight bound, either nil
+// when off. factoryd hands them to the remote MCP endpoint so one actor has one
+// budget across both surfaces. The key is workspace/actor (or workspace/role:R).
+func (s *Server) ActorLimits() (*ratelimit.Limiter, *ratelimit.Gate) {
+	return s.rateLimit, s.inflight
+}
+
 // SetBearerVerifier adds OIDC access tokens to /v1 next to the static tokens.
 // Call it before Handler.
 func (s *Server) SetBearerVerifier(v auth.BearerVerifier) {

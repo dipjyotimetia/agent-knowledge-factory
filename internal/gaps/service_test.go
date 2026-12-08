@@ -9,6 +9,7 @@ import (
 
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/auth"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/domain"
+	"github.com/dipjyotimetia/agent-knowledge-factory/internal/experience"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/feedback"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/gaps"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/storage/postgres"
@@ -185,7 +186,7 @@ func TestAgentSeesOnlyItsGapsAndSharedCanonical(t *testing.T) {
 
 func idsOf(t *testing.T, svc *gaps.Service, agent string) []string {
 	t.Helper()
-	items, err := svc.ListForAgent(context.Background(), "banking-demo", agent)
+	items, err := svc.ListForAgent(context.Background(), "banking-demo", agent, experience.Cursor{}, 0)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -7,6 +7,7 @@ import (
 	"errors"
 	"log/slog"
 	"net/http"
+	"strings"
 	"time"
 
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/audit"
@@ -147,13 +148,16 @@ func (s *Server) Handler() http.Handler {
 	for _, rt := range s.protectedRoutes() {
 		protected.Handle(rt.pattern, s.enforce(rt.pattern, rt.handler))
 	}
+	// An authenticated request for a path or method that is not a route gets
+	// the standard JSON error, not the mux's plain text.
+	protected.Handle("/v1/", unmatched(protected))
 	// Protected routes deny by default: a server built without an
 	// authenticator serves no /v1 route rather than serving them open.
 	guarded := noteRoutes(protected)
 	if s.requestTimeout > 0 {
 		// noteRoutes sits inside the timeout wrapper: TimeoutHandler hands the
 		// mux a request copy, so only a note taken there sees the pattern.
-		guarded = http.TimeoutHandler(guarded, s.requestTimeout, `{"code":"timeout"}`)
+		guarded = withTimeout(guarded, s.requestTimeout)
 	}
 	if s.authn != nil || s.bearer != nil {
 		authn := auth.RequestAuthenticator{Static: s.authn, Bearer: s.bearer, OnReject: func(reason string) {
@@ -189,6 +193,44 @@ func (s *Server) onlyBoundWorkspace(next http.Handler) http.Handler {
 			}
 		}
 		next.ServeHTTP(w, r)
+	})
+}
+
+// withTimeout bounds a handler. A request that runs out of time gets the
+// standard error shape (code timeout, a message and the request id) as JSON.
+func withTimeout(next http.Handler, d time.Duration) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, _ := json.Marshal(map[string]string{
+			"code": "timeout", "message": "the request timed out", "request_id": responseRequestID(w),
+		})
+		// TimeoutHandler writes its body with the outer writer's headers. A
+		// handler that finishes in time replaces the content type with its own.
+		w.Header().Set("Content-Type", "application/json")
+		http.TimeoutHandler(next, d, string(body)).ServeHTTP(w, r)
+	})
+}
+
+// unmatched answers a /v1 request that matched no route: 405 with Allow when
+// the path is a route for another method, else 404.
+func unmatched(mux *http.ServeMux) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var allow []string
+		for _, method := range []string{http.MethodGet, http.MethodPost} {
+			if method == r.Method {
+				continue
+			}
+			probe := r.Clone(r.Context())
+			probe.Method = method
+			if _, pattern := mux.Handler(probe); pattern != "" && pattern != "/v1/" {
+				allow = append(allow, method)
+			}
+		}
+		if len(allow) > 0 {
+			w.Header().Set("Allow", strings.Join(allow, ", "))
+			writeError(w, http.StatusMethodNotAllowed, "method not allowed")
+			return
+		}
+		writeError(w, http.StatusNotFound, "no such route")
 	})
 }
 
