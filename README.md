@@ -40,7 +40,7 @@ make dev-up
 curl --fail --silent --show-error http://localhost:8080/healthz
 ```
 
-The stack starts `factoryd`, `factory-worker`, Temporal, and the databases. Temporal UI is at <http://localhost:8088>. See the [local development runbook](docs/runbooks/local-development.md) to initialize the workspace, attach an MCP client, and stop the stack.
+The stack starts `factoryd`, `factory-worker`, Temporal, and the databases, and a one-shot `factory-init` service creates the `banking-demo` workspace first (it is safe to re-run). Temporal UI is at <http://localhost:8088>. See the [local development runbook](docs/runbooks/local-development.md) to attach an MCP client and stop the stack.
 
 Compose has no GitHub credentials, so it cannot publish knowledge and search answers 503 until something is published. To see the whole loop without GitHub, run the [banking demo](#banking-demo) tests below; they use an in-memory forge.
 
