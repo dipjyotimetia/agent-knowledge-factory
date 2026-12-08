@@ -20,6 +20,11 @@ type Request struct {
 	Body         string
 	Branch       string
 	Files        map[string]string
+	// AdoptOnly returns the pull request already on Branch, after the same
+	// identity checks, and never opens one: with none it reports
+	// ErrPRBaseAdvanced. It is for a request whose evaluation no longer
+	// applies because the base moved. It is not part of the request digest.
+	AdoptOnly bool `json:"-"`
 }
 
 // Result identifies the opened pull request. It is not a merge.
@@ -100,7 +105,7 @@ func (m *Memory) CreatePullRequest(_ context.Context, req Request) (Result, erro
 			}, nil
 		}
 	}
-	if req.ExpectedBase != "" && req.ExpectedBase != m.head {
+	if req.AdoptOnly || (req.ExpectedBase != "" && req.ExpectedBase != m.head) {
 		return Result{}, ErrPRBaseAdvanced
 	}
 	m.next++

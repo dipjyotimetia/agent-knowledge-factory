@@ -167,10 +167,6 @@ func (s Store) ReservePR(ctx context.Context, in Input, digest, branch, receipt 
 		if tag.RowsAffected() != 1 {
 			return ErrMismatch
 		}
-		if receipt == "" {
-			// An operator retry keeps the receipt of the original evaluation.
-			return nil
-		}
 		_, err = tx.Exec(ctx, `UPDATE investigation_attempts SET evaluation_receipt_id=$3 WHERE (workspace_id,id)=($1,$2)`,
 			s.Workspace, in.AttemptID, receipt)
 		return err

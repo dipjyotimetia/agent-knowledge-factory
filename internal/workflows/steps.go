@@ -409,6 +409,14 @@ func (s *Steps) considerAutoMerge(ctx context.Context, prepared Prepared, number
 	if !s.AutoMerge.Enabled && !s.autoMergeArmed(ctx, prepared.PropID) {
 		return
 	}
+	if s.autoMergeBarred(ctx, prepared.PropID) {
+		// A declined proposal, or a pull request adopted without an
+		// evaluation, is never armed. One armed earlier is disarmed.
+		if s.autoMergeArmed(ctx, prepared.PropID) {
+			_ = s.disarmAutoMerge(ctx, prepared.PropID, number)
+		}
+		return
+	}
 	merger, ok := s.Publisher.(nonSkillMerger)
 	if !ok {
 		s.auditAutoMerge(ctx, prepared.PropID, publish.AutoMergeResult{Action: "refused", Reason: "forge", Number: number})
@@ -504,8 +512,8 @@ func (s *Steps) disarmAutoMerge(ctx context.Context, proposalID string, number i
 	case err != nil:
 		// Every failed try is audited, and the caller fails the check so the
 		// next one tries again.
-		s.auditAutoMerge(ctx, proposalID, publish.AutoMergeResult{Action: "refused", Reason: "disarm-failed", Number: number})
-		return err
+		auditErr := s.auditAutoMergeErr(ctx, proposalID, publish.AutoMergeResult{Action: "refused", Reason: "disarm-failed", Number: number})
+		return errors.Join(err, auditErr)
 	case res.Action != "disabled":
 		return nil
 	default:
@@ -601,16 +609,89 @@ func (s *Steps) autoMergeArmed(ctx context.Context, proposalID string) bool {
 }
 
 func (s *Steps) auditAutoMerge(ctx context.Context, proposalID string, res publish.AutoMergeResult) {
+	_ = s.auditAutoMergeErr(ctx, proposalID, res)
+}
+
+func (s *Steps) auditAutoMergeErr(ctx context.Context, proposalID string, res publish.AutoMergeResult) error {
 	if s == nil || s.DB == nil || s.Workspace == "" {
-		return
+		return nil
 	}
-	_ = s.DB.WithWorkspace(ctx, s.Workspace, func(ctx context.Context, tx pgx.Tx) error {
+	return s.DB.WithWorkspace(ctx, s.Workspace, func(ctx context.Context, tx pgx.Tx) error {
 		_, err := audit.Append(ctx, tx, s.Workspace, audit.Event{
 			Actor: "curator", Action: "non-skill-auto-merge-" + res.Action, ObjectType: "proposal", ObjectID: proposalID,
 			Details: map[string]any{"reason": res.Reason, "pr": res.Number, "files": res.Files, "bytes": res.Bytes},
 		})
 		return err
 	})
+}
+
+// Audit actions that bar a proposal's pull request from auto-merge for good.
+const (
+	// auditDeclined records a reviewer's rejection, written before the
+	// curator tries to disarm the pull request.
+	auditDeclined = "proposal-declined"
+	// auditEvaluationStale records that a pull request was adopted after
+	// the base moved, so no gate evaluation covers it.
+	auditEvaluationStale = "proposal-evaluation-stale"
+)
+
+// barAutoMerge records that the proposal's pull request may never be armed.
+func (s *Steps) barAutoMerge(ctx context.Context, proposalID, action string) error {
+	if s == nil || s.DB == nil || s.Workspace == "" || proposalID == "" {
+		return nil
+	}
+	return s.DB.WithWorkspace(ctx, s.Workspace, func(ctx context.Context, tx pgx.Tx) error {
+		_, err := audit.Append(ctx, tx, s.Workspace, audit.Event{Actor: "curator", Action: action, ObjectType: "proposal", ObjectID: proposalID})
+		return err
+	})
+}
+
+// declineProposal persists a reviewer's rejection: the proposal is marked
+// rejected and the audit log records it. It runs before the pull request is
+// disarmed, so a disarm that keeps failing cannot lose the rejection. A
+// merged proposal is left as it is.
+func (s *Steps) declineProposal(ctx context.Context, proposalID string) error {
+	if s == nil || s.DB == nil || s.Workspace == "" || proposalID == "" {
+		return nil
+	}
+	return s.DB.WithWorkspace(ctx, s.Workspace, func(ctx context.Context, tx pgx.Tx) error {
+		tag, err := tx.Exec(ctx, `UPDATE proposals SET approval_status='rejected',updated_at=now()
+            WHERE workspace_id=$1 AND id=$2 AND approval_status NOT IN ('merged','rejected')`, s.Workspace, proposalID)
+		if err != nil || tag.RowsAffected() == 0 {
+			return err
+		}
+		_, err = audit.Append(ctx, tx, s.Workspace, audit.Event{Actor: "reviewer", Action: auditDeclined, ObjectType: "proposal", ObjectID: proposalID})
+		return err
+	})
+}
+
+// proposalDeclined reports whether a reviewer rejected the proposal.
+func (s *Steps) proposalDeclined(ctx context.Context, proposalID string) (bool, error) {
+	if s == nil || s.DB == nil || s.Workspace == "" || proposalID == "" {
+		return false, nil
+	}
+	var declined bool
+	err := s.DB.WithWorkspace(ctx, s.Workspace, func(ctx context.Context, tx pgx.Tx) error {
+		return tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM proposals WHERE workspace_id=$1 AND id=$2 AND approval_status='rejected')`,
+			s.Workspace, proposalID).Scan(&declined)
+	})
+	return declined, err
+}
+
+// autoMergeBarred reports whether the proposal's pull request must never be
+// armed: a reviewer declined it, or it was adopted without an evaluation.
+// A failed read bars it.
+func (s *Steps) autoMergeBarred(ctx context.Context, proposalID string) bool {
+	if s == nil || s.DB == nil || s.Workspace == "" || proposalID == "" {
+		return false
+	}
+	var barred bool
+	err := s.DB.WithWorkspace(ctx, s.Workspace, func(ctx context.Context, tx pgx.Tx) error {
+		return tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM proposals WHERE workspace_id=$1 AND id=$2 AND approval_status='rejected')
+            OR EXISTS(SELECT 1 FROM audit_events WHERE workspace_id=$1 AND object_type='proposal' AND object_id=$2::text AND action=$3)`,
+			s.Workspace, proposalID, auditEvaluationStale).Scan(&barred)
+	})
+	return err != nil || barred
 }
 
 // scanPullRequest rejects a pull request whose title, body or file contents

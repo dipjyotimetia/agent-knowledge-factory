@@ -77,7 +77,7 @@ func (g *GitHub) createPinnedPull(ctx context.Context, req Request) (Result, err
 		}
 		return pr.Result, g.checkProposalCommit(ctx, pr.HeadSHA, req)
 	}
-	if base != req.ExpectedBase {
+	if req.AdoptOnly || base != req.ExpectedBase {
 		return Result{}, ErrPRBaseAdvanced
 	}
 	refPath := g.repoPath("/git/ref/heads/" + url.PathEscape(req.Branch))

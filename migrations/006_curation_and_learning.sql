@@ -13,6 +13,7 @@ CREATE TABLE investigation_attempts (
     policy_version text NOT NULL,
     state text NOT NULL CHECK (state IN ('queued','running','review','parked','completed','failed','cancelled')),
     started_at timestamptz,
+    promoted_at timestamptz,
     review_at timestamptz,
     reminded_at timestamptz,
     evidence_ready boolean NOT NULL DEFAULT false,
