@@ -1,6 +1,6 @@
 # ADR 0023: Simplification within the hard rules
 
-**Status:** Proposed  
+**Status:** Accepted for sections 2 to 5; section 1 (Temporal) is still proposed  
 **Date:** 2026-12-08
 
 ## Context
@@ -241,3 +241,15 @@ Not adopted:
 
 Any of these can be proposed again in its own ADR if the smaller changes above
 turn out not to be enough.
+
+## Update (2026-12-08)
+
+Sections 2 to 5 and PR A are implemented on one branch, with one difference
+from the plan above:
+
+- `WithdrawnPaths` is not a gate gap. It leaves expired items readable to the
+  curator on purpose, so it now shares `index.WithdrawnPaths` (withdrawn
+  only) with the read path instead of the full served predicate, and fails
+  closed when its check cannot be decided.
+
+Section 1 (the scheduled-jobs loop) is not started.
