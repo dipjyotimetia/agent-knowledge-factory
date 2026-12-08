@@ -588,6 +588,12 @@ func inspect(body []byte) (callInfo, error) {
 		}
 	}
 	info := callInfo{method: boundedLabel(method), counted: !cheapMethods[method]}
+	if raw, ok := top["params"]; ok && paramsDecoders[method] != nil {
+		// The library would answer params it cannot decode by quoting them.
+		if err := paramsDecoders[method](raw); err != nil {
+			return callInfo{}, err
+		}
+	}
 	if method == "tools/call" {
 		params, err := strictObject(top["params"], "name")
 		if err != nil {
