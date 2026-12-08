@@ -214,8 +214,22 @@ func (s *Syncer) loadCheckpoint(ctx context.Context, tx pgx.Tx, id string, lock 
 	return cp, err
 }
 
-// SyncSource runs one bounded sync of one source.
+// SyncSource runs one bounded sync of one source and records its outcome in
+// the source sync metrics.
 func (s *Syncer) SyncSource(ctx context.Context, sourceID, trigger string) (Result, error) {
+	res, err := s.syncSource(ctx, sourceID, trigger)
+	if errors.Is(err, ErrUnknownSource) {
+		return res, err
+	}
+	recorded := res
+	if err != nil && recorded.Outcome == "" {
+		recorded.Outcome, recorded.Code = "failed", "internal"
+	}
+	s.recordSync(ctx, sourceID, recorded)
+	return res, err
+}
+
+func (s *Syncer) syncSource(ctx context.Context, sourceID, trigger string) (Result, error) {
 	res := Result{SourceID: sourceID}
 	src, ok := s.source(sourceID)
 	if !ok {

@@ -102,6 +102,43 @@ Size the pool with the formula in the
 [operations guide](../operations-guide.md#connection-sizing-and-pgbouncer)
 before raising it: every replica multiplies it.
 
+### Sources
+
+The worker samples three gauges after every source sync, over the configured,
+shareable, unretired sources of its workspace. A failed sync or permission
+check still finishes the workflow successfully, so these alerts are the
+signal.
+
+- `AKFSourceSyncFailing`: some source's consecutive failure count
+  (`akf_source_max_consecutive_failures`, sync and permission check) is 3 or
+  more. Run `kfactory sources status` and read `last_error_code`:
+  `unauthorized` or `credential-unavailable` is a rotated or expired token,
+  `provider-denied` is a removed grant, `rate-limited` and
+  `budget-exhausted` usually recover by themselves.
+  `akf_source_sync_runs_total{provider,outcome,code}` shows the trend.
+- `AKFSourceAccessExpiringSoon`: the earliest time at which an allowed source
+  stops being served (`akf_source_access_expires_timestamp_seconds`, the
+  earlier of the last permission check's expiry and the operator attestation
+  `shareable_until`) is less than 6 hours away. With the default 24-hour
+  `permission_ttl` this means checks have failed for about 18 hours. Fix the
+  credential, or renew the attestation. A source with `permission_ttl` of 6
+  hours or less fires this alert all the time; raise the threshold for it.
+- `AKFSourceDenied`: `akf_sources_denied` counts shareable sources whose
+  access decision is deny. Knowledge citing them is hidden and releases that
+  cite them are rejected `source-revoked`. If the denial is intended, set
+  `workspace_shareable: false` or retire the source.
+- `AKFSourceObjectsRejected`: more than 20 objects rejected in 6 hours
+  (`akf_source_objects_rejected_total`, by provider). Read the reject codes
+  in `source_changes`.
+
+### Learning loop
+
+- `AKFInvestigationErrors`: more than 20% of investigation steps
+  (`akf_investigation_steps_total`) fail over an hour. Check the worker log
+  and the model and GitHub connectivity.
+- `AKFReplayUnavailable`: more than half of at least four replay comparisons
+  in 6 hours (`akf_replay_comparisons_total`) could not run.
+
 ### Other
 
 - `AKFRetentionFailing`: a retention pass failed; it retries daily. Check the
@@ -123,3 +160,6 @@ before raising it: every replica multiplies it.
 | `akf_embedding_requests_total`, `akf_embedding_texts_total`, `akf_embedding_request_seconds` | both | `provider` (hash, openai), `result` |
 | `akf_process_ready` | worker | none |
 | `akf_startup_retries_total` | worker | `dependency`: database, forge, temporal |
+| `akf_source_sync_runs_total` | worker | `provider` (github, notion, slack, sharepoint), `outcome` (complete, partial, failed, skipped, revoked), `code` (a stable code, `none` on success) |
+| `akf_source_objects_rejected_total` | worker | `provider` |
+| `akf_sources_denied`, `akf_source_max_consecutive_failures`, `akf_source_access_expires_timestamp_seconds` | worker | none |
