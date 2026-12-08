@@ -35,6 +35,7 @@ func (s *Server) sourceWebhook(w http.ResponseWriter, r *http.Request) {
 	case errors.Is(err, sources.ErrWebhookInvalid):
 		writeError(w, http.StatusBadRequest, "event rejected")
 	case err != nil:
+		s.logError(r, "source webhook", err)
 		writeError(w, http.StatusServiceUnavailable, "source webhook unavailable")
 	case result.Status == "duplicate":
 		writeJSON(w, http.StatusOK, map[string]string{"status": "duplicate"})

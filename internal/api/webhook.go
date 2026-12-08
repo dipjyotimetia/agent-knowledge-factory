@@ -124,6 +124,7 @@ func (s *Server) enqueueWebhook(w http.ResponseWriter, r *http.Request, delivery
 		return
 	}
 	if err != nil {
+		s.logError(r, "github webhook enqueue", err)
 		writeError(w, http.StatusServiceUnavailable, "release queue unavailable")
 		return
 	}

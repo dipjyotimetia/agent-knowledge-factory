@@ -115,6 +115,14 @@ func logFrom(ctx context.Context) *slog.Logger {
 
 type requestIDContextKey struct{}
 
+// logError records a failure that the handler answers with a generic status,
+// with the request id the response carries, so the cause can be found from
+// the access log line.
+func (s *Server) logError(r *http.Request, msg string, err error) {
+	id, _ := r.Context().Value(requestIDContextKey{}).(string)
+	s.log.Error(msg, "err", err, "request_id", id)
+}
+
 type loggerContextKey struct{}
 
 func accessLog(log *slog.Logger, next http.Handler) http.Handler {

@@ -40,6 +40,7 @@ func (s *Server) review(w http.ResponseWriter, r *http.Request) {
 	for _, query := range queries {
 		rowsOut, err := s.reviewRows(r, principal.WorkspaceID, query.sql)
 		if err != nil {
+			s.logError(r, "review view "+query.key, err)
 			writeError(w, http.StatusInternalServerError, "internal error")
 			return
 		}
