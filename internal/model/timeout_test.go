@@ -25,7 +25,7 @@ func TestDefaultTimeoutFitsALongCompletionAndHonoursTheDeadline(t *testing.T) {
 	}))
 	t.Cleanup(srv.Close)
 	t.Cleanup(func() { close(release) })
-	ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
+	ctx, cancel := context.WithTimeout(t.Context(), 200*time.Millisecond)
 	defer cancel()
 	started := time.Now()
 	_, err := (&OpenAI{BaseURL: srv.URL, APIKey: "test-key", Model: "fake-model"}).Complete(ctx, Request{System: "s", User: "u", MaxTokens: 10})

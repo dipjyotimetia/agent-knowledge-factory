@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"slices"
 	"time"
 	"unicode/utf8"
 
@@ -62,16 +64,7 @@ func (l CuratorLedger) Begin(ctx context.Context, ic curator.InvestigationContex
 		st, err = scanBudget(tx.QueryRow(ctx, `SELECT `+budgetCols+` FROM curator_budgets WHERE workspace_id=$1 AND attempt_id=$2`, l.Store.Workspace, ic.AttemptID))
 		return err
 	})
-	return st, err
-}
-
-func hasKey(keys []string, key string) bool {
-	for _, k := range keys {
-		if k == key {
-			return true
-		}
-	}
-	return false
+	return st, wrap("begin curator budget", err)
 }
 
 // Reserve charges every dimension or none, under a row lock. A key that was
@@ -92,7 +85,7 @@ func (l CuratorLedger) Reserve(ctx context.Context, ic curator.InvestigationCont
 		if err = tx.QueryRow(ctx, `SELECT reserved_keys FROM curator_budgets WHERE workspace_id=$1 AND attempt_id=$2`, l.Store.Workspace, ic.AttemptID).Scan(&keys); err != nil {
 			return err
 		}
-		if hasKey(keys, r.Key) {
+		if slices.Contains(keys, r.Key) {
 			return nil
 		}
 		u, lim := st.Used, st.Limits
@@ -128,7 +121,7 @@ func (l CuratorLedger) Reserve(ctx context.Context, ic curator.InvestigationCont
 	if err == nil && exhausted != "" {
 		return st, &curator.ExhaustedError{Reason: exhausted}
 	}
-	return st, err
+	return st, wrap("reserve curator budget", err)
 }
 
 // Settle reconciles reserved tokens with the provider's count, once per key.
@@ -144,7 +137,7 @@ func (l CuratorLedger) Settle(ctx context.Context, ic curator.InvestigationConte
 			return err
 		}
 		key := "settle:" + s.Key
-		if !hasKey(keys, key) {
+		if !slices.Contains(keys, key) {
 			if _, err := tx.Exec(ctx, `UPDATE curator_budgets SET tokens_committed=GREATEST(0,tokens_committed+$3),token_overage=token_overage OR $4,
                 reserved_keys=array_append(reserved_keys,$5),updated_at=now() WHERE workspace_id=$1 AND attempt_id=$2`,
 				l.Store.Workspace, ic.AttemptID, s.TokenDelta, s.Overage, key); err != nil {
@@ -155,7 +148,7 @@ func (l CuratorLedger) Settle(ctx context.Context, ic curator.InvestigationConte
 		st, err = scanBudget(tx.QueryRow(ctx, `SELECT `+budgetCols+` FROM curator_budgets WHERE workspace_id=$1 AND attempt_id=$2`, l.Store.Workspace, ic.AttemptID))
 		return err
 	})
-	return st, err
+	return st, wrap("settle curator budget", err)
 }
 
 // clipText truncates to at most n bytes on a rune boundary, so the result is
@@ -185,7 +178,7 @@ func (l CuratorLedger) Append(ctx context.Context, ic curator.InvestigationConte
 	if ids == nil {
 		ids = []string{}
 	}
-	return l.Store.DB.WithWorkspace(ctx, l.Store.Workspace, func(ctx context.Context, tx pgx.Tx) error {
+	return wrap("append curator action", l.Store.DB.WithWorkspace(ctx, l.Store.Workspace, func(ctx context.Context, tx pgx.Tx) error {
 		tag, err := tx.Exec(ctx, `INSERT INTO curator_actions(workspace_id,attempt_id,seq,step,try,kind,name,input_digest,output_digest,evidence_ids,
             duration_ms,input_tokens,output_tokens,outcome,reason) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15) ON CONFLICT DO NOTHING`,
 			l.Store.Workspace, ic.AttemptID, a.Seq, a.Step, a.Try, a.Kind, clipText(a.Name, 64), a.InputDigest, a.OutputDigest, ids,
@@ -197,7 +190,7 @@ func (l CuratorLedger) Append(ctx context.Context, ic curator.InvestigationConte
             SELECT $1,$2,$3,$4,now()+make_interval(days=>w.retention_days) FROM workspaces w WHERE w.id=$1`,
 			l.Store.Workspace, ic.AttemptID, a.Seq, a.Payload)
 		return err
-	})
+	}))
 }
 
 // Actions returns the attempt's rows in order, with replay payloads.
@@ -227,7 +220,7 @@ func (l CuratorLedger) Actions(ctx context.Context, ic curator.InvestigationCont
 		}
 		return rows.Err()
 	})
-	return out, err
+	return out, wrap("list curator actions", err)
 }
 
 // Decision returns the stored final decision, if one was recorded.
@@ -244,10 +237,10 @@ func (l CuratorLedger) Decision(ctx context.Context, ic curator.InvestigationCon
 		return d, false, nil
 	}
 	if err != nil {
-		return d, false, err
+		return d, false, fmt.Errorf("read curator decision: %w", err)
 	}
 	if err := json.Unmarshal(raw, &d); err != nil {
-		return d, false, err
+		return d, false, fmt.Errorf("decode curator decision: %w", err)
 	}
 	return d, true, nil
 }
@@ -260,17 +253,18 @@ func (l CuratorLedger) SaveDecision(ctx context.Context, ic curator.Investigatio
 	}
 	body, err := json.Marshal(d)
 	if err != nil {
-		return err
+		return fmt.Errorf("encode curator decision: %w", err)
 	}
 	if len(body) > 256<<10 || policy.Redact(string(body)) != string(body) {
 		return ErrMismatch
 	}
+	// cannot fail: d marshalled above, and these are plain parts of it.
 	claims, _ := json.Marshal(nonNil(d.Claims))
 	ops, _ := json.Marshal(nonNil(d.Operations))
 	intent, _ := json.Marshal(d.EvaluationIntent)
 	use, _ := json.Marshal(d.Budget)
 	ack := len(curator.AckSentences(d.Claims))
-	return l.Store.DB.WithWorkspace(ctx, l.Store.Workspace, func(ctx context.Context, tx pgx.Tx) error {
+	return wrap("save curator decision", l.Store.DB.WithWorkspace(ctx, l.Store.Workspace, func(ctx context.Context, tx pgx.Tx) error {
 		tag, err := tx.Exec(ctx, `INSERT INTO curator_decisions(workspace_id,attempt_id,gap_id,schema_version,decision,method,abstain_reason,reason_detail,
             risk_level,base_sha,base_tree_digest,prompt_version,model_name,summary,uncertainty,ack_required,claims,operations,affected_uris,
             experience_ids,feedback_ids,evaluation_intent,budget_use,decision_digest,body)
@@ -285,7 +279,7 @@ func (l CuratorLedger) SaveDecision(ctx context.Context, ic curator.Investigatio
 			Details: map[string]any{"decision": d.Decision, "method": d.Method, "reason": d.AbstainReason, "detail": clipText(d.ReasonDetail, 60),
 				"model_calls": d.Budget.ModelCalls, "tool_steps": d.Budget.ToolSteps, "source_fetches": d.Budget.SourceFetches, "digest": d.Digest()}})
 		return err
-	})
+	}))
 }
 
 func nonNil[T any](in []T) []T {

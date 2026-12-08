@@ -26,6 +26,8 @@ type AttemptStarter struct {
 	Store  investigation.Store
 }
 
+// AttemptQueue is the Temporal task queue of a workspace's attempts: the
+// configured name (default knowledge-curator) suffixed with the workspace.
 func AttemptQueue(configured, workspace string) string {
 	if configured == "" {
 		configured = "knowledge-curator"
@@ -33,6 +35,8 @@ func AttemptQueue(configured, workspace string) string {
 	return configured + "-" + workspace
 }
 
+// StartInvestigation enqueues an attempt for the gap. A gap that can no
+// longer be investigated is not an error.
 func (t AttemptStarter) StartInvestigation(ctx context.Context, gapID string) error {
 	_, err := t.Store.Enqueue(ctx, gapID)
 	if errors.Is(err, investigation.ErrTerminal) {
@@ -62,7 +66,7 @@ func (t AttemptStarter) Dispatch(ctx context.Context) error {
 		_, err = t.Client.ExecuteWorkflow(ctx, client.StartWorkflowOptions{
 			ID: investigation.WorkflowID(in), TaskQueue: t.Queue,
 			WorkflowIDReusePolicy: enums.WORKFLOW_ID_REUSE_POLICY_ALLOW_DUPLICATE,
-		}, InvestigateGapWorkflow, InvestigationRun{Input: in, ReviewOnly: attempt.State == "review" || attempt.State == "parked"})
+		}, InvestigateGapWorkflow, InvestigationRun{Input: in, ReviewOnly: attempt.State == investigation.StateReview || attempt.State == investigation.StateParked})
 		if err = ignoreAlreadyStarted(err); err != nil {
 			return err
 		}
@@ -130,9 +134,9 @@ func (t AttemptStarter) reconcileOne(ctx context.Context, attempt investigation.
 	}
 	switch desc.RawResponse.GetWorkflowExecutionInfo().GetStatus() {
 	case enums.WORKFLOW_EXECUTION_STATUS_FAILED, enums.WORKFLOW_EXECUTION_STATUS_TIMED_OUT, enums.WORKFLOW_EXECUTION_STATUS_COMPLETED:
-		return t.Store.EndDispatch(ctx, attempt, "failed")
+		return t.Store.EndDispatch(ctx, attempt, investigation.StateFailed)
 	case enums.WORKFLOW_EXECUTION_STATUS_CANCELED, enums.WORKFLOW_EXECUTION_STATUS_TERMINATED:
-		return t.Store.EndDispatch(ctx, attempt, "cancelled")
+		return t.Store.EndDispatch(ctx, attempt, investigation.StateCancelled)
 	}
 	return nil
 }

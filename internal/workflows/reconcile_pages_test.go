@@ -31,7 +31,7 @@ type reconcileFixture struct {
 func newReconcileFixture(t *testing.T, slots int) *reconcileFixture {
 	t.Helper()
 	admin, app := testutil.OpenMigrated(t)
-	ctx := context.Background()
+	ctx := t.Context()
 	ws := "reconcile-" + uuid.NewString()
 	if err := admin.CreateWorkspace(ctx, postgres.Workspace{ID: ws, DisplayName: ws, KnowledgeRepo: "fixture/knowledge"}); err != nil {
 		t.Fatal(err)
@@ -100,7 +100,7 @@ func running() *client.WorkflowExecutionDescription {
 // not starved by the earlier ones.
 func TestReconcileResumesWhereTheDeadlineStoppedIt(t *testing.T) {
 	f := newReconcileFixture(t, 3)
-	ctx := context.Background()
+	ctx := t.Context()
 	for _, name := range []string{"a", "b", "c"} {
 		f.enqueue(f.store, name)
 	}
@@ -143,7 +143,7 @@ func TestReconcileResumesWhereTheDeadlineStoppedIt(t *testing.T) {
 // just promoted.
 func TestReconcileEndsOldPolicyQueuedAndStrandedAttempts(t *testing.T) {
 	f := newReconcileFixture(t, 1)
-	ctx := context.Background()
+	ctx := t.Context()
 	old := f.store
 	promoted := f.enqueue(old, "promoted")
 	if starts, err := old.Starts(ctx); err != nil || len(starts) != 1 {
@@ -179,7 +179,7 @@ func TestReconcileEndsOldPolicyQueuedAndStrandedAttempts(t *testing.T) {
 // and the cursor is kept for the next try.
 func TestReconcileReportsAFailedListing(t *testing.T) {
 	f := newReconcileFixture(t, 1)
-	ctx, cancel := context.WithCancel(context.Background())
+	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
 	next, err := (AttemptStarter{Client: &mocks.Client{}, Store: f.store}).Reconcile(ctx, "cursor")
 	if !errors.Is(err, ErrReconcileList) || next != "cursor" {

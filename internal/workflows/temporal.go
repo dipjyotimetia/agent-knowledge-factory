@@ -3,6 +3,7 @@ package workflows
 import (
 	"crypto/tls"
 	"crypto/x509"
+	"errors"
 	"fmt"
 	"os"
 
@@ -41,7 +42,7 @@ func TemporalFromLookup(lookup func(string) string) TemporalConfig {
 // Options builds a client configuration. It does not dial.
 func (c TemporalConfig) Options() (client.Options, error) {
 	if c.Address == "" {
-		return client.Options{}, fmt.Errorf("TEMPORAL_ADDRESS is unset")
+		return client.Options{}, errors.New("TEMPORAL_ADDRESS is unset")
 	}
 	namespace := c.Namespace
 	if namespace == "" {
@@ -72,7 +73,7 @@ func Dial(cfg TemporalConfig) (client.Client, error) {
 
 func (c TemporalConfig) tlsConfig() (*tls.Config, error) {
 	if (c.TLSCert == "") != (c.TLSKey == "") {
-		return nil, fmt.Errorf("TEMPORAL_TLS_CERT and TEMPORAL_TLS_KEY must be set together")
+		return nil, errors.New("TEMPORAL_TLS_CERT and TEMPORAL_TLS_KEY must be set together")
 	}
 	if c.TLSCert == "" && c.TLSCA == "" && c.ServerName == "" {
 		return nil, nil
@@ -92,7 +93,7 @@ func (c TemporalConfig) tlsConfig() (*tls.Config, error) {
 		}
 		pool := x509.NewCertPool()
 		if !pool.AppendCertsFromPEM(pem) {
-			return nil, fmt.Errorf("temporal CA contains no certificates")
+			return nil, errors.New("temporal CA contains no certificates")
 		}
 		cfg.RootCAs = pool
 	}

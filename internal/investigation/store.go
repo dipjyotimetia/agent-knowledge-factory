@@ -15,11 +15,17 @@ import (
 )
 
 var (
+	// ErrMismatch means the input names another workspace, policy version or
+	// attempt than the one stored, or a request does not match its record.
 	ErrMismatch = errors.New("investigation workspace, policy or attempt mismatch")
-	ErrBusy     = errors.New("investigation lease is already held")
-	ErrStale    = errors.New("investigation lease expired")
+	// ErrBusy means another worker holds the step's lease or no slot is free.
+	ErrBusy = errors.New("investigation lease is already held")
+	// ErrStale means the caller's lease expired or the attempt left running.
+	ErrStale = errors.New("investigation lease expired")
+	// ErrTerminal means the attempt or gap can no longer move forward.
 	ErrTerminal = errors.New("investigation is terminal")
-	ErrBudget   = errors.New("investigation operation exhausted its budget")
+	// ErrBudget means a step was leased MaxStepAttempts times.
+	ErrBudget = errors.New("investigation operation exhausted its budget")
 	// ErrSourceDenied means evidence rests on a source that is no longer
 	// shareable. The attempt cannot continue from it (KF-31).
 	ErrSourceDenied = errors.New("investigation evidence source is no longer shareable")
@@ -29,6 +35,22 @@ var (
 	ErrPolicyChanged = errors.New("investigation attempt is pinned to an older curation policy; restore that configuration to retry it")
 )
 
+// Attempt states, as stored in investigation_attempts.state. A queued
+// attempt waits for a slot; running, review and parked attempts are live;
+// completed, failed and cancelled attempts have ended.
+const (
+	StateQueued    = "queued"
+	StateRunning   = "running"
+	StateReview    = "review"
+	StateParked    = "parked"
+	StateCompleted = "completed"
+	StateFailed    = "failed"
+	StateCancelled = "cancelled"
+)
+
+// Input identifies one investigation attempt: the workspace, the canonical
+// gap, the attempt, the release it is based on and the policy version it is
+// pinned to. Every store operation checks it against the stored attempt.
 type Input struct {
 	WorkspaceID   string
 	GapID         string
@@ -37,6 +59,8 @@ type Input struct {
 	PolicyVersion string
 }
 
+// Store is the PostgreSQL investigation queue and operation ledger of one
+// workspace. MaxConcurrent bounds running attempts (default 4).
 type Store struct {
 	DB            *postgres.DB
 	Workspace     string
@@ -44,15 +68,28 @@ type Store struct {
 	MaxConcurrent int
 }
 
+// Attempt is a stored attempt: its input, state, proposal and result.
 type Attempt struct {
 	Input
 	State, ProposalID, Result string
+}
+
+// wrap adds the operation name to a non-nil error. errors.Is and errors.As
+// still reach the cause, so callers keep matching the sentinels above.
+func wrap(op string, err error) error {
+	if err == nil {
+		return nil
+	}
+	return fmt.Errorf("%s: %w", op, err)
 }
 
 func (s Store) input(gap, id, base string) Input {
 	return Input{s.Workspace, gap, id, base, s.PolicyVersion}
 }
 
+// Enqueue returns the live attempt of the gap's canonical gap, or queues a
+// new one. It returns ErrTerminal when the gap is closed or blocked by a
+// pending pull request.
 func (s Store) Enqueue(ctx context.Context, gap string) (Input, error) {
 	var result Input
 	if _, err := uuid.Parse(gap); err != nil {
@@ -102,7 +139,7 @@ func (s Store) Enqueue(ctx context.Context, gap string) (Input, error) {
             VALUES($1,$2,$3,$4,'queued')`, s.Workspace, id, canonical, s.PolicyVersion)
 		return err
 	})
-	return result, err
+	return result, wrap("enqueue investigation", err)
 }
 
 func (s Store) lockQueue(ctx context.Context, tx pgx.Tx) error {
@@ -110,6 +147,9 @@ func (s Store) lockQueue(ctx context.Context, tx pgx.Tx) error {
 	return tx.QueryRow(ctx, `SELECT id FROM workspaces WHERE id=$1 FOR UPDATE`, s.Workspace).Scan(&ws)
 }
 
+// Starts promotes queued attempts into free running slots, unless
+// publication is held, and returns up to 100 live attempts not yet
+// dispatched.
 func (s Store) Starts(ctx context.Context) ([]Input, error) {
 	var inputs []Input
 	maxConcurrent := s.MaxConcurrent
@@ -156,17 +196,18 @@ func (s Store) Starts(ctx context.Context) ([]Input, error) {
 		}
 		return rows.Err()
 	})
-	return inputs, err
+	return inputs, wrap("list investigation starts", err)
 }
 
+// Started records that the attempt's workflow was dispatched.
 func (s Store) Started(ctx context.Context, in Input) error {
-	return s.DB.WithWorkspace(ctx, s.Workspace, func(ctx context.Context, tx pgx.Tx) error {
+	return wrap("mark investigation started", s.DB.WithWorkspace(ctx, s.Workspace, func(ctx context.Context, tx pgx.Tx) error {
 		if _, err := s.loadPinned(ctx, tx, in, false); err != nil {
 			return err
 		}
 		_, err := tx.Exec(ctx, `UPDATE investigation_attempts SET started_at=coalesce(started_at,now()) WHERE workspace_id=$1 AND id=$2`, s.Workspace, in.AttemptID)
 		return err
-	})
+	}))
 }
 
 func (s Store) load(ctx context.Context, tx pgx.Tx, in Input, lock bool) (Attempt, error) {
@@ -211,9 +252,10 @@ func (s Store) Get(ctx context.Context, in Input) (Attempt, error) {
 		out, err = s.loadPinned(ctx, tx, in, false)
 		return err
 	})
-	return out, err
+	return out, wrap("get investigation attempt", err)
 }
 
+// Page returns up to 50 gap IDs after the cursor that the drain may enqueue.
 func (s Store) Page(ctx context.Context, after string) ([]string, error) {
 	var out []string
 	err := s.DB.WithWorkspace(ctx, s.Workspace, func(ctx context.Context, tx pgx.Tx) error {
@@ -240,17 +282,10 @@ func (s Store) Page(ctx context.Context, after string) ([]string, error) {
 		if err != nil {
 			return err
 		}
-		defer rows.Close()
-		for rows.Next() {
-			var id string
-			if err := rows.Scan(&id); err != nil {
-				return err
-			}
-			out = append(out, id)
-		}
-		return rows.Err()
+		out, err = pgx.CollectRows(rows, pgx.RowTo[string])
+		return err
 	})
-	return out, err
+	return out, wrap("page investigable gaps", err)
 }
 
 // Automatic re-investigation of a transient abstention is bounded: a gap gets
@@ -268,6 +303,7 @@ const (
 	ResultTransient  = "no-proposal-transient"
 )
 
+// BaseSHA returns the Git commit of the release the attempt is based on.
 func (s Store) BaseSHA(ctx context.Context, in Input) (string, error) {
 	var sha string
 	err := s.DB.WithWorkspace(ctx, s.Workspace, func(ctx context.Context, tx pgx.Tx) error {
@@ -279,11 +315,14 @@ func (s Store) BaseSHA(ctx context.Context, in Input) (string, error) {
 		}
 		return tx.QueryRow(ctx, `SELECT git_sha FROM knowledge_releases WHERE workspace_id=$1 AND id=$2`, s.Workspace, in.BaseReleaseID).Scan(&sha)
 	})
-	return sha, err
+	return sha, wrap("read attempt base sha", err)
 }
 
+// Transition moves the attempt from one state to another and audits it. It
+// is a no-op when the attempt is already in the target state and returns
+// ErrTerminal when it is in neither.
 func (s Store) Transition(ctx context.Context, in Input, from, to, reason string) error {
-	return s.DB.WithWorkspace(ctx, s.Workspace, func(ctx context.Context, tx pgx.Tx) error {
+	return wrap("transition investigation attempt", s.DB.WithWorkspace(ctx, s.Workspace, func(ctx context.Context, tx pgx.Tx) error {
 		attempt, err := s.loadPinned(ctx, tx, in, true)
 		if err != nil {
 			return err
@@ -300,9 +339,10 @@ func (s Store) Transition(ctx context.Context, in Input, from, to, reason string
 		_, err = audit.Append(ctx, tx, s.Workspace, audit.Event{Actor: "investigation", Action: "attempt-" + to,
 			ObjectType: "attempt", ObjectID: in.AttemptID, Details: map[string]string{"reason": reason}})
 		return err
-	})
+	}))
 }
 
+// Review returns the attempt of the gap that is in review or parked.
 func (s Store) Review(ctx context.Context, gap string) (Input, error) {
 	var in Input
 	err := s.DB.WithWorkspace(ctx, s.Workspace, func(ctx context.Context, tx pgx.Tx) error {
@@ -319,9 +359,11 @@ func (s Store) Review(ctx context.Context, gap string) (Input, error) {
 		in = Input{s.Workspace, gap, id, base, policy}
 		return nil
 	})
-	return in, err
+	return in, wrap("find attempt in review", err)
 }
 
+// Resume returns a parked attempt to review, with a fresh review clock, when
+// a running slot is free. An attempt already in review is returned as is.
 func (s Store) Resume(ctx context.Context, id string) (Input, error) {
 	var in Input
 	if _, err := uuid.Parse(id); err != nil {
@@ -343,7 +385,7 @@ func (s Store) Resume(ctx context.Context, id string) (Input, error) {
 			return err
 		}
 		in = Input{s.Workspace, gap, id, base, policy}
-		if state == "review" {
+		if state == StateReview {
 			return nil
 		}
 		maxConcurrent := s.MaxConcurrent
@@ -365,16 +407,17 @@ func (s Store) Resume(ctx context.Context, id string) (Input, error) {
 		_, err = audit.Append(ctx, tx, s.Workspace, audit.Event{Actor: "operator", Action: "attempt-resumed", ObjectType: "attempt", ObjectID: id})
 		return err
 	})
-	return in, err
+	return in, wrap("resume investigation attempt", err)
 }
 
+// Remind records, once, that a review reminder was sent for the attempt.
 func (s Store) Remind(ctx context.Context, in Input) error {
-	return s.DB.WithWorkspace(ctx, s.Workspace, func(ctx context.Context, tx pgx.Tx) error {
+	return wrap("record review reminder", s.DB.WithWorkspace(ctx, s.Workspace, func(ctx context.Context, tx pgx.Tx) error {
 		attempt, err := s.loadPinned(ctx, tx, in, true)
 		if err != nil {
 			return err
 		}
-		if attempt.State != "review" {
+		if attempt.State != StateReview {
 			return nil
 		}
 		tag, err := tx.Exec(ctx, `UPDATE investigation_attempts SET reminded_at=now() WHERE (workspace_id,id)=($1,$2) AND reminded_at IS NULL`, s.Workspace, in.AttemptID)
@@ -383,13 +426,16 @@ func (s Store) Remind(ctx context.Context, in Input) error {
 		}
 		_, err = audit.Append(ctx, tx, s.Workspace, audit.Event{Actor: "investigation", Action: "review-reminder", ObjectType: "attempt", ObjectID: in.AttemptID})
 		return err
-	})
+	}))
 }
 
+// WorkflowID is the Temporal workflow ID of the attempt.
 func WorkflowID(in Input) string {
 	return fmt.Sprintf("curate-%s-%s-%s", in.WorkspaceID, in.GapID, in.AttemptID)
 }
 
+// ReviewClock is the review state of an attempt: when review started,
+// whether a reminder was sent and the proposal under review.
 type ReviewClock struct {
 	State      string
 	At         time.Time
@@ -397,6 +443,8 @@ type ReviewClock struct {
 	ProposalID string
 }
 
+// ReviewClock reads the attempt's review clock. At and Reminded are set only
+// for an attempt in review or parked.
 func (s Store) ReviewClock(ctx context.Context, in Input) (ReviewClock, error) {
 	var result ReviewClock
 	err := s.DB.WithWorkspace(ctx, s.Workspace, func(ctx context.Context, tx pgx.Tx) error {
@@ -405,23 +453,23 @@ func (s Store) ReviewClock(ctx context.Context, in Input) (ReviewClock, error) {
 			return err
 		}
 		result.State, result.ProposalID = attempt.State, attempt.ProposalID
-		if attempt.State != "review" && attempt.State != "parked" {
+		if attempt.State != StateReview && attempt.State != StateParked {
 			return nil
 		}
 		return tx.QueryRow(ctx, `SELECT review_at,reminded_at IS NOT NULL FROM investigation_attempts
             WHERE (workspace_id,id)=($1,$2)`, s.Workspace, in.AttemptID).Scan(&result.At, &result.Reminded)
 	})
-	return result, err
+	return result, wrap("read review clock", err)
 }
 
 // End records cancellation or an exhausted activity while preserving a pending PR.
 func (s Store) End(ctx context.Context, in Input, state string) error {
-	if state != "cancelled" && state != "failed" {
+	if state != StateCancelled && state != StateFailed {
 		return ErrMismatch
 	}
-	return s.DB.WithWorkspace(ctx, s.Workspace, func(ctx context.Context, tx pgx.Tx) error {
+	return wrap("end investigation attempt", s.DB.WithWorkspace(ctx, s.Workspace, func(ctx context.Context, tx pgx.Tx) error {
 		return s.endTx(ctx, tx, in, state)
-	})
+	}))
 }
 
 func (s Store) endTx(ctx context.Context, tx pgx.Tx, in Input, state string) error {
@@ -432,7 +480,7 @@ func (s Store) endTx(ctx context.Context, tx pgx.Tx, in Input, state string) err
 		return err
 	}
 	switch attempt.State {
-	case "running", "review", "parked":
+	case StateRunning, StateReview, StateParked:
 	default:
 		return nil
 	}
@@ -446,7 +494,7 @@ func (s Store) endTx(ctx context.Context, tx pgx.Tx, in Input, state string) err
 		s.Workspace, in.AttemptID).Scan(&mayHavePR); err != nil {
 		return err
 	}
-	mayHavePR = mayHavePR || attempt.State == "review" || attempt.State == "parked"
+	mayHavePR = mayHavePR || attempt.State == StateReview || attempt.State == StateParked
 	if !mayHavePR && attempt.ProposalID == "" {
 		if err := s.releaseFeedback(ctx, tx, in.AttemptID); err != nil {
 			return err

@@ -3,6 +3,7 @@ package investigation
 import (
 	"context"
 	"errors"
+	"fmt"
 
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/audit"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/feedback"
@@ -18,6 +19,9 @@ const leaseSeconds = 45
 // retried activity is never refused by the ledger before Temporal gives up.
 const MaxStepAttempts = 8
 
+// Lease is a worker's hold on one step of an attempt. Token fences writes:
+// a worker whose lease was taken over cannot write. Done means the step
+// already completed and nothing is held.
 type Lease struct {
 	Input
 	Kind  string
@@ -25,6 +29,10 @@ type Lease struct {
 	Done  bool
 }
 
+// Acquire leases the attempt's step for leaseSeconds. A step already
+// completed returns a Done lease. It returns ErrBusy while another worker
+// holds the step, ErrMismatch when the request digest differs from the first
+// one, and ErrBudget after MaxStepAttempts leases.
 func (s Store) Acquire(ctx context.Context, in Input, kind, digest string) (Lease, error) {
 	lease := Lease{Input: in, Kind: kind}
 	err := s.DB.WithWorkspace(ctx, s.Workspace, func(ctx context.Context, tx pgx.Tx) error {
@@ -47,7 +55,7 @@ func (s Store) Acquire(ctx context.Context, in Input, kind, digest string) (Leas
 			lease.Done = true
 			return nil
 		}
-		if attempt.State != "running" || status == "failed" {
+		if attempt.State != StateRunning || status == "failed" {
 			return ErrTerminal
 		}
 		if active {
@@ -64,9 +72,11 @@ func (s Store) Acquire(ctx context.Context, in Input, kind, digest string) (Leas
 		}
 		return err
 	})
-	return lease, err
+	return lease, wrap("acquire investigation lease", err)
 }
 
+// Fence returns a context whose transactions first check that the lease is
+// still held and the attempt still running, and fail with ErrStale if not.
 func (s Store) Fence(ctx context.Context, lease Lease) context.Context {
 	return postgres.WithTransactionFence(ctx, func(ctx context.Context, tx pgx.Tx, workspace string) error {
 		if workspace != s.Workspace || lease.WorkspaceID != s.Workspace {
@@ -76,7 +86,7 @@ func (s Store) Fence(ctx context.Context, lease Lease) context.Context {
 		if err != nil {
 			return err
 		}
-		if attempt.State != "running" {
+		if attempt.State != StateRunning {
 			return ErrStale
 		}
 		var token int64
@@ -90,26 +100,32 @@ func (s Store) Fence(ctx context.Context, lease Lease) context.Context {
 	})
 }
 
+// Renew extends a held lease by leaseSeconds.
 func (s Store) Renew(ctx context.Context, lease Lease) error {
-	return s.DB.WithWorkspace(s.Fence(ctx, lease), s.Workspace, func(ctx context.Context, tx pgx.Tx) error {
+	return wrap("renew investigation lease", s.DB.WithWorkspace(s.Fence(ctx, lease), s.Workspace, func(ctx context.Context, tx pgx.Tx) error {
 		_, err := tx.Exec(ctx, `UPDATE operation_ledger SET lease_until=clock_timestamp()+make_interval(secs=>$5)
             WHERE (workspace_id,attempt_id,kind,operation_key)=($1,$2,$3,'step') AND lease_token=$4`,
 			s.Workspace, lease.AttemptID, lease.Kind, lease.Token, leaseSeconds)
 		return err
-	})
+	}))
 }
 
+// Release gives up a held lease after a failed step and records the error
+// code. A terminal failure marks the step failed; otherwise it can be leased
+// again.
 func (s Store) Release(ctx context.Context, lease Lease, code string, terminal bool) error {
-	return s.DB.WithWorkspace(s.Fence(ctx, lease), s.Workspace, func(ctx context.Context, tx pgx.Tx) error {
+	return wrap("release investigation lease", s.DB.WithWorkspace(s.Fence(ctx, lease), s.Workspace, func(ctx context.Context, tx pgx.Tx) error {
 		_, err := tx.Exec(ctx, `UPDATE operation_ledger SET lease_until=NULL,error_code=$5,status=CASE WHEN $6 THEN 'failed' ELSE 'pending' END
             WHERE (workspace_id,attempt_id,kind,operation_key)=($1,$2,$3,'step') AND lease_token=$4`,
 			s.Workspace, lease.AttemptID, lease.Kind, lease.Token, code, terminal)
 		return err
-	})
+	}))
 }
 
+// Finish completes the leased step and moves the attempt to state with the
+// given result and proposal. Leaving running is audited.
 func (s Store) Finish(ctx context.Context, lease Lease, state, result, proposal string) error {
-	return s.DB.WithWorkspace(s.Fence(ctx, lease), s.Workspace, func(ctx context.Context, tx pgx.Tx) error {
+	return wrap("finish investigation step", s.DB.WithWorkspace(s.Fence(ctx, lease), s.Workspace, func(ctx context.Context, tx pgx.Tx) error {
 		if _, err := tx.Exec(ctx, `UPDATE operation_ledger SET status='completed',lease_until=NULL,error_code=''
             WHERE (workspace_id,attempt_id,kind,operation_key)=($1,$2,$3,'step') AND lease_token=$4`,
 			s.Workspace, lease.AttemptID, lease.Kind, lease.Token); err != nil {
@@ -119,7 +135,7 @@ func (s Store) Finish(ctx context.Context, lease Lease, state, result, proposal 
             review_at=CASE WHEN $3='review' THEN now() ELSE review_at END,
             ended_at=CASE WHEN $3 IN ('completed','failed','cancelled') THEN now() ELSE ended_at END WHERE (workspace_id,id)=($1,$2)`,
 			s.Workspace, lease.AttemptID, state, result, proposal)
-		if err != nil || state == "running" {
+		if err != nil || state == StateRunning {
 			return err
 		}
 		if result == ResultNoProposal || result == ResultTransient {
@@ -130,9 +146,11 @@ func (s Store) Finish(ctx context.Context, lease Lease, state, result, proposal 
 		_, err = audit.Append(ctx, tx, s.Workspace, audit.Event{Actor: "investigation", Action: "attempt-" + state,
 			ObjectType: "attempt", ObjectID: lease.AttemptID, Details: map[string]string{"reason": result}})
 		return err
-	})
+	}))
 }
 
+// PriorPR reports whether a pull request was already reserved for the
+// attempt. A reservation for another request or branch is ErrMismatch.
 func (s Store) PriorPR(ctx context.Context, in Input, digest, branch string) (bool, error) {
 	var previous, ref string
 	err := s.DB.WithWorkspace(ctx, s.Workspace, func(ctx context.Context, tx pgx.Tx) error {
@@ -146,7 +164,7 @@ func (s Store) PriorPR(ctx context.Context, in Input, digest, branch string) (bo
 		return err
 	})
 	if err != nil {
-		return false, err
+		return false, fmt.Errorf("read prior pull request reservation: %w", err)
 	}
 	if previous != "" && (previous != digest || ref != branch) {
 		return false, ErrMismatch
@@ -154,8 +172,11 @@ func (s Store) PriorPR(ctx context.Context, in Input, digest, branch string) (bo
 	return previous != "", nil
 }
 
+// ReservePR records the pull request request digest and branch before the
+// create call, with the evaluation receipt. Only a new or failed reservation
+// can be taken; anything else is ErrMismatch.
 func (s Store) ReservePR(ctx context.Context, in Input, digest, branch, receipt string) error {
-	return s.DB.WithWorkspace(ctx, s.Workspace, func(ctx context.Context, tx pgx.Tx) error {
+	return wrap("reserve pull request", s.DB.WithWorkspace(ctx, s.Workspace, func(ctx context.Context, tx pgx.Tx) error {
 		tag, err := tx.Exec(ctx, `INSERT INTO operation_ledger(workspace_id,attempt_id,kind,operation_key,request_digest,status,external_ref,attempt_count)
             VALUES($1,$2,'pr','create',$3,'pending',$4,1)
             ON CONFLICT(workspace_id,attempt_id,kind,operation_key) DO UPDATE SET request_digest=excluded.request_digest,
@@ -170,7 +191,7 @@ func (s Store) ReservePR(ctx context.Context, in Input, digest, branch, receipt 
 		_, err = tx.Exec(ctx, `UPDATE investigation_attempts SET evaluation_receipt_id=$3 WHERE (workspace_id,id)=($1,$2)`,
 			s.Workspace, in.AttemptID, receipt)
 		return err
-	})
+	}))
 }
 
 // RetriedPR reports whether the attempt's reservation was reopened by an
@@ -182,21 +203,22 @@ func (s Store) RetriedPR(ctx context.Context, in Input) (bool, error) {
 		return tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM operation_ledger WHERE (workspace_id,attempt_id,kind,operation_key)=($1,$2,'pr','create')
             AND status='failed' AND error_code='operator-retry')`, s.Workspace, in.AttemptID).Scan(&retried)
 	})
-	return retried, err
+	return retried, wrap("read pull request retry", err)
 }
 
+// CompletePR marks the attempt's pull request reservation completed.
 func (s Store) CompletePR(ctx context.Context, in Input) error {
-	return s.DB.WithWorkspace(ctx, s.Workspace, func(ctx context.Context, tx pgx.Tx) error {
+	return wrap("complete pull request reservation", s.DB.WithWorkspace(ctx, s.Workspace, func(ctx context.Context, tx pgx.Tx) error {
 		_, err := tx.Exec(ctx, `UPDATE operation_ledger SET status='completed' WHERE (workspace_id,attempt_id,kind,operation_key)=($1,$2,'pr','create')`,
 			s.Workspace, in.AttemptID)
 		return err
-	})
+	}))
 }
 
 // RequeueStaleBase closes a step that is known to have created no PR and waits
 // for a new release before starting another investigation of the same gap.
 func (s Store) RequeueStaleBase(ctx context.Context, lease Lease) error {
-	return s.DB.WithWorkspace(s.Fence(ctx, lease), s.Workspace, func(ctx context.Context, tx pgx.Tx) error {
+	return wrap("requeue stale base", s.DB.WithWorkspace(s.Fence(ctx, lease), s.Workspace, func(ctx context.Context, tx pgx.Tx) error {
 		if _, err := tx.Exec(ctx, `UPDATE operation_ledger SET status='failed',error_code='stale-base'
             WHERE (workspace_id,attempt_id,kind,operation_key)=($1,$2,'pr','create')`, s.Workspace, lease.AttemptID); err != nil {
 			return err
@@ -223,7 +245,7 @@ func (s Store) RequeueStaleBase(ctx context.Context, lease Lease) error {
 		_, err := tx.Exec(ctx, `INSERT INTO investigation_attempts(workspace_id,id,gap_id,base_release_id,policy_version,state)
           VALUES($1,$2,$3,$4,$5,'queued')`, s.Workspace, uuid.NewString(), lease.GapID, lease.BaseReleaseID, lease.PolicyVersion)
 		return err
-	})
+	}))
 }
 
 func (s Store) restartPreparation(ctx context.Context, tx pgx.Tx, gap string) error {

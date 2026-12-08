@@ -32,7 +32,7 @@ type ledgerFixture struct {
 func newLedgerFixture(t *testing.T) ledgerFixture {
 	t.Helper()
 	admin, app := testutil.OpenMigrated(t)
-	ctx := context.Background()
+	ctx := t.Context()
 	ws := "curator-" + uuid.NewString()
 	if err := admin.CreateWorkspace(ctx, postgres.Workspace{ID: ws, DisplayName: ws, KnowledgeRepo: "fixture/knowledge"}); err != nil {
 		t.Fatal(err)
@@ -74,7 +74,7 @@ func newLedgerFixture(t *testing.T) ledgerFixture {
 
 func (f ledgerFixture) exec(t *testing.T, db *postgres.DB, query string, args ...any) error {
 	t.Helper()
-	return db.WithWorkspace(context.Background(), f.ws, func(ctx context.Context, tx pgx.Tx) error {
+	return db.WithWorkspace(t.Context(), f.ws, func(ctx context.Context, tx pgx.Tx) error {
 		_, err := tx.Exec(ctx, query, args...)
 		return err
 	})
@@ -84,7 +84,7 @@ func (f ledgerFixture) exec(t *testing.T, db *postgres.DB, query string, args ..
 // application code is wrong.
 func Test28DLedgerCapsHoldUnderConcurrencyAndInTheDatabase(t *testing.T) {
 	f := newLedgerFixture(t)
-	ctx := context.Background()
+	ctx := t.Context()
 	ledger := f.store.CuratorLedger()
 	now := time.Now().UTC()
 	ic := f.ic
@@ -201,7 +201,7 @@ func Test28DLedgerCapsHoldUnderConcurrencyAndInTheDatabase(t *testing.T) {
 // recorded once with a content-free audit event.
 func Test28GLedgerIsImmutableIsolatedAndAudited(t *testing.T) {
 	f := newLedgerFixture(t)
-	ctx := context.Background()
+	ctx := t.Context()
 	ledger := f.store.CuratorLedger()
 	now := time.Now().UTC()
 	if _, err := ledger.Begin(ctx, f.ic, now); err != nil {
@@ -308,7 +308,7 @@ func Test28GLedgerIsImmutableIsolatedAndAudited(t *testing.T) {
 // attempt. Correction text and other workspaces are never returned.
 func Test28GObservationReadsAreScoped(t *testing.T) {
 	f := newLedgerFixture(t)
-	ctx := context.Background()
+	ctx := t.Context()
 	const secretCorrection = "CORRECTION-CANARY-kf28"
 	event, outside := uuid.NewString(), uuid.NewString()
 	candidate := uuid.NewString()

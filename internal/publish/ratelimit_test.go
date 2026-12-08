@@ -1,7 +1,6 @@
 package publish
 
 import (
-	"context"
 	"errors"
 	"net/http"
 	"strconv"
@@ -53,7 +52,7 @@ func TestEveryCallSiteMarksRateLimits(t *testing.T) {
 		w.Header().Set("X-RateLimit-Reset", strconv.FormatInt(time.Now().Add(time.Hour).Unix(), 10))
 		w.WriteHeader(http.StatusForbidden)
 	})
-	ctx := context.Background()
+	ctx := t.Context()
 	sha := strings.Repeat("a", 40)
 	for name, call := range map[string]func() error{
 		"tree":       func() error { _, _, err := client.treeEntries(ctx, "main", ""); return err },
@@ -78,7 +77,7 @@ func TestLongRateLimitWaitSurfacesAsRateLimited(t *testing.T) {
 		w.Header().Set("Retry-After", "3600")
 		w.WriteHeader(http.StatusForbidden)
 	})
-	_, err := client.DefaultHead(context.Background())
+	_, err := client.DefaultHead(t.Context())
 	var status *HTTPError
 	if !errors.As(err, &status) || !status.RateLimited || status.RetryAfter != time.Hour {
 		t.Fatalf("err = %v", err)

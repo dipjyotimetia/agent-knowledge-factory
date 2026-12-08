@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"strings"
@@ -86,7 +87,13 @@ func (s *Steps) vetProposedSkills(ctx context.Context, prepared Prepared) error 
 	if err != nil {
 		return err
 	}
-	defer func() { _ = os.RemoveAll(root) }()
+	defer func() {
+		// Best effort: a leftover scratch directory holds only proposed skill
+		// text and does not affect the verdict.
+		if err := os.RemoveAll(root); err != nil {
+			slog.WarnContext(ctx, "skill vet scratch directory not removed", "error_type", fmt.Sprintf("%T", err))
+		}
+	}()
 	for path, body := range proposed {
 		dir, ok := skillDir(path)
 		if !ok || !dirs[dir] || !publish.SafeTreePath(path) {

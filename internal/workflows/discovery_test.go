@@ -189,7 +189,7 @@ func (s *recordingStarter) StartInvestigation(_ context.Context, id string) erro
 func Test27CWorkflowRunsTheRealDetectorAgainstPostgres(t *testing.T) {
 	admin, app := testutil.OpenMigrated(t)
 	ws := "wf-" + uuid.NewString()
-	if err := admin.CreateWorkspace(context.Background(), postgres.Workspace{ID: ws, DisplayName: ws}); err != nil {
+	if err := admin.CreateWorkspace(t.Context(), postgres.Workspace{ID: ws, DisplayName: ws}); err != nil {
 		t.Fatal(err)
 	}
 	exp := experience.NewService(app, config.Experience{Enabled: true, RateEventsPerMinute: 100000})
@@ -199,7 +199,7 @@ func Test27CWorkflowRunsTheRealDetectorAgainstPostgres(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if _, err := exp.IngestNative(context.Background(), auth.Principal{WorkspaceID: ws, Role: auth.RoleAgent, ActorID: run.Actor}, raw); err != nil {
+		if _, err := exp.IngestNative(t.Context(), auth.Principal{WorkspaceID: ws, Role: auth.RoleAgent, ActorID: run.Actor}, raw); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -234,7 +234,7 @@ func Test27CWorkflowRunsTheRealDetectorAgainstPostgres(t *testing.T) {
 		t.Fatalf("investigations started = %v", starter.ids)
 	}
 	var gapID string
-	err := app.WithWorkspace(context.Background(), ws, func(ctx context.Context, tx pgx.Tx) error {
+	err := app.WithWorkspace(t.Context(), ws, func(ctx context.Context, tx pgx.Tx) error {
 		return tx.QueryRow(ctx, `SELECT id::text FROM gap_reports WHERE workspace_id=$1`, ws).Scan(&gapID)
 	})
 	if err != nil || gapID != starter.ids[0] {
