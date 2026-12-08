@@ -3,12 +3,13 @@ package workflows
 import (
 	"context"
 
-	"github.com/dipjyotimetia/agent-knowledge-factory/internal/curator"
+	"github.com/dipjyotimetia/agent-knowledge-factory/internal/investigation"
 )
 
 // EvidenceLoader fetches pinned sources. An investigation attempt snapshots
-// what it returns once, in its prepare step.
-type EvidenceLoader func(context.Context) ([]curator.Evidence, error)
+// what it returns once, in its prepare step. It asks the check before it
+// contacts a source and reports what it skipped.
+type EvidenceLoader = investigation.EvidenceLoad
 
 // RaiseContradictions runs the KF-33 knowledge scan: it extracts the claims of
 // the active release, records the distinct conflicts and runs the review

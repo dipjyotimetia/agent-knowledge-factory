@@ -69,7 +69,11 @@ func (a *InvestigationActivities) PrepareInvestigation(ctx context.Context, in i
 		}
 		load := a.Steps.FetchEvidence
 		if load == nil {
-			load = func(context.Context) ([]curator.Evidence, error) { return a.Steps.Evidence, nil }
+			// Static evidence still passes the per-document access check
+			// when it is stored.
+			load = func(context.Context, investigation.SourceCheck) ([]curator.Evidence, []investigation.Skip, error) {
+				return a.Steps.Evidence, nil, nil
+			}
 		}
 		evidence, err := a.Store.Evidence(ctx, in, load)
 		if err != nil {
@@ -363,7 +367,11 @@ func safeActivityError(err error) error {
 	switch {
 	case errors.Is(err, investigation.ErrMismatch), errors.Is(err, publication.ErrIdentity):
 		return temporal.NewNonRetryableApplicationError("investigation identity rejected", "identity", nil)
-	case errors.Is(err, investigation.ErrTerminal), errors.Is(err, investigation.ErrBudget), errors.Is(err, investigation.ErrSourceDenied),
+	case errors.Is(err, investigation.ErrBudget):
+		// The step was leased MaxStepAttempts times: retries are refused, but
+		// the cause was the infrastructure that failed those leases.
+		return temporal.NewNonRetryableApplicationError("investigation step budget exhausted", "budget", nil)
+	case errors.Is(err, investigation.ErrTerminal),
 		errors.Is(err, publication.ErrRejected), errors.Is(err, publish.ErrStaleBase), errors.Is(err, publish.ErrUnsafeTree), errors.Is(err, publish.ErrPRMismatch),
 		errors.Is(err, errProposalDoesNotApply):
 		return temporal.NewNonRetryableApplicationError("investigation validation rejected", "validation", nil)
@@ -380,7 +388,7 @@ func safeActivityError(err error) error {
 			return temporal.NewApplicationErrorWithOptions("forge rate limited", "rate-limited",
 				temporal.ApplicationErrorOptions{NextRetryDelay: min(max(status.RetryAfter, 30*time.Second), 10*time.Minute)})
 		}
-		if errors.As(err, &status) && status.Status >= 400 && status.Status < 500 &&
+		if errors.As(err, &status) && status.Status >= 400 && status.Status < 500 && status.Status != http.StatusUnauthorized &&
 			status.Status != http.StatusTooManyRequests && status.Status != http.StatusRequestTimeout && status.Status != http.StatusConflict {
 			return temporal.NewNonRetryableApplicationError("forge request rejected", "forge-rejected", nil)
 		}
@@ -401,7 +409,9 @@ func permissionDenied(err error) bool {
 		return provider.ProviderStatus() == http.StatusForbidden
 	}
 	if forge, ok := errors.AsType[*publish.HTTPError](err); ok {
-		return forge.Status == http.StatusForbidden
+		// An expired or revoked forge credential is a configuration
+		// problem, not a verdict on the request.
+		return forge.Status == http.StatusForbidden || forge.Status == http.StatusUnauthorized
 	}
 	msg := err.Error()
 	return strings.Contains(msg, "status 403") || strings.HasSuffix(msg, ": 403")
@@ -412,9 +422,20 @@ func (a *InvestigationActivities) CancelInvestigation(ctx context.Context, in in
 	return a.endInvestigation(ctx, in, investigation.StateCancelled)
 }
 
-// FailInvestigation records that the attempt's workflow failed.
+// FailInvestigation records that the attempt's workflow failed on a
+// deterministic verdict. A gap with no pull request fails with it.
 func (a *InvestigationActivities) FailInvestigation(ctx context.Context, in investigation.Input) error {
 	return a.endInvestigation(ctx, in, investigation.StateFailed)
+}
+
+// FailInvestigationTransient records that infrastructure stopped the
+// attempt's workflow. The attempt fails; a gap with no pull request returns to
+// triaged for the drain's bounded retry.
+func (a *InvestigationActivities) FailInvestigationTransient(ctx context.Context, in investigation.Input) error {
+	if err := workspace.Allows(a.BoundWorkspace, in.WorkspaceID); err != nil {
+		return temporal.NewNonRetryableApplicationError(err.Error(), "workspace_refused", err)
+	}
+	return safeActivityError(a.Store.EndTransient(ctx, in))
 }
 
 func (a *InvestigationActivities) endInvestigation(ctx context.Context, in investigation.Input, state string) error {
@@ -526,7 +547,11 @@ func (a *InvestigationActivities) checkInvestigationReview(ctx context.Context, 
 			return out, safeActivityError(err)
 		}
 		if domain.CanTransition(current.State, domain.StateRejected) {
-			if _, err = a.Steps.Gaps.Transition(ctx, in.WorkspaceID, in.GapID, domain.StateRejected, "reviewer", "review declined"); err != nil {
+			actor, err := a.Steps.declineActor(ctx, review.ProposalID)
+			if err != nil {
+				return out, safeActivityError(err)
+			}
+			if _, err = a.Steps.Gaps.Transition(ctx, in.WorkspaceID, in.GapID, domain.StateRejected, actor, "review declined"); err != nil {
 				return out, safeActivityError(err)
 			}
 		}
