@@ -369,7 +369,8 @@ paths:
       summary: Reviewer rejection, or a merged signal that requests a release.
       description: |
         Only a reviewer may reject. `merged` asks the release queue to verify
-        the merge on the default branch; it does not merge anything.
+        the merge on the default branch; it does not merge anything. A malformed
+        gap id answers 404 and reaches no signal or release.
       parameters:
         - $ref: "#/components/parameters/ID"
       requestBody:
