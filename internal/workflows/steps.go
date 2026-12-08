@@ -366,21 +366,28 @@ func (s *Steps) loadPrepared(ctx context.Context, gap domain.Gap) (Prepared, err
 	var prop curator.Proposal
 	var propID string
 	err = s.DB.WithWorkspace(ctx, s.Workspace, func(ctx context.Context, tx pgx.Tx) error {
-		var edits, claims []byte
+		// Everything the gates read is loaded: risk, source revisions and
+		// conflicts feed the auto-merge gate when the pull request is opened.
+		var edits, claims, revisions, conflicts []byte
 		scanErr := tx.QueryRow(ctx, `
-			SELECT id, decision, edits, claim_evidence_map
+			SELECT id, decision, edits, claim_evidence_map, risk_level, source_revisions, conflicts, target_paths
 			FROM proposals
 			WHERE $1 = ANY(gap_ids) AND ($2='' OR id::text=$2)
 			ORDER BY created_at DESC
 			LIMIT 1
-		`, gap.ID, s.attemptID).Scan(&propID, &prop.Decision, &edits, &claims)
+		`, gap.ID, s.attemptID).Scan(&propID, &prop.Decision, &edits, &claims, &prop.Risk, &revisions, &conflicts, &prop.TargetPaths)
 		if scanErr != nil {
 			return scanErr
 		}
-		if err := json.Unmarshal(edits, &prop.Edits); err != nil {
-			return err
+		for _, field := range []struct {
+			raw []byte
+			out any
+		}{{edits, &prop.Edits}, {claims, &prop.Claims}, {revisions, &prop.SourceRevisions}, {conflicts, &prop.Conflicts}} {
+			if err := json.Unmarshal(field.raw, field.out); err != nil {
+				return err
+			}
 		}
-		return json.Unmarshal(claims, &prop.Claims)
+		return nil
 	})
 	if err != nil {
 		return Prepared{}, err
@@ -497,7 +504,24 @@ func (s *Steps) considerStoredAutoMerge(ctx context.Context, proposalID string, 
 	if err := json.Unmarshal(sources, &prop.SourceRevisions); err != nil {
 		prop.SourceRevisions = nil
 	}
-	s.considerAutoMerge(ctx, Prepared{PropID: proposalID, Decision: decision, Proposal: prop}, number, head, s.Publication != nil)
+	s.considerAutoMerge(ctx, Prepared{PropID: proposalID, Decision: decision, Proposal: prop}, number, head, s.evaluationPassed(ctx, proposalID))
+}
+
+// evaluationPassed reports whether the release gate passed the proposal's
+// tree before its pull request was reserved: the attempt's stored evaluation
+// receipt names this proposal and its outcome is passed. A failed read, a
+// missing receipt or one for another proposal is false.
+func (s *Steps) evaluationPassed(ctx context.Context, proposalID string) bool {
+	if s == nil || s.DB == nil || s.Workspace == "" || proposalID == "" {
+		return false
+	}
+	var passed bool
+	err := s.DB.WithWorkspace(ctx, s.Workspace, func(ctx context.Context, tx pgx.Tx) error {
+		return tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM investigation_attempts a JOIN publication_receipts r
+            ON (r.workspace_id,r.candidate_id)=(a.workspace_id,a.evaluation_receipt_id)
+            WHERE a.workspace_id=$1 AND a.proposal_id=$2::uuid AND r.proposal_id=$2::uuid AND r.outcome='passed')`, s.Workspace, proposalID).Scan(&passed)
+	})
+	return err == nil && passed
 }
 
 // disarmAutoMerge turns GitHub auto-merge off on a pull request a reviewer
