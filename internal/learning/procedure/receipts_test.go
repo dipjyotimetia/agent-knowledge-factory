@@ -151,7 +151,12 @@ func Test30CEligibleCandidateRecordsOverlappingApprovedSkills(t *testing.T) {
 	// A skill of a staged revision and an unapproved one are never considered.
 	insert("kb://banking/skills/staged-event-dedupe", "movement-event-dedupe-staged", true, "fff1234567890")
 	insert("kb://banking/skills/draft-event-dedupe", "movement-event-dedupe-draft", false, sha)
-	r.exec(t, `UPDATE workspaces SET published_sha=$2 WHERE id=$1`, r.ws, sha)
+	// A skill an operator withdrew is never considered: its text would reach
+	// the curator (ADR 0023).
+	insert("kb://banking/skills/withdrawn-event-dedupe", "movement-event-dedupe-withdrawn", true, sha)
+	r.exec(t, `INSERT INTO knowledge_withdrawals(workspace_id,id,knowledge_uri,reason_code,withdrawn_by,generation_after)
+		VALUES($1,$2,'kb://banking/skills/withdrawn-event-dedupe','superseded','operator',1)`, r.ws, uuid.NewString())
+	publishFixtureRelease(t, r, sha)
 	mk := func(id string, minute int) learningtest.Run {
 		run := verified(id, "qe-"+id, minute)
 		run.Task = "movement-event-dedupe"
@@ -175,4 +180,17 @@ func Test30CEligibleCandidateRecordsOverlappingApprovedSkills(t *testing.T) {
 	if !found || len(gap.Report.KnowledgeRefs) != 2 {
 		t.Fatalf("gap refs = %v", gap.Report.KnowledgeRefs)
 	}
+}
+
+// publishFixtureRelease records sha as the active release, as a promotion
+// does, so the published read scope accepts it.
+func publishFixtureRelease(t *testing.T, r *rig, sha string) {
+	t.Helper()
+	id := uuid.NewString()
+	r.exec(t, `INSERT INTO publication_receipts(workspace_id,candidate_id,lease_token,baseline_sha,generation,git_sha,
+		tree_digest,policy_digest,dataset_digest,evaluator_digest,outcome,reason,results)
+		VALUES($1,$2,0,'',0,$3,'tree','policy','dataset','evaluator','passed','fixture','[]')`, r.ws, id, sha)
+	r.exec(t, `INSERT INTO knowledge_releases(workspace_id,id,repository,git_sha,tree_digest,policy_digest,dataset_digest,receipt_id)
+		VALUES($1,$2,'fixture/knowledge',$3,'tree','policy','dataset',$2)`, r.ws, id, sha)
+	r.exec(t, `UPDATE workspaces SET published_sha=$2, active_release_id=$3 WHERE id=$1`, r.ws, sha, id)
 }

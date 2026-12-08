@@ -23,6 +23,9 @@ Read **Changed** before upgrading a pre-release installation: several changes re
 - Gap reports with an unknown `severity` are rejected with `400 invalid_report` (field `severity`, reason `invalid_value`) instead of being stored.
 - Helm chart: `worker.temporalAddress` and `worker.temporalNamespace` moved to `temporal.address` and `temporal.namespace`. The image defaults to `ghcr.io/dipjyotimetia/agent-knowledge-factory` with the chart `appVersion` as tag. The worker's default memory limit is 2Gi. factoryd's grace period is 60s. The factoryd `preStop` sleep needs Kubernetes 1.30 and is left out on an older cluster.
 - `AKF_DEV`: factoryd and factory-worker log the notice at error level, so `AKF_LOG_LEVEL=error` does not hide it.
+- Curator inputs: the published skills the procedure overlap check reads (and that can reach the curator) now pass the same release and withdrawal checks as search. A skill an operator withdrew, one whose source was revoked or narrowed in scope, and every skill of a quarantined or disabled release are no longer listed. Before, only approval and supersession were checked.
+- Governance claim scan: it reads the active release through the same served-item check as search, so a structured data-access contract outside its window no longer makes claims.
+- Curator withdrawn paths: an item whose withdrawal check cannot be decided is treated as withdrawn (fail closed). Expired or stale items stay readable to the curator, as before.
 
 ### Added
 

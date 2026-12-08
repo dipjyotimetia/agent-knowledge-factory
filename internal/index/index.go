@@ -435,7 +435,7 @@ func lexicalSearchSQL() string {
 			WHERE si.workspace_id = $1
 			  AND si.approved = true
 			  AND si.status = 'stable'
-			  AND ($2 <> 'published' OR coalesce(si.superseded_by, '') = '')` + sourceWithdrawnSQL + dataAccessServedSQL + lifecycleServedSQL(11) + `
+			  AND ($2 <> 'published' OR coalesce(si.superseded_by, '') = '')` + itemServedSQL(11) + `
 			  AND ($7 = '' OR ki.item_type = $7)
 			  AND ($12::text = '' OR coalesce(ki.metadata->'lifecycle'->>'domain', ki.metadata->'data_access'->>'domain', '') = $12::text)
 			ORDER BY ts_rank(si.document, (SELECT websearch_to_tsquery(get_current_ts_config(), $8))) DESC,
@@ -542,9 +542,7 @@ func requireAvailable(ctx context.Context, tx pgx.Tx, scope readScope) error {
 		return nil
 	}
 	var unavailable bool
-	err := tx.QueryRow(ctx, `SELECT w.retrieval_unavailable OR EXISTS (
-			SELECT 1 FROM release_quarantines q WHERE q.workspace_id=w.id AND q.cleared_at IS NULL
-			AND (q.git_sha=w.published_sha OR q.release_id=w.active_release_id))
+	err := tx.QueryRow(ctx, `SELECT NOT (`+releaseServableSQL+`)
 		FROM workspaces w WHERE w.id=$1`, scope.workspace).Scan(&unavailable)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return ErrNotFound
@@ -629,7 +627,7 @@ func (s *Service) get(ctx context.Context, scope readScope, uri string) (Item, e
 			WHERE ki.workspace_id = $1 AND ki.uri = $7
 			  AND ki.approved = true
 			  AND ki.status = 'stable'
-			  AND ($2 <> 'published' OR coalesce(ki.superseded_by, '') = '')`+sourceWithdrawnSQL+dataAccessServedSQL+lifecycleServedSQL(8)+`
+			  AND ($2 <> 'published' OR coalesce(ki.superseded_by, '') = '')`+itemServedSQL(8)+`
 		`, append(scope.args(), uri, s.now())...)
 
 		var warnings, meta []byte

@@ -5,6 +5,7 @@ import (
 	"errors"
 
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/curator"
+	"github.com/dipjyotimetia/agent-knowledge-factory/internal/index"
 	"github.com/jackc/pgx/v5"
 )
 
@@ -153,38 +154,22 @@ func (s Store) ReadFeedback(ctx context.Context, in Input, id string) (curator.F
 	return view, err
 }
 
-// WithdrawnPaths lists the files of a release that must not reach a model: items
-// that cite a source which is not shareable now (KF-31), items an operator
-// withdrew and items whose scope is narrower than the workspace (KF-33). An item
-// that is merely expired or stale stays readable, because the correction of it
-// is the work a curator is asked to do. The
-// curator never reads them, so a revoked source cannot reach a model through
-// the pinned tree either (KF-31). A release without links has none to list.
+// WithdrawnPaths lists the files of a release that must not reach a model:
+// items that cite a source which is not shareable now (KF-31), items an
+// operator withdrew and items whose scope is narrower than the workspace
+// (KF-33). The definition is index.WithdrawnPaths, the same one every read
+// path uses. An item that is merely expired or stale stays readable, because
+// the correction of it is the work a curator is asked to do. A release without
+// links has no revoked source to list.
 func (s Store) WithdrawnPaths(ctx context.Context, releaseID string) ([]string, error) {
 	if releaseID == "" {
 		return nil, nil
 	}
 	var out []string
 	err := s.DB.WithWorkspace(ctx, s.Workspace, func(ctx context.Context, tx pgx.Tx) error {
-		rows, err := tx.Query(ctx, `SELECT DISTINCT ki.path FROM knowledge_releases r
-			JOIN knowledge_items ki ON ki.workspace_id=r.workspace_id AND ki.git_sha=r.git_sha
-			WHERE r.workspace_id=$1 AND r.id=$2::uuid AND (EXISTS (
-			  SELECT 1 FROM knowledge_source_links l WHERE l.workspace_id=r.workspace_id AND l.release_id=r.id AND l.knowledge_uri=ki.uri
-			  AND NOT (l.link_state='active' AND source_access_allowed(l.workspace_id,l.source_id,l.location)))
-			  OR knowledge_withdrawn(ki.workspace_id,ki.uri,ki.title,ki.description,ki.body,true)
-			  OR coalesce(ki.metadata->'lifecycle'->>'scope','workspace') <> 'workspace') ORDER BY ki.path`, s.Workspace, releaseID)
-		if err != nil {
-			return err
-		}
-		defer rows.Close()
-		for rows.Next() {
-			var path string
-			if err := rows.Scan(&path); err != nil {
-				return err
-			}
-			out = append(out, path)
-		}
-		return rows.Err()
+		var err error
+		out, err = index.WithdrawnPaths(ctx, tx, s.Workspace, releaseID)
+		return err
 	})
 	return out, err
 }

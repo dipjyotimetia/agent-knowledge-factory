@@ -149,7 +149,7 @@ var sectionFromSQL = `
 	  AND si.approved = true AND ki.approved = true
 	  AND si.status = 'stable' AND ki.status = 'stable'
 	  AND ($2 <> 'published' OR (coalesce(si.superseded_by, '') = '' AND coalesce(ki.superseded_by, '') = ''))` +
-	sourceWithdrawnSQL + dataAccessServedSQL + lifecycleServedSQL(11) + `
+	itemServedSQL(11) + `
 	  AND (cardinality($7::text[]) = 0 OR ki.item_type = ANY($7::text[]))
 	  AND ($12::text = '' OR coalesce(ki.metadata->'lifecycle'->>'domain', ki.metadata->'data_access'->>'domain', '') = $12::text)
 	  AND (cardinality($14::text[]) = 0 OR ki.uri = ANY($14::text[]))
