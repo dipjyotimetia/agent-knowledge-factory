@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 
@@ -37,9 +38,7 @@ func (s *Server) reportGap(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var report domain.GapReport
-	decoder := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxGapBody))
-	decoder.DisallowUnknownFields()
-	if err := decoder.Decode(&report); err != nil || decoder.Decode(new(any)) != io.EOF {
+	if err := decodeJSON(w, r, maxGapBody, &report, true); err != nil {
 		var tooLarge *http.MaxBytesError
 		if errors.As(err, &tooLarge) {
 			writeCoded(w, http.StatusRequestEntityTooLarge, "payload_too_large", "request body is too large")
@@ -106,6 +105,29 @@ func (s *Server) reportGap(w http.ResponseWriter, r *http.Request) {
 
 // maxGapBody bounds a gap report body.
 const maxGapBody = 64 << 10
+
+// errTrailingData is a JSON body with more than one value.
+var errTrailingData = errors.New("request body has data after the JSON value")
+
+// decodeJSON reads exactly one JSON value of at most limit bytes from the
+// request body into dst. strict rejects a field dst does not declare; leave
+// it off only where the published schema allows extra fields. A body over the
+// limit returns an error that wraps *http.MaxBytesError.
+func decodeJSON(w http.ResponseWriter, r *http.Request, limit int64, dst any, strict bool) error {
+	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, limit))
+	if strict {
+		dec.DisallowUnknownFields()
+	}
+	if err := dec.Decode(dst); err != nil {
+		return fmt.Errorf("decode body: %w", err)
+	}
+	// Anything after the first value, even bytes past the limit, is
+	// trailing data: the value itself fitted.
+	if err := dec.Decode(new(any)); !errors.Is(err, io.EOF) {
+		return errTrailingData
+	}
+	return nil
+}
 
 // writeInvalidReport answers a report that failed validation with the field
 // and a fixed reason. Neither ever holds the submitted value.
