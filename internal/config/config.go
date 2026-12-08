@@ -18,7 +18,7 @@ import (
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/knowledge/lifecycle"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/secretref"
 	"github.com/dipjyotimetia/agent-knowledge-factory/sdk/go/akfsource"
-	"gopkg.in/yaml.v3"
+	"go.yaml.in/yaml/v3"
 )
 
 // Token binds a bearer credential to one workspace and one role.
