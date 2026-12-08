@@ -95,11 +95,12 @@ func TestEndAndLiveWorkUnderAnOlderPolicyVersion(t *testing.T) {
 	}
 	changed := f.store
 	changed.PolicyVersion = "v2"
-	live, err := changed.Live(ctx)
-	if err != nil || len(live) != 1 || live[0] != starts[0] {
-		t.Fatalf("live %+v %v", live, err)
+	listed, err := changed.Live(ctx, "")
+	if err != nil || len(listed) != 1 || listed[0].Input != starts[0] {
+		t.Fatalf("live %+v %v", listed, err)
 	}
-	if _, err := changed.Get(ctx, live[0]); !errors.Is(err, ErrMismatch) {
+	live := []Input{listed[0].Input}
+	if _, err := changed.Acquire(ctx, live[0], "prepare", "digest"); !errors.Is(err, ErrMismatch) {
 		t.Fatalf("a curation step ran under a changed policy: %v", err)
 	}
 	if err := changed.End(ctx, live[0], "failed"); err != nil {
@@ -108,7 +109,7 @@ func TestEndAndLiveWorkUnderAnOlderPolicyVersion(t *testing.T) {
 	if state, result := f.attempt(live[0].AttemptID); state != "failed" || result != "activity-failed" {
 		t.Fatalf("attempt %s %s", state, result)
 	}
-	if live, err := changed.Live(ctx); err != nil || len(live) != 0 {
+	if live, err := changed.Live(ctx, ""); err != nil || len(live) != 0 {
 		t.Fatalf("ended attempt still live %+v %v", live, err)
 	}
 }
@@ -156,6 +157,13 @@ func TestRetryPendingPRReopensTheOpenStep(t *testing.T) {
 	}
 	if _, err := f.store.Enqueue(ctx, gap); !errors.Is(err, ErrTerminal) {
 		t.Fatalf("a fresh attempt started while the pull request is ambiguous: %v", err)
+	}
+	// Under a changed configuration the open step may not run: it could open
+	// a pull request the current policy never vetted.
+	changed := f.store
+	changed.PolicyVersion = "v2"
+	if _, err := changed.RetryPendingPR(ctx, gap); !errors.Is(err, ErrPolicyChanged) {
+		t.Fatalf("retry under a changed policy: %v", err)
 	}
 	retried, err := f.store.RetryPendingPR(ctx, gap)
 	if err != nil || retried != in {
@@ -207,16 +215,18 @@ func TestDrainRetriesTransientAbstentionsWithABound(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		f.exec(`UPDATE investigation_attempts SET state='completed',result='no-proposal' WHERE workspace_id=$1 AND id=$2`, f.store.Workspace, in.AttemptID)
+		f.exec(`UPDATE investigation_attempts SET state='completed',result=$3,ended_at=now() WHERE workspace_id=$1 AND id=$2`, f.store.Workspace, in.AttemptID, ResultTransient)
 		f.exec(`UPDATE gap_reports SET state='triaged' WHERE workspace_id=$1 AND id=$2`, f.store.Workspace, gap)
 	}
 	age := func() {
-		f.exec(`UPDATE investigation_attempts SET created_at=created_at-interval '2 hours' WHERE workspace_id=$1 AND gap_id=$2`, f.store.Workspace, gap)
+		f.exec(`UPDATE investigation_attempts SET ended_at=ended_at-interval '2 hours' WHERE workspace_id=$1 AND gap_id=$2`, f.store.Workspace, gap)
 	}
 	if !page() {
 		t.Fatal("a new gap was not drained")
 	}
 	abstain()
+	// The delay runs from the attempt's end, not from when it was queued.
+	f.exec(`UPDATE investigation_attempts SET created_at=created_at-interval '2 hours' WHERE workspace_id=$1 AND gap_id=$2`, f.store.Workspace, gap)
 	if page() {
 		t.Fatal("drained again before the retry delay")
 	}
@@ -245,6 +255,23 @@ func TestDrainRetriesTransientAbstentionsWithABound(t *testing.T) {
 	for _, id := range ids {
 		if id == other {
 			t.Fatal("a gap closed for lack of evidence was drained")
+		}
+	}
+	// A deterministic stop (an exhausted token budget, a provider refusal)
+	// returns the gap to triaged for an operator, but the drain leaves it.
+	budget := f.gap("epsilon")
+	in, err = f.store.Enqueue(ctx, budget)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.exec(`UPDATE investigation_attempts SET state='completed',result='no-proposal',created_at=now()-interval '2 hours',ended_at=now()-interval '2 hours' WHERE workspace_id=$1 AND id=$2`, f.store.Workspace, in.AttemptID)
+	f.exec(`UPDATE gap_reports SET state='triaged' WHERE workspace_id=$1 AND id=$2`, f.store.Workspace, budget)
+	if ids, err = f.store.Page(ctx, ""); err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range ids {
+		if id == budget {
+			t.Fatal("a deterministic abstention was drained again")
 		}
 	}
 }

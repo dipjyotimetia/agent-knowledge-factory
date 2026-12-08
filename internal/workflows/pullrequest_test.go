@@ -30,8 +30,14 @@ func TestProposalEditsApplyHunksAtTheirPinnedOffsets(t *testing.T) {
 	}
 	overlap := prepared
 	overlap.Proposal.Edits = []curator.Edit{{Path: "guide.md", Old: "alpha line\nmiddle", New: "x"}, {Path: "guide.md", Old: "middle\nbeta", New: "y"}}
-	if _, _, err := proposalEdits(overlap); err == nil {
+	_, _, err = proposalEdits(overlap)
+	if err == nil {
 		t.Fatal("overlapping hunks were applied")
+	}
+	// The pinned tree and the proposal are fixed, so retrying cannot help.
+	var app *temporal.ApplicationError
+	if !errors.As(safeActivityError(err), &app) || !app.NonRetryable() {
+		t.Fatalf("a proposal that does not apply is retried: %v", safeActivityError(err))
 	}
 }
 

@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"os"
+	"path/filepath"
 	"testing"
 	"time"
 
@@ -15,6 +17,7 @@ import (
 	"github.com/stretchr/testify/mock"
 	"go.temporal.io/sdk/client"
 	"go.temporal.io/sdk/mocks"
+	"gopkg.in/yaml.v3"
 )
 
 func TestWorkerHelpers(t *testing.T) {
@@ -134,9 +137,25 @@ func (f pingFunc) Ping(ctx context.Context) error { return f(ctx) }
 
 // SIGTERM lets in-flight activities finish inside the Helm chart's 120s
 // termination grace period.
+// The worker drains in-flight activities on SIGTERM for its stop timeout.
+// Kubernetes kills the pod at the chart's termination grace period, so the
+// drain has to end before it, with room for the process to exit.
 func TestWorkerDrainsActivitiesWithinTheGracePeriod(t *testing.T) {
+	raw, err := os.ReadFile(filepath.Join("..", "..", "deployments", "helm", "akf", "values.yaml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var values struct {
+		Worker struct {
+			Grace int `yaml:"terminationGracePeriodSeconds"`
+		} `yaml:"worker"`
+	}
+	if err := yaml.Unmarshal(raw, &values); err != nil {
+		t.Fatal(err)
+	}
+	grace := time.Duration(values.Worker.Grace) * time.Second
 	stop := workerOptions().WorkerStopTimeout
-	if stop <= 0 || stop >= 120*time.Second {
-		t.Fatalf("worker stop timeout = %s", stop)
+	if stop <= 0 || stop+10*time.Second > grace {
+		t.Fatalf("worker stop timeout %s does not end 10s before the %s grace period", stop, grace)
 	}
 }

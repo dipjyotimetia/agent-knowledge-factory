@@ -44,8 +44,8 @@ func (g *GitHub) tarballFiles(ctx context.Context, commit string, blobs []listed
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
-		_, _ = io.CopyN(io.Discard, resp.Body, peekLimit)
-		return fmt.Errorf("%w: status %d", errTarballUnavailable, resp.StatusCode)
+		peek, _ := io.ReadAll(io.LimitReader(resp.Body, peekLimit))
+		return fmt.Errorf("%w: %w", errTarballUnavailable, g.statusError(http.MethodGet, resp.StatusCode, resp.Header, peek))
 	}
 	// Headers and padding cost at most a few 512-byte blocks per entry
 	// (PAX records for long names included).

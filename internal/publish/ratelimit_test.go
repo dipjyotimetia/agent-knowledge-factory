@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net/http"
 	"strconv"
+	"strings"
 	"testing"
 	"time"
 )
@@ -41,6 +42,33 @@ func TestStatusErrorTellsRateLimitsFromRefusals(t *testing.T) {
 				t.Fatalf("got %+v", got)
 			}
 		})
+	}
+}
+
+// Every GitHub read and the GraphQL call report a spent quota as a rate
+// limit, not as a bare status that reads as a permission refusal.
+func TestEveryCallSiteMarksRateLimits(t *testing.T) {
+	client, _, _ := flakyServer(t, 1000, func(w http.ResponseWriter) {
+		w.Header().Set("X-RateLimit-Remaining", "0")
+		w.Header().Set("X-RateLimit-Reset", strconv.FormatInt(time.Now().Add(time.Hour).Unix(), 10))
+		w.WriteHeader(http.StatusForbidden)
+	})
+	ctx := context.Background()
+	sha := strings.Repeat("a", 40)
+	for name, call := range map[string]func() error{
+		"tree":       func() error { _, _, err := client.treeEntries(ctx, "main", ""); return err },
+		"pull":       func() error { _, err := client.pullNode(ctx, 1); return err },
+		"pull files": func() error { _, _, err := client.pullFiles(ctx, 1, sha, AutoMergePolicy{}); return err },
+		"content":    func() error { _, err := client.blobAt(ctx, "a.md", sha); return err },
+		"check runs": func() error { _, _, err := client.checkRuns(ctx, sha); return err },
+		"graphql": func() error {
+			return client.graph(ctx, disableAutoMergeQuery, map[string]string{"pullRequestId": "PR_kwDOA"})
+		},
+	} {
+		var status *HTTPError
+		if err := call(); !errors.As(err, &status) || !status.RateLimited {
+			t.Errorf("%s: %v", name, err)
+		}
 	}
 }
 

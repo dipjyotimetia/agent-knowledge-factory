@@ -22,6 +22,7 @@ CREATE TABLE investigation_attempts (
     target_case_ids text[] NOT NULL DEFAULT '{}',
     result text NOT NULL DEFAULT '',
     created_at timestamptz NOT NULL DEFAULT now(),
+    ended_at timestamptz,
     trace_outcome text CHECK (trace_outcome IN ('used', 'unavailable')),
     PRIMARY KEY (workspace_id,id),
     FOREIGN KEY (workspace_id,gap_id) REFERENCES gap_reports(workspace_id,id),

@@ -294,12 +294,12 @@ type pullNode struct {
 }
 
 func (g *GitHub) pullNode(ctx context.Context, number int) (pullNode, error) {
-	raw, status, err := g.requestRaw(ctx, http.MethodGet, g.repoPath(fmt.Sprintf("/pulls/%d", number)), nil)
+	raw, status, header, err := g.requestFull(ctx, http.MethodGet, g.repoPath(fmt.Sprintf("/pulls/%d", number)), nil)
 	if err != nil {
 		return pullNode{}, err
 	}
 	if status != http.StatusOK {
-		return pullNode{}, fmt.Errorf("pull request status %d", status)
+		return pullNode{}, g.statusError(http.MethodGet, status, header, raw)
 	}
 	var body struct {
 		NodeID    string `json:"node_id"`
@@ -318,12 +318,12 @@ func (g *GitHub) pullNode(ctx context.Context, number int) (pullNode, error) {
 }
 
 func (g *GitHub) pullFiles(ctx context.Context, number int, head string, policy AutoMergePolicy) (map[string]string, int, error) {
-	raw, status, err := g.requestRaw(ctx, http.MethodGet, g.repoPath(fmt.Sprintf("/pulls/%d/files?per_page=100", number)), nil)
+	raw, status, header, err := g.requestFull(ctx, http.MethodGet, g.repoPath(fmt.Sprintf("/pulls/%d/files?per_page=100", number)), nil)
 	if err != nil {
 		return nil, 0, err
 	}
 	if status != http.StatusOK {
-		return nil, 0, fmt.Errorf("pull files status %d", status)
+		return nil, 0, g.statusError(http.MethodGet, status, header, raw)
 	}
 	var listed []struct {
 		Filename string `json:"filename"`
@@ -362,12 +362,12 @@ func (g *GitHub) pullFiles(ctx context.Context, number int, head string, policy 
 }
 
 func (g *GitHub) blobAt(ctx context.Context, itemPath, ref string) (string, error) {
-	raw, status, err := g.requestRaw(ctx, http.MethodGet, g.repoPath("/contents/"+escapeRepoPath(itemPath)+"?ref="+url.QueryEscape(ref)), nil)
+	raw, status, header, err := g.requestFull(ctx, http.MethodGet, g.repoPath("/contents/"+escapeRepoPath(itemPath)+"?ref="+url.QueryEscape(ref)), nil)
 	if err != nil {
 		return "", err
 	}
 	if status != http.StatusOK {
-		return "", fmt.Errorf("content status %d", status)
+		return "", g.statusError(http.MethodGet, status, header, raw)
 	}
 	var body struct {
 		Encoding string `json:"encoding"`
@@ -387,12 +387,12 @@ func (g *GitHub) blobAt(ctx context.Context, itemPath, ref string) (string, erro
 }
 
 func (g *GitHub) checkRuns(ctx context.Context, sha string) ([]checkRun, int, error) {
-	raw, status, err := g.requestRaw(ctx, http.MethodGet, g.repoPath("/commits/"+sha+"/check-runs?per_page=100"), nil)
+	raw, status, header, err := g.requestFull(ctx, http.MethodGet, g.repoPath("/commits/"+sha+"/check-runs?per_page=100"), nil)
 	if err != nil {
 		return nil, 0, err
 	}
 	if status != http.StatusOK {
-		return nil, 0, fmt.Errorf("check runs status %d", status)
+		return nil, 0, g.statusError(http.MethodGet, status, header, raw)
 	}
 	var body struct {
 		Total int        `json:"total_count"`
@@ -418,12 +418,12 @@ func escapeRepoPath(itemPath string) string {
 }
 
 func (g *GitHub) graph(ctx context.Context, query string, vars map[string]string) error {
-	raw, status, err := g.requestRaw(ctx, http.MethodPost, "/graphql", graphBody{Query: query, Variables: vars})
+	raw, status, header, err := g.requestFull(ctx, http.MethodPost, "/graphql", graphBody{Query: query, Variables: vars})
 	if err != nil {
 		return err
 	}
 	if status != http.StatusOK {
-		return fmt.Errorf("graphql status %d", status)
+		return g.statusError(http.MethodPost, status, header, raw)
 	}
 	var body struct {
 		Errors []struct {
