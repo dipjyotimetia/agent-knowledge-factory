@@ -3,6 +3,8 @@ package audit_test
 import (
 	"context"
 	"errors"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -342,5 +344,17 @@ func TestSetupResolvesEnvReferences(t *testing.T) {
 	}
 	if _, err := (config.Audit{HMACKeyRef: "plain-secret"}).Resolve(nil); err == nil {
 		t.Fatal("a literal secret was accepted as a reference")
+	}
+	// A mounted key file works through the same resolver; its trailing
+	// newline is not part of the key.
+	path := filepath.Join(t.TempDir(), "audit.key")
+	if err := os.WriteFile(path, []byte(key+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := audit.Setup(audit.KeyConfig{HMACKeyRef: "file:" + path, HMACKeyID: "k1"}, nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := audit.Setup(audit.KeyConfig{HMACKeyRef: "oauth:AKF_TEST_AUDIT_KEY", HMACKeyID: "k1"}, lookup); err == nil {
+		t.Fatal("an oauth reference was accepted for the audit key")
 	}
 }

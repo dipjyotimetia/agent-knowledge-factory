@@ -13,7 +13,7 @@ notifications:
   webhooks:
     - name: search-frontend           # lowercase id, used in delivery state
       url: https://hooks.example.com/akf/releases
-      secret: env:AKF_NOTIFY_SEARCH_SECRET
+      secret: env:AKF_NOTIFY_SEARCH_SECRET   # or file:/absolute/path
   interval: 15s                       # optional, 1s to 1h
   max_attempts: 10                    # optional, 1 to 50
 ```

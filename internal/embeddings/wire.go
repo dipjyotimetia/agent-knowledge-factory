@@ -4,11 +4,11 @@ import (
 	"fmt"
 	"net/http"
 	"os"
-	"strings"
 	"time"
 
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/config"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/retrieval"
+	"github.com/dipjyotimetia/agent-knowledge-factory/internal/secretref"
 )
 
 // Build returns the engine the process serves with. An empty provider leaves
@@ -53,14 +53,12 @@ func newProvider(cfg config.Embeddings, lookup func(string) string) (retrieval.E
 	}
 }
 
+// credential resolves embeddings.credential_ref (env:NAME or
+// file:/absolute/path) through internal/secretref.
 func credential(ref string, lookup func(string) string) (string, error) {
-	name, ok := strings.CutPrefix(ref, "env:")
-	if !ok || name == "" {
-		return "", fmt.Errorf("embedding credential_ref must be env:NAME")
+	secret, err := secretref.Resolve(ref, lookup, secretref.SchemeEnv, secretref.SchemeFile)
+	if err != nil {
+		return "", fmt.Errorf("embedding credential_ref: %w", err)
 	}
-	value := lookup(name)
-	if value == "" {
-		return "", fmt.Errorf("embedding credential %s is unset", name)
-	}
-	return value, nil
+	return secret.Reveal(), nil
 }

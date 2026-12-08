@@ -12,34 +12,19 @@ CREATE POLICY workspaces_isolation ON workspaces
     USING (id = current_setting('akf.workspace_id', true))
     WITH CHECK (id = current_setting('akf.workspace_id', true));
 
--- The original operational tables carry a policy named <table>_workspace.
+-- Every other tenant table carries one policy, workspace_isolation, with the
+-- same expression. TestEveryTenantTableHasTheWorkspacePolicy checks both the
+-- list and the expression: a new tenant table is one more name here.
 DO $$
 DECLARE
     t TEXT;
 BEGIN
     FOREACH t IN ARRAY ARRAY[
+        -- operational core
         'source_connections', 'source_snapshots', 'knowledge_items', 'knowledge_search_index',
         'agent_runs', 'gap_reports', 'gap_events', 'evidence_links', 'proposals', 'validation_runs',
         'evaluation_cases', 'evaluation_runs', 'audit_events', 'feedback', 'webhook_deliveries',
-        'query_logs'
-    ]
-    LOOP
-        EXECUTE format('ALTER TABLE %I ENABLE ROW LEVEL SECURITY', t);
-        EXECUTE format('ALTER TABLE %I FORCE ROW LEVEL SECURITY', t);
-        EXECUTE format(
-            'CREATE POLICY %I ON %I USING (workspace_id = current_setting(''akf.workspace_id'', true)) WITH CHECK (workspace_id = current_setting(''akf.workspace_id'', true))',
-            t || '_workspace',
-            t
-        );
-    END LOOP;
-END $$;
-
--- Every other tenant table carries a policy named workspace_isolation.
-DO $$
-DECLARE
-    t TEXT;
-BEGIN
-    FOREACH t IN ARRAY ARRAY[
+        'query_logs',
         -- sources
         'source_checkpoints', 'source_objects', 'source_changes', 'source_sync_runs', 'source_access_state',
         'source_webhook_receipts', 'source_sync_requests',

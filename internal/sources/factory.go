@@ -13,6 +13,7 @@ import (
 	// Register the SharePoint builder. The factory looks providers up by name.
 	_ "github.com/dipjyotimetia/agent-knowledge-factory/internal/ingestion/sharepoint"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/ingestion/slack"
+	"github.com/dipjyotimetia/agent-knowledge-factory/internal/secretref"
 	"github.com/dipjyotimetia/agent-knowledge-factory/sdk/go/akfsource"
 )
 
@@ -125,14 +126,21 @@ func defaultClass(src config.Source) string {
 	return "secondary"
 }
 
-// Credential resolves a credential reference. env:NAME reads NAME.
-// oauth:NAME reads AKF_OAUTH_NAME, which the process may fill from a local
-// secret store at start. A literal secret is refused and returns empty.
-// The resolved value is never logged by this function.
-func Credential(ref string, lookup func(string) string) string {
-	parsed, err := akfsource.ParseSecretRef(ref)
-	if err != nil || lookup == nil {
-		return ""
+// Credential resolves a source credential reference through
+// internal/secretref. Sources accept env:NAME and oauth:NAME only (the
+// source_connections constraint holds the same grammar); oauth:NAME reads
+// AKF_OAUTH_NAME, which the process may fill from a local secret store at
+// start. An empty reference means the source has no credential and returns
+// "" with no error. A malformed reference, or a reference whose value is unset
+// or empty, is an error, so a caller fails closed instead of calling the
+// provider anonymously. The value is never logged and the error never holds it.
+func Credential(ref string, lookup func(string) string) (string, error) {
+	if ref == "" {
+		return "", nil
 	}
-	return lookup(akfsource.EnvKey(parsed))
+	secret, err := secretref.Resolve(ref, lookup, secretref.SchemeEnv, secretref.SchemeOAuth)
+	if err != nil {
+		return "", err
+	}
+	return secret.Reveal(), nil
 }

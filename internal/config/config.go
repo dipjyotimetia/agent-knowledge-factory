@@ -16,6 +16,7 @@ import (
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/domain"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/knowledge/dataaccess"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/knowledge/lifecycle"
+	"github.com/dipjyotimetia/agent-knowledge-factory/internal/secretref"
 	"github.com/dipjyotimetia/agent-knowledge-factory/sdk/go/akfsource"
 	"gopkg.in/yaml.v3"
 )
@@ -317,12 +318,16 @@ type Extractor struct {
 
 // ModelConfig is the explicit opt-in for a model provider. Nothing leaves the
 // process unless Enabled and AllowDataTransfer are both true. The API key is
-// read from AKF_MODEL_API_KEY and is never stored in this file.
+// read through CredentialRef (default env:AKF_MODEL_API_KEY) and is never
+// stored in this file.
 type ModelConfig struct {
 	Enabled           bool   `yaml:"enabled" json:"enabled"`
 	AllowDataTransfer bool   `yaml:"allow_data_transfer" json:"allow_data_transfer"`
 	BaseURL           string `yaml:"base_url" json:"base_url"`
 	Name              string `yaml:"name" json:"name"`
+	// CredentialRef names the API key: env:NAME or file:/absolute/path.
+	// Empty means DefaultModelKeyRef.
+	CredentialRef string `yaml:"credential_ref" json:"credential_ref,omitempty"`
 	// AllowPersonalData lets text that policy.FindPII matches reach the
 	// provider. Off by default: the curator masks it and the client refuses a
 	// prompt that still holds it. See internal/config/privacy.go.
@@ -330,6 +335,29 @@ type ModelConfig struct {
 	// AllowedHosts pins the provider host. When set, a base URL whose host is
 	// not listed stops the process at startup and is refused per request.
 	AllowedHosts []string `yaml:"allowed_hosts" json:",omitempty"`
+}
+
+// DefaultModelKeyRef is the model API key reference when
+// curation.model.credential_ref is unset.
+const DefaultModelKeyRef = "env:AKF_MODEL_API_KEY"
+
+func modelKeySchemes() []string { return []string{secretref.SchemeEnv, secretref.SchemeFile} }
+
+// ModelCredentialRef is the reference the model API key is read from. m may
+// be nil.
+func (m *ModelConfig) ModelCredentialRef() string {
+	if m == nil || m.CredentialRef == "" {
+		return DefaultModelKeyRef
+	}
+	return m.CredentialRef
+}
+
+// ModelAPIKey resolves the model API key through internal/secretref. It is the
+// one place the worker's curator and the live replay runner read the key. m
+// may be nil; the default reference is used then. An unset or empty key is an
+// error that names the reference, never the value.
+func (m *ModelConfig) ModelAPIKey(lookup Lookup) (secretref.Secret, error) {
+	return secretref.Resolve(m.ModelCredentialRef(), lookup, modelKeySchemes()...)
 }
 
 // Curation names the deterministic rules and the budgets the worker enforces.
@@ -394,6 +422,11 @@ func (c Curation) Validate() error {
 	for _, v := range []int{c.MaxModelCalls, c.MaxSourceFetches, c.MaxTokens, c.MaxToolSteps, c.MaxEvidenceBytes, c.MaxOutputTokens} {
 		if v < 0 {
 			return fmt.Errorf("curation limits must not be negative")
+		}
+	}
+	if c.Model != nil && c.Model.CredentialRef != "" {
+		if secretref.Validate(c.Model.CredentialRef, modelKeySchemes()...) != nil {
+			return fmt.Errorf("curation.model.credential_ref must be env:NAME or file:/absolute/path")
 		}
 	}
 	for _, prefix := range c.AllowedPaths {
@@ -740,10 +773,41 @@ type Publication struct {
 	AutoMergeNonSkill bool `yaml:"auto_merge_non_skill"`
 	AutoMergeMaxFiles int  `yaml:"auto_merge_max_files"`
 	AutoMergeMaxBytes int  `yaml:"auto_merge_max_bytes"`
+	// GitHub names where the publisher's GitHub App credentials live.
+	GitHub PublicationGitHub `yaml:"github"`
 }
 
-// Validate rejects a blast-radius limit outside the hard cap.
+// PublicationGitHub holds references to the knowledge repository's GitHub
+// App credentials, never the credentials. GITHUB_APP_ID and
+// GITHUB_APP_INSTALLATION_ID are identifiers and stay plain variables.
+type PublicationGitHub struct {
+	// PrivateKeyRef names the App's PEM private key: env:NAME or
+	// file:/absolute/path. Empty means DefaultGitHubPrivateKeyRef.
+	PrivateKeyRef string `yaml:"private_key_ref"`
+}
+
+// DefaultGitHubPrivateKeyRef is the GitHub App private key reference when
+// publication.github.private_key_ref is unset.
+const DefaultGitHubPrivateKeyRef = "env:GITHUB_APP_PRIVATE_KEY"
+
+func githubKeySchemes() []string { return []string{secretref.SchemeEnv, secretref.SchemeFile} }
+
+// PrivateKey resolves the GitHub App private key through internal/secretref.
+// An unset or empty key is an error that names the reference.
+func (g PublicationGitHub) PrivateKey(lookup Lookup) (secretref.Secret, error) {
+	ref := g.PrivateKeyRef
+	if ref == "" {
+		ref = DefaultGitHubPrivateKeyRef
+	}
+	return secretref.Resolve(ref, lookup, githubKeySchemes()...)
+}
+
+// Validate rejects a blast-radius limit outside the hard cap and a malformed
+// credential reference.
 func (p Publication) Validate() error {
+	if p.GitHub.PrivateKeyRef != "" && secretref.Validate(p.GitHub.PrivateKeyRef, githubKeySchemes()...) != nil {
+		return fmt.Errorf("publication.github.private_key_ref must be env:NAME or file:/absolute/path")
+	}
 	if p.AutoMergeMaxFiles < 0 || p.AutoMergeMaxFiles > 20 {
 		return fmt.Errorf("publication auto_merge_max_files must be from 0 to 20")
 	}

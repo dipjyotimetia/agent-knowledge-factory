@@ -29,20 +29,15 @@ type LifecycleView struct {
 	Missing       []string `json:"missing,omitempty"`
 }
 
-// lifecycleServedSQL is the read-time lifecycle check. It sits in the same
-// statement as the read, beside the source check, and applies to every read
-// path: published, pinned baseline, private candidate and fixture. now is the
-// parameter number of the caller's clock.
-//
-//   - knowledge_lifecycle_ok denies a narrower or unreadable scope, an interval
-//     that has not started or has ended, and a stale critical item.
-//   - knowledge_withdrawn denies an operator-withdrawn URI in every release. A
-//     private candidate read denies only the unchanged text, so that a
-//     remediation can be evaluated before it is promoted.
+// lifecycleServedSQL is the read-time lifecycle window. It sits in the same
+// statement as the read, beside the withdrawal check (itemServedSQL), and
+// applies to every read path: published, pinned baseline, private candidate and
+// fixture. now is the parameter number of the caller's clock.
+// knowledge_lifecycle_ok denies a narrower or unreadable scope, an interval
+// that has not started or has ended, and a stale critical item.
 func lifecycleServedSQL(now int) string {
 	return fmt.Sprintf(`
-			  AND knowledge_lifecycle_ok(ki.metadata, $%d)
-			  AND NOT knowledge_withdrawn(ki.workspace_id, ki.uri, ki.title, ki.description, ki.body, $2::text <> 'candidate')`, now)
+			  AND knowledge_lifecycle_ok(ki.metadata, $%d)`, now)
 }
 
 // attachLifecycle adds the stored lifecycle view, the overdue warning and the

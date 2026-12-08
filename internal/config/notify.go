@@ -6,6 +6,8 @@ import (
 	"regexp"
 	"strings"
 	"time"
+
+	"github.com/dipjyotimetia/agent-knowledge-factory/internal/secretref"
 )
 
 // Notifications configures outbound release notifications. It is off unless
@@ -31,15 +33,16 @@ type NotificationWebhook struct {
 	// for this subscriber, and private, loopback and metadata addresses are
 	// refused at connect time.
 	URL string `yaml:"url"`
-	// Secret is a reference such as env:AKF_NOTIFY_SECRET, never the value.
+	// Secret is a reference such as env:AKF_NOTIFY_SECRET or
+	// file:/run/secrets/notify, never the value.
 	// It keys the HMAC-SHA256 signature.
 	Secret string `yaml:"secret"`
 }
 
-var (
-	notifyName      = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{0,63}$`)
-	notifySecretRef = regexp.MustCompile(`^env:[A-Za-z_][A-Za-z0-9_]{0,127}$`)
-)
+var notifyName = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{0,63}$`)
+
+// NotifySecretSchemes are the reference schemes a webhook secret may use.
+func NotifySecretSchemes() []string { return []string{secretref.SchemeEnv, secretref.SchemeFile} }
 
 // Enabled reports whether any webhook is configured.
 func (n Notifications) Enabled() bool { return len(n.Webhooks) > 0 }
@@ -78,8 +81,8 @@ func (n Notifications) Validate() error {
 			return fmt.Errorf("notifications.webhooks names must be unique lowercase identifiers")
 		}
 		seen[hook.Name] = true
-		if !notifySecretRef.MatchString(hook.Secret) {
-			return fmt.Errorf("notifications.webhooks[%s].secret must be an env:NAME reference", hook.Name)
+		if secretref.Validate(hook.Secret, NotifySecretSchemes()...) != nil {
+			return fmt.Errorf("notifications.webhooks[%s].secret must be an env:NAME or file:/absolute/path reference", hook.Name)
 		}
 		u, err := url.Parse(hook.URL)
 		if err != nil || u.Scheme != "https" || u.Host == "" || u.User != nil || u.Fragment != "" || strings.Contains(u.Host, "@") {

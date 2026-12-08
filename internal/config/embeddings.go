@@ -6,13 +6,13 @@ import (
 	"strings"
 	"time"
 
-	"github.com/dipjyotimetia/agent-knowledge-factory/sdk/go/akfsource"
+	"github.com/dipjyotimetia/agent-knowledge-factory/internal/secretref"
 )
 
 // Embeddings is the optional embedding provider. Provider is empty (off),
 // "hash" (local, for tests and air-gapped comparisons) or "openai" (any
 // OpenAI-compatible HTTP endpoint: OpenAI, Azure OpenAI, Ollama, vLLM).
-// CredentialRef is env:NAME. The secret is not a field of this struct.
+// CredentialRef is env:NAME or file:/absolute/path. The secret is not a field of this struct.
 // DataPolicy is an operator label for the provider's data terms: it is
 // required, stored with every vector row and copied onto the ranking, and no
 // vector query is sent while it is empty. It does not change what is sent;
@@ -132,9 +132,8 @@ func (e Embeddings) validate() error {
 	if strings.Contains(e.BaseURL, "@") || strings.Contains(strings.ToLower(e.BaseURL), "api_key=") {
 		return fmt.Errorf("embeddings.base_url must not carry credentials")
 	}
-	ref, err := akfsource.ParseSecretRef(e.CredentialRef)
-	if err != nil || ref.Kind != akfsource.SecretEnv {
-		return fmt.Errorf("embeddings.credential_ref must be env:NAME")
+	if err := secretref.Validate(e.CredentialRef, secretref.SchemeEnv, secretref.SchemeFile); err != nil {
+		return fmt.Errorf("embeddings.credential_ref must be env:NAME or file:/absolute/path")
 	}
 	if e.Dimensions < 1 || e.Dimensions > 4096 {
 		return fmt.Errorf("embeddings.dimensions must be from 1 to 4096")

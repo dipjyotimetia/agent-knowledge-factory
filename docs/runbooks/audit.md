@@ -8,7 +8,7 @@ and [ADR 0012](../adr/0012-audit-integrity.md).
 
 ```yaml
 audit:
-  hmac_key_ref: env:AKF_AUDIT_HMAC_KEY   # at least 32 bytes
+  hmac_key_ref: env:AKF_AUDIT_HMAC_KEY   # at least 32 bytes; file:/absolute/path also works
   hmac_key_id: k1                        # default k1
   verify_key_refs:                       # retired keys, verification only
     k0: env:AKF_AUDIT_HMAC_KEY_K0

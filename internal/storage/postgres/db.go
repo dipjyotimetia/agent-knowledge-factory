@@ -113,46 +113,36 @@ func WithAuthzTags(ctx context.Context, tags []string) context.Context {
 	return context.WithValue(ctx, authzTagsKey{}, cp)
 }
 
-func setAuthzTags(ctx context.Context, tx pgx.Tx) error {
-	var joined string
-	if tags, ok := ctx.Value(authzTagsKey{}).([]string); ok {
-		joined = strings.Join(tags, ",")
-	}
-	if _, err := tx.Exec(ctx, "SELECT set_config('akf.authz_tags', $1, true)", joined); err != nil {
-		return fmt.Errorf("set authz tags: %w", err)
-	}
-	return nil
-}
+// workspaceSettingsSQL sets every transaction-local setting a workspace
+// transaction needs in one round trip: the row-level security workspace, the
+// caller's source authorization tags and the statement timeout. An empty
+// timeout keeps the session's value.
+const workspaceSettingsSQL = `SELECT set_config('akf.workspace_id', $1, true),
+	set_config('akf.authz_tags', $2, true),
+	set_config('statement_timeout', CASE WHEN $3::text = '' THEN current_setting('statement_timeout') ELSE $3::text END, true)`
 
-// WithTransactionFence applies a lease check inside each workspace transaction.
-func WithTransactionFence(ctx context.Context, check func(context.Context, pgx.Tx, string) error) context.Context {
-	return context.WithValue(ctx, transactionFenceKey{}, check)
-}
-
-// WithWorkspace runs fn inside a transaction whose row-level security setting
-// is the authenticated workspace. The setting is local to the transaction.
-func (db *DB) WithWorkspace(ctx context.Context, workspaceID string, fn func(ctx context.Context, tx pgx.Tx) error) error {
-	tx, err := db.pool.Begin(ctx)
+// workspaceTx is the one preamble of every workspace transaction. It begins a
+// transaction with opts, applies workspaceSettingsSQL, runs the fence check
+// when there is one, then fn, and commits. Every setting is local to the
+// transaction.
+func (db *DB) workspaceTx(ctx context.Context, opts pgx.TxOptions, workspaceID string, timeout time.Duration,
+	check func(context.Context, pgx.Tx, string) error, fn func(ctx context.Context, tx pgx.Tx) error) error {
+	tx, err := db.pool.BeginTx(ctx, opts)
 	if err != nil {
 		return fmt.Errorf("begin: %w", err)
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
-	if _, err := tx.Exec(ctx, "SELECT set_config('akf.workspace_id', $1, true)", workspaceID); err != nil {
-		return fmt.Errorf("set workspace: %w", err)
-	}
-	if err := setAuthzTags(ctx, tx); err != nil {
-		return err
-	}
-	timeout := db.StatementTimeout
-	if override, ok := ctx.Value(statementTimeoutKey{}).(time.Duration); ok {
-		timeout = override
+	var tags, ms string
+	if t, ok := ctx.Value(authzTagsKey{}).([]string); ok {
+		tags = strings.Join(t, ",")
 	}
 	if timeout > 0 {
-		if _, err := tx.Exec(ctx, "SELECT set_config('statement_timeout', $1, true)", fmt.Sprintf("%d", timeout.Milliseconds())); err != nil {
-			return fmt.Errorf("set statement timeout: %w", err)
-		}
+		ms = fmt.Sprintf("%d", timeout.Milliseconds())
 	}
-	if check, ok := ctx.Value(transactionFenceKey{}).(func(context.Context, pgx.Tx, string) error); ok {
+	if _, err := tx.Exec(ctx, workspaceSettingsSQL, workspaceID, tags, ms); err != nil {
+		return fmt.Errorf("set workspace: %w", err)
+	}
+	if check != nil {
 		if err := check(ctx, tx, workspaceID); err != nil {
 			return err
 		}
@@ -164,6 +154,31 @@ func (db *DB) WithWorkspace(ctx context.Context, workspaceID string, fn func(ctx
 		return fmt.Errorf("commit: %w", err)
 	}
 	return nil
+}
+
+// statementTimeout is the pool's statement timeout, or the context override.
+func (db *DB) statementTimeout(ctx context.Context) time.Duration {
+	if override, ok := ctx.Value(statementTimeoutKey{}).(time.Duration); ok {
+		return override
+	}
+	return db.StatementTimeout
+}
+
+// transactionFence is the context's lease check, if any.
+func transactionFence(ctx context.Context) func(context.Context, pgx.Tx, string) error {
+	check, _ := ctx.Value(transactionFenceKey{}).(func(context.Context, pgx.Tx, string) error)
+	return check
+}
+
+// WithTransactionFence applies a lease check inside each workspace transaction.
+func WithTransactionFence(ctx context.Context, check func(context.Context, pgx.Tx, string) error) context.Context {
+	return context.WithValue(ctx, transactionFenceKey{}, check)
+}
+
+// WithWorkspace runs fn inside a transaction whose row-level security setting
+// is the authenticated workspace. The setting is local to the transaction.
+func (db *DB) WithWorkspace(ctx context.Context, workspaceID string, fn func(ctx context.Context, tx pgx.Tx) error) error {
+	return db.workspaceTx(ctx, pgx.TxOptions{}, workspaceID, db.statementTimeout(ctx), transactionFence(ctx), fn)
 }
 
 // Migrate applies embedded SQL files in order. It must run with a role that

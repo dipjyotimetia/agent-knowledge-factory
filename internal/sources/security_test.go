@@ -52,6 +52,42 @@ func Test31DMaliciousContentIsRejectedAndDoesNotBlockTheScan(t *testing.T) {
 	}
 }
 
+// A configured credential that is unset fails the run before any provider
+// request instead of calling the provider without it. A malformed reference
+// is an error, never an empty token. An empty reference is "no credential".
+func TestMissingCredentialFailsClosed(t *testing.T) {
+	if tok, err := sources.Credential("", nil); err != nil || tok != "" {
+		t.Fatalf("empty reference: %q %v", tok, err)
+	}
+	lookup := func(k string) string { return map[string]string{"T": "v", "AKF_OAUTH_N": "o"}[k] }
+	for ref, want := range map[string]string{"env:T": "v", "oauth:N": "o"} {
+		if tok, err := sources.Credential(ref, lookup); err != nil || tok != want {
+			t.Fatalf("%s: %q %v", ref, tok, err)
+		}
+	}
+	for _, ref := range []string{"env:UNSET", "ghp_abcdefghijklmnopqrstuvwxyz0123456789", "file:/run/secrets/t"} {
+		if tok, err := sources.Credential(ref, lookup); err == nil || tok != "" {
+			t.Fatalf("%s resolved: %q", ref, tok)
+		} else if strings.Contains(err.Error(), "ghp_") {
+			t.Fatalf("error repeats the rejected value: %v", err)
+		}
+	}
+
+	r := newRig(t)
+	f := newFakeGitHub(t)
+	f.commit(sha(1), map[string]string{"docs/a.md": "alpha\n"})
+	f.point("main", sha(1))
+	src := trackedGitHub(f, "kb")
+	src.CredentialRef = "env:UNSET_TOKEN"
+	res := mustSync(t, r.syncer([]config.Source{src}), "kb")
+	if res.Outcome != "failed" || res.Code != "credential-unavailable" {
+		t.Fatalf("unset credential: %+v", res)
+	}
+	if got := f.seenTokens(); len(got) != 0 {
+		t.Fatalf("the provider was called without its credential: %v", got)
+	}
+}
+
 // 31-D: invalid credentials fail the source with a stable code. They are not
 // a revocation, are not retried as an outage and leave no content behind.
 func Test31DInvalidCredentialsFailClosedWithoutRevoking(t *testing.T) {

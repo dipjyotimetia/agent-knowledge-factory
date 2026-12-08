@@ -340,17 +340,17 @@ func agenticFromConfig(cfg config.Config, attempts investigation.Store, log *slo
 	}
 	agentic := &workflows.Agentic{Store: attempts, Budget: budget, Paths: curator.PathPolicy{AllowedPrefixes: cfg.Curation.AllowedPaths}}
 	mc := cfg.Curation.Model
-	key := os.Getenv("AKF_MODEL_API_KEY")
+	key, keyErr := mc.ModelAPIKey(os.Getenv)
 	if mc == nil || !mc.Enabled {
-		if key != "" {
-			log.Warn("AKF_MODEL_API_KEY is set but curation.model.enabled is not, so no model is used")
+		if keyErr == nil {
+			log.Warn("a model API key is set but curation.model.enabled is not, so no model is used", "credential_ref", mc.ModelCredentialRef())
 		}
 		return agentic, nil
 	}
-	if key == "" {
-		return nil, errors.New("curation.model.enabled needs AKF_MODEL_API_KEY")
+	if keyErr != nil {
+		return nil, fmt.Errorf("curation.model.enabled needs an API key: %w", keyErr)
 	}
-	agentic.Provider = &model.OpenAI{BaseURL: firstNonEmpty(os.Getenv("AKF_MODEL_BASE_URL"), mc.BaseURL, "https://api.openai.com/v1"), APIKey: key,
+	agentic.Provider = &model.OpenAI{BaseURL: firstNonEmpty(os.Getenv("AKF_MODEL_BASE_URL"), mc.BaseURL, "https://api.openai.com/v1"), APIKey: key.Reveal(),
 		Model: firstNonEmpty(os.Getenv("AKF_MODEL_NAME"), mc.Name), AllowPersonalData: mc.AllowPersonalData, AllowedHosts: mc.AllowedHosts}
 	agentic.Policy = curator.ModelPolicy{Enabled: true, AllowDataTransfer: mc.AllowDataTransfer, AllowPersonalData: mc.AllowPersonalData}
 	if !mc.AllowDataTransfer {

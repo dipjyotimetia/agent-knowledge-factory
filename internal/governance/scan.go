@@ -7,6 +7,7 @@ import (
 	"sort"
 
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/audit"
+	"github.com/dipjyotimetia/agent-knowledge-factory/internal/index"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/knowledge/claims"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/knowledge/dataaccess"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/knowledge/lifecycle"
@@ -43,8 +44,10 @@ type scanItem struct {
 // Scan extracts the claims of the items the active release serves and records
 // the conflicts between them. It is deterministic and idempotent: a repeated or
 // concurrent scan of one release writes the same claims and the same conflicts,
-// each conflict once. The scan reads only items that are currently served, so
-// guidance that is withdrawn, expired or cites a revoked source makes no claim.
+// each conflict once. The scan reads only items that are currently served
+// (index.ServedItems, the predicate every read path uses), so guidance that is
+// withdrawn, expired, outside its data-access window or cites a revoked source
+// makes no claim.
 func (s Store) Scan(ctx context.Context) (ScanResult, error) {
 	var res ScanResult
 	var releaseID, sha string
@@ -61,31 +64,18 @@ func (s Store) Scan(ctx context.Context) (ScanResult, error) {
 		if err != nil {
 			return err
 		}
-		rows, err := tx.Query(ctx, `SELECT ki.uri, ki.path, ki.item_type, ki.concept_type, ki.body, ki.metadata, knowledge_content_digest(ki.title,ki.description,ki.body)
-			FROM knowledge_items ki
-			WHERE ki.workspace_id=$1 AND ki.git_sha=$2 AND ki.approved AND ki.status='stable' AND coalesce(ki.superseded_by,'')=''
-			  AND knowledge_lifecycle_ok(ki.metadata,$3)
-			  AND NOT knowledge_withdrawn(ki.workspace_id,ki.uri,ki.title,ki.description,ki.body,true)
-			  AND NOT EXISTS (SELECT 1 FROM knowledge_source_links l WHERE l.workspace_id=ki.workspace_id AND l.release_id=$4::uuid AND l.knowledge_uri=ki.uri
-			      AND NOT (l.link_state='active' AND source_access_allowed(l.workspace_id,l.source_id,l.location)))
-			ORDER BY ki.uri LIMIT $5`, s.Workspace, sha, now, releaseID, s.limit()+1)
+		served, err := index.ServedItems(ctx, tx, s.Workspace, releaseID, now, s.limit()+1)
 		if err != nil {
 			return err
 		}
-		defer rows.Close()
-		for rows.Next() {
-			var uri, path, itemType, conceptType, body, digest string
-			var raw []byte
-			if err := rows.Scan(&uri, &path, &itemType, &conceptType, &body, &raw, &digest); err != nil {
-				return err
-			}
+		for _, it := range served {
 			if len(items) >= s.limit() {
 				res.Truncated = true
 				break
 			}
-			items = append(items, buildItem(uri, path, itemType, body, raw, digest, links[uri]))
+			items = append(items, buildItem(it.URI, it.Path, it.ItemType, it.Body, it.Metadata, it.Digest, links[it.URI]))
 		}
-		return rows.Err()
+		return nil
 	})
 	if err != nil {
 		return res, err

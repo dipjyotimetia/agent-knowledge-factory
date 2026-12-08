@@ -69,7 +69,7 @@ func (r PublishedReader) List(ctx context.Context, workspace, itemType, after st
 			WHERE ki.workspace_id = $1
 			  AND ki.approved = true
 			  AND ki.status = 'stable'
-			  AND ($2 <> 'published' OR coalesce(ki.superseded_by, '') = '')`+sourceWithdrawnSQL+dataAccessServedSQL+lifecycleServedSQL(7)+`
+			  AND ($2 <> 'published' OR coalesce(ki.superseded_by, '') = '')`+itemServedSQL(7)+`
 			  AND ($8 = '' OR ki.item_type = $8)
 			  AND ki.uri > $9
 			ORDER BY ki.uri

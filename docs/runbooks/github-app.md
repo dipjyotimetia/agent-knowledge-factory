@@ -16,7 +16,7 @@ Environment:
 
 - `GITHUB_APP_ID`
 - `GITHUB_APP_INSTALLATION_ID`
-- `GITHUB_APP_PRIVATE_KEY` (PEM contents; the config file stores `env:GITHUB_APP_PRIVATE_KEY`)
+- `GITHUB_APP_PRIVATE_KEY` (PEM contents). This is the default of `publication.github.private_key_ref`. To mount the key as a file instead, set `publication.github.private_key_ref: file:/run/secrets/github-app.pem` (an absolute path; see [secret references](../security.md#secret-references)). With `GITHUB_APP_ID` set, a key that does not resolve stops factoryd and the worker at start.
 
 The worker mints an installation token from these three values, scoped to `workspace.knowledge_repo` with exactly Contents write, Pull requests write and Metadata read. A 422 from GitHub means the App is missing one of those permissions or is not installed on that repository. It does not read a pre-issued bearer token unless `GITHUB_APP_ID` is unset and `GITHUB_APP_TOKEN` is set for a local fake. The publisher allows GET under the knowledge repository, POST for a Git tree, a commit, a pull request, a `refs/heads/curator/<uuid>` ref, or the two fixed non-skill auto-merge GraphQL mutations. It refuses every PUT, PATCH, DELETE, every REST merge path, and every other GraphQL document. There is no unpinned contents-API path. A pull request requires the expected base SHA. With auto-merge off, a person merges in the GitHub UI. With it on, only a non-skill pull request that has passed every gate is handed to GitHub auto-merge, and publish still indexes the tree at the verified merge commit.
 

@@ -4,7 +4,9 @@ Each factoryd and factory-worker process serves exactly one workspace.
 
 Set `workspace.workspace_id` in the config file, or override it with `AKF_WORKSPACE_ID`. The two must agree with every bearer token and every MCP principal. A token for another workspace is rejected when the process loads its config. A request that authenticates as another workspace is refused with `403 workspace_refused` and is not read. A worker activity whose input names another workspace is not run.
 
-A second workspace is a second deployment that points at the same database and a different id. Row-level security still isolates the rows. The process binding is the additional guard.
+For a single-tenant install, give each workspace its own database. That is the default to choose: a backup, a restore, a retention run and an erasure then cover one workspace, and row-level security remains as defense in depth.
+
+A second workspace may instead be a second deployment that points at the same database and a different id. Row-level security still isolates the rows: every tenant table is forced under the same `workspace_isolation` policy on `akf.workspace_id`, which each transaction sets once, together with the source authorization tags and the statement timeout. The process binding is the additional guard. Choose this only when one database for several workspaces is an operational requirement.
 
 ## Compose
 

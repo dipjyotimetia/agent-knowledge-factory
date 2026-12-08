@@ -3,6 +3,7 @@ package feedback
 import (
 	"context"
 
+	"github.com/dipjyotimetia/agent-knowledge-factory/internal/experience"
 	"github.com/jackc/pgx/v5"
 )
 
@@ -101,6 +102,16 @@ func (s Store) RelevantTx(ctx context.Context, tx pgx.Tx, workspace, attemptID s
 	if runIDs == nil {
 		runIDs = []string{}
 	}
+	// Runs among runIDs and their owners. A run counts for feedback its owner
+	// left, as it did when this was a join on the run summaries.
+	owners, err := experience.RunOwners(ctx, tx, workspace, runIDs)
+	if err != nil {
+		return nil, err
+	}
+	ownedRuns, ownerActors := make([]string, 0, len(owners)), make([]string, 0, len(owners))
+	for run, actor := range owners {
+		ownedRuns, ownerActors = append(ownedRuns, run), append(ownerActors, actor)
+	}
 	now := s.now()
 	rows, err := tx.Query(ctx, `SELECT f.id::text, f.knowledge_uri, f.revision, f.observation,
 		CASE WHEN f.knowledge_uri = ANY($3::text[]) THEN 'ref' WHEN cand.hit THEN 'candidate' ELSE 'run' END,
@@ -118,12 +129,12 @@ func (s Store) RelevantTx(ctx context.Context, tx pgx.Tx, workspace, attemptID s
 		  AND c.valid_from <= $8 AND (c.valid_until IS NULL OR c.valid_until > $8)
 		  AND (f.knowledge_uri = ANY($3::text[]) OR cand.hit
 		       OR (f.agent_run_id = ANY($4::text[]) AND f.actor_id <> 'unknown' AND (
-		            EXISTS(SELECT 1 FROM experience_run_summaries r WHERE r.workspace_id=f.workspace_id AND r.run_id=f.agent_run_id AND r.actor_id=f.actor_id)
+		            EXISTS(SELECT 1 FROM unnest($11::text[],$12::text[]) AS r(run_id,actor_id) WHERE r.run_id=f.agent_run_id AND r.actor_id=f.actor_id)
 		            OR EXISTS(SELECT 1 FROM gap_reports g WHERE g.workspace_id=f.workspace_id AND g.agent_run_id=f.agent_run_id AND g.agent_id='actor:'||f.actor_id))))
 		  AND NOT EXISTS (SELECT 1 FROM proposal_feedback_links l WHERE l.workspace_id=f.workspace_id AND l.feedback_id=f.id
 		       AND l.proposal_id::text <> $2 AND (l.disposition = 'merged' OR (l.disposition IN ('cited','rejected') AND l.evidence_digests @> $9::text[])))
 		ORDER BY f.created_at, f.id LIMIT $10`,
-		workspace, attemptID, knowledgeRefs, runIDs, release, string(scope.Kind), scope.ID, now, digests, MaxRelevant)
+		workspace, attemptID, knowledgeRefs, runIDs, release, string(scope.Kind), scope.ID, now, digests, MaxRelevant, ownedRuns, ownerActors)
 	if err != nil {
 		return nil, err
 	}

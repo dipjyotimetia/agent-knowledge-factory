@@ -33,11 +33,16 @@ func GitHubFromConfig(cfg config.Config, lookup func(string) string) (*GitHub, e
 		Limits:       limits,
 	}
 	if lookup("GITHUB_APP_ID") != "" {
+		// publication.github.private_key_ref, default env:GITHUB_APP_PRIVATE_KEY.
+		key, err := cfg.Publication.GitHub.PrivateKey(lookup)
+		if err != nil {
+			return nil, fmt.Errorf("GitHub App private key: %w", err)
+		}
 		client.Tokens = NewAppToken(AppCredentials{
 			BaseURL:        client.BaseURL,
 			AppID:          lookup("GITHUB_APP_ID"),
 			InstallationID: lookup("GITHUB_APP_INSTALLATION_ID"),
-			PrivateKeyPEM:  lookup("GITHUB_APP_PRIVATE_KEY"),
+			PrivateKeyPEM:  key.Reveal(),
 			Repository:     cfg.Workspace.KnowledgeRepo,
 			HTTP:           httpClient,
 		})

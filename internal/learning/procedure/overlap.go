@@ -7,6 +7,7 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/dipjyotimetia/agent-knowledge-factory/internal/index"
 	"github.com/jackc/pgx/v5"
 )
 
@@ -26,41 +27,31 @@ type SkillCatalog interface {
 	PublishedSkills(ctx context.Context, tx pgx.Tx, workspace string) (release string, skills []SkillSummary, err error)
 }
 
-// DBCatalog reads approved skills from the search index of the active
-// release. A skill of a staged or superseded release is never listed.
+// DBCatalog reads approved skills of the active release through
+// index.PublishedReadable. A skill of a staged or superseded release is never
+// listed, and neither is a skill of a quarantined or disabled release, a
+// withdrawn skill, or one whose source was revoked: its text can reach the
+// curator and so a model.
 type DBCatalog struct{}
 
 // PublishedSkills implements SkillCatalog.
 func (DBCatalog) PublishedSkills(ctx context.Context, tx pgx.Tx, workspace string) (string, []SkillSummary, error) {
-	var sha string
-	if err := tx.QueryRow(ctx, `SELECT published_sha FROM workspaces WHERE id=$1`, workspace).Scan(&sha); err != nil {
+	sha, items, err := index.PublishedReadable(ctx, tx, workspace, "skill", 200, 8000)
+	if err != nil || sha == "" {
 		return "", nil, err
 	}
-	if sha == "" {
-		return "", nil, nil
-	}
-	rows, err := tx.Query(ctx, `SELECT uri, path, title, description, left(body, 8000), metadata FROM knowledge_items
-		WHERE workspace_id=$1 AND git_sha=$2 AND item_type='skill' AND approved AND coalesce(superseded_by,'')='' ORDER BY uri LIMIT 200`, workspace, sha)
-	if err != nil {
-		return "", nil, err
-	}
-	defer rows.Close()
-	var out []SkillSummary
-	for rows.Next() {
-		var s SkillSummary
-		var meta []byte
-		if err := rows.Scan(&s.URI, &s.Path, &s.Name, &s.Description, &s.Body, &meta); err != nil {
-			return "", nil, err
-		}
+	out := make([]SkillSummary, 0, len(items))
+	for _, it := range items {
+		s := SkillSummary{URI: it.URI, Path: it.Path, Name: it.Title, Description: it.Description, Body: it.Body}
 		var decoded struct {
 			Metadata map[string]string `json:"metadata"`
 		}
-		if json.Unmarshal(meta, &decoded) == nil {
+		if json.Unmarshal(it.Metadata, &decoded) == nil {
 			s.Tags = tagList(decoded.Metadata["tags"])
 		}
 		out = append(out, s)
 	}
-	return sha, out, rows.Err()
+	return sha, out, nil
 }
 
 func tagList(raw string) []string {

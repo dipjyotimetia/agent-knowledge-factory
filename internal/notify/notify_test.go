@@ -7,6 +7,8 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -182,6 +184,20 @@ func TestNewResolvesSecretReferences(t *testing.T) {
 	})
 	if err != nil || len(d.Subscribers) != 1 || string(d.Subscribers[0].secret) != "value" || d.MaxAttempts != 10 {
 		t.Fatalf("%+v %v", d, err)
+	}
+	// A mounted secret file works through the same resolver.
+	path := filepath.Join(t.TempDir(), "notify")
+	if err := os.WriteFile(path, []byte("file-value\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cfg.Webhooks[0].Secret = "file:" + path
+	d, err = New(nil, "ws", cfg, nil)
+	if err != nil || string(d.Subscribers[0].secret) != "file-value" {
+		t.Fatalf("file secret: %v", err)
+	}
+	cfg.Webhooks[0].Secret = "oauth:AKF_TEST_NOTIFY"
+	if _, err := New(nil, "ws", cfg, func(string) string { return "value" }); err == nil {
+		t.Fatal("an oauth reference was accepted for a webhook secret")
 	}
 	if backoff(1) != 30*time.Second || backoff(2) != time.Minute || backoff(20) != time.Hour {
 		t.Fatal("backoff")

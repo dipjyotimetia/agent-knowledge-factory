@@ -68,6 +68,7 @@ remove a package, update this file. A `*` marks a directory with its own
 | `internal/ingestion/safehttp` | The only outbound HTTP path of the connectors. |
 | `internal/ingestion/{github,notion,slack,sharepoint}` | Allowlisted connectors. |
 | `internal/sources` | Source registry and the single permission state. |
+| `internal/secretref` | The one resolver for secret references (`env:`, `oauth:`, `file:`) and the redacting `Secret` type. |
 | `internal/traces` | Imports sanitized agent traces. |
 
 ## Learning and evaluation
@@ -75,7 +76,7 @@ remove a package, update this file. A `*` marks a directory with its own
 | Path | Role |
 |---|---|
 | `internal/gaps` | Gap reports. |
-| `internal/experience` | Experience event ingestion and the run reducer. |
+| `internal/experience` | Experience event ingestion, the run reducer, and the only read API over the experience tables. |
 | `internal/feedback` | Human feedback classification. |
 | `internal/learning` | Ranked learning hypotheses from sanitized experience. |
 | `internal/learning/{discovery,procedure,steering}` | Candidate detector, procedure mining, steering mining. |

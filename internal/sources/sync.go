@@ -264,7 +264,14 @@ func (s *Syncer) SyncSource(ctx context.Context, sourceID, trigger string) (Resu
 			_ = s.finishRun(context.WithoutCancel(ctx), runID, sourceID, covered, &res)
 		}
 	}()
-	connector, err := s.factory()(src, FactoryOptions{Token: Credential(src.CredentialRef, s.Lookup), Budget: budget,
+	// A configured credential that is malformed, unset or empty fails the run
+	// here. The provider is never called without the credential it expects.
+	token, err := Credential(src.CredentialRef, s.Lookup)
+	if err != nil {
+		res.Outcome, res.Code = "failed", "credential-unavailable"
+		return res, nil
+	}
+	connector, err := s.factory()(src, FactoryOptions{Token: token, Budget: budget,
 		AllowLoopback: s.AllowLoopback, Sleep: s.Sleep, Now: s.Now})
 	if err != nil {
 		res.Outcome, res.Code = "failed", "connector-config"

@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"strings"
 
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/api"
@@ -165,9 +166,9 @@ func ModelRunner(cfg config.Config, lookup func(string) string) (replay.ModelRun
 	if mc == nil || !mc.Enabled || !mc.AllowDataTransfer {
 		return replay.ModelRunner{}, errors.New("a live replay needs curation.model.enabled and curation.model.allow_data_transfer")
 	}
-	key := lookup("AKF_MODEL_API_KEY")
-	if key == "" {
-		return replay.ModelRunner{}, errors.New("a live replay needs AKF_MODEL_API_KEY")
+	key, err := mc.ModelAPIKey(lookup)
+	if err != nil {
+		return replay.ModelRunner{}, fmt.Errorf("a live replay needs the model API key: %w", err)
 	}
 	base := lookup("AKF_MODEL_BASE_URL")
 	if base == "" {
@@ -180,7 +181,7 @@ func ModelRunner(cfg config.Config, lookup func(string) string) (replay.ModelRun
 	if name == "" {
 		name = mc.Name
 	}
-	return replay.ModelRunner{Provider: &model.OpenAI{BaseURL: base, APIKey: key, Model: name,
+	return replay.ModelRunner{Provider: &model.OpenAI{BaseURL: base, APIKey: key.Reveal(), Model: name,
 		AllowPersonalData: mc.AllowPersonalData, AllowedHosts: mc.AllowedHosts}}, nil
 }
 

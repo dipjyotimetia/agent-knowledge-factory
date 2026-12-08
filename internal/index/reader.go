@@ -107,9 +107,7 @@ const readScopeSQL = `
 			WHEN 'published' THEN CASE WHEN w.published_sha <> ''
 				AND w.published_sha NOT LIKE 'candidate:%'
 				AND ($3::text = '' OR $3 = w.published_sha)
-				AND NOT w.retrieval_unavailable
-				AND NOT EXISTS (SELECT 1 FROM release_quarantines q WHERE q.workspace_id=w.id AND q.cleared_at IS NULL
-					AND (q.git_sha=w.published_sha OR q.release_id=w.active_release_id))
+				AND ` + releaseServableSQL + `
 				AND ($6::boolean OR EXISTS (
 					SELECT 1 FROM knowledge_releases r WHERE (r.workspace_id,r.id,r.git_sha)=(w.id,w.active_release_id,w.published_sha)
 				)) THEN w.published_sha END
@@ -132,19 +130,6 @@ const readScopeSQL = `
 		FROM workspaces w WHERE w.id=$1
 	)
 `
-
-// sourceWithdrawnSQL excludes an item whose release links it to a source that
-// is no longer shareable (KF-31). It is evaluated in the same statement as
-// the read, with the same decision function publication and rollback use, so
-// a revocation that committed before the read is always honored. An item with
-// no links (unsourced, or from a legacy release) is unaffected here: a legacy
-// release is held and disabled as a whole when a source is revoked.
-const sourceWithdrawnSQL = `
-			  AND NOT EXISTS (
-			    SELECT 1 FROM knowledge_source_links l
-			    WHERE l.workspace_id = ki.workspace_id AND l.release_id = scope.release_id AND l.knowledge_uri = ki.uri
-			      AND NOT (l.link_state = 'active' AND source_access_allowed(l.workspace_id, l.source_id, l.location))
-			  )`
 
 func candidateRevision(id string) (string, error) {
 	parsed, err := uuid.Parse(id)
