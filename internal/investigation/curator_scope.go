@@ -5,6 +5,7 @@ import (
 	"errors"
 
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/curator"
+	"github.com/dipjyotimetia/agent-knowledge-factory/internal/experience"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/index"
 	"github.com/jackc/pgx/v5"
 )
@@ -94,39 +95,19 @@ func (s Store) ReadExperience(ctx context.Context, in Input, id string) (curator
 		if !linked {
 			return curator.ErrDenied
 		}
-		var outcome, task, tool, code *string
-		var correction bool
-		err := tx.QueryRow(ctx, `SELECT event_type,outcome,task_kind,tool_name,error_code,correction_text IS NOT NULL FROM experience_events
-            WHERE workspace_id=$1 AND id::text=$2`, s.Workspace, id).Scan(&view.EventType, &outcome, &task, &tool, &code, &correction)
+		ev, err := experience.SummarizeEvent(ctx, tx, s.Workspace, id)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return curator.ErrNotFound
 		}
 		if err != nil {
 			return err
 		}
-		view.Outcome, view.TaskKind, view.ToolName, view.ErrorCode, view.HasCorrection = deref(outcome), deref(task), deref(tool), deref(code), correction
-		rows, err := tx.Query(ctx, `SELECT knowledge_uri FROM experience_knowledge_links WHERE workspace_id=$1 AND event_id::text=$2 ORDER BY ordinal LIMIT 10`, s.Workspace, id)
-		if err != nil {
-			return err
-		}
-		defer rows.Close()
-		for rows.Next() {
-			var uri string
-			if err := rows.Scan(&uri); err != nil {
-				return err
-			}
-			view.KnowledgeURIs = append(view.KnowledgeURIs, uri)
-		}
-		return rows.Err()
+		view.EventType, view.Outcome, view.TaskKind, view.ToolName, view.ErrorCode, view.HasCorrection =
+			ev.EventType, ev.Outcome, ev.TaskKind, ev.ToolName, ev.ErrorCode, ev.HasCorrection
+		view.KnowledgeURIs, err = experience.EventKnowledgeURIs(ctx, tx, s.Workspace, id, 10)
+		return err
 	})
 	return view, err
-}
-
-func deref(s *string) string {
-	if s == nil {
-		return ""
-	}
-	return *s
 }
 
 // ReadFeedback returns one feedback observation reserved for the attempt with

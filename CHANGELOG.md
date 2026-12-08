@@ -27,6 +27,7 @@ Read **Changed** before upgrading a pre-release installation: several changes re
 - Governance claim scan: it reads the active release through the same served-item check as search, so a structured data-access contract outside its window no longer makes claims.
 - Curator withdrawn paths: an item whose withdrawal check cannot be decided is treated as withdrawn (fail closed). Expired or stale items stay readable to the curator, as before.
 - Database: `008_row_level_security.sql` creates one policy name, `workspace_isolation`, on every tenant table (the operational core tables used `<table>_workspace`). Recreate a database created from `main` before this change. Each workspace transaction now sets the workspace, the authorization tags and the statement timeout in one statement instead of three.
+- Internal: `internal/experience` is the only package that reads its tables. Feedback and the curator read experience through `experience.RunCitesRevision`, `ForeignRun`, `RunOwners`, `SummarizeEvent` and `EventKnowledgeURIs` (ADR 0023 §4), and a test fails when another package names `experience_events`, `experience_run_summaries` or `experience_knowledge_links`; storage, erasure, the metrics packages and the one bounded steering join are allowlisted. No behavior change.
 
 ### Added
 

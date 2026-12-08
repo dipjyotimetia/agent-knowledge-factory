@@ -75,7 +75,7 @@ remove a package, update this file. A `*` marks a directory with its own
 | Path | Role |
 |---|---|
 | `internal/gaps` | Gap reports. |
-| `internal/experience` | Experience event ingestion and the run reducer. |
+| `internal/experience` | Experience event ingestion, the run reducer, and the only read API over the experience tables. |
 | `internal/feedback` | Human feedback classification. |
 | `internal/learning` | Ranked learning hypotheses from sanitized experience. |
 | `internal/learning/{discovery,procedure,steering}` | Candidate detector, procedure mining, steering mining. |
