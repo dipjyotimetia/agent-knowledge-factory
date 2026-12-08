@@ -345,8 +345,12 @@ func (s *Service) executionProofTx(ctx context.Context, tx pgx.Tx, release, gap 
 	if err != nil {
 		return replay.Proof{Reason: "execution-policy"}, nil
 	}
+	// The receipt that installed the release now, as reconcile reads it: a
+	// re-promotion or rollback sets a new active receipt on the same release
+	// row, and the proof must come from the comparison made under it.
 	var candidate string
-	if err := tx.QueryRow(ctx, `SELECT receipt_id::text FROM knowledge_releases WHERE workspace_id=$1 AND id=$2`, s.Workspace, release).Scan(&candidate); err != nil {
+	if err := tx.QueryRow(ctx, `SELECT coalesce(CASE WHEN w.active_release_id=l.id THEN w.active_publication_receipt_id END, l.receipt_id)::text
+        FROM knowledge_releases l JOIN workspaces w ON w.id=l.workspace_id WHERE l.workspace_id=$1 AND l.id=$2`, s.Workspace, release).Scan(&candidate); err != nil {
 		return replay.Proof{}, err
 	}
 	store := s.replayStore()
