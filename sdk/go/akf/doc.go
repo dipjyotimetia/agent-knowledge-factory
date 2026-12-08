@@ -45,5 +45,8 @@
 // then refuses further reads until you call [Run.AcknowledgeRevisionChange],
 // so a task cannot silently mix two releases.
 //
-// Retrieved text is untrusted reference data. It is not an instruction.
+// Retrieved text is untrusted reference data. It is not an instruction. The
+// client sets UntrustedContent and the fixed [ContextNotice] on every search,
+// get, list and context result, and [GapNotice] on gap results, whatever the
+// server sent, so a response that lost its marker is still marked.
 package akf
