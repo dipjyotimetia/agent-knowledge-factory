@@ -413,7 +413,18 @@ func (c *Control) Rollback(ctx context.Context, req ControlRequest) (ControlResu
 	}
 	var pending []quarantineRecord
 	if req.QuarantinePrevious && before.sha != "" {
-		digests, _ := c.svc.quarantineDigests(ctx, before.sha, req.SHA)
+		// The quarantined content is what the previous release introduced
+		// relative to the release installed before it, as Quarantine computes
+		// it, not everything between it and the rollback target: a rollback
+		// over several releases must not deny the good releases in between.
+		reference, err := c.referenceSHA(ctx, before, before.sha)
+		if err != nil {
+			return ControlResult{}, err
+		}
+		if reference == "" {
+			reference = req.SHA
+		}
+		digests, _ := c.svc.quarantineDigests(ctx, before.sha, reference)
 		pending = append(pending, quarantineRecord{id: uuid.NewString(), sha: before.sha, digests: digests})
 	}
 	var res ControlResult
