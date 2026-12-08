@@ -70,18 +70,31 @@ var detectors = []detector{
 
 // FindPII returns the personal-data spans of text, sorted and
 // non-overlapping. It is deterministic and never returns the values.
+//
+// A span is kept only when it overlaps no span kept before it, in detector
+// order and then in each detector's own order. Kept bytes are marked in a
+// table, so the overlap check costs the span's length rather than the number
+// of kept spans: each regular expression returns non-overlapping matches, so
+// the total work is linear in the text.
 func FindPII(text string) []PIIMatch {
 	var out []PIIMatch
+	var taken []bool
 	for _, d := range detectors {
 		for _, span := range d.find(text) {
+			if taken == nil {
+				taken = make([]bool, len(text))
+			}
 			overlaps := false
-			for _, m := range out {
-				if span[0] < m.End && m.Start < span[1] {
+			for i := span[0]; i < span[1]; i++ {
+				if taken[i] {
 					overlaps = true
 					break
 				}
 			}
 			if !overlaps {
+				for i := span[0]; i < span[1]; i++ {
+					taken[i] = true
+				}
 				out = append(out, PIIMatch{Kind: d.kind, Start: span[0], End: span[1]})
 			}
 		}
