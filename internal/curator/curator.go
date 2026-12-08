@@ -93,6 +93,10 @@ type Request struct {
 	Now time.Time
 	// DataAccess configures contract validation (KF-32). Nil is the default.
 	DataAccess *DataAccessGate
+	// Paths is the workspace path policy (curation.allowed_paths). Every edit
+	// any proposal kind produces must pass it. The zero value still refuses
+	// hidden, relative, script and non-markdown paths.
+	Paths PathPolicy
 }
 
 // Classify maps a gap category onto the curator decision family.
@@ -273,6 +277,11 @@ func Manual(req Request, edits []Edit, claims []Claim) (Proposal, error) {
 
 // Validate rejects edits that are not grounded in the cited evidence.
 func Validate(req Request, prop Proposal) error {
+	for _, edit := range prop.Edits {
+		if v := req.Paths.CheckPath(edit.Path); v != nil {
+			return v
+		}
+	}
 	if prop.Decision == DecisionRetire {
 		return validateRetire(req, prop)
 	}
@@ -288,7 +297,7 @@ func Validate(req Request, prop Proposal) error {
 	if Structured(prop.Claims) {
 		// spans-v1: every claim carries verified spans. Token occurrence is
 		// not enough, so the legacy token checks below do not apply.
-		if v := GroundEdits(GroundEnv{Files: req.Files, Evidence: req.Evidence, StrictDigest: true, Limits: DefaultLimits(), DataAccess: req.DataAccess}, prop.Edits, prop.Claims); v != nil {
+		if v := GroundEdits(GroundEnv{Files: req.Files, Evidence: req.Evidence, Paths: req.Paths, StrictDigest: true, Limits: DefaultLimits(), DataAccess: req.DataAccess}, prop.Edits, prop.Claims); v != nil {
 			return v
 		}
 		return nil
@@ -420,6 +429,12 @@ func applySuggested(req Request, authoritative []Evidence, prop *Proposal) {
 	if edit.Path == "" || strings.TrimSpace(edit.New) == "" || edit.New == edit.Old {
 		return
 	}
+	// An agent chooses this path. It gets the same path policy as every other
+	// proposal source, so a hint cannot reach CODEOWNERS, a script or a path
+	// outside curation.allowed_paths.
+	if req.Paths.CheckPath(edit.Path) != nil {
+		return
+	}
 	var ids []string
 	for _, ev := range authoritative {
 		if ev.Classification != "contract" && ev.Classification != "policy" {
@@ -503,6 +518,9 @@ func applyRule(rule Rule, req Request, authoritative []Evidence, prop *Proposal)
 	}
 	sort.Strings(paths)
 	for _, path := range paths {
+		if req.Paths.CheckPath(path) != nil {
+			continue
+		}
 		body := req.Files[path]
 		match := knowledgeRE.FindStringSubmatch(body)
 		if match == nil || match[1] == first {
@@ -641,7 +659,7 @@ func createSkill(prop *Proposal, req Request) error {
 			continue
 		}
 		path := "skills/" + rule.SkillSlug + "/SKILL.md"
-		if _, exists := req.Files[path]; exists {
+		if _, exists := req.Files[path]; exists || req.Paths.CheckPath(path) != nil {
 			return nil
 		}
 		description := rule.SkillDescription
