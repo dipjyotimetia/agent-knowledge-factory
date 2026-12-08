@@ -102,6 +102,9 @@ func (c *Connector) get(ctx context.Context, path string, q url.Values) (*safeht
 		return nil, ingestion.ErrUnauthorized
 	case resp.Status == http.StatusNotFound:
 		return nil, ingestion.ErrNotFound
+	case resp.Status == http.StatusForbidden && resp.Header.Get("Retry-After") != "":
+		// A 403 that asks the client to wait is a limit, never a denial.
+		return nil, ingestion.ErrRateLimited
 	case resp.Status == http.StatusForbidden:
 		// restricted_resource: the integration lacks a capability. That is
 		// a refusal, not a vanished page: as ErrNotFound a sync would skip
@@ -437,10 +440,13 @@ func (c *Connector) Permissions(ctx context.Context, ref ingestion.SourceRef) (i
 	switch {
 	case err == nil:
 		state.Status, state.Proof, state.Code = ingestion.PermissionGranted, ingestion.ProofNone, "reachable"
+	case errors.Is(err, ingestion.ErrRateLimited), errors.Is(err, ingestion.ErrBudgetExhausted),
+		errors.Is(err, context.Canceled), errors.Is(err, context.DeadlineExceeded):
+		// Transient: never a denial, whatever else the error wraps.
+		return state, err
 	case errors.Is(err, ingestion.ErrNotFound), errors.Is(err, errForbidden):
 		state.Status, state.Proof, state.Code = ingestion.PermissionDenied, ingestion.ProofProvider, "not-found"
-	case errors.Is(err, ingestion.ErrRateLimited), errors.Is(err, ingestion.ErrUnauthorized), errors.Is(err, ingestion.ErrBudgetExhausted),
-		errors.Is(err, context.Canceled), errors.Is(err, context.DeadlineExceeded):
+	case errors.Is(err, ingestion.ErrUnauthorized):
 		return state, err
 	default:
 		state.Status, state.Proof, state.Code = ingestion.PermissionUnknown, ingestion.ProofNone, "unreachable"

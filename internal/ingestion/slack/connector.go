@@ -541,10 +541,13 @@ func (c *Connector) Permissions(ctx context.Context, _ ingestion.SourceRef) (ing
 		state.Status, state.Proof, state.Code = ingestion.PermissionDenied, ingestion.ProofProvider, "externally-shared"
 	case err == nil:
 		state.Status, state.Proof, state.Code = ingestion.PermissionGranted, ingestion.ProofNone, "reachable"
+	case errors.Is(err, ingestion.ErrRateLimited), errors.Is(err, ingestion.ErrBudgetExhausted),
+		errors.Is(err, context.Canceled), errors.Is(err, context.DeadlineExceeded):
+		// Transient: never a denial, whatever else the error wraps.
+		return state, err
 	case errors.Is(err, ingestion.ErrNotFound), errors.Is(err, errChannelGone):
 		state.Status, state.Proof, state.Code = ingestion.PermissionDenied, ingestion.ProofProvider, "not-found"
-	case errors.Is(err, ingestion.ErrRateLimited), errors.Is(err, ingestion.ErrUnauthorized), errors.Is(err, ingestion.ErrBudgetExhausted),
-		errors.Is(err, context.Canceled), errors.Is(err, context.DeadlineExceeded):
+	case errors.Is(err, ingestion.ErrUnauthorized):
 		return state, err
 	default:
 		state.Status, state.Proof, state.Code = ingestion.PermissionUnknown, ingestion.ProofNone, "unreachable"

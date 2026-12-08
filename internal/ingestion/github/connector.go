@@ -418,12 +418,20 @@ func (c *Connector) Permissions(ctx context.Context, ref ingestion.SourceRef) (i
 	}
 	status, err := c.getJSON(ctx, u, nil)
 	state := ingestion.PermissionState{CheckedAt: c.now()}
+	// Transient and local failures come first: get reports a rate-limited 403
+	// as status 403 with ErrRateLimited, and a limit is never a denial (two
+	// denials in a row purge the source's evidence). Only the error getJSON
+	// builds for the response itself (ErrNotFound, or ErrUnauthorized for a
+	// plain 403) is read as the provider's answer.
 	switch {
 	case err == nil:
 		state.Status, state.Proof, state.Code = ingestion.PermissionGranted, ingestion.ProofProvider, "ok"
-	case errors.Is(err, ErrNotFound) || status == http.StatusForbidden || status == http.StatusNotFound:
+	case errors.Is(err, ingestion.ErrRateLimited), errors.Is(err, ingestion.ErrBudgetExhausted), errors.Is(err, ingestion.ErrNotAllowlisted),
+		errors.Is(err, context.Canceled), errors.Is(err, context.DeadlineExceeded):
+		return state, err
+	case errors.Is(err, ErrNotFound) || (status == http.StatusForbidden && errors.Is(err, ingestion.ErrUnauthorized)):
 		state.Status, state.Proof, state.Code = ingestion.PermissionDenied, ingestion.ProofProvider, "not-found"
-	case errors.Is(err, ingestion.ErrUnauthorized), errors.Is(err, ingestion.ErrNotAllowlisted), errors.Is(err, ingestion.ErrRateLimited), errors.Is(err, ingestion.ErrBudgetExhausted), errors.Is(err, context.Canceled), errors.Is(err, context.DeadlineExceeded):
+	case errors.Is(err, ingestion.ErrUnauthorized):
 		return state, err
 	default:
 		state.Status, state.Proof, state.Code = ingestion.PermissionUnknown, ingestion.ProofNone, "unreachable"
