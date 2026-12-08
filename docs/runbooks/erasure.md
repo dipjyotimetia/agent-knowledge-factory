@@ -18,7 +18,8 @@ One transaction:
 Matching is case-insensitive substring matching on the stored text (JSON text for
 curator payloads and traces). Experience event attributes are matched on their
 values only, not their names, so a term such as `model` or `version` does not
-match every event. A term must be at least 4 characters. An erasure that matches more than
+match every event. Identifier columns (`task_kind`, `tool_name`, `actor_id`, `run_id`) are
+not matched by term erasure. A term must be at least 4 characters. An erasure that matches more than
 10,000 rows of one table is refused and changes nothing: narrow the term.
 
 It then records an `erasure_requests` row and an `erasure-applied` audit event.
@@ -96,6 +97,8 @@ kfactory erasure apply --config <config> --workspace <id> --file erasure-ledger.
 
 `apply` inserts any missing ledger rows (same ids and digests), deletes or
 scrubs the recorded row keys again (run summaries are reduced again after their
-events are scrubbed; only summaries that changed are counted) and, for a source object, finds the object
+events are scrubbed; only summaries that changed are counted; every event of a
+run the ledger names loses its correction text and attributes first, because a
+backup older than the events' expiry restores events the erasure never saw) and, for a source object, finds the object
 whose salted digest matches and revokes it again. It is idempotent and audited
 (`erasure-reapplied`). It does not need the original value.
