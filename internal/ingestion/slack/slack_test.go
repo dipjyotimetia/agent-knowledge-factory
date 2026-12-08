@@ -26,7 +26,7 @@ func TestFetchPinsARecordedMessage(t *testing.T) {
 	}))
 	defer srv.Close()
 	host := strings.TrimPrefix(strings.TrimPrefix(srv.URL, "https://"), "http://")
-	msg, err := slack.FetchWith(context.Background(), slack.Options{BaseURL: srv.URL, Token: "token", Hosts: []string{host}, AllowLoopback: true}, "C1", "1700000000.000100")
+	msg, err := slack.FetchWith(t.Context(), slack.Options{BaseURL: srv.URL, Token: "token", Hosts: []string{host}, AllowLoopback: true}, "C1", "1700000000.000100")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -41,7 +41,7 @@ func TestFetchWithUsesTheEditedVersionAndRawBody(t *testing.T) {
 	}))
 	defer srv.Close()
 	host := strings.TrimPrefix(strings.TrimPrefix(srv.URL, "https://"), "http://")
-	msg, err := slack.FetchWith(context.Background(), slack.Options{BaseURL: srv.URL, Token: "token", Hosts: []string{host}, AllowLoopback: true}, "C1", "1700000000.000100")
+	msg, err := slack.FetchWith(t.Context(), slack.Options{BaseURL: srv.URL, Token: "token", Hosts: []string{host}, AllowLoopback: true}, "C1", "1700000000.000100")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -80,7 +80,7 @@ func TestDiscoverReadsPaginatedThreadReplies(t *testing.T) {
 	}))
 	defer srv.Close()
 	conn := testSlack(t, srv, nil)
-	page, err := conn.Discover(context.Background(), ingestion.Scope{}, "1700000100.000000;;", 2)
+	page, err := conn.Discover(t.Context(), ingestion.Scope{}, "1700000100.000000;;", 2)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -113,7 +113,7 @@ func TestDiscoverReadsPaginatedThreadReplies(t *testing.T) {
 	}
 	mu.Unlock()
 
-	snap, err := conn.Fetch(context.Background(), ingestion.ImmutableSourceRef{
+	snap, err := conn.Fetch(t.Context(), ingestion.ImmutableSourceRef{
 		Location: reply.Location, Version: reply.Version,
 	})
 	if err != nil {
@@ -122,12 +122,12 @@ func TestDiscoverReadsPaginatedThreadReplies(t *testing.T) {
 	if snap.Metadata["parent"] != "1700000001.000100" || !strings.Contains(string(snap.Content), "use the source header") {
 		t.Fatalf("reply snapshot = %+v %s", snap.Metadata, snap.Content)
 	}
-	if _, err := conn.Fetch(context.Background(), ingestion.ImmutableSourceRef{
+	if _, err := conn.Fetch(t.Context(), ingestion.ImmutableSourceRef{
 		Location: edited.Location, Version: "1700000003.000100",
 	}); !errors.Is(err, ingestion.ErrVersionMoved) {
 		t.Fatalf("moved reply err = %v", err)
 	}
-	parentSnap, err := conn.Fetch(context.Background(), ingestion.ImmutableSourceRef{
+	parentSnap, err := conn.Fetch(t.Context(), ingestion.ImmutableSourceRef{
 		Location: parent.Location, Version: parent.Version,
 	})
 	if err != nil {
@@ -162,7 +162,7 @@ func TestRepliesRateLimit(t *testing.T) {
 			sleeps = append(sleeps, d)
 			return nil
 		})
-		_, err := conn.Discover(context.Background(), ingestion.Scope{}, "", 10)
+		_, err := conn.Discover(t.Context(), ingestion.Scope{}, "", 10)
 		if !errors.Is(err, ingestion.ErrRateLimited) {
 			t.Fatalf("%s err = %v", which, err)
 		}
@@ -189,7 +189,7 @@ func TestReplySecretIsRejected(t *testing.T) {
 	}))
 	defer srv.Close()
 	conn := testSlack(t, srv, nil)
-	_, err := conn.Fetch(context.Background(), ingestion.ImmutableSourceRef{
+	_, err := conn.Fetch(t.Context(), ingestion.ImmutableSourceRef{
 		Location: "slack://C1/1700000002.000100", Version: "1700000002.000100",
 	})
 	if !errors.Is(err, ingestion.ErrContentRejected) {
@@ -214,7 +214,7 @@ func TestPermissionsDenyExternallySharedChannels(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { _, _ = w.Write([]byte(tc.body)) }))
 			defer srv.Close()
-			state, err := testSlack(t, srv, nil).Permissions(context.Background(), ingestion.SourceRef{})
+			state, err := testSlack(t, srv, nil).Permissions(t.Context(), ingestion.SourceRef{})
 			if err != nil || state.Status != tc.want || state.Code != tc.code {
 				t.Fatalf("state = %+v, err = %v", state, err)
 			}

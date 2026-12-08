@@ -1,7 +1,6 @@
 package sharepoint_test
 
 import (
-	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -64,7 +63,7 @@ func TestOversizedOrUndownloadableItemIsRejectedNotUnavailable(t *testing.T) {
 		return []byte("%PDF-1.4\nBT (" + strings.Repeat("a", 4096) + ") Tj ET\n")
 	}, `{"value":[]}`)
 	for _, item := range []string{"item-big", "item-nourl"} {
-		_, err := conn.Fetch(context.Background(), ingestion.ImmutableSourceRef{SourceID: "sp", Location: "sharepoint://drives/drive-docs/items/" + item, Version: "v1"})
+		_, err := conn.Fetch(t.Context(), ingestion.ImmutableSourceRef{SourceID: "sp", Location: "sharepoint://drives/drive-docs/items/" + item, Version: "v1"})
 		if !errors.Is(err, ingestion.ErrContentRejected) || errors.Is(err, ingestion.ErrUnavailable) {
 			t.Fatalf("%s: %v", item, err)
 		}
@@ -79,7 +78,7 @@ func TestListingIsNotBoundByDocumentCap(t *testing.T) {
 		items = append(items, fmt.Sprintf(`{"id":"item-%d","name":"n%d.png","eTag":"e","file":{"mimeType":"image/png"},"padding":"%s"}`, i, i, strings.Repeat("x", 100)))
 	}
 	conn := fixture(t, 1024, 0, nil, `{"value":[`+strings.Join(items, ",")+`],"@odata.deltaLink":"https://unused.invalid/x"}`)
-	_, err := conn.Discover(context.Background(), ingestion.Scope{}, "", 50)
+	_, err := conn.Discover(t.Context(), ingestion.Scope{}, "", 50)
 	// The delta link host is refused, which proves the page itself was read.
 	if !errors.Is(err, ingestion.ErrNotAllowlisted) {
 		t.Fatalf("listing: %v", err)
@@ -96,7 +95,7 @@ func TestSitePagesPastLimitAreNotDropped(t *testing.T) {
 	cur := ingestion.Cursor(cursor)
 	seen := map[string]bool{}
 	for i := 0; i < 10; i++ {
-		page, err := conn.Discover(context.Background(), ingestion.Scope{}, cur, 50)
+		page, err := conn.Discover(t.Context(), ingestion.Scope{}, cur, 50)
 		if err != nil {
 			t.Fatal(err)
 		}

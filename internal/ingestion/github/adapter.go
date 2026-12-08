@@ -10,9 +10,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"net/http"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -20,12 +20,15 @@ import (
 
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/ingestion"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/ingestion/safehttp"
+	"github.com/dipjyotimetia/agent-knowledge-factory/sdk/go/akfsource"
 )
 
 const (
 	defaultBaseURL = "https://api.github.com"
 	maxBytes       = 2 << 20
 	maxRedirects   = 2
+	// maxBackoff caps one wait between retries.
+	maxBackoff = 2 * time.Second
 )
 
 // ErrNotAllowlisted means the host, path, or ref is outside the configured scope.
@@ -79,26 +82,41 @@ type Adapter struct {
 	Reserve func(context.Context) error
 	// MaxBytes caps one response body. Zero means the default.
 	MaxBytes int
-	// Sleep waits between rate-limit retries. Nil means a real, capped wait.
-	Sleep func(context.Context, time.Duration)
+	// Sleep waits between retries. It returns an error when the wait was cut
+	// short, which stops the request. Nil means a real, capped wait.
+	Sleep func(context.Context, time.Duration) error
 
 	mu        sync.Mutex
 	exhausted bool
 	repoACL   *ACL
 	extraRevs []string
+	// fallback is the safehttp client built on first use when HTTP is nil.
+	fallback *http.Client
 }
 
 // New returns an adapter that talks only to allowlisted https hosts
 // (http is accepted for 127.0.0.1 test servers).
 func New(allow Allowlist, pinSHA string) *Adapter {
-	a := &Adapter{
+	a := newAdapter(allow, pinSHA)
+	a.HTTP = safeClient(allow.Hosts, false)
+	return a
+}
+
+// newAdapter returns an adapter with no HTTP client. client builds the
+// safehttp client on first use unless the caller sets HTTP.
+func newAdapter(allow Allowlist, pinSHA string) *Adapter {
+	return &Adapter{
 		BaseURL:    defaultBaseURL,
 		Allow:      allow,
 		PinSHA:     pinSHA,
 		MaxRetries: 2,
 	}
-	a.HTTP = safehttp.New(safehttp.Policy{Hosts: allow.Hosts, MaxRedirects: maxRedirects, Timeout: 15 * time.Second}).HTTPClient()
-	return a
+}
+
+// safeClient is the only client the adapter builds: safehttp address
+// vetting, same-origin redirects with a budget per hop, and a timeout.
+func safeClient(hosts []string, allowLoopback bool) *http.Client {
+	return safehttp.New(safehttp.Policy{Hosts: hosts, AllowLoopback: allowLoopback, MaxRedirects: maxRedirects, Timeout: 15 * time.Second}).HTTPClient()
 }
 
 // AllowRevision permits Fetch at one more immutable commit SHA. Tracked mode
@@ -106,7 +124,7 @@ func New(allow Allowlist, pinSHA string) *Adapter {
 func (a *Adapter) AllowRevision(rev string) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	if isHexSHA(rev) && !contains(a.extraRevs, rev) {
+	if isHexSHA(rev) && !slices.Contains(a.extraRevs, rev) {
 		a.extraRevs = append(a.extraRevs, rev)
 	}
 }
@@ -114,7 +132,7 @@ func (a *Adapter) AllowRevision(rev string) {
 func (a *Adapter) revAllowed(rev string) bool {
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	return (a.PinSHA != "" && rev == a.PinSHA) || contains(a.extraRevs, rev)
+	return (a.PinSHA != "" && rev == a.PinSHA) || slices.Contains(a.extraRevs, rev)
 }
 
 func (a *Adapter) limit() int {
@@ -278,11 +296,8 @@ func (a *Adapter) visibility(ctx context.Context) (ACL, error) {
 // rejection (content) or a source failure (a listing).
 func (a *Adapter) get(ctx context.Context, endpoint *url.URL, etag string, limit int) ([]byte, http.Header, int, error) {
 	var lastErr error
-	attempts := a.MaxRetries + 1
-	if attempts < 1 {
-		attempts = 1
-	}
-	for try := 0; try < attempts; try++ {
+	attempts := max(a.MaxRetries+1, 1)
+	for try := range attempts {
 		if a.Reserve != nil {
 			if err := a.Reserve(ctx); err != nil {
 				return nil, nil, 0, err
@@ -305,23 +320,31 @@ func (a *Adapter) get(ctx context.Context, endpoint *url.URL, etag string, limit
 			if errors.Is(err, safehttp.ErrNotAllowed) {
 				return nil, nil, 0, fmt.Errorf("%w: %w", ErrNotAllowlisted, safehttp.ErrNotAllowed)
 			}
+			if ctx.Err() != nil {
+				return nil, nil, 0, ctx.Err()
+			}
 			lastErr = err
-			if !retryable(err) || try == attempts-1 {
+			if !safehttp.Transient(err) || try == attempts-1 {
 				return nil, nil, 0, sanitize(err, a.Token)
+			}
+			if err := a.sleep(ctx, akfsource.BackoffDelay(try+1, maxBackoff)); err != nil {
+				return nil, nil, 0, err
 			}
 			continue
 		}
-		body, readErr := readLimited(resp, limit)
-		_ = resp.Body.Close()
+		body, readErr := safehttp.ReadCapped(resp, int64(limit))
+		_ = resp.Body.Close() // the body is already read or abandoned; a close error changes nothing
 		if readErr != nil {
 			return nil, nil, resp.StatusCode, readErr
 		}
 		a.noteRate(resp.Header)
-		if resp.StatusCode == http.StatusTooManyRequests || resp.StatusCode == http.StatusForbidden && rateLimitSignal(resp.Header, body) {
+		if resp.StatusCode == http.StatusTooManyRequests || (resp.StatusCode == http.StatusForbidden && rateLimitSignal(resp.Header, body)) {
 			if try == attempts-1 {
 				return nil, nil, resp.StatusCode, ErrRateLimited
 			}
-			a.wait(ctx, resp.Header)
+			if err := a.wait(ctx, resp.Header); err != nil {
+				return nil, nil, resp.StatusCode, err
+			}
 			continue
 		}
 		return body, resp.Header.Clone(), resp.StatusCode, nil
@@ -365,11 +388,18 @@ func (a *Adapter) base() string {
 	return a.BaseURL
 }
 
+// client returns HTTP, or a safehttp client for the allowlisted hosts built
+// once on first use. There is no path to an unvetted client.
 func (a *Adapter) client() *http.Client {
-	if a.HTTP == nil {
-		return http.DefaultClient
+	if a.HTTP != nil {
+		return a.HTTP
 	}
-	return a.HTTP
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.fallback == nil {
+		a.fallback = safeClient(a.Allow.Hosts, false)
+	}
+	return a.fallback
 }
 
 func (a *Adapter) exhaustedNow() bool {
@@ -403,28 +433,29 @@ func remainingZero(h http.Header) bool {
 	return v == "0"
 }
 
-func (a *Adapter) wait(ctx context.Context, h http.Header) {
-	seconds, _ := strconv.Atoi(h.Get("Retry-After"))
-	if seconds < 0 {
-		seconds = 0
-	}
-	if seconds > 2 {
-		seconds = 2
-	}
+// wait honours Retry-After, capped at maxBackoff. A missing or malformed
+// header waits zero seconds. It returns the context error if the wait was
+// cut short.
+func (a *Adapter) wait(ctx context.Context, h http.Header) error {
+	seconds, _ := strconv.Atoi(h.Get("Retry-After")) // malformed means no wait
+	return a.sleep(ctx, akfsource.CapWait(time.Duration(seconds)*time.Second, maxBackoff))
+}
+
+func (a *Adapter) sleep(ctx context.Context, d time.Duration) error {
 	if a.Sleep != nil {
-		a.Sleep(ctx, time.Duration(seconds)*time.Second)
-		return
+		return a.Sleep(ctx, d)
 	}
-	timer := time.NewTimer(time.Duration(seconds) * time.Second)
+	if d <= 0 {
+		return ctx.Err()
+	}
+	timer := time.NewTimer(d)
 	defer timer.Stop()
 	select {
 	case <-ctx.Done():
+		return ctx.Err()
 	case <-timer.C:
+		return nil
 	}
-}
-
-func retryable(err error) bool {
-	return errors.Is(err, context.DeadlineExceeded) || strings.Contains(err.Error(), "connection reset")
 }
 
 func sanitize(err error, token string) error {
@@ -435,20 +466,6 @@ func sanitize(err error, token string) error {
 		return errors.New("github request failed")
 	}
 	return err
-}
-
-func readLimited(resp *http.Response, limit int) ([]byte, error) {
-	if resp.ContentLength > int64(limit) {
-		return nil, safehttp.ErrTooLarge
-	}
-	body, err := io.ReadAll(io.LimitReader(resp.Body, int64(limit)+1))
-	if err != nil {
-		return nil, err
-	}
-	if len(body) > limit {
-		return nil, safehttp.ErrTooLarge
-	}
-	return body, nil
 }
 
 // listingErr turns an oversized listing or metadata response into a source
@@ -561,15 +578,6 @@ func isHexSHA(rev string) bool {
 func hasPrefix(prefixes []string, path string) bool {
 	for _, prefix := range prefixes {
 		if prefix != "" && strings.HasPrefix(path, prefix) {
-			return true
-		}
-	}
-	return false
-}
-
-func contains(list []string, value string) bool {
-	for _, item := range list {
-		if item == value {
 			return true
 		}
 	}

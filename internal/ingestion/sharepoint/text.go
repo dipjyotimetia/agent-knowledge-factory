@@ -9,24 +9,24 @@ import (
 )
 
 // ExtractHTML renders page HTML as text. script and style contents are
-// dropped. The result is capped at max bytes.
-func ExtractHTML(raw string, max int) (string, error) {
-	text, err := textextract.HTML(raw, max)
+// dropped. The result is capped at limit bytes.
+func ExtractHTML(raw string, limit int) (string, error) {
+	text, err := textextract.HTML(raw, limit)
 	return text, rejected(err)
 }
 
 // ExtractDocx reads paragraph text from a docx zip. It refuses a zip with
-// too many entries, a path that escapes, or an uncompressed size above max.
-func ExtractDocx(raw []byte, max int) (string, error) {
-	text, err := textextract.Docx(raw, max)
+// too many entries, a path that escapes, or an uncompressed size above limit.
+func ExtractDocx(raw []byte, limit int) (string, error) {
+	text, err := textextract.Docx(raw, limit)
 	return text, rejected(err)
 }
 
 // ExtractPDF pulls literal text from a small PDF. A file with script, launch,
 // embedded-file or encryption markers is refused. Flate streams are inflated
-// only up to max bytes.
-func ExtractPDF(raw []byte, max int) (string, error) {
-	text, err := textextract.PDF(raw, max)
+// only up to limit bytes.
+func ExtractPDF(raw []byte, limit int) (string, error) {
+	text, err := textextract.PDF(raw, limit)
 	return text, rejected(err)
 }
 

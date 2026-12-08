@@ -187,7 +187,7 @@ func TestBaseHostOutsideAllowlist(t *testing.T) {
 		PathPrefixes: []string{"contracts/avro/"},
 	}, pin)
 	adapter.BaseURL = "http://169.254.169.254"
-	_, err := adapter.Fetch(context.Background(), "contracts/avro/README.md", pin, "")
+	_, err := adapter.Fetch(t.Context(), "contracts/avro/README.md", pin, "")
 	if !errorsIsAllow(err) {
 		t.Fatalf("err = %v", err)
 	}

@@ -1,7 +1,6 @@
 package github_test
 
 import (
-	"context"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
@@ -84,7 +83,7 @@ func (f *fakeRepo) serve(t *testing.T) *github.Connector {
 // have their own bound.
 func TestTreeListingIsNotBoundByDocumentCap(t *testing.T) {
 	f := &fakeRepo{treeEntries: 8000} // about 2 MiB of JSON, 2000 allowlisted files
-	page, err := f.serve(t).Discover(context.Background(), ingestion.Scope{}, "", 500)
+	page, err := f.serve(t).Discover(t.Context(), ingestion.Scope{}, "", 500)
 	if err != nil {
 		t.Fatalf("tree: %v", err)
 	}
@@ -96,7 +95,7 @@ func TestTreeListingIsNotBoundByDocumentCap(t *testing.T) {
 // A tree GitHub truncated is never a complete listing.
 func TestTruncatedTreeIsNotAFullListing(t *testing.T) {
 	f := &fakeRepo{treeEntries: 3, truncated: true}
-	page, err := f.serve(t).Discover(context.Background(), ingestion.Scope{}, "", 500)
+	page, err := f.serve(t).Discover(t.Context(), ingestion.Scope{}, "", 500)
 	if err != nil || page.ListsAll || page.Flag != "tree-truncated" {
 		t.Fatalf("truncated tree: %+v %v", page, err)
 	}
@@ -107,7 +106,7 @@ func TestTruncatedTreeIsNotAFullListing(t *testing.T) {
 // rescans the tree instead of trusting the diff.
 func TestCompareAtFileCeilingRescans(t *testing.T) {
 	f := &fakeRepo{compareFiles: 300}
-	page, err := f.serve(t).Discover(context.Background(), ingestion.Scope{}, ingestion.Cursor("at:"+oldHead), 500)
+	page, err := f.serve(t).Discover(t.Context(), ingestion.Scope{}, ingestion.Cursor("at:"+oldHead), 500)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -121,7 +120,7 @@ func TestCompareAtFileCeilingRescans(t *testing.T) {
 // range never shrinks.
 func TestCompareOverListingCapRescans(t *testing.T) {
 	f := &fakeRepo{compareFiles: 10, comparePatch: 1 << 20}
-	page, err := f.serve(t).Discover(context.Background(), ingestion.Scope{}, ingestion.Cursor("at:"+oldHead), 500)
+	page, err := f.serve(t).Discover(t.Context(), ingestion.Scope{}, ingestion.Cursor("at:"+oldHead), 500)
 	if err != nil {
 		t.Fatalf("oversized compare: %v", err)
 	}
@@ -139,7 +138,7 @@ func TestComparePagesFilesLocally(t *testing.T) {
 	seen := map[string]bool{}
 	deletes := 0
 	for range 10 {
-		page, err := conn.Discover(context.Background(), ingestion.Scope{}, cursor, 100)
+		page, err := conn.Discover(t.Context(), ingestion.Scope{}, cursor, 100)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -164,7 +163,7 @@ func TestComparePagesFilesLocally(t *testing.T) {
 	}
 	// An older page cursor restarts at the first file rather than reading an
 	// empty page 2 and declaring the diff done.
-	page, err := conn.Discover(context.Background(), ingestion.Scope{}, ingestion.Cursor("cmp:"+oldHead+":"+newHead+":2"), 500)
+	page, err := conn.Discover(t.Context(), ingestion.Scope{}, ingestion.Cursor("cmp:"+oldHead+":"+newHead+":2"), 500)
 	if err != nil || len(page.Changes) != 250 {
 		t.Fatalf("legacy cursor: %d %v", len(page.Changes), err)
 	}
@@ -191,7 +190,7 @@ func TestFetchClassifiesDeterministicAndForbidden(t *testing.T) {
 	}}
 	conn := f.serve(t)
 	fetch := func(path string) error {
-		_, err := conn.Fetch(context.Background(), ingestion.ImmutableSourceRef{SourceID: "gh", Location: "github://o/r/" + path, Version: newHead})
+		_, err := conn.Fetch(t.Context(), ingestion.ImmutableSourceRef{SourceID: "gh", Location: "github://o/r/" + path, Version: newHead})
 		return err
 	}
 	for _, p := range []string{"docs/link.md", "docs/sub", "docs/large.md", "docs/dir", "docs/bad.md"} {
