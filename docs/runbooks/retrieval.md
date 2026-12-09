@@ -41,7 +41,7 @@ A non-default configuration is part of `Config.Digest()` and of the release-gate
 
 `SEARCH_FRESHNESS_WEIGHT` adds `weight * 1/(1+days/90)` since the item's newest human review (0 when none is recorded). `SEARCH_AUTHORITY_WEIGHT` adds `weight * tier`, where human-reviewed is 1, machine-confirmed is 0.5 and anything else is 0. They apply to section ranking (`sections`, `vector`, `hybrid-rrf` and `knowledge.context`), not to the whole-item `lexical` mode. They only reorder sections that are already eligible. At the default of 0 they are left out of the configuration digest. Measure on your own benchmark before you raise them.
 
-`retrieval.Config.ID()` is a log-safe identifier of the ranking (`kf34-sections-v1/<mode>/<digest12>`). The whole configuration, including weights, is in `Config.Digest()`. The release gate binds it into the evaluator digest of a receipt (`retrieval-v3/...`) for every mode, `lexical` included.
+`retrieval.Config.ID()` is a log-safe identifier of the ranking (`kf34-sections-v1/<mode>/<digest12>`). The whole configuration, including weights, is in `Config.Digest()`. The release gate binds it into the evaluator digest of a receipt (`retrieval-v4/...`) for every mode, `lexical` included.
 
 ### Graph expansion (ADR 0024)
 

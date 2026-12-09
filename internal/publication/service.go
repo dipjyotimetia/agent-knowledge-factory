@@ -156,7 +156,7 @@ func (s *Service) evaluator() string {
 			embedder = fmt.Sprintf("/embedder=%s:%s:%d", spec.Model, spec.Version, spec.Dim)
 		}
 	}
-	base := Digest(fmt.Appendf(nil, "retrieval-v3/top-3/%s/bench=%t%s", cfg.Digest(), s.RetrievalCasesPath != "", embedder))
+	base := Digest(fmt.Appendf(nil, "retrieval-v4/top-3/%s/bench=%t%s", cfg.Digest(), s.RetrievalCasesPath != "", embedder))
 	if !s.Execution.Enabled {
 		return base
 	}
