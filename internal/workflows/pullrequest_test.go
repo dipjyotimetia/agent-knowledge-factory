@@ -40,8 +40,8 @@ func TestProposalEditsApplyHunksAtTheirPinnedOffsets(t *testing.T) {
 	}
 	// The pinned tree and the proposal are fixed, so retrying cannot help.
 	var app *temporal.ApplicationError
-	if !errors.As(safeActivityError(err), &app) || !app.NonRetryable() {
-		t.Fatalf("a proposal that does not apply is retried: %v", safeActivityError(err))
+	if !errors.As(safeActivityError(t.Context(), err), &app) || !app.NonRetryable() {
+		t.Fatalf("a proposal that does not apply is retried: %v", safeActivityError(t.Context(), err))
 	}
 }
 
@@ -74,15 +74,15 @@ func TestPullRequestTextFitsTheForgeLimits(t *testing.T) {
 // what the forge asked for. A permission 403 stays final.
 func TestRateLimitIsRetryableAndPermissionIsNot(t *testing.T) {
 	var app *temporal.ApplicationError
-	limited := safeActivityError(&publish.HTTPError{Method: "POST", Status: 403, RateLimited: true, RetryAfter: 2 * time.Minute})
+	limited := safeActivityError(t.Context(), &publish.HTTPError{Method: "POST", Status: 403, RateLimited: true, RetryAfter: 2 * time.Minute})
 	if !errors.As(limited, &app) || app.NonRetryable() || app.NextRetryDelay() != 2*time.Minute {
 		t.Fatalf("rate limit: %v", limited)
 	}
-	quick := safeActivityError(&publish.HTTPError{Method: "GET", Status: 429, RateLimited: true})
+	quick := safeActivityError(t.Context(), &publish.HTTPError{Method: "GET", Status: 429, RateLimited: true})
 	if !errors.As(quick, &app) || app.NonRetryable() || app.NextRetryDelay() != 30*time.Second {
 		t.Fatalf("429: %v", quick)
 	}
-	refused := safeActivityError(&publish.HTTPError{Method: "POST", Status: 403})
+	refused := safeActivityError(t.Context(), &publish.HTTPError{Method: "POST", Status: 403})
 	if !errors.As(refused, &app) || !app.NonRetryable() {
 		t.Fatalf("permission 403: %v", refused)
 	}

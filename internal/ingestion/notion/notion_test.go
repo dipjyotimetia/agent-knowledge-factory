@@ -465,3 +465,43 @@ func TestNewConnectorRejectsEmptyRoots(t *testing.T) {
 		}
 	}
 }
+
+// In pinned mode, one configured page that is gone or no longer shared
+// becomes a delete for that page, and the other roots are still listed.
+func TestPinnedMissingPageIsADelete(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch r.URL.Path {
+		case "/v1/pages/page-1":
+			_, _ = w.Write([]byte(notionPageFixture))
+		case "/v1/pages/page-2":
+			w.WriteHeader(http.StatusNotFound)
+			_, _ = w.Write([]byte(`{"object":"error","code":"object_not_found"}`))
+		default:
+			// The hot-page digest may read page-1's blocks.
+			_, _ = w.Write([]byte(`{"results":[],"has_more":false}`))
+		}
+	}))
+	defer srv.Close()
+	conn, err := notion.NewConnector(notion.ConnectorConfig{
+		SourceID: "wiki", BaseURL: srv.URL, Token: "token", Hosts: []string{mustHost(srv.URL)},
+		Roots: []string{"page-2", "page-1"}, AllowLoopback: true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	page, err := conn.Discover(t.Context(), ingestion.Scope{}, "", 50)
+	if err != nil {
+		t.Fatal(err)
+	}
+	kinds := map[string]ingestion.ChangeKind{}
+	for _, ch := range page.Changes {
+		if ch.Version == "" {
+			t.Fatalf("change without a version: %+v", ch)
+		}
+		kinds[ch.Location] = ch.Kind
+	}
+	if kinds["notion://page-2"] != ingestion.ChangeDelete || kinds["notion://page-1"] != ingestion.ChangeUpsert {
+		t.Fatalf("changes = %+v", page.Changes)
+	}
+}

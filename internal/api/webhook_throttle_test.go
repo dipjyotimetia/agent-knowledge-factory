@@ -6,6 +6,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"net/netip"
 	"strconv"
 	"strings"
 	"sync"
@@ -46,6 +47,54 @@ func TestWebhookRoutesAreThrottledPerPeer(t *testing.T) {
 		if rec.Code == http.StatusTooManyRequests {
 			t.Fatalf("%s: another peer was throttled", path)
 		}
+	}
+}
+
+// Behind a trusted proxy the throttle keys senders by the forwarded client
+// address, so one client looping through the proxy does not get every other
+// sender refused. A forwarded header from an untrusted peer is ignored, a
+// client cannot escape its bucket by prepending addresses, and IPv6 senders
+// share a /64 bucket.
+func TestWebhookThrottleBehindTrustedProxy(t *testing.T) {
+	srv := api.New(nil, nil, nil, nil)
+	srv.SetTrustedProxies([]netip.Prefix{netip.MustParsePrefix("10.0.0.0/8")})
+	handler := srv.Handler()
+	send := func(remote string, forwarded ...string) int {
+		req := httptest.NewRequest(http.MethodPost, "/v1/github/webhook", strings.NewReader("{}"))
+		req.RemoteAddr = remote
+		for _, f := range forwarded {
+			req.Header.Add("X-Forwarded-For", f)
+		}
+		rec := httptest.NewRecorder()
+		handler.ServeHTTP(rec, req)
+		return rec.Code
+	}
+	exhaust := func(remote string, forwarded func(i int) string) {
+		t.Helper()
+		for i := range 400 {
+			if send(remote, forwarded(i)) == http.StatusTooManyRequests {
+				return
+			}
+		}
+		t.Fatal("the looping sender was never throttled")
+	}
+	// A spoofed left-most entry varies each time; the proxy-appended one does not.
+	exhaust("10.0.0.5:4000", func(i int) string { return fmt.Sprintf("192.0.2.%d, 203.0.113.7", i%250) })
+	if code := send("10.0.0.6:4000", "198.51.100.9"); code == http.StatusTooManyRequests {
+		t.Fatal("another client behind the proxy was throttled")
+	}
+	if code := send("10.0.0.5:4000", "203.0.113.7, 10.0.0.9"); code != http.StatusTooManyRequests {
+		t.Fatalf("a chained trusted hop hid the looping client: %d", code)
+	}
+	// An untrusted peer's forwarded header is not believed.
+	exhaust("198.51.100.20:4000", func(i int) string { return fmt.Sprintf("192.0.2.%d", i%250) })
+	// IPv6 senders in one /64 share a bucket; another /64 does not.
+	exhaust("[2001:db8:1:2::1]:4000", func(int) string { return "" })
+	if code := send("[2001:db8:1:2::ffff]:4000"); code != http.StatusTooManyRequests {
+		t.Fatalf("another address in the same /64 escaped: %d", code)
+	}
+	if code := send("[2001:db8:1:3::1]:4000"); code == http.StatusTooManyRequests {
+		t.Fatal("another /64 was throttled")
 	}
 }
 

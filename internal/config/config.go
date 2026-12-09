@@ -1211,7 +1211,7 @@ func Load(path string, lookup Lookup) (Config, error) {
 	if err := sameWorkspace(workspace.ID, tokens); err != nil {
 		return Config{}, err
 	}
-	if err := cfg.Identity.checkGroupActorNamespace(tokens); err != nil {
+	if err := cfg.Identity.checkGroupActorNamespace(tokens, cfg.MCP.HTTP.Auth.Principals, cfg.Stdio.ActorID, cfg.Traces.OperatorActorID); err != nil {
 		return Config{}, err
 	}
 	cfg.Tokens = tokens

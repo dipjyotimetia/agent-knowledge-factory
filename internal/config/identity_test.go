@@ -167,3 +167,36 @@ func TestIdentityAndMCPAudiencesMustDiffer(t *testing.T) {
 		t.Fatalf("distinct issuers: %v", err)
 	}
 }
+
+// While group_roles is set, no configured service actor may take the
+// group-admitted namespace: not stdio, the trace operator or a remote MCP
+// principal, as well as a static token.
+func TestGroupActorNamespaceCoversServiceActors(t *testing.T) {
+	for name, extra := range map[string]string{
+		"stdio":          "stdio:\n  actor_id: oidc-bot\n",
+		"trace operator": "traces:\n  operator_actor_id: OIDC-bot\n",
+	} {
+		t.Run(name, func(t *testing.T) {
+			if _, err := loadYAML(t, identityBase+extra, nil); err == nil || !strings.Contains(err.Error(), "may not start with") {
+				t.Fatalf("accepted: %v", err)
+			}
+			// Without group_roles the prefix is free.
+			body := strings.Replace(identityBase, "    group_roles:\n      - group: akf-agents\n        role: agent\n", "", 1)
+			if _, err := loadYAML(t, body+extra, nil); err != nil && strings.Contains(err.Error(), "may not start with") {
+				t.Fatalf("refused without group_roles: %v", err)
+			}
+		})
+	}
+	cfg, err := loadYAML(t, identityBase, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	mcp := []MCPPrincipal{{Subject: "svc", WorkspaceID: "banking-demo", ActorID: "oidc-svc", Role: "agent"}}
+	if err := cfg.Identity.checkGroupActorNamespace(nil, mcp, "", ""); err == nil {
+		t.Fatal("an mcp principal in the group namespace was accepted")
+	}
+	mcp[0].ActorID = "svc"
+	if err := cfg.Identity.checkGroupActorNamespace(nil, mcp, "bot", "op"); err != nil {
+		t.Fatal(err)
+	}
+}

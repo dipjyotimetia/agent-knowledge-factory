@@ -71,8 +71,9 @@ func (e Engine) fuse(ctx context.Context, src Source, sq index.SectionQuery, que
 	if reason != "" {
 		return unavailable(reason)
 	}
-	// A query that holds a secret-like value is not sent to a provider.
-	if policy.Redact(query) != query {
+	// A query that holds a secret-like value or personal data is not sent to
+	// a provider. The query log redacts both, so the provider sees no more.
+	if policy.Redact(query) != query || policy.RedactPII(query) != query {
 		return unavailable(reasonQueryWithheld)
 	}
 	vecs, err := e.Embedder.Embed(ctx, []string{query})

@@ -309,16 +309,32 @@ func (i Identity) checkOperator(id string) error {
 	return nil
 }
 
-// checkGroupActorNamespace refuses a static token whose actor id could collide
-// with a group-admitted OIDC subject.
-func (i Identity) checkGroupActorNamespace(tokens []Token) error {
+// checkGroupActorNamespace refuses a configured actor id that could collide
+// with a group-admitted OIDC subject: a static token's, a remote MCP
+// principal's (mcp.http.auth.principals[].actor_id), stdio.actor_id and
+// traces.operator_actor_id. A group-admitted user is named
+// OIDCGroupActorPrefix + subject, so it could otherwise share an identity
+// with a service principal.
+func (i Identity) checkGroupActorNamespace(tokens []Token, mcpPrincipals []MCPPrincipal, stdioActor, traceOperator string) error {
 	if !i.OIDC.Enabled || len(i.OIDC.GroupRoles) == 0 {
 		return nil
 	}
+	reserved := func(id string) bool { return strings.HasPrefix(strings.ToLower(id), OIDCGroupActorPrefix) }
 	for _, t := range tokens {
-		if strings.HasPrefix(strings.ToLower(t.ActorID), OIDCGroupActorPrefix) {
+		if reserved(t.ActorID) {
 			return fmt.Errorf("token actor id may not start with %q while identity.oidc.group_roles is set", OIDCGroupActorPrefix)
 		}
+	}
+	for _, p := range mcpPrincipals {
+		if reserved(p.ActorID) {
+			return fmt.Errorf("mcp.http.auth.principals actor id may not start with %q while identity.oidc.group_roles is set", OIDCGroupActorPrefix)
+		}
+	}
+	if reserved(stdioActor) {
+		return fmt.Errorf("stdio.actor_id may not start with %q while identity.oidc.group_roles is set", OIDCGroupActorPrefix)
+	}
+	if reserved(traceOperator) {
+		return fmt.Errorf("traces.operator_actor_id may not start with %q while identity.oidc.group_roles is set", OIDCGroupActorPrefix)
 	}
 	return nil
 }

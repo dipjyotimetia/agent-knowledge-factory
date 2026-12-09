@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"time"
 
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/storage/postgres"
@@ -111,14 +112,32 @@ type State struct {
 	ShareableOK bool
 }
 
-// SetAllowTx records a successful permission check. It never lifts a hold.
+// automatedDenyReasons are the reason codes this service writes when it
+// denies a whole source on its own: a provider denial, an expired
+// attestation, withdrawn shareability, and a removed or re-identified source.
+// A later successful check may lift them. Any other reason on a deny row was
+// written by an operator and is lifted only by Store.Restore.
+var automatedDenyReasons = []string{"provider-denied", "attestation-expired", "shareability-withdrawn", "source-removed", "identity-changed"}
+
+func operatorHeld(state, reason string) bool {
+	return state == "deny" && !slices.Contains(automatedDenyReasons, reason)
+}
+
+// SetAllowTx records a successful permission check. It never lifts a hold,
+// and it never lifts an operator's whole-source revocation: on such a source
+// it changes nothing and returns ErrOperatorRevoked.
 func SetAllowTx(ctx context.Context, tx pgx.Tx, workspace, sourceID, proof, reason string, checked, expires time.Time) error {
-	_, err := tx.Exec(ctx, `INSERT INTO source_access_state(workspace_id,source_id,state,reason_code,proof,checked_at,expires_at,last_error_code,consecutive_failures,version,updated_at)
+	tag, err := tx.Exec(ctx, `INSERT INTO source_access_state(workspace_id,source_id,state,reason_code,proof,checked_at,expires_at,last_error_code,consecutive_failures,version,updated_at)
 		VALUES($1,$2,'allow',$3,$4,$5,$6,'',0,1,$5)
 		ON CONFLICT (workspace_id,source_id) DO UPDATE SET state='allow',reason_code=$3,proof=$4,checked_at=$5,expires_at=$6,last_error_code='',
-		consecutive_failures=0,version=source_access_state.version+1,updated_at=$5`, workspace, sourceID, reason, proof, checked, expires)
+		consecutive_failures=0,version=source_access_state.version+1,updated_at=$5
+		WHERE NOT (source_access_state.state='deny' AND source_access_state.reason_code <> ALL($7::text[]))`,
+		workspace, sourceID, reason, proof, checked, expires, automatedDenyReasons)
 	if err != nil {
 		return fmt.Errorf("record source access: %w", err)
+	}
+	if tag.RowsAffected() == 0 {
+		return ErrOperatorRevoked
 	}
 	return nil
 }

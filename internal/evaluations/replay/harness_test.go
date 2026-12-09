@@ -410,3 +410,41 @@ func Test35DPackageHasNoNetworkOrExecutionImports(t *testing.T) {
 		}
 	}
 }
+
+// 35-B: matching arm totals do not prove every case ran. Duplicated trials of
+// one case cannot stand in for a missing critical case: the gate is
+// unavailable, not a pass that hides the critical regression.
+func Test35BDuplicatedTrialsCannotMaskAMissingCriticalCase(t *testing.T) {
+	ds := shippedDataset(t)
+	rep := runPair(t, Harness{Runner: FixtureRunner{}}, ds, treeKnowledge(t, "reviewed"), treeKnowledge(t, "stale"))
+	if d := Decide(rep, DeterministicPolicy); d.Outcome != DecisionFail {
+		t.Fatalf("precondition: %+v", d)
+	}
+	const critical, donor = "exec-dedupe-key", "exec-occurred-at"
+	var results []ReplayResult
+	for _, r := range rep.Results {
+		switch r.CaseID {
+		case critical:
+		case donor:
+			results = append(results, r, r)
+		default:
+			results = append(results, r)
+		}
+	}
+	forged := BuildReport(ds, rep.Request, rep.Runner, rep.Baseline, rep.Candidate, results)
+	if forged.Arms[ArmBaseline].Trials != forged.ExpectedTrials || forged.Arms[ArmCandidate].Trials != forged.ExpectedTrials {
+		t.Fatalf("arm totals should still match: %+v", forged.Arms)
+	}
+	d := Decide(forged, DeterministicPolicy)
+	if d.Outcome != DecisionUnavailable || !contains(d.Reasons, "incomplete-case:"+critical) {
+		t.Fatalf("decision %+v", d)
+	}
+	// A case listed twice is refused as well.
+	dup := rep
+	dup.PerCase = append(append([]CaseSummary{}, rep.PerCase...), rep.PerCase[0])
+	dup.ExpectedTrials = len(dup.PerCase) * dup.Repetitions
+	dup.Arms = map[string]ArmSummary{ArmBaseline: {Trials: dup.ExpectedTrials}, ArmCandidate: {Trials: dup.ExpectedTrials}}
+	if d := Decide(dup, DeterministicPolicy); d.Outcome != DecisionUnavailable || !contains(d.Reasons, "duplicate-case:"+rep.PerCase[0].CaseID) {
+		t.Fatalf("duplicate case: %+v", d)
+	}
+}

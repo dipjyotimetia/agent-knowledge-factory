@@ -859,3 +859,26 @@ func Test28DBudgetNormalizeClampsBothWays(t *testing.T) {
 		t.Fatalf("defaults drifted from the spec: %+v", def)
 	}
 }
+
+// A tool result too large for the transcript is a tool-level error the model
+// sees, not an activity error: the replayed action would otherwise fail the
+// same way on every retry.
+func TestOversizedToolResultIsReturnedToTheModel(t *testing.T) {
+	reg := curator.DefaultRegistry()
+	if err := reg.Register(curator.Tool{Name: "read_huge_index", ArgsHelp: "{}", Summary: "returns too much", Decode: noArgs,
+		Run: func(context.Context, *curator.Session, any) (curator.ToolResult, error) {
+			return curator.ToolResult{Body: map[string]any{"text": strings.Repeat("x", 30<<10)}}, nil
+		}}); err != nil {
+		t.Fatal(err)
+	}
+	r := newRig(t)
+	r.cur.Registry = reg
+	r.provider.steps = []step{reply(act("read_huge_index", map[string]any{})), reply(act("abstain", map[string]any{"reason": "no-change-needed"}))}
+	dec, err := r.run()
+	if err != nil {
+		t.Fatalf("an oversized tool result failed the investigation: %v", err)
+	}
+	if dec.Decision != curator.DecisionNoChange || !strings.Contains(r.provider.prompts(), "result-too-large") {
+		t.Fatalf("decision=%s, the model was not told the result was too large", dec.Decision)
+	}
+}

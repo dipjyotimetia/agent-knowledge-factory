@@ -48,7 +48,10 @@ kfactory publication rollback --sha <good-sha> --reason bad-release \
 
 Add `--quarantine-previous` to quarantine the release you are leaving. The quarantine covers what that release changed against the release installed
 before it, as `quarantine` does, so rolling back over several releases does not
-deny the valid releases in between.
+deny the valid releases in between. The target is revalidated with that
+quarantine applied: a target that carries the content it denies is refused
+(`revalidation-quarantined-change`), nothing is quarantined, and the workspace
+stays held on the current release.
 
 Rollback holds first, then revalidates the target against the current policy
 before it serves it. The target must be a release this workspace installed

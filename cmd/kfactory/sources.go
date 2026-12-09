@@ -26,15 +26,15 @@ type sourcesFlags struct {
 func newSources() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "sources",
-		Short: "Operate incremental source connectors: sync, status, list and revoke",
+		Short: "Operate incremental source connectors: sync, status, list, revoke and restore",
 		Long: `Sources are read-only evidence connectors (GitHub, Notion, Slack). sync pulls
 changes into immutable snapshots under a request budget. status and list print
-metadata only: no content, URL, cursor or credential. revoke is an operator
-action: it uses operator.actor_id and the akf_operator database role
+metadata only: no content, URL, cursor or credential. revoke and restore are
+operator actions: they use operator.actor_id and the akf_operator database role
 (AKF_OPERATOR_DATABASE_URL), needs a reason code and needs --yes or an
 interactive confirmation. See docs/runbooks/sources.md.`,
 	}
-	cmd.AddCommand(newSourcesSync(), newSourcesStatus(), newSourcesList(), newSourcesRevoke())
+	cmd.AddCommand(newSourcesSync(), newSourcesStatus(), newSourcesList(), newSourcesRevoke(), newSourcesRestore())
 	return cmd
 }
 
@@ -202,10 +202,50 @@ authorised source, then "kfactory publication resume".`,
 	return cmd
 }
 
+func newSourcesRestore() *cobra.Command {
+	var f sourcesFlags
+	cmd := &cobra.Command{
+		Use: "restore", Args: cobra.NoArgs,
+		Short: "Clear a whole-source operator revocation",
+		Long: `restore clears a whole-source revocation that an operator recorded. It does not
+allow the source: the access state becomes unknown, which still denies, and the
+source is shared again only after the next sync's provider check (or an
+attestation) succeeds. It does not lift a publication hold, restore purged
+bodies or un-revoke object links. A source denied automatically by the provider
+is not operator-held and is refused.`,
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			cfg, db, err := f.open(cmd, true)
+			if err != nil {
+				return err
+			}
+			defer db.Close()
+			if f.source == "" {
+				return errors.New("--source is required")
+			}
+			if err = confirm(cmd, cfg.Workspace.ID, "restoring source "+f.source, f.yes); err != nil {
+				return err
+			}
+			err = sources.Store{DB: db, Workspace: cfg.Workspace.ID}.Restore(cmd.Context(), sources.RestoreRequest{
+				SourceID: f.source, Reason: f.reason, Actor: cfg.Operator.ActorID})
+			if err != nil {
+				return friendlySources(err)
+			}
+			return printJSON(cmd.OutOrStdout(), map[string]any{"source_id": f.source, "state": "unknown"})
+		},
+	}
+	f.common(cmd)
+	cmd.Flags().StringVar(&f.source, "source", "", "source id")
+	cmd.Flags().StringVar(&f.reason, "reason", "operator-restored", "stable reason code (lowercase letters, digits, hyphens)")
+	cmd.Flags().BoolVar(&f.yes, "yes", false, "confirm without a prompt")
+	return cmd
+}
+
 func friendlySources(err error) error {
 	switch {
 	case errors.Is(err, sources.ErrUnknownSource):
 		return errors.New("that source is not registered; run `kfactory sources sync` first")
+	case errors.Is(err, sources.ErrNotOperatorRevoked):
+		return errors.New("that source has no operator revocation to restore")
 	case errors.Is(err, context.DeadlineExceeded):
 		return errors.New("source sync timed out")
 	}

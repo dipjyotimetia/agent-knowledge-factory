@@ -201,7 +201,51 @@ func TestRequestNonSkillAutoMergeGates(t *testing.T) {
 	if err != nil || got.Action != "disabled" || got.Reason != "head-unpinned" || !strings.Contains(sawGraph, "disablePullRequestAutoMerge") {
 		t.Fatalf("unpinned armed PR = %+v %v graph=%s", got, err, sawGraph)
 	}
+
+	// Every gate that now refuses an armed pull request also disarms it, so
+	// GitHub cannot merge it later.
+	for name, mutate := range map[string]func(*AutoMergeRequest){
+		"eval":      func(r *AutoMergeRequest) { r.EvalPassed = false },
+		"withdrawn": func(r *AutoMergeRequest) { r.Blocked = func(string) bool { return true } },
+		"risk":      func(r *AutoMergeRequest) { r.Risk = "medium" },
+	} {
+		sawGraph = ""
+		req := base
+		mutate(&req)
+		got, err = gh.RequestNonSkillAutoMerge(t.Context(), req)
+		if err != nil || got.Action != "disabled" || !strings.Contains(sawGraph, "disablePullRequestAutoMerge") {
+			t.Fatalf("%s on an armed PR = %+v %v graph=%s", name, got, err, sawGraph)
+		}
+	}
+	sawGraph = ""
+	listed = []map[string]string{{"filename": "events/note.md", "previous_filename": "skills/deploy/SKILL.md", "status": "renamed"}}
+	got, err = gh.RequestNonSkillAutoMerge(t.Context(), base)
+	if err != nil || got.Action != "disabled" || got.Reason != "deletion" || !strings.Contains(sawGraph, "disablePullRequestAutoMerge") {
+		t.Fatalf("deletion on an armed PR = %+v %v graph=%s", got, err, sawGraph)
+	}
+	listed = []map[string]string{{"filename": "events/note.md", "status": "modified"}}
+
+	// A parked re-check never arms, but it still disarms an armed pull
+	// request whose head moved, and leaves one that passes armed.
+	parked := base
+	parked.NoArm = true
+	sawGraph = ""
+	parkedMoved := parked
+	parkedMoved.HeadSHA = strings.Repeat("b", 40)
+	got, err = gh.RequestNonSkillAutoMerge(t.Context(), parkedMoved)
+	if err != nil || got.Action != "disabled" || got.Reason != "stale-head" {
+		t.Fatalf("parked moved head = %+v %v graph=%s", got, err, sawGraph)
+	}
+	sawGraph = ""
+	got, err = gh.RequestNonSkillAutoMerge(t.Context(), parked)
+	if err != nil || got.Action != "enabled" || got.Reason != "already" || sawGraph != "" {
+		t.Fatalf("parked armed PR that passes = %+v %v graph=%s", got, err, sawGraph)
+	}
 	armed = nil
+	got, err = gh.RequestNonSkillAutoMerge(t.Context(), parked)
+	if err != nil || got.Action != "refused" || got.Reason != "parked" || sawGraph != "" {
+		t.Fatalf("parked unarmed PR = %+v %v graph=%s", got, err, sawGraph)
+	}
 
 	sawGraph = ""
 	killed := base

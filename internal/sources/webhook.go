@@ -17,6 +17,7 @@ import (
 
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/domain"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/ingestion"
+	"github.com/dipjyotimetia/agent-knowledge-factory/internal/ingestion/github"
 	"github.com/dipjyotimetia/agent-knowledge-factory/sdk/go/akfsource"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
@@ -208,7 +209,7 @@ func locationInScope(scope Scope, location string) bool {
 		}
 		ok := false
 		for _, prefix := range scope.AllowPaths {
-			if prefix != "" && (path == strings.TrimSuffix(prefix, "/") || strings.HasPrefix(path, prefix)) {
+			if github.PathUnder(path, prefix) {
 				ok = true
 			}
 		}

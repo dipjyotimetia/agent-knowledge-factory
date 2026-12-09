@@ -36,6 +36,7 @@ const (
 	codeAuthUnavailable     = "credential-unavailable"
 	codeConnectorConfig     = "connector-config"
 	codeProviderDenied      = "provider-denied"
+	codeOperatorRevoked     = "operator-revoked"
 	codeAttestationExpired  = "attestation-expired"
 	codePermissionUnknown   = "permission-unknown"
 	codePageLimit           = "page-limit"
@@ -427,6 +428,12 @@ func (s *Syncer) checkPermission(ctx context.Context, src config.Source, conn Co
 		err := s.DB.WithWorkspace(ctx, s.Workspace, func(ctx context.Context, tx pgx.Tx) error {
 			return SetAllowTx(ctx, tx, s.Workspace, src.ID, string(proof), "ok", now, expires)
 		})
+		if errors.Is(err, ErrOperatorRevoked) {
+			// The provider still grants access, but an operator withdrew the
+			// source. That stands until an operator restores it.
+			res.Outcome, res.Code = OutcomeRevoked, codeOperatorRevoked
+			return true
+		}
 		if err != nil {
 			res.Outcome, res.Code = OutcomeFailed, codeInternal
 			logSyncError(ctx, src.ID, "record source access", res.Code, err)

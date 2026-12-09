@@ -61,6 +61,28 @@ func TestHTMLOddInputsNeverPanic(t *testing.T) {
 	}
 }
 
+// A comment is dropped whole, even when it holds a '>'. A '<' that cannot
+// open a tag, or has no '>' after it, is text, so the rest is not lost.
+func TestHTMLCommentsAndUnterminatedTag(t *testing.T) {
+	cases := []struct{ in, want string }{
+		{"<p>before</p><!-- a > hidden --><p>after</p>", "before\n\nafter"},
+		{"<p>x</p><!--<script>-->y", "x\ny"},
+		{"a<!-->b<!--->c", "abc"},
+		{"<p>kept</p><!-- never closed > hidden", "kept"},
+		{"<p>1 < 2 and more text</p>", "1 < 2 and more text"},
+		{"if a < b then the rest stays", "if a < b then the rest stays"},
+		{"a < b < c", "a < b < c"},
+		{"x <b and no close", "x <b and no close"},
+		{"<script>x</script>tail <", "tail <"},
+	}
+	for _, tc := range cases {
+		got, err := textextract.HTML(tc.in, 1<<10)
+		if err != nil || got != tc.want {
+			t.Errorf("%q: got %q %v, want %q", tc.in, got, err, tc.want)
+		}
+	}
+}
+
 func FuzzHTML(f *testing.F) {
 	for _, s := range []string{"<p>İstanbul</p>", "<script>x</script>", "<", "a<b", "<p>ȺȺ</p><style>"} {
 		f.Add(s)

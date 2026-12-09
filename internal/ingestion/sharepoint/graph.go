@@ -233,6 +233,29 @@ func (c *Connector) resolveSite(ctx context.Context) (string, error) {
 	return site.ID, nil
 }
 
+// probeSite asks Graph for the site, so a permission check is proven by an
+// answer about the site and not by the token alone. A site named by host and
+// path is resolved, which is itself that request. A configured or already
+// resolved id is read with GET /sites/{id}. Failures go through graphErr.
+func (c *Connector) probeSite(ctx context.Context) error {
+	site := c.resolvedSite()
+	if site == "" {
+		_, err := c.resolveSite(ctx)
+		return err
+	}
+	body, status, err := c.get(ctx, c.cfg.BaseURL+"/sites/"+url.PathEscape(site))
+	if err != nil || status != http.StatusOK {
+		return graphErr(status, err)
+	}
+	var got struct {
+		ID string `json:"id"`
+	}
+	if err := json.Unmarshal(body, &got); err != nil || got.ID == "" {
+		return fmt.Errorf("%w: site", ingestion.ErrUnavailable)
+	}
+	return nil
+}
+
 // maxDrivePages bounds the @odata.nextLink pages of a site's drive list.
 const maxDrivePages = 20
 

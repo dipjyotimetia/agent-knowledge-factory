@@ -360,7 +360,7 @@ func Validate(req Request, prop Proposal) error {
 	for _, edit := range prop.Edits {
 		body, ok := req.Files[edit.Path]
 		if edit.Old == "" && !ok {
-			if err := editIsGrounded("", edit.New, cited); err != nil {
+			if err := editIsGrounded("", "", edit.New, cited); err != nil {
 				return fmt.Errorf("edit for %s: %w", edit.Path, err)
 			}
 			continue
@@ -374,7 +374,7 @@ func Validate(req Request, prop Proposal) error {
 		if edit.Old == edit.New {
 			return fmt.Errorf("edit for %s does not change the file", edit.Path)
 		}
-		if err := editIsGrounded(edit.Old, edit.New, cited); err != nil {
+		if err := editIsGrounded(body, edit.Old, edit.New, cited); err != nil {
 			return fmt.Errorf("edit for %s: %w", edit.Path, err)
 		}
 	}
@@ -464,19 +464,30 @@ func applySuggested(req Request, authoritative []Evidence, prop *Proposal) {
 		if ev.Classification != "contract" && ev.Classification != "policy" {
 			continue
 		}
-		if strings.Contains(ev.Content, edit.New) || (!req.StrictSuggested && tokenGrounded(ev.Content, edit.New)) {
+		one := map[string]Evidence{ev.ID: ev}
+		if sentenceInEvidence(edit.New, one) || (!req.StrictSuggested && tokenGrounded(ev.Content, edit.New)) {
 			ids = append(ids, ev.ID)
 		}
 	}
 	if len(ids) == 0 {
 		return
 	}
-	prop.Edits = append(prop.Edits, edit)
-	prop.TargetPaths = append(prop.TargetPaths, edit.Path)
-	prop.Claims = append(prop.Claims, Claim{
+	claim := Claim{
 		Claim:       "Suggested edit matches pinned evidence. Observed: " + oneLine(req.Observed) + " Expected: " + oneLine(req.Expected),
 		EvidenceIDs: ids,
-	})
+	}
+	// The hint is untrusted. It becomes a proposal only if the legacy
+	// validator accepts it in the context of the file it changes (whole
+	// evidence sentences on sentence boundaries, or a token swap that keeps
+	// the evidence's negation). Otherwise the curator abstains instead of
+	// failing the run.
+	trial := Proposal{Decision: DecisionUpdate, Edits: []Edit{edit}, Claims: []Claim{claim}}
+	if Validate(req, trial) != nil {
+		return
+	}
+	prop.Edits = append(prop.Edits, edit)
+	prop.TargetPaths = append(prop.TargetPaths, edit.Path)
+	prop.Claims = append(prop.Claims, claim)
 }
 
 func tokenGrounded(content, replacement string) bool {
@@ -580,11 +591,14 @@ func filterClass(in []Evidence, classes ...string) []Evidence {
 var tokenRE = regexp.MustCompile("`([A-Za-z0-9_]+)`")
 
 // editIsGrounded accepts a token swap inside an otherwise identical sentence
-// when every backtick token in the replacement appears in the cited evidence.
-// Any other wording, including a negation that keeps the old token, must be a
-// contiguous sentence in that evidence. A shorter fragment of the evidence is
-// not accepted.
-func editIsGrounded(old, newText string, cited map[string]Evidence) error {
+// when every backtick token in the replacement appears in the cited evidence
+// and the resulting sentence agrees on negation with an evidence sentence
+// that carries the new tokens. Any other wording, including a negation that
+// keeps the old token, must be whole sentences of that evidence, placed on
+// sentence boundaries of the resulting file. A shorter fragment of an
+// evidence sentence is not accepted: "retry a payout" is a substring of
+// "must never retry a payout" and says the opposite.
+func editIsGrounded(base, old, newText string, cited map[string]Evidence) error {
 	if strings.TrimSpace(newText) == "" {
 		return errors.New("replacement is empty")
 	}
@@ -604,16 +618,81 @@ func editIsGrounded(old, newText string, cited map[string]Evidence) error {
 			return fmt.Errorf("token %q is not in the cited evidence", token)
 		}
 	}
+	at := strings.Index(base, old)
+	if at < 0 {
+		return errors.New("edit does not match the file")
+	}
+	result := base[:at] + newText + base[at+len(old):]
+	touched := touchedSentences(result, at, at+len(newText))
 	if sameWordsOutsideTokens(old, newText) {
+		changed := changedTokens(old, newText)
+		for _, s := range touched {
+			if !swapAgrees(s.text, changed, cited) {
+				return errors.New("token swap changes the negation of the evidence")
+			}
+		}
 		return nil
 	}
 	if !sentenceInEvidence(newText, cited) {
 		return fmt.Errorf("replacement %q is not a sentence in the cited evidence", newText)
 	}
+	for _, s := range touched {
+		if s.start < at || s.end > at+len(newText) {
+			return errors.New("replacement does not start and end on a sentence boundary")
+		}
+	}
 	if len(strings.Fields(newText))+1 < len(strings.Fields(old)) {
 		return errors.New("replacement drops too much of the original sentence")
 	}
 	return nil
+}
+
+// touchedSentences returns the sentences of doc that overlap [start, end).
+func touchedSentences(doc string, start, end int) []sentRange {
+	var out []sentRange
+	for _, r := range logicalSentences(doc) {
+		if r.start < end && start < r.end {
+			out = append(out, r)
+		}
+	}
+	return out
+}
+
+// changedTokens lists the backtick tokens of newText that differ from the
+// token in the same position of old.
+func changedTokens(old, newText string) []string {
+	o, n := backtickTokens(old), backtickTokens(newText)
+	var out []string
+	for i, tok := range n {
+		if i >= len(o) || o[i] != tok {
+			out = append(out, tok)
+		}
+	}
+	return out
+}
+
+// swapAgrees reports whether sentence, after a token swap, has the negation
+// of some cited evidence sentence that carries the swapped-in tokens it
+// contains, as tokenSwap requires of spans-v1 proposals.
+func swapAgrees(sentence string, changed []string, cited map[string]Evidence) bool {
+	var mine []string
+	for _, tok := range changed {
+		if strings.Contains(sentence, tok) {
+			mine = append(mine, tok)
+		}
+	}
+	if len(mine) == 0 {
+		return true
+	}
+	want := negationSet(sentence)
+	for _, ev := range cited {
+		for s := range evidenceSentences(ev.Content) {
+			if containsAll(s, mine) && sameSet(negationSet(s), want) {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 func backtickTokens(text string) []string {
@@ -695,13 +774,27 @@ func createSkill(prop *Proposal, req Request) error {
 	return nil
 }
 
+// sentenceInEvidence reports whether newText is contiguous text of one cited
+// source and every sentence of it is a whole sentence of that source.
 func sentenceInEvidence(newText string, cited map[string]Evidence) bool {
 	needle := strings.Join(strings.Fields(newText), " ")
-	if needle == "" {
+	sentences := splitSentences(newText)
+	if needle == "" || len(sentences) == 0 {
 		return false
 	}
 	for _, ev := range cited {
-		if strings.Contains(strings.Join(strings.Fields(ev.Content), " "), needle) {
+		if !strings.Contains(strings.Join(strings.Fields(ev.Content), " "), needle) {
+			continue
+		}
+		whole := evidenceSentences(ev.Content)
+		ok := true
+		for _, s := range sentences {
+			if !whole[strings.TrimRight(s, ".")] {
+				ok = false
+				break
+			}
+		}
+		if ok {
 			return true
 		}
 	}

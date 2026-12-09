@@ -413,6 +413,13 @@ type nonSkillMerger interface {
 // still runs for a pull request this workspace armed earlier, so the forge
 // disarms it.
 func (s *Steps) considerAutoMerge(ctx context.Context, prepared Prepared, number int, head string, evalPassed bool) {
+	s.considerAutoMergeMode(ctx, prepared, number, head, evalPassed, false)
+}
+
+// considerAutoMergeMode is considerAutoMerge. With noArm the forge never arms
+// the pull request: it only re-runs the gates on one that is already armed
+// and disarms it when a gate fails or its head has moved.
+func (s *Steps) considerAutoMergeMode(ctx context.Context, prepared Prepared, number int, head string, evalPassed, noArm bool) {
 	if s == nil || number <= 0 {
 		return
 	}
@@ -452,10 +459,15 @@ func (s *Steps) considerAutoMerge(ctx context.Context, prepared Prepared, number
 		Policy: s.AutoMerge, Number: number, HeadSHA: head, Decision: prepared.Decision,
 		EvalPassed: evalPassed, EvidencePinned: evidence, Contradictions: len(prepared.Proposal.Conflicts),
 		Risk: prepared.Proposal.Risk, NeedsConfirmation: len(curator.AckSentences(prepared.Proposal.Claims)) > 0,
-		Blocked: s.withdrawnOrQuarantined(ctx),
+		Blocked: s.withdrawnOrQuarantined(ctx), NoArm: noArm,
 	})
 	if err != nil {
 		res = publish.AutoMergeResult{Action: "refused", Reason: "forge", Number: number}
+	}
+	if noArm && res.Action == "refused" && res.Reason == "parked" {
+		// Nothing was armed and nothing changed: auditing it would add a
+		// refusal on every parked check.
+		return
 	}
 	s.auditAutoMerge(ctx, prepared.PropID, res)
 }
@@ -467,6 +479,18 @@ func (s *Steps) considerAutoMerge(ctx context.Context, prepared Prepared, number
 // has moved since, and disarms it if it was armed, so a commit pushed after the
 // evaluation is never auto-merged.
 func (s *Steps) considerStoredAutoMerge(ctx context.Context, proposalID string, number int) {
+	s.considerStored(ctx, proposalID, number, false)
+}
+
+// considerParkedAutoMerge re-checks the pull request of a parked review. It
+// never arms it, but a pull request that is still armed gets every gate again,
+// so a head pushed after the evaluation, a withdrawal or a failed check
+// disarms it.
+func (s *Steps) considerParkedAutoMerge(ctx context.Context, proposalID string, number int) {
+	s.considerStored(ctx, proposalID, number, true)
+}
+
+func (s *Steps) considerStored(ctx context.Context, proposalID string, number int, noArm bool) {
 	if s == nil || s.DB == nil || proposalID == "" {
 		return
 	}
@@ -507,7 +531,7 @@ func (s *Steps) considerStoredAutoMerge(ctx context.Context, proposalID string, 
 	if err := json.Unmarshal(sources, &prop.SourceRevisions); err != nil {
 		prop.SourceRevisions = nil
 	}
-	s.considerAutoMerge(ctx, Prepared{PropID: proposalID, Decision: decision, Proposal: prop}, number, head, s.evaluationPassed(ctx, proposalID))
+	s.considerAutoMergeMode(ctx, Prepared{PropID: proposalID, Decision: decision, Proposal: prop}, number, head, s.evaluationPassed(ctx, proposalID), noArm)
 }
 
 // evaluationPassed reports whether the release gate passed the proposal's

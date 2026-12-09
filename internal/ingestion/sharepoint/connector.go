@@ -328,7 +328,10 @@ func (c *Connector) discoverPages(ctx context.Context, site string, st syncCurso
 		if encErr != nil {
 			return ingestion.ChangePage{}, encErr
 		}
-		return ingestion.ChangePage{Next: next, More: false, Full: st.Full, ListsAll: st.Full}, nil
+		// A 404 can be a site without pages or a moved or withdrawn site. It
+		// is not a listing, so the scan does not claim it listed everything:
+		// a known page missing from it must not be inferred deleted.
+		return ingestion.ChangePage{Next: next, More: false, Full: st.Full, ListsAll: false}, nil
 	}
 	if err != nil || status != http.StatusOK {
 		return ingestion.ChangePage{}, graphErr(status, err)
@@ -562,7 +565,9 @@ func (c *Connector) Permissions(ctx context.Context, ref ingestion.SourceRef) (i
 	if err := c.authorize(ctx); err != nil {
 		return state, err
 	}
-	if _, err := c.resolveSite(ctx); err != nil {
+	// A configured site id needs no lookup to list content, but a grant must
+	// rest on a Graph answer about the site, never on token issuance alone.
+	if err := c.probeSite(ctx); err != nil {
 		return classifyPermission(state, err)
 	}
 	state.Status, state.Proof, state.Code = ingestion.PermissionGranted, ingestion.ProofProvider, "ok"

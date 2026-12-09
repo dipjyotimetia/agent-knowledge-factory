@@ -3,6 +3,7 @@ package workflows
 import (
 	"context"
 	"errors"
+	"fmt"
 	"testing"
 	"time"
 
@@ -82,7 +83,24 @@ func TestDeterministicFailureTypes(t *testing.T) {
 	if deterministic(errors.New("plain")) || deterministic(nil) {
 		t.Error("an untyped error is a verdict")
 	}
-	if got := safeActivityError(investigation.ErrBudget); deterministic(got) {
+	if got := safeActivityError(t.Context(), investigation.ErrBudget); deterministic(got) {
 		t.Error("an exhausted step budget fails the gap")
+	}
+}
+
+// A context.Canceled passes through only when the activity itself was
+// cancelled. An inner call cancelled while the activity is alive is retried,
+// so Temporal does not record a live activity as cancelled.
+func TestSafeActivityErrorPassesCancelOnlyForADoneContext(t *testing.T) {
+	inner := fmt.Errorf("model call: %w", context.Canceled)
+	got := safeActivityError(t.Context(), inner)
+	var app *temporal.ApplicationError
+	if !errors.As(got, &app) || app.Type() != "retryable" || app.NonRetryable() {
+		t.Fatalf("a cancel under a live activity was not retryable: %v", got)
+	}
+	done, cancel := context.WithCancel(t.Context())
+	cancel()
+	if got := safeActivityError(done, inner); !errors.Is(got, context.Canceled) {
+		t.Fatalf("a cancelled activity lost its cancellation: %v", got)
 	}
 }

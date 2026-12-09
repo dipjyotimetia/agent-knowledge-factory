@@ -105,7 +105,8 @@ func TestParkedCheckSurvivesAForgeOutage(t *testing.T) {
 }
 
 // A parked pull request is never newly armed for auto-merge, even with the
-// opt-in on. The kill switch still disarms it.
+// opt-in on: it is re-checked only with NoArm, so an armed one whose head
+// moved or whose gates now fail is disarmed. The kill switch still disarms it.
 func TestParkedPullRequestIsNotArmed(t *testing.T) {
 	f := newAgenticFixture(t, nil, curator.Budget{}, nil)
 	ctx := t.Context()
@@ -121,7 +122,7 @@ func TestParkedPullRequestIsNotArmed(t *testing.T) {
 	}
 	forge.mu.Lock()
 	for _, req := range forge.got {
-		if req.Policy.Enabled && !req.Policy.Killed {
+		if req.Policy.Enabled && !req.Policy.Killed && !req.NoArm {
 			t.Errorf("a parked pull request was offered for auto-merge: %+v", req)
 		}
 	}
@@ -353,7 +354,7 @@ func (f *armedForge) enabledRequests() int {
 	defer f.mu.Unlock()
 	n := 0
 	for _, req := range f.got {
-		if req.Policy.Enabled && !req.Policy.Killed {
+		if req.Policy.Enabled && !req.Policy.Killed && !req.NoArm {
 			n++
 		}
 	}

@@ -160,12 +160,17 @@ func Load(dir string) (*Skill, error) {
 	return skill, nil
 }
 
-// LoadTree returns every directory under root that contains SKILL.md.
+// LoadTree returns every directory under root that contains SKILL.md. Like
+// okf.Load, it skips dot-prefixed directories below root (.git, .github,
+// .archive), so a skill there is neither indexed nor served.
 func LoadTree(root string) ([]*Skill, error) {
 	var out []*Skill
 	err := filepath.WalkDir(root, func(path string, entry fs.DirEntry, walkErr error) error {
 		if walkErr != nil {
 			return walkErr
+		}
+		if entry.IsDir() && path != root && strings.HasPrefix(entry.Name(), ".") {
+			return filepath.SkipDir
 		}
 		if entry.IsDir() || entry.Name() != "SKILL.md" {
 			return nil

@@ -316,14 +316,14 @@ func (a *InvestigationActivities) executeStep(ctx context.Context, in investigat
 	defer func() { telemetry.InvestigationSteps.Inc(kind, result) }()
 	raw, err := json.Marshal(in)
 	if err != nil {
-		return safeActivityError(err)
+		return safeActivityError(ctx, err)
 	}
 	lease, err := a.acquireLease(ctx, in, kind, publication.Digest(raw))
 	if err != nil {
-		return safeActivityError(err)
+		return safeActivityError(ctx, err)
 	}
 	if lease.Done {
-		return safeActivityError(run(ctx, lease))
+		return safeActivityError(ctx, run(ctx, lease))
 	}
 	heartbeatCtx, cancel := context.WithCancel(ctx)
 	done := make(chan struct{})
@@ -358,7 +358,7 @@ func (a *InvestigationActivities) executeStep(ctx context.Context, in investigat
 			}
 		}
 	}()
-	safe := safeActivityError(run(a.Store.Fence(heartbeatCtx, lease), lease))
+	safe := safeActivityError(ctx, run(a.Store.Fence(heartbeatCtx, lease), lease))
 	if safe != nil && lost.Load() && ctx.Err() == nil {
 		// The step was stopped because its lease was lost, not because the
 		// activity was cancelled. Its error (a cancelled model or forge
@@ -442,9 +442,20 @@ func investigationRetryDelay(attempt int32) time.Duration {
 	return delay
 }
 
-func safeActivityError(err error) error {
-	if err == nil || errors.Is(err, context.Canceled) {
-		return err
+// safeActivityError maps an activity's error to one safe for workflow
+// history. ctx is the activity's context: a context.Canceled passes through
+// only when that context is itself done (the activity was cancelled). A
+// cancellation of some inner call while the activity is still alive is
+// retried instead, so Temporal does not record the activity as cancelled.
+func safeActivityError(ctx context.Context, err error) error {
+	if err == nil {
+		return nil
+	}
+	if errors.Is(err, context.Canceled) {
+		if ctx.Err() != nil {
+			return err
+		}
+		return temporal.NewApplicationError("retryable investigation operation", "retryable")
 	}
 	switch {
 	case errors.Is(err, investigation.ErrMismatch), errors.Is(err, publication.ErrIdentity):
@@ -523,14 +534,14 @@ func (a *InvestigationActivities) FailInvestigationTransient(ctx context.Context
 	if err := a.allow(in.WorkspaceID); err != nil {
 		return err
 	}
-	return safeActivityError(a.Store.EndTransient(ctx, in))
+	return safeActivityError(ctx, a.Store.EndTransient(ctx, in))
 }
 
 func (a *InvestigationActivities) endInvestigation(ctx context.Context, in investigation.Input, state string) error {
 	if err := a.allow(in.WorkspaceID); err != nil {
 		return err
 	}
-	return safeActivityError(a.Store.End(ctx, in, state))
+	return safeActivityError(ctx, a.Store.End(ctx, in, state))
 }
 
 // CheckInvestigationReview reads the attempt's pull request and moves the
@@ -553,7 +564,7 @@ func (a *InvestigationActivities) checkInvestigationReview(ctx context.Context, 
 	review, err := a.Store.ReviewClock(ctx, in)
 	out := ReviewState{State: review.State, ReviewAt: review.At, Reminded: review.Reminded}
 	if err != nil {
-		return out, safeActivityError(err)
+		return out, safeActivityError(ctx, err)
 	}
 	if out.State != investigation.StateReview && out.State != investigation.StateParked {
 		return out, nil
@@ -571,19 +582,19 @@ func (a *InvestigationActivities) checkInvestigationReview(ctx context.Context, 
 	// check resumes disarming.
 	if reject {
 		if err := a.Steps.requestDecline(ctx, review.ProposalID); err != nil {
-			return out, safeActivityError(err)
+			return out, safeActivityError(ctx, err)
 		}
 	}
 	declined, err := a.Steps.proposalDeclined(ctx, review.ProposalID)
 	if err != nil {
-		return out, safeActivityError(err)
+		return out, safeActivityError(ctx, err)
 	}
 	reject = reject || declined
 	elapsed := a.now().Sub(out.ReviewAt)
 	if out.State == investigation.StateReview && elapsed >= park {
 		err = a.Store.Transition(ctx, in, out.State, investigation.StateParked, "review-expired")
 		if err != nil {
-			return out, safeActivityError(err)
+			return out, safeActivityError(ctx, err)
 		}
 		out.State = investigation.StateParked
 	}
@@ -597,28 +608,33 @@ func (a *InvestigationActivities) checkInvestigationReview(ctx context.Context, 
 		if out.State == investigation.StateParked && !reject {
 			return out, nil
 		}
-		return out, safeActivityError(err)
+		return out, safeActivityError(ctx, err)
 	}
 	// Called with the opt-in off as well, so a pull request armed before an
 	// operator turned non-skill auto-merge off is disarmed.
-	// A parked pull request is never newly armed: with the opt-in on and no
-	// kill switch there is nothing to do for it. The kill switch and the
-	// opt-in turned off still disarm it.
+	// A parked pull request is never newly armed, but one that is still armed
+	// is re-checked like any other: a head pushed after the evaluation or a
+	// gate that now fails disarms it. The kill switch and the opt-in turned
+	// off still disarm it.
 	parkedArmable := out.State == investigation.StateParked && a.Steps.AutoMerge.Enabled && !a.Steps.AutoMerge.Killed
-	if status.MergeSHA == "" && status.State != "closed" && !reject && !parkedArmable {
-		a.Steps.considerStoredAutoMerge(ctx, review.ProposalID, status.Number)
+	if status.MergeSHA == "" && status.State != "closed" && !reject {
+		if parkedArmable {
+			a.Steps.considerParkedAutoMerge(ctx, review.ProposalID, status.Number)
+		} else {
+			a.Steps.considerStoredAutoMerge(ctx, review.ProposalID, status.Number)
+		}
 	}
 	if status.MergeSHA != "" {
 		if err = a.captureMerged(ctx, in, review.ProposalID, status); err != nil {
-			return out, safeActivityError(err)
+			return out, safeActivityError(ctx, err)
 		}
 		_, err = a.Steps.Publication.RequestRelease(ctx, publication.Request{Trigger: "pr-merge", PRNumber: status.Number})
 		if err != nil {
-			return out, safeActivityError(err)
+			return out, safeActivityError(ctx, err)
 		}
 		err = a.Store.Transition(ctx, in, out.State, investigation.StateCompleted, "merge-observed")
 		out.State = investigation.StateCompleted
-		return out, safeActivityError(err)
+		return out, safeActivityError(ctx, err)
 	}
 	if status.State == "closed" || reject {
 		if status.State != "closed" {
@@ -630,35 +646,35 @@ func (a *InvestigationActivities) checkInvestigationReview(ctx context.Context, 
 			// Until that succeeds the rejection is not completed: the check
 			// fails, each failure is audited, and the next check tries again.
 			if err := a.Steps.declineProposal(ctx, review.ProposalID); err != nil {
-				return out, safeActivityError(err)
+				return out, safeActivityError(ctx, err)
 			}
 			if err := a.Steps.disarmAutoMerge(ctx, review.ProposalID, status.Number); err != nil {
-				return out, safeActivityError(err)
+				return out, safeActivityError(ctx, err)
 			}
 		}
 		current, err := a.Steps.Gaps.Status(ctx, in.WorkspaceID, in.GapID)
 		if err != nil {
-			return out, safeActivityError(err)
+			return out, safeActivityError(ctx, err)
 		}
 		if domain.CanTransition(current.State, domain.StateRejected) {
 			actor, err := a.Steps.declineActor(ctx, review.ProposalID)
 			if err != nil {
-				return out, safeActivityError(err)
+				return out, safeActivityError(ctx, err)
 			}
 			if _, err = a.Steps.Gaps.Transition(ctx, in.WorkspaceID, in.GapID, domain.StateRejected, actor, "review declined"); err != nil {
-				return out, safeActivityError(err)
+				return out, safeActivityError(ctx, err)
 			}
 		}
 		if err = a.disposeFeedback(ctx, in, review.ProposalID, feedback.DispositionRejected); err != nil {
-			return out, safeActivityError(err)
+			return out, safeActivityError(ctx, err)
 		}
 		err = a.Store.Transition(ctx, in, out.State, investigation.StateCompleted, "review-declined")
 		out.State = investigation.StateCompleted
-		return out, safeActivityError(err)
+		return out, safeActivityError(ctx, err)
 	}
 	out.EscalateDue = a.Escalation.due(out.State, elapsed)
 	if elapsed >= reminder && !out.Reminded {
-		return out, safeActivityError(a.Store.Remind(ctx, in))
+		return out, safeActivityError(ctx, a.Store.Remind(ctx, in))
 	}
 	return out, nil
 }
@@ -680,31 +696,31 @@ func (a *InvestigationActivities) DrainInvestigationPage(ctx context.Context, in
 
 func (a *InvestigationActivities) drainInvestigationPage(ctx context.Context, in DrainInvestigationsInput) (string, error) {
 	if in.WorkspaceID != a.Store.Workspace {
-		return "", safeActivityError(investigation.ErrMismatch)
+		return "", safeActivityError(ctx, investigation.ErrMismatch)
 	}
 	if a.PauseIntake {
 		return "", nil
 	}
 	if in.After == "" {
 		if _, _, err := a.Steps.Publication.ProposalBase(ctx); err != nil && !errors.Is(err, publication.ErrHeld) {
-			return "", safeActivityError(err)
+			return "", safeActivityError(ctx, err)
 		}
 		if err := a.Steps.RaiseContradictions(ctx); err != nil {
-			return "", safeActivityError(err)
+			return "", safeActivityError(ctx, err)
 		}
 	}
 	ids, err := a.Store.Page(ctx, in.After)
 	if err != nil {
-		return "", safeActivityError(err)
+		return "", safeActivityError(ctx, err)
 	}
 	for _, id := range ids {
 		if _, err = a.Store.Enqueue(ctx, id); err != nil && !errors.Is(err, investigation.ErrTerminal) {
-			return "", safeActivityError(err)
+			return "", safeActivityError(ctx, err)
 		}
 		activity.RecordHeartbeat(ctx, id)
 	}
 	if err = a.Starter.Dispatch(ctx); err != nil {
-		return "", safeActivityError(err)
+		return "", safeActivityError(ctx, err)
 	}
 	if len(ids) < 50 {
 		return "", nil
@@ -719,10 +735,10 @@ func (a *InvestigationActivities) RetainWorkspace(ctx context.Context, ws string
 	}
 	return heartbeatWhile(ctx, func(ctx context.Context) error {
 		if ws != a.Store.Workspace {
-			return safeActivityError(investigation.ErrMismatch)
+			return safeActivityError(ctx, investigation.ErrMismatch)
 		}
 		if err := a.Store.DB.EnforceRetention(ctx, ws, postgres.RetentionOptions{BatchSize: a.retentionBatch(), Heartbeat: func() { activity.RecordHeartbeat(ctx) }}); err != nil {
-			return safeActivityError(fmt.Errorf("retention: %w", err))
+			return safeActivityError(ctx, fmt.Errorf("retention: %w", err))
 		}
 		return nil
 	})

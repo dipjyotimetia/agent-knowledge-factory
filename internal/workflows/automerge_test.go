@@ -70,6 +70,13 @@ func TestStoredAutoMergePinsTheEvaluatedHeadAndStoredSources(t *testing.T) {
 	// No recorded head reaches the forge with an empty head, which the forge
 	// refuses as head-unpinned (disarming an armed pull request). A pull
 	// request other than the recorded one is refused before the forge is asked.
+	// A parked review re-checks with the stored head too, so a push after
+	// the evaluation disarms an armed pull request, but asks never to arm.
+	steps.considerParkedAutoMerge(ctx, insert("evaluated-head", 30, pinned), 30)
+	if len(forge.got) != 3 || !forge.got[2].NoArm || forge.got[2].HeadSHA != "evaluated-head" || forge.got[1].NoArm {
+		t.Fatalf("parked re-check asked %+v, want the evaluated head and no arming", forge.got)
+	}
+	forge.got = forge.got[:2]
 	steps.considerStoredAutoMerge(ctx, insert("", 3, pinned), 3)
 	if len(forge.got) != 3 || forge.got[2].HeadSHA != "" {
 		t.Fatalf("an unrecorded head was not sent unpinned: %+v", forge.got)

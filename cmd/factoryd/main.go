@@ -299,6 +299,13 @@ func run(log *slog.Logger, configPath string, mcpMode bool) error {
 	apiServer := api.New(log, ready, reader, authn)
 	apiServer.BoundWorkspace = cfg.Workspace.ID
 	apiServer.SetRequestTimeout(cfg.HTTP.RequestTimeout)
+	// Webhook senders are keyed by the forwarded client address only when the
+	// connection comes from a proxy listed in mcp.http.tls.trusted_proxies.
+	proxies, err := cfg.MCP.HTTP.TLS.TrustedProxyPrefixes()
+	if err != nil {
+		return fail("trusted proxies", err)
+	}
+	apiServer.SetTrustedProxies(proxies)
 	if err := configureIdentity(ctx, log, cfg, apiServer); err != nil {
 		return fail("identity", err)
 	}

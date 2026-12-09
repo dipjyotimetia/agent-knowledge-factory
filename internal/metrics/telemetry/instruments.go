@@ -129,7 +129,7 @@ var sourceOutcomes = []string{"complete", "partial", "failed", "skipped", "revok
 
 var sourceCodes = []string{"none", "unauthorized", "rate-limited", "provider-unavailable", "not-allowlisted", "budget-exhausted",
 	"permission-unknown", "attestation-expired", "provider-denied", "page-limit", "credential-unavailable", "connector-config",
-	"content-rejected", "checkpoint-moved", "canceled", "not-found", "internal", "not-shareable"}
+	"content-rejected", "checkpoint-moved", "canceled", "not-found", "internal", "not-shareable", "operator-revoked"}
 
 var publicationQueueStates = []string{"queued", "validating", "staged", "held"}
 

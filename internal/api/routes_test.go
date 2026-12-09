@@ -194,3 +194,43 @@ func TestConcurrencyLimitPerActor(t *testing.T) {
 	close(release)
 	<-done
 }
+
+// A request refused as busy does not spend the actor's quota, and a quota
+// refusal does not keep the in-flight slot.
+func TestBusyRefusalDoesNotSpendQuota(t *testing.T) {
+	now := time.Unix(1_700_000_000, 0)
+	s := New(nil, nil, nil, roleTokens(t))
+	s.now = func() time.Time { return now }
+	s.SetRateLimit(2, 1)
+	entered, release := make(chan struct{}), make(chan struct{})
+	blocking := s.limit(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		select {
+		case entered <- struct{}{}:
+			<-release
+		default:
+		}
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	h := s.authn.Middleware(blocking)
+	done := make(chan struct{})
+	go func() { serve(h, "GET /v1/workspace", "agent", ""); close(done) }()
+	<-entered
+	for range 5 {
+		if rec := serve(h, "GET /v1/workspace", "agent", ""); !strings.Contains(rec.Body.String(), "too_many_requests") {
+			t.Fatalf("busy call = %d %s", rec.Code, rec.Body.String())
+		}
+	}
+	close(release)
+	<-done
+	// One token is left: the busy refusals spent none.
+	if rec := serve(h, "GET /v1/workspace", "agent", ""); rec.Code != http.StatusNoContent {
+		t.Fatalf("call after busy refusals = %d %s", rec.Code, rec.Body.String())
+	}
+	if rec := serve(h, "GET /v1/workspace", "agent", ""); !strings.Contains(rec.Body.String(), "rate_limited") {
+		t.Fatalf("over quota = %d %s", rec.Code, rec.Body.String())
+	}
+	// The quota refusal released its slot: a busy answer would mean it leaked.
+	if rec := serve(h, "GET /v1/workspace", "agent", ""); !strings.Contains(rec.Body.String(), "rate_limited") {
+		t.Fatalf("slot leaked: %d %s", rec.Code, rec.Body.String())
+	}
+}

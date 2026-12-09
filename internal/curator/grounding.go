@@ -356,26 +356,164 @@ func verifyClaims(claims []Claim, lookup evidenceLookup, strict bool, lim Limits
 }
 
 // wholeSentences returns the sentences of content[start:end] that are whole
-// sentences of the source, not fragments of one. The quote is read in the
-// context of the full source lines it sits on, so a span that starts or ends
-// inside a sentence contributes nothing for that sentence. Without this, a span
-// over "deduplicate by `x` alone" would authorise that text as a statement even
-// though the source says "must never deduplicate by `x` alone".
+// sentences of the source, not fragments of one. A sentence counts only when
+// the span covers it from its first to its last byte, so a span that starts
+// or ends inside a sentence contributes nothing for that sentence. Without
+// this, a span over "deduplicate by `x` alone" would authorise that text as a
+// statement even though the source says "must never deduplicate by `x`
+// alone". Sentences are read over the paragraph (see logicalSentences), so a
+// hard-wrapped source line is not a sentence start.
 func wholeSentences(content string, start, end int) []string {
-	lineStart := strings.LastIndexByte(content[:start], '\n') + 1
-	lineEnd := len(content)
-	if i := strings.IndexByte(content[end:], '\n'); i >= 0 {
-		lineEnd = end + i
-	}
-	inContext := map[string]bool{}
-	for _, s := range splitSentences(content[lineStart:lineEnd]) {
-		inContext[s] = true
-	}
 	var out []string
-	for _, s := range splitSentences(content[start:end]) {
-		if inContext[s] {
-			out = append(out, strings.TrimRight(s, "."))
+	for _, r := range logicalSentences(content) {
+		if r.start >= start && r.end <= end {
+			out = append(out, strings.TrimRight(r.text, "."))
 		}
+	}
+	return out
+}
+
+// sentRange is one normalised sentence and its byte range in the text.
+type sentRange struct {
+	text       string
+	start, end int
+}
+
+type lineSeg struct {
+	text string
+	off  int
+}
+
+// logicalSentences splits text into sentences as splitSentences does, but
+// over paragraphs: a line that does not begin a list item, heading, fence,
+// table row, rule or blank-line separated block continues the sentence of
+// the line before it (a soft line break). Lines of a leading frontmatter
+// block and of a fenced code block each stand alone. Each sentence carries
+// its byte range in text.
+func logicalSentences(text string) []sentRange {
+	frontEnd := -1
+	if _, end, ok := splitFront(text); ok {
+		frontEnd = end
+	}
+	var out []sentRange
+	var cur []lineSeg
+	flush := func() {
+		out = append(out, splitLogical(cur)...)
+		cur = nil
+	}
+	inFence, open, quote := false, false, false
+	off := 0
+	for raw := range strings.SplitAfterSeq(text, "\n") {
+		lineOff := off
+		off += len(raw)
+		line := strings.TrimRight(raw, "\r\n")
+		trimmed := strings.TrimSpace(line)
+		if trimmed == "" {
+			flush()
+			open = false
+			continue
+		}
+		pos := lineOff + strings.Index(line, trimmed)
+		fence := isFenceStart(trimmed)
+		if inFence || fence || lineOff < frontEnd {
+			if fence {
+				inFence = !inFence
+			}
+			flush()
+			cur = []lineSeg{{trimmed, pos}}
+			flush()
+			open = false
+			continue
+		}
+		marker := listMarkerRE.FindString(trimmed)
+		body := strings.TrimLeft(trimmed[len(marker):], " \t")
+		bodyPos := pos + len(trimmed) - len(body)
+		quoteOnly := marker != "" && strings.Trim(marker, "> \t") == ""
+		if open && body != "" && (marker == "" || (quoteOnly && quote)) && !blockStart(body) {
+			cur = append(cur, lineSeg{body, bodyPos})
+			continue
+		}
+		flush()
+		if body == "" {
+			open = false
+			continue
+		}
+		cur = []lineSeg{{body, bodyPos}}
+		quote = quoteOnly
+		open = !blockStart(body)
+		if !open {
+			flush()
+		}
+	}
+	flush()
+	return out
+}
+
+// blockStart reports a line that is a statement of its own: a heading, a
+// fence, a table row or rule, or a thematic break.
+func blockStart(s string) bool {
+	return headingRE.MatchString(s) || isFenceStart(s) || tableRuleRE.MatchString(s) || s == "---" || strings.HasPrefix(s, "|")
+}
+
+func isFenceStart(s string) bool {
+	return strings.HasPrefix(s, "```") || strings.HasPrefix(s, "~~~")
+}
+
+// splitLogical splits one logical line, given as trimmed physical pieces with
+// their offsets, the way splitSentences splits a line.
+func splitLogical(segs []lineSeg) []sentRange {
+	if len(segs) == 0 {
+		return nil
+	}
+	var b strings.Builder
+	var pos []int
+	for i, s := range segs {
+		if i > 0 {
+			b.WriteByte(' ')
+			pos = append(pos, -1)
+		}
+		b.WriteString(s.text)
+		for j := range len(s.text) {
+			pos = append(pos, s.off+j)
+		}
+	}
+	joined := b.String()
+	emit := func(out []sentRange, a, z int) []sentRange {
+		for a < z && (joined[a] == ' ' || joined[a] == '\t') {
+			a++
+		}
+		for z > a && (joined[z-1] == ' ' || joined[z-1] == '\t') {
+			z--
+		}
+		if a >= z {
+			return out
+		}
+		return append(out, sentRange{text: normSpace(joined[a:z]), start: pos[a], end: pos[z-1] + 1})
+	}
+	// The same whole-line statements as splitSentences.
+	if len(segs) == 1 && (headingRE.MatchString(joined) || strings.HasPrefix(joined, "```") || tableRuleRE.MatchString(joined) || joined == "---") {
+		return emit(nil, 0, len(joined))
+	}
+	var out []sentRange
+	start, ticks := 0, false
+	for i := range len(joined) {
+		switch c := joined[i]; {
+		case c == '`':
+			ticks = !ticks
+		case !ticks && (c == '.' || c == '!' || c == '?') && (i+1 == len(joined) || joined[i+1] == ' '):
+			out = emit(out, start, i+1)
+			start = i + 1
+		}
+	}
+	return emit(out, start, len(joined))
+}
+
+// evidenceSentences returns every whole sentence of content, without its
+// trailing full stop.
+func evidenceSentences(content string) map[string]bool {
+	out := map[string]bool{}
+	for _, r := range logicalSentences(content) {
+		out[strings.TrimRight(r.text, ".")] = true
 	}
 	return out
 }
@@ -543,12 +681,20 @@ func splitSentences(text string) []string {
 	return out
 }
 
+// fenceLineRE is a bare code fence with at most a short language tag. Text
+// after a fence marker is not structural and must be grounded like prose.
+var fenceLineRE = regexp.MustCompile("^(?:```|~~~)[A-Za-z0-9_+-]{0,20}$")
+
+// isStructural reports a line that carries no statement. A heading is
+// structural only when it is a short label (see labelHeading); any other
+// heading can assert something, so supportEdit requires it to be grounded or
+// already present in the base file.
 func isStructural(s string, front map[string]bool) bool {
-	if s == "---" || strings.HasPrefix(s, "```") || tableRuleRE.MatchString(s) {
+	if s == "---" || fenceLineRE.MatchString(s) || tableRuleRE.MatchString(s) {
 		return true
 	}
 	if headingRE.MatchString(s) {
-		return len(s) <= 160
+		return labelHeading(s)
 	}
 	if m := frontKeyRE.FindStringSubmatch(s); m != nil && front[s] && (structuralKeys[m[1]] || generatedLineRE.MatchString(s) || s == "status: stable") {
 		return len(s) <= 400
@@ -573,6 +719,34 @@ func frontSentences(doc, hunk string, start int) map[string]bool {
 		out[s] = true
 	}
 	return out
+}
+
+// normativeWords make a heading a statement rather than a label: a modal, a
+// negation, a quantifier or an instruction about what is allowed.
+var normativeWords = map[string]bool{
+	"must": true, "should": true, "shall": true, "always": true, "may": true, "might": true, "can": true,
+	"can't": true, "need": true, "needs": true, "required": true, "require": true, "requires": true, "ok": true,
+	"okay": true, "safe": true, "unsafe": true, "allowed": true, "allow": true, "permitted": true, "forbidden": true,
+	"do": true, "avoid": true, "skip": true, "disable": true, "retry": true, "bypass": true, "ignore": true,
+	"freely": true, "only": true, "any": true, "every": true, "all": true, "instead": true, "deprecated": true,
+}
+
+// labelHeading reports a heading that only names a section: at most six
+// short words, no backtick token, no negation and no normative word, such
+// as "## Steps" or "# Payout dedupe". A heading that could carry a rule
+// ("## Payouts may be retried by payment_id alone") is not a label.
+func labelHeading(s string) bool {
+	text := strings.TrimSpace(strings.TrimLeft(s, "#"))
+	words := strings.Fields(strings.ToLower(text))
+	if len(text) > 64 || len(words) == 0 || len(words) > 6 || strings.ContainsAny(text, "`.!?:;") || len(negationSet(text)) > 0 {
+		return false
+	}
+	for _, w := range words {
+		if normativeWords[strings.Trim(w, ",()\"'")] {
+			return false
+		}
+	}
+	return true
 }
 
 func multisetDiff(a, b []string) []string {
@@ -632,8 +806,15 @@ func supportEdit(edit Edit, base string, claims []Claim, quotes, whole map[strin
 	// parsed, validated and grounded field by field by checkDataAccess, so it
 	// is not read as sentences here. Nothing outside the frontmatter block is
 	// exempted, and a body line shaped like the block is still reviewed.
-	newText := dataaccess.StripBlock(edit.New, dataaccess.FrontmatterKey)
-	oldText := dataaccess.StripBlock(edit.Old, dataaccess.FrontmatterKey)
+	// Only a hunk that begins at offset 0 of the resulting file (a new file,
+	// or a replace hunk at the very start) can hold that file's frontmatter.
+	// A block-shaped prefix of any other hunk is body text, which
+	// checkDataAccess never parses, so it stays prose here.
+	newText, oldText := edit.New, edit.Old
+	if edit.Old == "" || strings.Index(base, edit.Old) == 0 {
+		newText = dataaccess.StripBlock(edit.New, dataaccess.FrontmatterKey)
+		oldText = dataaccess.StripBlock(edit.Old, dataaccess.FrontmatterKey)
+	}
 	added := multisetDiff(splitSentences(newText), splitSentences(oldText))
 	removed := multisetDiff(splitSentences(oldText), splitSentences(newText))
 	replaced := make([]bool, len(removed))
@@ -644,12 +825,37 @@ func supportEdit(edit Edit, base string, claims []Claim, quotes, whole map[strin
 		newFront = frontSentences(strings.Replace(base, edit.Old, edit.New, 1), edit.New, start)
 		oldFront = frontSentences(base, edit.Old, start)
 	}
+	var baseHeadings map[string]bool
 	for _, sentence := range added {
 		if len(sentence) > lim.MaxSentenceBytes {
 			return violate(CodeUnsupported, "a sentence is longer than %d bytes", lim.MaxSentenceBytes)
 		}
 		if isStructural(sentence, newFront) {
 			continue
+		}
+		if headingRE.MatchString(sentence) {
+			// A heading the base file already has is not new text, and a
+			// level-one heading that repeats the resulting file's frontmatter
+			// title (as dataaccess.Render writes) says nothing the bounded
+			// title key does not.
+			if baseHeadings == nil {
+				baseHeadings = map[string]bool{}
+				for _, s := range splitSentences(base) {
+					if headingRE.MatchString(s) {
+						baseHeadings[s] = true
+					}
+				}
+				result := edit.New
+				if edit.Old != "" {
+					result = strings.Replace(base, edit.Old, edit.New, 1)
+				}
+				if title := normSpace(frontScalar(result, "title")); title != "" {
+					baseHeadings["# "+title] = true
+				}
+			}
+			if baseHeadings[sentence] {
+				continue
+			}
 		}
 		if i := tokenSwap(sentence, removed, replaced, claims, allQuotes); i >= 0 {
 			replaced[i] = true
@@ -662,7 +868,8 @@ func supportEdit(edit Edit, base string, claims []Claim, quotes, whole map[strin
 		return violate(CodeUnsupported, "a new sentence is not tied to a cited quote")
 	}
 	for i, sentence := range removed {
-		if !replaced[i] && !isStructural(sentence, oldFront) && !extended(sentence, kept) {
+		// Removing a heading drops no statement of its own, as before.
+		if !replaced[i] && !isStructural(sentence, oldFront) && !headingRE.MatchString(sentence) && !extended(sentence, kept) {
 			return violate(CodeUnsupported, "a removed sentence has no grounded replacement")
 		}
 	}

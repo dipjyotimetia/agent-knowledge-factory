@@ -111,7 +111,7 @@ func (r Ref) Resolve(lookup func(string) string) (Secret, error) {
 	if value == "" {
 		return Secret{}, fmt.Errorf("secret %s is unset", r)
 	}
-	return Secret{value: value}, nil
+	return Secret{value: &value}, nil
 }
 
 func readFile(path string) (string, error) {
@@ -152,21 +152,33 @@ const redacted = "[REDACTED]"
 // Secret is a resolved secret value. Every formatting, logging and encoding
 // path yields [REDACTED]. Reveal returns the value for the one place that
 // sends it.
+//
+// The value sits behind a pointer so that paths which bypass every method,
+// such as fmt's %p on a non-pointer, print an address and never the bytes.
 type Secret struct {
-	value string
+	value *string
 }
 
 // Reveal returns the secret value. Call it only where the value is used.
-func (s Secret) Reveal() string { return s.value }
+func (s Secret) Reveal() string {
+	if s.value == nil {
+		return ""
+	}
+	return *s.value
+}
 
 // IsZero reports whether no value was resolved.
-func (s Secret) IsZero() bool { return s.value == "" }
+func (s Secret) IsZero() bool { return s.Reveal() == "" }
 
 // String implements fmt.Stringer.
 func (Secret) String() string { return redacted }
 
 // GoString implements fmt.GoStringer, so %#v is redacted too.
 func (Secret) GoString() string { return redacted }
+
+// Format implements fmt.Formatter, so every verb and flag (%d, %c, %08x,
+// %U and the rest) writes [REDACTED] instead of the struct's fields.
+func (Secret) Format(f fmt.State, _ rune) { _, _ = io.WriteString(f, redacted) }
 
 // LogValue implements slog.LogValuer.
 func (Secret) LogValue() slog.Value { return slog.StringValue(redacted) }

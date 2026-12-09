@@ -62,6 +62,8 @@ func (f *aclFixture) server(t *testing.T) *httptest.Server {
 			_, _ = w.Write([]byte(`{"value":[` + strings.Join(perms, ",") + `]}`))
 		case strings.HasSuffix(r.URL.Path, "/pages"):
 			_, _ = w.Write([]byte(`{"value":[]}`))
+		case strings.HasPrefix(r.URL.Path, "/v1.0/sites/") && strings.Count(r.URL.Path, "/") == 3:
+			_, _ = w.Write([]byte(`{"id":"site"}`))
 		default:
 			t.Errorf("unexpected %s", r.URL)
 			http.NotFound(w, r)

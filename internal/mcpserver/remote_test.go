@@ -999,3 +999,15 @@ func Test37A_StdioToolListUnchanged(t *testing.T) {
 		t.Fatal("stdio accepted an experience submission")
 	}
 }
+
+// A token the verifier accepts inside its clock skew is served: the SDK's
+// strict expiry check does not refuse it with a plain-text 401.
+func TestTokenInsideClockSkewIsServed(t *testing.T) {
+	r := newRig(t, nil)
+	c := r.iss.Claims("agent-a", allScopes...)
+	c["exp"] = time.Now().Add(-2 * time.Second).Unix()
+	resp, raw := r.do(r.req(http.MethodPost, r.iss.Sign("k1", c), callSearch))
+	if resp.StatusCode != http.StatusOK || !strings.Contains(raw, `"results"`) {
+		t.Fatalf("token inside skew: %d %s", resp.StatusCode, raw)
+	}
+}

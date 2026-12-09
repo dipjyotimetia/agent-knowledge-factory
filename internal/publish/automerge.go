@@ -118,6 +118,11 @@ type AutoMergeRequest struct {
 	// Blocked reports whether a changed path is a withdrawn knowledge item or
 	// a quarantined path. It must be set: the forge refuses without it.
 	Blocked func(path string) bool
+	// NoArm re-checks a pull request without ever arming it (a parked
+	// review). A pull request that is not armed is refused as parked; one
+	// that is armed still runs every gate and is disarmed if one fails or
+	// its head has moved.
+	NoArm bool
 }
 
 // AutoMergeResult is an audit record. It holds counts and a reason code, never
@@ -159,6 +164,10 @@ func (g *GitHub) RequestNonSkillAutoMerge(ctx context.Context, req AutoMergeRequ
 		}
 		return out, nil
 	}
+	if req.NoArm && !pr.AutoMerge {
+		out.Reason = "parked"
+		return out, nil
+	}
 	// Every gate below is evaluated at the head the caller reviewed, and the
 	// mutation pins it. Without a head there is nothing to pin.
 	// A pull request armed earlier is disarmed when the head it was evaluated
@@ -177,14 +186,25 @@ func (g *GitHub) RequestNonSkillAutoMerge(ctx context.Context, req AutoMergeRequ
 		}
 		return out, nil
 	}
-	files, nbytes, err := g.pullFiles(ctx, req.Number, pr.Head, req.Policy)
-	if errors.Is(err, errPullDeletion) {
-		out.Reason = "deletion"
+	// From here on every refusal also disarms a pull request that is already
+	// armed: a gate that now fails (a new eval, a withdrawal, a ruleset the
+	// App can bypass, a failed check) must not leave GitHub to merge it later.
+	refuse := func(reason string) (AutoMergeResult, error) {
+		out.Reason = reason
+		if pr.AutoMerge {
+			if err := g.graph(ctx, disableAutoMergeQuery, map[string]string{"pullRequestId": pr.NodeID}); err != nil {
+				return out, err
+			}
+			out.Action = "disabled"
+		}
 		return out, nil
 	}
+	files, nbytes, err := g.pullFiles(ctx, req.Number, pr.Head, req.Policy)
+	if errors.Is(err, errPullDeletion) {
+		return refuse("deletion")
+	}
 	if errors.Is(err, errPullPath) {
-		out.Reason = "path"
-		return out, nil
+		return refuse("path")
 	}
 	if err != nil {
 		return out, err
@@ -192,20 +212,17 @@ func (g *GitHub) RequestNonSkillAutoMerge(ctx context.Context, req AutoMergeRequ
 	out.Files, out.Bytes = len(files), nbytes
 	reason, ok := admit(req, files, nbytes)
 	if !ok {
-		out.Reason = reason
-		return out, nil
+		return refuse(reason)
 	}
 	if err := g.VerifyPublicationRules(ctx, RulesPolicy{AutoMergeNonSkill: true}); err != nil {
-		out.Reason = "ruleset"
-		return out, nil
+		return refuse("ruleset")
 	}
 	runs, total, err := g.checkRuns(ctx, pr.Head)
 	if err != nil {
 		return out, err
 	}
 	if reason, ok = checksAllow(total, runs); !ok {
-		out.Reason = reason
-		return out, nil
+		return refuse(reason)
 	}
 	if pr.AutoMerge {
 		out.Action, out.Reason = "enabled", "already"

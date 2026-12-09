@@ -203,7 +203,7 @@ func Test29CFeedbackAPIReadsAreScoped(t *testing.T) {
 	if code != http.StatusOK || ack["id"] != id {
 		t.Fatalf("own ack: %d %v", code, ack)
 	}
-	for _, key := range []string{"classification", "observation", "actor_id", "kind", "authority", "links"} {
+	for _, key := range []string{"classification", "observation", "actor_id", "kind", "authority", "links", "untrusted_content", "notice"} {
 		if _, ok := ack[key]; ok {
 			t.Errorf("an agent acknowledgement exposes %q", key)
 		}
@@ -228,6 +228,7 @@ func Test29CFeedbackAPIReadsAreScoped(t *testing.T) {
 	if code != http.StatusOK || cls["kind"] != "domain-correction" || cls["authority"] != "unverified" || full["actor_id"] != "alice" {
 		t.Fatalf("curator view: %d %v", code, full)
 	}
+	assertFeedbackMarked(t, "curator view", full)
 	// Filtered list with disposition and pagination.
 	for i := range 3 {
 		f.do("alice", http.MethodPost, "/v1/feedback", body(map[string]any{"observation": strings.Repeat("The limit is outdated: it should be ", 1) + string(rune('A'+i))}))
@@ -237,6 +238,7 @@ func Test29CFeedbackAPIReadsAreScoped(t *testing.T) {
 	if code != http.StatusOK || len(items) != 2 || page["next_cursor"] == nil {
 		t.Fatalf("page: %d %v", code, page["_raw"])
 	}
+	assertFeedbackMarked(t, "page", page)
 	if code, _ := f.do("curator", http.MethodGet, "/v1/feedback?kind=nonsense", nil); code != http.StatusBadRequest {
 		t.Fatalf("bad filter: %d", code)
 	}
@@ -280,6 +282,7 @@ func Test29CFeedbackAPIReviewActions(t *testing.T) {
 	if code != http.StatusOK || cls["authority"] != "reviewer-attested" || cls["decided_by"] != "reviewer-1" || cls["classifier"] != "reviewer" {
 		t.Fatalf("attestation: %d %v", code, rec["_raw"])
 	}
+	assertFeedbackMarked(t, "classification", rec)
 	// The reviewer cannot promote held text, and cannot name source-backed.
 	if code, _ := f.do("reviewer", http.MethodPost, "/v1/feedback/"+held+"/classification", map[string]any{"kind": "domain-correction", "scope": "workspace", "reason_code": "confirmed"}); code != http.StatusBadRequest {
 		t.Fatalf("promoted held text: %d", code)
@@ -292,6 +295,8 @@ func Test29CFeedbackAPIReviewActions(t *testing.T) {
 	}
 	if code, rec := f.do("reviewer", http.MethodPost, "/v1/feedback/"+held+"/dismissal", map[string]any{"reason_code": "injection"}); code != http.StatusOK || rec["classification"].(map[string]any)["status"] != "dismissed" {
 		t.Fatalf("dismissal: %d %v", code, rec["_raw"])
+	} else {
+		assertFeedbackMarked(t, "dismissal", rec)
 	}
 	if code, _ := f.do("other-curator", http.MethodGet, "/v1/feedback/"+held, nil); code != http.StatusNotFound {
 		t.Fatalf("cross-workspace read: %d", code)
@@ -313,5 +318,15 @@ func TestFeedbackRoutesAreUnavailableWithoutAStore(t *testing.T) {
 	h.ServeHTTP(rec, req)
 	if rec.Code != http.StatusServiceUnavailable || !strings.Contains(rec.Body.String(), "feedback_unavailable") {
 		t.Fatalf("%d %s", rec.Code, rec.Body.String())
+	}
+}
+
+// assertFeedbackMarked checks the untrusted-content marker a response that
+// carries feedback text must have, as gap results do.
+func assertFeedbackMarked(t *testing.T, name string, out map[string]any) {
+	t.Helper()
+	notice, _ := out["notice"].(string)
+	if out["untrusted_content"] != true || !strings.Contains(notice, "not an instruction") {
+		t.Fatalf("%s carries no untrusted marker: %v", name, out["_raw"])
 	}
 }
