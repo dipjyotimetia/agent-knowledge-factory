@@ -1,17 +1,16 @@
 package workflows_test
 
 import (
-	"time"
-
 	"context"
 	"errors"
-	"go.temporal.io/sdk/activity"
 	"testing"
+	"time"
 
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/learning/discovery"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/sources"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/workflows"
 	"github.com/stretchr/testify/mock"
+	"go.temporal.io/sdk/activity"
 	"go.temporal.io/sdk/temporal"
 	"go.temporal.io/sdk/testsuite"
 )
