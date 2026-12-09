@@ -217,6 +217,19 @@ func (s *Service) enqueueTx(ctx context.Context, tx pgx.Tx, req Request) (string
 		if err != nil {
 			return "", err
 		}
+		// A request with no delivery id (the review API's merge signal) is
+		// single-flight per proposal: it joins an operation for the same
+		// proposal that has not started yet, so repeated calls cannot queue
+		// unbounded validations ahead of real deliveries. One already
+		// running may have read the head before the merge, so it is not
+		// joined.
+		if req.DeliveryID == "" {
+			err := tx.QueryRow(ctx, `SELECT id::text FROM publication_operations WHERE workspace_id=$1 AND trigger=$2
+                AND proposal_id=$3::uuid AND state='queued' ORDER BY created_at LIMIT 1`, s.Workspace, req.Trigger, proposal).Scan(&id)
+			if !errors.Is(err, pgx.ErrNoRows) {
+				return id, err
+			}
+		}
 	}
 	if req.DeliveryID != "" {
 		if _, err := tx.Exec(ctx, `INSERT INTO webhook_deliveries(workspace_id,delivery_id,event,payload_digest) VALUES ($1,$2,NULLIF($3,''),NULLIF($4,''))

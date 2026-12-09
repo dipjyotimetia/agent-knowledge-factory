@@ -583,3 +583,44 @@ func TestReviewRevalidatesCurrentSHAAndSkipsIdleTrees(t *testing.T) {
 		t.Fatalf("rejected suite changed release %+v %v", actual, err)
 	}
 }
+
+// A merge signal without a delivery id is single-flight per proposal: repeated
+// calls join the queued operation instead of queueing one validation each.
+func TestMergeSignalIsSingleFlightPerProposal(t *testing.T) {
+	svc, base, files := publicationFixture(t)
+	ctx := t.Context()
+	forge := svc.Forge.(*publish.Memory)
+	id := uuid.NewString()
+	headNow, err := forge.DefaultHead(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pr, err := forge.CreatePullRequest(ctx, publish.Request{ExpectedBase: headNow, Branch: "curator/" + id, Files: map[string]string{"alpha.md": files["alpha.md"] + "\n"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	seedProposal(t, svc, id, base.SHA, curator.Proposal{}, pr)
+	first, err := svc.RequestRelease(ctx, Request{Trigger: "pr-merge", GapID: id})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for range 5 {
+		again, err := svc.RequestRelease(ctx, Request{Trigger: "pr-merge", GapID: id})
+		if err != nil || again != first {
+			t.Fatalf("repeat queued %s (first %s): %v", again, first, err)
+		}
+	}
+	// A signed delivery still gets its own operation.
+	if delivered, err := svc.RequestRelease(ctx, Request{Trigger: "pr-merge", PRNumber: pr.Number, DeliveryID: "merge-1"}); err != nil || delivered == first {
+		t.Fatalf("delivery %s: %v", delivered, err)
+	}
+	// Once the operation has run, a later signal queues a new one.
+	for range 2 {
+		if _, err := svc.Process(ctx); err != nil && !errors.Is(err, ErrRejected) {
+			t.Fatal(err)
+		}
+	}
+	if next, err := svc.RequestRelease(ctx, Request{Trigger: "pr-merge", GapID: id}); err != nil || next == first {
+		t.Fatalf("after the run: %s %v", next, err)
+	}
+}
