@@ -31,23 +31,23 @@ const (
 
 // Stable sync result codes, stored like the outcomes.
 const (
-	codeInternal              = "internal"
-	codeNotShareable          = "not-shareable"
-	codeCredentialUnavailable = "credential-unavailable"
-	codeConnectorConfig       = "connector-config"
-	codeProviderDenied        = "provider-denied"
-	codeAttestationExpired    = "attestation-expired"
-	codePermissionUnknown     = "permission-unknown"
-	codePageLimit             = "page-limit"
-	codeBudgetExhausted       = "budget-exhausted"
-	codeRateLimited           = "rate-limited"
-	codeUnauthorized          = "unauthorized"
-	codeNotAllowlisted        = "not-allowlisted"
-	codeContentRejected       = "content-rejected"
-	codeCheckpointMoved       = "checkpoint-moved"
-	codeCanceled              = "canceled"
-	codeNotFound              = "not-found"
-	codeProviderUnavailable   = "provider-unavailable"
+	codeInternal            = "internal"
+	codeNotShareable        = "not-shareable"
+	codeAuthUnavailable     = "credential-unavailable"
+	codeConnectorConfig     = "connector-config"
+	codeProviderDenied      = "provider-denied"
+	codeAttestationExpired  = "attestation-expired"
+	codePermissionUnknown   = "permission-unknown"
+	codePageLimit           = "page-limit"
+	codeBudgetExhausted     = "budget-exhausted"
+	codeRateLimited         = "rate-limited"
+	codeUnauthorized        = "unauthorized"
+	codeNotAllowlisted      = "not-allowlisted"
+	codeContentRejected     = "content-rejected"
+	codeCheckpointMoved     = "checkpoint-moved"
+	codeCanceled            = "canceled"
+	codeNotFound            = "not-found"
+	codeProviderUnavailable = "provider-unavailable"
 )
 
 // Result is what one source sync did. It carries counts and stable codes only.
@@ -309,7 +309,7 @@ func (s *Syncer) syncSource(ctx context.Context, sourceID, trigger string) (Resu
 	// here. The provider is never called without the credential it expects.
 	token, err := Credential(src.CredentialRef, s.Lookup)
 	if err != nil {
-		res.Outcome, res.Code = OutcomeFailed, codeCredentialUnavailable
+		res.Outcome, res.Code = OutcomeFailed, codeAuthUnavailable
 		return res, nil
 	}
 	connector, err := s.factory()(src, FactoryOptions{Token: token, Budget: budget,
