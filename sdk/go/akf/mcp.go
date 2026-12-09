@@ -8,7 +8,6 @@ import (
 	"net/url"
 	"strings"
 	"sync"
-	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/jsonrpc"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
@@ -22,9 +21,8 @@ const mcpProtocolVersion = "2025-11-25"
 // The service is stateless: there is no session to hold, so the client keeps
 // one connection object and replaces it when it closes.
 type mcpBackend struct {
-	base    *url.URL
-	http    *http.Client
-	timeout time.Duration
+	base *url.URL
+	http *http.Client
 
 	mu      sync.Mutex
 	session *mcp.ClientSession

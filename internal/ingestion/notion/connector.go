@@ -61,6 +61,9 @@ func NewConnector(cfg ConnectorConfig) (*Connector, error) {
 	if err != nil || base.Host == "" {
 		return nil, fmt.Errorf("%w: base url", ingestion.ErrNotAllowlisted)
 	}
+	if len(cfg.Roots) == 0 {
+		return nil, fmt.Errorf("%w: no roots", ingestion.ErrNotAllowlisted)
+	}
 	if cfg.MaxBytes <= 0 {
 		cfg.MaxBytes = 1 << 20
 	}

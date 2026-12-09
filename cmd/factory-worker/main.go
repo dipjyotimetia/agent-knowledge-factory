@@ -135,9 +135,11 @@ func run(log *slog.Logger) error {
 		return nil
 	}
 	cfg, err := config.Load(os.Getenv("AKF_CONFIG"), os.Getenv)
-	if err == nil {
-		cfg.ApplyWorkerDatabaseDefaults()
+	if err != nil {
+		return fail("config", err)
 	}
+	cfg.ApplyWorkerDatabaseDefaults()
+	stopTimeout, err := workerStopTimeout(os.Getenv)
 	if err != nil {
 		return fail("config", err)
 	}
@@ -272,7 +274,7 @@ func run(log *slog.Logger) error {
 	}
 	pauseIntake := cfg.Switches.PauseIntake
 	queue := workflows.AttemptQueue(os.Getenv("TEMPORAL_TASK_QUEUE"), cfg.Workspace.ID)
-	w := buildWorker(temporalClient, queue)
+	w := buildWorker(temporalClient, queue, stopTimeout)
 	if cfg.Embeddings.Provider != "" {
 		w.RegisterWorkflow(workflows.ReembedWorkspaceWorkflow)
 		w.RegisterActivity(&workflows.ReembedActivities{Index: knowledge, Engine: engine, BoundWorkspace: cfg.Workspace.ID, Batch: cfg.Embeddings.BatchSize})
@@ -283,7 +285,14 @@ func run(log *slog.Logger) error {
 			return err
 		}
 	}
-	attempts := runtime.NewInvestigationStore(cfg, db)
+	attempts, err := runtime.InvestigationStore(cfg, db)
+	if err != nil {
+		return fail("investigation store", err)
+	}
+	retentionBatch, err := runtime.RetentionBatch(os.Getenv)
+	if err != nil {
+		return fail("config", err)
+	}
 	starter := workflows.AttemptStarter{Client: temporalClient, Queue: queue, Store: attempts}
 	if err := reconcile("curation schedule", func(ctx context.Context) error {
 		return ensureCurationSchedule(ctx, temporalClient, queue, cfg.Workspace.ID, cfg.Switches.CurationInterval, pauseIntake)
@@ -374,7 +383,7 @@ func run(log *slog.Logger) error {
 			return err
 		}
 	}
-	w.RegisterActivity(&workflows.InvestigationActivities{Store: attempts, Steps: steps, Starter: starter, Reminder: reminder, ParkAfter: park, PauseIntake: pauseIntake, Agentic: agentic, BoundWorkspace: cfg.Workspace.ID, Escalation: reviewEscalation(cfg)})
+	w.RegisterActivity(&workflows.InvestigationActivities{Store: attempts, Steps: steps, Starter: starter, Reminder: reminder, ParkAfter: park, PauseIntake: pauseIntake, Agentic: agentic, BoundWorkspace: cfg.Workspace.ID, Escalation: reviewEscalation(cfg), RetentionBatch: retentionBatch})
 	loops.Go(func() { pollPublications(workerCtx, log, releases) })
 	loops.Go(func() { samplePublicationQueue(workerCtx, log, db, cfg.Workspace.ID, 30*time.Second) })
 	if err := startNotifications(workerCtx, log, cfg, db, &loops); err != nil {
@@ -467,17 +476,33 @@ func feedbackDiscovery(db *postgres.DB, cfg config.Config, agentic *workflows.Ag
 	return d
 }
 
-// workerStopTimeout is how long a stopping worker lets in-flight activities
-// finish. It stays below the Helm chart's 120s termination grace period, so
-// SIGTERM drains activities instead of abandoning them to a timeout.
-const workerStopTimeout = 100 * time.Second
+// defaultWorkerStopTimeout is how long a stopping worker lets in-flight
+// activities finish. With loopStopTimeout and otelFlushTimeout it stays below
+// the Helm chart's 150s termination grace period, so SIGTERM drains
+// activities instead of abandoning them to a timeout. Platforms with a
+// shorter grace period set AKF_WORKER_STOP_TIMEOUT.
+const defaultWorkerStopTimeout = 100 * time.Second
 
-func workerOptions() worker.Options {
-	return worker.Options{WorkerStopTimeout: workerStopTimeout}
+// workerStopTimeout reads AKF_WORKER_STOP_TIMEOUT, a Go duration from 1s to
+// 1h. Unset gives the default; anything else fails start.
+func workerStopTimeout(lookup func(string) string) (time.Duration, error) {
+	raw := lookup("AKF_WORKER_STOP_TIMEOUT")
+	if raw == "" {
+		return defaultWorkerStopTimeout, nil
+	}
+	d, err := time.ParseDuration(raw)
+	if err != nil || d < time.Second || d > time.Hour {
+		return 0, fmt.Errorf("AKF_WORKER_STOP_TIMEOUT must be a duration from 1s to 1h, got %q", raw)
+	}
+	return d, nil
 }
 
-func buildWorker(c client.Client, queue string) worker.Worker {
-	w := worker.New(c, queue, workerOptions())
+func workerOptions(stop time.Duration) worker.Options {
+	return worker.Options{WorkerStopTimeout: stop}
+}
+
+func buildWorker(c client.Client, queue string, stop time.Duration) worker.Worker {
+	w := worker.New(c, queue, workerOptions(stop))
 	w.RegisterWorkflow(workflows.InvestigateGapWorkflow)
 	w.RegisterWorkflow(workflows.DrainInvestigationsWorkflow)
 	w.RegisterWorkflow(workflows.RetainWorkspaceWorkflow)

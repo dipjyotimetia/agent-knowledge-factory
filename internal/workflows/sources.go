@@ -74,6 +74,11 @@ func SyncSourcesWorkflow(ctx workflow.Context, in SyncSourcesInput) (SyncSources
 	for _, id := range ids {
 		var res sources.Result
 		if err := workflow.ExecuteActivity(ctx, a.SyncSource, in.WorkspaceID, id, in.Force).Get(ctx, &res); err != nil {
+			if ctx.Err() != nil && workflow.GetVersion(ctx, syncCancelStopsChange, workflow.DefaultVersion, 1) == 1 {
+				// The run was cancelled: the remaining sources did not fail,
+				// they were not synced.
+				return out, ctx.Err()
+			}
 			// One failing source never stops the others, so the run still
 			// succeeds; the failure is in the result and in the worker log.
 			workflow.GetLogger(ctx).Warn("source sync failed", "source", id, "error_type", activityErrorType(err))
@@ -88,6 +93,10 @@ func SyncSourcesWorkflow(ctx workflow.Context, in SyncSourcesInput) (SyncSources
 	}
 	return out, nil
 }
+
+// syncCancelStopsChange versions the early end of a cancelled sync run.
+// Before it, every source left after the cancellation was recorded as failed.
+const syncCancelStopsChange = "sync-cancel-stops"
 
 // SourceActivities run the source steps. Drift is optional: without learning
 // discovery the changes are still recorded, and no candidate is made.

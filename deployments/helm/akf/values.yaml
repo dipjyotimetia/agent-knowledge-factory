@@ -40,10 +40,18 @@ knowledge:
 service:
   port: 8080
 
-# text or json. Sets AKF_LOG_FORMAT.
-logFormat: text
+# text or json. Sets AKF_LOG_FORMAT. JSON suits log collectors.
+logFormat: json
 # debug, info, warn or error. Sets AKF_LOG_LEVEL.
 logLevel: info
+
+# Plain (non-secret) environment variables (EnvVar list) added to factoryd,
+# the worker and the migration job, after the chart's own. Use it for
+# settings the chart does not template, such as AKF_HTTP_REQUEST_TIMEOUT,
+# AKF_FORGE_MAX_TREE_BYTES or OTEL_RESOURCE_ATTRIBUTES. Secrets belong in an
+# extraSecret. factoryd.extraEnv, worker.extraEnv and migrate.extraEnv add
+# to one workload only.
+extraEnv: []
 
 # Default container resources for factoryd and the migration job, and for the
 # worker when worker.resources is empty. factoryd.resources replaces it.
@@ -95,8 +103,10 @@ env:
 # Langfuse or LangSmith; the process speaks OTLP only.
 otlpEndpoint: ""
 
-# Temporal, dialled by factoryd (reviewer actions) and the worker. factoryd
-# exits when it cannot dial at start; the worker retries.
+# Temporal, used by factoryd (reviewer actions) and the worker. factoryd
+# connects on first use, so it starts and serves search and intake while
+# Temporal is down; the worker retries at start and is not ready until
+# Temporal answers. Empty disables reviewer actions on factoryd.
 temporal:
   address: temporal:7233
   namespace: default
@@ -172,6 +182,14 @@ factoryd:
   # env.extraSecret: bearer tokens named by token_env, GITHUB_WEBHOOK_SECRET,
   # TEMPORAL_API_KEY and keys factoryd's own env: references name.
   extraSecret: ""
+  # Plain environment variables for factoryd only. See extraEnv.
+  extraEnv: []
+  # The writable /tmp (the root filesystem is read-only). sizeLimit bounds
+  # it so a runaway write evicts this pod, not its neighbours.
+  tmp:
+    sizeLimit: 256Mi
+    # "" (node disk) or Memory (tmpfs, counts against the memory limit).
+    medium: ""
   # Probes use the API port. /healthz answers while the process runs;
   # /readyz pings Postgres. HTTPS when factoryd terminates TLS itself
   # (mcp.http.tls.mode server); the kubelet does not verify the certificate.
@@ -217,6 +235,15 @@ worker:
   # hold GITHUB_APP_ID, GITHUB_APP_INSTALLATION_ID and GITHUB_APP_PRIVATE_KEY;
   # source tokens, the model key and TEMPORAL_API_KEY go here too.
   extraSecret: ""
+  # Plain environment variables for the worker only. See extraEnv. Set
+  # AKF_WORKER_STOP_TIMEOUT here if you lower terminationGracePeriodSeconds.
+  extraEnv: []
+  # The worker writes candidate and skill-vetting trees under /tmp, each up
+  # to AKF_FORGE_MAX_TREE_BYTES. Size this with the knowledge repository.
+  tmp:
+    sizeLimit: 2Gi
+    # "" (node disk) or Memory (tmpfs, counts against the memory limit).
+    medium: ""
   # More than one worker replica is safe: publication claims operations with
   # FOR UPDATE SKIP LOCKED and a lease token, the reconcile enqueue is
   # serialised on the workspace row, attempt dispatch is idempotent per
@@ -261,9 +288,10 @@ worker:
   pdb:
     enabled: false
     minAvailable: 1
-  # Publication holds a lease of up to 5 minutes; give in-flight activities
-  # time to finish on a rollout.
-  terminationGracePeriodSeconds: 120
+  # A stopping worker gives in-flight activities AKF_WORKER_STOP_TIMEOUT
+  # (100s by default), then up to 15s for its background loops and 5s for the
+  # telemetry flush. Keep this at least 10s above that sum.
+  terminationGracePeriodSeconds: 150
 
 # The pre-install and pre-upgrade migration job.
 migrate:
@@ -271,6 +299,11 @@ migrate:
   # addition to env.extraSecret: the keys env: references in the config
   # resolve at kfactory init (audit.hmac_key_ref, for example).
   extraSecret: ""
+  # Plain environment variables for the migration job only. See extraEnv.
+  extraEnv: []
+  # The job fails after this many seconds instead of holding helm upgrade
+  # behind a stuck migration lock until Helm's own timeout.
+  activeDeadlineSeconds: 600
 
 # Optional NetworkPolicies. Off by default because the right peers depend on
 # the cluster (where Postgres, Temporal, the ingress controller and Prometheus

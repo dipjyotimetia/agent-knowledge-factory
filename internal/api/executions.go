@@ -50,6 +50,7 @@ func (s *Server) listExecutions(w http.ResponseWriter, r *http.Request) {
 	switch {
 	case errors.Is(err, replay.ErrInvalidCursor):
 		writeCoded(w, http.StatusBadRequest, "invalid_request", "cursor is invalid")
+	case writeCancelled(w, err):
 	case err != nil:
 		s.logError(r, "list executions", err)
 		writeCoded(w, http.StatusServiceUnavailable, "execution_replay_unavailable", "execution replay is unavailable")
@@ -69,6 +70,7 @@ func (s *Server) showExecution(w http.ResponseWriter, r *http.Request) {
 	switch {
 	case errors.Is(err, replay.ErrNotFound):
 		writeCoded(w, http.StatusNotFound, "not_found", "evaluation not found")
+	case writeCancelled(w, err):
 	case err != nil:
 		s.logError(r, "show execution", err)
 		writeCoded(w, http.StatusServiceUnavailable, "execution_replay_unavailable", "execution replay is unavailable")

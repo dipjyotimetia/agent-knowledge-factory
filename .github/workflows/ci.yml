@@ -105,6 +105,35 @@ jobs:
             exit 1
           fi
 
+  # The chart and the image on a real cluster (kind): install with the
+  # pre-install migration job, API checks through the Service, an idempotent
+  # upgrade, a rolling restart with no failed request, SIGTERM shutdown inside
+  # the grace period, and the serverless container contract (PORT, inline
+  # AKF_CONFIG_YAML, -healthcheck). Throwaway Postgres and Temporal run in the
+  # cluster; no secret or external service is needed. See
+  # deployments/kind/e2e.sh.
+  kind-e2e:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      # Each binary is checked against a hard-coded sha256, as for helm and
+      # gitleaks. kind: the v0.30.0 release's kind-linux-amd64.sha256sum.
+      # kubectl: dl.k8s.io/release/v1.34.1/bin/linux/amd64/kubectl.sha256.
+      # Update the version and the sum together.
+      - name: install kind, kubectl and helm
+        run: |
+          curl -sSfL -o kind https://kind.sigs.k8s.io/dl/v0.30.0/kind-linux-amd64
+          echo "517ab7fc89ddeed5fa65abf71530d90648d9638ef0c4cde22c2c11f8097b8889  kind" | sha256sum -c -
+          curl -sSfL -o kubectl https://dl.k8s.io/release/v1.34.1/bin/linux/amd64/kubectl
+          echo "7721f265e18709862655affba5343e85e1980639395d5754473dafaadcaa69e3  kubectl" | sha256sum -c -
+          curl -sSfL -o helm-v3.18.6-linux-amd64.tar.gz https://get.helm.sh/helm-v3.18.6-linux-amd64.tar.gz
+          echo "3f43c0aa57243852dd542493a0f54f1396c0bc8ec7296bbb2c01e802010819ce  helm-v3.18.6-linux-amd64.tar.gz" | sha256sum -c -
+          tar -xzf helm-v3.18.6-linux-amd64.tar.gz linux-amd64/helm
+          sudo install kind kubectl linux-amd64/helm /usr/local/bin/
+      - name: kind end-to-end
+        run: deployments/kind/e2e.sh
+
   sast:
     runs-on: ubuntu-latest
     timeout-minutes: 15

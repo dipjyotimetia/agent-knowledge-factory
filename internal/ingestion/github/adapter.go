@@ -375,7 +375,7 @@ func (a *Adapter) get(ctx context.Context, endpoint *url.URL, etag string, limit
 			if try == attempts-1 {
 				return nil, nil, resp.StatusCode, ErrRateLimited
 			}
-			if err := a.wait(ctx, resp.Header); err != nil {
+			if err := a.wait(ctx, resp.Header, try+1); err != nil {
 				return nil, nil, resp.StatusCode, err
 			}
 			continue
@@ -467,10 +467,12 @@ func remainingZero(h http.Header) bool {
 }
 
 // wait honours Retry-After (delta-seconds or an HTTP date, parsed by
-// safehttp.RetryAfter), capped at maxBackoff. A missing header waits zero
-// seconds. It returns the context error if the wait was cut short.
-func (a *Adapter) wait(ctx context.Context, h http.Header) error {
-	var d time.Duration
+// safehttp.RetryAfter), capped at maxBackoff. A missing header falls back to
+// exponential backoff for retry attempt (starting at 1), so a secondary rate
+// limit without Retry-After is not retried immediately. It returns the
+// context error if the wait was cut short.
+func (a *Adapter) wait(ctx context.Context, h http.Header, attempt int) error {
+	d := akfsource.BackoffDelay(attempt, maxBackoff)
 	if h.Get("Retry-After") != "" {
 		d = safehttp.RetryAfter(h)
 	}

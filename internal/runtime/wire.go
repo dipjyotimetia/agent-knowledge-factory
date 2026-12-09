@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"strconv"
 	"strings"
 
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/api"
@@ -29,11 +30,20 @@ import (
 type reviews struct {
 	client   client.Client
 	attempts investigation.Store
+	logger   *slog.Logger
 }
 
 // NewReviews signals the curator workflow when a reviewer decides a gap.
-func NewReviews(c client.Client, cfg config.Config, db *postgres.DB) api.ReviewSignaler {
-	return reviews{client: c, attempts: NewInvestigationStore(cfg, db)}
+// attempts is the workspace's investigation store (InvestigationStore).
+func NewReviews(c client.Client, attempts investigation.Store) api.ReviewSignaler {
+	return reviews{client: c, attempts: attempts, logger: slog.Default()}
+}
+
+func (r reviews) log() *slog.Logger {
+	if r.logger != nil {
+		return r.logger
+	}
+	return slog.Default()
 }
 
 // Signal applies a reviewer's decision. A rejection is persisted first, in
@@ -59,7 +69,7 @@ func (r reviews) Signal(ctx context.Context, gapID string, signal workflows.Revi
 			return nil
 		}
 		if err := r.client.SignalWorkflow(ctx, investigation.WorkflowID(attempt), "", workflows.SignalResume, true); err != nil {
-			slog.WarnContext(ctx, "review decision recorded; workflow wake-up failed", "attempt", attempt.AttemptID, "error_type", fmt.Sprintf("%T", err))
+			r.log().WarnContext(ctx, "review decision recorded; workflow wake-up failed", "attempt", attempt.AttemptID, "error_type", fmt.Sprintf("%T", err))
 		}
 		return nil
 	}
@@ -139,7 +149,16 @@ func NewPublication(cfg config.Config, db *postgres.DB, knowledge *index.Service
 	if err != nil {
 		return nil, err
 	}
+	maxAttempts, err := positiveInt(lookup, "AKF_PUBLICATION_MAX_ATTEMPTS")
+	if err != nil {
+		return nil, err
+	}
+	allowPrefixChange, err := envBool(lookup, "AKF_ALLOW_URI_PREFIX_CHANGE")
+	if err != nil {
+		return nil, err
+	}
 	return &publication.Service{
+		MaxAttempts: maxAttempts, AllowURIPrefixChange: allowPrefixChange,
 		DB: db, Index: knowledge, Forge: forge, Workspace: cfg.Workspace.ID, DataAccess: contracts, Lifecycle: life, Execution: execution,
 		Identity:  publish.Identity{Repository: strings.ToLower(forge.Owner + "/" + forge.Repo), Installation: forge.Installation, Branch: branch},
 		CasesPath: cfg.Curation.CasesPath, PolicyDigest: policyDigest, EnforceSources: true,
@@ -153,16 +172,51 @@ func NewPublication(cfg config.Config, db *postgres.DB, knowledge *index.Service
 	}, nil
 }
 
-// NewInvestigationStore binds queue claims to the workspace and curation policy.
-func NewInvestigationStore(cfg config.Config, db *postgres.DB) investigation.Store {
-	// cannot fail: config.Source and config.Curation hold only strings,
-	// integers, booleans, string maps, slices and structs, with no floats
-	// or custom marshalers.
-	raw, _ := json.Marshal(struct {
+// InvestigationStore binds queue claims to the workspace and curation
+// policy. The policy version is the digest of the sources and curation
+// configuration; a configuration that does not marshal is an error.
+func InvestigationStore(cfg config.Config, db *postgres.DB) (investigation.Store, error) {
+	raw, err := json.Marshal(struct {
 		Sources  []config.Source
 		Curation config.Curation
 	}{cfg.Sources, cfg.Curation})
-	return investigation.Store{DB: db, Workspace: cfg.Workspace.ID, PolicyVersion: publication.Digest(raw), MaxConcurrent: cfg.Curation.MaxInvestigations}
+	if err != nil {
+		return investigation.Store{}, fmt.Errorf("investigation policy version: %w", err)
+	}
+	return investigation.Store{DB: db, Workspace: cfg.Workspace.ID, PolicyVersion: publication.Digest(raw), MaxConcurrent: cfg.Curation.MaxInvestigations}, nil
+}
+
+// RetentionBatch reads AKF_RETENTION_BATCH, the rows one retention statement
+// deletes (workflows.InvestigationActivities.RetentionBatch). Unset is zero,
+// the default; a value that is not a positive integer is an error.
+func RetentionBatch(lookup func(string) string) (int, error) {
+	return positiveInt(lookup, "AKF_RETENTION_BATCH")
+}
+
+// positiveInt reads an optional positive integer setting. Unset is zero.
+func positiveInt(lookup func(string) string, name string) (int, error) {
+	raw := lookup(name)
+	if raw == "" {
+		return 0, nil
+	}
+	n, err := strconv.Atoi(raw)
+	if err != nil || n < 1 {
+		return 0, fmt.Errorf("%s must be a positive integer", name)
+	}
+	return n, nil
+}
+
+// envBool reads an optional boolean setting. Unset is false.
+func envBool(lookup func(string) string, name string) (bool, error) {
+	raw := lookup(name)
+	if raw == "" {
+		return false, nil
+	}
+	v, err := strconv.ParseBool(raw)
+	if err != nil {
+		return false, fmt.Errorf("%s must be a boolean (1 or 0)", name)
+	}
+	return v, nil
 }
 
 // NewSyncer builds the source syncer for a workspace. Credentials are read

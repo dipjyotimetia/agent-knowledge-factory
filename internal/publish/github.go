@@ -152,7 +152,7 @@ func (g *GitHub) DefaultHead(ctx context.Context) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	payload, err := g.getJSON(ctx, "GET", g.repoPath("/git/ref/heads/"+urlQuery(branch)), nil)
+	payload, err := g.getJSON(ctx, "GET", g.repoPath("/git/ref/heads/"+escapeRepoPath(branch)), nil)
 	if err != nil {
 		return "", err
 	}

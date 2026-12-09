@@ -128,6 +128,14 @@ func TestPermissionDeniedAndLongWaitsAreNotRetried(t *testing.T) {
 	if _, err := client.DefaultHead(t.Context()); err == nil || calls.Load() != 1 || len(sleeps.all()) != 0 {
 		t.Fatalf("wait past MaxRetryWait: err=%v calls=%d sleeps=%v", err, calls.Load(), sleeps.all())
 	}
+	// A Retry-After too large for a Duration means give up, not retry now.
+	client, calls, sleeps = flakyServer(t, 1, func(w http.ResponseWriter) {
+		w.Header().Set("Retry-After", "9223372036854775807")
+		w.WriteHeader(http.StatusTooManyRequests)
+	})
+	if _, err := client.DefaultHead(t.Context()); err == nil || calls.Load() != 1 || len(sleeps.all()) != 0 {
+		t.Fatalf("overflowing Retry-After: err=%v calls=%d sleeps=%v", err, calls.Load(), sleeps.all())
+	}
 }
 
 func TestRetryWaitStopsOnContextCancel(t *testing.T) {

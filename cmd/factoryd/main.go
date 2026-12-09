@@ -8,6 +8,7 @@ import (
 	"flag"
 	"fmt"
 	"log/slog"
+	"net"
 	"net/http"
 	"os"
 	"os/signal"
@@ -25,6 +26,7 @@ import (
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/feedback"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/gaps"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/index"
+	"github.com/dipjyotimetia/agent-knowledge-factory/internal/investigation"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/learning/discovery"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/learning/procedure"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/mcpserver"
@@ -39,6 +41,7 @@ import (
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/workflows"
 	"github.com/dipjyotimetia/agent-knowledge-factory/migrations"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
+	"go.temporal.io/sdk/client"
 )
 
 // wirePublication builds the release service. GitHub credentials that fail to
@@ -113,7 +116,15 @@ func openDatabases(ctx context.Context, cfg config.Config, log *slog.Logger) (*p
 func main() {
 	configPath := flag.String("config", os.Getenv("AKF_CONFIG"), "path to a YAML config file")
 	mcpMode := flag.Bool("mcp", false, "also serve the knowledge MCP server on stdio")
+	healthcheck := flag.Bool("healthcheck", false, "probe /healthz of the local server and exit 0 if it answers 200 (for container health checks in images without a shell)")
 	flag.Parse()
+	if *healthcheck {
+		if err := probeHealth(*configPath); err != nil {
+			fmt.Fprintln(os.Stderr, "healthcheck:", err)
+			os.Exit(1)
+		}
+		return
+	}
 	logH, levelOK := logHandler(os.Getenv("AKF_LOG_FORMAT"), os.Getenv("AKF_LOG_LEVEL"))
 	log := slog.New(logH)
 	// Code that has no handler logger in scope logs through the default; make
@@ -128,6 +139,44 @@ func main() {
 		logStartError(log, err)
 		os.Exit(1)
 	}
+}
+
+// healthcheckTimeout bounds one -healthcheck probe.
+const healthcheckTimeout = 3 * time.Second
+
+// probeHealth asks the factoryd on this host for /healthz, on the port the
+// serving process would listen on (AKF_HTTP_ADDR, PORT or http_addr).
+func probeHealth(configPath string) error {
+	cfg, err := config.Load(configPath, os.Getenv)
+	if err != nil {
+		return err
+	}
+	return probeHealthAt(cfg.HTTPAddr, healthcheckTimeout)
+}
+
+func probeHealthAt(addr string, timeout time.Duration) error {
+	host, port, err := net.SplitHostPort(addr)
+	if err != nil {
+		return fmt.Errorf("listen address %q: %w", addr, err)
+	}
+	if host == "" || host == "0.0.0.0" || host == "::" {
+		host = "127.0.0.1"
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), timeout)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "http://"+net.JoinHostPort(host, port)+"/healthz", nil)
+	if err != nil {
+		return err
+	}
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return fmt.Errorf("status %d", resp.StatusCode)
+	}
+	return nil
 }
 
 // startError carries the log message of the step that failed, so main logs
@@ -288,19 +337,33 @@ func run(log *slog.Logger, configPath string, mcpMode bool) error {
 		apiServer.Metrics = learningmetrics.New(appDB, cfg.Workspace.ID, cfg.Metrics)
 	}
 	var startFn func(context.Context, string) error
+	var attempts investigation.Store
+	if appDB != nil {
+		if attempts, err = runtime.InvestigationStore(cfg, appDB); err != nil {
+			return fail("investigation store", err)
+		}
+	}
 	if appDB != nil && !cfg.Switches.PauseIntake {
-		starter := workflows.AttemptStarter{Store: runtime.NewInvestigationStore(cfg, appDB)}
+		starter := workflows.AttemptStarter{Store: attempts}
 		startFn = starter.StartInvestigation
 	}
 	apiServer.StartGap = startFn
 	temporalCfg := workflows.TemporalFromLookup(os.Getenv)
 	if temporalCfg.Address != "" && appDB != nil {
-		temporalClient, err := workflows.Dial(temporalCfg)
+		// Lazy: only reviewer actions need Temporal, so an outage must not stop
+		// factoryd from starting (a restart, scale-up or serverless cold start
+		// would otherwise take down search and intake too). The connection is
+		// made on first use, and a reviewer call fails until Temporal answers.
+		temporalOpts, err := temporalCfg.Options()
+		if err != nil {
+			return fail("temporal", err)
+		}
+		temporalClient, err := client.NewLazyClient(temporalOpts)
 		if err != nil {
 			return fail("temporal", err)
 		}
 		defer temporalClient.Close()
-		apiServer.Reviews = runtime.NewReviews(temporalClient, cfg, appDB)
+		apiServer.Reviews = runtime.NewReviews(temporalClient, attempts)
 	}
 
 	var remote *remoteMCP

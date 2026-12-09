@@ -939,6 +939,15 @@ type fileConfig struct {
 	Notifications        Notifications   `yaml:"notifications"`
 }
 
+// portAddr turns the PORT variable that Cloud Run, Knative and similar
+// platforms inject into a listen address. An empty value gives "".
+func portAddr(port string) string {
+	if port == "" {
+		return ""
+	}
+	return ":" + port
+}
+
 // Lookup reads an environment variable. Tests replace it.
 type Lookup func(string) string
 
@@ -1008,6 +1017,28 @@ func (c *Config) ApplyWorkerDatabaseDefaults() {
 	}
 }
 
+// readConfigSource returns the YAML config bytes: the file at path, or the
+// inline AKF_CONFIG_YAML document for platforms that cannot mount a file
+// (App Runner, ECS without a volume). Setting both is an error, so the source
+// of a setting is never ambiguous. Neither gives nil.
+func readConfigSource(path string, lookup Lookup) ([]byte, error) {
+	inline := lookup("AKF_CONFIG_YAML")
+	switch {
+	case path != "" && inline != "":
+		return nil, errors.New("set a config file or AKF_CONFIG_YAML, not both")
+	case inline != "":
+		return []byte(inline), nil
+	case path != "":
+		raw, err := os.ReadFile(path) // #nosec G304 -- path is the operator config file, not request input
+		if err != nil {
+			return nil, fmt.Errorf("read config: %w", err)
+		}
+		return raw, nil
+	default:
+		return nil, nil
+	}
+}
+
 // Load reads an optional YAML file and applies environment overrides.
 // DevTokens are ignored unless AKF_DEV is 1, true, or yes.
 func Load(path string, lookup Lookup) (Config, error) {
@@ -1015,11 +1046,11 @@ func Load(path string, lookup Lookup) (Config, error) {
 		lookup = os.Getenv
 	}
 	var file fileConfig
-	if path != "" {
-		raw, err := os.ReadFile(path) // #nosec G304 -- path is the operator config file, not request input
-		if err != nil {
-			return Config{}, fmt.Errorf("read config: %w", err)
-		}
+	raw, err := readConfigSource(path, lookup)
+	if err != nil {
+		return Config{}, err
+	}
+	if raw != nil {
 		// Unknown keys fail so a misspelled setting is not silently ignored.
 		dec := yaml.NewDecoder(bytes.NewReader(raw))
 		dec.KnownFields(true)
@@ -1056,7 +1087,7 @@ func Load(path string, lookup Lookup) (Config, error) {
 	}
 	cfg := Config{
 		Switches:             switches,
-		HTTPAddr:             firstNonEmpty(lookup("AKF_HTTP_ADDR"), file.HTTPAddr, ":8080"),
+		HTTPAddr:             firstNonEmpty(lookup("AKF_HTTP_ADDR"), portAddr(lookup("PORT")), file.HTTPAddr, ":8080"),
 		DatabaseURL:          firstNonEmpty(lookup("AKF_DATABASE_URL"), file.DatabaseURL),
 		InstallerDatabaseURL: firstNonEmpty(lookup("AKF_INSTALLER_DATABASE_URL"), file.InstallerDatabaseURL),
 		Database:             database,

@@ -307,7 +307,10 @@ func (rm *Remote) handle(w *recorder, req *http.Request, st *reqState) {
 	}
 	ctx, cancel := context.WithTimeout(req.Context(), rm.timeout)
 	defer cancel()
-	_ = http.NewResponseController(w).SetReadDeadline(rm.now().Add(rm.timeout))
+	// Socket deadlines use the wall clock, never the injectable rm.now.
+	if err := http.NewResponseController(w).SetReadDeadline(time.Now().Add(rm.timeout)); err != nil && !errors.Is(err, http.ErrNotSupported) {
+		rm.log.Warn("mcp read deadline not set", "request_id", st.id, "error", err)
+	}
 	body, err := io.ReadAll(http.MaxBytesReader(w, req.Body, rm.maxBytes))
 	var tooLarge *http.MaxBytesError
 	switch {
@@ -325,19 +328,9 @@ func (rm *Remote) handle(w *recorder, req *http.Request, st *reqState) {
 	}
 	st.rpc, st.tool = call.method, call.tool
 	if call.counted {
+		// In-flight gates are taken before the quota is charged: a call
+		// refused as busy must not spend the caller's tokens.
 		key := verified.Principal.RateKey()
-		if wait, ok := rm.limit.Allow(key); !ok {
-			w.Header().Set("Retry-After", strconv.Itoa(ratelimit.RetryAfterSeconds(wait)))
-			rm.deny(w, st, http.StatusTooManyRequests, "rate_limited", "rate_limited", "the tool call quota is exhausted")
-			return
-		}
-		if rm.sharedLimit != nil {
-			if wait, ok := rm.sharedLimit.Allow(key); !ok {
-				w.Header().Set("Retry-After", strconv.Itoa(ratelimit.RetryAfterSeconds(wait)))
-				rm.deny(w, st, http.StatusTooManyRequests, "rate_limited", "rate_limited", "the request quota for this credential is exhausted")
-				return
-			}
-		}
 		release, ok := rm.inflight.Acquire(key)
 		if !ok {
 			w.Header().Set("Retry-After", "1")
@@ -353,6 +346,18 @@ func (rm *Remote) handle(w *recorder, req *http.Request, st *reqState) {
 				return
 			}
 			defer releaseShared()
+		}
+		if wait, ok := rm.limit.Allow(key); !ok {
+			w.Header().Set("Retry-After", strconv.Itoa(ratelimit.RetryAfterSeconds(wait)))
+			rm.deny(w, st, http.StatusTooManyRequests, "rate_limited", "rate_limited", "the tool call quota is exhausted")
+			return
+		}
+		if rm.sharedLimit != nil {
+			if wait, ok := rm.sharedLimit.Allow(key); !ok {
+				w.Header().Set("Retry-After", strconv.Itoa(ratelimit.RetryAfterSeconds(wait)))
+				rm.deny(w, st, http.StatusTooManyRequests, "rate_limited", "rate_limited", "the request quota for this credential is exhausted")
+				return
+			}
 		}
 	}
 	req.Body = io.NopCloser(bytes.NewReader(body))

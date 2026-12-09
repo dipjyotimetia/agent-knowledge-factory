@@ -148,7 +148,11 @@ func newGapsReport() *cobra.Command {
 			}
 			if !cfg.Switches.PauseIntake {
 				if cfg.Workspace.ID == id {
-					starter := workflows.AttemptStarter{Store: runtime.NewInvestigationStore(cfg, svc.DB)}
+					store, err := runtime.InvestigationStore(cfg, svc.DB)
+					if err != nil {
+						return err
+					}
+					starter := workflows.AttemptStarter{Store: store}
 					if err = starter.StartInvestigation(cmd.Context(), target); err != nil {
 						return err
 					}

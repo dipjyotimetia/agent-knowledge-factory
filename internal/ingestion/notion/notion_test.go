@@ -454,3 +454,14 @@ const notionToggleChildren = `{
   "type": "block",
   "block": {}
 }`
+
+func TestNewConnectorRejectsEmptyRoots(t *testing.T) {
+	for _, tracked := range []bool{false, true} {
+		_, err := notion.NewConnector(notion.ConnectorConfig{
+			SourceID: "wiki", BaseURL: "https://api.notion.com", Hosts: []string{"api.notion.com"}, Tracked: tracked,
+		})
+		if !errors.Is(err, ingestion.ErrNotAllowlisted) {
+			t.Fatalf("tracked=%v: err = %v, want ErrNotAllowlisted", tracked, err)
+		}
+	}
+}

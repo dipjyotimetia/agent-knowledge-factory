@@ -22,7 +22,7 @@ func TestOpenAIRetryAfterAndMalformedReplies(t *testing.T) {
 		_, err := provider.Complete(t.Context(), model.Request{System: "s", User: "u", MaxTokens: 10})
 		return err
 	}
-	for header, want := range map[string]time.Duration{"45": 45 * time.Second, "": 0, "soon": 0, "-3": 0, "99999": 10 * time.Minute} {
+	for header, want := range map[string]time.Duration{"45": 45 * time.Second, "": 0, "soon": 0, "-3": 0, "99999": 10 * time.Minute, "9223372036854775807": 10 * time.Minute} {
 		reply = func(w http.ResponseWriter) {
 			if header != "" {
 				w.Header().Set("Retry-After", header)

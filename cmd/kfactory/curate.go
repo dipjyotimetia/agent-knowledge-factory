@@ -41,7 +41,10 @@ func newCurate() *cobra.Command {
 				return err
 			}
 			defer db.Close()
-			store := runtime.NewInvestigationStore(cfg, db)
+			store, err := runtime.InvestigationStore(cfg, db)
+			if err != nil {
+				return err
+			}
 			if resumeID != "" {
 				temporalClient, err := workflows.Dial(workflows.TemporalFromLookup(os.Getenv))
 				if err != nil {

@@ -11,6 +11,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -143,7 +144,7 @@ func (r Rule) Validate() error {
 		if pattern == "" {
 			return fmt.Errorf("extractor %s needs %s", r.ID, name)
 		}
-		re, err := regexp.Compile(pattern)
+		re, err := rulePattern(pattern)
 		if err != nil {
 			return fmt.Errorf("extractor %s %s: %w", r.ID, name, err)
 		}
@@ -158,6 +159,27 @@ func (r Rule) Validate() error {
 }
 
 var skillSlugRE = regexp.MustCompile(`^[a-z0-9]+(?:-[a-z0-9]+){0,7}$`)
+
+// rulePatterns caches compiled rule patterns by source text. Rules are plain
+// values built from configuration, copied into every Request, so the cache
+// is keyed by pattern rather than held on the Rule: each configured pattern
+// is compiled once per process. Only patterns that compile are stored, and
+// the set is bounded by the configured rules.
+var rulePatterns sync.Map // string -> *regexp.Regexp
+
+// rulePattern returns the compiled form of a rule pattern. A *regexp.Regexp
+// is safe for concurrent use.
+func rulePattern(pattern string) (*regexp.Regexp, error) {
+	if re, ok := rulePatterns.Load(pattern); ok {
+		return re.(*regexp.Regexp), nil
+	}
+	re, err := regexp.Compile(pattern)
+	if err != nil {
+		return nil, err
+	}
+	actual, _ := rulePatterns.LoadOrStore(pattern, re)
+	return actual.(*regexp.Regexp), nil
+}
 
 // RulesByName resolves configured rule ids. An empty list is not an error.
 func RulesByName(names []string) ([]Rule, error) {
@@ -463,11 +485,11 @@ func tokenGrounded(content, replacement string) bool {
 }
 
 func applyRule(rule Rule, req Request, authoritative []Evidence, prop *Proposal) (string, error) {
-	evidenceRE, err := regexp.Compile(rule.EvidencePattern)
+	evidenceRE, err := rulePattern(rule.EvidencePattern)
 	if err != nil {
 		return "", err
 	}
-	knowledgeRE, err := regexp.Compile(rule.KnowledgePattern)
+	knowledgeRE, err := rulePattern(rule.KnowledgePattern)
 	if err != nil {
 		return "", err
 	}
@@ -628,7 +650,7 @@ func createSkill(prop *Proposal, req Request) error {
 		if rule.SkillSlug == "" {
 			continue
 		}
-		re, err := regexp.Compile(rule.EvidencePattern)
+		re, err := rulePattern(rule.EvidencePattern)
 		if err != nil {
 			return err
 		}

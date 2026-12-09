@@ -13,6 +13,7 @@ import (
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/auth"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/config"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/metrics/telemetry"
+	"github.com/dipjyotimetia/agent-knowledge-factory/internal/ratelimit"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/retrieval"
 )
 
@@ -64,5 +65,33 @@ func TestRouteLabelSurvivesTheTimeoutWrapper(t *testing.T) {
 	handler.ServeHTTP(rec, req)
 	if got := telemetry.HTTPRequests.Value("GET /v1/workspace", "GET", class(rec.Code)); got < 1 {
 		t.Fatalf("route label lost under the timeout wrapper: status %d, labelled count %d", rec.Code, got)
+	}
+}
+
+// A request that timed out keeps its in-flight slot until its handler really
+// returns: TimeoutHandler answers on time but leaves the handler running.
+func TestTimedOutRequestHoldsInFlightSlot(t *testing.T) {
+	token := "inflight-token-0123456789abcdef"
+	authn, err := auth.New([]config.Token{{Token: token, WorkspaceID: "ws", Role: "agent", ActorID: "agent-a"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv := New(nil, nil, nil, authn)
+	srv.SetRetrieval(slowRetrieval{delay: 500 * time.Millisecond})
+	srv.requestTimeout = 20 * time.Millisecond
+	srv.inflight = ratelimit.NewGate(1)
+	handler := srv.Handler()
+	do := func() *httptest.ResponseRecorder {
+		req := httptest.NewRequest(http.MethodGet, "/v1/search?q=x", nil)
+		req.Header.Set("Authorization", "Bearer "+token)
+		rec := httptest.NewRecorder()
+		handler.ServeHTTP(rec, req)
+		return rec
+	}
+	if rec := do(); rec.Code != http.StatusServiceUnavailable {
+		t.Fatalf("first: %d %s", rec.Code, rec.Body)
+	}
+	if rec := do(); rec.Code != http.StatusTooManyRequests {
+		t.Fatalf("second request while the first handler still runs: %d %s", rec.Code, rec.Body)
 	}
 }

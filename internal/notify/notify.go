@@ -46,6 +46,8 @@ const (
 	fanOutWindow     = 7 * 24 * time.Hour
 	retainWindow     = 30 * 24 * time.Hour
 	requestTimeout   = 10 * time.Second
+	// recordTimeout bounds the detached write of a delivery outcome.
+	recordTimeout = 5 * time.Second
 )
 
 // Payload is the JSON body of a notification.
@@ -136,7 +138,10 @@ func (d *Deliverer) Run(ctx context.Context) {
 	defer ticker.Stop()
 	for {
 		if _, err := d.Tick(ctx); err != nil && ctx.Err() == nil {
-			d.Log.Warn("release notifications", "error_type", fmt.Sprintf("%T", err))
+			// Tick errors come from the database or ctx only: delivery
+			// failures are reduced to fixed reasons, so no webhook URL,
+			// header or secret reaches err.
+			d.Log.Warn("release notifications", "err", err)
 		}
 		select {
 		case <-ctx.Done():
@@ -210,7 +215,13 @@ func (d *Deliverer) Tick(ctx context.Context) (int, error) {
 			break
 		}
 		status, reason := d.deliver(ctx, byName[c.subscriber], c.payload)
-		if err := d.record(ctx, c, status, reason); err != nil {
+		// The POST already happened: record its outcome even if ctx was
+		// cancelled meanwhile, so a delivered webhook is not sent again
+		// after the claim lease expires.
+		rctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), recordTimeout)
+		err := d.record(rctx, c, status, reason)
+		cancel()
+		if err != nil {
 			errs = append(errs, fmt.Errorf("record notification delivery: %w", err))
 		}
 	}

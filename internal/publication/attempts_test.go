@@ -186,6 +186,29 @@ func TestDeadlineRunRecordsItsResult(t *testing.T) {
 	}
 }
 
+// A run cut short by worker shutdown (the caller's context cancelled) goes
+// back to the queue without spending an attempt, even on its last one.
+func TestShutdownRunIsRequeuedWithoutSpendingAnAttempt(t *testing.T) {
+	waitForCancel := func(ctx context.Context) error {
+		<-ctx.Done()
+		return ctx.Err()
+	}
+	for _, maxAttempts := range []int{2, 1} {
+		svc, _ := newAttemptService(t, "shutdown-", maxAttempts, waitForCancel)
+		run, cancel := context.WithCancel(t.Context())
+		time.AfterFunc(200*time.Millisecond, cancel)
+		ok, err := svc.Process(run)
+		cancel()
+		if !ok || !errors.Is(err, context.Canceled) {
+			t.Fatalf("max %d: ok=%v err=%v", maxAttempts, ok, err)
+		}
+		state, attempts, _, reason := publicationRow(t, svc.DB, svc.Workspace)
+		if state != "queued" || reason != "worker-shutdown" || attempts != 0 {
+			t.Fatalf("max %d: state=%s reason=%s attempts=%d", maxAttempts, state, reason, attempts)
+		}
+	}
+}
+
 // When the lease lapsed but no other worker reclaimed the operation, the
 // retry-exhausted rejection still commits. When another worker did reclaim it
 // (the lease token moved on), the stale worker's write is refused.

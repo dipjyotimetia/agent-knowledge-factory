@@ -79,3 +79,21 @@ func TestPathPrefixMatchesWholeSegments(t *testing.T) {
 		}
 	}
 }
+
+// A rule pattern is compiled once and shared; a bad pattern is not cached.
+func TestRulePatternCompilesOnce(t *testing.T) {
+	a, err := rulePattern(`id: (\w+) cached-once`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, err := rulePattern(`id: (\w+) cached-once`)
+	if err != nil || a != b {
+		t.Fatalf("pattern recompiled: %p %p %v", a, b, err)
+	}
+	if _, err := rulePattern(`(unclosed`); err == nil {
+		t.Fatal("bad pattern compiled")
+	}
+	if _, ok := rulePatterns.Load(`(unclosed`); ok {
+		t.Fatal("bad pattern cached")
+	}
+}

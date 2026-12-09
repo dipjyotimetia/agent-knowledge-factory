@@ -49,16 +49,21 @@ func NewAppToken(creds AppCredentials) *AppToken {
 }
 
 // Token returns a cached installation token, minting a new one when it is
-// within a minute of expiry. Concurrent callers share one mint.
+// within a minute of expiry. Concurrent callers share one mint. The mint runs
+// detached from any one caller's cancellation, bounded by GitHubTimeout, so a
+// cancelled leader does not fail the callers waiting on it; each caller stops
+// waiting when its own ctx ends.
 func (a *AppToken) Token(ctx context.Context) (string, error) {
 	if token, ok := a.cached(); ok {
 		return token, nil
 	}
-	value, err, _ := a.group.Do("mint", func() (any, error) {
+	ch := a.group.DoChan("mint", func() (any, error) {
 		if token, ok := a.cached(); ok {
 			return token, nil
 		}
-		token, exp, err := a.mint(ctx, a.now())
+		mctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), GitHubTimeout())
+		defer cancel()
+		token, exp, err := a.mint(mctx, a.now())
 		if err != nil {
 			return nil, err
 		}
@@ -68,11 +73,16 @@ func (a *AppToken) Token(ctx context.Context) (string, error) {
 		a.mu.Unlock()
 		return token, nil
 	})
-	if err != nil {
-		return "", err
+	select {
+	case <-ctx.Done():
+		return "", ctx.Err()
+	case res := <-ch:
+		if res.Err != nil {
+			return "", res.Err
+		}
+		token, _ := res.Val.(string)
+		return token, nil
 	}
-	token, _ := value.(string)
-	return token, nil
 }
 
 func (a *AppToken) cached() (string, bool) {

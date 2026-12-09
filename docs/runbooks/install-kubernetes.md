@@ -1,6 +1,6 @@
 # Install on Kubernetes
 
-This runbook installs one workspace with the Helm chart in `deployments/helm/akf` and ends when an agent can search it. One release serves one workspace ([one process per workspace](one-workspace.md)). Upgrades are in the [upgrade runbook](upgrade.md).
+This runbook installs one workspace with the Helm chart in `deployments/helm/akf` and ends when an agent can search it. One release serves one workspace ([one process per workspace](one-workspace.md)). Upgrades are in the [upgrade runbook](upgrade.md), and running the install afterwards (scaling, rollouts, secret rotation, diagnosing pods) in [Kubernetes operations](kubernetes-operations.md). Temporal is in [Temporal](temporal.md).
 
 The chart installs a `factoryd` Deployment and Service, a `factory-worker` Deployment, a ConfigMap, and a pre-install and pre-upgrade Job that runs `kfactory init` with the installer database role. It does not install PostgreSQL, Temporal or a secret manager, and it holds no secret values.
 
@@ -139,7 +139,7 @@ kubectl -n akf get pods -l app.kubernetes.io/instance=akf
 kubectl -n akf logs deploy/akf-worker
 ```
 
-factoryd is ready when PostgreSQL answers. factoryd also dials Temporal at start and exits if it cannot; Kubernetes restarts it. The worker is ready only after it has reached PostgreSQL, a compliant ruleset and Temporal, and logs `dependency not ready; retrying` with the dependency's name until then ([worker startup](../operations-guide.md#worker-startup-and-replicas)). If the migration job fails, read its log with `kubectl -n akf logs job/akf-migrate`; Helm keeps a failed job.
+factoryd is ready when PostgreSQL answers. It connects to Temporal on first use, so it serves search, context and intake while Temporal is down; reviewer actions fail until Temporal answers. The worker is ready only after it has reached PostgreSQL, a compliant ruleset and Temporal, and logs `dependency not ready; retrying` with the dependency's name until then ([worker startup](../operations-guide.md#worker-startup-and-replicas)). If the migration job fails, read its log with `kubectl -n akf logs job/akf-migrate`; Helm keeps a failed job.
 
 ## 5. Publish the first release
 
@@ -165,6 +165,10 @@ curl --fail -s -H "Authorization: Bearer <agent token>" 'http://127.0.0.1:8080/v
 ```
 
 A result lists items of the active release. Agents connect over the HTTP API, stdio MCP or remote MCP ([remote MCP runbook](remote-mcp.md)).
+
+## Try it on kind
+
+`deployments/kind/e2e.sh` runs the whole install on a local [kind](https://kind.sigs.k8s.io) cluster with throwaway PostgreSQL and Temporal, and needs no GitHub App: it builds the image, installs the chart with `deployments/kind/values-e2e.yaml`, checks the API through the Service, upgrades, restarts factoryd without dropping a request and checks that both processes stop on SIGTERM inside their grace period. CI runs it on every pull request (`kind-e2e` in `.github/workflows/ci.yml`). Set `KEEP_CLUSTER=1` to keep the cluster for exploration. The worker there runs with `AKF_DEV=1` to skip the branch-ruleset check; do not copy that to a real install.
 
 ## Uninstall
 

@@ -37,6 +37,13 @@ func Cancelled(err error) bool {
 	return errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded)
 }
 
+// CancelledFailure is the answer to a request whose context ended (the client
+// went away or its deadline passed) before the store answered. It is not a
+// store failure: transports neither log it as an error nor report it as one.
+func CancelledFailure() Failure {
+	return Failure{Status: http.StatusServiceUnavailable, Code: CodeCancelled, Message: "the request was cancelled", RetryAfter: "1"}
+}
+
 // Gap classifies a gap-report error. An invalid report (a
 // *domain.ReportError) carries a field and a reason, so each transport renders
 // it itself and Gap reports false for it.
@@ -56,8 +63,7 @@ func Gap(err error) (Failure, bool) {
 	return Failure{}, false
 }
 
-// Feedback classifies a feedback error. A cancelled request is not
-// classified: the HTTP API answers it as a store failure.
+// Feedback classifies a feedback error.
 func Feedback(err error) (Failure, bool) {
 	var input *feedback.InputError
 	switch {
@@ -71,6 +77,8 @@ func Feedback(err error) (Failure, bool) {
 		return Failure{Status: http.StatusNotFound, Code: "not_found", Message: "feedback not found"}, true
 	case errors.Is(err, feedback.ErrForbidden):
 		return Failure{Status: http.StatusForbidden, Code: "forbidden", Message: "this credential may not do that"}, true
+	case Cancelled(err):
+		return Failure{Status: http.StatusServiceUnavailable, Code: CodeCancelled, Message: "the request was cancelled; retry with the same idempotency key", RetryAfter: "1"}, true
 	}
 	return Failure{}, false
 }

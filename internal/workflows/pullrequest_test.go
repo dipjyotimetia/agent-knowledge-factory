@@ -9,7 +9,9 @@ import (
 	"unicode/utf8"
 
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/curator"
+	"github.com/dipjyotimetia/agent-knowledge-factory/internal/ingestion"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/model"
+	"github.com/dipjyotimetia/agent-knowledge-factory/internal/publication"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/publish"
 	"go.temporal.io/sdk/temporal"
 )
@@ -97,6 +99,8 @@ func TestPermissionDeniedReadsTypedStatus(t *testing.T) {
 		{&model.StatusError{Status: 500}, false},
 		{fmt.Errorf("open: %w", &publish.HTTPError{Method: "POST", Status: 403}), true},
 		{&publish.HTTPError{Method: "GET", Status: 404}, false},
+		{fmt.Errorf("load evidence: %w", ingestion.MapStatus("contents", 403)), true},
+		{ingestion.MapStatus("contents", 500), false},
 		{errors.New("github installation token: 403"), true},
 		{errors.New("load evidence: contents: status 403: unauthorized"), true},
 		{errors.New("database unavailable"), false},
@@ -126,5 +130,21 @@ func TestActivityRetryWindow(t *testing.T) {
 	}
 	if steps < time.Minute {
 		t.Fatalf("step retry window = %s", steps)
+	}
+}
+
+// With findings in several files the reported rule is the first file's in
+// path order, the same on every run.
+func TestScanPullRequestReportsRuleInPathOrder(t *testing.T) {
+	files := map[string]string{
+		"a.md": "-----BEGIN " + "RSA PRIVATE KEY-----",
+		"m.md": "plain text",
+		"z.md": "AKIA" + strings.Repeat("Q", 16),
+	}
+	for range 20 {
+		err := scanPullRequest("title", "body", files)
+		if !errors.Is(err, publication.ErrRejected) || !strings.HasSuffix(err.Error(), ": private-key") {
+			t.Fatalf("scanPullRequest = %v, want the private-key rule", err)
+		}
 	}
 }

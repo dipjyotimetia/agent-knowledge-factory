@@ -257,3 +257,25 @@ probes unless the probe names one. Call with (dict "probe" $p "scheme" "HTTP").
 {{- end }}
 {{- toYaml $p }}
 {{- end }}
+
+{{/*
+Plain environment variables: the shared extraEnv, then the workload's own.
+Call with (dict "root" . "env" .Values.worker.extraEnv).
+*/}}
+{{- define "akf.extraEnv" -}}
+{{- with concat (.root.Values.extraEnv | default list) (.env | default list) }}
+{{- toYaml . }}
+{{- end }}
+{{- end }}
+
+{{/* The writable /tmp volume. Call with the workload's tmp values. */}}
+{{- define "akf.tmpVolume" -}}
+- name: tmp
+  emptyDir:
+    {{- with .medium }}
+    medium: {{ . }}
+    {{- end }}
+    {{- with .sizeLimit }}
+    sizeLimit: {{ . }}
+    {{- end }}
+{{- end }}

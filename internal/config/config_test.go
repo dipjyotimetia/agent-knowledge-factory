@@ -700,3 +700,65 @@ func TestLoadSwitches(t *testing.T) {
 		}
 	}
 }
+
+func TestListenAddressHonoursPort(t *testing.T) {
+	env := func(vals map[string]string) Lookup {
+		return func(k string) string { return vals[k] }
+	}
+	cases := []struct {
+		name string
+		env  map[string]string
+		want string
+	}{
+		{"default", nil, ":8080"},
+		{"platform port", map[string]string{"PORT": "9090"}, ":9090"},
+		{"explicit address wins", map[string]string{"PORT": "9090", "AKF_HTTP_ADDR": "127.0.0.1:7000"}, "127.0.0.1:7000"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			cfg, err := Load("", env(tc.env))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if cfg.HTTPAddr != tc.want {
+				t.Fatalf("HTTPAddr = %q, want %q", cfg.HTTPAddr, tc.want)
+			}
+		})
+	}
+}
+
+func TestInlineConfigYAML(t *testing.T) {
+	inline := "workspace:\n  workspace_id: inline-ws\nhttp_addr: \":7070\"\n"
+	cfg, err := Load("", func(k string) string {
+		if k == "AKF_CONFIG_YAML" {
+			return inline
+		}
+		return ""
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.Workspace.ID != "inline-ws" || cfg.HTTPAddr != ":7070" {
+		t.Fatalf("inline config not applied: workspace %q addr %q", cfg.Workspace.ID, cfg.HTTPAddr)
+	}
+	if _, err := Load("", func(k string) string {
+		if k == "AKF_CONFIG_YAML" {
+			return "no_such_key: 1\n"
+		}
+		return ""
+	}); err == nil {
+		t.Fatal("unknown key in AKF_CONFIG_YAML was accepted")
+	}
+	path := filepath.Join(t.TempDir(), "c.yaml")
+	if err := os.WriteFile(path, []byte(inline), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Load(path, func(k string) string {
+		if k == "AKF_CONFIG_YAML" {
+			return inline
+		}
+		return ""
+	}); err == nil || !strings.Contains(err.Error(), "not both") {
+		t.Fatalf("file and inline config together: err = %v", err)
+	}
+}

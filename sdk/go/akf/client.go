@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"net"
 	"net/http"
@@ -144,7 +145,7 @@ func New(opts Options) (*Client, error) {
 	hc := newHTTPClient(opts.HTTPClient, base, opts.Token, ua)
 	switch opts.Kind {
 	case "", KindMCP:
-		c.backend = &mcpBackend{base: base, http: hc, timeout: c.timeout}
+		c.backend = &mcpBackend{base: base, http: hc}
 	case KindREST:
 		c.backend = &restBackend{base: base, http: hc}
 	default:
@@ -200,10 +201,16 @@ func sleepContext(ctx context.Context, d time.Duration) error {
 // safe and the failure is transient.
 func (c *Client) call(ctx context.Context, op Op, idempotent bool, in, out any) error {
 	for attempt := 0; ; attempt++ {
+		// Each attempt decodes into a fresh value, so a failed attempt's
+		// partial result never leaks into out; out is set only on success.
+		var raw json.RawMessage
 		attemptCtx, cancel := context.WithTimeout(ctx, c.timeout)
-		err := c.backend.Call(attemptCtx, op, in, out)
+		err := c.backend.Call(attemptCtx, op, in, &raw)
 		cancel()
 		if err == nil {
+			if uerr := json.Unmarshal(raw, out); uerr != nil {
+				return &Error{Op: string(op), Code: "invalid_response", Message: "the response could not be decoded", cause: uerr}
+			}
 			return nil
 		}
 		if ctx.Err() != nil {

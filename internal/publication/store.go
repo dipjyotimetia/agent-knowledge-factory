@@ -6,8 +6,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"os"
-	"strconv"
 	"strings"
 	"time"
 
@@ -84,7 +82,8 @@ type Service struct {
 	// off, and a service with it off is unchanged.
 	Execution ExecutionGate
 	// MaxAttempts is how many transient failures finish an operation as
-	// rejected. Zero reads AKF_PUBLICATION_MAX_ATTEMPTS, default 20.
+	// rejected. Zero is the default, 20. Production wiring reads it from
+	// AKF_PUBLICATION_MAX_ATTEMPTS (runtime.NewPublication).
 	MaxAttempts int
 	// NotifyReleases writes a release notification outbox row in the
 	// promotion transaction (notify.go). Off unless notifications are
@@ -93,8 +92,9 @@ type Service struct {
 	// AllowURIPrefixChange lets a release change the bundle's
 	// x-akf-uri-prefix against the baseline. Off, such a release is rejected
 	// (uri-prefix-changed): a new prefix renames every item, which breaks the
-	// URI keys of feedback and experience links. AKF_ALLOW_URI_PREFIX_CHANGE=1
-	// turns it on for one deployment.
+	// URI keys of feedback and experience links. Production wiring sets it
+	// from AKF_ALLOW_URI_PREFIX_CHANGE (runtime.NewPublication) for one
+	// deployment.
 	AllowURIPrefixChange bool
 
 	hooks testHooks
@@ -322,23 +322,34 @@ func (s *Service) finish(ctx context.Context, op operation, state, reason string
 	})
 }
 
-func (s *Service) allowURIPrefixChange() bool {
-	return s.AllowURIPrefixChange || os.Getenv("AKF_ALLOW_URI_PREFIX_CHANGE") == "1"
-}
+// defaultMaxAttempts is the transient-failure budget of an operation when
+// Service.MaxAttempts is zero.
+const defaultMaxAttempts = 20
 
 func (s *Service) maxAttempts() int {
 	if s.MaxAttempts > 0 {
 		return s.MaxAttempts
 	}
-	raw := os.Getenv("AKF_PUBLICATION_MAX_ATTEMPTS")
-	if raw == "" {
-		return 20
-	}
-	n, err := strconv.Atoi(raw)
-	if err != nil || n < 1 {
-		return 20
-	}
-	return n
+	return defaultMaxAttempts
+}
+
+// finishRequeue returns an operation interrupted by its caller (a worker
+// shutdown) to the queue at once and gives back the attempt its claim
+// counted. It moves no pointer.
+func (s *Service) finishRequeue(ctx context.Context, op operation, reason string) error {
+	return s.DB.WithWorkspace(ctx, s.Workspace, func(ctx context.Context, tx pgx.Tx) error {
+		if err := s.lockFinish(ctx, tx, op); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(ctx, `UPDATE publication_operations SET state='queued',lease_until=NULL,
+            attempts=GREATEST(attempts-1, 0),available_at=now()
+            WHERE workspace_id=$1 AND id=$2`, s.Workspace, op.id); err != nil {
+			return err
+		}
+		_, err := audit.Append(ctx, tx, s.Workspace, audit.Event{Actor: "publication", Action: "publication-queued", ObjectID: op.id, ObjectType: "publication",
+			Details: map[string]any{"reason": reason}})
+		return err
+	})
 }
 
 // finishRetry requeues a transient failure. The wait doubles from 15s and

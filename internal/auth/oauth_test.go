@@ -259,11 +259,21 @@ func Test37E_KeyRotationAndBoundedRefresh(t *testing.T) {
 	if iss.Hits.Load() > 3 {
 		t.Fatalf("unknown kids caused %d fetches", iss.Hits.Load())
 	}
-	// Remove k1: after the TTL the refreshed set no longer holds it.
+	// Remove k1: after the TTL the refreshed set no longer holds it. The
+	// first token past the TTL is checked against the cached set (within
+	// MaxStale) while one refresh runs in the background; once it lands the
+	// retired key stops verifying.
 	iss.Unpublish("k1")
 	clk.advance(11 * time.Minute)
-	if _, err := v.VerifyBearer(ctx, iss.Token("agent-a", "knowledge:read")); reason(err) != "unknown_key" {
-		t.Fatalf("retired key still verifies: %v", err)
+	for deadline := time.Now().Add(5 * time.Second); ; {
+		_, err := v.VerifyBearer(ctx, iss.Token("agent-a", "knowledge:read"))
+		if reason(err) == "unknown_key" {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("retired key still verifies after the refresh: %v", err)
+		}
+		time.Sleep(10 * time.Millisecond)
 	}
 	// A token with no kid is refused rather than tried against every key.
 	c := iss.Claims("agent-a", "knowledge:read")

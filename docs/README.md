@@ -19,6 +19,9 @@ The [codebase map](codebase-map.md) gives one line per package.
 Setting up and running a workspace:
 
 - [Install on Kubernetes](runbooks/install-kubernetes.md)
+- [Run on a serverless container platform](runbooks/install-serverless.md)
+- [Kubernetes operations](runbooks/kubernetes-operations.md)
+- [Temporal](runbooks/temporal.md)
 - [Upgrade](runbooks/upgrade.md)
 - [Local development](runbooks/local-development.md)
 - [One process per workspace](runbooks/one-workspace.md)

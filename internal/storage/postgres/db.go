@@ -87,8 +87,13 @@ func OpenWith(ctx context.Context, databaseURL string, opts Options) (*DB, error
 
 type statementTimeoutKey struct{}
 
+// noStatementTimeout is the timeout workspaceTx receives for an explicit
+// WithStatementTimeout(ctx, 0): it sets statement_timeout to 0. A plain zero
+// timeout keeps the session's value.
+const noStatementTimeout time.Duration = -1
+
 // WithStatementTimeout overrides the pool statement timeout for one call.
-// Zero disables it.
+// Zero (or a negative value) disables it, whatever the session's value.
 func WithStatementTimeout(ctx context.Context, d time.Duration) context.Context {
 	return context.WithValue(ctx, statementTimeoutKey{}, d)
 }
@@ -132,7 +137,7 @@ func WithAuthzTags(ctx context.Context, tags []string) context.Context {
 // workspaceSettingsSQL sets every transaction-local setting a workspace
 // transaction needs in one round trip: the row-level security workspace, the
 // caller's source authorization tags and the statement timeout. An empty
-// timeout keeps the session's value.
+// timeout keeps the session's value; "0" disables it.
 const workspaceSettingsSQL = `SELECT set_config('akf.workspace_id', $1, true),
 	set_config('akf.authz_tags', $2, true),
 	set_config('statement_timeout', CASE WHEN $3::text = '' THEN current_setting('statement_timeout') ELSE $3::text END, true)`
@@ -152,8 +157,11 @@ func (db *DB) workspaceTx(ctx context.Context, opts pgx.TxOptions, workspaceID s
 	if t, ok := ctx.Value(authzTagsKey{}).([]string); ok {
 		tags = strings.Join(t, ",")
 	}
-	if timeout > 0 {
+	switch {
+	case timeout > 0:
 		ms = strconv.FormatInt(timeout.Milliseconds(), 10)
+	case timeout == noStatementTimeout:
+		ms = "0"
 	}
 	if _, err := tx.Exec(ctx, workspaceSettingsSQL, workspaceID, tags, ms); err != nil {
 		return fmt.Errorf("set workspace: %w", err)
@@ -188,6 +196,9 @@ func rollbackDetached(ctx context.Context, tx pgx.Tx) {
 // statementTimeout is the pool's statement timeout, or the context override.
 func (db *DB) statementTimeout(ctx context.Context) time.Duration {
 	if override, ok := ctx.Value(statementTimeoutKey{}).(time.Duration); ok {
+		if override <= 0 {
+			return noStatementTimeout
+		}
 		return override
 	}
 	return db.StatementTimeout

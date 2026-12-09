@@ -59,10 +59,12 @@ type keySet struct {
 	minRefresh time.Duration
 	maxStale   time.Duration
 
-	// refreshMu serializes fetches (one in flight, the rest wait and reuse its
-	// result). mu guards the cache and is never held across the HTTP call, so
-	// a token whose key is cached and fresh never waits for a fetch.
-	refreshMu   sync.Mutex
+	// flightMu guards flight, the done channel of the one fetch in flight;
+	// later callers join it instead of starting another. mu guards the cache
+	// and is never held across the HTTP call, so a token whose key is cached
+	// never waits for a fetch.
+	flightMu    sync.Mutex
+	flight      chan struct{}
 	mu          sync.RWMutex
 	keys        map[string]cachedKey
 	fetchedAt   time.Time
@@ -89,13 +91,28 @@ func (k *keySet) lookup(ctx context.Context, kid string) (crypto.PublicKey, stri
 	}
 	now := k.now()
 	k.mu.RLock()
-	fresh := !k.fetchedAt.IsZero() && now.Sub(k.fetchedAt) < k.ttl
+	fetchedAt := k.fetchedAt
+	fresh := !fetchedAt.IsZero() && now.Sub(fetchedAt) < k.ttl
 	key, ok := k.keys[kid]
 	k.mu.RUnlock()
 	if ok && fresh {
 		return key.key, key.alg, nil
 	}
-	k.refresh(ctx, now)
+	if ok && now.Sub(fetchedAt) < k.maxStale {
+		// A known key past its TTL but within maxStale is served at once; the
+		// refresh runs in the background and this request does not wait on it.
+		k.startRefresh(ctx)
+		return key.key, key.alg, nil
+	}
+	// An unknown kid, or a key past maxStale, needs the fetch result. The
+	// wait honours ctx; the fetch itself is detached and still recorded.
+	if done := k.startRefresh(ctx); done != nil {
+		select {
+		case <-done:
+		case <-ctx.Done():
+			return nil, "", fmt.Errorf("%w: %w", errJWKSUnavailable, ctx.Err())
+		}
+	}
 	k.mu.RLock()
 	defer k.mu.RUnlock()
 	if key, ok := k.keys[kid]; ok && now.Sub(k.fetchedAt) < k.maxStale {
@@ -109,29 +126,42 @@ func (k *keySet) lookup(ctx context.Context, kid string) (crypto.PublicKey, stri
 
 var errJWKSUnavailable = errors.New("key set unavailable")
 
-// refresh fetches the key set unless one was attempted within minRefresh. Only
-// one fetch runs at a time: a caller that waited finds the attempt it needed
-// already recorded and returns. The cache lock is taken only to read the
-// throttle and to store the result, never during the request.
-func (k *keySet) refresh(ctx context.Context, now time.Time) {
-	k.refreshMu.Lock()
-	defer k.refreshMu.Unlock()
+// startRefresh starts a fetch unless one is in flight or one was attempted
+// within minRefresh. It returns a channel closed when the fetch in flight
+// finishes, or nil when throttled. The fetch is detached from the caller (it
+// keeps its own timeout), so a cancelled request cannot abort it unrecorded
+// and defeat the throttle.
+func (k *keySet) startRefresh(ctx context.Context) <-chan struct{} {
+	k.flightMu.Lock()
+	defer k.flightMu.Unlock()
+	if k.flight != nil {
+		return k.flight
+	}
+	now := k.now()
 	k.mu.RLock()
 	throttled := !k.lastAttempt.IsZero() && now.Sub(k.lastAttempt) < k.minRefresh
 	k.mu.RUnlock()
 	if throttled {
-		return
+		return nil
 	}
-	// The fetch is detached from the caller (it keeps its own timeout), so a
-	// cancelled request cannot abort it unrecorded and defeat the throttle.
-	keys, err := k.fetch(context.WithoutCancel(ctx))
-	k.mu.Lock()
-	defer k.mu.Unlock()
-	if err != nil {
-		k.lastAttempt, k.lastFailed = now, true
-		return
-	}
-	k.keys, k.fetchedAt, k.lastAttempt, k.lastFailed = keys, now, now, false
+	done := make(chan struct{})
+	k.flight = done
+	detached := context.WithoutCancel(ctx)
+	go func() {
+		keys, err := k.fetch(detached)
+		k.mu.Lock()
+		if err != nil {
+			k.lastAttempt, k.lastFailed = now, true
+		} else {
+			k.keys, k.fetchedAt, k.lastAttempt, k.lastFailed = keys, now, now, false
+		}
+		k.mu.Unlock()
+		k.flightMu.Lock()
+		k.flight = nil
+		k.flightMu.Unlock()
+		close(done)
+	}()
+	return done
 }
 
 func (k *keySet) fetch(ctx context.Context) (map[string]cachedKey, error) {

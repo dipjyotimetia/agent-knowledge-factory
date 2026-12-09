@@ -91,7 +91,8 @@ func retryAfter(header string, now time.Time) time.Duration {
 	}
 	var d time.Duration
 	if secs, err := strconv.Atoi(header); err == nil {
-		d = time.Duration(secs) * time.Second
+		// Clamp before multiplying: a huge value would overflow to negative.
+		d = time.Duration(min(max(secs, 0), int(maxRetryAfter/time.Second))) * time.Second
 	} else if at, err := http.ParseTime(header); err == nil {
 		d = at.Sub(now)
 	}

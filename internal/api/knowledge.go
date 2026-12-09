@@ -2,7 +2,6 @@ package api
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"net/http"
 	"strconv"
@@ -91,6 +90,9 @@ func (s *Server) getKnowledge(w http.ResponseWriter, r *http.Request) {
 		writeUnavailable(w)
 		return
 	}
+	if writeCancelled(w, err) {
+		return
+	}
 	if err != nil {
 		s.logError(r, "get knowledge", err)
 		writeError(w, http.StatusInternalServerError, "internal error")
@@ -155,14 +157,7 @@ func (s *Server) context(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var req retrieval.ContextRequest
-	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxContextBody))
-	dec.DisallowUnknownFields()
-	if err := dec.Decode(&req); err != nil {
-		if _, ok := errors.AsType[*http.MaxBytesError](err); ok {
-			writeCoded(w, http.StatusRequestEntityTooLarge, "payload_too_large", "request body is too large")
-			return
-		}
-		writeCoded(w, http.StatusBadRequest, "invalid_request", "request body is not a valid context request")
+	if !decodeStrictBody(w, r, &req, maxContextBody, "context request") {
 		return
 	}
 	bundle, err := s.retrieval.Context(r.Context(), principal.WorkspaceID, req)

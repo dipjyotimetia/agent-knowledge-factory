@@ -2,7 +2,6 @@ package api
 
 import (
 	"errors"
-	"io"
 	"net/http"
 	"regexp"
 
@@ -13,10 +12,9 @@ import (
 // sourceSignaturePattern is the only shape sources.SignEvent produces.
 var sourceSignaturePattern = regexp.MustCompile(`^sha256=[0-9a-f]{64}$`)
 
-func (s *Server) sourceWebhook(w http.ResponseWriter, r *http.Request) {
-	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 64<<10))
-	if err != nil {
-		writeError(w, http.StatusBadRequest, "body unreadable")
+func (s *Server) sourceWebhook(w http.ResponseWriter, r *http.Request, admit admitFunc) {
+	body, ok := readWebhookBody(w, r, 64<<10)
+	if !ok {
 		return
 	}
 	if s.SourceEvents == nil || s.SourceEvents.DB == nil {
@@ -39,6 +37,11 @@ func (s *Server) sourceWebhook(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusUnauthorized, "signature rejected")
 		return
 	}
+	release, ok := admit(w)
+	if !ok {
+		return
+	}
+	defer release()
 	result, err := s.SourceEvents.Accept(r.Context(), ws, r.PathValue("id"),
 		r.Header.Get("X-AKF-Timestamp"), r.Header.Get("X-AKF-Signature-256"), body)
 	switch {

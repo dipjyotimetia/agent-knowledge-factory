@@ -78,7 +78,7 @@ The [documentation index](docs/README.md) lists every guide and runbook by area.
 
 - [Codebase map](docs/codebase-map.md) for one line per package, and [AGENTS.md](AGENTS.md) for contributor and agent rules.
 - [Operations guide](docs/operations-guide.md) for environment variables, workspace setup, CLI commands, and HTTP endpoints.
-- [Install on Kubernetes](docs/runbooks/install-kubernetes.md) and [upgrade](docs/runbooks/upgrade.md) for the Helm chart in `deployments/helm/akf`.
+- [Install on Kubernetes](docs/runbooks/install-kubernetes.md) and [upgrade](docs/runbooks/upgrade.md) for the Helm chart in `deployments/helm/akf`; [serverless platforms](docs/runbooks/install-serverless.md) (Cloud Run, Fargate, Container Apps) for factoryd.
 - [Contributing](CONTRIBUTING.md), [security policy](SECURITY.md) and the [changelog](CHANGELOG.md).
 - [Bulk import runbook](docs/runbooks/bulk-import.md) to seed a knowledge checkout from existing Markdown, HTML, text, docx and PDF files as draft concepts (`kfactory import`), for review in one pull request.
 - [OpenAPI 3.1 spec](schemas/openapi.yaml) for every `/v1` route, its auth scheme, request and response shapes and the single error shape (`code`, `message`, `request_id`).

@@ -218,6 +218,13 @@ func (db *DB) beat(opts RetentionOptions) {
 }
 
 func (db *DB) deleteInBatches(ctx context.Context, workspaceID, table, query string, opts RetentionOptions, args ...any) (int64, error) {
+	return db.inBatches(ctx, workspaceID, table, table, query, opts, args...)
+}
+
+// inBatches runs query in batches until a batch affects fewer than
+// opts.BatchSize rows. Affected rows count toward RetentionRowsDeleted under
+// metric; an empty metric counts nothing, for statements that do not delete.
+func (db *DB) inBatches(ctx context.Context, workspaceID, table, metric, query string, opts RetentionOptions, args ...any) (int64, error) {
 	var total int64
 	for {
 		if err := ctx.Err(); err != nil {
@@ -239,8 +246,8 @@ func (db *DB) deleteInBatches(ctx context.Context, workspaceID, table, query str
 			return total, err
 		}
 		total += n
-		if n > 0 {
-			telemetry.RetentionRowsDeleted.Add(uint64(n), table)
+		if n > 0 && metric != "" {
+			telemetry.RetentionRowsDeleted.Add(uint64(n), metric)
 		}
 		db.beat(opts)
 		if n < int64(opts.BatchSize) {
@@ -301,7 +308,8 @@ func (db *DB) scrubSnapshots(ctx context.Context, workspaceID string, days int, 
 			ON (a.workspace_id,a.id)=(e.workspace_id,e.attempt_id)
 			WHERE (e.workspace_id,e.snapshot_id)=(p.workspace_id,p.id) AND a.state IN ('queued','running','review','parked'))
 		LIMIT $3)`
-	_, err := db.deleteInBatches(ctx, workspaceID, "source_snapshots", query, opts, workspaceID, days)
+	// A scrub keeps the row, so it is not counted as a deleted row.
+	_, err := db.inBatches(ctx, workspaceID, "source_snapshots", "", query, opts, workspaceID, days)
 	return err
 }
 

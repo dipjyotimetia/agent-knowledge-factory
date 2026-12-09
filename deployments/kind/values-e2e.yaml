@@ -1,0 +1,59 @@
+# Chart values for the kind end-to-end test (deployments/kind/e2e.sh). The
+# Secrets named here are created by the script with throwaway values; the
+# file holds no secret. Not a production example: the worker runs with
+# AKF_DEV=1 so it can skip the GitHub branch-ruleset check, which needs a
+# GitHub App. factoryd runs without AKF_DEV, as in production.
+workspaceId: e2e
+knowledge:
+  owner: e2e-owner
+  repo: e2e-knowledge
+image:
+  repository: akf
+  tag: e2e
+  # Loaded into the kind node with `kind load docker-image`.
+  pullPolicy: Never
+logFormat: json
+replicaCount: 2
+temporal:
+  address: temporal:7233
+database:
+  # Small pools: two factoryd replicas, one worker and the test client share
+  # one throwaway Postgres.
+  maxConns: "4"
+resources:
+  requests:
+    cpu: 50m
+    memory: 64Mi
+  limits:
+    memory: 512Mi
+factoryd:
+  extraSecret: akf-factoryd
+  pdb:
+    enabled: true
+worker:
+  extraSecret: akf-worker
+  extraEnv:
+    - name: AKF_DEV
+      value: "1"
+    - name: AKF_REQUIRE_BRANCH_RULESET
+      value: "0"
+    # The test restarts the worker; a short drain keeps it fast and proves
+    # the setting is honoured.
+    - name: AKF_WORKER_STOP_TIMEOUT
+      value: 10s
+  resources:
+    requests:
+      cpu: 50m
+      memory: 128Mi
+    limits:
+      memory: 1Gi
+  terminationGracePeriodSeconds: 45
+  tmp:
+    sizeLimit: 512Mi
+config:
+  extra:
+    tokens:
+      - token_env: AKF_AGENT_TOKEN
+        workspace_id: e2e
+        role: agent
+        actor_id: e2e-agent
