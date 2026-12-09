@@ -57,11 +57,7 @@ func Start(ctx context.Context, service string) (func(context.Context) error, er
 	otel.SetMeterProvider(meter)
 	otel.SetTextMapPropagator(propagation.TraceContext{})
 	return func(ctx context.Context) error {
-		err := provider.Shutdown(ctx)
-		if merr := meter.Shutdown(ctx); err == nil {
-			err = merr
-		}
-		return err
+		return errors.Join(provider.Shutdown(ctx), meter.Shutdown(ctx))
 	}, nil
 }
 

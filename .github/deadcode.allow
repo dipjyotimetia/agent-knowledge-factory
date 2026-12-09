@@ -40,7 +40,11 @@ internal/gaps/memory.go Memory.Status
 internal/gaps/memory.go Memory.StatusForAgent
 internal/gaps/memory.go NewMemory
 internal/index/index.go NewFixture
+internal/ingestion/notion/notion.go Options.GoString
+internal/ingestion/notion/notion.go Options.String
 internal/ingestion/safehttp/safehttp.go Blocked
+internal/ingestion/slack/slack.go Options.GoString
+internal/ingestion/slack/slack.go Options.String
 internal/knowledge/dataaccess/contract.go Finding.String
 internal/learning/learningtest/learningtest.go Named
 internal/learning/learningtest/learningtest.go Run.Envelopes

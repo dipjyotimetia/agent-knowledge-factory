@@ -29,7 +29,7 @@ import (
 type ConnectorConfig struct {
 	SourceID      string
 	BaseURL       string
-	Token         string
+	Token         string `json:"-"`
 	TenantID      string
 	ClientID      string
 	SiteID        string
@@ -51,13 +51,22 @@ type ConnectorConfig struct {
 	Now           func() time.Time
 }
 
+// String implements fmt.Stringer without the token.
+func (c ConnectorConfig) String() string {
+	return ingestion.Redacted("sharepoint.ConnectorConfig", c.SourceID, c.Token)
+}
+
+// GoString implements fmt.GoStringer without the token.
+func (c ConnectorConfig) GoString() string { return c.String() }
+
 // DefaultFullScanEvery bounds how long an unchanged item can keep authz tags
 // from before a permission-only change.
 const DefaultFullScanEvery = 24 * time.Hour
 
 // Connector implements the source contract for one SharePoint site. It is
 // safe for concurrent use: mu guards the cached token, the resolved site id
-// and drive set, and the per-host download clients.
+// and drive set, and the per-host download clients; tokenMu is held only
+// while a new token is fetched.
 type Connector struct {
 	cfg ConnectorConfig
 	// http reads Graph JSON (listings, item metadata, site pages) under
@@ -68,6 +77,9 @@ type Connector struct {
 	// is scoped to.
 	login string
 	graph string
+
+	// tokenMu serialises token requests; see authorize.
+	tokenMu sync.Mutex
 
 	mu     sync.Mutex
 	token  string
@@ -112,12 +124,7 @@ func NewConnector(cfg ConnectorConfig) (*Connector, error) {
 	return &Connector{cfg: cfg, http: client, login: login, graph: graph, siteID: cfg.SiteID}, nil
 }
 
-func (c *Connector) now() time.Time {
-	if c.cfg.Now != nil {
-		return c.cfg.Now().UTC()
-	}
-	return time.Now().UTC()
-}
+func (c *Connector) now() time.Time { return ingestion.UTCNow(c.cfg.Now) }
 
 type syncCursor struct {
 	Drives map[string]string `json:"drives,omitempty"`
@@ -151,8 +158,11 @@ func decodeCursor(raw ingestion.Cursor) (syncCursor, error) {
 	if raw == "" {
 		return syncCursor{Drives: map[string]string{}, Phase: "drives", Full: true}, nil
 	}
+	if len(raw) > 16000 {
+		return syncCursor{}, fmt.Errorf("%w: cursor", ingestion.ErrUnavailable)
+	}
 	var st syncCursor
-	if err := json.Unmarshal([]byte(raw), &st); err != nil || len(raw) > 16000 {
+	if err := json.Unmarshal([]byte(raw), &st); err != nil {
 		return syncCursor{}, fmt.Errorf("%w: cursor", ingestion.ErrUnavailable)
 	}
 	if st.Drives == nil {
@@ -430,7 +440,7 @@ func aclContentID(version string, tags []string) string {
 
 // Fetch pins one drive item or one site page. A moved etag is not a deletion.
 func (c *Connector) Fetch(ctx context.Context, ref ingestion.ImmutableSourceRef) (ingestion.Snapshot, error) {
-	if err := c.allowLocation(ref.Location); err != nil {
+	if err := c.checkLocation(ctx, ref.Location); err != nil {
 		return ingestion.Snapshot{}, err
 	}
 	if err := c.authorize(ctx); err != nil {
@@ -530,7 +540,7 @@ func (c *Connector) snapshot(ctx context.Context, ref ingestion.ImmutableSourceR
 
 // Metadata returns non-content fields.
 func (c *Connector) Metadata(ctx context.Context, ref ingestion.SourceRef) (ingestion.Metadata, error) {
-	if err := c.allowLocation(ref.Location); err != nil {
+	if err := c.checkLocation(ctx, ref.Location); err != nil {
 		return ingestion.Metadata{}, err
 	}
 	if strings.Contains(ref.Location, "/pages/") {
@@ -545,7 +555,7 @@ func (c *Connector) Metadata(ctx context.Context, ref ingestion.SourceRef) (inge
 func (c *Connector) Permissions(ctx context.Context, ref ingestion.SourceRef) (ingestion.PermissionState, error) {
 	state := ingestion.PermissionState{CheckedAt: c.now(), AuthzTags: []string{}}
 	if ref.Location != "" {
-		if err := c.allowLocation(ref.Location); err != nil {
+		if err := c.checkLocation(ctx, ref.Location); err != nil {
 			return ingestion.PermissionState{}, err
 		}
 	}
@@ -553,21 +563,31 @@ func (c *Connector) Permissions(ctx context.Context, ref ingestion.SourceRef) (i
 		return state, err
 	}
 	if _, err := c.resolveSite(ctx); err != nil {
-		state.Status, state.Proof, state.Code = ingestion.PermissionUnknown, ingestion.ProofNone, "unreachable"
-		return state, nil
+		return classifyPermission(state, err)
 	}
 	state.Status, state.Proof, state.Code = ingestion.PermissionGranted, ingestion.ProofProvider, "ok"
 	if drive, item, err := parseItem(ref.Location); err == nil {
 		tags, err := c.itemTags(ctx, drive, item)
 		if err != nil {
-			state.Status, state.Proof, state.Code = ingestion.PermissionUnknown, ingestion.ProofNone, "unreachable"
-			return state, nil
+			return classifyPermission(state, err)
 		}
 		state.AuthzTags = tags
 	} else if strings.Contains(ref.Location, "/pages/") {
 		state.AuthzTags = []string{akfsource.TagACLUnknown}
 	}
 	return state, nil
+}
+
+// classifyPermission is ingestion.ClassifyPermission for a failed site or
+// item probe: a rate limit, a spent budget, a cancellation or a refused
+// credential is returned as an error, never recorded as a permission state.
+// No Graph answer is read as a confirmed denial. A 404 on the site or item
+// can be a moved site or a deleted item as well as a withdrawn grant, and
+// two denials in a row purge the source, so it stays unknown, which still
+// denies.
+func classifyPermission(state ingestion.PermissionState, err error) (ingestion.PermissionState, error) {
+	state.AuthzTags = []string{}
+	return ingestion.ClassifyPermission(state, err, false)
 }
 
 // maxPermissionPages bounds the @odata.nextLink pages read for one item's
@@ -646,17 +666,12 @@ func graphErr(status int, err error) error {
 	case errors.Is(err, ingestion.ErrBudgetExhausted) || errors.Is(err, ingestion.ErrNotAllowlisted),
 		errors.Is(err, context.Canceled), errors.Is(err, context.DeadlineExceeded):
 		return err
-	case status == http.StatusUnauthorized || status == http.StatusForbidden:
-		return ingestion.ErrUnauthorized
-	case status == http.StatusNotFound:
-		return ingestion.ErrNotFound
-	case status == http.StatusTooManyRequests:
-		return ingestion.ErrRateLimited
 	case errors.Is(err, safehttp.ErrTooLarge):
 		return fmt.Errorf("%w: graph response size", ingestion.ErrUnavailable)
 	case err != nil:
 		return fmt.Errorf("%w: graph: %w", ingestion.ErrUnavailable, err)
-	default:
-		return fmt.Errorf("%w: graph status", ingestion.ErrUnavailable)
+	case status == http.StatusNotFound:
+		return ingestion.ErrNotFound
 	}
+	return ingestion.MapStatus("graph", status)
 }

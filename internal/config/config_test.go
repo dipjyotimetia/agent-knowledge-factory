@@ -655,3 +655,48 @@ func TestProcedureMiningConfigDefaultsOffAndValidates(t *testing.T) {
 		}
 	}
 }
+
+// The environment switches share one parser: AKF_PAUSE_INTAKE accepts the
+// same values as AKF_DEV, and a value that is neither on nor off stops Load
+// instead of being read as off.
+func TestLoadSwitches(t *testing.T) {
+	env := func(kv map[string]string) Lookup { return func(k string) string { return kv[k] } }
+	defaults, err := Load("", env(nil))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if defaults.Switches != (Switches{MigrateOnStart: true, CurationInterval: DefaultCurationInterval}) {
+		t.Fatalf("defaults = %+v", defaults.Switches)
+	}
+	set, err := Load("", env(map[string]string{
+		"AKF_PAUSE_INTAKE": "true", "AKF_AUTO_MERGE_KILL": "ON", "AKF_MIGRATE_ON_START": "0", "CURATION_INTERVAL": "90m",
+	}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if set.Switches != (Switches{PauseIntake: true, AutoMergeKill: true, CurationInterval: 90 * time.Minute}) {
+		t.Fatalf("set = %+v", set.Switches)
+	}
+	for _, kv := range []map[string]string{
+		{"AKF_PAUSE_INTAKE": "paused"},
+		{"AKF_AUTO_MERGE_KILL": "2"},
+		{"AKF_MIGRATE_ON_START": "maybe"},
+		{"CURATION_INTERVAL": "nope"},
+		{"CURATION_INTERVAL": "-1h"},
+	} {
+		_, err := Load("", env(kv))
+		if err == nil {
+			t.Fatalf("%v was accepted", kv)
+		}
+		for name, value := range kv {
+			if !strings.Contains(err.Error(), name) || strings.Contains(err.Error(), value) {
+				t.Fatalf("%v: error %q must name the variable and not the value", kv, err)
+			}
+		}
+	}
+	for value, want := range map[string]bool{"1": true, "yes": true, " True ": true, "": false, "0": false, "garbage": false} {
+		if Truthy(value) != want {
+			t.Fatalf("Truthy(%q) != %v", value, want)
+		}
+	}
+}

@@ -146,6 +146,8 @@ func (b *mcpBackend) fail(ctx context.Context, op Op, holder *failureHolder, err
 		if op == OpSubmitEvents && rpc.Code == -32602 && strings.Contains(rpc.Message, "unknown tool") {
 			// The service registers experience.submit_events only when
 			// ingestion is on: REST answers the same state 503 experience_disabled.
+			// The match is on the MCP library's wording; the rig test
+			// TestWithRunSucceedsWhenExperienceIsDisabled pins it.
 			return &Error{Op: string(op), Code: "experience_disabled", Status: 503, Message: "experience ingestion is not enabled", cause: err}
 		}
 		return &Error{Op: string(op), Code: rpcCode(rpc), Status: rpcStatus(rpc), Message: "the service refused the request", cause: err}
@@ -159,6 +161,8 @@ func (b *mcpBackend) fail(ctx context.Context, op Op, holder *failureHolder, err
 func rpcCode(e *jsonrpc.Error) string {
 	switch e.Code {
 	case -32602:
+		// The match is on the MCP library's wording; the rig test
+		// Test37F_TypedSafeErrors (Get of a missing item) pins it.
 		if strings.Contains(e.Message, "not found") {
 			return "not_found"
 		}

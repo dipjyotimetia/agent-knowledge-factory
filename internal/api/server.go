@@ -258,7 +258,7 @@ func (s *Server) readyz(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := context.WithTimeout(r.Context(), 2*time.Second)
 	defer cancel()
 	if err := s.ready.Ping(ctx); err != nil {
-		s.log.Error("readiness", "err", err)
+		s.logError(r, "readiness", err)
 		writeError(w, http.StatusServiceUnavailable, "database is not ready")
 		return
 	}
@@ -292,7 +292,7 @@ func (s *Server) getWorkspace(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err != nil {
-		s.log.Error("get workspace", "err", err)
+		s.logError(r, "get workspace", err)
 		writeError(w, http.StatusInternalServerError, "internal error")
 		return
 	}

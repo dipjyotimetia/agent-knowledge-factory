@@ -125,14 +125,8 @@ func (s Store) Scan(ctx context.Context) (ScanResult, error) {
 		if current != releaseID {
 			return ErrStale
 		}
-		for _, c := range all {
-			if _, err := tx.Exec(ctx, `INSERT INTO knowledge_claims(workspace_id,release_id,id,knowledge_uri,identity_key,domain,entity,predicate,normalized_value,scope,valid_from,valid_until,
-				source_span_ids,origin,authority_rank,authority_rule,authority_source,snapshot_digest,content_digest,policy_version)
-				VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20) ON CONFLICT DO NOTHING`,
-				s.Workspace, releaseID, c.ID, c.URI, c.IdentityKey(), c.Domain, c.Entity, c.Predicate, c.Value, c.Scope, c.ValidFrom, c.ValidUntil,
-				c.SpanIDs, c.Origin, c.AuthorityRank, c.Rule, c.Source, c.SnapshotDigest, c.ContentDigest, version); err != nil {
-				return err
-			}
+		if err := insertClaims(ctx, tx, s.Workspace, releaseID, version, all); err != nil {
+			return err
 		}
 		signatures := make([]string, 0, len(conflicts))
 		for _, c := range conflicts {
@@ -336,4 +330,28 @@ func buildItem(uri, path, itemType, body string, raw []byte, digest string, link
 		}
 	}
 	return scanItem{uri: uri, path: path, itemType: itemType, owner: owner, item: it}, nil
+}
+
+// insertClaims writes the release's claims in one batch, so the advisory lock
+// is held for one round trip instead of one per claim.
+func insertClaims(ctx context.Context, tx pgx.Tx, workspace, releaseID, version string, all []claims.KnowledgeClaim) error {
+	if len(all) == 0 {
+		return nil
+	}
+	batch := &pgx.Batch{}
+	for _, c := range all {
+		batch.Queue(`INSERT INTO knowledge_claims(workspace_id,release_id,id,knowledge_uri,identity_key,domain,entity,predicate,normalized_value,scope,valid_from,valid_until,
+			source_span_ids,origin,authority_rank,authority_rule,authority_source,snapshot_digest,content_digest,policy_version)
+			VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20) ON CONFLICT DO NOTHING`,
+			workspace, releaseID, c.ID, c.URI, c.IdentityKey(), c.Domain, c.Entity, c.Predicate, c.Value, c.Scope, c.ValidFrom, c.ValidUntil,
+			c.SpanIDs, c.Origin, c.AuthorityRank, c.Rule, c.Source, c.SnapshotDigest, c.ContentDigest, version)
+	}
+	results := tx.SendBatch(ctx, batch)
+	for range all {
+		if _, err := results.Exec(); err != nil {
+			_ = results.Close()
+			return err
+		}
+	}
+	return results.Close()
 }

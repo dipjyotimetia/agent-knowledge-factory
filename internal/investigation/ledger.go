@@ -362,3 +362,16 @@ func (s Store) CompleteEscalation(ctx context.Context, lease Lease, record func(
 		return record(ctx, tx)
 	}))
 }
+
+// ReleaseEscalation gives up a held escalation claim that was not completed,
+// so a retry of the same execution can claim it again at once instead of
+// waiting for the lease to expire. A claim that was taken over or completed
+// is left alone.
+func (s Store) ReleaseEscalation(ctx context.Context, lease Lease) error {
+	return wrap("release review escalation", s.DB.WithWorkspace(ctx, s.Workspace, func(ctx context.Context, tx pgx.Tx) error {
+		_, err := tx.Exec(ctx, `UPDATE operation_ledger SET lease_until=NULL
+            WHERE (workspace_id,attempt_id,kind,operation_key)=($1,$2,'escalation',$3) AND lease_token=$4 AND status='pending'`,
+			s.Workspace, lease.AttemptID, lease.Revision, lease.Token)
+		return err
+	}))
+}

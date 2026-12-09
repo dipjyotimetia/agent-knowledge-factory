@@ -253,48 +253,19 @@ func (c *Client) Do(ctx context.Context, req Request) (*Response, error) {
 	first := *u
 	hops, retries := 0, 0
 	for {
-		if c.p.Budget != nil {
-			if err := c.p.Budget.Reserve(ctx); err != nil {
+		target := u
+		resp, err := c.exchange(ctx, &retries, func() (*http.Request, error) {
+			httpReq, err := http.NewRequestWithContext(ctx, http.MethodGet, target.String(), nil)
+			if err != nil {
 				return nil, err
 			}
-		}
-		httpReq, err := http.NewRequestWithContext(ctx, http.MethodGet, u.String(), nil)
+			setHeaders(httpReq, req, sameOrigin(&first, target))
+			return httpReq, nil
+		})
 		if err != nil {
-			return nil, &TransportError{Reason: "invalid request"}
+			return nil, err
 		}
-		for k, vs := range req.Header {
-			if strings.EqualFold(k, "Authorization") || strings.EqualFold(k, "Cookie") {
-				continue
-			}
-			httpReq.Header[k] = append([]string(nil), vs...)
-		}
-		if req.Bearer != "" && sameOrigin(&first, u) {
-			httpReq.Header.Set("Authorization", "Bearer "+req.Bearer)
-		}
-		httpReq.Header.Set("Accept-Encoding", "identity")
-		resp, err := c.http.Do(httpReq)
-		if err != nil {
-			if ctx.Err() != nil {
-				return nil, ctx.Err()
-			}
-			if errors.Is(err, ErrNotAllowed) {
-				return nil, fmt.Errorf("%w: address", ErrNotAllowed)
-			}
-			if Transient(err) && retries < c.p.MaxRetries {
-				retries++
-				if err := c.p.Sleep(ctx, akfsource.BackoffDelay(retries, c.p.MaxBackoff)); err != nil {
-					return nil, err
-				}
-				continue
-			}
-			return nil, &TransportError{Reason: reason(err)}
-		}
-		body, readErr := c.readCapped(resp)
-		_ = resp.Body.Close()
-		if readErr != nil {
-			return nil, readErr
-		}
-		switch resp.StatusCode {
+		switch resp.Status {
 		case http.StatusMovedPermanently, http.StatusFound, http.StatusSeeOther, http.StatusTemporaryRedirect, http.StatusPermanentRedirect:
 			if hops >= c.p.MaxRedirects {
 				return nil, fmt.Errorf("%w: redirects are not followed", ErrNotAllowed)
@@ -312,27 +283,15 @@ func (c *Client) Do(ctx context.Context, req Request) (*Response, error) {
 			hops++
 			u = next
 			continue
-		case http.StatusTooManyRequests, http.StatusServiceUnavailable:
-			wait := akfsource.CapWait(retryAfter(resp.Header), c.p.MaxBackoff)
-			if retries >= c.p.MaxRetries {
-				if resp.StatusCode == http.StatusTooManyRequests {
-					return nil, &RateLimitError{RetryAfter: wait}
-				}
-				return &Response{Status: resp.StatusCode, Header: resp.Header.Clone(), Body: body}, nil
-			}
-			retries++
-			if err := c.p.Sleep(ctx, wait); err != nil {
-				return nil, err
-			}
-			continue
 		}
-		return &Response{Status: resp.StatusCode, Header: resp.Header.Clone(), Body: body}, nil
+		return resp, nil
 	}
 }
 
 // Post sends one body to an allowlisted URL. Redirects are not followed, so a
 // token request cannot be steered onto another host. The body is never copied
 // into an error. Retries are limited to the same bounded backoff as GET.
+// Header and Bearer are sent under the same rules as Do.
 func (c *Client) Post(ctx context.Context, req Request, payload []byte, contentType string) (*Response, error) {
 	if len(payload) > 32<<10 {
 		return nil, fmt.Errorf("%w: request body", ErrNotAllowed)
@@ -342,20 +301,52 @@ func (c *Client) Post(ctx context.Context, req Request, payload []byte, contentT
 		return nil, err
 	}
 	retries := 0
+	return c.exchange(ctx, &retries, func() (*http.Request, error) {
+		httpReq, err := http.NewRequestWithContext(ctx, http.MethodPost, u.String(), bytes.NewReader(payload))
+		if err != nil {
+			return nil, err
+		}
+		setHeaders(httpReq, req, true)
+		if contentType != "" {
+			httpReq.Header.Set("Content-Type", contentType)
+		}
+		return httpReq, nil
+	})
+}
+
+// setHeaders copies the caller's headers, except Authorization and Cookie,
+// sets the bearer token when withBearer, and refuses compressed bodies.
+func setHeaders(httpReq *http.Request, req Request, withBearer bool) {
+	for k, vs := range req.Header {
+		if strings.EqualFold(k, "Authorization") || strings.EqualFold(k, "Cookie") {
+			continue
+		}
+		httpReq.Header[k] = append([]string(nil), vs...)
+	}
+	if req.Bearer != "" && withBearer {
+		httpReq.Header.Set("Authorization", "Bearer "+req.Bearer)
+	}
+	httpReq.Header.Set("Accept-Encoding", "identity")
+}
+
+// exchange sends one request built by build, retrying in place. Every
+// attempt reserves the budget first. A transient transport failure and a
+// 429 or 503 are retried with bounded backoff while *retries is below
+// MaxRetries; *retries is shared by the hops of one Do so a redirect does not
+// reset the bound. A 429 that outlasts the retries is a RateLimitError; a 503
+// is returned as the response. Any other status is returned with its capped
+// body, redirects included: following them is the caller's decision.
+func (c *Client) exchange(ctx context.Context, retries *int, build func() (*http.Request, error)) (*Response, error) {
 	for {
 		if c.p.Budget != nil {
 			if err := c.p.Budget.Reserve(ctx); err != nil {
 				return nil, err
 			}
 		}
-		httpReq, err := http.NewRequestWithContext(ctx, http.MethodPost, u.String(), bytes.NewReader(payload))
+		httpReq, err := build()
 		if err != nil {
 			return nil, &TransportError{Reason: "invalid request"}
 		}
-		if contentType != "" {
-			httpReq.Header.Set("Content-Type", contentType)
-		}
-		httpReq.Header.Set("Accept-Encoding", "identity")
 		resp, err := c.http.Do(httpReq)
 		if err != nil {
 			if ctx.Err() != nil {
@@ -364,9 +355,9 @@ func (c *Client) Post(ctx context.Context, req Request, payload []byte, contentT
 			if errors.Is(err, ErrNotAllowed) {
 				return nil, fmt.Errorf("%w: address", ErrNotAllowed)
 			}
-			if Transient(err) && retries < c.p.MaxRetries {
-				retries++
-				if err := c.p.Sleep(ctx, akfsource.BackoffDelay(retries, c.p.MaxBackoff)); err != nil {
+			if Transient(err) && *retries < c.p.MaxRetries {
+				*retries++
+				if err := c.p.Sleep(ctx, akfsource.BackoffDelay(*retries, c.p.MaxBackoff)); err != nil {
 					return nil, err
 				}
 				continue
@@ -379,14 +370,14 @@ func (c *Client) Post(ctx context.Context, req Request, payload []byte, contentT
 			return nil, readErr
 		}
 		if resp.StatusCode == http.StatusTooManyRequests || resp.StatusCode == http.StatusServiceUnavailable {
-			wait := akfsource.CapWait(retryAfter(resp.Header), c.p.MaxBackoff)
-			if retries >= c.p.MaxRetries {
+			wait := akfsource.CapWait(RetryAfter(resp.Header), c.p.MaxBackoff)
+			if *retries >= c.p.MaxRetries {
 				if resp.StatusCode == http.StatusTooManyRequests {
 					return nil, &RateLimitError{RetryAfter: wait}
 				}
 				return &Response{Status: resp.StatusCode, Header: resp.Header.Clone(), Body: body}, nil
 			}
-			retries++
+			*retries++
 			if err := c.p.Sleep(ctx, wait); err != nil {
 				return nil, err
 			}
@@ -543,17 +534,24 @@ func reason(err error) string {
 	return "network"
 }
 
-// retryAfter parses seconds or an HTTP date. It never returns a negative value.
-func retryAfter(h http.Header) time.Duration {
+// maxRetryAfter bounds a parsed Retry-After before it becomes a Duration, so
+// a huge value cannot overflow into a negative wait. Callers cap the wait
+// far below this.
+const maxRetryAfter = 24 * time.Hour
+
+// RetryAfter parses a Retry-After header given as delta-seconds or an HTTP
+// date. A missing or malformed header is one second. The result is never
+// negative and never above a day; callers cap it further.
+func RetryAfter(h http.Header) time.Duration {
 	v := strings.TrimSpace(h.Get("Retry-After"))
 	if v == "" {
 		return time.Second
 	}
-	if n, err := strconv.Atoi(v); err == nil {
-		return time.Duration(max(n, 0)) * time.Second
+	if n, err := strconv.ParseInt(v, 10, 64); err == nil {
+		return time.Duration(min(max(n, 0), int64(maxRetryAfter/time.Second))) * time.Second
 	}
 	if t, err := http.ParseTime(v); err == nil {
-		return max(time.Until(t), 0)
+		return min(max(time.Until(t), 0), maxRetryAfter)
 	}
 	return time.Second
 }

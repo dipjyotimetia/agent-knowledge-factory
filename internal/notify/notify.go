@@ -43,8 +43,8 @@ const (
 	maxResponseBytes = 64 << 10
 	claimBatch       = 8
 	claimLease       = 2 * time.Minute
-	fanOutWindow     = "7 days"
-	retainWindow     = "30 days"
+	fanOutWindow     = 7 * 24 * time.Hour
+	retainWindow     = 30 * 24 * time.Hour
 	requestTimeout   = 10 * time.Second
 )
 
@@ -165,8 +165,8 @@ func (d *Deliverer) Tick(ctx context.Context) (int, error) {
 	err := d.DB.WithWorkspace(ctx, d.Workspace, func(ctx context.Context, tx pgx.Tx) error {
 		if _, err := tx.Exec(ctx, `INSERT INTO release_notification_deliveries(workspace_id,notification_id,subscriber)
             SELECT n.workspace_id,n.id,s.name FROM release_notifications n CROSS JOIN unnest($2::text[]) AS s(name)
-            WHERE n.workspace_id=$1 AND n.published_at > now() - interval '`+fanOutWindow+`'
-            ON CONFLICT DO NOTHING`, d.Workspace, names); err != nil {
+            WHERE n.workspace_id=$1 AND n.published_at > now() - make_interval(secs => $3)
+            ON CONFLICT DO NOTHING`, d.Workspace, names, fanOutWindow.Seconds()); err != nil {
 			return err
 		}
 		rows, err := tx.Query(ctx, `UPDATE release_notification_deliveries d
@@ -176,9 +176,9 @@ func (d *Deliverer) Tick(ctx context.Context) (int, error) {
               AND (d.notification_id, d.subscriber) IN (
                 SELECT notification_id, subscriber FROM release_notification_deliveries
                 WHERE workspace_id=$1 AND state='pending' AND next_attempt_at<=now() AND subscriber=ANY($2::text[])
-                ORDER BY next_attempt_at LIMIT `+strconv.Itoa(claimBatch)+` FOR UPDATE SKIP LOCKED)
+                ORDER BY next_attempt_at LIMIT $4 FOR UPDATE SKIP LOCKED)
             RETURNING d.notification_id::text, d.subscriber, d.attempts, n.git_sha, n.generation, n.published_at`,
-			d.Workspace, names, claimLease.Seconds())
+			d.Workspace, names, claimLease.Seconds(), claimBatch)
 		if err != nil {
 			return err
 		}
@@ -195,19 +195,26 @@ func (d *Deliverer) Tick(ctx context.Context) (int, error) {
 		if err := rows.Err(); err != nil {
 			return err
 		}
-		_, err = tx.Exec(ctx, `DELETE FROM release_notifications WHERE workspace_id=$1 AND published_at < now() - interval '`+retainWindow+`'`, d.Workspace)
+		_, err = tx.Exec(ctx, `DELETE FROM release_notifications WHERE workspace_id=$1 AND published_at < now() - make_interval(secs => $2)`, d.Workspace, retainWindow.Seconds())
 		return err
 	})
 	if err != nil {
 		return 0, fmt.Errorf("claim notification deliveries: %w", err)
 	}
+	// One failed record does not abandon the rest of the batch: those would
+	// otherwise wait out the claim lease unsent.
+	var errs []error
 	for _, c := range due {
+		if err := ctx.Err(); err != nil {
+			errs = append(errs, err)
+			break
+		}
 		status, reason := d.deliver(ctx, byName[c.subscriber], c.payload)
 		if err := d.record(ctx, c, status, reason); err != nil {
-			return len(due), fmt.Errorf("record notification delivery: %w", err)
+			errs = append(errs, fmt.Errorf("record notification delivery: %w", err))
 		}
 	}
-	return len(due), nil
+	return len(due), errors.Join(errs...)
 }
 
 // deliver sends one signed POST. It returns the HTTP status (0 when none) and
@@ -257,26 +264,34 @@ func (d *Deliverer) deliver(ctx context.Context, sub Subscriber, payload Payload
 	return resp.StatusCode, "status"
 }
 
+// record writes one delivery's outcome. The metric counts only outcomes that
+// were written.
 func (d *Deliverer) record(ctx context.Context, c claimed, status int, reason string) error {
-	return d.DB.WithWorkspace(ctx, d.Workspace, func(ctx context.Context, tx pgx.Tx) error {
+	var outcome string
+	err := d.DB.WithWorkspace(ctx, d.Workspace, func(ctx context.Context, tx pgx.Tx) error {
 		var err error
 		switch {
 		case reason == "":
-			telemetry.NotificationDeliveries.Inc("delivered")
+			outcome = "delivered"
 			_, err = tx.Exec(ctx, `UPDATE release_notification_deliveries SET state='delivered',delivered_at=now(),last_status=$4,last_error=''
                 WHERE workspace_id=$1 AND notification_id=$2 AND subscriber=$3`, d.Workspace, c.id, c.subscriber, status)
 		case c.attempts >= d.MaxAttempts:
-			telemetry.NotificationDeliveries.Inc("failed")
+			outcome = "failed"
 			_, err = tx.Exec(ctx, `UPDATE release_notification_deliveries SET state='failed',last_status=$4,last_error=$5
                 WHERE workspace_id=$1 AND notification_id=$2 AND subscriber=$3`, d.Workspace, c.id, c.subscriber, status, reason)
 		default:
-			telemetry.NotificationDeliveries.Inc("retry")
+			outcome = "retry"
 			_, err = tx.Exec(ctx, `UPDATE release_notification_deliveries SET next_attempt_at=now() + make_interval(secs => $6),
                 last_status=$4,last_error=$5 WHERE workspace_id=$1 AND notification_id=$2 AND subscriber=$3`,
 				d.Workspace, c.id, c.subscriber, status, reason, backoff(c.attempts).Seconds())
 		}
 		return err
 	})
+	if err != nil {
+		return err
+	}
+	telemetry.NotificationDeliveries.Inc(outcome)
+	return nil
 }
 
 // backoff is the wait after the given number of failed attempts: 30s doubling

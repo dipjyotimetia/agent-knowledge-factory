@@ -54,6 +54,21 @@ type authTransport struct {
 	scheme string
 	token  TokenProvider
 	ua     string
+	// owned is set when the client built base itself. Only then does
+	// CloseIdleConnections reach it: a caller's transport, or one shared by
+	// the process, is never closed by this client.
+	owned bool
+}
+
+// CloseIdleConnections closes the idle connections of a transport this
+// client owns. http.Client.CloseIdleConnections calls it.
+func (t *authTransport) CloseIdleConnections() {
+	if !t.owned {
+		return
+	}
+	if c, ok := t.base.(interface{ CloseIdleConnections() }); ok {
+		c.CloseIdleConnections()
+	}
 }
 
 func (t *authTransport) RoundTrip(req *http.Request) (*http.Response, error) {
@@ -130,13 +145,18 @@ func failureFrom(status int, header http.Header, body []byte) *Error {
 	return e
 }
 
+// newHTTPClient wraps the caller's transport, or a private copy of
+// http.DefaultTransport when the caller gave none, so Close releases this
+// client's connections and never those of the caller or of the process.
 func newHTTPClient(user *http.Client, target *url.URL, token TokenProvider, ua string) *http.Client {
-	base := http.RoundTripper(http.DefaultTransport)
+	base, owned := http.RoundTripper(http.DefaultTransport), false
 	if user != nil && user.Transport != nil {
 		base = user.Transport
+	} else if def, ok := http.DefaultTransport.(*http.Transport); ok {
+		base, owned = def.Clone(), true
 	}
 	return &http.Client{
-		Transport: &authTransport{base: base, host: target.Host, scheme: target.Scheme, token: token, ua: ua},
+		Transport: &authTransport{base: base, host: target.Host, scheme: target.Scheme, token: token, ua: ua, owned: owned},
 		// A redirect is a failure: the credential must not follow it.
 		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 	}

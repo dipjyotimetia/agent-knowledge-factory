@@ -11,7 +11,6 @@ import (
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/domain"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/index"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/publication"
-	"github.com/dipjyotimetia/agent-knowledge-factory/internal/retrieval"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/runtime"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/storage/postgres"
 	"github.com/spf13/cobra"
@@ -66,7 +65,7 @@ func newIndexCmd() *cobra.Command {
 				return err
 			}
 			defer db.Close()
-			svc, _, err := retrieval.NewIndex(db, os.Getenv)
+			svc, _, err := runtime.NewIndex(cfg, db, os.Getenv)
 			if err != nil {
 				return err
 			}
@@ -122,7 +121,7 @@ func openIndex(ctx context.Context, configPath, workspace string) (*index.Servic
 	if err != nil {
 		return nil, "", fmt.Errorf("open database: %w", err)
 	}
-	svc, _, err := retrieval.NewIndex(db, os.Getenv)
+	svc, _, err := runtime.NewIndex(cfg, db, os.Getenv)
 	if err != nil {
 		db.Close()
 		return nil, "", fmt.Errorf("search configuration: %w", err)

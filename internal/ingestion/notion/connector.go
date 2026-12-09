@@ -28,7 +28,7 @@ var pageIDPattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9-]{0,63}$`)
 type ConnectorConfig struct {
 	SourceID       string
 	BaseURL        string
-	Token          string
+	Token          string `json:"-"`
 	Hosts          []string
 	Roots          []string
 	Tracked        bool
@@ -39,6 +39,14 @@ type ConnectorConfig struct {
 	Sleep          func(context.Context, time.Duration) error
 	Now            func() time.Time
 }
+
+// String implements fmt.Stringer without the token.
+func (c ConnectorConfig) String() string {
+	return ingestion.Redacted("notion.ConnectorConfig", c.SourceID, c.Token)
+}
+
+// GoString implements fmt.GoStringer without the token.
+func (c ConnectorConfig) GoString() string { return c.String() }
 
 // Connector implements ingestion.SourceConnector. It is read-only.
 type Connector struct {
@@ -67,12 +75,7 @@ func NewConnector(cfg ConnectorConfig) (*Connector, error) {
 	return &Connector{cfg: cfg, client: client, base: base}, nil
 }
 
-func (c *Connector) now() time.Time {
-	if c.cfg.Now != nil {
-		return c.cfg.Now().UTC()
-	}
-	return time.Now().UTC()
-}
+func (c *Connector) now() time.Time { return ingestion.UTCNow(c.cfg.Now) }
 
 type page struct {
 	ID       string `json:"id"`
@@ -99,8 +102,6 @@ func (c *Connector) get(ctx context.Context, path string, q url.Values) (*safeht
 	switch {
 	case resp.Status == http.StatusOK:
 		return resp, nil
-	case resp.Status == http.StatusUnauthorized:
-		return nil, ingestion.ErrUnauthorized
 	case resp.Status == http.StatusNotFound:
 		return nil, ingestion.ErrNotFound
 	case resp.Status == http.StatusForbidden && resp.Header.Get("Retry-After") != "":
@@ -111,12 +112,8 @@ func (c *Connector) get(ctx context.Context, path string, q url.Values) (*safeht
 		// a refusal, not a vanished page: as ErrNotFound a sync would skip
 		// the page and move the cursor past it.
 		return nil, errForbidden
-	case resp.Status == http.StatusTooManyRequests:
-		return nil, ingestion.ErrRateLimited
-	case resp.Status >= 500:
-		return nil, ingestion.ErrUnavailable
 	}
-	return nil, fmt.Errorf("notion status %d", resp.Status)
+	return nil, ingestion.MapStatus("notion", resp.Status)
 }
 
 // errForbidden is a 403. It is ErrUnauthorized, so a sync stops without
@@ -193,13 +190,9 @@ func (c *Connector) Discover(ctx context.Context, _ ingestion.Scope, cursor inge
 	root := c.cfg.Roots[idx]
 	out := ingestion.ChangePage{Full: true}
 	if child == "" {
-		resp, err := c.get(ctx, "/v1/pages/"+url.PathEscape(root), nil)
+		p, _, err := c.getPage(ctx, root)
 		if err != nil {
 			return ingestion.ChangePage{}, err
-		}
-		var p page
-		if err := json.Unmarshal(resp.Body, &p); err != nil {
-			return ingestion.ChangePage{}, fmt.Errorf("%w: page", ingestion.ErrUnavailable)
 		}
 		ch, err := c.pageChange(ctx, p, root)
 		if err != nil {
@@ -265,13 +258,9 @@ func (c *Connector) discoverPinned(ctx context.Context, cursor ingestion.Cursor)
 	}
 	out := ingestion.ChangePage{Next: "done"}
 	for _, id := range c.cfg.Roots {
-		resp, err := c.get(ctx, "/v1/pages/"+url.PathEscape(id), nil)
+		p, _, err := c.getPage(ctx, id)
 		if err != nil {
 			return ingestion.ChangePage{}, err
-		}
-		var p page
-		if err := json.Unmarshal(resp.Body, &p); err != nil {
-			return ingestion.ChangePage{}, fmt.Errorf("%w: page", ingestion.ErrUnavailable)
 		}
 		ch, err := c.pageChange(ctx, p, id)
 		if err != nil {
@@ -290,19 +279,28 @@ func (c *Connector) idOf(location string) (string, error) {
 	return id, nil
 }
 
-func (c *Connector) readPage(ctx context.Context, id string) (page, error) {
+// getPage reads one page object and returns it with its raw body.
+func (c *Connector) getPage(ctx context.Context, id string) (page, []byte, error) {
 	resp, err := c.get(ctx, "/v1/pages/"+url.PathEscape(id), nil)
 	if err != nil {
-		return page{}, err
+		return page{}, nil, err
 	}
 	var p page
 	if err := json.Unmarshal(resp.Body, &p); err != nil {
-		return page{}, fmt.Errorf("%w: page", ingestion.ErrUnavailable)
+		return page{}, nil, fmt.Errorf("%w: page", ingestion.ErrUnavailable)
+	}
+	return p, resp.Body, nil
+}
+
+func (c *Connector) readPage(ctx context.Context, id string) (page, error) {
+	p, body, err := c.getPage(ctx, id)
+	if err != nil {
+		return page{}, err
 	}
 	if !c.isRoot(id) && (!c.cfg.Tracked || !c.isRoot(p.Parent.PageID)) {
 		return page{}, ingestion.ErrNotAllowlisted
 	}
-	p.title = plainTitle(resp.Body)
+	p.title = plainTitle(body)
 	return p, nil
 }
 

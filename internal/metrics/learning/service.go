@@ -263,14 +263,11 @@ func retentionBound(id string) bool {
 }
 
 func cohortKey(m Metric) string {
-	keys := slices.Sorted(maps.Keys(m.Cohort))
-	out := ""
-	var outSb267 strings.Builder
-	for _, k := range keys {
-		outSb267.WriteString(k + "=" + m.Cohort[k] + ";")
+	var b strings.Builder
+	for _, k := range slices.Sorted(maps.Keys(m.Cohort)) {
+		b.WriteString(k + "=" + m.Cohort[k] + ";")
 	}
-	out += outSb267.String()
-	return out
+	return b.String()
 }
 
 func readingNotes(cfg config.Metrics) []string {
@@ -310,7 +307,7 @@ func coverage(name string, n, d int64) Detail {
 	return Detail{Name: name, Unit: unitRatio, Value: ratio(n, d), Numerator: new(n), Denominator: new(d)}
 }
 
-func (w *window) statusFor(den int64, minDen int) (Status, string) {
+func statusFor(den int64, minDen int) (Status, string) {
 	switch {
 	case den == 0:
 		return StatusInsufficientData, ReasonZeroDenominator
@@ -324,7 +321,7 @@ func (w *window) statusFor(den int64, minDen int) (Status, string) {
 func (w *window) rate(id string, num, den int64, minDen int) Metric {
 	def := definition(id)
 	m := Metric{ID: id, Name: def.Name, Evidence: def.Evidence, Unit: def.Unit, Value: ratio(num, den), Numerator: new(num), Denominator: new(den), SampleSize: den}
-	m.Status, m.Reason = w.statusFor(den, minDen)
+	m.Status, m.Reason = statusFor(den, minDen)
 	return m
 }
 

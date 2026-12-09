@@ -2,6 +2,7 @@ package workflows
 
 import (
 	"context"
+	"errors"
 	"time"
 
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/index"
@@ -9,7 +10,6 @@ import (
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/workspace"
 	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/attribute"
-	"go.temporal.io/sdk/activity"
 	"go.temporal.io/sdk/temporal"
 	"go.temporal.io/sdk/workflow"
 )
@@ -83,11 +83,23 @@ func (a *ReembedActivities) EmbedBatch(ctx context.Context, in ReembedInput) (Re
 	ctx, span := otel.Tracer("akf").Start(ctx, "embed-batch")
 	defer span.End()
 	span.SetAttributes(attribute.String("akf.workspace", a.BoundWorkspace))
-	stop := heartbeat(ctx)
-	defer stop()
 	if err := workspace.Allows(a.BoundWorkspace, in.WorkspaceID); err != nil {
 		return ReembedProgress{}, temporal.NewNonRetryableApplicationError(err.Error(), "workspace_refused", err)
 	}
+	var progress ReembedProgress
+	err := heartbeatWhile(ctx, func(ctx context.Context) error {
+		var err error
+		progress, err = a.embedBatch(ctx, in)
+		return err
+	})
+	if err != nil {
+		return ReembedProgress{}, reembedError(err)
+	}
+	span.SetAttributes(attribute.Int("akf.embedded", progress.Stored), attribute.Int("akf.withheld", progress.Withheld))
+	return progress, nil
+}
+
+func (a *ReembedActivities) embedBatch(ctx context.Context, in ReembedInput) (ReembedProgress, error) {
 	spec := index.EmbeddingSpec{}
 	if a.Engine.Embedder != nil {
 		spec = a.Engine.Embedder.Spec()
@@ -104,42 +116,28 @@ func (a *ReembedActivities) EmbedBatch(ctx context.Context, in ReembedInput) (Re
 		limit = 32
 	}
 	src := retrieval.PublishedSource(a.Index, in.WorkspaceID)
-	stored, withheld, last, err := a.Engine.EmbedPendingAfter(ctx, src, in.Cursor, limit)
+	got, err := a.Engine.EmbedPendingAfter(ctx, src, in.Cursor, limit)
 	if err != nil {
 		return ReembedProgress{}, err
 	}
-	progress.Stored = stored
-	progress.Withheld = withheld
+	progress.Stored = got.Stored
+	progress.Withheld = got.Withheld
 	// Done when no section is left after the cursor. Withheld ones are
 	// counted and skipped, not retried, so they cannot starve the queue.
-	progress.Done = last == ""
-	progress.Cursor = last
-	span.SetAttributes(attribute.Int("akf.embedded", stored), attribute.Int("akf.withheld", withheld))
+	progress.Done = got.Last == ""
+	progress.Cursor = got.Last
 	return progress, nil
 }
 
-func heartbeat(ctx context.Context) func() {
-	if !activity.IsActivity(ctx) {
-		return func() {}
+// reembedError keeps driver, SQL and provider text out of workflow history,
+// as safeActivityError does for the investigation activities. A missing
+// policy approval or a misconfigured provider does not pass on retry.
+func reembedError(err error) error {
+	if err == nil || errors.Is(err, context.Canceled) {
+		return err
 	}
-	hb, cancel := context.WithCancel(ctx)
-	done := make(chan struct{})
-	go func() {
-		defer close(done)
-		ticker := time.NewTicker(10 * time.Second)
-		defer ticker.Stop()
-		activity.RecordHeartbeat(ctx, "start")
-		for {
-			select {
-			case <-hb.Done():
-				return
-			case <-ticker.C:
-				activity.RecordHeartbeat(ctx, "batch")
-			}
-		}
-	}()
-	return func() {
-		cancel()
-		<-done
+	if vec, ok := errors.AsType[*retrieval.VectorError](err); errors.Is(err, retrieval.ErrNotApproved) || (ok && !vec.Transient()) {
+		return temporal.NewNonRetryableApplicationError("re-embed is not configured", "embeddings-config", nil)
 	}
+	return temporal.NewApplicationError("re-embed batch incomplete", "retryable")
 }

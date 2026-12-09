@@ -158,7 +158,7 @@ func (s *Service) ScanDrift(ctx context.Context) (DriftResult, error) {
 		return err
 	})
 	if err != nil {
-		return res, fmt.Errorf("scan drift: %w", err)
+		return DriftResult{}, fmt.Errorf("scan drift: %w", err) // rolled back: nothing changed
 	}
 	return res, nil
 }

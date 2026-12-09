@@ -3,7 +3,6 @@ package api
 import (
 	"context"
 	"errors"
-	"log/slog"
 	"net/http"
 	"strconv"
 
@@ -79,7 +78,7 @@ func (s *Server) listGaps(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err != nil {
-		s.log.Error("list gaps", "err", err)
+		s.logError(r, "list gaps", err)
 		writeError(w, http.StatusInternalServerError, "internal error")
 		return
 	}
@@ -131,7 +130,7 @@ func (s *Server) showGap(w http.ResponseWriter, r *http.Request) {
 			writeError(w, http.StatusNotFound, "gap not found")
 			return
 		}
-		s.log.Error("gap status", "err", err)
+		s.logError(r, "gap status", err)
 		writeError(w, http.StatusInternalServerError, "internal error")
 		return
 	}
@@ -178,10 +177,7 @@ func (s *Server) decideGap(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "reason matches a secret pattern")
 		return
 	}
-	actor := principal.ActorID
-	if actor == "" {
-		actor = "role:" + principal.Role
-	}
+	actor := principal.Actor()
 	requestID, _ := r.Context().Value(requestIDContextKey{}).(string)
 	signal := domain.ReviewSignal{Reason: policy.RedactPII(body.Reason), Actor: actor, Role: principal.Role, RequestID: requestID}
 	switch body.Action {
@@ -217,7 +213,7 @@ func (s *Server) decideGap(w http.ResponseWriter, r *http.Request) {
 	if s.Publication != nil && signal.Merged {
 		id, err := s.Publication.RequestRelease(r.Context(), publication.Request{Trigger: "pr-merge", GapID: r.PathValue("id")})
 		if err != nil {
-			writeReleaseError(w, err)
+			s.writeReleaseError(w, r, err)
 			return
 		}
 		writeJSON(w, http.StatusAccepted, map[string]string{"status": "pending", "operation_id": id})
@@ -236,7 +232,7 @@ func (s *Server) decideGap(w http.ResponseWriter, r *http.Request) {
 		case errors.Is(err, domain.ErrReviewClosed):
 			writeError(w, http.StatusConflict, "proposal already merged")
 		default:
-			writeReleaseError(w, err)
+			s.writeReleaseError(w, r, err)
 		}
 		return
 	}
@@ -291,16 +287,14 @@ func (s *Server) listEvaluations(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"results": rows})
 }
 
-func writeReleaseError(w http.ResponseWriter, err error) {
+func (s *Server) writeReleaseError(w http.ResponseWriter, r *http.Request, err error) {
 	switch {
 	case errors.Is(err, publication.ErrUnmapped):
 		writeCoded(w, http.StatusNotFound, "unmapped_pull_request", "unmapped pull request")
 	case errors.Is(err, publication.ErrIdentity):
 		writeCoded(w, http.StatusForbidden, "identity_rejected", "forge identity rejected")
 	default:
-		// The handler's logger is not in scope here: log through the process
-		// default (factoryd sets it) with the request id of the response.
-		slog.Error("release enqueue", "err", err, "request_id", w.Header().Get("X-Request-ID"))
+		s.logError(r, "release enqueue", err)
 		writeError(w, http.StatusBadGateway, "release enqueue failed")
 	}
 }

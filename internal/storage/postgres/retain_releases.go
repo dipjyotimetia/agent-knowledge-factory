@@ -4,7 +4,6 @@ import (
 	"context"
 	"fmt"
 
-	"github.com/dipjyotimetia/agent-knowledge-factory/internal/audit"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/metrics/telemetry"
 	"github.com/jackc/pgx/v5"
 )
@@ -47,21 +46,38 @@ const prunableReleasesSQL = `
 // marks those releases pruned and drops their source links. Each batch takes
 // the workspace row lock that promotion and rollback also take, so a release
 // that a concurrent switch is making active is never pruned underneath it,
-// and re-checks both holds under that lock.
+// and re-checks both holds under that lock. A legal hold stops the pass with
+// errHeld; a publication hold stops pruning only. Counts are merged only after
+// a batch commits, and what committed batches removed is audited even when a
+// later batch fails.
 func (db *DB) pruneReleases(ctx context.Context, workspaceID string, keep int, opts RetentionOptions) error {
 	var items, releases, links int64
+	err := db.pruneReleaseBatches(ctx, workspaceID, keep, opts, &items, &releases, &links)
+	if links > 0 {
+		telemetry.RetentionRowsDeleted.Add(uint64(links), "knowledge_source_links")
+	}
+	return db.auditRetention(ctx, workspaceID, items+releases, err, "retain-releases", "knowledge_releases",
+		map[string]any{"releases_pruned": releases, "items_deleted": items, "source_links_deleted": links, "keep": keep})
+}
+
+func (db *DB) pruneReleaseBatches(ctx context.Context, workspaceID string, keep int, opts RetentionOptions, items, releases, links *int64) error {
 	for {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		var n int64
+		var n, batchReleases, batchLinks int64
 		stop := false
 		err := db.WithWorkspace(ctx, workspaceID, func(ctx context.Context, tx pgx.Tx) error {
+			// Reset: a retried closure must not carry counts of a rolled-back try.
+			n, batchReleases, batchLinks, stop = 0, 0, 0, false
 			var legal, held bool
 			if err := tx.QueryRow(ctx, `SELECT legal_hold, publication_hold FROM workspaces WHERE id=$1 FOR NO KEY UPDATE`, workspaceID).Scan(&legal, &held); err != nil {
 				return fmt.Errorf("read workspace holds: %w", err)
 			}
-			if legal || held {
+			if legal {
+				return errHeld
+			}
+			if held {
 				stop = true
 				return nil
 			}
@@ -82,41 +98,30 @@ func (db *DB) pruneReleases(ctx context.Context, workspaceID string, keep int, o
 				AND $3::int > 0`, workspaceID, keep, opts.BatchSize); err != nil {
 				return fmt.Errorf("prune release source links: %w", err)
 			}
-			links += tag.RowsAffected()
+			batchLinks = tag.RowsAffected()
 			if tag, err = tx.Exec(ctx, prunableReleasesSQL+`
 				UPDATE knowledge_releases r SET pruned_at=clock_timestamp() WHERE r.workspace_id=$1 AND r.id IN (SELECT id FROM prunable)
 				AND NOT EXISTS (SELECT 1 FROM knowledge_items k WHERE k.workspace_id=r.workspace_id AND k.git_sha=r.git_sha)
 				AND $3::int > 0`, workspaceID, keep, opts.BatchSize); err != nil {
 				return fmt.Errorf("mark releases pruned: %w", err)
 			}
-			releases += tag.RowsAffected()
+			batchReleases = tag.RowsAffected()
 			return nil
 		})
 		if err != nil {
 			return err
 		}
-		items += n
+		*items += n
+		*releases += batchReleases
+		*links += batchLinks
 		if n > 0 {
 			telemetry.RetentionRowsDeleted.Add(uint64(n), "knowledge_items")
 		}
 		db.beat(opts)
 		if stop || n < int64(opts.BatchSize) {
-			break
+			return nil
 		}
 	}
-	if links > 0 {
-		telemetry.RetentionRowsDeleted.Add(uint64(links), "knowledge_source_links")
-	}
-	if items+releases == 0 {
-		return nil
-	}
-	return db.WithWorkspace(ctx, workspaceID, func(ctx context.Context, tx pgx.Tx) error {
-		_, err := audit.Append(ctx, tx, workspaceID, audit.Event{
-			Actor: "retention", Action: "retain-releases", ObjectType: "knowledge_releases",
-			Details: map[string]any{"releases_pruned": releases, "items_deleted": items, "source_links_deleted": links, "keep": keep},
-		})
-		return err
-	})
 }
 
 // purgeEmbeddings deletes embedding cache rows (both the real[] cache and the
@@ -130,35 +135,30 @@ func (db *DB) pruneReleases(ctx context.Context, workspaceID string, keep int, o
 //     workflow does not recompute those, because it embeds served sections only.
 func (db *DB) purgeEmbeddings(ctx context.Context, workspaceID string, opts RetentionOptions) error {
 	var total int64
-	for _, table := range []string{"knowledge_embeddings", "knowledge_ann_embeddings"} {
-		n, err := db.deleteInBatches(ctx, workspaceID, table, `DELETE FROM `+table+` e WHERE e.ctid IN (
-			SELECT e.ctid FROM `+table+` e WHERE e.workspace_id=$1 AND e.created_at < now() - interval '1 hour'
-			AND NOT EXISTS (SELECT 1 FROM knowledge_sections s WHERE s.workspace_id=e.workspace_id AND s.body_digest=e.content_digest)
-			LIMIT $2)`, opts, workspaceID)
-		if err != nil {
-			return err
+	err := func() error {
+		for _, table := range []string{"knowledge_embeddings", "knowledge_ann_embeddings"} {
+			n, err := db.deleteInBatches(ctx, workspaceID, table, `DELETE FROM `+table+` e WHERE e.ctid IN (
+				SELECT e.ctid FROM `+table+` e WHERE e.workspace_id=$1 AND e.created_at < now() - interval '1 hour'
+				AND NOT EXISTS (SELECT 1 FROM knowledge_sections s WHERE s.workspace_id=e.workspace_id AND s.body_digest=e.content_digest)
+				LIMIT $2)`, opts, workspaceID)
+			total += n
+			if err != nil {
+				return err
+			}
+			n, err = db.deleteInBatches(ctx, workspaceID, table, `DELETE FROM `+table+` e WHERE e.ctid IN (
+				SELECT e.ctid FROM `+table+` e WHERE e.workspace_id=$1
+				AND EXISTS (`+unservedSectionSQL+`)
+				AND NOT EXISTS (`+servedSectionSQL+`)
+				LIMIT $2)`, opts, workspaceID)
+			total += n
+			if err != nil {
+				return err
+			}
 		}
-		total += n
-		n, err = db.deleteInBatches(ctx, workspaceID, table, `DELETE FROM `+table+` e WHERE e.ctid IN (
-			SELECT e.ctid FROM `+table+` e WHERE e.workspace_id=$1
-			AND EXISTS (`+unservedSectionSQL+`)
-			AND NOT EXISTS (`+servedSectionSQL+`)
-			LIMIT $2)`, opts, workspaceID)
-		if err != nil {
-			return err
-		}
-		total += n
-	}
-	if total == 0 {
 		return nil
-	}
-	return db.WithWorkspace(ctx, workspaceID, func(ctx context.Context, tx pgx.Tx) error {
-		_, err := audit.Append(ctx, tx, workspaceID, audit.Event{
-			Actor: "retention", Action: "retain-embeddings", ObjectType: "knowledge_embeddings",
-			Details: map[string]any{"embeddings_deleted": total},
-		})
-		return err
-	})
+	}()
+	return db.auditRetention(ctx, workspaceID, total, err, "retain-embeddings", "knowledge_embeddings",
+		map[string]any{"embeddings_deleted": total})
 }
 
 // unservedSectionSQL matches a section with the digest of embedding row e

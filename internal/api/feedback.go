@@ -9,6 +9,7 @@ import (
 	"strconv"
 	"time"
 
+	"github.com/dipjyotimetia/agent-knowledge-factory/internal/api/errcode"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/auth"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/experience"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/feedback"
@@ -93,24 +94,14 @@ func (s *Server) feedbackAccess(w http.ResponseWriter, r *http.Request, roles ..
 	return principal, true
 }
 
-func (s *Server) feedbackError(w http.ResponseWriter, err error) {
-	var input *feedback.InputError
-	switch {
-	case errors.As(err, &input):
-		writeCoded(w, http.StatusBadRequest, input.Code, "the feedback request is invalid")
-	case errors.Is(err, feedback.ErrSecret):
-		writeCoded(w, http.StatusBadRequest, "secret_detected", "the observation contained a secret and was rejected")
-	case errors.Is(err, feedback.ErrConflict):
-		writeCoded(w, http.StatusConflict, "idempotency_conflict", "the idempotency key was reused with different content")
-	case errors.Is(err, feedback.ErrNotFound):
-		writeCoded(w, http.StatusNotFound, "not_found", "feedback not found")
-	case errors.Is(err, feedback.ErrForbidden):
-		writeCoded(w, http.StatusForbidden, "forbidden", "this credential may not do that")
-	default:
-		s.log.Error("feedback store", "err", err)
-		w.Header().Set("Retry-After", "5")
-		writeCoded(w, http.StatusServiceUnavailable, "store_unavailable", "feedback store is unavailable")
+func (s *Server) feedbackError(w http.ResponseWriter, r *http.Request, err error) {
+	if f, ok := errcode.Feedback(err); ok {
+		writeFailure(w, f)
+		return
 	}
+	s.logError(r, "feedback store", err)
+	w.Header().Set("Retry-After", "5")
+	writeCoded(w, http.StatusServiceUnavailable, "store_unavailable", "feedback store is unavailable")
 }
 
 // postFeedback records one observation for the authenticated caller. The
@@ -131,7 +122,7 @@ func (s *Server) postFeedback(w http.ResponseWriter, r *http.Request) {
 		SourceEventID: req.SourceEventID, Hints: feedback.Hints{Kind: req.Kind, Scope: req.Scope, ScopeID: req.ScopeID, ValidUntil: req.ValidUntil},
 	})
 	if err != nil {
-		s.feedbackError(w, err)
+		s.feedbackError(w, r, err)
 		return
 	}
 	status := http.StatusCreated
@@ -159,7 +150,7 @@ func (s *Server) listFeedback(w http.ResponseWriter, r *http.Request) {
 	}
 	records, err := s.Feedback.List(r.Context(), principal.WorkspaceID, filter, after, limit)
 	if err != nil {
-		s.feedbackError(w, err)
+		s.feedbackError(w, r, err)
 		return
 	}
 	if records == nil {
@@ -183,7 +174,7 @@ func (s *Server) showFeedback(w http.ResponseWriter, r *http.Request) {
 	if principal.Role == auth.RoleAgent {
 		ack, err := s.Feedback.Acknowledge(r.Context(), principal.WorkspaceID, principal.ActorID, r.PathValue("id"))
 		if err != nil {
-			s.feedbackError(w, err)
+			s.feedbackError(w, r, err)
 			return
 		}
 		writeJSON(w, http.StatusOK, ack)
@@ -191,7 +182,7 @@ func (s *Server) showFeedback(w http.ResponseWriter, r *http.Request) {
 	}
 	rec, err := s.Feedback.Get(r.Context(), principal.WorkspaceID, r.PathValue("id"))
 	if err != nil {
-		s.feedbackError(w, err)
+		s.feedbackError(w, r, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, rec)
@@ -223,7 +214,7 @@ func (s *Server) classifyFeedback(w http.ResponseWriter, r *http.Request) {
 	rec, err := s.Feedback.Decide(r.Context(), feedback.Reviewer{WorkspaceID: principal.WorkspaceID, ActorID: principal.ActorID, Role: principal.Role},
 		r.PathValue("id"), decision)
 	if err != nil {
-		s.feedbackError(w, err)
+		s.feedbackError(w, r, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, rec)
@@ -242,7 +233,7 @@ func (s *Server) dismissFeedback(w http.ResponseWriter, r *http.Request) {
 	rec, err := s.Feedback.Dismiss(r.Context(), feedback.Reviewer{WorkspaceID: principal.WorkspaceID, ActorID: principal.ActorID, Role: principal.Role},
 		r.PathValue("id"), req.ReasonCode, req.Note)
 	if err != nil {
-		s.feedbackError(w, err)
+		s.feedbackError(w, r, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, rec)

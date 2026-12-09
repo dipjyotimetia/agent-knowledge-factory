@@ -44,8 +44,7 @@ func TestOpenDatabasesModes(t *testing.T) {
 	ensureAppRole(t, admin)
 
 	t.Run("installer url", func(t *testing.T) {
-		t.Setenv("AKF_MIGRATE_ON_START", "1")
-		db, err := openDatabases(ctx, config.Config{InstallerDatabaseURL: admin, DatabaseURL: app}, log)
+		db, err := openDatabases(ctx, config.Config{InstallerDatabaseURL: admin, DatabaseURL: app, Switches: config.Switches{MigrateOnStart: true}}, log)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -55,15 +54,13 @@ func TestOpenDatabasesModes(t *testing.T) {
 		}
 	})
 	t.Run("no installer outside dev", func(t *testing.T) {
-		t.Setenv("AKF_MIGRATE_ON_START", "1")
-		_, err := openDatabases(ctx, config.Config{DatabaseURL: app}, log)
+		_, err := openDatabases(ctx, config.Config{DatabaseURL: app, Switches: config.Switches{MigrateOnStart: true}}, log)
 		if err == nil || !strings.Contains(err.Error(), "AKF_INSTALLER_DATABASE_URL") {
 			t.Fatalf("err = %v", err)
 		}
 	})
 	t.Run("no installer in dev", func(t *testing.T) {
-		t.Setenv("AKF_MIGRATE_ON_START", "1")
-		db, err := openDatabases(ctx, config.Config{DatabaseURL: admin, Dev: true}, log)
+		db, err := openDatabases(ctx, config.Config{DatabaseURL: admin, Dev: true, Switches: config.Switches{MigrateOnStart: true}}, log)
 		if err != nil {
 			t.Fatal(err)
 		}

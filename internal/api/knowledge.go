@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"strconv"
 
+	"github.com/dipjyotimetia/agent-knowledge-factory/internal/api/errcode"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/auth"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/index"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/retrieval"
@@ -42,7 +43,7 @@ func (s *Server) search(w http.ResponseWriter, r *http.Request) {
 		TaskKind: query.Get("task_kind"), ReleaseSessionID: query.Get("release_session_id"),
 	})
 	if err != nil {
-		s.writeRetrievalError(w, "search", err)
+		s.writeRetrievalError(w, r, "search", err)
 		return
 	}
 	writeJSON(w, http.StatusOK, struct {
@@ -91,7 +92,7 @@ func (s *Server) getKnowledge(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err != nil {
-		s.log.Error("get knowledge", "err", err)
+		s.logError(r, "get knowledge", err)
 		writeError(w, http.StatusInternalServerError, "internal error")
 		return
 	}
@@ -129,7 +130,7 @@ func (s *Server) listKnowledge(w http.ResponseWriter, r *http.Request, principal
 	}
 	page, err := lister.List(r.Context(), principal.WorkspaceID, req)
 	if err != nil {
-		s.writeRetrievalError(w, "list", err)
+		s.writeRetrievalError(w, r, "list", err)
 		return
 	}
 	writeJSON(w, http.StatusOK, struct {
@@ -166,19 +167,23 @@ func (s *Server) context(w http.ResponseWriter, r *http.Request) {
 	}
 	bundle, err := s.retrieval.Context(r.Context(), principal.WorkspaceID, req)
 	if err != nil {
-		s.writeRetrievalError(w, "context", err)
+		s.writeRetrievalError(w, r, "context", err)
 		return
 	}
 	writeJSON(w, http.StatusOK, bundle)
 }
 
 // writeRetrievalError maps a retrieval failure to a stable, safe response.
-func (s *Server) writeRetrievalError(w http.ResponseWriter, op string, err error) {
+func (s *Server) writeRetrievalError(w http.ResponseWriter, r *http.Request, op string, err error) {
 	if f, ok := retrieval.Classify(err); ok {
 		writeCoded(w, f.Status, f.Code, f.Message)
 		return
 	}
-	s.log.Error(op, "err", err)
+	// A cancelled or timed-out request is not a server fault: the answer is
+	// unchanged, but it is not logged as an error.
+	if !errcode.Cancelled(err) {
+		s.logError(r, op, err)
+	}
 	writeCoded(w, http.StatusInternalServerError, "internal_error", "internal error")
 }
 

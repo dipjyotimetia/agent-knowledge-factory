@@ -35,12 +35,12 @@ func GateTx(ctx context.Context, tx pgx.Tx, workspace string, resources []string
 	if err != nil {
 		return "", err
 	}
-	objects := &objectLookup{ctx: ctx, tx: tx, workspace: workspace}
+	known := objectKnown(ctx, tx, workspace)
 	checked := map[Ref]bool{}
 	for _, resource := range resources {
-		ref, ok := Resolve(resource, conns, objects.known)
-		if objects.err != nil {
-			return "", objects.err
+		ref, ok, err := Resolve(resource, conns, known)
+		if err != nil {
+			return "", err
 		}
 		if !ok {
 			return GateUnregistered, nil

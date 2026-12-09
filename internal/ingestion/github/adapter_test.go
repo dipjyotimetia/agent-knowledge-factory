@@ -5,6 +5,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -233,4 +234,15 @@ func mustRead(t *testing.T, name string) []byte {
 
 func errorsIsAllow(err error) bool {
 	return errors.Is(err, github.ErrNotAllowlisted)
+}
+
+func TestConfigAndAdapterFormatWithoutToken(t *testing.T) {
+	cfg := github.ConnectorConfig{SourceID: "kb", Token: "ghp_secretvalue"}
+	a := github.New(github.Allowlist{Owner: "o", Repo: "r"}, "")
+	a.Token = "ghp_secretvalue"
+	for _, got := range []string{fmt.Sprintf("%v", cfg), fmt.Sprintf("%+v", cfg), fmt.Sprintf("%#v", cfg), fmt.Sprintf("%v", a), fmt.Sprintf("%+v", a), fmt.Sprintf("%#v", a)} {
+		if strings.Contains(got, "secretvalue") {
+			t.Fatalf("token printed: %s", got)
+		}
+	}
 }

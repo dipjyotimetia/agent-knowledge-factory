@@ -126,10 +126,11 @@ func (r *run) procedure(ctx context.Context) (ProposalDecision, bool, error) {
 		return ProposalDecision{}, false, nil
 	}
 	ids := r.ic.AllowedSourceIDs
-	if d := r.reserve(ctx, Reservation{Key: "procedure", SourceFetches: len(ids)}); d != nil {
-		if r.fail != nil {
-			return ProposalDecision{}, false, r.fail
-		}
+	d, err := r.reserve(ctx, Reservation{Key: "procedure", SourceFetches: len(ids)})
+	if err != nil {
+		return ProposalDecision{}, false, err
+	}
+	if d != nil {
 		return *d, true, nil
 	}
 	evs := make([]Evidence, 0, len(ids))

@@ -144,8 +144,8 @@ func (s *Service) vectorPool(ctx context.Context, scope readScope, q SectionQuer
 	if scored {
 		query = float64s(q.QueryVector)
 	}
-	args := append(scope.args(), nonNil(q.Types), "", vectorFetch(q.Pool, scanCap), []string{}, s.now(), q.Domain, []string{}, nonNil(q.URIs), "", "all",
-		spec.Model, spec.Version, spec.Dim, query)
+	args := sectionArgs{types: q.Types, limit: vectorFetch(q.Pool, scanCap), now: s.now(), domain: q.Domain, uris: q.URIs, mode: "all"}.
+		list(scope, specArgs(spec, query)...)
 	err := s.DB.WithWorkspaceRead(ctx, scope.workspace, func(ctx context.Context, tx pgx.Tx) error {
 		info, ok, err := s.enter(ctx, tx, scope)
 		if err != nil {
@@ -280,8 +280,8 @@ func (s *Service) annPool(ctx context.Context, scope readScope, q SectionQuery, 
 		if len(digests) == 0 {
 			return nil
 		}
-		args := append(scope.args(), nonNil(q.Types), "", scanCap, []string{}, s.now(), q.Domain, []string{}, nonNil(q.URIs), "", "all",
-			spec.Model, spec.Version, spec.Dim, float64s(q.QueryVector), digests)
+		args := sectionArgs{types: q.Types, limit: scanCap, now: s.now(), domain: q.Domain, uris: q.URIs, mode: "all"}.
+			list(scope, specArgs(spec, float64s(q.QueryVector), digests)...)
 		if out.Visible, out.Embedded, err = s.sectionCounts(ctx, tx, scope, info, q, spec, args); err != nil {
 			return err
 		}
@@ -353,7 +353,7 @@ func (s *Service) pendingEmbeddings(ctx context.Context, scope readScope, spec E
 			        AND e.model = $17::text AND e.model_version = $18::text AND e.dimension = $19::int)
 			ORDER BY sec.body_digest
 			LIMIT $9`,
-			append(scope.args(), []string{}, "", limit, []string{}, s.now(), "", []string{}, []string{}, "", "all", spec.Model, spec.Version, spec.Dim, after)...)
+			sectionArgs{limit: limit, now: s.now(), mode: "all"}.list(scope, specArgs(spec, after)...)...)
 		if err != nil {
 			return err
 		}

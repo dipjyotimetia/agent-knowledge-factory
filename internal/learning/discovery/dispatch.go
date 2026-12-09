@@ -78,6 +78,7 @@ func (s *Service) Claim(ctx context.Context) (int, error) {
 	now := s.now()
 	claimed := 0
 	err := s.DB.WithWorkspace(ctx, s.WorkspaceID, func(ctx context.Context, tx pgx.Tx) error {
+		claimed = 0 // the count is reported only if the transaction commits
 		if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtext($1))`, "learning-quota:"+s.WorkspaceID); err != nil {
 			return err
 		}
@@ -158,7 +159,7 @@ func (s *Service) Claim(ctx context.Context) (int, error) {
 		return nil
 	})
 	if err != nil {
-		return claimed, fmt.Errorf("claim candidates: %w", err)
+		return 0, fmt.Errorf("claim candidates: %w", err)
 	}
 	return claimed, nil
 }
@@ -305,13 +306,19 @@ func (s *Service) createGap(ctx context.Context, l *link, res *DispatchResult) e
 		target = gap.CanonicalID
 	}
 	now := s.now()
+	won := false
 	err = s.DB.WithWorkspace(ctx, s.WorkspaceID, func(ctx context.Context, tx pgx.Tx) error {
-		if _, err := tx.Exec(ctx, `UPDATE candidate_gap_links SET state='created', gap_id=$3, gap_created_at=$4, recurrence_effect=$5,
+		tag, err := tx.Exec(ctx, `UPDATE candidate_gap_links SET state='created', gap_id=$3, gap_created_at=$4, recurrence_effect=$5,
 			attempts=attempts+1, last_error_code='' WHERE workspace_id=$1 AND candidate_id=$2 AND state='pending'`,
-			s.WorkspaceID, l.candidate, gap.ID, now, strings.ToLower(effect)); err != nil {
+			s.WorkspaceID, l.candidate, gap.ID, now, strings.ToLower(effect))
+		if err != nil {
 			return err
 		}
-		_, err := audit.Append(ctx, tx, s.WorkspaceID, audit.Event{
+		// Another dispatcher moved the link first: it audits and starts it.
+		if won = tag.RowsAffected() == 1; !won {
+			return nil
+		}
+		_, err = audit.Append(ctx, tx, s.WorkspaceID, audit.Event{
 			Actor: GapActor, Action: "learning-gap-created", ObjectType: "learning_candidate", ObjectID: l.candidate,
 			Details: map[string]any{"gap_id": gap.ID, "duplicate": gap.CanonicalID != "", "recurrence": l.recurrence != ""},
 		})
@@ -319,6 +326,9 @@ func (s *Service) createGap(ctx context.Context, l *link, res *DispatchResult) e
 	})
 	if err != nil {
 		return fmt.Errorf("record created gap: %w", err)
+	}
+	if !won {
+		return nil
 	}
 	l.state, l.gap = "created", target
 	res.Created++

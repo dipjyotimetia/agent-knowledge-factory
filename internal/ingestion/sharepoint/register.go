@@ -3,7 +3,6 @@ package sharepoint
 import (
 	"strings"
 
-	"github.com/dipjyotimetia/agent-knowledge-factory/internal/ingestion"
 	"github.com/dipjyotimetia/agent-knowledge-factory/sdk/go/akfsource"
 )
 
@@ -22,15 +21,11 @@ func build(cfg akfsource.HostConfig) (akfsource.Connector, error) {
 			}
 		}
 	}
-	var budget ingestion.Budget
-	if cfg.Budget != nil {
-		budget = ingestion.BudgetFunc(cfg.Budget.Reserve)
-	}
 	return NewConnector(ConnectorConfig{
 		SourceID: cfg.SourceID, BaseURL: cfg.BaseURL, Token: cfg.Token,
 		TenantID: cfg.Extra["tenant_id"], ClientID: cfg.Extra["client_id"], SiteID: cfg.Extra["site_id"],
 		SiteHost: cfg.Extra["site_host"], SitePath: cfg.Extra["site_path"], Auth: cfg.Extra["auth"],
-		Hosts: cfg.Hosts, DriveIDs: drives, MaxBytes: cfg.MaxBytes, Budget: budget,
+		Hosts: cfg.Hosts, DriveIDs: drives, MaxBytes: cfg.MaxBytes, Budget: cfg.Budget,
 		AllowLoopback: cfg.AllowLoopback, Sleep: cfg.Sleep, Now: cfg.Now,
 	})
 }

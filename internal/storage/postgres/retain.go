@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"time"
 
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/audit"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/metrics/telemetry"
@@ -25,13 +26,72 @@ type RetentionOptions struct {
 // suspends, such as erasure. Retention itself returns nil under a hold.
 var ErrLegalHold = errors.New("the workspace is under a legal hold")
 
+// errHeld stops a retention pass when a legal hold is found set by the
+// per-batch re-check. EnforceRetention reports it as the legal-hold result and
+// returns nil.
+var errHeld = errors.New("retention stopped: the workspace is under a legal hold")
+
+// retentionAuditTimeout bounds the audit transaction that records what a pass
+// deleted, including a pass whose context was cancelled.
+const retentionAuditTimeout = 10 * time.Second
+
+// holdCheck re-reads the legal hold at the start of a retention batch
+// transaction and returns errHeld when it is set. FOR KEY SHARE conflicts with
+// the FOR UPDATE that SetLegalHold takes, so a hold and a batch serialise: a
+// hold committed before the batch reads it stops the batch, and a hold placed
+// while the batch runs waits for it and stops the next one. It does not block
+// the FOR NO KEY UPDATE that promotion and release pruning take.
+func holdCheck(ctx context.Context, tx pgx.Tx, workspaceID string) error {
+	var legal bool
+	if err := tx.QueryRow(ctx, `SELECT legal_hold FROM workspaces WHERE id=$1 FOR KEY SHARE`, workspaceID).Scan(&legal); err != nil {
+		return fmt.Errorf("re-check legal hold: %w", err)
+	}
+	if legal {
+		return errHeld
+	}
+	return nil
+}
+
+// auditRetention appends the retention audit event of one class when the
+// class removed anything, including when batchErr reports that the class
+// stopped partway: rows from committed batches are gone and must be recorded.
+// The audit transaction ignores the caller's cancellation so a cancelled pass
+// still records what it did. The result is batchErr joined with any audit
+// error.
+func (db *DB) auditRetention(ctx context.Context, workspaceID string, removed int64, batchErr error, action, objectType string, details map[string]any) error {
+	if removed == 0 {
+		return batchErr
+	}
+	if batchErr != nil {
+		details["partial"] = true
+	}
+	actx, cancel := context.WithTimeout(context.WithoutCancel(ctx), retentionAuditTimeout)
+	defer cancel()
+	event := audit.Event{Actor: "retention", Action: action, ObjectType: objectType, Details: details}
+	auditErr := db.WithWorkspace(actx, workspaceID, func(ctx context.Context, tx pgx.Tx) error {
+		_, err := audit.Append(ctx, tx, workspaceID, event)
+		return err
+	})
+	if auditErr == nil {
+		return batchErr
+	}
+	auditErr = fmt.Errorf("audit %s: %w", event.Action, auditErr)
+	if errors.Is(batchErr, errHeld) {
+		// A hold is not a failure, but a lost audit record is.
+		return auditErr
+	}
+	return errors.Join(batchErr, auditErr)
+}
+
 // EnforceRetention deletes sanitized operational rows older than their class
 // retention window (RetentionPolicy, falling back to the workspace
 // retention_days). Audit events, receipts and the rows a gate or receipt
 // relies on are kept. A workspace under a legal hold is skipped entirely.
 // The workspace row is locked only long enough to read the published SHA,
 // the window and the holds. Each delete then runs in its own batch
-// transaction.
+// transaction, which re-checks the legal hold first, so a hold placed during
+// the pass stops it at the next batch. What a class removed is audited even
+// when the pass stops partway.
 // The zero RetentionOptions applies DB.Retention with the default batch size.
 func (db *DB) EnforceRetention(ctx context.Context, workspaceID string, opts RetentionOptions) (err error) {
 	result := "ok"
@@ -66,6 +126,19 @@ func (db *DB) EnforceRetention(ctx context.Context, workspaceID string, opts Ret
 		result = "legal-hold"
 		return nil
 	}
+	err = db.retain(ctx, workspaceID, active, days, publicationHold, retention, opts)
+	if errors.Is(err, errHeld) {
+		// A hold placed during the pass stopped it at the next batch.
+		result = "legal-hold"
+		return nil
+	}
+	return err
+}
+
+// retain runs the deletes of one retention pass. Every batch transaction
+// re-checks the legal hold first (holdCheck) and the pass stops with errHeld
+// when it is set.
+func (db *DB) retain(ctx context.Context, workspaceID, active string, days int, publicationHold bool, retention RetentionPolicy, opts RetentionOptions) (err error) {
 	d := func(class string) int { return retention.Days(class, days) }
 	if err = db.deleteCandidates(ctx, workspaceID, active, opts); err != nil {
 		return err
@@ -152,6 +225,9 @@ func (db *DB) deleteInBatches(ctx context.Context, workspaceID, table, query str
 		}
 		var n int64
 		err := db.WithWorkspace(ctx, workspaceID, func(ctx context.Context, tx pgx.Tx) error {
+			if err := holdCheck(ctx, tx, workspaceID); err != nil {
+				return err
+			}
 			tag, err := tx.Exec(ctx, query, append(args, opts.BatchSize)...)
 			if err != nil {
 				return fmt.Errorf("retain %s: %w", table, err)
@@ -193,6 +269,9 @@ func (db *DB) deleteCandidates(ctx context.Context, workspaceID, active string, 
 		}
 		var candidates, items int64
 		err := db.WithWorkspace(ctx, workspaceID, func(ctx context.Context, tx pgx.Tx) error {
+			if err := holdCheck(ctx, tx, workspaceID); err != nil {
+				return err
+			}
 			if err := tx.QueryRow(ctx, query, workspaceID, active, opts.BatchSize).Scan(&candidates, &items); err != nil {
 				return fmt.Errorf("retain publication_candidates: %w", err)
 			}
@@ -230,7 +309,7 @@ func (db *DB) scrubSnapshots(ctx context.Context, workspaceID string, days int, 
 // knowledge links (by cascade) and run summaries. Content-free receipts are kept
 // until their own, longer expiry. A class override shortens content retention
 // only. The audit record carries counts only.
-func enforceExperienceRetention(ctx context.Context, db *DB, workspaceID string, override int, opts RetentionOptions) error {
+func enforceExperienceRetention(ctx context.Context, db *DB, workspaceID string, override int, opts RetentionOptions) (err error) {
 	var removed [3]int64
 	created := map[string]string{"experience_events": "received_at", "experience_run_summaries": "created_at"}
 	for i, table := range []string{"experience_events", "experience_run_summaries", "ingestion_receipts"} {
@@ -241,22 +320,15 @@ func enforceExperienceRetention(ctx context.Context, db *DB, workspaceID string,
 				AND (expires_at<=clock_timestamp() OR ` + column + ` < now() - make_interval(days => $2)) LIMIT $3)`
 			args = append(args, override)
 		}
-		n, err := db.deleteInBatches(ctx, workspaceID, table, query, opts, args...)
-		if err != nil {
-			return err
-		}
+		var n int64
+		n, err = db.deleteInBatches(ctx, workspaceID, table, query, opts, args...)
 		removed[i] = n
+		if err != nil {
+			break
+		}
 	}
-	if removed[0]+removed[1]+removed[2] == 0 {
-		return nil
-	}
-	return db.WithWorkspace(ctx, workspaceID, func(ctx context.Context, tx pgx.Tx) error {
-		_, err := audit.Append(ctx, tx, workspaceID, audit.Event{
-			Actor: "retention", Action: "retain-experience", ObjectType: "experience_events",
-			Details: map[string]any{"events": removed[0], "run_summaries": removed[1], "receipts": removed[2]},
-		})
-		return err
-	})
+	return db.auditRetention(ctx, workspaceID, removed[0]+removed[1]+removed[2], err, "retain-experience", "experience_events",
+		map[string]any{"events": removed[0], "run_summaries": removed[1], "receipts": removed[2]})
 }
 
 // enforceFeedbackRetention removes the text of feedback past its expiry (or
@@ -266,13 +338,32 @@ func enforceExperienceRetention(ctx context.Context, db *DB, workspaceID string,
 // which also deletes its classification rows. Nothing here resurrects or
 // fabricates text. The audit record carries counts only.
 func enforceFeedbackRetention(ctx context.Context, db *DB, workspaceID string, days, override int, opts RetentionOptions) error {
-	var scrubbed int64
+	var scrubbed, deleted int64
+	err := db.scrubFeedback(ctx, workspaceID, override, opts, &scrubbed)
+	if err == nil {
+		deleted, err = db.deleteInBatches(ctx, workspaceID, "feedback", `DELETE FROM feedback f WHERE f.ctid IN (
+		SELECT f.ctid FROM feedback f WHERE f.workspace_id=$1 AND f.content_removed_at IS NOT NULL
+		AND f.content_removed_at < clock_timestamp() - make_interval(days => $2)
+		AND NOT EXISTS (SELECT 1 FROM proposal_feedback_links l WHERE (l.workspace_id,l.feedback_id)=(f.workspace_id,f.id))
+		AND NOT EXISTS (SELECT 1 FROM attempt_feedback a WHERE (a.workspace_id,a.feedback_id)=(f.workspace_id,f.id))
+		LIMIT $3)`, opts, workspaceID, days)
+	}
+	return db.auditRetention(ctx, workspaceID, scrubbed+deleted, err, "retain-feedback", "feedback",
+		map[string]any{"text_removed": scrubbed, "receipts_deleted": deleted})
+}
+
+// scrubFeedback removes expired feedback text in batches, adding the rows of
+// each committed batch to *scrubbed.
+func (db *DB) scrubFeedback(ctx context.Context, workspaceID string, override int, opts RetentionOptions, scrubbed *int64) error {
 	for {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
 		var n int64
 		err := db.WithWorkspace(ctx, workspaceID, func(ctx context.Context, tx pgx.Tx) error {
+			if err := holdCheck(ctx, tx, workspaceID); err != nil {
+				return err
+			}
 			tag, err := tx.Exec(ctx, `UPDATE feedback SET observation='', content_removed_at=clock_timestamp() WHERE ctid IN (
 				SELECT ctid FROM feedback WHERE workspace_id=$1 AND content_removed_at IS NULL
 				AND ((expires_at IS NOT NULL AND expires_at<=clock_timestamp()) OR ($3>0 AND created_at < now() - make_interval(days => $3))) LIMIT $2)`,
@@ -286,31 +377,12 @@ func enforceFeedbackRetention(ctx context.Context, db *DB, workspaceID string, d
 		if err != nil {
 			return err
 		}
-		scrubbed += n
+		*scrubbed += n
 		db.beat(opts)
 		if n < int64(opts.BatchSize) {
-			break
+			return nil
 		}
 	}
-	deleted, err := db.deleteInBatches(ctx, workspaceID, "feedback", `DELETE FROM feedback f WHERE f.ctid IN (
-		SELECT f.ctid FROM feedback f WHERE f.workspace_id=$1 AND f.content_removed_at IS NOT NULL
-		AND f.content_removed_at < clock_timestamp() - make_interval(days => $2)
-		AND NOT EXISTS (SELECT 1 FROM proposal_feedback_links l WHERE (l.workspace_id,l.feedback_id)=(f.workspace_id,f.id))
-		AND NOT EXISTS (SELECT 1 FROM attempt_feedback a WHERE (a.workspace_id,a.feedback_id)=(f.workspace_id,f.id))
-		LIMIT $3)`, opts, workspaceID, days)
-	if err != nil {
-		return err
-	}
-	if scrubbed+deleted == 0 {
-		return nil
-	}
-	return db.WithWorkspace(ctx, workspaceID, func(ctx context.Context, tx pgx.Tx) error {
-		_, err := audit.Append(ctx, tx, workspaceID, audit.Event{
-			Actor: "retention", Action: "retain-feedback", ObjectType: "feedback",
-			Details: map[string]any{"text_removed": scrubbed, "receipts_deleted": deleted},
-		})
-		return err
-	})
 }
 
 // enforceLearningRetention deletes learning candidates that never produced a
@@ -324,29 +396,20 @@ func enforceLearningRetention(ctx context.Context, db *DB, workspaceID string, d
 		AND NOT EXISTS (SELECT 1 FROM candidate_gap_links l WHERE (l.workspace_id,l.candidate_id)=(c.workspace_id,c.id))
 		AND NOT EXISTS (SELECT 1 FROM learning_candidates n WHERE (n.workspace_id,n.prior_candidate_id)=(c.workspace_id,c.id))
 		LIMIT $3)`, opts, workspaceID, days)
-	if err != nil {
-		return err
-	}
-	if n == 0 {
-		return nil
-	}
-	return db.WithWorkspace(ctx, workspaceID, func(ctx context.Context, tx pgx.Tx) error {
-		_, err := audit.Append(ctx, tx, workspaceID, audit.Event{
-			Actor: "retention", Action: "retain-learning", ObjectType: "learning_candidates",
-			Details: map[string]any{"candidates": n}, // n is a row count from this pass
-		})
-		return err
-	})
+	return db.auditRetention(ctx, workspaceID, n, err, "retain-learning", "learning_candidates",
+		map[string]any{"candidates": n}) // n is a row count from this pass
 }
 
-// Export returns gap and proposal metadata. Snapshot bodies are omitted.
-// The payload is rejected if a secret pattern is still present.
+// Export returns the gap report metadata of one workspace. Snapshot bodies are
+// omitted. The query filters by workspace explicitly as well as through
+// row-level security. The payload is rejected if a secret pattern is still
+// present.
 func (db *DB) Export(ctx context.Context, workspaceID string) ([]byte, error) {
 	var payload []byte
 	err := db.WithWorkspace(ctx, workspaceID, func(ctx context.Context, tx pgx.Tx) error {
 		rows, err := tx.Query(ctx, `
-			SELECT id::text, state, category, summary FROM gap_reports ORDER BY created_at
-		`)
+			SELECT id::text, state, category, summary FROM gap_reports WHERE workspace_id=$1 ORDER BY created_at, id
+		`, workspaceID)
 		if err != nil {
 			return fmt.Errorf("query gap reports: %w", err)
 		}

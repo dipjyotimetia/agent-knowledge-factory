@@ -171,7 +171,7 @@ func (s *Server) SetRateLimit(perMinute, concurrent int) {
 
 // ActorLimits returns the /v1 per-actor quota and in-flight bound, either nil
 // when off. factoryd hands them to the remote MCP endpoint so one actor has one
-// budget across both surfaces. The key is workspace/actor (or workspace/role:R).
+// budget across both surfaces. The key is auth.Principal.RateKey.
 func (s *Server) ActorLimits() (*ratelimit.Limiter, *ratelimit.Gate) {
 	return s.rateLimit, s.inflight
 }
@@ -190,7 +190,7 @@ func (s *Server) limit(next http.Handler) http.Handler {
 	}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		principal, _ := auth.FromContext(r.Context())
-		key := actorKey(principal)
+		key := principal.RateKey()
 		if s.rateLimit != nil {
 			if wait, ok := s.rateLimit.Allow(key); !ok {
 				w.Header().Set("Retry-After", strconv.Itoa(ratelimit.RetryAfterSeconds(wait)))
@@ -209,12 +209,4 @@ func (s *Server) limit(next http.Handler) http.Handler {
 		}
 		next.ServeHTTP(w, r)
 	})
-}
-
-func actorKey(p auth.Principal) string {
-	actor := p.ActorID
-	if actor == "" {
-		actor = "role:" + p.Role
-	}
-	return p.WorkspaceID + "/" + actor
 }

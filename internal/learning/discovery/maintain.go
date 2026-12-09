@@ -102,7 +102,7 @@ func (s *Service) Expire(ctx context.Context) (ExpireResult, error) {
 		return nil
 	})
 	if err != nil {
-		return res, fmt.Errorf("expire candidates: %w", err)
+		return ExpireResult{}, fmt.Errorf("expire candidates: %w", err) // rolled back: nothing changed
 	}
 	return res, nil
 }

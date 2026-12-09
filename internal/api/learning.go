@@ -53,7 +53,7 @@ func (s *Server) listLearningCandidates(w http.ResponseWriter, r *http.Request) 
 	}
 	views, err := s.Learning.List(r.Context(), filter, after, limit)
 	if err != nil {
-		s.learningError(w, err)
+		s.learningError(w, r, err)
 		return
 	}
 	if views == nil {
@@ -73,20 +73,20 @@ func (s *Server) showLearningCandidate(w http.ResponseWriter, r *http.Request) {
 	}
 	detail, err := s.Learning.Get(r.Context(), r.PathValue("id"))
 	if err != nil {
-		s.learningError(w, err)
+		s.learningError(w, r, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, detail)
 }
 
-func (s *Server) learningError(w http.ResponseWriter, err error) {
+func (s *Server) learningError(w http.ResponseWriter, r *http.Request, err error) {
 	switch {
 	case errors.Is(err, discovery.ErrNotFound):
 		writeCoded(w, http.StatusNotFound, "not_found", "learning candidate not found")
 	case errors.Is(err, discovery.ErrInvalidInput):
 		writeCoded(w, http.StatusBadRequest, "invalid_request", "status, kind, cursor or limit is invalid")
 	default:
-		s.log.Error("learning store", "err", err)
+		s.logError(r, "learning store", err)
 		w.Header().Set("Retry-After", "5")
 		writeCoded(w, http.StatusServiceUnavailable, "store_unavailable", "learning store is unavailable")
 	}

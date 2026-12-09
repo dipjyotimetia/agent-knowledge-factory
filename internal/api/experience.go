@@ -1,12 +1,12 @@
 package api
 
 import (
-	"context"
 	"errors"
 	"io"
 	"net/http"
 	"strconv"
 
+	"github.com/dipjyotimetia/agent-knowledge-factory/internal/api/errcode"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/auth"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/experience"
 	"github.com/google/uuid"
@@ -22,6 +22,14 @@ func writeCoded(w http.ResponseWriter, status int, code, message string) {
 
 // responseRequestID is the request ID the middleware set on the response, or a fresh
 // one when the handler runs without it.
+// writeFailure renders a classified refusal, with its Retry-After when set.
+func writeFailure(w http.ResponseWriter, f errcode.Failure) {
+	if f.RetryAfter != "" {
+		w.Header().Set("Retry-After", f.RetryAfter)
+	}
+	writeCoded(w, f.Status, f.Code, f.Message)
+}
+
 func responseRequestID(w http.ResponseWriter) string {
 	if id := w.Header().Get("X-Request-ID"); id != "" {
 		return id
@@ -75,7 +83,7 @@ func (s *Server) postExperienceEvents(w http.ResponseWriter, r *http.Request) {
 	}
 	result, err := s.Experience.IngestNative(r.Context(), principal, raw)
 	if err != nil {
-		s.experienceError(w, err)
+		s.experienceError(w, r, err)
 		return
 	}
 	accepted, duplicate, rejected := result.Counts()
@@ -86,31 +94,14 @@ func (s *Server) postExperienceEvents(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-func (s *Server) experienceError(w http.ResponseWriter, err error) {
-	switch {
-	case errors.Is(err, experience.ErrTooLarge):
-		writeCoded(w, http.StatusRequestEntityTooLarge, "payload_too_large", "experience batch is too large")
-	case errors.Is(err, experience.ErrBatchInvalid), errors.Is(err, experience.ErrTooMany):
-		writeCoded(w, http.StatusBadRequest, "invalid_batch", "experience batch is invalid")
-	case errors.Is(err, experience.ErrConflict):
-		writeCoded(w, http.StatusConflict, "idempotency_conflict", "an event ID was reused with different content")
-	case errors.Is(err, experience.ErrRateLimited):
-		w.Header().Set("Retry-After", "60")
-		writeCoded(w, http.StatusTooManyRequests, "rate_limited", "experience rate limit exceeded")
-	case errors.Is(err, experience.ErrForbidden), errors.Is(err, experience.ErrActorRequired):
-		writeCoded(w, http.StatusForbidden, "actor_required", "a stable actor identity is required")
-	case errors.Is(err, experience.ErrNotFound):
-		writeCoded(w, http.StatusNotFound, "not_found", "run not found")
-	case errors.Is(err, experience.ErrDisabled):
-		writeCoded(w, http.StatusServiceUnavailable, "experience_disabled", "experience ingestion is not enabled")
-	case errors.Is(err, context.Canceled), errors.Is(err, context.DeadlineExceeded):
-		w.Header().Set("Retry-After", "1")
-		writeCoded(w, http.StatusServiceUnavailable, "request_cancelled", "the request was cancelled; retry with the same event IDs")
-	default:
-		s.log.Error("experience store", "err", err)
-		w.Header().Set("Retry-After", "5")
-		writeCoded(w, http.StatusServiceUnavailable, "store_unavailable", "experience store is unavailable; retry with the same event IDs")
+func (s *Server) experienceError(w http.ResponseWriter, r *http.Request, err error) {
+	if f, ok := errcode.Experience(err); ok {
+		writeFailure(w, f)
+		return
 	}
+	s.logError(r, "experience store", err)
+	w.Header().Set("Retry-After", "5")
+	writeCoded(w, http.StatusServiceUnavailable, "store_unavailable", "experience store is unavailable; retry with the same event IDs")
 }
 
 // scope limits an agent to its own runs. A curator reads the workspace.
@@ -138,7 +129,7 @@ func (s *Server) listExperienceRuns(w http.ResponseWriter, r *http.Request) {
 	}
 	runs, err := s.Experience.Store.ListRuns(r.Context(), principal.WorkspaceID, scope(principal), after, limit)
 	if err != nil {
-		s.experienceError(w, err)
+		s.experienceError(w, r, err)
 		return
 	}
 	body := map[string]any{"runs": nonNilRuns(runs)}
@@ -159,7 +150,7 @@ func (s *Server) showExperienceRun(w http.ResponseWriter, r *http.Request) {
 	}
 	run, err := s.Experience.Store.GetRun(r.Context(), principal.WorkspaceID, r.PathValue("run_id"), scope(principal))
 	if err != nil {
-		s.experienceError(w, err)
+		s.experienceError(w, r, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, run)
@@ -172,7 +163,7 @@ func (s *Server) experienceStats(w http.ResponseWriter, r *http.Request) {
 	}
 	stats, err := s.Experience.Store.Stats(r.Context(), principal.WorkspaceID, s.Experience.Now())
 	if err != nil {
-		s.experienceError(w, err)
+		s.experienceError(w, r, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"stats": stats, "process_metrics": s.Experience.Metrics()})

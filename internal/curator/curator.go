@@ -458,7 +458,7 @@ func applySuggested(req Request, authoritative []Evidence, prop *Proposal) {
 }
 
 func tokenGrounded(content, replacement string) bool {
-	match := regexp.MustCompile("`([A-Za-z0-9_]+)`").FindStringSubmatch(replacement)
+	match := tokenRE.FindStringSubmatch(replacement)
 	return match != nil && strings.Contains(content, match[1])
 }
 

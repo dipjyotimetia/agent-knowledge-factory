@@ -29,7 +29,7 @@ var (
 type ConnectorConfig struct {
 	SourceID       string
 	BaseURL        string
-	Token          string
+	Token          string `json:"-"`
 	Hosts          []string
 	Channel        string
 	Messages       []string
@@ -42,6 +42,14 @@ type ConnectorConfig struct {
 	Sleep          func(context.Context, time.Duration) error
 	Now            func() time.Time
 }
+
+// String implements fmt.Stringer without the token.
+func (c ConnectorConfig) String() string {
+	return ingestion.Redacted("slack.ConnectorConfig", c.SourceID, c.Token)
+}
+
+// GoString implements fmt.GoStringer without the token.
+func (c ConnectorConfig) GoString() string { return c.String() }
 
 // Connector implements ingestion.SourceConnector. It is read-only.
 type Connector struct {
@@ -73,12 +81,7 @@ func NewConnector(cfg ConnectorConfig) (*Connector, error) {
 	return &Connector{cfg: cfg, client: client, base: base}, nil
 }
 
-func (c *Connector) now() time.Time {
-	if c.cfg.Now != nil {
-		return c.cfg.Now().UTC()
-	}
-	return time.Now().UTC()
-}
+func (c *Connector) now() time.Time { return ingestion.UTCNow(c.cfg.Now) }
 
 type message struct {
 	Text       string `json:"text"`
@@ -131,13 +134,11 @@ func (c *Connector) call(ctx context.Context, method string, q url.Values) (enve
 	if err != nil {
 		return envelope{}, ingestion.MapTransportErr(err)
 	}
-	switch {
-	case resp.Status == http.StatusUnauthorized:
-		return envelope{}, ingestion.ErrUnauthorized
-	case resp.Status >= 500:
-		return envelope{}, ingestion.ErrUnavailable
-	case resp.Status != http.StatusOK:
-		return envelope{}, fmt.Errorf("slack status %d", resp.Status)
+	if resp.Status != http.StatusOK {
+		// The Web API reports a missing channel or message inside a 200
+		// envelope, so an HTTP 404 is a wrong endpoint, not a vanished
+		// object: MapStatus keeps it ErrUnavailable, never ErrNotFound.
+		return envelope{}, ingestion.MapStatus("slack", resp.Status)
 	}
 	var env envelope
 	if err := json.Unmarshal(resp.Body, &env); err != nil {
@@ -192,46 +193,70 @@ func (c *Connector) readMessage(ctx context.Context, ts string) (message, error)
 // readReply pages conversations.replies until it finds ts. The first message
 // of a thread is the parent, so a reply may sit on a later page.
 func (c *Connector) readReply(ctx context.Context, ts string) (message, error) {
-	cursor := ""
-	seen := map[string]struct{}{}
-	for range 50 {
-		q := url.Values{"channel": {c.cfg.Channel}, "ts": {ts}, "limit": {"200"}}
-		if cursor != "" {
-			q.Set("cursor", cursor)
-		}
-		env, err := c.call(ctx, "conversations.replies", q)
-		if err != nil {
-			return message{}, err
-		}
-		for _, m := range env.Messages {
+	var found message
+	stopped, err := c.eachReplyPage(ctx, ts, "", 200, func(page []message) bool {
+		for _, m := range page {
 			if m.TS == ts {
-				return m, nil
+				found = m
+				return true
 			}
 		}
-		if !env.HasMore || env.Meta.Next == "" {
-			return message{}, ingestion.ErrNotFound
-		}
-		if _, ok := seen[env.Meta.Next]; ok {
-			return message{}, fmt.Errorf("%w: reply pagination", ingestion.ErrUnavailable)
-		}
-		seen[env.Meta.Next] = struct{}{}
-		cursor = env.Meta.Next
+		return false
+	})
+	switch {
+	case err != nil:
+		return message{}, err
+	case !stopped:
+		return message{}, ingestion.ErrNotFound
 	}
-	return message{}, fmt.Errorf("%w: reply pagination", ingestion.ErrUnavailable)
+	return found, nil
 }
 
 // listReplies pages conversations.replies for a thread parent. oldest is the
 // same overlap bound as the history scan, empty on a first or pinned read.
 // The parent message itself is omitted; the caller already has it.
 func (c *Connector) listReplies(ctx context.Context, threadTS, oldest string, limit int) ([]message, error) {
+	var out []message
+	_, err := c.eachReplyPage(ctx, threadTS, oldest, limit, func(page []message) bool {
+		for _, m := range page {
+			if m.TS == threadTS || !tsPattern.MatchString(m.TS) {
+				continue
+			}
+			out = append(out, m)
+		}
+		return false
+	})
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+// threadReplies is listReplies for a parent a listing just returned. A thread
+// that went away since is empty, not an error.
+func (c *Connector) threadReplies(ctx context.Context, threadTS, oldest string, limit int) ([]message, error) {
+	replies, err := c.listReplies(ctx, threadTS, oldest, limit)
+	if errors.Is(err, ingestion.ErrNotFound) {
+		return nil, nil
+	}
+	return replies, err
+}
+
+// maxReplyPages bounds the conversations.replies pages read for one thread.
+const maxReplyPages = 50
+
+// eachReplyPage calls fn with each page of conversations.replies for ts
+// (oldest may be empty) until fn returns true, the thread ends, or
+// maxReplyPages pages. It reports whether fn stopped it. A repeated page
+// cursor or more than maxReplyPages pages is ErrUnavailable.
+func (c *Connector) eachReplyPage(ctx context.Context, ts, oldest string, limit int, fn func([]message) bool) (bool, error) {
 	if limit <= 0 || limit > 200 {
 		limit = 200
 	}
-	var out []message
 	cursor := ""
 	seen := map[string]struct{}{}
-	for range 50 {
-		q := url.Values{"channel": {c.cfg.Channel}, "ts": {threadTS}, "limit": {strconv.Itoa(limit)}}
+	for range maxReplyPages {
+		q := url.Values{"channel": {c.cfg.Channel}, "ts": {ts}, "limit": {strconv.Itoa(limit)}}
 		if oldest != "" {
 			q.Set("oldest", oldest)
 		}
@@ -240,24 +265,48 @@ func (c *Connector) listReplies(ctx context.Context, threadTS, oldest string, li
 		}
 		env, err := c.call(ctx, "conversations.replies", q)
 		if err != nil {
-			return nil, err
+			return false, err
 		}
-		for _, m := range env.Messages {
-			if m.TS == threadTS || !tsPattern.MatchString(m.TS) {
-				continue
-			}
-			out = append(out, m)
+		if fn(env.Messages) {
+			return true, nil
 		}
 		if !env.HasMore || env.Meta.Next == "" {
-			return out, nil
+			return false, nil
 		}
 		if _, ok := seen[env.Meta.Next]; ok {
-			return nil, fmt.Errorf("%w: reply pagination", ingestion.ErrUnavailable)
+			return false, fmt.Errorf("%w: reply pagination", ingestion.ErrUnavailable)
 		}
 		seen[env.Meta.Next] = struct{}{}
 		cursor = env.Meta.Next
 	}
-	return nil, fmt.Errorf("%w: reply pagination", ingestion.ErrUnavailable)
+	return false, fmt.Errorf("%w: reply pagination", ingestion.ErrUnavailable)
+}
+
+// changeSet collects the changes of one Discover page, once per location.
+type changeSet struct {
+	c       *Connector
+	seen    map[string]struct{}
+	changes []ingestion.Change
+}
+
+func (c *Connector) newChangeSet() *changeSet {
+	return &changeSet{c: c, seen: map[string]struct{}{}}
+}
+
+// put adds ch unless its location is already in the set.
+func (s *changeSet) put(ch ingestion.Change) {
+	if _, dup := s.seen[ch.Location]; dup {
+		return
+	}
+	s.seen[ch.Location] = struct{}{}
+	s.changes = append(s.changes, ch)
+}
+
+// add adds the change of m, if m is a kind the scan records.
+func (s *changeSet) add(m message) {
+	if ch, ok := s.c.messageChange(m); ok {
+		s.put(ch)
+	}
 }
 
 // cursor is "<high water>;<page cursor>;<max seen>". The high-water mark moves
@@ -364,20 +413,12 @@ func (c *Connector) Discover(ctx context.Context, _ ingestion.Scope, raw ingesti
 	// Full and ListsAll stay false: history is never a complete listing.
 	out := ingestion.ChangePage{}
 	maxSeen := cur.maxTS
-	seen := map[string]struct{}{}
+	set := c.newChangeSet()
 	add := func(m message) {
 		if tsPattern.MatchString(m.TS) {
 			maxSeen = laterTS(maxSeen, m.TS)
 		}
-		ch, ok := c.messageChange(m)
-		if !ok {
-			return
-		}
-		if _, dup := seen[ch.Location]; dup {
-			return
-		}
-		seen[ch.Location] = struct{}{}
-		out.Changes = append(out.Changes, ch)
+		set.add(m)
 	}
 	for _, m := range env.Messages {
 		if !tsPattern.MatchString(m.TS) {
@@ -387,11 +428,7 @@ func (c *Connector) Discover(ctx context.Context, _ ingestion.Scope, raw ingesti
 		if !m.threadParent() {
 			continue
 		}
-		replies, err := c.listReplies(ctx, m.TS, oldest, limit)
-		if errors.Is(err, ingestion.ErrNotFound) {
-			// The thread went away after history listed its parent.
-			replies, err = nil, nil
-		}
+		replies, err := c.threadReplies(ctx, m.TS, oldest, limit)
 		if err != nil {
 			return ingestion.ChangePage{}, err
 		}
@@ -399,6 +436,7 @@ func (c *Connector) Discover(ctx context.Context, _ ingestion.Scope, raw ingesti
 			add(r)
 		}
 	}
+	out.Changes = set.changes
 	if env.HasMore && env.Meta.Next != "" {
 		out.More = true
 		out.Next = ingestion.Cursor(cursor{hw: cur.hw, page: env.Meta.Next, maxTS: maxSeen}.String())
@@ -413,52 +451,32 @@ func (c *Connector) discoverPinned(ctx context.Context, raw ingestion.Cursor, li
 	if raw == "done" {
 		return ingestion.ChangePage{Next: "done"}, nil
 	}
-	out := ingestion.ChangePage{Next: "done"}
-	seen := map[string]struct{}{}
-	add := func(m message) {
-		ch, ok := c.messageChange(m)
-		if !ok {
-			return
-		}
-		if _, dup := seen[ch.Location]; dup {
-			return
-		}
-		seen[ch.Location] = struct{}{}
-		out.Changes = append(out.Changes, ch)
-	}
+	set := c.newChangeSet()
 	for _, ts := range c.cfg.Messages {
 		m, err := c.readMessage(ctx, ts)
 		if err != nil {
 			return ingestion.ChangePage{}, err
 		}
 		if _, ok := c.messageChange(m); ok {
-			add(m)
+			set.add(m)
 		} else if tsPattern.MatchString(m.TS) {
 			// The operator named this timestamp. Record it even when its
 			// subtype is outside the history filter.
-			ch := ingestion.Change{SourceID: c.cfg.SourceID, Location: c.location(m.TS), Version: m.Version(),
-				Kind: ingestion.ChangeUpsert, ObservedAt: c.now(), ContentID: m.Version()}
-			if _, dup := seen[ch.Location]; !dup {
-				seen[ch.Location] = struct{}{}
-				out.Changes = append(out.Changes, ch)
-			}
+			set.put(ingestion.Change{SourceID: c.cfg.SourceID, Location: c.location(m.TS), Version: m.Version(),
+				Kind: ingestion.ChangeUpsert, ObservedAt: c.now(), ContentID: m.Version()})
 		}
 		if !m.threadParent() {
 			continue
 		}
-		replies, err := c.listReplies(ctx, m.TS, "", limit)
-		if errors.Is(err, ingestion.ErrNotFound) {
-			// The thread went away after history listed its parent.
-			replies, err = nil, nil
-		}
+		replies, err := c.threadReplies(ctx, m.TS, "", limit)
 		if err != nil {
 			return ingestion.ChangePage{}, err
 		}
 		for _, r := range replies {
-			add(r)
+			set.add(r)
 		}
 	}
-	return out, nil
+	return ingestion.ChangePage{Changes: set.changes, Next: "done"}, nil
 }
 
 func (c *Connector) tsOf(location string) (string, error) {

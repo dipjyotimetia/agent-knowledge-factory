@@ -825,6 +825,50 @@ func (p Publication) Validate() error {
 	return nil
 }
 
+// Switches are the process switches that are set only in the environment.
+// Load resolves them once, so every process reads the same values.
+type Switches struct {
+	// PauseIntake is AKF_PAUSE_INTAKE: no new investigation is started and
+	// the intake schedules (curation drain, sources, discovery) are paused.
+	PauseIntake bool
+	// AutoMergeKill is AKF_AUTO_MERGE_KILL, the non-skill auto-merge kill
+	// switch. It can only turn auto-merge off.
+	AutoMergeKill bool
+	// MigrateOnStart is AKF_MIGRATE_ON_START, on unless set to a false value:
+	// factoryd migrates through the installer role at start.
+	MigrateOnStart bool
+	// CurationInterval is CURATION_INTERVAL, the curation drain schedule
+	// interval. Default 24h.
+	CurationInterval time.Duration
+}
+
+// DefaultCurationInterval is the curation drain interval when
+// CURATION_INTERVAL is unset.
+const DefaultCurationInterval = 24 * time.Hour
+
+func resolveSwitches(lookup Lookup) (Switches, error) {
+	var sw Switches
+	var err error
+	if sw.PauseIntake, err = ParseSwitch("AKF_PAUSE_INTAKE", lookup("AKF_PAUSE_INTAKE"), false); err != nil {
+		return Switches{}, err
+	}
+	if sw.AutoMergeKill, err = ParseSwitch("AKF_AUTO_MERGE_KILL", lookup("AKF_AUTO_MERGE_KILL"), false); err != nil {
+		return Switches{}, err
+	}
+	if sw.MigrateOnStart, err = ParseSwitch("AKF_MIGRATE_ON_START", lookup("AKF_MIGRATE_ON_START"), true); err != nil {
+		return Switches{}, err
+	}
+	sw.CurationInterval = DefaultCurationInterval
+	if raw := strings.TrimSpace(lookup("CURATION_INTERVAL")); raw != "" {
+		every, err := time.ParseDuration(raw)
+		if err != nil || every <= 0 {
+			return Switches{}, errors.New("CURATION_INTERVAL must be a positive duration such as 1h")
+		}
+		sw.CurationInterval = every
+	}
+	return sw, nil
+}
+
 // Config is the resolved process configuration.
 type Config struct {
 	HTTPAddr             string
@@ -856,6 +900,7 @@ type Config struct {
 	Audit                Audit
 	Review               Review
 	Notifications        Notifications
+	Switches             Switches
 	Warnings             []string
 	// UnsetTokenEnvs names the token_env variables that were unset, so their
 	// tokens were skipped. factoryd refuses to start with any outside AKF_DEV;
@@ -1005,13 +1050,18 @@ func Load(path string, lookup Lookup) (Config, error) {
 	if err != nil {
 		return Config{}, err
 	}
+	switches, err := resolveSwitches(lookup)
+	if err != nil {
+		return Config{}, err
+	}
 	cfg := Config{
+		Switches:             switches,
 		HTTPAddr:             firstNonEmpty(lookup("AKF_HTTP_ADDR"), file.HTTPAddr, ":8080"),
 		DatabaseURL:          firstNonEmpty(lookup("AKF_DATABASE_URL"), file.DatabaseURL),
 		InstallerDatabaseURL: firstNonEmpty(lookup("AKF_INSTALLER_DATABASE_URL"), file.InstallerDatabaseURL),
 		Database:             database,
 		HTTP:                 httpCfg,
-		Dev:                  envTruthy(lookup("AKF_DEV")),
+		Dev:                  Truthy(lookup("AKF_DEV")),
 		Workspace:            workspace,
 		Sources:              file.Sources,
 		Curation:             file.Curation,
@@ -1260,12 +1310,28 @@ func firstNonEmpty(values ...string) string {
 	return ""
 }
 
-func envTruthy(value string) bool {
+// Truthy reports whether an environment switch is on: 1, true, yes or on,
+// in any case. Every other value, including an unknown one, is off. Use it
+// for a switch whose off position is the safe one, such as AKF_DEV.
+func Truthy(value string) bool {
+	on, err := ParseSwitch("", value, false)
+	return on && err == nil
+}
+
+// ParseSwitch reads an environment switch: 1, true, yes or on is on; 0,
+// false, no or off is off; empty is def. Any other value is an error that
+// names the variable and not the value, so a mistyped safety switch stops the
+// process instead of being read as off.
+func ParseSwitch(name, value string, def bool) (bool, error) {
 	switch strings.ToLower(strings.TrimSpace(value)) {
+	case "":
+		return def, nil
 	case "1", "true", "yes", "on":
-		return true
+		return true, nil
+	case "0", "false", "no", "off":
+		return false, nil
 	default:
-		return false
+		return false, fmt.Errorf("%s must be one of 1, true, yes, on, 0, false, no or off", name)
 	}
 }
 

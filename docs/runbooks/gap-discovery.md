@@ -21,7 +21,7 @@ learning:
   max_new_gaps_per_day: 20      # lowers the 20 ceiling, never raises it
 ```
 
-- The worker registers `DiscoverLearningWorkflow` and creates the schedule `akf-discovery-<workspace>` (skip overlap) only when `discovery_enabled` is true and `AKF_PAUSE_INTAKE` is not `1`. Under `AKF_PAUSE_INTAKE=1` a scan still records candidates but dispatch creates no gap.
+- The worker registers `DiscoverLearningWorkflow` and creates the schedule `akf-discovery-<workspace>` (skip overlap) only when `discovery_enabled` is true and `AKF_PAUSE_INTAKE` is off. While `AKF_PAUSE_INTAKE` is on (`1`, `true`, `yes` or `on`) a scan still records candidates but dispatch creates no gap.
 - To stop discovery, set `discovery_enabled: false` and restart the worker. Delete the schedule with `temporal schedule delete --schedule-id akf-discovery-<workspace>`. A schedule is created once, so changing `interval` also means deleting it first. Stored candidates and links stay until retention.
 - `factoryd` serves `GET /v1/learning-candidates` only while discovery is enabled. `kfactory learning list|show|status` read stored data whatever the flag says.
 

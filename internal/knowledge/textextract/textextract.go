@@ -123,10 +123,11 @@ func tagName(tag string) string {
 	return tag
 }
 
-func decodeEntities(s string) string {
-	r := strings.NewReplacer("&amp;", "&", "&lt;", "<", "&gt;", ">", "&quot;", `"`, "&#39;", "'", "&nbsp;", " ")
-	return r.Replace(s)
-}
+// entityReplacer decodes the few entities HTML text runs use. A Replacer is
+// safe for concurrent use, so one is built for the package.
+var entityReplacer = strings.NewReplacer("&amp;", "&", "&lt;", "<", "&gt;", ">", "&quot;", `"`, "&#39;", "'", "&nbsp;", " ")
+
+func decodeEntities(s string) string { return entityReplacer.Replace(s) }
 
 // Docx reads paragraph text from a docx zip. It refuses a zip with too many
 // entries, a path that escapes, an entry whose compression ratio looks like a

@@ -15,6 +15,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/knowledge/frontmatter"
+	"github.com/dipjyotimetia/agent-knowledge-factory/internal/knowledge/sections"
 )
 
 // Severity is a diagnostic level.
@@ -73,7 +74,6 @@ func hasError(list []Diagnostic) bool {
 }
 
 var namePattern = regexp.MustCompile(`^[a-z0-9]+(?:-[a-z0-9]+)*$`)
-var markdownLink = regexp.MustCompile(`\[[^\]\n]*\]\(([^)\s]+)(?:\s+"[^"]*")?\)`)
 var rootedRef = regexp.MustCompile(`(?:^|[\s` + "`" + `])((?:scripts|references|assets)/[A-Za-z0-9_./-]+)`)
 var drivePath = regexp.MustCompile(`^[A-Za-z]:[\\/]`)
 
@@ -271,7 +271,7 @@ func validateBodyPaths(skill *Skill) {
 			})
 		}
 	}
-	for _, match := range markdownLink.FindAllStringSubmatch(skill.Body, -1) {
+	for _, match := range sections.InlineLinkRE.FindAllStringSubmatch(skill.Body, -1) {
 		check(match[1])
 	}
 	for _, match := range rootedRef.FindAllStringSubmatch(skill.Body, -1) {

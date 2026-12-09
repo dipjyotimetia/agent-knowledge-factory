@@ -10,10 +10,16 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
+	"regexp"
 	"sort"
 	"strings"
 	"unicode/utf8"
 )
+
+// InlineLinkRE matches an inline Markdown link `[text](target "title")`;
+// group 1 is the target. OKF bundles and Agent Skills share it so their
+// link checks cannot drift apart.
+var InlineLinkRE = regexp.MustCompile(`\[[^\]\n]*\]\(([^)\s]+)(?:\s+"[^"]*")?\)`)
 
 const (
 	// DefaultMaxBytes is the default upper bound on one section's text.

@@ -14,6 +14,7 @@ import (
 
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/audit"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/config"
+	"github.com/dipjyotimetia/agent-knowledge-factory/internal/ingestion"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/storage/postgres"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
@@ -26,27 +27,93 @@ func ConnectionID(workspace, sourceID string) string {
 	return uuid.NewSHA1(uuid.NameSpaceURL, []byte("akf-source/"+workspace+"/"+sourceID)).String()
 }
 
+// Built-in provider names, as they appear in configuration and in
+// source_connections.provider.
+const (
+	ProviderGitHub     = "github"
+	ProviderNotion     = "notion"
+	ProviderSlack      = "slack"
+	ProviderSharePoint = "sharepoint"
+)
+
+// providerTraits is what this package needs to know about a provider besides
+// its connector. A provider registered through akfsource that is not listed
+// in traits gets unknownTraits, which fails closed.
+type providerTraits struct {
+	// withdrawOnDelete: the owner's deletion of an object withdraws the
+	// knowledge that cites it.
+	withdrawOnDelete bool
+	// perObjectACL: the connector sets Permission.AuthzTags per object, so a
+	// stored snapshot (which does not carry them) is never reused and every
+	// upsert is refetched.
+	perObjectACL bool
+	// staticTags: the provider has no ACL API, so a changed
+	// default_authz_tags set is applied to its stored objects at once.
+	staticTags bool
+	// probe is the location the source-level permission check asks about,
+	// or "" for the source itself.
+	probe func(config.Source) string
+}
+
+var traits = map[string]providerTraits{
+	ProviderGitHub: {staticTags: true},
+	ProviderNotion: {withdrawOnDelete: true, staticTags: true, probe: func(src config.Source) string {
+		if len(src.Paths) > 0 {
+			return "notion://" + src.Paths[0]
+		}
+		return ""
+	}},
+	ProviderSlack: {withdrawOnDelete: true, staticTags: true, probe: func(src config.Source) string {
+		return "slack://" + src.Channel + "/0.0"
+	}},
+	ProviderSharePoint: {withdrawOnDelete: true, perObjectACL: true},
+}
+
+// unknownTraits fails closed: always refetch, never retag from static
+// configuration.
+var unknownTraits = providerTraits{perObjectACL: true}
+
+// providerName is the configured provider, GitHub when unset.
+func providerName(provider string) string {
+	if provider == "" {
+		return ProviderGitHub
+	}
+	return provider
+}
+
+func traitsOf(provider string) providerTraits {
+	if t, ok := traits[providerName(provider)]; ok {
+		return t
+	}
+	return unknownTraits
+}
+
+// probeLocation is the location a source-level permission check names.
+func probeLocation(src config.Source) string {
+	if t := traitsOf(src.Provider); t.probe != nil {
+		return t.probe(src)
+	}
+	return ""
+}
+
 // Identity is the provider and connection a source id names. Changing it for
 // an existing id is refused.
 func Identity(src config.Source) (provider, ref string, scope Scope) {
-	provider = src.Provider
-	if provider == "" {
-		provider = "github"
-	}
+	provider = providerName(src.Provider)
 	scope = Scope{AllowPaths: append([]string(nil), src.AllowPaths...), Roots: append([]string(nil), src.Paths...)}
 	switch provider {
-	case "github":
+	case ProviderGitHub:
 		scope.Owner, scope.Repo = strings.ToLower(src.Owner), strings.ToLower(src.Repo)
 		scope.Roots = nil
 		ref = "github:" + scope.Owner + "/" + scope.Repo
-	case "notion":
+	case ProviderNotion:
 		scope.Host = hostOf(src.BaseURL, "api.notion.com")
 		ref = "notion:" + scope.Host
-	case "slack":
+	case ProviderSlack:
 		scope.Host, scope.Channel = hostOf(src.BaseURL, "slack.com"), src.Channel
 		scope.Roots = nil
 		ref = "slack:" + scope.Host + "/" + src.Channel
-	case "sharepoint":
+	case ProviderSharePoint:
 		site := src.SiteID
 		if site == "" {
 			site = src.SiteHost + src.SitePath
@@ -77,7 +144,7 @@ func hostOf(raw, fallback string) string {
 // signal: its blob stays addressable at the pinned commit. A deleted Notion
 // page or Slack message was removed by its owner.
 func WithdrawsOnDelete(provider string) bool {
-	return provider == "notion" || provider == "slack" || provider == "sharepoint"
+	return traitsOf(provider).withdrawOnDelete
 }
 
 // RegisterResult counts what Reconcile did. It holds no content.
@@ -96,12 +163,7 @@ type Store struct {
 	Now       func() time.Time
 }
 
-func (s Store) now() time.Time {
-	if s.Now != nil {
-		return s.Now().UTC()
-	}
-	return time.Now().UTC()
-}
+func (s Store) now() time.Time { return ingestion.UTCNow(s.Now) }
 
 // Reconcile makes the registry equal the configuration. A source that
 // disappears from the configuration, or stops being shareable, is revoked in
@@ -239,9 +301,7 @@ func configDigest(src config.Source, provider, ref string, scope []byte) string 
 // a sync would store for an object without a provider claim. SharePoint and
 // any other provider that maps its own permissions per object is left alone.
 func retagStatic(ctx context.Context, tx pgx.Tx, workspace, provider string, src config.Source) error {
-	switch provider {
-	case "github", "notion", "slack":
-	default:
+	if !traitsOf(provider).staticTags {
 		return nil
 	}
 	tags := objectTags(src, nil)
@@ -298,69 +358,77 @@ var githubBlob = regexp.MustCompile(`^https://github\.com/([^/]+)/([^/]+)/blob/(
 
 // Resolve maps a knowledge item's cited resource to a registered source
 // object. It never contacts the provider. A resource that no registered,
-// active source claims is not resolved.
-func Resolve(resource string, conns []Connection, known func(sourceID, location string) bool) (Ref, bool) {
+// active source claims is not resolved. known reports whether a tracked
+// source has stored an object; its error is returned, and the caller fails
+// closed on it.
+func Resolve(resource string, conns []Connection, known func(sourceID, location string) (bool, error)) (Ref, bool, error) {
 	var provider, owner, repo, path, rev, location string
+	m := githubBlob.FindStringSubmatch(resource)
 	switch {
-	case githubBlob.MatchString(resource):
-		m := githubBlob.FindStringSubmatch(resource)
-		provider, owner, repo, rev, path = "github", strings.ToLower(m[1]), strings.ToLower(strings.TrimSuffix(m[2], ".git")), m[3], m[4]
+	case m != nil:
+		provider, owner, repo, rev, path = ProviderGitHub, strings.ToLower(m[1]), strings.ToLower(strings.TrimSuffix(m[2], ".git")), m[3], m[4]
 		location = "github://" + m[1] + "/" + m[2] + "/" + path
 	case strings.HasPrefix(resource, "github://"):
 		parts := strings.SplitN(strings.TrimPrefix(resource, "github://"), "/", 3)
 		if len(parts) != 3 {
-			return Ref{}, false
+			return Ref{}, false, nil
 		}
-		provider, owner, repo, path, location = "github", strings.ToLower(parts[0]), strings.ToLower(parts[1]), parts[2], resource
+		provider, owner, repo, path, location = ProviderGitHub, strings.ToLower(parts[0]), strings.ToLower(parts[1]), parts[2], resource
 	case strings.HasPrefix(resource, "notion://"):
-		provider, location = "notion", resource
+		provider, location = ProviderNotion, resource
 	case strings.HasPrefix(resource, "slack://"):
-		provider, location = "slack", resource
+		provider, location = ProviderSlack, resource
 	case strings.HasPrefix(resource, "sharepoint://"):
-		provider, location = "sharepoint", resource
+		provider, location = ProviderSharePoint, resource
 	default:
-		return Ref{}, false
+		return Ref{}, false, nil
 	}
 	if strings.Contains(location, "..") || strings.ContainsAny(location, "\\ \t\n") {
-		return Ref{}, false
+		return Ref{}, false, nil
 	}
 	for _, c := range conns {
 		if c.Retired || c.Provider != provider {
 			continue
 		}
 		switch provider {
-		case "github":
+		case ProviderGitHub:
 			if c.Scope.Owner != owner || c.Scope.Repo != repo {
 				continue
 			}
 			for _, prefix := range c.Scope.AllowPaths {
 				if prefix != "" && strings.HasPrefix(path, prefix) {
-					return Ref{SourceID: c.SourceID, Location: location, Version: rev}, true
+					return Ref{SourceID: c.SourceID, Location: location, Version: rev}, true, nil
 				}
 			}
-		case "notion":
+		case ProviderNotion:
 			id := strings.TrimPrefix(location, "notion://")
 			if slices.Contains(c.Scope.Roots, id) {
-				return Ref{SourceID: c.SourceID, Location: location}, true
+				return Ref{SourceID: c.SourceID, Location: location}, true, nil
 			}
-			if c.Mode == "tracked" && known != nil && known(c.SourceID, location) {
-				return Ref{SourceID: c.SourceID, Location: location}, true
+			if c.Mode == "tracked" && known != nil {
+				ok, err := known(c.SourceID, location)
+				if err != nil {
+					return Ref{}, false, err
+				}
+				if ok {
+					return Ref{SourceID: c.SourceID, Location: location}, true, nil
+				}
 			}
-		case "slack":
+		case ProviderSlack:
 			if strings.HasPrefix(location, "slack://"+c.Scope.Channel+"/") {
-				return Ref{SourceID: c.SourceID, Location: location}, true
+				return Ref{SourceID: c.SourceID, Location: location}, true, nil
 			}
-		case "sharepoint":
+		case ProviderSharePoint:
 			if len(c.Scope.Roots) == 0 || !strings.HasPrefix(location, "sharepoint://") {
 				continue
 			}
 			site := c.Scope.Roots[0]
 			if site != "" && (strings.Contains(location, "/"+site+"/") || strings.HasSuffix(location, "/"+site)) {
-				return Ref{SourceID: c.SourceID, Location: location}, true
+				return Ref{SourceID: c.SourceID, Location: location}, true, nil
 			}
 		}
 	}
-	return Ref{}, false
+	return Ref{}, false, nil
 }
 
 // objectExists reports whether a source object is registered in the
@@ -374,24 +442,9 @@ func objectExists(ctx context.Context, tx pgx.Tx, workspace, sourceID, location 
 	return ok, nil
 }
 
-// objectLookup adapts objectExists to Resolve's known callback. The first
-// query error is kept in err, and every lookup after it reports false, so a
-// caller checks err after each Resolve and fails closed.
-type objectLookup struct {
-	ctx       context.Context
-	tx        pgx.Tx
-	workspace string
-	err       error
-}
-
-func (l *objectLookup) known(sourceID, location string) bool {
-	if l.err != nil {
-		return false
+// objectKnown is Resolve's known callback over objectExists in tx.
+func objectKnown(ctx context.Context, tx pgx.Tx, workspace string) func(sourceID, location string) (bool, error) {
+	return func(sourceID, location string) (bool, error) {
+		return objectExists(ctx, tx, workspace, sourceID, location)
 	}
-	ok, err := objectExists(l.ctx, l.tx, l.workspace, sourceID, location)
-	if err != nil {
-		l.err = err
-		return false
-	}
-	return ok
 }

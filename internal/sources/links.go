@@ -34,7 +34,7 @@ func BuildLinksTx(ctx context.Context, tx pgx.Tx, workspace, releaseID, itemSHA,
 	if err != nil {
 		return res, err
 	}
-	objects := &objectLookup{ctx: ctx, tx: tx, workspace: workspace}
+	known := objectKnown(ctx, tx, workspace)
 	rows, err := tx.Query(ctx, `SELECT uri, coalesce(metadata->'sources','[]'::jsonb),
 		coalesce(metadata->'data_access'->'source_ref'->>'connection_id',''), coalesce(metadata->'data_access'->'source_ref'->>'resource_id','')
 		FROM knowledge_items WHERE workspace_id=$1 AND git_sha=$2 ORDER BY uri`,
@@ -71,9 +71,9 @@ func BuildLinksTx(ctx context.Context, tx pgx.Tx, workspace, releaseID, itemSHA,
 		seen := map[Ref]bool{}
 		refs := make([]Ref, 0, len(it.resources)+1)
 		for _, resource := range it.resources {
-			ref, ok := Resolve(resource, conns, objects.known)
-			if objects.err != nil {
-				return res, objects.err
+			ref, ok, err := Resolve(resource, conns, known)
+			if err != nil {
+				return res, err
 			}
 			if !ok {
 				res.Unresolved++

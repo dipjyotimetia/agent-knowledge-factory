@@ -214,7 +214,7 @@ func (w *window) breakdownOf(groups []runCounts, pick func(runCounts) (int64, in
 			b.SuppressedGroups++
 			continue
 		}
-		status, _ := w.statusFor(den, w.cfg.MinSample)
+		status, _ := statusFor(den, w.cfg.MinSample)
 		b.Groups = append(b.Groups, Group{Key: g.Key, Value: ratio(num, den), Numerator: num, Denominator: den, Status: status})
 	}
 	return b

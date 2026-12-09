@@ -16,6 +16,7 @@ import (
 	"log/slog"
 	"strings"
 
+	"github.com/dipjyotimetia/agent-knowledge-factory/internal/api/errcode"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/audit"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/auth"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/buildinfo"
@@ -26,7 +27,6 @@ import (
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/index"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/retrieval"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/storage/postgres"
-	"github.com/dipjyotimetia/agent-knowledge-factory/internal/traces"
 	"github.com/google/uuid"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
@@ -379,8 +379,8 @@ func (h *handlers) retrievalError(err error) error {
 	if f, ok := retrieval.Classify(err); ok {
 		return toolErr(f.Code, f.Message)
 	}
-	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
-		return toolErr("request_cancelled", "the request was cancelled")
+	if errcode.Cancelled(err) {
+		return toolErr(errcode.CodeCancelled, "the request was cancelled")
 	}
 	h.log.Error("mcp retrieval", "err", err)
 	return toolErr("internal_error", "retrieval failed")
@@ -536,20 +536,14 @@ func (h *handlers) gapFallback() string {
 // match the HTTP API. A field failure is "gap rejected: invalid_report
 // field=<name> reason=<reason>": a JSON field name and a fixed word.
 func (h *handlers) reportError(err error) error {
-	var invalid *domain.ReportError
-	switch {
-	case errors.As(err, &invalid):
+	if invalid, ok := errors.AsType[*domain.ReportError](err); ok {
 		return rejectedErr("gap", "invalid_report field="+invalid.Field+" reason="+invalid.Reason)
-	case errors.Is(err, gaps.ErrSecret):
-		return rejectedErr("gap", "secret_detected")
-	case errors.Is(err, gaps.ErrDailyLimit):
-		return rejectedErr("gap", "daily_limit")
-	case errors.Is(err, gaps.ErrActorRequired):
-		return rejectedErr("gap", "actor_required")
-	case errors.Is(err, traces.ErrNotFound):
-		return rejectedErr("gap", "trace_not_found")
-	case errors.Is(err, context.Canceled), errors.Is(err, context.DeadlineExceeded):
-		return toolErr("request_cancelled", "the request was cancelled; retry with the same client_event_id")
+	}
+	if f, ok := errcode.Gap(err); ok {
+		if f.Code == errcode.CodeCancelled {
+			return toolErr(f.Code, f.Message)
+		}
+		return rejectedErr("gap", f.Code)
 	}
 	h.log.Error("mcp report gap", "err", err)
 	if !gaps.Transient(err) {
@@ -614,18 +608,16 @@ func (h *handlers) feedback(ctx context.Context, req *mcp.CallToolRequest, in fe
 // feedbackError turns a domain error into a tool error with a stable code and
 // no input text.
 func (h *handlers) feedbackError(err error) error {
-	var input *feedback.InputError
 	switch {
-	case errors.As(err, &input):
-		return rejectedErr("feedback", input.Code)
-	case errors.Is(err, feedback.ErrSecret):
-		return rejectedErr("feedback", "secret_detected")
-	case errors.Is(err, feedback.ErrConflict):
-		return rejectedErr("feedback", "idempotency_conflict")
-	case errors.Is(err, feedback.ErrForbidden), errors.Is(err, feedback.ErrNotFound):
+	case errors.Is(err, feedback.ErrNotFound):
+		// MCP refuses a missing target as forbidden; the HTTP API, which
+		// also reads feedback by id, answers not_found.
 		return rejectedErr("feedback", "forbidden")
-	case errors.Is(err, context.Canceled), errors.Is(err, context.DeadlineExceeded):
-		return toolErr("request_cancelled", "the request was cancelled")
+	case errcode.Cancelled(err):
+		return toolErr(errcode.CodeCancelled, "the request was cancelled")
+	}
+	if f, ok := errcode.Feedback(err); ok {
+		return rejectedErr("feedback", f.Code)
 	}
 	h.log.Error("mcp feedback", "err", err)
 	return toolErr("store_unavailable", "feedback store is unavailable")
@@ -806,27 +798,8 @@ func (h *handlers) submitEvents(ctx context.Context, req *mcp.CallToolRequest, i
 // experienceError maps a batch-level failure to a stable code. The codes match
 // the HTTP API so a client handles both transports the same way.
 func (h *handlers) experienceError(err error) error {
-	code := ""
-	switch {
-	case errors.Is(err, experience.ErrTooLarge):
-		code = "payload_too_large"
-	case errors.Is(err, experience.ErrBatchInvalid), errors.Is(err, experience.ErrTooMany):
-		code = "invalid_batch"
-	case errors.Is(err, experience.ErrConflict):
-		code = "idempotency_conflict"
-	case errors.Is(err, experience.ErrRateLimited):
-		code = "rate_limited"
-	case errors.Is(err, experience.ErrForbidden), errors.Is(err, experience.ErrActorRequired):
-		code = "actor_required"
-	case errors.Is(err, experience.ErrNotFound):
-		code = "not_found"
-	case errors.Is(err, experience.ErrDisabled):
-		code = "experience_disabled"
-	case errors.Is(err, context.Canceled), errors.Is(err, context.DeadlineExceeded):
-		code = "request_cancelled"
-	}
-	if code != "" {
-		return rejectedErr("experience", code)
+	if f, ok := errcode.Experience(err); ok {
+		return rejectedErr("experience", f.Code)
 	}
 	h.log.Error("mcp experience", "err", err)
 	return toolErr("store_unavailable", "experience store is unavailable; retry with the same event IDs")

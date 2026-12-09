@@ -32,7 +32,7 @@ func newCurate() *cobra.Command {
 			if cfg.DatabaseURL == "" {
 				return errors.New("AKF_DATABASE_URL is required to queue investigations")
 			}
-			if os.Getenv("AKF_PAUSE_INTAKE") == "1" {
+			if cfg.Switches.PauseIntake {
 				return errors.New("investigation intake is paused")
 			}
 			ctx := cmd.Context()

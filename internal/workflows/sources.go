@@ -3,7 +3,6 @@ package workflows
 import (
 	"context"
 	"errors"
-	"fmt"
 	"time"
 
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/learning/discovery"
@@ -77,7 +76,7 @@ func SyncSourcesWorkflow(ctx workflow.Context, in SyncSourcesInput) (SyncSources
 		if err := workflow.ExecuteActivity(ctx, a.SyncSource, in.WorkspaceID, id, in.Force).Get(ctx, &res); err != nil {
 			// One failing source never stops the others, so the run still
 			// succeeds; the failure is in the result and in the worker log.
-			workflow.GetLogger(ctx).Warn("source sync failed", "source", id, "error_type", fmt.Sprintf("%T", err))
+			workflow.GetLogger(ctx).Warn("source sync failed", "source", id, "error_type", activityErrorType(err))
 			out.Sources = append(out.Sources, SourceSummary{SourceID: id, Outcome: "failed", Code: "activity-failed"})
 			continue
 		}
@@ -110,7 +109,7 @@ func (a *SourceActivities) ReconcileSources(ctx context.Context, workspace strin
 		return sources.RegisterResult{}, err
 	}
 	var res sources.RegisterResult
-	err := heartbeatWhile(ctx, 10*time.Second, func(ctx context.Context) error {
+	err := heartbeatWhile(ctx, func(ctx context.Context) error {
 		var err error
 		res, err = a.Syncer.Reconcile(ctx, a.Syncer.Sources)
 		return err
@@ -142,7 +141,7 @@ func (a *SourceActivities) SyncSource(ctx context.Context, workspace, sourceID s
 		}
 	}
 	var res sources.Result
-	err := heartbeatWhile(ctx, 10*time.Second, func(ctx context.Context) error {
+	err := heartbeatWhile(ctx, func(ctx context.Context) error {
 		var err error
 		res, err = a.Syncer.SyncSource(ctx, sourceID, "schedule")
 		return err
@@ -161,7 +160,7 @@ func (a *SourceActivities) ScanSourceDrift(ctx context.Context, workspace string
 	var total discovery.DriftResult
 	for range 5 {
 		var res discovery.DriftResult
-		err := heartbeatWhile(ctx, 10*time.Second, func(ctx context.Context) error {
+		err := heartbeatWhile(ctx, func(ctx context.Context) error {
 			var err error
 			res, err = a.Drift.ScanDrift(ctx)
 			return err

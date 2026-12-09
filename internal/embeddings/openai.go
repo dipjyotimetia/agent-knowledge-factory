@@ -23,6 +23,24 @@ var ErrSecret = errors.New("embedding text withheld")
 // ErrRefused means the provider was not called.
 var ErrRefused = errors.New("embedding request refused")
 
+// ErrUnavailable means the provider was called and did not return usable
+// vectors: the request failed in transport, the provider answered with a
+// non-2xx status (StatusError) or the response was malformed.
+var ErrUnavailable = errors.New("embedding provider unavailable")
+
+// StatusError is a non-2xx answer from the provider. It carries only the
+// status, never the response body.
+type StatusError struct{ Status int }
+
+func (e *StatusError) Error() string {
+	return fmt.Sprintf("%s: provider status %d", ErrUnavailable, e.Status)
+}
+
+// ProviderStatus is the provider's HTTP status.
+func (e *StatusError) ProviderStatus() int { return e.Status }
+
+func (e *StatusError) Unwrap() error { return ErrUnavailable }
+
 // OpenAICompatible posts to an OpenAI-compatible embeddings endpoint.
 // BaseURL is the API root (https://api.openai.com/v1, an Azure deployment
 // URL, or a loopback Ollama or vLLM /v1). The client appends /embeddings
@@ -196,29 +214,39 @@ func (o OpenAICompatible) post(ctx context.Context, endpoint string, texts []str
 	}
 	resp, err := client.Do(req)
 	if err != nil {
-		return nil, fmt.Errorf("%w: provider unavailable", ErrRefused)
+		return nil, unavailable(ctx)
 	}
 	defer resp.Body.Close()
 	body, err := io.ReadAll(io.LimitReader(resp.Body, 8<<20))
 	if err != nil {
-		return nil, fmt.Errorf("%w: provider unavailable", ErrRefused)
+		return nil, unavailable(ctx)
 	}
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return nil, fmt.Errorf("%w: provider status %d", ErrRefused, resp.StatusCode)
+		return nil, &StatusError{Status: resp.StatusCode}
 	}
 	var parsed embedResponse
 	if err := json.Unmarshal(body, &parsed); err != nil {
-		return nil, fmt.Errorf("%w: provider response", ErrRefused)
+		return nil, fmt.Errorf("%w: provider response", ErrUnavailable)
 	}
 	if len(parsed.Data) != len(texts) {
-		return nil, fmt.Errorf("%w: provider response", ErrRefused)
+		return nil, fmt.Errorf("%w: provider response", ErrUnavailable)
 	}
 	out := make([][]float32, len(texts))
 	for _, row := range parsed.Data {
 		if row.Index < 0 || row.Index >= len(texts) || len(row.Embedding) != o.Dimensions || out[row.Index] != nil {
-			return nil, fmt.Errorf("%w: provider response", ErrRefused)
+			return nil, fmt.Errorf("%w: provider response", ErrUnavailable)
 		}
 		out[row.Index] = row.Embedding
 	}
 	return out, nil
+}
+
+// unavailable is a transport or read failure. The transport error itself is
+// dropped because a *url.Error carries the endpoint, but a cancelled or
+// expired context is kept so callers can tell it from a provider failure.
+func unavailable(ctx context.Context) error {
+	if err := ctx.Err(); err != nil {
+		return fmt.Errorf("%w: %w", ErrUnavailable, err)
+	}
+	return fmt.Errorf("%w: provider unavailable", ErrUnavailable)
 }

@@ -151,59 +151,73 @@ func (e Engine) fuse(ctx context.Context, src Source, sq index.SectionQuery, que
 // run without an approved data policy. It returns how many vectors were stored
 // and how many sections were withheld.
 func (e Engine) EmbedPending(ctx context.Context, src Source, limit int) (stored, withheld int, err error) {
-	stored, withheld, _, err = e.EmbedPendingAfter(ctx, src, "", limit)
-	return stored, withheld, err
+	got, err := e.EmbedPendingAfter(ctx, src, "", limit)
+	return got.Stored, got.Withheld, err
+}
+
+// EmbedProgress is one EmbedPendingAfter page: vectors stored, sections
+// withheld as secret-like, and the digest of the last section read ("" when
+// there was none).
+type EmbedProgress struct {
+	Stored   int
+	Withheld int
+	Last     string
 }
 
 // EmbedPendingAfter is EmbedPending over the sections whose digest sorts after
 // the cursor. It returns the digest of the last section it read, or "" when
 // there was none, so a caller can page past withheld sections, which stay
 // pending, instead of reading the same page forever.
-func (e Engine) EmbedPendingAfter(ctx context.Context, src Source, after string, limit int) (stored, withheld int, last string, err error) {
+func (e Engine) EmbedPendingAfter(ctx context.Context, src Source, after string, limit int) (EmbedProgress, error) {
+	var out EmbedProgress
 	spec, reason := e.spec()
 	switch reason {
 	case "":
 	case reasonNotApproved:
-		return 0, 0, "", ErrNotApproved
+		return out, ErrNotApproved
 	default:
-		return 0, 0, "", &VectorError{Reason: reason}
+		return out, &VectorError{Reason: reason}
 	}
 	pending, err := src.Pending(ctx, spec, after, limit)
 	if err != nil {
-		return 0, 0, "", err
+		return out, err
 	}
 	if len(pending) > 0 {
-		last = pending[len(pending)-1].Digest
+		out.Last = pending[len(pending)-1].Digest
 	}
 	var texts []string
 	var digests []string
 	for _, p := range pending {
 		if policy.Redact(p.Text) != p.Text {
-			withheld++
+			out.Withheld++
 			continue
 		}
 		texts = append(texts, p.Text)
 		digests = append(digests, p.Digest)
 	}
 	if len(texts) == 0 {
-		return 0, withheld, last, nil
+		return out, nil
 	}
 	vecs, err := e.Embedder.Embed(ctx, texts)
+	if cerr := ctx.Err(); cerr != nil {
+		return out, cerr
+	}
 	if err != nil {
-		return 0, withheld, last, &VectorError{Reason: reasonProvider}
+		return out, &VectorError{Reason: reasonProvider}
 	}
 	if len(vecs) != len(texts) {
-		return 0, withheld, last, &VectorError{Reason: reasonMisconfigured}
+		return out, &VectorError{Reason: reasonMisconfigured}
 	}
 	rows := make([]index.EmbeddingRow, len(vecs))
 	for i, v := range vecs {
 		if len(v) != spec.Dim {
-			return 0, withheld, last, &VectorError{Reason: reasonMisconfigured}
+			return out, &VectorError{Reason: reasonMisconfigured}
 		}
 		rows[i] = index.EmbeddingRow{Digest: digests[i], Vector: v}
 	}
 	if err := src.Store(ctx, spec, rows); err != nil {
-		return 0, withheld, last, err
+		return out, err
 	}
-	return len(rows), withheld, last, nil
+	out.Stored = len(rows)
+	return out, nil
 }

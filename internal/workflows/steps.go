@@ -179,7 +179,7 @@ func (s *Steps) finishPrepare(ctx context.Context, gapID, base string, files map
 		}
 	}
 	prepared := Prepared{GapID: gapID, Decision: prop.Decision, Proposal: prop, Files: files, BaseSHA: base}
-	if prop.Decision == "update" || prop.Decision == "create-skill" {
+	if prop.Decision == curator.DecisionUpdate || prop.Decision == curator.DecisionCreateSkill {
 		err := s.vetProposedSkills(ctx, prepared)
 		switch {
 		case errors.Is(err, errInvalidProcedureSkill):
@@ -189,7 +189,7 @@ func (s *Steps) finishPrepare(ctx context.Context, gapID, base string, files map
 			return Prepared{}, err
 		}
 	}
-	if prop.Decision != "update" && prop.Decision != "create-skill" && prop.Decision != curator.DecisionRetire {
+	if !actionable(prop.Decision) {
 		reason := prop.Decision
 		if len(prop.Conflicts) > 0 {
 			reason = strings.Join(prop.Conflicts, "; ")
@@ -396,7 +396,7 @@ func (s *Steps) loadPrepared(ctx context.Context, gap domain.Gap) (Prepared, err
 }
 
 func actionable(decision string) bool {
-	return decision == "update" || decision == "create-skill" || decision == curator.DecisionRetire
+	return decision == curator.DecisionUpdate || decision == curator.DecisionCreateSkill || decision == curator.DecisionRetire
 }
 
 // nonSkillMerger is the only forge method that may request auto-merge.

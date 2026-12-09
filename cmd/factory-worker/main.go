@@ -11,6 +11,7 @@ import (
 	"os"
 	"os/signal"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 
@@ -27,7 +28,6 @@ import (
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/learning/discovery"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/learning/procedure"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/metrics/telemetry"
-	"github.com/dipjyotimetia/agent-knowledge-factory/internal/model"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/otelx"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/publication"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/publish"
@@ -46,6 +46,10 @@ import (
 func main() {
 	logH, levelOK := logHandler(os.Getenv("AKF_LOG_FORMAT"), os.Getenv("AKF_LOG_LEVEL"))
 	log := slog.New(logH)
+	// Code that has no handler logger in scope (source sync, discovery
+	// dispatch, the model client) logs through the default; make it the
+	// configured one so AKF_LOG_FORMAT and AKF_LOG_LEVEL apply to it too.
+	slog.SetDefault(log)
 	if !levelOK {
 		log.Warn("AKF_LOG_LEVEL is not debug, info, warn or error; logging at info")
 	}
@@ -91,6 +95,27 @@ func logStartError(log *slog.Logger, err error) {
 		log.Error(se.msg)
 	default:
 		log.Error(se.msg, "err", se.err)
+	}
+}
+
+// loopStopTimeout bounds how long a stopping worker waits for its background
+// loops after cancelling them. A loop stops at its next context check; one
+// that does not is abandoned so the process still exits.
+const loopStopTimeout = 15 * time.Second
+
+// waitLoops waits for the background loops, at most timeout.
+func waitLoops(log *slog.Logger, loops *sync.WaitGroup, timeout time.Duration) {
+	done := make(chan struct{})
+	go func() {
+		loops.Wait()
+		close(done)
+	}()
+	timer := time.NewTimer(timeout)
+	defer timer.Stop()
+	select {
+	case <-done:
+	case <-timer.C:
+		log.Warn("background loops did not stop in time", "timeout", timeout.String())
 	}
 }
 
@@ -187,15 +212,22 @@ func run(log *slog.Logger) error {
 		return fail("database", err)
 	}
 	defer db.Close()
-	// Deferred after db.Close so it runs first: the pollers on workerCtx stop
-	// before the pool waits for their connections. stop is idempotent.
-	defer stop()
+	// The background loops run on workerCtx. join cancels it and waits for
+	// them, so none is still using the database or the Temporal client when
+	// those close. It is deferred after db.Close here, and again after the
+	// Temporal client's Close below, so it runs before both.
+	var loops sync.WaitGroup
+	join := func() {
+		stop()
+		waitLoops(log, &loops, loopStopTimeout)
+	}
+	defer join()
 	db.Retention = cfg.Retention.Policy()
-	go telemetry.WatchPool(workerCtx, 15*time.Second, db.PoolSnapshot)
+	loops.Go(func() { telemetry.WatchPool(workerCtx, 15*time.Second, db.PoolSnapshot) })
 	if err := db.CheckUnprivileged(ctx); err != nil && !cfg.Dev {
 		return fail("database role", err)
 	}
-	knowledge, ranking, err := rankedIndex(db)
+	knowledge, ranking, err := rankedIndex(cfg, db)
 	if err != nil {
 		return fail("search configuration", err)
 	}
@@ -227,20 +259,36 @@ func run(log *slog.Logger) error {
 		return fail("temporal", err)
 	}
 	defer temporalClient.Close()
+	defer join()
+	// A schedule that cannot be reconciled is retried like the Temporal dial
+	// and stops the process when the retry gives up: the worker never reports
+	// ready while a schedule (retention clears expired source bodies) is
+	// missing.
+	reconcile := func(what string, fn func(context.Context) error) error {
+		if err := retry.do(ctx, log, "temporal", fn, nil); err != nil {
+			return fail(what, err)
+		}
+		return nil
+	}
+	pauseIntake := cfg.Switches.PauseIntake
 	queue := workflows.AttemptQueue(os.Getenv("TEMPORAL_TASK_QUEUE"), cfg.Workspace.ID)
 	w := buildWorker(temporalClient, queue)
 	if cfg.Embeddings.Provider != "" {
 		w.RegisterWorkflow(workflows.ReembedWorkspaceWorkflow)
 		w.RegisterActivity(&workflows.ReembedActivities{Index: knowledge, Engine: engine, BoundWorkspace: cfg.Workspace.ID, Batch: cfg.Embeddings.BatchSize})
-		if err := ensureSchedule(ctx, temporalClient, queue, "akf-reembed-"+cfg.Workspace.ID, workflows.ReembedWorkspaceWorkflow, cfg.Embeddings.Interval,
-			workflows.ReembedInput{WorkspaceID: cfg.Workspace.ID, BatchSize: cfg.Embeddings.BatchSize}, false); err != nil {
-			log.Error("reembed schedule", "err", err)
+		if err := reconcile("reembed schedule", func(ctx context.Context) error {
+			return ensureSchedule(ctx, temporalClient, queue, "akf-reembed-"+cfg.Workspace.ID, workflows.ReembedWorkspaceWorkflow, cfg.Embeddings.Interval,
+				workflows.ReembedInput{WorkspaceID: cfg.Workspace.ID, BatchSize: cfg.Embeddings.BatchSize}, false)
+		}); err != nil {
+			return err
 		}
 	}
 	attempts := runtime.NewInvestigationStore(cfg, db)
 	starter := workflows.AttemptStarter{Client: temporalClient, Queue: queue, Store: attempts}
-	if err := ensureCurationSchedule(ctx, temporalClient, queue, cfg.Workspace.ID); err != nil {
-		log.Error("curation schedule", "err", err)
+	if err := reconcile("curation schedule", func(ctx context.Context) error {
+		return ensureCurationSchedule(ctx, temporalClient, queue, cfg.Workspace.ID, cfg.Switches.CurationInterval, pauseIntake)
+	}); err != nil {
+		return err
 	}
 
 	_, fetches, _ := cfg.Curation.Limits()
@@ -251,7 +299,7 @@ func run(log *slog.Logger) error {
 	steps := workflows.Steps{
 		AutoMerge: publish.AutoMergePolicy{
 			Enabled:  cfg.Publication.AutoMergeNonSkill,
-			Killed:   envOn(os.Getenv("AKF_AUTO_MERGE_KILL")),
+			Killed:   cfg.Switches.AutoMergeKill,
 			MaxFiles: cfg.Publication.AutoMergeMaxFiles,
 			MaxBytes: cfg.Publication.AutoMergeMaxBytes,
 		},
@@ -300,34 +348,43 @@ func run(log *slog.Logger) error {
 		return nil
 	}
 	if cfg.Learning.DiscoveryEnabled {
-		paused := os.Getenv("AKF_PAUSE_INTAKE") == "1"
 		discoverer := discovery.New(db, cfg.Workspace.ID, cfg.Learning)
 		driftScanner = discoverer
-		discoverer.Gaps, discoverer.Starter, discoverer.Effects, discoverer.Paused = gaps.NewService(db), starter, releases, paused
+		discoverer.Gaps, discoverer.Starter, discoverer.Effects, discoverer.Paused = gaps.NewService(db), starter, releases, pauseIntake
 		discoverer.Feedback = feedbackDiscovery(db, cfg, agentic)
 		procedure.Enable(discoverer, cfg.Learning)
 		w.RegisterWorkflow(workflows.DiscoverLearningWorkflow)
 		w.RegisterActivity(&workflows.DiscoveryActivities{Service: discoverer})
-		if !paused {
-			if err := createSchedule(ctx, temporalClient, workflows.DiscoverySchedule(cfg.Workspace.ID, queue, discoverer.Settings.Interval)); err != nil {
-				log.Error("discovery schedule", "err", err)
+		if !pauseIntake {
+			if err := reconcile("discovery schedule", func(ctx context.Context) error {
+				return reconcileSchedule(ctx, temporalClient.ScheduleClient(), workflows.DiscoverySchedule(cfg.Workspace.ID, queue, discoverer.Settings.Interval), false)
+			}); err != nil {
+				return err
 			}
 		}
 	}
-	if err := registerSources(ctx, log, w, temporalClient, queue, cfg, db, driftScanner); err != nil {
+	sourcesSchedule, err := registerSources(ctx, log, w, queue, cfg, db, driftScanner)
+	if err != nil {
 		return fail("sources", err)
 	}
-	w.RegisterActivity(&workflows.InvestigationActivities{Store: attempts, Steps: steps, Starter: starter, Reminder: reminder, ParkAfter: park, PauseIntake: os.Getenv("AKF_PAUSE_INTAKE") == "1", Agentic: agentic, BoundWorkspace: cfg.Workspace.ID, Escalation: reviewEscalation(cfg)})
-	go pollPublications(workerCtx, log, releases)
-	go samplePublicationQueue(workerCtx, log, db, cfg.Workspace.ID, 30*time.Second)
-	if err := startNotifications(workerCtx, log, cfg, db); err != nil {
+	if sourcesSchedule != nil && !pauseIntake {
+		if err := reconcile("sources schedule", func(ctx context.Context) error {
+			return reconcileSchedule(ctx, temporalClient.ScheduleClient(), *sourcesSchedule, false)
+		}); err != nil {
+			return err
+		}
+	}
+	w.RegisterActivity(&workflows.InvestigationActivities{Store: attempts, Steps: steps, Starter: starter, Reminder: reminder, ParkAfter: park, PauseIntake: pauseIntake, Agentic: agentic, BoundWorkspace: cfg.Workspace.ID, Escalation: reviewEscalation(cfg)})
+	loops.Go(func() { pollPublications(workerCtx, log, releases) })
+	loops.Go(func() { samplePublicationQueue(workerCtx, log, db, cfg.Workspace.ID, 30*time.Second) })
+	if err := startNotifications(workerCtx, log, cfg, db, &loops); err != nil {
 		return fail("notifications", err)
 	}
-	if os.Getenv("AKF_PAUSE_INTAKE") != "1" {
-		go pollInvestigations(workerCtx, log, starter)
+	if !pauseIntake {
+		loops.Go(func() { pollInvestigations(workerCtx, log, starter) })
 	}
 	log.Info("polling", "queue", queue, "rules", len(rules))
-	go enqueueReconciliation(workerCtx, log, releases, cfg.Publication.AutoMergeNonSkill)
+	loops.Go(func() { enqueueReconciliation(workerCtx, log, releases, cfg.Publication.AutoMergeNonSkill) })
 
 	// From here /readyz pings the database and Temporal and returns no detail.
 	gate.set(workerReady(db, temporalClient))
@@ -337,18 +394,19 @@ func run(log *slog.Logger) error {
 	return nil
 }
 
-// registerSources reconciles the source registry with the configuration and
-// schedules the incremental sync. Nothing is scheduled when no source has an
-// id: such a source cannot be registered and is never authority.
-func registerSources(ctx context.Context, log *slog.Logger, w worker.Worker, c client.Client, queue string, cfg config.Config, db *postgres.DB, drift *discovery.Service) error {
+// registerSources reconciles the source registry with the configuration,
+// registers the sync workflow and returns the incremental sync schedule for
+// the caller to reconcile. It returns no schedule when no source has an id:
+// such a source cannot be registered and is never authority.
+func registerSources(ctx context.Context, log *slog.Logger, w worker.Worker, queue string, cfg config.Config, db *postgres.DB, drift *discovery.Service) (*client.ScheduleOptions, error) {
 	syncer := runtime.NewSyncer(cfg, db, os.Getenv)
 	ids := syncer.SourceIDs()
 	if len(ids) == 0 {
-		return nil
+		return nil, nil
 	}
 	reg, err := syncer.Reconcile(ctx, cfg.Sources)
 	if err != nil {
-		return fmt.Errorf("reconcile sources: %w", err)
+		return nil, fmt.Errorf("reconcile sources: %w", err)
 	}
 	log.Info("sources", "registered", reg.Registered, "updated", reg.Updated, "retired", reg.Retired, "revoked", reg.Revoked)
 	w.RegisterWorkflow(workflows.SyncSourcesWorkflow)
@@ -359,10 +417,8 @@ func registerSources(ctx context.Context, log *slog.Logger, w worker.Worker, c c
 			every = src.Poll()
 		}
 	}
-	if os.Getenv("AKF_PAUSE_INTAKE") == "1" {
-		return nil
-	}
-	return createSchedule(ctx, c, workflows.SourcesSchedule(cfg.Workspace.ID, queue, every))
+	opts := workflows.SourcesSchedule(cfg.Workspace.ID, queue, every)
+	return &opts, nil
 }
 
 // agenticFromConfig builds the bounded curator settings. A model provider is
@@ -385,8 +441,7 @@ func agenticFromConfig(cfg config.Config, attempts investigation.Store, log *slo
 	if keyErr != nil {
 		return nil, fmt.Errorf("curation.model.enabled needs an API key: %w", keyErr)
 	}
-	agentic.Provider = &model.OpenAI{BaseURL: firstNonEmpty(os.Getenv("AKF_MODEL_BASE_URL"), mc.BaseURL, "https://api.openai.com/v1"), APIKey: key.Reveal(),
-		Model: firstNonEmpty(os.Getenv("AKF_MODEL_NAME"), mc.Name), AllowPersonalData: mc.AllowPersonalData, AllowedHosts: mc.AllowedHosts}
+	agentic.Provider = runtime.ModelProvider(mc, key.Reveal(), os.Getenv)
 	agentic.Policy = curator.ModelPolicy{Enabled: true, AllowDataTransfer: mc.AllowDataTransfer, AllowPersonalData: mc.AllowPersonalData}
 	if !mc.AllowDataTransfer {
 		log.Warn("curation.model.allow_data_transfer is false, so the model will not receive content and attempts will abstain")
@@ -445,39 +500,31 @@ func workerReady(db pinger, temporal client.Client) func(context.Context) error 
 	}
 }
 
-func firstNonEmpty(values ...string) string {
-	for _, v := range values {
-		if v != "" {
-			return v
-		}
-	}
-	return ""
-}
-
 // rankedIndex builds the index with the ranking configuration of the
-// environment, the same one factoryd and the release gate use.
-func rankedIndex(db *postgres.DB) (*index.Service, retrieval.Config, error) {
-	return retrieval.NewIndex(db, os.Getenv)
+// environment and the workspace policies, the same as factoryd and the
+// release gate use.
+func rankedIndex(cfg config.Config, db *postgres.DB) (*index.Service, retrieval.Config, error) {
+	return runtime.NewIndex(cfg, db, os.Getenv)
 }
 
-func ensureCurationSchedule(ctx context.Context, c client.Client, queue, workspace string) error {
-	every := 24 * time.Hour
-	if raw := os.Getenv("CURATION_INTERVAL"); raw != "" {
-		parsed, err := time.ParseDuration(raw)
-		if err != nil {
-			return err
-		}
-		every = parsed
+// ensureCurationSchedule reconciles the curation drain (every, from
+// CURATION_INTERVAL) and the retention schedule. paused is AKF_PAUSE_INTAKE:
+// it pauses the curation schedule, so an existing one stops draining
+// investigations. Retention and re-embedding are not intake: they keep
+// running, and a pause the intake flag left on them is lifted. Both schedules
+// are attempted even when the first fails, so a curation failure never skips
+// retention.
+func ensureCurationSchedule(ctx context.Context, c client.Client, queue, workspace string, every time.Duration, paused bool) error {
+	curation := ensureSchedule(ctx, c, queue, "akf-curation-"+workspace, workflows.DrainInvestigationsWorkflow, every,
+		workflows.DrainInvestigationsInput{WorkspaceID: workspace}, paused)
+	if curation != nil {
+		curation = fmt.Errorf("curation schedule: %w", curation)
 	}
-	// AKF_PAUSE_INTAKE pauses the curation schedule, so an existing one stops
-	// draining investigations. Retention and re-embedding are not intake: they
-	// keep running, and a pause the intake flag left on them is lifted.
-	paused := os.Getenv("AKF_PAUSE_INTAKE") == "1"
-	if err := ensureSchedule(ctx, c, queue, "akf-curation-"+workspace, workflows.DrainInvestigationsWorkflow, every,
-		workflows.DrainInvestigationsInput{WorkspaceID: workspace}, paused); err != nil {
-		return err
+	retention := ensureSchedule(ctx, c, queue, "akf-retention-"+workspace, workflows.RetainWorkspaceWorkflow, 24*time.Hour, workspace, false)
+	if retention != nil {
+		retention = fmt.Errorf("retention schedule: %w", retention)
 	}
-	return ensureSchedule(ctx, c, queue, "akf-retention-"+workspace, workflows.RetainWorkspaceWorkflow, 24*time.Hour, workspace, false)
+	return errors.Join(curation, retention)
 }
 
 // ensureSchedule reconciles a schedule with the current spec. paused pauses
@@ -489,12 +536,6 @@ func ensureSchedule(ctx context.Context, c client.Client, queue, id string, fn a
 		Spec:   client.ScheduleSpec{Intervals: []client.ScheduleIntervalSpec{{Every: every}}},
 		Action: &client.ScheduleWorkflowAction{ID: id, Workflow: fn, TaskQueue: queue, Args: []any{arg}},
 	}, paused)
-}
-
-// createSchedule reconciles an intake schedule with the current spec.
-// AKF_PAUSE_INTAKE pauses it.
-func createSchedule(ctx context.Context, c client.Client, opts client.ScheduleOptions) error {
-	return reconcileSchedule(ctx, c.ScheduleClient(), opts, os.Getenv("AKF_PAUSE_INTAKE") == "1")
 }
 
 const pauseNote = "AKF_PAUSE_INTAKE"
@@ -517,8 +558,8 @@ func reconcileSchedule(ctx context.Context, sc client.ScheduleClient, opts clien
 		return fmt.Errorf("describe schedule: %w", err)
 	}
 	if scheduleChanged(desc, opts) {
-		if err := handle.Update(ctx, client.ScheduleUpdateOptions{DoUpdate: func(client.ScheduleUpdateInput) (*client.ScheduleUpdate, error) {
-			return &client.ScheduleUpdate{Schedule: &client.Schedule{Action: opts.Action, Spec: &opts.Spec, Policy: &client.SchedulePolicies{Overlap: opts.Overlap}}}, nil
+		if err := handle.Update(ctx, client.ScheduleUpdateOptions{DoUpdate: func(in client.ScheduleUpdateInput) (*client.ScheduleUpdate, error) {
+			return &client.ScheduleUpdate{Schedule: updatedSchedule(in.Description.Schedule, opts)}, nil
 		}}); err != nil {
 			return fmt.Errorf("update schedule: %w", err)
 		}
@@ -531,6 +572,27 @@ func reconcileSchedule(ctx context.Context, sc client.ScheduleClient, opts clien
 		return handle.Unpause(ctx, client.ScheduleUnpauseOptions{Note: pauseNote})
 	}
 	return nil
+}
+
+// updatedSchedule edits the described schedule to the wanted action, spec and
+// overlap policy. It keeps everything else, in particular State: the SDK
+// dereferences State when it sends the update, and an operator's pause and
+// note must survive a change of interval or task queue.
+func updatedSchedule(current client.Schedule, opts client.ScheduleOptions) *client.Schedule {
+	s := current
+	s.Action = opts.Action
+	spec := opts.Spec
+	s.Spec = &spec
+	policy := client.SchedulePolicies{}
+	if current.Policy != nil {
+		policy = *current.Policy
+	}
+	policy.Overlap = opts.Overlap
+	s.Policy = &policy
+	if s.State == nil {
+		s.State = &client.ScheduleState{}
+	}
+	return &s
 }
 
 func scheduleChanged(desc *client.ScheduleDescription, opts client.ScheduleOptions) bool {
@@ -617,7 +679,9 @@ func enqueueReconciliation(ctx context.Context, log *slog.Logger, service *publi
 			_, err := service.RequestRelease(run, publication.Request{Trigger: "reconcile"})
 			cancel()
 			if err != nil {
-				log.Warn("publication reconciliation enqueue incomplete")
+				if !errors.Is(err, context.Canceled) {
+					log.Warn("publication reconciliation enqueue incomplete", "err", err)
+				}
 			}
 			if time.Now().Before(nextRules) {
 				continue
@@ -651,7 +715,7 @@ func verifyForge(ctx context.Context, log *slog.Logger, forge publish.Forge, get
 		require = "1"
 	}
 	if require == "0" {
-		if !envOn(getenv("AKF_DEV")) {
+		if !config.Truthy(getenv("AKF_DEV")) {
 			return fmt.Errorf("%w: AKF_REQUIRE_BRANCH_RULESET=0 is allowed only when AKF_DEV is on", errForgeConfig)
 		}
 		log.Warn("branch ruleset check disabled")
@@ -661,19 +725,10 @@ func verifyForge(ctx context.Context, log *slog.Logger, forge publish.Forge, get
 	if !ok || gh == nil {
 		return fmt.Errorf("%w: branch ruleset check requires the GitHub App forge", errForgeConfig)
 	}
-	if autoMerge && envOn(getenv("AKF_AUTO_MERGE_KILL")) {
+	if autoMerge && config.Truthy(getenv("AKF_AUTO_MERGE_KILL")) {
 		log.Warn("non-skill auto-merge kill switch is on")
 	}
 	return gh.VerifyPublicationRules(ctx, publish.RulesPolicy{AutoMergeNonSkill: autoMerge})
-}
-
-func envOn(value string) bool {
-	switch strings.ToLower(strings.TrimSpace(value)) {
-	case "1", "true", "yes", "on":
-		return true
-	default:
-		return false
-	}
 }
 
 func notePublication(log *slog.Logger, err error) {

@@ -56,16 +56,14 @@ func wirePublication(cfg config.Config, db *postgres.DB, knowledge *index.Servic
 }
 
 // openDatabases returns the API pool. The installer pool is closed before
-// this function returns. AKF_MIGRATE_ON_START=0 leaves migration to kfactory init.
+// this function returns. AKF_MIGRATE_ON_START=0 (cfg.Switches.MigrateOnStart
+// off) leaves migration to kfactory init.
 func openDatabases(ctx context.Context, cfg config.Config, log *slog.Logger) (*postgres.DB, error) {
 	if cfg.DatabaseURL == "" {
 		return nil, nil
 	}
-	migrate := os.Getenv("AKF_MIGRATE_ON_START")
-	if migrate == "" {
-		migrate = "1"
-	}
-	if migrate != "0" {
+	migrate := cfg.Switches.MigrateOnStart
+	if migrate {
 		if cfg.InstallerDatabaseURL == "" {
 			if !cfg.Dev {
 				return nil, errors.New("set AKF_INSTALLER_DATABASE_URL; the API role must not own migrations")
@@ -94,7 +92,7 @@ func openDatabases(ctx context.Context, cfg config.Config, log *slog.Logger) (*p
 		app.Close()
 		return nil, fmt.Errorf("check api role: %w", err)
 	}
-	if migrate != "0" && cfg.InstallerDatabaseURL == "" && cfg.Dev {
+	if migrate && cfg.InstallerDatabaseURL == "" && cfg.Dev {
 		// Dev only: migrate through a short-lived installer pool on the same
 		// URL, so the serving pool is never the installer.
 		installer, err := postgres.OpenInstaller(ctx, cfg.DatabaseURL)
@@ -236,7 +234,7 @@ func run(log *slog.Logger, configPath string, mcpMode bool) error {
 	var timed *timedRetrieval
 	if appDB != nil {
 		var ranking retrieval.Config
-		knowledge, ranking, err = retrieval.NewIndex(appDB, os.Getenv)
+		knowledge, ranking, err = runtime.NewIndex(cfg, appDB, os.Getenv)
 		if err != nil {
 			return fail("search configuration", err)
 		}
@@ -290,7 +288,7 @@ func run(log *slog.Logger, configPath string, mcpMode bool) error {
 		apiServer.Metrics = learningmetrics.New(appDB, cfg.Workspace.ID, cfg.Metrics)
 	}
 	var startFn func(context.Context, string) error
-	if appDB != nil && os.Getenv("AKF_PAUSE_INTAKE") != "1" {
+	if appDB != nil && !cfg.Switches.PauseIntake {
 		starter := workflows.AttemptStarter{Store: runtime.NewInvestigationStore(cfg, appDB)}
 		startFn = starter.StartInvestigation
 	}

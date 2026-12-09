@@ -73,12 +73,12 @@ func (r *rig) submitErr(actor, uri, text string, opts ...func(*feedback.Submissi
 	for _, o := range opts {
 		o(&sub)
 	}
-	return r.store.Submit(context.Background(), sub)
+	return r.store.Submit(r.t.Context(), sub)
 }
 
 func (r *rig) exec(query string, args ...any) {
 	r.t.Helper()
-	if err := r.admin.WithWorkspace(context.Background(), r.ws, func(ctx context.Context, tx pgx.Tx) error {
+	if err := r.admin.WithWorkspace(r.t.Context(), r.ws, func(ctx context.Context, tx pgx.Tx) error {
 		_, err := tx.Exec(ctx, query, args...)
 		return err
 	}); err != nil {
@@ -89,7 +89,7 @@ func (r *rig) exec(query string, args ...any) {
 func (r *rig) count(query string, args ...any) int {
 	r.t.Helper()
 	var n int
-	if err := r.admin.WithWorkspace(context.Background(), r.ws, func(ctx context.Context, tx pgx.Tx) error {
+	if err := r.admin.WithWorkspace(r.t.Context(), r.ws, func(ctx context.Context, tx pgx.Tx) error {
 		return tx.QueryRow(ctx, query, args...).Scan(&n)
 	}); err != nil {
 		r.t.Fatal(err)
@@ -100,7 +100,7 @@ func (r *rig) count(query string, args ...any) int {
 func (r *rig) text(query string, args ...any) string {
 	r.t.Helper()
 	var s string
-	if err := r.admin.WithWorkspace(context.Background(), r.ws, func(ctx context.Context, tx pgx.Tx) error {
+	if err := r.admin.WithWorkspace(r.t.Context(), r.ws, func(ctx context.Context, tx pgx.Tx) error {
 		return tx.QueryRow(ctx, query, args...).Scan(&s)
 	}); err != nil {
 		r.t.Fatal(err)
@@ -119,7 +119,7 @@ func (r *rig) proposal() string {
 
 func (r *rig) relevant(uris []string, runs []string) []feedback.Relevant {
 	r.t.Helper()
-	got, err := r.store.ListRelevantFeedback(context.Background(), r.ws, "", feedback.Workspace(r.ws), uris, runs, release)
+	got, err := r.store.ListRelevantFeedback(r.t.Context(), r.ws, "", feedback.Workspace(r.ws), uris, runs, release)
 	if err != nil {
 		r.t.Fatal(err)
 	}
@@ -137,7 +137,7 @@ func ids(in []feedback.Relevant) []string {
 func (r *rig) link(in feedback.LinkInput) feedback.LinkResult {
 	r.t.Helper()
 	var res feedback.LinkResult
-	if err := r.app.WithWorkspace(context.Background(), r.ws, func(ctx context.Context, tx pgx.Tx) error {
+	if err := r.app.WithWorkspace(r.t.Context(), r.ws, func(ctx context.Context, tx pgx.Tx) error {
 		var err error
 		res, err = r.store.LinkProposalTx(ctx, tx, r.ws, in)
 		return err
@@ -149,7 +149,7 @@ func (r *rig) link(in feedback.LinkInput) feedback.LinkResult {
 
 func (r *rig) get(id string) feedback.Record {
 	r.t.Helper()
-	rec, err := r.store.Get(context.Background(), r.ws, id)
+	rec, err := r.store.Get(r.t.Context(), r.ws, id)
 	if err != nil {
 		r.t.Fatal(err)
 	}

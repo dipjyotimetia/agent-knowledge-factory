@@ -393,6 +393,9 @@ func (s *Service) Transition(ctx context.Context, workspaceID, id, to, actor, re
 	if actor == "" || reason == "" {
 		return domain.Gap{}, errors.New("actor and reason are required")
 	}
+	if !validGapID(id) {
+		return domain.Gap{}, ErrNotFound
+	}
 	var gap domain.Gap
 	err := s.DB.WithWorkspace(ctx, workspaceID, func(ctx context.Context, tx pgx.Tx) error {
 		// Lock the row so two concurrent transitions are serialised and the
@@ -450,6 +453,9 @@ func (s *Service) FeedbackAs(ctx context.Context, fb domain.Feedback, principal 
 
 // Events returns the append-only history of a gap.
 func (s *Service) Events(ctx context.Context, workspaceID, id string) ([]Event, error) {
+	if !validGapID(id) {
+		return nil, ErrNotFound
+	}
 	var out []Event
 	err := s.DB.WithWorkspace(ctx, workspaceID, func(ctx context.Context, tx pgx.Tx) error {
 		rows, err := tx.Query(ctx, `
@@ -776,6 +782,9 @@ func scanGapOwner(row scanner) (domain.Gap, string, error) {
 
 // Linked returns the canonical gap and every submission that points at it.
 func (s *Service) Linked(ctx context.Context, workspaceID, id string) (domain.Gap, []domain.Gap, error) {
+	if !validGapID(id) {
+		return domain.Gap{}, nil, ErrNotFound
+	}
 	var canonical domain.Gap
 	var related []domain.Gap
 	err := s.DB.WithWorkspace(ctx, workspaceID, func(ctx context.Context, tx pgx.Tx) error {

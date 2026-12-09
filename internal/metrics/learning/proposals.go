@@ -142,7 +142,7 @@ func (s *Service) curatorCost(ctx context.Context, q *conn, w *window) (Metric, 
 	default:
 		total := (in*t.InputMicrosPer1K + out*t.OutputMicrosPer1K) / 1000
 		m.Numerator, m.Denominator, m.Value = new(total), new(merged), ratio(total, merged)
-		m.Status, m.Reason = w.statusFor(merged, w.cfg.MinSample)
+		m.Status, m.Reason = statusFor(merged, w.cfg.MinSample)
 		m.Details = append(m.Details, Detail{Name: "priced_total_micros", Unit: unitMicros, Value: new(float64(total)),
 			Note: fmt.Sprintf("tariff %s in %s", t.Version, t.Currency)})
 	}

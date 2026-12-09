@@ -6,6 +6,8 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -21,9 +23,6 @@ import (
 )
 
 func TestWorkerHelpers(t *testing.T) {
-	if firstNonEmpty("", "a", "b") != "a" || firstNonEmpty() != "" {
-		t.Fatal(firstNonEmpty("", "a"))
-	}
 	log := slog.New(slog.DiscardHandler)
 	if _, err := agenticFromConfig(config.Config{}, investigation.Store{}, log); err != nil {
 		t.Fatal(err)
@@ -53,11 +52,11 @@ func TestWorkerHelpers(t *testing.T) {
 	}
 	_ = feedback.Discovery{}
 
-	if _, _, err := rankedIndex(nil); err != nil {
+	if _, _, err := rankedIndex(config.Config{}, nil); err != nil {
 		t.Fatal(err)
 	}
 	t.Setenv("SEARCH_MODE", "not-a-mode")
-	if _, _, err := rankedIndex(nil); err == nil {
+	if _, _, err := rankedIndex(config.Config{}, nil); err == nil {
 		t.Fatal("bad search mode")
 	}
 	t.Setenv("SEARCH_MODE", "")
@@ -68,21 +67,13 @@ func TestWorkerHelpers(t *testing.T) {
 	c.On("ScheduleClient").Return(sc)
 	sc.On("Create", mock.Anything, mock.Anything).Return(handle, nil)
 	sc.On("GetHandle", mock.Anything, mock.Anything).Return(handle)
-	t.Setenv("CURATION_INTERVAL", "1m")
-	t.Setenv("AKF_PAUSE_INTAKE", "")
-	if err := ensureCurationSchedule(context.Background(), c, "q", "banking-demo"); err != nil {
+	if err := ensureCurationSchedule(context.Background(), c, "q", "banking-demo", time.Minute, false); err != nil {
 		t.Fatal(err)
 	}
-	t.Setenv("AKF_PAUSE_INTAKE", "1")
 	handle.On("Pause", mock.Anything, mock.Anything).Return(nil)
-	if err := ensureCurationSchedule(context.Background(), c, "q", "banking-demo"); err != nil {
+	if err := ensureCurationSchedule(context.Background(), c, "q", "banking-demo", time.Minute, true); err != nil {
 		t.Fatal(err)
 	}
-	t.Setenv("CURATION_INTERVAL", "nope")
-	if err := ensureCurationSchedule(context.Background(), c, "q", "banking-demo"); err == nil {
-		t.Fatal("bad interval")
-	}
-	t.Setenv("AKF_PAUSE_INTAKE", "")
 
 	lazy, err := client.NewLazyClient(client.Options{HostPort: "127.0.0.1:1"})
 	if err != nil {
@@ -90,8 +81,8 @@ func TestWorkerHelpers(t *testing.T) {
 	}
 	t.Cleanup(lazy.Close)
 	w := buildWorker(lazy, "q")
-	if err := registerSources(context.Background(), log, w, lazy, "q", config.Config{}, nil, nil); err != nil {
-		t.Fatal(err)
+	if opts, err := registerSources(context.Background(), log, w, "q", config.Config{}, nil, nil); err != nil || opts != nil {
+		t.Fatal(opts, err)
 	}
 
 	ready := workerReady(pingFunc(func(context.Context) error { return errors.New("down") }), c)
@@ -124,10 +115,51 @@ func TestCurationScheduleReportsACreateError(t *testing.T) {
 	sc := &mocks.ScheduleClient{}
 	c.On("ScheduleClient").Return(sc)
 	sc.On("Create", mock.Anything, mock.Anything).Return(nil, errors.New("temporal down"))
-	t.Setenv("AKF_PAUSE_INTAKE", "")
-	t.Setenv("CURATION_INTERVAL", "1m")
-	if err := ensureCurationSchedule(context.Background(), c, "q", "banking-demo"); err == nil {
+	if err := ensureCurationSchedule(context.Background(), c, "q", "banking-demo", time.Minute, false); err == nil {
 		t.Fatal("create error was ignored")
+	}
+}
+
+// A failed curation schedule does not skip the retention schedule, which
+// clears expired source bodies; the error names the one that failed.
+func TestCurationScheduleFailureStillReconcilesRetention(t *testing.T) {
+	c, sc := &mocks.Client{}, &mocks.ScheduleClient{}
+	retention := &mocks.ScheduleHandle{}
+	c.On("ScheduleClient").Return(sc)
+	sc.On("Create", mock.Anything, mock.MatchedBy(func(o client.ScheduleOptions) bool { return o.ID == "akf-curation-ws" })).Return(nil, errors.New("temporal down"))
+	sc.On("Create", mock.Anything, mock.MatchedBy(func(o client.ScheduleOptions) bool { return o.ID == "akf-retention-ws" })).Return(retention, nil)
+	sc.On("GetHandle", mock.Anything, "akf-retention-ws").Return(retention)
+	err := ensureCurationSchedule(context.Background(), c, "q", "ws", time.Minute, false)
+	if err == nil || !strings.Contains(err.Error(), "curation schedule") || strings.Contains(err.Error(), "retention schedule") {
+		t.Fatalf("err = %v", err)
+	}
+	sc.AssertCalled(t, "Create", mock.Anything, mock.MatchedBy(func(o client.ScheduleOptions) bool { return o.ID == "akf-retention-ws" }))
+}
+
+// Background loops are joined before the database and the Temporal client
+// close; a loop that does not stop is abandoned after the timeout.
+func TestWaitLoops(t *testing.T) {
+	log := slog.New(slog.DiscardHandler)
+	var loops sync.WaitGroup
+	ctx, cancel := context.WithCancel(context.Background())
+	stopped := false
+	loops.Go(func() {
+		<-ctx.Done()
+		stopped = true
+	})
+	cancel()
+	waitLoops(log, &loops, time.Second)
+	if !stopped {
+		t.Fatal("waitLoops returned before the loop stopped")
+	}
+	var stuck sync.WaitGroup
+	block := make(chan struct{})
+	t.Cleanup(func() { close(block) })
+	stuck.Go(func() { <-block })
+	start := time.Now()
+	waitLoops(log, &stuck, 20*time.Millisecond)
+	if time.Since(start) > time.Second {
+		t.Fatal("waitLoops did not time out")
 	}
 }
 

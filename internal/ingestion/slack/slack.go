@@ -18,12 +18,18 @@ type Message struct {
 // Options configure a pinned single-message read.
 type Options struct {
 	BaseURL       string
-	Token         string
+	Token         string `json:"-"`
 	Hosts         []string
 	MaxBytes      int
 	Budget        ingestion.Budget
 	AllowLoopback bool
 }
+
+// String implements fmt.Stringer without the token.
+func (c Options) String() string { return ingestion.Redacted("slack.Options", "", c.Token) }
+
+// GoString implements fmt.GoStringer without the token.
+func (c Options) GoString() string { return c.String() }
 
 // FetchWith reads one message through the hardened transport.
 func FetchWith(ctx context.Context, opts Options, channel, ts string) (Message, error) {
