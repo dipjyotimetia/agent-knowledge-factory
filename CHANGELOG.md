@@ -15,9 +15,23 @@ Read **Changed** before upgrading a pre-release installation: several changes re
 - Runbooks: [Kubernetes operations](docs/runbooks/kubernetes-operations.md) (health, scaling, rollouts, secret rotation, drains, diagnosis) and [Temporal](docs/runbooks/temporal.md) (deployment, schedules and workflows, `temporal` CLI inspection, version changes, outages).
 - Documentation site: `site/` renders the README, guides, runbooks, ADRs and project files into an editorial reading site (Gloock, Newsreader, IBM Plex Mono; morning and evening editions), deployed to GitHub Pages by `.github/workflows/pages.yml` from `main`. `make site` builds it locally and fails on a link to a missing file.
 - `sdk/go/akf`: `Run.Dropped` counts events dropped after a non-retryable batch refusal or the pending cap (1000).
+- `kfactory sources restore --source <id> --yes` clears a whole-source operator revocation; the source is shared again after its next successful permission check.
+- Database: `009_held_pointer_guard.sql` refuses, for any role but the operator, moving the active release or re-enabling retrieval while a workspace is held.
 
 ### Changed
 
+- A whole-source operator revocation is no longer lifted by the next sync; syncs of that source stop with `operator-revoked` until `kfactory sources restore`. The reasons `provider-denied`, `attestation-expired`, `shareability-withdrawn`, `source-removed` and `identity-changed` are reserved for automatic revocations.
+- Curator grounding is stricter: a suggested edit must be whole evidence sentences that keep their negations; fence lines with more than a language tag and headings that are neither grounded, unchanged nor a short section label need grounding; source sentences are read across hard-wrapped lines; a `data_access` block inside a hunk that does not start the file is grounded as prose.
+- Non-skill auto-merge: every refusal after the head check disarms a pull request that is already armed, and parked pull requests are re-checked (without arming) so a new head or a later refusal disarms them.
+- `kfactory publication rollback --quarantine-previous` refuses a target that carries content the new quarantine denies (`revalidation-quarantined-change`).
+- Remote MCP refuses unknown JSON-RPC methods, an unsupported `MCP-Protocol-Version` and protocol `_meta` keys before the SDK, and drops `Mcp-Method`, `Mcp-Name` and `Mcp-Param-*` headers, so no error echoes caller input. A token within the configured clock skew is served instead of answered with a plain-text 401.
+- Webhook throttling keys a sender by the forwarded client address only behind a proxy in `mcp.http.tls.trusted_proxies`, and an IPv6 sender by its /64.
+- With `identity.oidc.group_roles` set, MCP principals, `stdio.actor_id` and `traces.operator_actor_id` may not use the `oidc-` actor prefix.
+- `/v1/feedback` reads carry `untrusted_content` and `notice`.
+- `/v1` takes the in-flight slot before charging the per-minute quota, so a busy refusal no longer spends quota.
+- Vector and hybrid retrieval withhold a query containing personal data from the embedding provider (`vector-unavailable:query-withheld`).
+- Sources: SharePoint's permission check makes a Graph request even when `site_id` is set; SharePoint drive items and pages of host-and-path sites resolve for publication; a SharePoint pages-list 404 no longer infers page deletions; a missing pinned Slack message or Notion page becomes a delete instead of failing every sync; GitHub `allow_paths` and classification match on path segment boundaries.
+- Skills under dot-directories are no longer loaded, matching OKF content. HTML extraction drops comments and keeps an unterminated `<` as text.
 - The Temporal SDK logs through the process logger, so its lines follow `AKF_LOG_FORMAT` and `AKF_LOG_LEVEL` instead of mixing plain text into JSON logs.
 - factoryd connects to Temporal on first use instead of at start, so a Temporal outage no longer stops factoryd from starting.
 - Local Compose: Temporal no longer sets `DYNAMIC_CONFIG_FILE_PATH` to a file the `auto-setup:1.29.1` image does not contain, which made it exit at start.
