@@ -61,23 +61,28 @@ func (p sitePage) html() string {
 	return b.String()
 }
 
+// identity is one Graph principal slot. Only the id is read; display names
+// and login names are not stored.
+type identity struct {
+	ID string `json:"id"`
+}
+
+// identitySet is a Graph sharePointIdentitySet. A slot is non-nil when Graph
+// returned it, which lets permissionTags tell an absent principal from one it
+// cannot map.
+type identitySet struct {
+	User        *identity `json:"user"`
+	Group       *identity `json:"group"`
+	SiteUser    *identity `json:"siteUser"`
+	SiteGroup   *identity `json:"siteGroup"`
+	Application *identity `json:"application"`
+	Device      *identity `json:"device"`
+}
+
 type permission struct {
-	GrantedToV2 struct {
-		User struct {
-			ID string `json:"id"`
-		} `json:"user"`
-		Group struct {
-			ID string `json:"id"`
-		} `json:"group"`
-	} `json:"grantedToV2"`
-	GrantedToIdentitiesV2 []struct {
-		User struct {
-			ID string `json:"id"`
-		} `json:"user"`
-		Group struct {
-			ID string `json:"id"`
-		} `json:"group"`
-	} `json:"grantedToIdentitiesV2"`
+	GrantedToV2           identitySet      `json:"grantedToV2"`
+	GrantedToIdentitiesV2 []identitySet    `json:"grantedToIdentitiesV2"`
+	Link                  *json.RawMessage `json:"link"`
 }
 
 // authorize fetches a token when the cached one is missing or expired. The
@@ -200,19 +205,29 @@ func (c *Connector) resolveSite(ctx context.Context) (string, error) {
 	return site.ID, nil
 }
 
+// maxDrivePages bounds the @odata.nextLink pages of a site's drive list.
+const maxDrivePages = 20
+
+type driveRef struct {
+	ID        string `json:"id"`
+	DriveType string `json:"driveType"`
+}
+
 func (c *Connector) listDrives(ctx context.Context, site string) ([]string, error) {
-	body, status, err := c.get(ctx, c.cfg.BaseURL+"/sites/"+url.PathEscape(site)+"/drives")
-	if err != nil || status != http.StatusOK {
-		return nil, graphErr(status, err)
-	}
-	var page struct {
-		Value []struct {
-			ID        string `json:"id"`
-			DriveType string `json:"driveType"`
-		} `json:"value"`
-	}
-	if err := json.Unmarshal(body, &page); err != nil {
-		return nil, fmt.Errorf("%w: drives", ingestion.ErrUnavailable)
+	var all []driveRef
+	err := c.eachPage(ctx, c.cfg.BaseURL+"/sites/"+url.PathEscape(site)+"/drives", maxDrivePages, func(body []byte) (string, error) {
+		var page struct {
+			Value []driveRef `json:"value"`
+			Next  string     `json:"@odata.nextLink"`
+		}
+		if err := json.Unmarshal(body, &page); err != nil {
+			return "", fmt.Errorf("%w: drives", ingestion.ErrUnavailable)
+		}
+		all = append(all, page.Value...)
+		return page.Next, nil
+	})
+	if err != nil {
+		return nil, err
 	}
 	allow := map[string]bool{}
 	for _, id := range c.cfg.DriveIDs {
@@ -220,7 +235,7 @@ func (c *Connector) listDrives(ctx context.Context, site string) ([]string, erro
 	}
 	var ids []string
 	drives := map[string]bool{}
-	for _, d := range page.Value {
+	for _, d := range all {
 		if d.DriveType != "" && d.DriveType != "documentLibrary" {
 			continue
 		}

@@ -65,7 +65,7 @@ spec:
             - name: OTEL_SERVICE_NAME
               value: factory-worker
             {{- end }}
-          {{- include "akf.envFrom" . | nindent 10 }}
+          {{- include "akf.envFrom" (dict "root" . "secret" .Values.worker.extraSecret) | nindent 10 }}
           {{- with .Values.worker.startupProbe }}
           startupProbe:
             {{- toYaml . | nindent 12 }}

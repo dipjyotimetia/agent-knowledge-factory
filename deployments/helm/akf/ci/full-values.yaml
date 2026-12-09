@@ -64,16 +64,30 @@ ingress:
     - secretName: akf-tls
       hosts: [akf.example.com]
 factoryd:
+  extraSecret: akf-factoryd
   probeScheme: HTTPS
   pdb:
     enabled: true
   autoscaling:
     enabled: true
 worker:
+  extraSecret: akf-worker
   replicaCount: 2
   startupRetryTimeout: 30m
   pdb:
     enabled: true
+migrate:
+  extraSecret: akf-migrate
+networkPolicy:
+  enabled: true
+  apiFrom:
+    - namespaceSelector:
+        matchLabels:
+          kubernetes.io/metadata.name: ingress-nginx
+  metricsFrom:
+    - namespaceSelector:
+        matchLabels:
+          kubernetes.io/metadata.name: monitoring
 metrics:
   enabled: true
   tokenSecret: akf-metrics

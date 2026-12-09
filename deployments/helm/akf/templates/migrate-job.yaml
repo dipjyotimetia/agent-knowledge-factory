@@ -39,8 +39,8 @@ spec:
                 secretKeyRef:
                   name: {{ .Values.env.installerDatabaseUrlSecret }}
                   key: {{ .Values.env.installerDatabaseUrlKey }}
-          {{- /* The same secret as the deployments, so env: references in the config (audit.hmac_key_ref, for example) resolve. */}}
-          {{- include "akf.envFrom" . | nindent 10 }}
+          {{- /* env.extraSecret and migrate.extraSecret, so env: references in the config (audit.hmac_key_ref, for example) resolve. */}}
+          {{- include "akf.envFrom" (dict "root" . "secret" .Values.migrate.extraSecret) | nindent 10 }}
           resources:
             {{- toYaml .Values.resources | nindent 12 }}
           securityContext:

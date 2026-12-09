@@ -56,8 +56,8 @@ missing value fails the render with a message instead of a crashlooping pod.
 {{- if and .Values.worker.enabled (not .Values.config.existingConfigMap) (not (and .Values.knowledge.owner .Values.knowledge.repo)) }}
 {{- fail "set knowledge.owner and knowledge.repo: the GitHub knowledge repository the worker publishes from (see docs/runbooks/install-kubernetes.md)" }}
 {{- end }}
-{{- if and .Values.worker.enabled (not .Values.env.extraSecret) }}
-{{- fail "set env.extraSecret: the worker needs GITHUB_APP_ID, GITHUB_APP_INSTALLATION_ID and GITHUB_APP_PRIVATE_KEY from a Secret (see docs/runbooks/install-kubernetes.md)" }}
+{{- if and .Values.worker.enabled (not .Values.env.extraSecret) (not .Values.worker.extraSecret) }}
+{{- fail "set worker.extraSecret (or the shared env.extraSecret): the worker needs GITHUB_APP_ID, GITHUB_APP_INSTALLATION_ID and GITHUB_APP_PRIVATE_KEY from a Secret (see docs/runbooks/install-kubernetes.md)" }}
 {{- end }}
 {{- if not (has .Values.logLevel (list "debug" "info" "warn" "error")) }}
 {{- fail "logLevel must be debug, info, warn or error" }}
@@ -108,12 +108,21 @@ capabilities:
 {{- end }}
 {{- end }}
 
-{{/* env.extraSecret as environment variables, on factoryd, the worker and the migration job. */}}
+{{/*
+Secrets loaded as environment variables into one workload: the shared
+env.extraSecret (if set) and the workload's own extraSecret (if set). Call
+with (dict "root" . "secret" .Values.worker.extraSecret).
+*/}}
 {{- define "akf.envFrom" -}}
-{{- if .Values.env.extraSecret }}
+{{- $names := list }}
+{{- with .root.Values.env.extraSecret }}{{ $names = append $names . }}{{ end }}
+{{- if and .secret (not (has .secret $names)) }}{{ $names = append $names .secret }}{{ end }}
+{{- if $names }}
 envFrom:
+{{- range $names }}
   - secretRef:
-      name: {{ .Values.env.extraSecret }}
+      name: {{ . }}
+{{- end }}
 {{- end }}
 {{- end }}
 

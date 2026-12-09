@@ -4,6 +4,10 @@ on:
   pull_request:
   push:
     branches: [main]
+  # A new advisory against unchanged code on main surfaces within a day.
+  schedule:
+    - cron: "17 4 * * *"
+  workflow_dispatch:
 
 permissions:
   contents: read

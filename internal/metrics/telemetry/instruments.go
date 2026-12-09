@@ -93,6 +93,28 @@ var (
 	// EmbeddingRequestSeconds is the duration of one embedding provider call.
 	EmbeddingRequestSeconds = Default.NewHistogram("akf_embedding_request_seconds", "Embedding provider call duration by provider.",
 		[]float64{0.01, 0.05, 0.1, 0.25, 0.5, 1, 2.5, 5, 10, 30}, Label{"provider", embeddingProviders})
+	// SourceSyncRuns counts finished source sync runs by provider, outcome
+	// and stable failure code ("none" for a run without one).
+	SourceSyncRuns = Default.NewCounter("akf_source_sync_runs_total", "Source sync runs by provider, outcome and code.",
+		Label{"provider", sourceProviders}, Label{"outcome", sourceOutcomes}, Label{"code", sourceCodes})
+	// SourceObjectsRejected counts source objects a sync rejected (a secret,
+	// an oversized or unsupported body, a version conflict), by provider.
+	SourceObjectsRejected = Default.NewCounter("akf_source_objects_rejected_total", "Source objects rejected by a sync, by provider.",
+		Label{"provider", sourceProviders})
+	// SourcesDenied is the number of configured, shareable, unretired sources
+	// of the bound workspace whose access decision is currently deny. The
+	// worker samples it after every source sync.
+	SourcesDenied = Default.NewGauge("akf_sources_denied", "Shareable sources whose access decision is currently deny.")
+	// SourceMaxConsecutiveFailures is the largest consecutive failure count of
+	// any source of the bound workspace, sampled after every source sync.
+	SourceMaxConsecutiveFailures = Default.NewGauge("akf_source_max_consecutive_failures",
+		"Largest consecutive sync or permission-check failure count of any source.")
+	// SourceAccessExpiresTimestamp is the earliest time, in unix seconds, at
+	// which an allowed source stops being served unless a sync renews its
+	// permission check (or the operator renews its attestation). It is 0 when
+	// no source is allowed. An absolute time stays correct when syncs stop.
+	SourceAccessExpiresTimestamp = Default.NewGauge("akf_source_access_expires_timestamp_seconds",
+		"Earliest unix time at which a currently allowed source's access expires; 0 when none is allowed.")
 	// ProcessReady is 1 once the worker has reached its dependencies and
 	// started polling, and 0 while it is still starting or retrying.
 	ProcessReady = Default.NewGauge("akf_process_ready", "1 when the process finished starting and serves work, 0 while it waits for a dependency.")
@@ -100,6 +122,14 @@ var (
 	StartupRetries = Default.NewCounter("akf_startup_retries_total", "Failed attempts to reach a dependency during startup, by dependency.",
 		Label{"dependency", []string{"database", "forge", "temporal"}})
 )
+
+var sourceProviders = []string{"github", "notion", "slack", "sharepoint"}
+
+var sourceOutcomes = []string{"complete", "partial", "failed", "skipped", "revoked"}
+
+var sourceCodes = []string{"none", "unauthorized", "rate-limited", "provider-unavailable", "not-allowlisted", "budget-exhausted",
+	"permission-unknown", "attestation-expired", "provider-denied", "page-limit", "credential-unavailable", "connector-config",
+	"content-rejected", "checkpoint-moved", "canceled", "not-found", "internal", "not-shareable"}
 
 var publicationQueueStates = []string{"queued", "validating", "staged", "held"}
 
