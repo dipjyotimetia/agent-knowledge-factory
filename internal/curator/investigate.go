@@ -587,6 +587,9 @@ func boolInt(b bool) int {
 	return 0
 }
 
+// maxToolResultBytes bounds one tool result in the transcript.
+const maxToolResultBytes = 24 << 10
+
 func (r *run) runTool(ctx context.Context, step int, tool Tool, args any, raw json.RawMessage) (ProposalDecision, bool, error) {
 	row := Action{Step: step, Kind: KindTool, Name: tool.Name, InputDigest: DigestOf(string(raw))}
 	res, err := tool.Run(ctx, r.sess, args)
@@ -606,8 +609,17 @@ func (r *run) runTool(ctx context.Context, step int, tool Tool, args any, raw js
 		return ProposalDecision{}, false, err
 	}
 	body, merr := json.Marshal(res.Body)
-	if merr != nil || len(body) > 24<<10 {
-		return ProposalDecision{}, false, fmt.Errorf("tool %s returned an unbounded result", tool.Name)
+	if merr != nil {
+		return ProposalDecision{}, false, fmt.Errorf("tool %s returned an unencodable result", tool.Name)
+	}
+	if len(body) > maxToolResultBytes {
+		// The same request replays to the same result, so a plain error would
+		// fail the activity on every retry. Tell the model, as for any other
+		// tool-level error, and count a strike so it cannot loop on it.
+		r.strikes++
+		row.Outcome, row.Reason = OutcomeInvalid, "result-too-large"
+		r.tr.add(step, tool.Name, `{"error":"result-too-large"}`)
+		return ProposalDecision{}, false, r.record(ctx, row)
 	}
 	if res.Bytes > 0 {
 		d, err := r.reserve(ctx, Reservation{Key: fmt.Sprintf("bytes:%d", step), EvidenceBytes: int64(res.Bytes)})

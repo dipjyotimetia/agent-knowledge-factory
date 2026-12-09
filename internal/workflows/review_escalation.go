@@ -56,7 +56,7 @@ func (a *InvestigationActivities) EscalateInvestigationReview(ctx context.Contex
 func (a *InvestigationActivities) escalateInvestigationReview(ctx context.Context, in investigation.Input, reviewAt time.Time) error {
 	review, err := a.Store.ReviewClock(ctx, in)
 	if err != nil {
-		return safeActivityError(err)
+		return safeActivityError(ctx, err)
 	}
 	if !a.Escalation.due(review.State, a.now().Sub(review.At)) || !review.At.Equal(reviewAt) {
 		return nil
@@ -71,7 +71,7 @@ func (a *InvestigationActivities) escalateInvestigationReview(ctx context.Contex
 		return nil
 	}
 	if err != nil {
-		return safeActivityError(err)
+		return safeActivityError(ctx, err)
 	}
 	// Every return below that does not complete the claim releases it, so
 	// an activity retry (well inside escalationLease) can claim it again
@@ -84,20 +84,20 @@ func (a *InvestigationActivities) escalateInvestigationReview(ctx context.Contex
 	}()
 	done, err := a.escalationRecorded(ctx, in, revision)
 	if err != nil {
-		return safeActivityError(err)
+		return safeActivityError(ctx, err)
 	}
 	if done {
 		// Recorded before claims existed: only complete the claim.
 		err := a.Store.CompleteEscalation(ctx, claim, nil)
 		completed = err == nil
-		return safeActivityError(err)
+		return safeActivityError(ctx, err)
 	}
 	number := 0
 	if a.Steps.Publication != nil && review.ProposalID != "" {
 		pr, err := a.Steps.Publication.ReviewPR(ctx, review.ProposalID)
 		if err != nil {
 			telemetry.ReviewEscalations.Inc("error")
-			return safeActivityError(err)
+			return safeActivityError(ctx, err)
 		}
 		if pr.State != "open" || pr.MergeSHA != "" {
 			// A merge or close is the review check's to observe.
@@ -122,7 +122,7 @@ func (a *InvestigationActivities) escalateInvestigationReview(ctx context.Contex
 		return err
 	})
 	if err != nil {
-		return safeActivityError(err)
+		return safeActivityError(ctx, err)
 	}
 	completed = true
 	telemetry.ReviewEscalations.Inc(result)
