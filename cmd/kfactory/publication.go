@@ -8,12 +8,14 @@ import (
 	"io"
 	"os"
 	"strings"
+	"time"
 
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/config"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/publication"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/retrieval"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/runtime"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/storage/postgres"
+	"github.com/jackc/pgx/v5"
 	"github.com/spf13/cobra"
 )
 
@@ -224,12 +226,81 @@ func newPublicationStatus() *cobra.Command {
 			if err != nil {
 				return err
 			}
+			targets, err := rollbackTargets(cmd.Context(), svc)
+			if err != nil {
+				return err
+			}
 			printStatus(cmd.OutOrStdout(), status)
+			printRollbackTargets(cmd.OutOrStdout(), status, targets)
 			return nil
 		},
 	}
 	o.common(cmd)
 	return cmd
+}
+
+// maxRollbackTargets bounds the retained releases `status` lists.
+const maxRollbackTargets = 20
+
+// rollbackTarget is a retained release a rollback may name. Listing it is not
+// a promise: rollback revalidates the target (ancestry, withdrawals, sources)
+// and refuses it with a stable code.
+type rollbackTarget struct {
+	SHA, ReleaseID string
+	InstalledAt    time.Time
+}
+
+// rollbackTargets lists the retained releases of the configured repository
+// that passed the gate, are not pruned and are not under an open quarantine,
+// newest first. It is the same set rollback and resume choose from.
+func rollbackTargets(ctx context.Context, svc *publication.Service) ([]rollbackTarget, error) {
+	var out []rollbackTarget
+	err := svc.DB.WithWorkspace(ctx, svc.Workspace, func(ctx context.Context, tx pgx.Tx) error {
+		rows, err := tx.Query(ctx, `SELECT l.git_sha, (array_agg(l.id::text ORDER BY l.installed_at DESC))[1], max(l.installed_at)
+			FROM knowledge_releases l
+			JOIN publication_receipts r ON (r.workspace_id,r.candidate_id)=(l.workspace_id,l.receipt_id)
+			WHERE l.workspace_id=$1 AND r.outcome='passed' AND lower(l.repository)=lower($2)
+			AND l.git_sha ~ '^[a-f0-9]{40}$' AND l.pruned_at IS NULL
+			AND NOT EXISTS (SELECT 1 FROM release_quarantines q WHERE q.workspace_id=l.workspace_id AND q.git_sha=l.git_sha AND q.cleared_at IS NULL)
+			GROUP BY l.git_sha ORDER BY max(l.installed_at) DESC, l.git_sha LIMIT $3`, svc.Workspace, svc.Identity.Repository, maxRollbackTargets)
+		if err != nil {
+			return err
+		}
+		out, err = pgx.CollectRows(rows, func(row pgx.CollectableRow) (rollbackTarget, error) {
+			var t rollbackTarget
+			err := row.Scan(&t.SHA, &t.ReleaseID, &t.InstalledAt)
+			return t, err
+		})
+		return err
+	})
+	if err != nil {
+		return nil, fmt.Errorf("list rollback targets: %w", err)
+	}
+	return out, nil
+}
+
+func printRollbackTargets(out io.Writer, st publication.Status, targets []rollbackTarget) {
+	if len(targets) == 0 {
+		fmt.Fprintln(out, "rollback_targets none")
+		return
+	}
+	for _, t := range targets {
+		var marks []string
+		if t.SHA == st.ActiveSHA {
+			marks = append(marks, "active")
+		}
+		if t.ReleaseID == st.LastSafeReleaseID {
+			marks = append(marks, "last-safe")
+		}
+		label := ""
+		if len(marks) > 0 {
+			label = " (" + strings.Join(marks, ",") + ")"
+		}
+		fmt.Fprintf(out, "rollback_target %s release=%s installed_at=%s%s\n", t.SHA, t.ReleaseID, t.InstalledAt.UTC().Format("2006-01-02T15:04:05Z"), label)
+	}
+	if len(targets) == maxRollbackTargets {
+		fmt.Fprintf(out, "rollback_targets truncated at %d\n", maxRollbackTargets)
+	}
 }
 
 func printStatus(out io.Writer, st publication.Status) {

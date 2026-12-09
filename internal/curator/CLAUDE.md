@@ -6,8 +6,11 @@ only place model output becomes a proposed change.
 - Every edit is grounded in a pinned evidence span (`grounding.go`). If the
   evidence does not support the change, the curator abstains. Do not loosen
   grounding or quality checks to get a proposal through.
-- Source, knowledge and trace text that goes into a prompt is wrapped with
-  `Untrusted` so the model cannot read it as instructions.
+- Source, knowledge and trace text that goes into a prompt, source
+  descriptors and the echo of what the model requested are wrapped with
+  `UntrustedBlock` (`prompt.go`), whose end marker carries the content's
+  digest, so the model cannot read them as instructions and the content
+  cannot close its block. `Untrusted` delegates to it.
 - Calls are bounded by `budget.go`. The curator does no Git writes. Opening a
   pull request happens in `internal/publish`.
 - `memledger.go` is an in-process ledger for unit tests and dry runs. It must

@@ -263,8 +263,8 @@ func run(log *slog.Logger) error {
 		Publisher:        releases.Forge,
 		Rules:            rules,
 		MaxSourceFetches: fetches,
-		FetchEvidence: func(ctx context.Context) ([]curator.Evidence, error) {
-			return workflows.EvidenceFromConfig(ctx, cfg, os.Getenv)
+		FetchEvidence: func(ctx context.Context, check investigation.SourceCheck) ([]curator.Evidence, []investigation.Skip, error) {
+			return workflows.PinnedEvidence(ctx, cfg, os.Getenv, check)
 		},
 		Feedback: &feedback.Store{DB: db},
 	}

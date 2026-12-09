@@ -151,7 +151,16 @@ jobs:
           version="${GITHUB_REF_NAME#v}"
           helm package deployments/helm/akf --version "$version" --app-version "$GITHUB_REF_NAME" --destination dist
           echo "$REGISTRY_TOKEN" | helm registry login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
-          helm push "dist/akf-${version}.tgz" "oci://ghcr.io/${GITHUB_REPOSITORY_OWNER}/charts"
+          helm push "dist/akf-${version}.tgz" "oci://ghcr.io/${GITHUB_REPOSITORY_OWNER}/charts" 2>&1 | tee helm-push.out
+          digest="$(sed -n 's/^Digest: \(sha256:[0-9a-f]\{64\}\)$/\1/p' helm-push.out)"
+          if [ -z "$digest" ]; then
+            echo "helm push printed no digest"
+            exit 1
+          fi
+          rm helm-push.out
+          # Keyless, like the binaries and the image. Verify with cosign verify
+          # ghcr.io/<owner>/charts/akf@<digest>.
+          cosign sign --yes "ghcr.io/${GITHUB_REPOSITORY_OWNER}/charts/akf@${digest}"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: factory-binaries

@@ -44,6 +44,15 @@ func (a *InvestigationActivities) EscalateInvestigationReview(ctx context.Contex
 	if a.Escalation.After <= 0 {
 		return nil
 	}
+	// The forge calls may wait out a rate limit, so the activity heartbeats
+	// like every other investigation activity: a dead worker is noticed
+	// within the heartbeat timeout, and a cancelled execution stops.
+	return heartbeatWhile(ctx, 10*time.Second, func(ctx context.Context) error {
+		return a.escalateInvestigationReview(ctx, in, reviewAt)
+	})
+}
+
+func (a *InvestigationActivities) escalateInvestigationReview(ctx context.Context, in investigation.Input, reviewAt time.Time) error {
 	review, err := a.Store.ReviewClock(ctx, in)
 	if err != nil {
 		return safeActivityError(err)
@@ -52,9 +61,24 @@ func (a *InvestigationActivities) EscalateInvestigationReview(ctx context.Contex
 		return nil
 	}
 	revision := review.At.UTC().Format(time.RFC3339Nano)
-	done, err := a.escalationRecorded(ctx, in, revision)
-	if err != nil || done {
+	// The escalation is claimed before the forge is called. A second
+	// execution (a retry after a timeout while the first still runs) finds
+	// the claim held or completed and does nothing, so reviewers are asked,
+	// the audit event written and the metric bumped once per deadline.
+	claim, err := a.Store.ClaimEscalation(ctx, in, revision)
+	if errors.Is(err, investigation.ErrDone) {
+		return nil
+	}
+	if err != nil {
 		return safeActivityError(err)
+	}
+	done, err := a.escalationRecorded(ctx, in, revision)
+	if err != nil {
+		return safeActivityError(err)
+	}
+	if done {
+		// Recorded before claims existed: only complete the claim.
+		return safeActivityError(a.Store.CompleteEscalation(ctx, claim, nil))
 	}
 	number := 0
 	if a.Steps.Publication != nil && review.ProposalID != "" {
@@ -74,7 +98,7 @@ func (a *InvestigationActivities) EscalateInvestigationReview(ctx context.Contex
 		telemetry.ReviewEscalations.Inc(result)
 		return temporal.NewApplicationError("review escalation incomplete", "retryable")
 	}
-	err = a.Store.DB.WithWorkspace(ctx, a.Store.Workspace, func(ctx context.Context, tx pgx.Tx) error {
+	err = a.Store.CompleteEscalation(ctx, claim, func(ctx context.Context, tx pgx.Tx) error {
 		_, err := audit.Append(ctx, tx, a.Store.Workspace, audit.Event{
 			Actor: "curator", Action: auditActionReviewEscalated, ObjectType: "investigation_attempt", ObjectID: in.AttemptID,
 			Revision: revision,

@@ -1,6 +1,7 @@
 package publication
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"strings"
@@ -165,6 +166,11 @@ func Test33DLiftedWithdrawalStillDeniesTheWithdrawnText(t *testing.T) {
 	f = newControlFixture(t)
 	f.withdraw(t, "kb://release/alpha")
 	f.publish(t, blueAlpha)
+	// The restore is grounded too, so only the withdrawal decides it.
+	f.svc.Sources = func(context.Context) (EvidenceSet, error) {
+		return EvidenceSet{{ID: "policy", Location: "github://fixture/sources/policy.md", Revision: strings.Repeat("b", 40),
+			Digest: "test-digest", Classification: "policy", Content: "The pipeline protocol marker is `teal`."}}, nil
+	}
 	f.publish(t, restoreAlpha)
 	if _, err := f.svc.Index.Get(ctx, f.svc.Workspace, "kb://release/alpha", ""); !errors.Is(err, index.ErrNotFound) {
 		t.Fatalf("restored withdrawn text served: %v", err)
@@ -253,5 +259,24 @@ func Test30DReleaseGateAppliesTheMinedSkillRules(t *testing.T) {
 	}
 	if receipt, err := evaluate(t, ""); receipt.Reason == "invalid-procedure-skill" {
 		t.Fatalf("an ordinary skill was held to the mined rules: %v", err)
+	}
+}
+
+// A release may not change the bundle's URI prefix against the baseline
+// unless the deployment allows it: every item would get a new URI.
+func TestReleaseGateRefusesURIPrefixChange(t *testing.T) {
+	f := newControlFixture(t)
+	files := f.forge.Files()
+	if !strings.Contains(files["index.md"], "x-akf-uri-prefix: kb://release") {
+		t.Fatalf("fixture index.md: %q", files["index.md"])
+	}
+	files["index.md"] = strings.Replace(files["index.md"], "x-akf-uri-prefix: kb://release", "x-akf-uri-prefix: kb://renamed", 1)
+	receipt, err := f.svc.EvaluateCandidate(t.Context(), "", f.base.SHA, files)
+	if !errors.Is(err, ErrRejected) || receipt.Reason != "uri-prefix-changed" {
+		t.Fatalf("reason %q err %v", receipt.Reason, err)
+	}
+	f.svc.AllowURIPrefixChange = true
+	if receipt, err := f.svc.EvaluateCandidate(t.Context(), "", f.base.SHA, files); receipt.Reason == "uri-prefix-changed" {
+		t.Fatalf("an allowed prefix change was refused: %v", err)
 	}
 }

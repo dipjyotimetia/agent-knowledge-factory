@@ -249,3 +249,34 @@ func Test31BRateLimitBackoffIsBoundedAndSkipsNothing(t *testing.T) {
 		t.Fatalf("%d changes recorded for a source that never answered", got)
 	}
 }
+
+// A tracked Notion scan lists every root and all of its child pages, so a
+// child page that leaves the root (moved under a private parent, or
+// hard-deleted) is tombstoned by absence. An empty listing never is.
+func TestNotionChildLeavingRootIsTombstoned(t *testing.T) {
+	r := newRig(t)
+	f := newFakeNotion(t)
+	f.put("root-1", "", "2026-11-01T00:00:00Z", "root text")
+	for _, id := range []string{"kid-1", "kid-2", "kid-3"} {
+		f.put(id, "root-1", "2026-11-01T00:00:00Z", "body of "+id)
+	}
+	s := r.syncer([]config.Source{trackedNotion(f, "wiki", "root-1")})
+	if res := mustSync(t, s, "wiki"); res.Outcome != "complete" {
+		t.Fatalf("first scan: %+v", res)
+	}
+	f.mu.Lock()
+	f.children["root-1"] = []string{"kid-1", "kid-3"}
+	f.pages["kid-2"].Parent = "private-parent"
+	f.mu.Unlock()
+	if res := mustSync(t, s, "wiki"); res.Outcome != "complete" || res.Tombstones != 1 {
+		t.Fatalf("scan after the move: %+v", res)
+	}
+	if got := r.objectState("wiki", "notion://kid-2"); got != "deleted" {
+		t.Fatalf("moved page = %q, want deleted", got)
+	}
+	for _, id := range []string{"root-1", "kid-1", "kid-3"} {
+		if got := r.objectState("wiki", "notion://"+id); got != "active" {
+			t.Fatalf("%s = %q", id, got)
+		}
+	}
+}

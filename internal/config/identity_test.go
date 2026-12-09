@@ -142,3 +142,28 @@ func hasWarning(ws []string, s string) bool {
 	}
 	return false
 }
+
+// /v1 and remote MCP may not accept tokens of one issuer for one audience:
+// /v1 ignores MCP scopes, so a scope-limited MCP token would carry full role
+// rights there. A distinct /v1 audience loads.
+func TestIdentityAndMCPAudiencesMustDiffer(t *testing.T) {
+	mcp := mcpBase[strings.Index(mcpBase, "mcp:\n"):]
+	shared := identityBase + strings.Replace(mcp, "      jwks_url:", "      audience: https://akf.example.com/v1\n      jwks_url:", 1)
+	if _, err := loadYAML(t, shared, nil); err == nil || !strings.Contains(err.Error(), "share issuer and audience") {
+		t.Fatalf("shared issuer and audience: %v", err)
+	}
+	// The MCP audience defaults to the resource (public_url + /mcp): sharing it
+	// with /v1 is refused too, and a trailing slash on an issuer changes nothing.
+	byDefault := strings.Replace(identityBase, "audience: https://akf.example.com/v1", "audience: https://akf.example.com/mcp", 1)
+	byDefault = strings.Replace(byDefault, "issuer: https://login.example.com", "issuer: https://login.example.com/", 1) + mcp
+	if _, err := loadYAML(t, byDefault, nil); err == nil {
+		t.Fatal("/v1 accepted the default MCP audience of the same issuer")
+	}
+	if _, err := loadYAML(t, identityBase+mcp, nil); err != nil {
+		t.Fatalf("distinct audiences: %v", err)
+	}
+	otherIssuer := strings.Replace(shared, "      issuer: https://login.example.com", "      issuer: https://other.example.com", 1)
+	if _, err := loadYAML(t, otherIssuer, nil); err != nil {
+		t.Fatalf("distinct issuers: %v", err)
+	}
+}

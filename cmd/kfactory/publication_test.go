@@ -172,3 +172,45 @@ func Test25GCLIStatusHoldQuarantineAndReplay(t *testing.T) {
 		t.Fatalf("quarantine must remain open:\n%s\n%v", out, err)
 	}
 }
+
+// Status lists the retained releases a rollback may name: passed, not pruned
+// and not quarantined.
+func TestPublicationStatusListsRollbackTargets(t *testing.T) {
+	h := newPublicationHarness(t, operatorConfig)
+	status, err := h.run("", "status", "--config", h.config)
+	if err != nil || !strings.Contains(status, "rollback_targets none") {
+		t.Fatalf("status without releases:\n%s\n%v", status, err)
+	}
+	good, pruned, quarantined := strings.Repeat("1", 40), strings.Repeat("2", 40), strings.Repeat("3", 40)
+	releases := map[string]string{}
+	err = h.app.WithWorkspace(context.Background(), h.ws, func(ctx context.Context, tx pgx.Tx) error {
+		for i, sha := range []string{good, pruned, quarantined} {
+			receipt, release := uuid.NewString(), uuid.NewString()
+			releases[sha] = release
+			if _, err := tx.Exec(ctx, `INSERT INTO publication_receipts(workspace_id,candidate_id,lease_token,baseline_sha,generation,git_sha,tree_digest,policy_digest,dataset_digest,evaluator_digest,outcome,reason,results)
+				VALUES($1,$2,1,'',0,$3,'tree','policy','dataset','eval','passed','validated','{}')`, h.ws, receipt, sha); err != nil {
+				return err
+			}
+			if _, err := tx.Exec(ctx, `INSERT INTO knowledge_releases(workspace_id,id,repository,git_sha,tree_digest,policy_digest,dataset_digest,receipt_id,installed_at)
+				SELECT $1,$2,knowledge_repo,$3,'tree','policy','dataset',$4,now()-make_interval(mins => $5) FROM workspaces WHERE id=$1`, h.ws, release, sha, receipt, i); err != nil {
+				return err
+			}
+		}
+		_, err := tx.Exec(ctx, `UPDATE knowledge_releases SET pruned_at=now() WHERE workspace_id=$1 AND git_sha=$2`, h.ws, pruned)
+		return err
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := h.run("", "quarantine", "--config", h.config, "--reason", "incident", "--sha", quarantined, "--expected-generation", "0", "--yes"); err != nil {
+		t.Fatal(err)
+	}
+	status, err = h.run("", "status", "--config", h.config)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(status, "rollback_target "+good+" release="+releases[good]) || strings.Contains(status, pruned) ||
+		strings.Contains(status, "rollback_target "+quarantined) {
+		t.Fatalf("status:\n%s", status)
+	}
+}

@@ -76,7 +76,7 @@ func bankingCycle(t *testing.T, link bool) {
 	// a release that fails a critical case. Keep one passing case critical so
 	// the gate still guards against a regression.
 	for i := range cases {
-		cases[i].Critical = cases[i].ID == "topic-name"
+		cases[i].Critical = cases[i].Critical && cases[i].ID != "mov-dedupe-key"
 	}
 	raw, err := json.Marshal(cases)
 	if err != nil {

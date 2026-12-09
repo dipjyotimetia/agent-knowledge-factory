@@ -1,3 +1,9 @@
+# Local development only. NOT for a shared or production environment: it
+# uses fixed passwords, the Postgres superuser for factory-init, AKF_DEV=1
+# (which lets connectors fetch from loopback and relaxes start-up checks),
+# and image tags rather than digests. Use the Helm chart
+# (deployments/helm/akf) for anything other people can reach.
+#
 # Local dependencies for the Agent Knowledge Factory.
 # Temporal uses its own Postgres so its schema cannot collide with the
 # factory database. The factory database is Postgres 19.
@@ -103,7 +109,9 @@ services:
       temporal:
         condition: service_started
     environment:
-      AKF_INSTALLER_DATABASE_URL: postgres://akf:akf@postgres:5432/akf?sslmode=disable
+      # factory-init has migrated, so this serving process never holds the
+      # superuser URL.
+      AKF_MIGRATE_ON_START: "0"
       AKF_DATABASE_URL: postgres://akf_app:akf@postgres:5432/akf?sslmode=disable
       AKF_HTTP_ADDR: ":8080"
       AKF_WORKSPACE_ID: banking-demo
@@ -136,7 +144,9 @@ services:
       temporal:
         condition: service_started
     environment:
-      AKF_INSTALLER_DATABASE_URL: postgres://akf:akf@postgres:5432/akf?sslmode=disable
+      # factory-init has migrated, so this serving process never holds the
+      # superuser URL.
+      AKF_MIGRATE_ON_START: "0"
       AKF_DATABASE_URL: postgres://akf_app:akf@postgres:5432/akf?sslmode=disable
       AKF_HTTP_ADDR: ":8081"
       AKF_WORKSPACE_ID: banking-demo

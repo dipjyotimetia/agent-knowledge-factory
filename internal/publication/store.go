@@ -63,7 +63,11 @@ type Service struct {
 	// the candidate must not lower held-out critical recall or MRR against the
 	// baseline and must expose no forbidden item. It joins the dataset digest.
 	RetrievalCasesPath string
-	Sources            func(context.Context) (EvidenceSet, error)
+	// NonCriticalRegressionBudget is how many non-critical golden cases may
+	// move from pass to fail before the gate rejects a candidate. The zero
+	// value blocks any regression; a critical regression always blocks.
+	NonCriticalRegressionBudget int
+	Sources                     func(context.Context) (EvidenceSet, error)
 	// EnforceSources makes the shared source permission decision part of the
 	// release gate (KF-31): every source a tree cites must be registered and
 	// shareable at evaluation, at promotion and at rollback, and the release's
@@ -86,6 +90,12 @@ type Service struct {
 	// promotion transaction (notify.go). Off unless notifications are
 	// configured.
 	NotifyReleases bool
+	// AllowURIPrefixChange lets a release change the bundle's
+	// x-akf-uri-prefix against the baseline. Off, such a release is rejected
+	// (uri-prefix-changed): a new prefix renames every item, which breaks the
+	// URI keys of feedback and experience links. AKF_ALLOW_URI_PREFIX_CHANGE=1
+	// turns it on for one deployment.
+	AllowURIPrefixChange bool
 
 	hooks testHooks
 }
@@ -211,6 +221,19 @@ func (s *Service) enqueueTx(ctx context.Context, tx pgx.Tx, req Request) (string
 		if err != nil {
 			return "", err
 		}
+		// A request with no delivery id (the review API's merge signal) is
+		// single-flight per proposal: it joins an operation for the same
+		// proposal that has not started yet, so repeated calls cannot queue
+		// unbounded validations ahead of real deliveries. One already
+		// running may have read the head before the merge, so it is not
+		// joined.
+		if req.DeliveryID == "" {
+			err := tx.QueryRow(ctx, `SELECT id::text FROM publication_operations WHERE workspace_id=$1 AND trigger=$2
+                AND proposal_id=$3::uuid AND state='queued' ORDER BY created_at LIMIT 1`, s.Workspace, req.Trigger, proposal).Scan(&id)
+			if !errors.Is(err, pgx.ErrNoRows) {
+				return id, err
+			}
+		}
 	}
 	if req.DeliveryID != "" {
 		if _, err := tx.Exec(ctx, `INSERT INTO webhook_deliveries(workspace_id,delivery_id,event,payload_digest) VALUES ($1,$2,NULLIF($3,''),NULLIF($4,''))
@@ -297,6 +320,10 @@ func (s *Service) finish(ctx context.Context, op operation, state, reason string
 		}
 		return s.finishTx(ctx, tx, op, state, reason)
 	})
+}
+
+func (s *Service) allowURIPrefixChange() bool {
+	return s.AllowURIPrefixChange || os.Getenv("AKF_ALLOW_URI_PREFIX_CHANGE") == "1"
 }
 
 func (s *Service) maxAttempts() int {

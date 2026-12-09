@@ -88,7 +88,7 @@ func Test34DReceiptsBindTheBenchmarkAndTheRankingConfiguration(t *testing.T) {
 		t.Fatal(err)
 	}
 	plain := svc.evaluator()
-	if want := Digest(fmt.Appendf(nil, "retrieval-v3/top-3/%s/bench=false", retrieval.DefaultConfig().Digest())); plain != want {
+	if want := Digest(fmt.Appendf(nil, "retrieval-v4/top-3/%s/bench=false", retrieval.DefaultConfig().Digest())); plain != want {
 		t.Fatalf("the default evaluator identifier is not the v3 form: %s", plain)
 	}
 	svc.RetrievalCasesPath = gateBenchmark(t)

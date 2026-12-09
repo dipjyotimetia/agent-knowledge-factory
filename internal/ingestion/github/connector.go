@@ -69,7 +69,7 @@ func NewConnector(cfg ConnectorConfig) *Connector {
 	}
 	a.HTTP = cfg.HTTP
 	if a.HTTP == nil {
-		a.HTTP = safeClient(cfg.Hosts, cfg.AllowLoopback)
+		a.HTTP = safeClient(cfg.Hosts, cfg.AllowLoopback, redirectBudget{a})
 	}
 	if cfg.MaxEntries <= 0 {
 		cfg.MaxEntries = 2000

@@ -134,6 +134,42 @@ func TestOpenAPICoversEveryRoute(t *testing.T) {
 	}
 }
 
+// Every protected operation (a /v1 route behind the bearer middleware)
+// documents the answers every such route can give whatever its handler does:
+// 401 (no or a bad credential), 403 (role, or workspace_refused), 429 (the
+// per-actor quota or in-flight bound) and 503 (auth_unavailable, timeout). The
+// unauthenticated webhook routes document their 429 too.
+func TestOpenAPIProtectedOperationsDocumentSharedErrors(t *testing.T) {
+	spec := loadSpec(t)
+	checked := 0
+	for path, item := range spec["paths"].(map[string]any) {
+		if !strings.HasPrefix(path, "/v1/") {
+			continue
+		}
+		for method, raw := range item.(map[string]any) {
+			if !httpMethods[method] {
+				continue
+			}
+			op := raw.(map[string]any)
+			responses, _ := op["responses"].(map[string]any)
+			want := []string{"401", "403", "429", "503"}
+			if _, own := op["security"]; own {
+				// A webhook: its signature is the credential.
+				want = []string{"429"}
+			}
+			for _, code := range want {
+				if _, ok := responses[code]; !ok {
+					t.Errorf("%s %s does not document %s", strings.ToUpper(method), path, code)
+				}
+			}
+			checked++
+		}
+	}
+	if checked < 25 {
+		t.Fatalf("checked only %d operations", checked)
+	}
+}
+
 func TestOpenAPIStructure(t *testing.T) {
 	spec := loadSpec(t)
 	if v, _ := spec["openapi"].(string); !strings.HasPrefix(v, "3.1") {

@@ -14,3 +14,6 @@
 vendor/
 /demo-out/
 .claude/settings.local.json
+/kfactory
+/factoryd
+/factory-worker

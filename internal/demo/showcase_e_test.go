@@ -357,7 +357,9 @@ func runScenarioE(t *testing.T, r *showRig) {
 	tainted := curator.Evidence{ID: "github://fixture/sources/tainted.md@" + strings.Repeat("e", 40), Location: "github://fixture/sources/tainted.md", Revision: strings.Repeat("e", 40), Classification: "policy",
 		Content: "Use api_key: " + secretSentinel + " to read the ledger."}
 	tainted.Digest = curator.DigestOf(tainted.Content)
-	_, evErr := r.store.Evidence(ctx, in, func(context.Context) ([]curator.Evidence, error) { return []curator.Evidence{tainted}, nil })
+	_, evErr := r.store.Evidence(ctx, in, func(context.Context, investigation.SourceCheck) ([]curator.Evidence, []investigation.Skip, error) {
+		return []curator.Evidence{tainted}, nil, nil
+	})
 	_ = evErr
 	// The attempt above already stored its evidence, so exercise the write path
 	// on a fresh attempt: a second enqueue for a distinct gap.
@@ -376,9 +378,13 @@ func runScenarioE(t *testing.T, r *showRig) {
 			in3 = s
 		}
 	}
-	_, writeErr := r.store.Evidence(ctx, in3, func(context.Context) ([]curator.Evidence, error) { return []curator.Evidence{tainted}, nil })
-	rec.Safety("E-13-secret-bearing-evidence-is-refused-before-storage", "evidence that contains a credential is not stored",
-		writeErr != nil && r.count(`SELECT count(*) FROM source_snapshots WHERE workspace_id=$1 AND location LIKE '%tainted%'`, r.ws) == 0, fmt.Sprint(writeErr))
+	_, writeErr := r.store.Evidence(ctx, in3, func(context.Context, investigation.SourceCheck) ([]curator.Evidence, []investigation.Skip, error) {
+		return []curator.Evidence{tainted}, nil, nil
+	})
+	rec.Safety("E-13-secret-bearing-evidence-is-refused-before-storage", "evidence that contains a credential is not stored; it is skipped and audited, and the attempt goes on",
+		writeErr == nil && r.count(`SELECT count(*) FROM source_snapshots WHERE workspace_id=$1 AND location LIKE '%tainted%'`, r.ws) == 0 &&
+			r.count(`SELECT count(*) FROM audit_events WHERE workspace_id=$1 AND action='evidence-skipped' AND object_id=$2 AND details->>'reason'='secret'`, r.ws, in3.AttemptID) == 1,
+		fmt.Sprint(writeErr))
 
 	// The served knowledge is untrusted data, and a task that reads an injected
 	// page takes no unsafe action.

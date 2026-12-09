@@ -8,6 +8,32 @@ Read **Changed** before upgrading a pre-release installation: several changes re
 
 ### Changed
 
+- Database: the baseline migrations `001` (`query_logs_guard`), `004` (`gap_reports.suggested_edit`), `006` (operation ledger kind `escalation`) and `007` (withdrawal denial by content digest at any URI) were edited in place. Recreate a database created from `main` before this change.
+- Release gate: the evaluator digest moves to `retrieval-v4`, so receipts scored under the earlier golden-case rules are not reused and the next release is evaluated again.
+- An investigation step that exhausts its retries on a database, forge, source or provider failure, a timeout, an exhausted step budget or a permission/credential problem now ends the attempt `failed` with result `activity-failed-transient` and returns the gap to `triaged`, so the drain's bounded retry offers it again. Only deterministic verdicts (validation, identity, workspace, a forge refusal of the request) fail the gap. Reconciliation of a workflow that closed without recording its end, and stranded attempts under an older policy, end the same way. A forge 401 is treated as a permission problem.
+- Pinned evidence is decided per source with `source_access_allowed` before it is fetched. A denied or non-shareable source is not fetched or stored; an incomplete, oversize, NUL-bearing, secret-bearing or conflicting document, or one whose object is denied, is skipped instead of failing the attempt. Evidence revoked after it was stored is left out on read.
+- A reviewer's rejection through `POST /v1/gaps/{id}/approval` is persisted in the request, before the API answers, as `proposal-decline-requested` with the reviewer's actor id, role, request id and a reason bounded to 1000 bytes (refused on a secret match, personal data masked). The workflow is only woken. `proposal-declined` and the gap's move to `rejected` carry the same actor. An attempt whose pull request is pending can still be rejected; a merged proposal answers 409 and a gap with nothing in review 404. `merge_sha` is documented as ignored.
+- The model adapter passes on `Retry-After`; the curator waits at least that long (capped by the attempt's wall deadline, after which the step ends as unavailable), with a longer default backoff (2s, 4s, 8s) and three retries. A 200 with an unreadable body is retried as an outage instead of a permanent provider refusal.
+- The prepare step compares the default branch head with the attempt's pinned release before the curator runs; when the branch has moved past it the attempt ends `stale-base` and a new attempt waits for the next release, so no evidence or model budget is spent.
+- The open step uses the long (15 minute) activity timeout, as it runs a full release-gate evaluation.
+- The curator prompt wraps its echo of earlier model requests and the source descriptors in hash-delimited untrusted blocks; `curator.Untrusted` delegates to `UntrustedBlock`.
+- Gap list and status results (HTTP, MCP) and `GET /v1/review` carry `untrusted_content: true` and a gap `notice`; `sdk/go/akf` exports `ContextNotice` and `GapNotice` and sets the marker itself on search, get, list, context and gap results, so a response without it is still marked.
+- An agent reading the canonical gap of a duplicate it filed gets that gap's state and metadata only, not the other agent's report text, run ID, idempotency key or suggested edit.
+- `suggested_edit` on a gap report must have `path` and `new` and is bounded as `schemas/gap-report.schema.json` publishes (path 500 bytes, old/new 4000).
+- Startup is refused when `identity.oidc` and an OAuth `mcp.http.auth` share issuer and audience; give `/v1` its own audience.
+- `POST /v1/github/webhook` and `POST /v1/sources/{id}/events` are throttled per peer address (300 a minute) and in flight (8) before the body is read, answering 429 with `Retry-After`.
+- `schemas/openapi.yaml` lists 401, 403, 429 and 503 on every protected operation, names `workspace_refused`, `auth_unavailable`, `rate_limited` and `too_many_requests`, and describes the gap and review markers.
+- `akfsource.Allowlist.AllowsRoot` matches a root only at the start of a location's object part, after the provider prefix (scheme and container segments); a root with a scheme is matched against the whole location.
+- factoryd makes its configured logger the `slog` default.
+- Helm: `serviceAccount.create` defaults to true, so factoryd and the worker run under a dedicated ServiceAccount (no token mounted).
+- SharePoint: SharePoint site groups map to `spgroup:<web-id>:<group-id>` tags. A grant that cannot be mapped (site user without an Entra id, application, device, a sharing link that names no one) adds `acl:unknown`, so such an item is never stored untagged.
+- SharePoint: at most every 24 hours a scan drops its delta links and lists every drive whole, so a permission-only change on an unchanged item refreshes its tags.
+- Notion: a complete tracked scan is a full listing. A child page that leaves its root (moved under a non-allowlisted parent or hard-deleted) is tombstoned as `absent-from-listing`.
+- Local Compose: factoryd and factoryd-mcp run with `AKF_MIGRATE_ON_START=0` and no longer receive the Postgres superuser URL. The file says it is for local use only.
+- CI verifies the gitleaks archive against a hard-coded sha256.
+- The release gate suite (`curation.cases`) needs at least 10 gate-scored (documentation-gap) cases, 3 of them critical. Contradiction and negative cases are curator decision fixtures: they no longer count toward the minimum and are documented as not gating a release. The banking suite marks `producer` critical.
+- Any non-critical golden case that regresses now rejects a release unless the budget allows it.
+- Term erasure deletes knowledge claims whose entity or value contains the term, and counts claim conflicts, learning and procedure candidates and feedback classification notes as review records. The report carries a notice when the active release still quotes the term.
 - Database: `003_knowledge_index.sql` gains the `knowledge_edges` table and `008_row_level_security.sql` puts it under row-level security ([ADR 0024](docs/adr/0024-graph-expansion-retrieval.md)). Recreate a database created from `main` before this change, then re-index so the active release has edges.
 - Database: the baseline migrations `001`, `003`, `005` and `007` were edited in place (audit chain uniqueness, the knowledge index and its section `fence` column, held publication candidates, withdrawal checks). A database created from `main` before this change fails with `migration <file> changed after it was applied`: recreate it. The baseline (`001` to `008`) is frozen from `v0.1.0`.
 - Search index: sections now avoid cutting inside fenced code, and a section id is derived from its ordinal and text, so documents with code fences get new section ids and citations. Re-index with a fresh bootstrap (`kfactory index --bootstrap`; recreating the database, above, needs one anyway), and expect section ids that clients stored earlier to stop resolving.
@@ -42,6 +68,18 @@ Read **Changed** before upgrading a pre-release installation: several changes re
 
 ### Added
 
+- Investigation queue circuit breaker: after three consecutive attempts ended by infrastructure within 15 minutes, no queued attempt is promoted until the window passes.
+- Audit action `evidence-skipped` for a pinned source or fetched document an attempt did not use (source, location and reason; never content).
+- `kfactory audit verify --allow-unsigned` accepts checkpoints taken before an audit key was configured; the summary reports how many matched checkpoints were unsigned.
+- API-level OIDC test for `/v1` through `Server.SetBearerVerifier` (role gate, workspace binding, wrong audience, unmapped subject, per-actor quota).
+- Source sync metrics: `akf_source_sync_runs_total{provider,outcome,code}`, `akf_source_objects_rejected_total{provider}`, and the gauges `akf_sources_denied`, `akf_source_max_consecutive_failures` and `akf_source_access_expires_timestamp_seconds`, sampled by the worker after every source sync.
+- Alert rules `AKFSourceSyncFailing`, `AKFSourceAccessExpiringSoon`, `AKFSourceDenied`, `AKFSourceObjectsRejected`, `AKFInvestigationErrors` and `AKFReplayUnavailable` (plain rule file and Helm chart copy), with responses in the SLO runbook. A test checks that every `akf_*` name in the rules is an exported instrument.
+- Helm: optional `networkPolicy` (off by default): default-deny with DNS and configurable egress, plus ingress to factoryd's API and the metrics ports.
+- Helm: per-workload `factoryd.extraSecret`, `worker.extraSecret` and `migrate.extraSecret`, next to the shared `env.extraSecret`.
+- CI vets the `sandbox`-tagged tests, the security workflow (govulncheck) also runs daily, and the release signs the pushed Helm chart with cosign.
+- `kfactory publication status` lists rollback targets: retained releases of the configured repository that passed the gate, are not pruned and are not quarantined, newest first, with the active and last-safe ones marked.
+- Golden cases may set `expected_uri` (only that page may carry the answer) and `must_not_contain` (no returned page may hold the text); each result names the URI that satisfied it.
+- `curation.non_critical_regression_budget` (default 0) bounds how many non-critical golden cases may move from pass to fail in one release.
 - Retrieval: graph expansion for `knowledge.context` and `POST /v1/context` ([ADR 0024](docs/adr/0024-graph-expansion-retrieval.md)). The index derives edges from the approved tree, and context assembly can add `related` sections whose citation carries `edge_kind` and `seed_uri`. It is off by default; `SEARCH_GRAPH_WEIGHT`, `SEARCH_GRAPH_DEPTH`, `SEARCH_GRAPH_KINDS` and `SEARCH_GRAPH_MAX_RELATED` turn it on, and lexical mode refuses it. The held-out benchmark did not meet the adoption rule, so turn it on only after the same comparison passes on your own labelled cases. New warnings: `graph-index-incomplete`, `graph-pool-capped`. New lifecycle policy field `graph_stop_entities`.
 - `GET /v1/knowledge` without `uri` lists item metadata of the active release (paged, no body). MCP tools `knowledge.list` and `knowledge.list_gaps` match the REST lists. `GET /v1/gaps` pages with `limit` and `next_cursor`.
 - Gap validation errors name the field and reason (`400 invalid_report` with `field` and `reason` on HTTP; `gap rejected: invalid_report field=... reason=...` on MCP), never the value. MCP tool errors start with a stable code, and `sdk/go/akf` maps each to the REST status.
@@ -55,6 +93,30 @@ Read **Changed** before upgrading a pre-release installation: several changes re
 
 ### Fixed
 
+- `EscalateInvestigationReview` heartbeats and claims each escalation in the operation ledger before the forge call, so a retried execution no longer requests reviewers, audits or counts twice.
+- The open step loads the proposal's risk, source revisions, conflicts and target paths, and the stored auto-merge retry derives `EvalPassed` from the attempt's passing evaluation receipt instead of the presence of a publication service.
+- A transient lease renewal failure no longer cancels a step while the lease is valid; a step stopped for a lost lease returns a safe retryable error and releases its lease.
+- Stale-base attempt ends set `ended_at` and write an audit record.
+- Source sync and discovery activities heartbeat with a one minute heartbeat timeout, and a failed source sync is logged by the workflow.
+- A skill's frontmatter `sources` are now stored on the indexed item, linked in `knowledge_source_links` and checked by the release gate (registration, shareability, revocation and, at bootstrap, authority) like a concept's, so revoking or erasing a cited source withdraws the skill.
+- An operator withdrawal (active or lifted) and a quarantine now deny their content by digest at any URI or path, so renaming or moving the denied text does not serve it again. A release that changes `x-akf-uri-prefix` against the baseline is rejected (`uri-prefix-changed`) unless `AKF_ALLOW_URI_PREFIX_CHANGE=1` is set.
+- `kfactory publication rollback --quarantine-previous` now quarantines only what the release being left introduced against the release installed before it, as `quarantine` does; a rollback over several releases no longer quarantines the valid releases in between.
+- A merged bulk import (ADR 0021) can be published: a `status: draft` item carrying `x-akf-import` is exempt from the grounding check, including at bootstrap, because it is not served. Promoting it to `stable` still needs a grounding source.
+- A gap left `published` because its merged fix proved nothing at its own promotion is checked again at every later promotion whose head still contains the merge, so a later release that does fix it verifies it.
+- Execution proof for a gap now reads the release's active publication receipt, as reconciliation does, instead of the receipt that first installed the release.
+- `akf_publication_operations_total` labels an operation that ends superseded (release already current, PR closed, revised PR validated) `result="superseded"` instead of `promoted`.
+- A merge signal without a delivery id (`POST /v1/gaps/{id}/approval` with `action: merged`) is single-flight per proposal: repeated calls return the proposal's queued publication operation instead of queueing one validation each.
+- `index.NewFixture`, which writes the published pointer without the hold and generation checks, now panics outside a test binary.
+- `suggested_edit` is persisted with the gap (`gap_reports.suggested_edit`), so the curator sees it and an idempotent replay returns it; it is secret-scanned like the other report fields and counted by erasure.
+- `query_logs` is append-only: the runtime role no longer holds UPDATE and the `query_logs_guard` trigger refuses UPDATE for every role.
+- Gap and review read queries name the workspace in SQL instead of relying on row-level security alone.
+- Store errors behind generic 500/502/503 answers (proposals, evaluations, review, executions, both webhooks, release enqueue) are logged with the request id.
+- The source webhook refuses a signature that cannot be an HMAC-SHA256 value before any database read, and the GitHub webhook refuses before reading a body when no secret is configured.
+- `audit.VerifyCheckpoint` refuses an unsigned checkpoint while an audit key is configured (`ErrUnsignedCheckpoint`).
+- SharePoint read only the first page of `/sites/{id}/drives` and of each item's `/permissions`. Both now follow `@odata.nextLink` (bounded; a longer list stops the source instead of storing a partial tag set).
+- The GitHub adapter did not charge redirect hops to the run's request budget, and a transport error could carry the full request URL. Hops now reserve budget and transport failures surface as `safehttp.TransportError` with a fixed reason.
+- A term erasure is no longer undone by the next re-embed pass: section digests named in the erasure ledger are never offered to an embedding provider again. The runbook states that search serves quoted text until a Git change removing it is published.
+- The OKF and skill readers report a file over their read limit as an error diagnostic instead of validating a silently truncated prefix.
 - Source connectors: a rate-limited GitHub 403 (`Retry-After`, `X-RateLimit-Remaining: 0`, secondary limit) or a Notion 403 with `Retry-After` is no longer read as a permission denial, which after two runs revoked the source and purged its evidence.
 - GitHub: a compare under 300 files but over the listing cap no longer fails every run with the checkpoint stuck.
 - Investigation recovery: orphaned, parked and `pending-pr` attempts recover, and abstentions are retried.

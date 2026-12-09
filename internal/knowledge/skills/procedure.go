@@ -175,3 +175,28 @@ func stepsSection(body string) string {
 	}
 	return rest
 }
+
+// SourceResources returns the resources a skill's frontmatter `sources` cites,
+// in the form the source registry resolves: a "?revision=" pin that procedure
+// mining appends is dropped, so the citation names the source object itself.
+// The release gate checks these resources, and the index stores them as the
+// item's sources so revocation and erasure reach the skill like a concept.
+func SourceResources(s *Skill) []string {
+	if s == nil {
+		return nil
+	}
+	var out []string
+	seen := map[string]bool{}
+	for _, r := range frontSources(s.Front["sources"]) {
+		r = strings.TrimSpace(r)
+		if i := strings.Index(r, "?revision="); i >= 0 {
+			r = r[:i]
+		}
+		if r == "" || seen[r] {
+			continue
+		}
+		seen[r] = true
+		out = append(out, r)
+	}
+	return out
+}

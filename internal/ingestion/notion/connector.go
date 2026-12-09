@@ -249,6 +249,12 @@ func (c *Connector) Discover(ctx context.Context, _ ingestion.Scope, cursor inge
 		out.More, out.Next = true, ingestion.Cursor("r"+strconv.Itoa(idx)+":"+string(kids.Next))
 	case idx+1 < len(c.cfg.Roots):
 		out.More, out.Next = true, ingestion.Cursor("r"+strconv.Itoa(idx+1)+":")
+	default:
+		// The scan read every root and every page of each root's children,
+		// which is the whole tracked scope. A page absent from it was moved
+		// out of a root, deleted or made unreadable, so absence is a deletion.
+		// The sync still refuses to infer deletions from an empty listing.
+		out.ListsAll = true
 	}
 	return out, nil
 }

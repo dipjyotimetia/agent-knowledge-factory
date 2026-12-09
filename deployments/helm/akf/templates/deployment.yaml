@@ -62,7 +62,7 @@ spec:
             - name: OTEL_SERVICE_NAME
               value: factoryd
             {{- end }}
-          {{- include "akf.envFrom" . | nindent 10 }}
+          {{- include "akf.envFrom" (dict "root" . "secret" .Values.factoryd.extraSecret) | nindent 10 }}
           {{- with .Values.factoryd.startupProbe }}
           startupProbe:
             {{- include "akf.probe" (dict "probe" . "scheme" $.Values.factoryd.probeScheme) | nindent 12 }}

@@ -230,6 +230,7 @@ func (c *Client) Search(ctx context.Context, req SearchRequest) (*SearchResponse
 	if err := c.call(ctx, OpSearch, true, req, &out); err != nil {
 		return nil, err
 	}
+	out.UntrustedContent, out.Notice = true, ContextNotice
 	return &out, nil
 }
 
@@ -242,6 +243,7 @@ func (c *Client) Get(ctx context.Context, uri string) (*Item, error) {
 	if err := c.call(ctx, OpGet, true, map[string]string{"uri": uri}, &out); err != nil {
 		return nil, err
 	}
+	out.UntrustedContent, out.Notice = true, ContextNotice
 	return &out, nil
 }
 
@@ -256,6 +258,7 @@ func (c *Client) Context(ctx context.Context, req ContextRequest) (*ContextBundl
 	if err := c.call(ctx, OpContext, true, req, &out); err != nil {
 		return nil, err
 	}
+	out.UntrustedContent, out.Notice = true, ContextNotice
 	return &out, nil
 }
 
@@ -287,6 +290,7 @@ func (c *Client) GapStatus(ctx context.Context, id string) (*Gap, error) {
 	if err := c.call(ctx, OpGapStatus, true, map[string]string{"gap_id": id}, &out); err != nil {
 		return nil, err
 	}
+	out.UntrustedContent, out.Notice = true, GapNotice
 	return &out, nil
 }
 
@@ -297,6 +301,7 @@ func (c *Client) List(ctx context.Context, req ListRequest) (*ListResponse, erro
 	if err := c.call(ctx, OpList, true, req, &out); err != nil {
 		return nil, err
 	}
+	out.UntrustedContent, out.Notice = true, ContextNotice
 	return &out, nil
 }
 
@@ -306,6 +311,10 @@ func (c *Client) ListGaps(ctx context.Context, req PageRequest) (*GapPage, error
 	var out GapPage
 	if err := c.call(ctx, OpListGaps, true, req, &out); err != nil {
 		return nil, err
+	}
+	out.UntrustedContent, out.Notice = true, GapNotice
+	for i := range out.Gaps {
+		out.Gaps[i].UntrustedContent, out.Gaps[i].Notice = true, GapNotice
 	}
 	return &out, nil
 }

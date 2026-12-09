@@ -99,3 +99,36 @@ func repoRoot(t *testing.T) string {
 		dir = parent
 	}
 }
+
+// A SKILL.md or bundled file over the read limit is an error diagnostic, not a
+// silently truncated read.
+func TestOversizedFilesAreErrorsNotTruncatedReads(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "big-skill")
+	if err := os.MkdirAll(filepath.Join(dir, "scripts"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	body := "---\nname: big-skill\ndescription: A skill with an oversized script.\n---\n\nRead scripts/big.sh.\n"
+	if err := os.WriteFile(filepath.Join(dir, "SKILL.md"), []byte(body), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "scripts", "big.sh"), []byte(strings.Repeat("#", skills.MaxFileBytes+1)), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	skill, err := skills.Load(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if skill.Valid() || len(skill.Scripts) != 0 || !strings.Contains(diagnostics(skill), "larger than") {
+		t.Fatalf("oversized script: valid=%v scripts=%v diags=%s", skill.Valid(), skill.Scripts, diagnostics(skill))
+	}
+	if err := os.WriteFile(filepath.Join(dir, "SKILL.md"), []byte(body+strings.Repeat("x", skills.MaxFileBytes)), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	skill, err = skills.Load(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if skill.Valid() || skill.Name != "" || !strings.Contains(diagnostics(skill), "larger than") {
+		t.Fatalf("oversized SKILL.md: valid=%v name=%q diags=%s", skill.Valid(), skill.Name, diagnostics(skill))
+	}
+}

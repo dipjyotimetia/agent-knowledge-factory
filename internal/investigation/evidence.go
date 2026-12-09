@@ -4,8 +4,11 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
+	"slices"
 	"strings"
 
+	"github.com/dipjyotimetia/agent-knowledge-factory/internal/audit"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/curator"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/feedback"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/policy"
@@ -13,10 +16,52 @@ import (
 	"github.com/jackc/pgx/v5"
 )
 
-// Evidence returns the attempt's pinned evidence. On first use it calls load
-// and stores what it returns, so a retry reads the same evidence. Evidence
-// whose source is no longer shareable fails with ErrSourceDenied.
-func (s Store) Evidence(ctx context.Context, in Input, load func(context.Context) ([]curator.Evidence, error)) ([]curator.Evidence, error) {
+// SourceCheck decides, before anything is fetched, whether a configured
+// source may be read for an attempt. reason is a stable, content-free code.
+type SourceCheck func(ctx context.Context, sourceID string) (allowed bool, reason string, err error)
+
+// Skip records a configured source or a fetched document that an attempt did
+// not use, and why. It holds no content.
+type Skip struct {
+	SourceID string
+	Location string
+	Reason   string
+}
+
+// EvidenceLoad fetches an attempt's pinned evidence. It asks check before it
+// contacts a source and reports the sources it skipped.
+type EvidenceLoad func(ctx context.Context, check SourceCheck) ([]curator.Evidence, []Skip, error)
+
+// AuditEvidenceSkipped is the audit action that records a source or document
+// an attempt skipped.
+const AuditEvidenceSkipped = "evidence-skipped"
+
+// SourceAllowed is the SourceCheck of the store's workspace: the source-level
+// answer of source_access_allowed, the same decision serving and publication
+// use. A source that is not workspace-shareable, whose attestation or
+// permission check lapsed, or that is retired or unregistered is denied.
+func (s Store) SourceAllowed(ctx context.Context, sourceID string) (bool, string, error) {
+	var d sources.Decision
+	err := s.DB.WithWorkspace(ctx, s.Workspace, func(ctx context.Context, tx pgx.Tx) error {
+		var err error
+		d, err = sources.DecideTx(ctx, tx, s.Workspace, sources.Ref{SourceID: sourceID})
+		return err
+	})
+	if err != nil {
+		return false, "", fmt.Errorf("decide evidence source access: %w", err)
+	}
+	return d.Allowed, d.Reason, nil
+}
+
+// Evidence returns the attempt's pinned evidence. On first use it calls load,
+// with SourceAllowed as the check, and stores what it returns, so a retry
+// reads the same evidence. A source that is denied is never fetched; a
+// document that cannot be stored (incomplete, over 1 MiB, holding a NUL, a
+// secret, or conflicting with a stored version) or whose
+// source or object is denied is skipped and audited. One bad source never
+// fails the attempt. Evidence whose source stopped being shareable after it
+// was stored is left out on read.
+func (s Store) Evidence(ctx context.Context, in Input, load EvidenceLoad) ([]curator.Evidence, error) {
 	var ready bool
 	if err := s.DB.WithWorkspace(ctx, s.Workspace, func(ctx context.Context, tx pgx.Tx) error {
 		return tx.QueryRow(ctx, `SELECT evidence_ready FROM investigation_attempts WHERE (workspace_id,id)=($1,$2)`, s.Workspace, in.AttemptID).Scan(&ready)
@@ -24,18 +69,18 @@ func (s Store) Evidence(ctx context.Context, in Input, load func(context.Context
 		return nil, fmt.Errorf("read evidence state: %w", err)
 	}
 	if !ready {
-		evidence, err := load(ctx)
+		evidence, skipped, err := load(ctx, s.SourceAllowed)
 		if err != nil {
 			return nil, fmt.Errorf("load evidence: %w", err)
 		}
-		if err = s.writeEvidence(ctx, in, evidence); err != nil {
+		if err = s.writeEvidence(ctx, in, evidence, skipped); err != nil {
 			return nil, fmt.Errorf("write evidence: %w", err)
 		}
 	}
 	var out []curator.Evidence
 	err := s.DB.WithWorkspace(ctx, s.Workspace, func(ctx context.Context, tx pgx.Tx) error {
 		rows, err := tx.Query(ctx, `SELECT a.evidence_id,p.location,p.revision,a.digest,p.classification,p.content,p.digest,coalesce(p.source_id,''),
-            p.source_id IS NULL OR source_access_allowed(p.workspace_id,p.source_id,p.location)
+            p.source_id IS NULL OR source_access_allowed(p.workspace_id,p.source_id,p.location), p.purged_at IS NOT NULL
             FROM attempt_evidence a JOIN source_snapshots p ON (p.workspace_id,p.id)=(a.workspace_id,a.snapshot_id)
             WHERE (a.workspace_id,a.attempt_id)=($1,$2) ORDER BY a.evidence_id`, s.Workspace, in.AttemptID)
 		if err != nil {
@@ -45,14 +90,16 @@ func (s Store) Evidence(ctx context.Context, in Input, load func(context.Context
 		for rows.Next() {
 			var ev curator.Evidence
 			var digest string
-			var allowed bool
-			if err := rows.Scan(&ev.ID, &ev.Location, &ev.Revision, &ev.Digest, &ev.Classification, &ev.Content, &digest, &ev.SourceID, &allowed); err != nil {
+			var allowed, purged bool
+			if err := rows.Scan(&ev.ID, &ev.Location, &ev.Revision, &ev.Digest, &ev.Classification, &ev.Content, &digest, &ev.SourceID, &allowed, &purged); err != nil {
 				return err
 			}
-			if !allowed {
-				// The source stopped being shareable after this evidence was
-				// stored. No later step may read it.
-				return ErrSourceDenied
+			if !allowed || (purged && ev.Content == "") {
+				// The source stopped being shareable, or its body was purged,
+				// after this evidence was stored. No later step may read it,
+				// and the rest of the attempt's evidence still stands.
+				slog.WarnContext(ctx, "attempt evidence left out: source no longer shareable or purged", "attempt", in.AttemptID, "source", ev.SourceID)
+				continue
 			}
 			if digest != ev.Digest || ev.Content == "" {
 				return ErrMismatch
@@ -64,7 +111,23 @@ func (s Store) Evidence(ctx context.Context, in Input, load func(context.Context
 	return out, wrap("read evidence", err)
 }
 
-func (s Store) writeEvidence(ctx context.Context, in Input, evidence []curator.Evidence) error {
+// unusable names why a fetched document cannot be stored as evidence, or
+// returns "" when it can.
+func unusable(ev curator.Evidence) string {
+	switch {
+	case ev.ID == "" || ev.Location == "" || ev.Digest == "" || ev.Revision == "" || ev.Content == "":
+		return "incomplete"
+	case len(ev.Content) > 1<<20:
+		return "oversize"
+	case strings.ContainsRune(ev.Content, 0):
+		return "nul-byte"
+	case policy.Redact(ev.Content) != ev.Content:
+		return "secret"
+	}
+	return ""
+}
+
+func (s Store) writeEvidence(ctx context.Context, in Input, evidence []curator.Evidence, skipped []Skip) error {
 	return s.DB.WithWorkspace(ctx, s.Workspace, func(ctx context.Context, tx pgx.Tx) error {
 		var ready bool
 		if err := tx.QueryRow(ctx, `SELECT evidence_ready FROM investigation_attempts WHERE (workspace_id,id)=($1,$2) FOR UPDATE`,
@@ -74,21 +137,47 @@ func (s Store) writeEvidence(ctx context.Context, in Input, evidence []curator.E
 		if ready {
 			return nil
 		}
+		skipped = slices.Clone(skipped)
 		for _, ev := range evidence {
-			if ev.ID == "" || ev.Location == "" || ev.Digest == "" || ev.Revision == "" || ev.Content == "" || len(ev.Content) > 1<<20 ||
-				strings.ContainsRune(ev.Content, 0) || policy.Redact(ev.Content) != ev.Content {
-				return ErrMismatch
+			if reason := unusable(ev); reason != "" {
+				// The body is never stored and never named in the record.
+				skipped = append(skipped, Skip{SourceID: ev.SourceID, Location: ev.Location, Reason: reason})
+				continue
+			}
+			if ev.SourceID != "" {
+				// The loader asked before fetching; the object itself (a
+				// revoked location, a tag the untagged reader may not see) is
+				// decided here, before anything is stored.
+				d, err := sources.DecideTx(ctx, tx, s.Workspace, sources.Ref{SourceID: ev.SourceID, Location: ev.Location})
+				if err != nil {
+					return err
+				}
+				if !d.Allowed {
+					skipped = append(skipped, Skip{SourceID: ev.SourceID, Location: ev.Location, Reason: "source-" + d.Reason})
+					continue
+				}
 			}
 			id, err := sources.EvidenceSnapshotTx(ctx, tx, s.Workspace, sources.EvidenceInput{SourceID: ev.SourceID, Location: ev.Location, Revision: ev.Revision,
 				Digest: ev.Digest, Classification: ev.Classification, Content: ev.Content})
-			if errors.Is(err, sources.ErrVersionConflict) || errors.Is(err, sources.ErrUnknownSource) {
-				return ErrMismatch
-			}
-			if err != nil {
+			switch {
+			case errors.Is(err, sources.ErrVersionConflict):
+				skipped = append(skipped, Skip{SourceID: ev.SourceID, Location: ev.Location, Reason: "version-conflict"})
+				continue
+			case errors.Is(err, sources.ErrUnknownSource):
+				skipped = append(skipped, Skip{SourceID: ev.SourceID, Location: ev.Location, Reason: "source-unregistered"})
+				continue
+			case err != nil:
 				return err
 			}
 			if _, err = tx.Exec(ctx, `INSERT INTO attempt_evidence(workspace_id,attempt_id,evidence_id,snapshot_id,digest)
                 VALUES($1,$2,$3,$4,$5)`, s.Workspace, in.AttemptID, ev.ID, id, ev.Digest); err != nil {
+				return err
+			}
+		}
+		for _, skip := range skipped {
+			if _, err := audit.Append(ctx, tx, s.Workspace, audit.Event{Actor: "investigation", Action: AuditEvidenceSkipped,
+				ObjectType: "attempt", ObjectID: in.AttemptID,
+				Details: map[string]string{"source_id": skip.SourceID, "location": skip.Location, "reason": skip.Reason}}); err != nil {
 				return err
 			}
 		}

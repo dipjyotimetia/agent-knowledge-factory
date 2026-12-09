@@ -54,6 +54,7 @@ func (s *Service) quarantineGate(ctx context.Context, op operation, sha string, 
 		return "", err
 	}
 	open = append(open, op.pending...)
+	var carried map[string]bool
 	for _, q := range open {
 		if q.sha == op.clearing {
 			continue
@@ -62,8 +63,13 @@ func (s *Service) quarantineGate(ctx context.Context, op operation, sha string, 
 			return "quarantined-release", nil
 		}
 		if q.digests != nil {
-			for path, digest := range q.digests {
-				if body, ok := files[path]; ok && Digest([]byte(body)) == digest {
+			if carried == nil {
+				carried = treeDigests(files)
+			}
+			// The invalid content is denied at any path: moving or copying
+			// it unchanged does not make it valid.
+			for _, digest := range q.digests {
+				if carried[digest] {
 					return "quarantined-change", nil
 				}
 			}
@@ -106,10 +112,16 @@ func (s *Service) quarantineDigests(ctx context.Context, sha, reference string) 
 			return nil, false
 		}
 	}
+	// Content the reference already carries at some path is not what the
+	// commit introduced: a move or copy of it is left out, because the gate
+	// denies a digest at any path and would otherwise deny the valid original.
+	known := treeDigests(base)
 	out := map[string]string{}
 	for path, body := range invalid {
 		if before, ok := base[path]; !ok || before != body {
-			out[path] = Digest([]byte(body))
+			if digest := Digest([]byte(body)); !known[digest] {
+				out[path] = digest
+			}
 		}
 	}
 	if len(out) == 0 {
@@ -118,12 +130,23 @@ func (s *Service) quarantineDigests(ctx context.Context, sha, reference string) 
 	return out, true
 }
 
-// containsDigests reports whether a tree still carries any quarantined content.
+// containsDigests reports whether a tree still carries any quarantined
+// content, at any path.
 func containsDigests(files map[string]string, digests map[string]string) bool {
-	for path, digest := range digests {
-		if body, ok := files[path]; ok && Digest([]byte(body)) == digest {
+	carried := treeDigests(files)
+	for _, digest := range digests {
+		if carried[digest] {
 			return true
 		}
 	}
 	return false
+}
+
+// treeDigests is the set of content digests a tree carries.
+func treeDigests(files map[string]string) map[string]bool {
+	out := make(map[string]bool, len(files))
+	for _, body := range files {
+		out[Digest([]byte(body))] = true
+	}
+	return out
 }

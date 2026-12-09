@@ -37,7 +37,7 @@ type Curator struct {
 	// from mined procedures (KF-30). Nil leaves those gaps to the model.
 	Procedures ProcedureSynth
 	// MaxRetries bounds retries of a rate-limited or unavailable provider
-	// for one step. Each retry is a new, counted call.
+	// for one step (default 3). Each retry is a new, counted call.
 	MaxRetries int
 }
 
@@ -339,7 +339,7 @@ func (r *run) maxRetries() int {
 	if r.c.MaxRetries > 0 {
 		return r.c.MaxRetries
 	}
-	return 2
+	return 3
 }
 
 // modelTally counts a step's recorded model rows that did not end it.
@@ -465,7 +465,18 @@ func (r *run) modelStep(ctx context.Context, step int) (modelAction, *ProposalDe
 			if transient > r.maxRetries() {
 				continue
 			}
-			if serr := r.c.sleep(ctx, backoff(transient)); serr != nil {
+			// Wait at least what the provider asked for. A wait that would
+			// outlast the wall budget ends the step now as unavailable, which
+			// the drain retries later, instead of sleeping into the deadline.
+			wait := backoff(transient)
+			if ra, ok := errors.AsType[RetryAfter](err); ok {
+				wait = max(wait, ra.RetryDelay())
+			}
+			if wait >= r.state.DeadlineAt.Sub(r.c.now()) {
+				d := r.stop(ReasonModelUnavailable, DetailProviderUnavailable)
+				return modelAction{}, &d, nil
+			}
+			if serr := r.c.sleep(ctx, wait); serr != nil {
 				return modelAction{}, nil, serr
 			}
 			continue
@@ -512,9 +523,11 @@ func (r *run) modelStep(ctx context.Context, step int) (modelAction, *ProposalDe
 	}
 }
 
+// backoff is the wait before retry attempt (1-based): 2s, 4s, 8s, then 16s
+// and at most 30s. A provider's Retry-After can lengthen it.
 func backoff(attempt int) time.Duration {
-	d := 250 * time.Millisecond << min(attempt, 4)
-	return min(d, 4*time.Second)
+	d := time.Second << min(max(attempt, 1), 5)
+	return min(d, 30*time.Second)
 }
 
 // dispatch validates an action against the registry and runs it. A tool the

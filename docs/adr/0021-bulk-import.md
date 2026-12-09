@@ -22,7 +22,10 @@ documents is untrusted, and nothing in a document is executed.
    It never writes to Git, pushes, opens a pull request, calls a model, fetches
    a URL or executes input. It is not exposed through the HTTP API, MCP,
    workflows or the worker. A person reviews, commits and opens the pull
-   request. Publication validates the merged tree as usual.
+   request. Publication validates the merged tree as usual, except that a
+   `status: draft` item carrying `x-akf-import` needs no grounding: it is not
+   served. Promoting it to `stable` must be grounded like any other change,
+   at bootstrap too.
 2. Every imported concept is `status: draft` with no `verified` event, so
    retrieval does not serve it until a reviewer promotes it to `stable` in a
    reviewed change. Status, verification and other frontmatter in a source file

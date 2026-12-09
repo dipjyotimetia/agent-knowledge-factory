@@ -323,7 +323,11 @@ func vectorLiteral(v []float32) string {
 }
 
 // pendingEmbeddings lists visible, unembedded section texts. Only text that is
-// served today is ever offered to an embedding provider.
+// served today is ever offered to an embedding provider. A section digest an
+// operator erasure recorded in the ledger (erasure_requests.targets
+// "embeddings") is never offered again: term erasure leaves the quoting item
+// served until a Git change is published, and without this the next re-embed
+// pass would send the erased text to the provider again.
 func (s *Service) pendingEmbeddings(ctx context.Context, scope readScope, spec EmbeddingSpec, after string, limit int) ([]PendingSection, error) {
 	if !spec.Valid() {
 		return nil, ErrInvalidSpec
@@ -342,6 +346,8 @@ func (s *Service) pendingEmbeddings(ctx context.Context, scope readScope, spec E
 			`+sectionFromSQL+paramTouch+`
 			  AND NOT sec.legacy
 			  AND sec.body_digest > $20::text
+			  AND NOT EXISTS (SELECT 1 FROM erasure_requests er
+			      WHERE er.workspace_id = ki.workspace_id AND er.targets->'embeddings' ? sec.body_digest)
 			  AND NOT EXISTS (SELECT 1 FROM knowledge_embeddings e
 			      WHERE e.workspace_id = ki.workspace_id AND e.content_digest = sec.body_digest
 			        AND e.model = $17::text AND e.model_version = $18::text AND e.dimension = $19::int)

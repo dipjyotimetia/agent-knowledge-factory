@@ -11,6 +11,7 @@ import (
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/ingestion/notion"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/ingestion/safehttp"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/ingestion/slack"
+	"github.com/dipjyotimetia/agent-knowledge-factory/internal/investigation"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/sources"
 )
 
@@ -51,10 +52,40 @@ func BudgetFromConfig(cfg config.Config) (curator.Budget, error) {
 // contributes nothing to a pinned fetch. Every HTTP request, including the
 // repository visibility check, retries and redirects, reserves the fetch
 // budget first, and the planned requests are checked before the first one.
+// It asks no access question; an investigation uses PinnedEvidence.
 func EvidenceFromConfig(ctx context.Context, cfg config.Config, lookup func(string) string) ([]curator.Evidence, error) {
+	out, _, err := PinnedEvidence(ctx, cfg, lookup, nil)
+	return out, err
+}
+
+// PinnedEvidence is EvidenceFromConfig for an investigation attempt. check is
+// asked for each pinned source before its credential is read or any request is
+// made. A denied source is not fetched, does not count against the fetch
+// budget and is returned as skipped with the check's reason, so one source
+// whose shareability lapsed never blocks the others. A nil check allows all.
+func PinnedEvidence(ctx context.Context, cfg config.Config, lookup func(string) string, check investigation.SourceCheck) ([]curator.Evidence, []investigation.Skip, error) {
 	if lookup == nil {
 		lookup = func(string) string { return "" }
 	}
+	var pinned []config.Source
+	var skipped []investigation.Skip
+	for _, src := range cfg.Sources {
+		if src.SourceMode() == "tracked" {
+			continue
+		}
+		if check != nil {
+			allowed, reason, err := check(ctx, src.ID)
+			if err != nil {
+				return nil, nil, err
+			}
+			if !allowed {
+				skipped = append(skipped, investigation.Skip{SourceID: src.ID, Reason: "source-" + reason})
+				continue
+			}
+		}
+		pinned = append(pinned, src)
+	}
+	cfg.Sources = pinned
 	_, fetches, _ := cfg.Curation.Limits()
 	planned := 0
 	for _, src := range cfg.Sources {
@@ -74,7 +105,7 @@ func EvidenceFromConfig(ctx context.Context, cfg config.Config, lookup func(stri
 		}
 	}
 	if planned > fetches {
-		return nil, fmt.Errorf("source fetch budget exceeded: %d planned requests > %d", planned, fetches)
+		return nil, nil, fmt.Errorf("source fetch budget exceeded: %d planned requests > %d", planned, fetches)
 	}
 	budget := &ingestion.CountBudget{Limit: fetches}
 	var out []curator.Evidence
@@ -84,17 +115,17 @@ func EvidenceFromConfig(ctx context.Context, cfg config.Config, lookup func(stri
 		}
 		token, err := sources.Credential(src.CredentialRef, lookup)
 		if err != nil {
-			return nil, fmt.Errorf("source %s credential: %w", src.ID, err)
+			return nil, nil, fmt.Errorf("source %s credential: %w", src.ID, err)
 		}
 		switch src.Provider {
 		case "notion":
 			if len(src.Paths) == 0 {
-				return nil, fmt.Errorf("notion source %s needs a page id in paths", src.ID)
+				return nil, nil, fmt.Errorf("notion source %s needs a page id in paths", src.ID)
 			}
 			page, err := notion.FetchWith(ctx, notion.Options{BaseURL: src.BaseURL, Token: token, Hosts: src.AllowHosts, MaxBytes: src.ByteLimit(),
 				Budget: budget, AllowLoopback: cfg.Dev}, src.Paths[0])
 			if err != nil {
-				return nil, fmt.Errorf("notion %s: %w", src.ID, err)
+				return nil, nil, fmt.Errorf("notion %s: %w", src.ID, err)
 			}
 			out = append(out, curator.Evidence{
 				SourceID: src.ID, ID: src.ID, Location: "notion://" + page.ID, Revision: page.Revision,
@@ -103,12 +134,12 @@ func EvidenceFromConfig(ctx context.Context, cfg config.Config, lookup func(stri
 			continue
 		case "slack":
 			if src.Channel == "" || len(src.Paths) == 0 {
-				return nil, fmt.Errorf("slack source %s needs channel and a timestamp path", src.ID)
+				return nil, nil, fmt.Errorf("slack source %s needs channel and a timestamp path", src.ID)
 			}
 			msg, err := slack.FetchWith(ctx, slack.Options{BaseURL: src.BaseURL, Token: token, Hosts: src.AllowHosts, MaxBytes: src.ByteLimit(),
 				Budget: budget, AllowLoopback: cfg.Dev}, src.Channel, src.Paths[0])
 			if err != nil {
-				return nil, fmt.Errorf("slack %s: %w", src.ID, err)
+				return nil, nil, fmt.Errorf("slack %s: %w", src.ID, err)
 			}
 			out = append(out, curator.Evidence{
 				SourceID: src.ID, ID: src.ID, Location: "slack://" + msg.Channel + "/" + msg.TS, Revision: msg.Revision,
@@ -117,7 +148,7 @@ func EvidenceFromConfig(ctx context.Context, cfg config.Config, lookup func(stri
 			continue
 		case "", "github":
 		default:
-			return nil, fmt.Errorf("unsupported source provider %q", src.Provider)
+			return nil, nil, fmt.Errorf("unsupported source provider %q", src.Provider)
 		}
 		adapter := github.New(github.Allowlist{
 			Hosts:         src.AllowHosts,
@@ -136,7 +167,7 @@ func EvidenceFromConfig(ctx context.Context, cfg config.Config, lookup func(stri
 		for _, path := range src.Paths {
 			snap, err := adapter.Fetch(ctx, path, src.PinSHA, "")
 			if err != nil {
-				return nil, fmt.Errorf("fetch %s: %w", path, err)
+				return nil, nil, fmt.Errorf("fetch %s: %w", path, err)
 			}
 			out = append(out, curator.Evidence{
 				SourceID:       src.ID,
@@ -149,7 +180,7 @@ func EvidenceFromConfig(ctx context.Context, cfg config.Config, lookup func(stri
 			})
 		}
 	}
-	return out, nil
+	return out, skipped, nil
 }
 
 func classOf(src config.Source) string {

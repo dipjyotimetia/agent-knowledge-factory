@@ -146,14 +146,14 @@ func LiftTx(ctx context.Context, tx pgx.Tx, workspace, releaseID, itemKey, polic
 }
 
 // WithdrawnInTx lists the withdrawn URIs that the tree stored under itemKey
-// carries: every URI with an active withdrawal, and every URI whose text is the
-// text a lifted withdrawal was raised against. Rollback refuses a target that
-// carries any, so a lift never makes an older release with the withdrawn text
-// a valid target again.
+// carries: every URI with an active withdrawal, and every URI, whatever its
+// path, whose text is the text a withdrawal (active or lifted) was raised
+// against. Rollback refuses a target that carries any, so a lift, a rename or a
+// new URI prefix never makes a release with the withdrawn text a valid target.
 func WithdrawnInTx(ctx context.Context, tx pgx.Tx, workspace, itemKey string) ([]string, error) {
-	rows, err := tx.Query(ctx, `SELECT DISTINCT w.knowledge_uri FROM knowledge_withdrawals w
-		JOIN knowledge_items ki ON (ki.workspace_id, ki.uri) = (w.workspace_id, w.knowledge_uri) AND ki.git_sha=$2
-		WHERE w.workspace_id=$1 AND (w.active
+	rows, err := tx.Query(ctx, `SELECT DISTINCT ki.uri FROM knowledge_items ki
+		JOIN knowledge_withdrawals w ON w.workspace_id = ki.workspace_id
+		WHERE ki.workspace_id=$1 AND ki.git_sha=$2 AND ((w.knowledge_uri = ki.uri AND w.active)
 		  OR (w.content_digest <> '' AND w.content_digest = knowledge_content_digest(ki.title, ki.description, ki.body)))
 		ORDER BY 1`, workspace, itemKey)
 	if err != nil {

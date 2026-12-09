@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"strings"
 
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/api"
@@ -35,15 +36,38 @@ func NewReviews(c client.Client, cfg config.Config, db *postgres.DB) api.ReviewS
 	return reviews{client: c, attempts: NewInvestigationStore(cfg, db)}
 }
 
+// Signal applies a reviewer's decision. A rejection is persisted first, in
+// this request, with the reviewer's actor, role and reason (see
+// investigation.Store.RecordDecline), so it is durable before the API
+// answers and holds even if the workflow is closed, reset or between runs.
+// The workflow is then only woken: its review check reads the persisted
+// decision. A wake-up that fails is logged, not returned, because the next
+// hourly check completes the rejection anyway.
 func (r reviews) Signal(ctx context.Context, gapID string, signal workflows.ReviewSignal) error {
 	if r.client == nil {
 		return errors.New("temporal client is not configured")
+	}
+	if signal.Rejected {
+		attempt, live, err := r.attempts.RecordDecline(ctx, gapID, investigation.Decline{
+			Actor: signal.Actor, Role: signal.Role, Reason: signal.Reason, RequestID: signal.RequestID})
+		if err != nil {
+			return fmt.Errorf("review decision: %w", err)
+		}
+		if !live {
+			// The attempt ended with its pull request pending. An operator
+			// retry (kfactory curate --gap) resumes the rejection.
+			return nil
+		}
+		if err := r.client.SignalWorkflow(ctx, investigation.WorkflowID(attempt), "", workflows.SignalResume, true); err != nil {
+			slog.WarnContext(ctx, "review decision recorded; workflow wake-up failed", "attempt", attempt.AttemptID, "error_type", fmt.Sprintf("%T", err))
+		}
+		return nil
 	}
 	attempt, err := r.attempts.Review(ctx, gapID)
 	if err != nil {
 		return fmt.Errorf("review signal: %w", err)
 	}
-	if err := r.client.SignalWorkflow(ctx, investigation.WorkflowID(attempt), "", workflows.SignalAttemptReview, signal.Rejected); err != nil {
+	if err := r.client.SignalWorkflow(ctx, investigation.WorkflowID(attempt), "", workflows.SignalResume, true); err != nil {
 		return fmt.Errorf("signal review workflow: %w", err)
 	}
 	return nil
@@ -95,7 +119,8 @@ func NewPublication(cfg config.Config, db *postgres.DB, knowledge *index.Service
 		Identity:  publish.Identity{Repository: strings.ToLower(forge.Owner + "/" + forge.Repo), Installation: forge.Installation, Branch: branch},
 		CasesPath: cfg.Curation.CasesPath, PolicyDigest: policyDigest, EnforceSources: true,
 		Retrieval: engine, RetrievalCasesPath: cfg.Curation.RetrievalCasesPath,
-		NotifyReleases: cfg.Notifications.Enabled(),
+		NonCriticalRegressionBudget: cfg.Curation.NonCriticalRegressionBudget,
+		NotifyReleases:              cfg.Notifications.Enabled(),
 		Sources: func(ctx context.Context) (publication.EvidenceSet, error) {
 			values, err := workflows.EvidenceFromConfig(ctx, cfg, lookup)
 			return publication.EvidenceSet(values), err

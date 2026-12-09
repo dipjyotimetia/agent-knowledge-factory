@@ -41,9 +41,19 @@ type ConnectorConfig struct {
 	MaxBytes      int
 	Budget        ingestion.Budget
 	AllowLoopback bool
+	// FullScanEvery is the longest time between full scans. A delta scan
+	// returns only items Graph lists as changed, and a permission-only change
+	// is not guaranteed to be among them, so a full scan re-reads every
+	// item's permissions and refreshes its authz tags. Zero means
+	// DefaultFullScanEvery.
+	FullScanEvery time.Duration
 	Sleep         func(context.Context, time.Duration) error
 	Now           func() time.Time
 }
+
+// DefaultFullScanEvery bounds how long an unchanged item can keep authz tags
+// from before a permission-only change.
+const DefaultFullScanEvery = 24 * time.Hour
 
 // Connector implements the source contract for one SharePoint site. It is
 // safe for concurrent use: mu guards the cached token, the resolved site id
@@ -92,6 +102,9 @@ func NewConnector(cfg ConnectorConfig) (*Connector, error) {
 	if cfg.Auth == "" {
 		cfg.Auth = "client_secret"
 	}
+	if cfg.FullScanEvery <= 0 {
+		cfg.FullScanEvery = DefaultFullScanEvery
+	}
 	client := safehttp.New(safehttp.Policy{
 		Hosts: cfg.Hosts, AllowLoopback: cfg.AllowLoopback, MaxBytes: safehttp.ListingMaxBytes,
 		Budget: cfg.Budget, Sleep: cfg.Sleep, MaxRetries: 2,
@@ -115,6 +128,23 @@ type syncCursor struct {
 	Pages  string            `json:"pages,omitempty"`
 	Phase  string            `json:"phase,omitempty"`
 	Full   bool              `json:"full,omitempty"`
+	// FullAt is when the last full scan completed, in unix seconds.
+	FullAt int64 `json:"full_at,omitempty"`
+}
+
+// scanStart reports a cursor that sits between two scans.
+func (st syncCursor) scanStart() bool {
+	return st.Phase == "drives" && st.Index == 0 && st.Next == "" && st.Offset == 0 && len(st.Order) == 0 && st.Pages == ""
+}
+
+// done is the cursor after a scan completes. It keeps the drive delta links
+// and records the time of a full scan.
+func (c *Connector) done(st syncCursor) syncCursor {
+	out := syncCursor{Drives: st.Drives, FullAt: st.FullAt}
+	if st.Full {
+		out.FullAt = c.now().Unix()
+	}
+	return out
 }
 
 func decodeCursor(raw ingestion.Cursor) (syncCursor, error) {
@@ -149,6 +179,12 @@ func (c *Connector) Discover(ctx context.Context, _ ingestion.Scope, cursor inge
 	st, err := decodeCursor(cursor)
 	if err != nil {
 		return ingestion.ChangePage{}, err
+	}
+	if !st.Full && st.scanStart() && c.now().Sub(time.Unix(st.FullAt, 0)) >= c.cfg.FullScanEvery {
+		// Drop the delta links so every drive is listed whole: each item's
+		// permissions are read again and a narrowed ACL moves its content id.
+		// A cursor from before FullAt existed reads as due.
+		st = syncCursor{Drives: map[string]string{}, Phase: "drives", Full: true}
 	}
 	if err := c.authorize(ctx); err != nil {
 		return ingestion.ChangePage{}, err
@@ -278,7 +314,7 @@ func (c *Connector) discoverPages(ctx context.Context, site string, st syncCurso
 	}
 	body, status, err := c.get(ctx, link)
 	if status == http.StatusNotFound {
-		next, encErr := encodeCursor(syncCursor{Drives: st.Drives})
+		next, encErr := encodeCursor(c.done(st))
 		if encErr != nil {
 			return ingestion.ChangePage{}, encErr
 		}
@@ -342,7 +378,7 @@ func (c *Connector) discoverPages(ctx context.Context, site string, st syncCurso
 		out.Next = next
 		return out, nil
 	}
-	next, err := encodeCursor(syncCursor{Drives: st.Drives})
+	next, err := encodeCursor(c.done(st))
 	if err != nil {
 		return ingestion.ChangePage{}, err
 	}
@@ -534,18 +570,52 @@ func (c *Connector) Permissions(ctx context.Context, ref ingestion.SourceRef) (i
 	return state, nil
 }
 
+// maxPermissionPages bounds the @odata.nextLink pages read for one item's
+// permissions. An item with more pages is a source failure, not a truncated
+// (and so possibly narrower or wider) tag set.
+const maxPermissionPages = 20
+
 func (c *Connector) itemTags(ctx context.Context, drive, item string) ([]string, error) {
-	body, status, err := c.get(ctx, c.cfg.BaseURL+"/drives/"+url.PathEscape(drive)+"/items/"+url.PathEscape(item)+"/permissions")
-	if err != nil || status != http.StatusOK {
-		return nil, graphErr(status, err)
+	var perms []permission
+	err := c.eachPage(ctx, c.cfg.BaseURL+"/drives/"+url.PathEscape(drive)+"/items/"+url.PathEscape(item)+"/permissions", maxPermissionPages, func(body []byte) (string, error) {
+		var page struct {
+			Value []permission `json:"value"`
+			Next  string       `json:"@odata.nextLink"`
+		}
+		if err := json.Unmarshal(body, &page); err != nil {
+			return "", fmt.Errorf("%w: permissions", ingestion.ErrUnavailable)
+		}
+		perms = append(perms, page.Value...)
+		return page.Next, nil
+	})
+	if err != nil {
+		return nil, err
 	}
-	var page struct {
-		Value []permission `json:"value"`
+	return permissionTags(c.resolvedSite(), perms), nil
+}
+
+// eachPage reads link and follows @odata.nextLink through fn for at most
+// maxPages pages. Every next link must stay on the Graph host. More pages
+// than maxPages is ErrUnavailable, so a caller never acts on a partial list.
+func (c *Connector) eachPage(ctx context.Context, link string, maxPages int, fn func(body []byte) (string, error)) error {
+	for range maxPages {
+		body, status, err := c.get(ctx, link)
+		if err != nil || status != http.StatusOK {
+			return graphErr(status, err)
+		}
+		next, err := fn(body)
+		if err != nil {
+			return err
+		}
+		if next == "" {
+			return nil
+		}
+		if err := c.allowLink(next); err != nil {
+			return err
+		}
+		link = next
 	}
-	if err := json.Unmarshal(body, &page); err != nil {
-		return nil, fmt.Errorf("%w: permissions", ingestion.ErrUnavailable)
-	}
-	return permissionTags(page.Value), nil
+	return fmt.Errorf("%w: graph page limit", ingestion.ErrUnavailable)
 }
 
 var _ akfsource.Connector = (*Connector)(nil)

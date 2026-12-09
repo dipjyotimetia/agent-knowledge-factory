@@ -73,7 +73,9 @@ kfactory eval link --config CONFIG --retrieval --gap GAP_ID --case CASE_ID
 ```
 
 The case must exist in the benchmark at `curation.retrieval_cases`. The link is
-append-only and audited. The curator never creates it. An exact published PR without retrieval proof remains published.
+append-only and audited. The curator never creates it. An exact published PR without retrieval proof remains published, and every later
+promotion whose head still contains its merge checks the gap again against that
+release's comparison, so a later release that does fix it verifies it.
 
 For a revised PR, the gate checks the current immutable head. A change outside
 the grounded proposal blocks that head. Prepare a new grounded proposal for a

@@ -181,6 +181,62 @@ groups:
           summary: "More than 20% of embedding provider calls fail"
           runbook: docs/runbooks/retrieval.md
 
+  - name: akf-sources
+    rules:
+      # Source gauges are sampled by the worker after every source sync. The
+      # expiry gauge is an absolute time, so it stays right when syncs stop.
+      - alert: AKFSourceSyncFailing
+        expr: max by (namespace, job) (akf_source_max_consecutive_failures) >= 3
+        for: 10m
+        labels: {severity: warning}
+        annotations:
+          summary: "A source has failed its last three or more syncs or permission checks"
+          description: "Run kfactory sources status and read last_error_code. Knowledge citing the source stops being served when its access expires."
+          runbook: docs/runbooks/slo.md#sources
+      - alert: AKFSourceAccessExpiringSoon
+        expr: |
+          (min by (namespace, job) (akf_source_access_expires_timestamp_seconds > 0) - time()) < 6 * 3600
+        for: 15m
+        labels: {severity: warning}
+        annotations:
+          summary: "A source's permission check or attestation expires within 6 hours"
+          description: "Renew the credential or the attestation (shareable_until), or its linked knowledge stops being served. Assumes permission_ttl above 6h."
+          runbook: docs/runbooks/slo.md#sources
+      - alert: AKFSourceDenied
+        expr: max by (namespace, job) (akf_sources_denied) > 0
+        for: 30m
+        labels: {severity: warning}
+        annotations:
+          summary: "A shareable source is denied; knowledge citing it is hidden and new releases citing it are rejected"
+          runbook: docs/runbooks/slo.md#sources
+      - alert: AKFSourceObjectsRejected
+        expr: sum by (namespace, job, provider) (increase(akf_source_objects_rejected_total[6h])) > 20
+        labels: {severity: info}
+        annotations:
+          summary: "A {{ $labels.provider }} source rejected more than 20 objects in 6 hours"
+          runbook: docs/runbooks/slo.md#sources
+
+  - name: akf-learning
+    rules:
+      - alert: AKFInvestigationErrors
+        expr: |
+          sum by (namespace, job) (rate(akf_investigation_steps_total{result="error"}[1h]))
+          / clamp_min(sum by (namespace, job) (rate(akf_investigation_steps_total[1h])), 1e-9) > 0.2
+        for: 30m
+        labels: {severity: warning}
+        annotations:
+          summary: "More than 20% of investigation steps fail"
+          runbook: docs/runbooks/slo.md#learning-loop
+      - alert: AKFReplayUnavailable
+        expr: |
+          sum by (namespace, job) (increase(akf_replay_comparisons_total{outcome="unavailable"}[6h]))
+          / clamp_min(sum by (namespace, job) (increase(akf_replay_comparisons_total[6h])), 1e-9) > 0.5
+          and sum by (namespace, job) (increase(akf_replay_comparisons_total[6h])) >= 4
+        labels: {severity: warning}
+        annotations:
+          summary: "More than half of execution replay comparisons in 6 hours could not run"
+          runbook: docs/runbooks/slo.md#learning-loop
+
   - name: akf-database
     rules:
       - alert: AKFDBPoolSaturated

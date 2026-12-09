@@ -102,7 +102,10 @@ func InvestigateGapWorkflow(ctx workflow.Context, run InvestigationRun) error {
 		if !actionable {
 			return nil
 		}
-		if err := workflow.ExecuteActivity(ctx, activities.OpenInvestigation, run.Input).Get(ctx, nil); err != nil {
+		// Opening runs the full release-gate evaluation of the candidate tree
+		// (materialisation, retrieval comparison, optional execution replay)
+		// and several forge round trips, so it gets the long timeout too.
+		if err := workflow.ExecuteActivity(longActivityOptions(ctx), activities.OpenInvestigation, run.Input).Get(ctx, nil); err != nil {
 			return failInvestigation(ctx, run.Input, err)
 		}
 	}
@@ -163,15 +166,37 @@ func InvestigateGapWorkflow(ctx workflow.Context, run InvestigationRun) error {
 	return ctx.Err()
 }
 
+// failInvestigation records the end of an attempt whose step failed. Only a
+// deterministic verdict on the proposal or the attempt (see deterministic)
+// fails the gap. Anything else (a database, forge, source or provider outage
+// that outlasted the retries, a timeout, an exhausted step budget, a
+// permission or credential problem) ends the attempt with a transient result
+// and returns the gap to triaged, so the drain's bounded retry offers it again.
 func failInvestigation(ctx workflow.Context, in investigation.Input, cause error) error {
 	if ctx.Err() != nil {
 		return ctx.Err()
 	}
 	var activities *InvestigationActivities
-	if err := workflow.ExecuteActivity(endActivityOptions(ctx), activities.FailInvestigation, in).Get(ctx, nil); err != nil {
+	end := activities.FailInvestigationTransient
+	if deterministic(cause) {
+		end = activities.FailInvestigation
+	}
+	if err := workflow.ExecuteActivity(endActivityOptions(ctx), end, in).Get(ctx, nil); err != nil {
 		return err
 	}
 	return cause
+}
+
+// deterministicFailures are the activity error types that would repeat for the
+// same attempt: a rejected proposal or pull request, an identity mismatch, a
+// refused workspace and a forge refusal of the request itself.
+var deterministicFailures = map[string]bool{"validation": true, "identity": true, "workspace_refused": true, "forge-rejected": true}
+
+// deterministic reports whether an activity failure is a verdict rather than
+// an infrastructure stop. Timeouts and every other error type are not.
+func deterministic(err error) bool {
+	var appErr *temporal.ApplicationError
+	return errors.As(err, &appErr) && deterministicFailures[appErr.Type()]
 }
 
 // DrainInvestigationsInput is the input of DrainInvestigationsWorkflow:

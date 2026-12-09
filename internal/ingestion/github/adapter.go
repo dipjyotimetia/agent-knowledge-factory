@@ -98,7 +98,7 @@ type Adapter struct {
 // (http is accepted for 127.0.0.1 test servers).
 func New(allow Allowlist, pinSHA string) *Adapter {
 	a := newAdapter(allow, pinSHA)
-	a.HTTP = safeClient(allow.Hosts, false)
+	a.HTTP = safeClient(allow.Hosts, false, redirectBudget{a})
 	return a
 }
 
@@ -115,8 +115,21 @@ func newAdapter(allow Allowlist, pinSHA string) *Adapter {
 
 // safeClient is the only client the adapter builds: safehttp address
 // vetting, same-origin redirects with a budget per hop, and a timeout.
-func safeClient(hosts []string, allowLoopback bool) *http.Client {
-	return safehttp.New(safehttp.Policy{Hosts: hosts, AllowLoopback: allowLoopback, MaxRedirects: maxRedirects, Timeout: 15 * time.Second}).HTTPClient()
+func safeClient(hosts []string, allowLoopback bool, budget safehttp.Budget) *http.Client {
+	return safehttp.New(safehttp.Policy{Hosts: hosts, AllowLoopback: allowLoopback, MaxRedirects: maxRedirects, Timeout: 15 * time.Second,
+		Budget: budget}).HTTPClient()
+}
+
+// redirectBudget charges each redirect hop to the adapter's Reserve, read
+// when the hop happens, so a Reserve set after New is still charged.
+type redirectBudget struct{ a *Adapter }
+
+// Reserve implements safehttp.Budget.
+func (b redirectBudget) Reserve(ctx context.Context) error {
+	if b.a.Reserve == nil {
+		return nil
+	}
+	return b.a.Reserve(ctx)
 }
 
 // AllowRevision permits Fetch at one more immutable commit SHA. Tracked mode
@@ -323,9 +336,15 @@ func (a *Adapter) get(ctx context.Context, endpoint *url.URL, etag string, limit
 			if ctx.Err() != nil {
 				return nil, nil, 0, ctx.Err()
 			}
-			lastErr = err
+			if errors.Is(err, ingestion.ErrBudgetExhausted) {
+				// A redirect hop found the request budget spent.
+				return nil, nil, 0, ingestion.ErrBudgetExhausted
+			}
+			// err is a *url.Error naming the full request URL. Only a fixed
+			// reason leaves this function.
+			lastErr = safehttp.NewTransportError(err)
 			if !safehttp.Transient(err) || try == attempts-1 {
-				return nil, nil, 0, sanitize(err, a.Token)
+				return nil, nil, 0, lastErr
 			}
 			if err := a.sleep(ctx, akfsource.BackoffDelay(try+1, maxBackoff)); err != nil {
 				return nil, nil, 0, err
@@ -352,7 +371,7 @@ func (a *Adapter) get(ctx context.Context, endpoint *url.URL, etag string, limit
 	if lastErr == nil {
 		lastErr = ErrRateLimited
 	}
-	return nil, nil, 0, sanitize(lastErr, a.Token)
+	return nil, nil, 0, lastErr
 }
 
 func (a *Adapter) hostAllowed(u *url.URL) bool {
@@ -397,7 +416,7 @@ func (a *Adapter) client() *http.Client {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	if a.fallback == nil {
-		a.fallback = safeClient(a.Allow.Hosts, false)
+		a.fallback = safeClient(a.Allow.Hosts, false, redirectBudget{a})
 	}
 	return a.fallback
 }
@@ -456,16 +475,6 @@ func (a *Adapter) sleep(ctx context.Context, d time.Duration) error {
 	case <-timer.C:
 		return nil
 	}
-}
-
-func sanitize(err error, token string) error {
-	if err == nil || token == "" {
-		return err
-	}
-	if strings.Contains(err.Error(), token) {
-		return errors.New("github request failed")
-	}
-	return err
 }
 
 // listingErr turns an oversized listing or metadata response into a source

@@ -212,3 +212,42 @@ func TestRegistryBuildsTheRegisteredProvider(t *testing.T) {
 		t.Fatal("registry lookup")
 	}
 }
+
+// A root matches only at the start of a location's object part, after the
+// provider prefix, never somewhere inside another container's path.
+func TestAllowlistRootIsAnchoredToTheProviderPrefix(t *testing.T) {
+	cases := []struct {
+		roots    []string
+		location string
+		want     bool
+	}{
+		{[]string{"docs/a.md"}, "github://o/r/docs/a.md", true},
+		{[]string{"docs/a.md"}, "github://o/r/docs/a.md/x", true},
+		{[]string{"docs/"}, "github://o/r/docs/b.md", true},
+		{[]string{"page-1"}, "notion://page-1", true},
+		{[]string{"drive-1"}, "sharepoint://drives/drive-1/items/i1", true},
+		{[]string{"site-1"}, "sharepoint://sites/site-1/pages/p1", true},
+		{[]string{"github://o/r/docs/"}, "github://o/r/docs/a.md", true},
+		{[]string{"docs/a.md"}, "docs/a.md", true},
+		// Negative: the root appears inside another path, or in a container
+		// segment, or only as a suffix.
+		{[]string{"docs/a.md"}, "github://other/repo/x/docs/a.md", false},
+		{[]string{"docs/a.md"}, "github://o/r/x/docs/a.md/y", false},
+		{[]string{"repo"}, "github://other/repo/docs/a.md", false},
+		{[]string{"docs/a.md"}, "github://o/r/docs/a.md.bak", false},
+		{[]string{"page-1"}, "notion://evil/page-1", false},
+		{[]string{"page-1"}, "notion://page-10", false},
+		{[]string{"drive-1"}, "sharepoint://drives/drive-2/items/drive-1", false},
+		{[]string{"drive-1"}, "sharepoint://drives", false},
+		{[]string{"github://o/r/docs/"}, "github://other/r/docs/a.md", false},
+		{[]string{"docs/"}, "x/docs/a.md", false},
+	}
+	for _, tc := range cases {
+		if got := (Allowlist{Roots: tc.roots}).AllowsRoot(tc.location); got != tc.want {
+			t.Errorf("roots %v, location %q: got %v, want %v", tc.roots, tc.location, got, tc.want)
+		}
+	}
+	if !(Allowlist{}).AllowsRoot("anything://x") {
+		t.Fatal("an empty root list allows every location")
+	}
+}

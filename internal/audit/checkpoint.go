@@ -45,7 +45,20 @@ var (
 	// ErrCheckpointSignature means the checkpoint document was altered or was
 	// signed with another key.
 	ErrCheckpointSignature = errors.New("audit checkpoint signature is invalid")
+	// ErrUnsignedCheckpoint means the checkpoint is unsigned (mac_alg none)
+	// while this process holds an audit key. Someone who can replace the
+	// checkpoint file but lacks the key could otherwise swap a signed
+	// checkpoint for an unsigned one naming a truncated head.
+	ErrUnsignedCheckpoint = errors.New("audit checkpoint is unsigned while an audit key is configured")
 )
+
+// CheckpointOptions adjusts VerifyCheckpoint.
+type CheckpointOptions struct {
+	// AllowUnsigned accepts an unsigned checkpoint while a keyring is
+	// configured, for checkpoints taken before the key was set. Without a
+	// keyring an unsigned checkpoint is always accepted.
+	AllowUnsigned bool
+}
 
 // NewCheckpoint verifies the chain and returns its signed head. It refuses to
 // anchor a broken chain. With no keyring the checkpoint is unsigned (mac_alg
@@ -68,8 +81,10 @@ func NewCheckpoint(ctx context.Context, tx pgx.Tx, workspaceID string, now time.
 
 // VerifyCheckpoint checks the signature of cp, verifies the chain, and checks
 // that the chain still holds the checkpointed row with the same hash. Rows
-// added after the checkpoint are allowed.
-func VerifyCheckpoint(ctx context.Context, tx pgx.Tx, cp Checkpoint) (Report, error) {
+// added after the checkpoint are allowed. While a keyring is configured an
+// unsigned checkpoint is refused with ErrUnsignedCheckpoint unless
+// opts.AllowUnsigned is set.
+func VerifyCheckpoint(ctx context.Context, tx pgx.Tx, cp Checkpoint, opts CheckpointOptions) (Report, error) {
 	if cp.Version != CheckpointVersion {
 		return Report{}, fmt.Errorf("unsupported audit checkpoint version %d", cp.Version)
 	}
@@ -85,6 +100,9 @@ func VerifyCheckpoint(ctx context.Context, tx pgx.Tx, cp Checkpoint) (Report, er
 	case MACNone:
 		if cp.MAC != "" || cp.KeyID != "" {
 			return Report{}, ErrCheckpointSignature
+		}
+		if _, key := keyring().signing(); key != nil && !opts.AllowUnsigned {
+			return Report{}, ErrUnsignedCheckpoint
 		}
 	default:
 		return Report{}, fmt.Errorf("unsupported audit checkpoint mac_alg %q", cp.MACAlg)
