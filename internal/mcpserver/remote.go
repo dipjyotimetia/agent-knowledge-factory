@@ -13,6 +13,7 @@ import (
 	"net/http"
 	"net/netip"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -564,11 +565,7 @@ func protocolVersionAllowed(h http.Header) bool {
 	case 0:
 		return true
 	case 1:
-		for _, v := range RemoteProtocolVersions {
-			if values[0] == v {
-				return true
-			}
-		}
+		return slices.Contains(RemoteProtocolVersions, values[0])
 	}
 	return false
 }
@@ -658,7 +655,10 @@ func inspect(body []byte) (callInfo, error) {
 // does not negotiate (SEP-2575). The library validates them before any
 // handler and quotes their values in its errors.
 var protocolMetaKeys = []string{
-	mcp.MetaKeyProtocolVersion, mcp.MetaKeyClientInfo, mcp.MetaKeyClientCapabilities, mcp.MetaKeyLogLevel,
+	mcp.MetaKeyProtocolVersion, mcp.MetaKeyClientInfo, mcp.MetaKeyClientCapabilities,
+	// mcp.MetaKeyLogLevel, spelled out because the SDK deprecates the logging
+	// feature; the key must still be refused while the SDK validates it.
+	"io.modelcontextprotocol/logLevel",
 }
 
 // refuseProtocolMeta refuses params whose _meta carries a protocolMetaKeys

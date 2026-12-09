@@ -11,6 +11,7 @@ import (
 	"net"
 	"net/http"
 	"net/netip"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -258,8 +259,8 @@ func (s *Server) webhookPeer(r *http.Request) string {
 		for _, v := range r.Header.Values("X-Forwarded-For") {
 			hops = append(hops, strings.Split(v, ",")...)
 		}
-		for i := len(hops) - 1; i >= 0; i-- {
-			hop, err := netip.ParseAddr(strings.TrimSpace(hops[i]))
+		for _, raw := range slices.Backward(hops) {
+			hop, err := netip.ParseAddr(strings.TrimSpace(raw))
 			if err != nil {
 				break // an unparsable hop ends what can be believed
 			}
