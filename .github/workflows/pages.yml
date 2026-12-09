@@ -46,6 +46,9 @@ jobs:
       - name: Render the site
         working-directory: site
         run: go run . -root .. -out out -repo "${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}" -branch main
+      - name: Make the site readable for Pages
+        # The generator writes owner-only files (gosec G301, G306).
+        run: chmod -R a+rX site/out
       - uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5.0.0
         with:
           path: site/out

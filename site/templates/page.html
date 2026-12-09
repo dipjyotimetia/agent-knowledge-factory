@@ -19,9 +19,7 @@
         <h1>{{.Page.Title}}</h1>
         <p class="byline"><a href="{{.RepoURL}}/blob/{{.Branch}}/{{.Page.Src}}">{{.Page.Src}}</a></p>
       </header>
-      <div class="prose">
-{{.Page.Body}}
-      </div>
+      <div class="prose" data-body></div>
       <nav class="turn" aria-label="Previous and next">
         {{with .Page.Prev}}<a class="turn-prev" href="{{rel $.Page.Out .Out}}"><span>Previous</span>{{.Title}}</a>{{else}}<span></span>{{end}}
         {{with .Page.Next}}<a class="turn-next" href="{{rel $.Page.Out .Out}}"><span>Next</span>{{.Title}}</a>{{end}}
