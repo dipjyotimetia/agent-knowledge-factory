@@ -90,13 +90,18 @@ func (e Engine) Context(ctx context.Context, src Source, req ContextRequest) (Co
 		a.finish(src.PolicyVersion())
 		return a.bundle, e.record(ctx, src, req.Query, a)
 	}
+	if req.IncludeStandardWork && !e.config().StandardWork.IsZero() && !r.query.Probe {
+		if err := e.standardWork(ctx, src, a, req); err != nil {
+			return ContextBundle{}, fmt.Errorf("context standard work: %w", err)
+		}
+	}
 	var order []string
 	for _, c := range candidates {
 		order = append(order, c.hit.URI)
 	}
 	caveats := newCaveatReader(src, index.SectionQuery{Text: r.query.Text, Types: r.query.Types, Domain: r.query.Domain}, req.ReleaseSessionID, r.release.SHA, order)
 	for _, c := range candidates {
-		if len(a.entries) >= maxContextSections {
+		if a.ranked() >= maxContextSections {
 			a.omitted++
 			continue
 		}
@@ -271,6 +276,75 @@ type assembler struct {
 	// related the items graph expansion added.
 	via     map[string]index.Via
 	related map[string]bool
+	// standard counts the standard work sections at the front of entries.
+	// They are not ranked and do not count against maxContextSections.
+	standard int
+}
+
+// ranked is the number of sections the query itself brought into the bundle.
+func (a *assembler) ranked() int { return len(a.entries) - a.standard }
+
+// standardPool bounds the sections of the standard work skill read. The
+// publication gate caps its body at 1536 bytes, so a full pool means the
+// skill is not what the gate let through and it is left out.
+const standardPool = 40
+
+// standardWork prepends the workspace's standard work skill (ADR 0025): every
+// section of the one configured URI, in document order, as one set with
+// reason standard. It is read through the same visibility statement as every
+// other section, from the bundle's release, so an unapproved, withdrawn or
+// quarantined skill is not served; a skill the release does not hold is left
+// out without a warning, as if none were configured. It is charged to the
+// budget before any match, whole or not at all: a skill that does not fit is
+// left out with a standard-work-omitted warning, never cut.
+func (e Engine) standardWork(ctx context.Context, src Source, a *assembler, req ContextRequest) error {
+	uri := e.config().StandardWork.URI
+	pool, err := src.Sections(ctx, index.SectionQuery{Text: req.Query, Types: []string{TypeSkill}, Pool: standardPool, Mode: "all", URIs: []string{uri}}, req.ReleaseSessionID)
+	if err != nil {
+		return err
+	}
+	if pool.Release.SHA != a.bundle.ReleaseSHA {
+		return index.ErrRevisionChanged
+	}
+	var hits []index.SectionHit
+	for _, h := range pool.Hits {
+		if h.URI == uri {
+			hits = append(hits, h)
+		}
+	}
+	if len(hits) == 0 {
+		return nil
+	}
+	omit := func() {
+		a.omitted++
+		a.base = appendUnique(a.base, "standard-work-omitted")
+		a.bundle.Warnings = appendUnique(a.bundle.Warnings, "standard-work-omitted")
+	}
+	if pool.Saturated {
+		omit()
+		return nil
+	}
+	slices.SortStableFunc(hits, func(x, y index.SectionHit) int { return cmp.Compare(x.Ordinal, y.Ordinal) })
+	reasons := make([]string, len(hits))
+	for i := range reasons {
+		reasons[i] = ReasonStandard
+	}
+	next, cost := a.extend(hits, reasons)
+	if cost > a.budget {
+		omit()
+		return nil
+	}
+	a.bundle, a.used = next, cost
+	a.sets = append(a.sets, len(hits))
+	for i, h := range hits {
+		a.entries = append(a.entries, entry{item: next.Items[i], cite: next.Citations[i]})
+		a.seen[h.URI+"#"+h.SectionID] = true
+		a.paths[h.URI] = h.Path
+	}
+	a.caveated[uri] = true
+	a.perItem[uri] = maxPerItem
+	a.standard = len(hits)
+	return nil
 }
 
 // widestStatus is the longest status a bundle with items can end with. Every
@@ -457,7 +531,7 @@ func (e Engine) references(ctx context.Context, src Source, a *assembler, req Co
 	for _, en := range a.entries {
 		// Links are followed from what matched, not from what a link or an
 		// edge brought in, so each stays one hop.
-		if en.item.Reason == ReasonReferenced || en.item.Reason == ReasonRelated {
+		if en.item.Reason == ReasonReferenced || en.item.Reason == ReasonRelated || en.item.Reason == ReasonStandard {
 			continue
 		}
 		prefix, dir, ok := uriBase(en.item.URI, a.paths[en.item.URI])
@@ -565,6 +639,12 @@ func (a *assembler) finish(policyVersion string) {
 		a.omitted++
 		a.settle()
 	}
+	// Standard work is not an answer: a bundle that holds nothing else is
+	// returned empty, with the status and warning it would have had without it.
+	if standardOnly(b.Items) {
+		b.Items, b.Citations, a.sets = b.Items[:0], b.Citations[:0], nil
+		a.settle()
+	}
 	if len(b.Items) == 0 {
 		b.Status = StatusNoAnswer
 		if a.omitted > 0 {
@@ -587,6 +667,15 @@ func (a *assembler) finish(policyVersion string) {
 		n = m
 	}
 	b.BudgetUsed = n
+}
+
+func standardOnly(items []ContextItem) bool {
+	for _, it := range items {
+		if it.Reason != ReasonStandard {
+			return false
+		}
+	}
+	return len(items) > 0
 }
 
 // settle derives the status and the item warnings from the items the bundle

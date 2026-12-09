@@ -28,7 +28,7 @@ func (e Engine) expand(ctx context.Context, src Source, a *assembler, r ranking,
 	g := cfg.Graph
 	// A bundle the matches already filled to the section limit has no room
 	// for a neighbour, so the read is not made.
-	if r.query.Probe || len(a.entries) >= maxContextSections {
+	if r.query.Probe || a.ranked() >= maxContextSections {
 		return nil
 	}
 	scored := map[string]float64{}
@@ -115,7 +115,7 @@ func (e Engine) expand(ctx context.Context, src Source, a *assembler, r ranking,
 	}
 	caveats := newCaveatReader(src, index.SectionQuery{Text: q.Text, Types: q.Types, Domain: q.Domain}, req.ReleaseSessionID, a.bundle.ReleaseSHA, order)
 	for _, n := range list {
-		if len(a.entries) >= maxContextSections || (g.MaxRelated > 0 && !a.related[n.hit.URI] && len(a.related) >= g.MaxRelated) {
+		if a.ranked() >= maxContextSections || (g.MaxRelated > 0 && !a.related[n.hit.URI] && len(a.related) >= g.MaxRelated) {
 			a.omitted++
 			continue
 		}

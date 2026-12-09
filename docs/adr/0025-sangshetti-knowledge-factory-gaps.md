@@ -139,10 +139,11 @@ rules that every agent of the workspace should always load, and let
   not fit, obeys the same visibility statement as any item (ADR 0014), is part
   of the retrieval config digest, and is excluded from experience knowledge
   refs so it does not become an entity of every failed run. It is opt-in
-  (`retrieval.standard_work.enabled`, default off) and per request
+  (`SEARCH_STANDARD_WORK_URI`, which names the skill's URI, default off; like
+  every retrieval setting it is an environment variable) and per request
   (`include_standard_work`), so a multi-call agent pays for it once.
 - Pinning it into a system prompt is the agent operator's choice, made once
-  through an explicit SDK call. Curator prompts that include it wrap it with
+  by setting `IncludeStandardWork` on one `sdk/go/akf` context call. Curator prompts that include it wrap it with
   `curator.UntrustedBlock` like any other knowledge excerpt.
 - It lives under `skills/`, so it is never auto-merged (ADR 0009) and stays
   under CODEOWNERS; a curator proposal that touches it is forced to high risk.

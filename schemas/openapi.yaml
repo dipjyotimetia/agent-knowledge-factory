@@ -1075,6 +1075,7 @@ components:
         task_kind: { type: string }
         token_budget: { type: integer, minimum: 0 }
         release_session_id: { type: string, description: Keeps an agent on the release it started on. }
+        include_standard_work: { type: boolean, description: "Prepend the workspace's standard work skill (reason standard), charged to token_budget first. Ignored when the operator configured none (SEARCH_STANDARD_WORK_URI)." }
     ContextBundle:
       allOf:
         - $ref: "#/components/schemas/Untrusted"
@@ -1100,7 +1101,7 @@ components:
                   revision: { type: string }
                   section_id: { type: string }
                   heading_path: { type: string }
-                  reason: { type: string, enum: [match, referenced, caveat, related], description: "match: the section matched the query. referenced: a link in matched text leads to it. caveat: it qualifies another item of the bundle. related: graph expansion reached it by a knowledge edge from a matched item; its citation names the edge kind and the seed." }
+                  reason: { type: string, enum: [match, referenced, caveat, related, standard], description: "match: the section matched the query. referenced: a link in matched text leads to it. caveat: it qualifies another item of the bundle. related: graph expansion reached it by a knowledge edge from a matched item; its citation names the edge kind and the seed. standard: a section of the workspace's standard work skill, sent first on request; it is not a citation of what answered." }
                   text: { type: string }
                   fence_open: { type: string, description: Line to render before text when it starts inside fenced code. }
                   fence_close: { type: string, description: Line to render after text when it ends inside fenced code. }

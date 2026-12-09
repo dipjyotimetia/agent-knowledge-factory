@@ -40,6 +40,13 @@ var fixedNow = func() time.Time { return time.Date(2026, 11, 30, 0, 0, 0, 0, tim
 
 func newRetrievalRig(t *testing.T, mode retrieval.Mode) *retrievalRig {
 	t.Helper()
+	cfg := retrieval.DefaultConfig()
+	cfg.Mode = mode
+	return newRetrievalRigConfig(t, cfg)
+}
+
+func newRetrievalRigConfig(t *testing.T, cfg retrieval.Config) *retrievalRig {
+	t.Helper()
 	ctx := context.Background()
 	admin, app := testutil.OpenMigrated(t)
 	ws := "mcp-ret-" + uuid.NewString()
@@ -65,8 +72,6 @@ func newRetrievalRig(t *testing.T, mode retrieval.Mode) *retrievalRig {
 			t.Fatal(err)
 		}
 	}
-	cfg := retrieval.DefaultConfig()
-	cfg.Mode = mode
 	cfg.Apply(svc)
 	server := mcpserver.New(mcpserver.Deps{WorkspaceID: ws, AgentID: "qe", Reader: svc.Published(),
 		Retrieval: retrieval.NewPublic(svc, retrieval.Engine{Config: cfg}), Gaps: gaps.NewMemory()})
@@ -281,5 +286,34 @@ func Test34BMCPContextTakesNoRevisionOrCandidate(t *testing.T) {
 				}
 			}
 		}
+	}
+}
+
+// ADR 0025: knowledge.context sends the standard work skill first only when
+// asked, with reason standard and the same untrusted marker as every item.
+func TestMCPContextIncludesStandardWorkOnRequest(t *testing.T) {
+	cfg := retrieval.DefaultConfig()
+	cfg.Mode = retrieval.ModeSections
+	cfg.StandardWork.URI = "kb://r/skills/standard-work"
+	r := newRetrievalRigConfig(t, cfg)
+	files := tree()
+	files["skills/standard-work/SKILL.md"] = "---\nname: standard-work\ndescription: Rules every agent follows.\nlicense: Apache-2.0\n---\n\n# Rules\n\n- Cite the release of every answer.\n- Never print a credential.\n"
+	r.reindex("s1", files)
+	plain, _, err := r.call("knowledge.context", map[string]any{"query": "money.amount"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, raw := range plain["items"].([]any) {
+		if raw.(map[string]any)["reason"] == retrieval.ReasonStandard {
+			t.Fatal("standard work sent without being asked for")
+		}
+	}
+	got, _, err := r.call("knowledge.context", map[string]any{"query": "money.amount", "include_standard_work": true})
+	if err != nil || got["untrusted_content"] != true || got["notice"] != retrieval.ContextNotice {
+		t.Fatalf("context: %v %v", got, err)
+	}
+	first := got["items"].([]any)[0].(map[string]any)
+	if first["reason"] != retrieval.ReasonStandard || first["uri"] != "kb://r/skills/standard-work" {
+		t.Fatalf("first item: %v", first)
 	}
 }

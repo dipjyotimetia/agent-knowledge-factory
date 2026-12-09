@@ -833,6 +833,7 @@ The ranking, the section index, `knowledge.context`, release sessions, the bench
 - **Set `SEARCH_MODE` identically on `factoryd`, `factory-worker` and `kfactory`.** The release gate scores the candidate and the baseline with the worker's mode, and `factoryd` serves with its own. A mismatch makes the gate measure a ranking that does not serve. All binaries build their index with `retrieval.NewIndex`.
 - **Switching modes:** switching `SEARCH_MODE` takes effect on the next process start and needs no reindex for `lexical`.
 - **Run the benchmark** after changing a mode, a weight or the corpus: `go test ./internal/retrieval -run '^Test34DBenchmarkReport$' -count=1 -v`. Put your own labelled queries in `curation.retrieval_cases` to make the release gate use them.
+- **Standard work (ADR 0025):** set `SEARCH_STANDARD_WORK_URI=kb://<authority>/skills/standard-work` on every binary to let `include_standard_work` requests prepend that skill. It is off by default; setting it changes the ranking digest, so the next release is evaluated again. Keep the skill short: the release gate refuses one over 10 rules or 1536 bytes.
 - **Clients:** an agent should send back `release_session_id`. On 409 `revision_changed` it restarts from a fresh call. It must not retry the old identifier.
 - **Retention:** `knowledge_embeddings` holds numbers keyed by content digest. A workspace that no longer wants them deletes the rows (the runtime role may). Nothing writes them unless an operator wires an embedder and approves a data policy.
 

@@ -131,7 +131,16 @@ type ContextRequest struct {
 	TaskKind         string   `json:"task_kind,omitempty"`
 	TokenBudget      int      `json:"token_budget,omitempty"`
 	ReleaseSessionID string   `json:"release_session_id,omitempty"`
+	// IncludeStandardWork asks for the workspace's standard work skill first,
+	// with reason ContextReasonStandard, charged to TokenBudget. It is ignored
+	// when the operator configured none.
+	IncludeStandardWork bool `json:"include_standard_work,omitempty"`
 }
+
+// ContextReasonStandard is the reason of a standard work section. It was not
+// retrieved for the query, so Run.Context does not record it as knowledge the
+// run used.
+const ContextReasonStandard = "standard"
 
 // Citation is a stable reference to one cited span.
 type Citation struct {

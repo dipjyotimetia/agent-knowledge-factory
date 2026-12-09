@@ -202,6 +202,9 @@ func (r *Run) Context(ctx context.Context, req ContextRequest) (*ContextBundle, 
 	r.adopt(bundle.ReleaseSessionID, bundle.ReleaseSHA)
 	refs := make([]KnowledgeRef, 0, len(bundle.Items))
 	for _, it := range bundle.Items {
+		if it.Reason == ContextReasonStandard {
+			continue
+		}
 		refs = appendRef(refs, it.URI, orUnknown(bundle.ReleaseSHA, it.Revision))
 	}
 	r.recordRetrieval(refs)
