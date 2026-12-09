@@ -216,6 +216,8 @@ When `TEMPORAL_ADDRESS` is unset, the worker stays idle. The API can still accep
 
 ### Production
 
+The [Temporal runbook](runbooks/temporal.md) covers running Temporal, the schedules and workflows the worker creates, inspecting them with the `temporal` CLI, and outages.
+
 Point `TEMPORAL_ADDRESS` at the frontend. Set `TEMPORAL_NAMESPACE` to the namespace you created.
 
 Temporal Cloud API key:
@@ -237,7 +239,7 @@ export TEMPORAL_TLS_CA=/path/to/ca.pem
 export TEMPORAL_TLS_SERVER_NAME=<frontend-name>
 ```
 
-`TEMPORAL_TLS_CERT` and `TEMPORAL_TLS_KEY` must both be set or both be empty. Those values are file paths. `TEMPORAL_TLS_CA` is a PEM file of CA certificates. `TEMPORAL_TLS_SERVER_NAME` is the TLS server name. `factoryd`, `kfactory`, and `factory-worker` share this dial. factoryd dials at start when `TEMPORAL_ADDRESS` is set and exits if it cannot; without it, reviewer actions answer 503. The Helm chart sets the same Temporal variables on both Deployments (`temporal.*`).
+`TEMPORAL_TLS_CERT` and `TEMPORAL_TLS_KEY` must both be set or both be empty. Those values are file paths. `TEMPORAL_TLS_CA` is a PEM file of CA certificates. `TEMPORAL_TLS_SERVER_NAME` is the TLS server name. `factoryd`, `kfactory`, and `factory-worker` share this dial. factoryd connects lazily, on the first reviewer reject that needs Temporal, so it starts and serves while Temporal is down; without `TEMPORAL_ADDRESS`, a reject answers 503. The Helm chart sets the same Temporal variables on both Deployments (`temporal.*`).
 
 Outside `AKF_DEV`, factoryd refuses to start when `AKF_DATABASE_URL` is empty, `workspace.workspace_id` is empty, or a token's `token_env` is unset. The worker and `kfactory`, which load the same file, only warn about an unset `token_env`.
 

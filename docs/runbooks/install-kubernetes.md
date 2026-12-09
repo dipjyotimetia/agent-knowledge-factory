@@ -1,6 +1,6 @@
 # Install on Kubernetes
 
-This runbook installs one workspace with the Helm chart in `deployments/helm/akf` and ends when an agent can search it. One release serves one workspace ([one process per workspace](one-workspace.md)). Upgrades are in the [upgrade runbook](upgrade.md).
+This runbook installs one workspace with the Helm chart in `deployments/helm/akf` and ends when an agent can search it. One release serves one workspace ([one process per workspace](one-workspace.md)). Upgrades are in the [upgrade runbook](upgrade.md), and running the install afterwards (scaling, rollouts, secret rotation, diagnosing pods) in [Kubernetes operations](kubernetes-operations.md). Temporal is in [Temporal](temporal.md).
 
 The chart installs a `factoryd` Deployment and Service, a `factory-worker` Deployment, a ConfigMap, and a pre-install and pre-upgrade Job that runs `kfactory init` with the installer database role. It does not install PostgreSQL, Temporal or a secret manager, and it holds no secret values.
 
