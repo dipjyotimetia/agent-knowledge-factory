@@ -255,6 +255,11 @@ func (c *Connector) Discover(ctx context.Context, _ ingestion.Scope, cursor inge
 	return out, nil
 }
 
+// pinnedGoneVersion is the version of the delete recorded for a configured
+// page the provider no longer returns. It is stable, so a repeat is the same
+// change.
+const pinnedGoneVersion = "not-found"
+
 func (c *Connector) discoverPinned(ctx context.Context, cursor ingestion.Cursor) (ingestion.ChangePage, error) {
 	if cursor == "done" {
 		return ingestion.ChangePage{Next: "done"}, nil
@@ -262,6 +267,13 @@ func (c *Connector) discoverPinned(ctx context.Context, cursor ingestion.Cursor)
 	out := ingestion.ChangePage{Next: "done"}
 	for _, id := range c.cfg.Roots {
 		p, _, err := c.getPage(ctx, id)
+		if errors.Is(err, ingestion.ErrNotFound) {
+			// One configured page is gone or no longer shared. That is a
+			// deletion of that page, not a failure of the page set: as an
+			// error it would fail every later sync and never withdraw it.
+			out.Changes = append(out.Changes, c.change(id, pinnedGoneVersion, ingestion.ChangeDelete, "not-found"))
+			continue
+		}
 		if err != nil {
 			return ingestion.ChangePage{}, err
 		}

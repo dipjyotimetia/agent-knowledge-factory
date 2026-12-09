@@ -447,6 +447,11 @@ func (c *Connector) Discover(ctx context.Context, _ ingestion.Scope, raw ingesti
 	return out, nil
 }
 
+// pinnedGoneVersion is the version of the delete recorded for a configured
+// message the provider no longer has. It is stable, so a repeat is the same
+// change.
+const pinnedGoneVersion = "not-found"
+
 func (c *Connector) discoverPinned(ctx context.Context, raw ingestion.Cursor, limit int) (ingestion.ChangePage, error) {
 	if raw == "done" {
 		return ingestion.ChangePage{Next: "done"}, nil
@@ -454,6 +459,14 @@ func (c *Connector) discoverPinned(ctx context.Context, raw ingestion.Cursor, li
 	set := c.newChangeSet()
 	for _, ts := range c.cfg.Messages {
 		m, err := c.readMessage(ctx, ts)
+		if errors.Is(err, ingestion.ErrNotFound) && tsPattern.MatchString(ts) {
+			// One configured message is gone. That is a deletion of that
+			// object, not a failure of the page: as an error it would fail
+			// every later sync and never withdraw the message.
+			set.put(ingestion.Change{SourceID: c.cfg.SourceID, Location: c.location(ts), Version: pinnedGoneVersion,
+				Kind: ingestion.ChangeDelete, ObservedAt: c.now(), Detail: "not-found", ContentID: pinnedGoneVersion})
+			continue
+		}
 		if err != nil {
 			return ingestion.ChangePage{}, err
 		}

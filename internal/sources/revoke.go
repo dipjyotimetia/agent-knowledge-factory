@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"regexp"
+	"slices"
 	"unicode/utf8"
 
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/audit"
@@ -98,10 +99,21 @@ func revokeTx(ctx context.Context, tx pgx.Tx, workspace string, req RevokeReques
 	}
 	eventID := uuid.NewString()
 	if req.Location == "" {
-		var current string
-		err := tx.QueryRow(ctx, `SELECT state FROM source_access_state WHERE workspace_id=$1 AND source_id=$2`, workspace, req.SourceID).Scan(&current)
+		if req.Kind == KindOperator && slices.Contains(automatedDenyReasons, req.Reason) {
+			// An operator revocation must stay distinguishable from one a
+			// later successful check may lift.
+			return res, errors.New("invalid revocation request: reason code is reserved for automatic revocations")
+		}
+		var current, currentReason string
+		err := tx.QueryRow(ctx, `SELECT state, reason_code FROM source_access_state WHERE workspace_id=$1 AND source_id=$2`, workspace, req.SourceID).Scan(&current, &currentReason)
 		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
 			return res, err
+		}
+		reason := req.Reason
+		if err == nil && operatorHeld(current, currentReason) && req.Kind != KindOperator {
+			// An automatic revocation on top of an operator's keeps the
+			// operator's reason, so the denial stays operator-held.
+			reason = currentReason
 		}
 		if err == nil && current == "deny" && req.Kind != KindSourceRemoved && req.Kind != KindShareabilityWithdrawn && req.Kind != KindOperator && !req.Purge {
 			res.NoChange, res.GenerationAfter = true, generation
@@ -110,7 +122,7 @@ func revokeTx(ctx context.Context, tx pgx.Tx, workspace string, req RevokeReques
 		if _, err := tx.Exec(ctx, `INSERT INTO source_access_state(workspace_id,source_id,state,reason_code,proof,checked_at,expires_at,version,updated_at)
 			VALUES($1,$2,'deny',$3,'none',clock_timestamp(),clock_timestamp(),1,clock_timestamp())
 			ON CONFLICT (workspace_id,source_id) DO UPDATE SET state='deny',reason_code=$3,checked_at=clock_timestamp(),expires_at=clock_timestamp(),
-			version=source_access_state.version+1,updated_at=clock_timestamp()`, workspace, req.SourceID, req.Reason); err != nil {
+			version=source_access_state.version+1,updated_at=clock_timestamp()`, workspace, req.SourceID, reason); err != nil {
 			return res, err
 		}
 	} else {
@@ -237,4 +249,50 @@ func (s Store) Revoke(ctx context.Context, req RevokeRequest) (RevokeResult, err
 		return err
 	})
 	return res, err
+}
+
+// RestoreRequest clears an operator's whole-source revocation.
+type RestoreRequest struct {
+	SourceID string
+	Reason   string
+	Actor    string
+}
+
+// Restore is the operator action that clears a whole-source operator
+// revocation. It does not allow the source: it sets the access state to
+// unknown, which still denies, so content is shared again only after the
+// next sync's provider check (or attestation) succeeds. It does not lift a
+// publication hold, re-serve purged bodies or un-revoke object links. A
+// source denied automatically (by the provider, an expired attestation or
+// withdrawn shareability) is not operator-held and returns
+// ErrNotOperatorRevoked: the next successful check lifts it.
+func (s Store) Restore(ctx context.Context, req RestoreRequest) error {
+	if req.SourceID == "" || !reasonPattern.MatchString(req.Reason) || req.Actor == "" {
+		return errors.New("invalid restore request")
+	}
+	err := s.DB.WithWorkspace(ctx, s.Workspace, func(ctx context.Context, tx pgx.Tx) error {
+		var state, reason string
+		err := tx.QueryRow(ctx, `SELECT state, reason_code FROM source_access_state WHERE workspace_id=$1 AND source_id=$2 FOR UPDATE`,
+			s.Workspace, req.SourceID).Scan(&state, &reason)
+		switch {
+		case errors.Is(err, pgx.ErrNoRows):
+			return ErrNotOperatorRevoked
+		case err != nil:
+			return err
+		case !operatorHeld(state, reason):
+			return ErrNotOperatorRevoked
+		}
+		if _, err := tx.Exec(ctx, `UPDATE source_access_state SET state='unknown', reason_code='operator-restored', proof='none',
+			checked_at=clock_timestamp(), expires_at=clock_timestamp(), version=version+1, updated_at=clock_timestamp()
+			WHERE workspace_id=$1 AND source_id=$2`, s.Workspace, req.SourceID); err != nil {
+			return err
+		}
+		_, err = audit.Append(ctx, tx, s.Workspace, audit.Event{Actor: req.Actor, Action: "source-restored", ObjectType: "source", ObjectID: req.SourceID,
+			Details: map[string]any{"reason": req.Reason, "previous_reason": reason}})
+		return err
+	})
+	if err != nil {
+		return fmt.Errorf("restore source: %w", err)
+	}
+	return nil
 }

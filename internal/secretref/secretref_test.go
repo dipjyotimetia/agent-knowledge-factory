@@ -132,6 +132,19 @@ func TestSecretRedacts(t *testing.T) {
 		fmt.Sprint(s), fmt.Sprintf("%v %+v %#v %s %q %x", s, s, s, s, s, s),
 		fmt.Sprintf("%v %+v %#v", holder, holder, holder),
 	}
+	// Verbs a Stringer does not cover print the struct's fields unless
+	// Secret implements fmt.Formatter. The verbs are in a slice so vet does
+	// not reject the deliberately mismatched arguments.
+	verbs := []string{"%d", "%c", "%U", "%o", "%b", "%t", "%e", "%8.3x", "%-10s", "%+d", "%#d", "%p"}
+	nested := struct{ Inner struct{ K Secret } }{struct{ K Secret }{s}}
+	for _, verb := range verbs {
+		for _, v := range []any{s, &s, holder, nested, []Secret{s}, map[string]Secret{"k": s}} {
+			outputs = append(outputs, fmt.Sprintf(verb, v))
+		}
+	}
+	if got := fmt.Sprintf("%d", s); got != redacted {
+		t.Fatalf("%%d = %q, want %q", got, redacted)
+	}
 	for _, v := range []any{s, holder} {
 		raw, err := json.Marshal(v)
 		if err != nil {

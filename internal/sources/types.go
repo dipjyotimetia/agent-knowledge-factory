@@ -26,6 +26,12 @@ var (
 	ErrIdentityChanged = errors.New("source identity changed")
 	// ErrUnknownSource means the source is not registered in this workspace.
 	ErrUnknownSource = errors.New("source is not registered")
+	// ErrOperatorRevoked means an operator denied the whole source. A
+	// successful provider check does not lift it; only Store.Restore does.
+	ErrOperatorRevoked = errors.New("source was revoked by an operator")
+	// ErrNotOperatorRevoked means Store.Restore found no operator denial to
+	// clear.
+	ErrNotOperatorRevoked = errors.New("source is not under an operator revocation")
 	// ErrCheckpointMoved means another run advanced the checkpoint first.
 	ErrCheckpointMoved = errors.New("source checkpoint moved")
 	// ErrNotShareable means the source is not workspace-shareable.

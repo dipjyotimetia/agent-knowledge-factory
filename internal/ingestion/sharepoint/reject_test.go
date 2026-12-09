@@ -120,3 +120,25 @@ func TestSitePagesPastLimitAreNotDropped(t *testing.T) {
 		t.Fatalf("listed %d of %d pages", len(seen), total)
 	}
 }
+
+// A 404 on the site-page listing is not a listing. A full scan that ends on
+// it must not claim it listed everything, or every known page would be
+// inferred deleted.
+func TestSitePagesNotFoundDoesNotListAll(t *testing.T) {
+	f := &graphFixture{handler: func(r *http.Request) (int, string) {
+		if strings.HasSuffix(r.URL.Path, "/pages") {
+			return http.StatusNotFound, `{}`
+		}
+		t.Errorf("unexpected %s", r.URL.Path)
+		return http.StatusNotFound, `{}`
+	}}
+	conn := newFixtureConnector(t, f.serve(t), "site-1", nil)
+	cursor, _ := json.Marshal(map[string]any{"phase": "pages", "full": true})
+	page, err := conn.Discover(t.Context(), ingestion.Scope{}, ingestion.Cursor(cursor), 50)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if page.More || page.ListsAll || len(page.Changes) != 0 {
+		t.Fatalf("page = %+v, want no more and not ListsAll", page)
+	}
+}

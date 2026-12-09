@@ -1,6 +1,9 @@
 package sources_test
 
 import (
+	"errors"
+	"time"
+
 	"context"
 	"strings"
 	"testing"
@@ -476,5 +479,79 @@ func Test31FRetentionRemovesBodiesAndKeepsReceipts(t *testing.T) {
 	before := f.fetchCount("docs/a.md", a)
 	if res, err := s.SyncSource(t.Context(), "kb", "test"); err != nil || res.Snapshots != 0 || f.fetchCount("docs/a.md", a) != before {
 		t.Fatalf("an expired body was fetched again: %+v %v", res, err)
+	}
+}
+
+// An operator's whole-source revocation survives later syncs that the
+// provider still grants. Only an explicit operator restore clears it, and the
+// restore does not allow the source by itself: the next successful check does.
+func TestOperatorRevocationSurvivesSync(t *testing.T) {
+	r := newRig(t)
+	f := newFakeSlack(t)
+	f.add(slackMessage{TS: "1700000001.000100", Text: "keep me"})
+	s := r.syncer([]config.Source{trackedSlack(f, "chat")})
+	mustSync(t, s, "chat")
+	allowed := func() bool {
+		d, err := (sources.Access{DB: r.app, Workspace: r.ws}).Decide(t.Context(), sources.Ref{SourceID: "chat", Location: "slack://C1/1700000001.000100"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return d.Allowed
+	}
+	if !allowed() {
+		t.Fatal("precondition: source not allowed after sync")
+	}
+	if _, err := r.store().Revoke(t.Context(), sources.RevokeRequest{SourceID: "chat", Kind: sources.KindOperator, Reason: "provider-denied", Actor: "ops"}); err == nil {
+		t.Fatal("an operator revocation took a reason reserved for automatic ones")
+	}
+	if _, err := r.store().Revoke(t.Context(), sources.RevokeRequest{SourceID: "chat", Kind: sources.KindOperator, Reason: "operator-revoked", Actor: "ops"}); err != nil {
+		t.Fatal(err)
+	}
+	res, err := s.SyncSource(t.Context(), "chat", "test")
+	if err != nil || res.Outcome != "revoked" || res.Code != "operator-revoked" {
+		t.Fatalf("sync after operator revoke: %+v %v", res, err)
+	}
+	if allowed() {
+		t.Fatal("a sync lifted the operator's revocation")
+	}
+	if n := r.count(`SELECT count(*) FROM source_access_state WHERE workspace_id=$1 AND state='deny' AND reason_code='operator-revoked'`); n != 1 {
+		t.Fatalf("operator deny row changed: %d", n)
+	}
+	// SetAllowTx refuses directly as well.
+	err = r.app.WithWorkspace(t.Context(), r.ws, func(ctx context.Context, tx pgx.Tx) error {
+		return sources.SetAllowTx(ctx, tx, r.ws, "chat", "provider", "ok", time.Now(), time.Now().Add(time.Hour))
+	})
+	if !errors.Is(err, sources.ErrOperatorRevoked) {
+		t.Fatalf("SetAllowTx over an operator deny = %v", err)
+	}
+	// Restore makes the state unknown, which still denies, until a sync proves access.
+	if err := r.store().Restore(t.Context(), sources.RestoreRequest{SourceID: "chat", Reason: "reviewed", Actor: "ops"}); err != nil {
+		t.Fatal(err)
+	}
+	if allowed() {
+		t.Fatal("restore allowed the source without a check")
+	}
+	if err := r.store().Restore(t.Context(), sources.RestoreRequest{SourceID: "chat", Reason: "reviewed", Actor: "ops"}); !errors.Is(err, sources.ErrNotOperatorRevoked) {
+		t.Fatalf("second restore = %v", err)
+	}
+	mustSync(t, s, "chat")
+	if !allowed() {
+		t.Fatal("sync after restore did not allow the source")
+	}
+	if n := r.count(`SELECT count(*) FROM audit_events WHERE workspace_id=$1 AND action='source-restored'`); n != 1 {
+		t.Fatalf("restore audit records = %d", n)
+	}
+	// A provider denial is not operator-held: a later grant lifts it.
+	f.infoError = "channel_not_found"
+	if res, err := s.SyncSource(t.Context(), "chat", "test"); err != nil || res.Outcome != "revoked" {
+		t.Fatalf("provider denial: %+v %v", res, err)
+	}
+	if err := r.store().Restore(t.Context(), sources.RestoreRequest{SourceID: "chat", Reason: "reviewed", Actor: "ops"}); !errors.Is(err, sources.ErrNotOperatorRevoked) {
+		t.Fatalf("restore of a provider denial = %v", err)
+	}
+	f.infoError = ""
+	mustSync(t, s, "chat")
+	if !allowed() {
+		t.Fatal("a provider grant did not lift a provider denial")
 	}
 }

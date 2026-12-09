@@ -58,6 +58,8 @@ func TestDiscoverPinsEtagAndSkipsBinaries(t *testing.T) {
 			_, _ = w.Write([]byte(`{"@odata.type":"#microsoft.graph.sitePage","id":"page-1","title":"Daily limit","eTag":"\"{EEEEEEEE-EEEE-EEEE-EEEE-EEEEEEEEEEEE},3\"","canvasLayout":{"horizontalSections":[{"layout":"oneColumn","columns":[{"webparts":[{"@odata.type":"#microsoft.graph.textWebPart","innerHtml":"<p>The daily limit is 500 AUD.</p><script>alert(1)</script>"}]}]}]}}`))
 		case strings.HasSuffix(r.URL.Path, "/pages"):
 			_, _ = w.Write([]byte(`{"value":[{"id":"page-1","name":"Daily-limit.aspx","title":"Daily limit","eTag":"\"{EEEEEEEE-EEEE-EEEE-EEEE-EEEEEEEEEEEE},3\"","lastModifiedDateTime":"2026-11-02T00:00:00Z","webUrl":"https://contoso.sharepoint.com/sites/policies/SitePages/Daily-limit.aspx","pageLayout":"article","publishingState":{"level":"published","versionId":"1.0"}}]}`))
+		case r.URL.Path == "/v1.0/sites/site-1":
+			_, _ = w.Write([]byte(`{"id":"site-1"}`))
 		default:
 			t.Errorf("unexpected %s", r.URL.Path)
 			http.NotFound(w, r)

@@ -206,3 +206,47 @@ func contextCancelled(t *testing.T) (ctx context.Context, cancel context.CancelF
 	cancel()
 	return ctx, cancel
 }
+
+// A configured site id needs no lookup to list content, but the permission
+// check still asks Graph for the site: a token alone proves nothing, and a
+// failed site read follows the same classification as a host+path lookup.
+func TestPermissionsWithConfiguredSiteProbesGraph(t *testing.T) {
+	cases := []struct {
+		name     string
+		status   int
+		wantErr  error
+		wantStat ingestion.PermissionStatus
+	}{
+		{"granted", http.StatusOK, nil, ingestion.PermissionGranted},
+		{"forbidden", http.StatusForbidden, ingestion.ErrUnauthorized, ""},
+		{"not found", http.StatusNotFound, nil, ingestion.PermissionUnknown},
+		{"server error", http.StatusInternalServerError, nil, ingestion.PermissionUnknown},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			var siteReads int
+			f := &graphFixture{handler: func(r *http.Request) (int, string) {
+				if r.URL.Path == "/v1.0/sites/site-1" {
+					siteReads++
+					return tc.status, `{"id":"site-1"}`
+				}
+				t.Errorf("unexpected %s", r.URL.Path)
+				return http.StatusNotFound, `{}`
+			}}
+			c := newFixtureConnector(t, f.serve(t), "site-1", nil)
+			state, err := c.Permissions(t.Context(), ingestion.SourceRef{SourceID: "sp"})
+			if siteReads != 1 {
+				t.Fatalf("site reads = %d, want 1", siteReads)
+			}
+			if tc.wantErr != nil {
+				if !errors.Is(err, tc.wantErr) {
+					t.Fatalf("err = %v, want %v", err, tc.wantErr)
+				}
+				return
+			}
+			if err != nil || state.Status != tc.wantStat {
+				t.Fatalf("state %+v err %v, want %s", state, err, tc.wantStat)
+			}
+		})
+	}
+}

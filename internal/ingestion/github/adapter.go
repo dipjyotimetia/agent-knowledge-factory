@@ -402,7 +402,7 @@ func (a *Adapter) classify(path string) string {
 	best := "secondary"
 	bestLen := -1
 	for prefix, class := range a.Allow.ClassByPrefix {
-		if strings.HasPrefix(path, prefix) && len(prefix) > bestLen {
+		if PathUnder(path, prefix) && len(prefix) > bestLen {
 			best = class
 			bestLen = len(prefix)
 		}
@@ -600,11 +600,26 @@ func isHexSHA(rev string) bool {
 
 func hasPrefix(prefixes []string, path string) bool {
 	for _, prefix := range prefixes {
-		if prefix != "" && strings.HasPrefix(path, prefix) {
+		if PathUnder(path, prefix) {
 			return true
 		}
 	}
 	return false
+}
+
+// PathUnder reports whether a repository path is covered by an allow-path
+// prefix on a segment boundary: the path equals the prefix, or the prefix
+// ends with "/" and starts the path, or the path continues the prefix with
+// "/". So "docs" covers "docs" and "docs/a.md" but not "docs-internal/a.md".
+// An empty prefix covers nothing.
+func PathUnder(path, prefix string) bool {
+	if prefix == "" || path == "" {
+		return false
+	}
+	if dir, ok := strings.CutSuffix(prefix, "/"); ok {
+		return path == dir || strings.HasPrefix(path, prefix)
+	}
+	return path == prefix || strings.HasPrefix(path, prefix+"/")
 }
 
 func escapePath(path string) string {

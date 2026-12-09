@@ -15,6 +15,7 @@ import (
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/audit"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/config"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/ingestion"
+	"github.com/dipjyotimetia/agent-knowledge-factory/internal/ingestion/github"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/storage/postgres"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
@@ -396,7 +397,7 @@ func Resolve(resource string, conns []Connection, known func(sourceID, location 
 				continue
 			}
 			for _, prefix := range c.Scope.AllowPaths {
-				if prefix != "" && strings.HasPrefix(path, prefix) {
+				if github.PathUnder(path, prefix) {
 					return Ref{SourceID: c.SourceID, Location: location, Version: rev}, true, nil
 				}
 			}
@@ -419,16 +420,50 @@ func Resolve(resource string, conns []Connection, known func(sourceID, location 
 				return Ref{SourceID: c.SourceID, Location: location}, true, nil
 			}
 		case ProviderSharePoint:
-			if len(c.Scope.Roots) == 0 || !strings.HasPrefix(location, "sharepoint://") {
-				continue
+			ok, err := sharePointOwns(c, location, known)
+			if err != nil {
+				return Ref{}, false, err
 			}
-			site := c.Scope.Roots[0]
-			if site != "" && (strings.Contains(location, "/"+site+"/") || strings.HasSuffix(location, "/"+site)) {
+			if ok {
 				return Ref{SourceID: c.SourceID, Location: location}, true, nil
 			}
 		}
 	}
 	return Ref{}, false, nil
+}
+
+// sharePointOwns reports whether a SharePoint location belongs to a source.
+// The connector writes two shapes: sharepoint://sites/<site>/pages/<page> and
+// sharepoint://drives/<drive>/items/<item>. A page of the configured site id
+// and an item of a configured drive id resolve from the scope alone. A site
+// named by host and path, or a drive discovered from the site, has ids the
+// scope does not hold, so those resolve only when the source's own sync has
+// stored the object. Any other shape, or a foreign site or drive, does not
+// resolve.
+func sharePointOwns(c Connection, location string, known func(sourceID, location string) (bool, error)) (bool, error) {
+	if len(c.Scope.Roots) == 0 {
+		return false, nil
+	}
+	parts := strings.Split(strings.TrimPrefix(location, "sharepoint://"), "/")
+	if len(parts) != 4 || parts[1] == "" || parts[3] == "" {
+		return false, nil
+	}
+	switch {
+	case parts[0] == "sites" && parts[2] == "pages":
+		if parts[1] == c.Scope.Roots[0] {
+			return true, nil
+		}
+	case parts[0] == "drives" && parts[2] == "items":
+		if slices.Contains(c.Scope.Roots[1:], parts[1]) {
+			return true, nil
+		}
+	default:
+		return false, nil
+	}
+	if known == nil {
+		return false, nil
+	}
+	return known(c.SourceID, location)
 }
 
 // objectExists reports whether a source object is registered in the

@@ -275,3 +275,42 @@ func TestRateLimitWithoutRetryAfterBacksOff(t *testing.T) {
 		t.Fatalf("waits = %v, want one positive backoff", waits)
 	}
 }
+
+// An allow path matches on a segment boundary: "contracts" covers
+// "contracts/x" and not "contracts-internal/x".
+func TestPathUnderMatchesOnSegmentBoundary(t *testing.T) {
+	cases := []struct {
+		path, prefix string
+		want         bool
+	}{
+		{"docs", "docs", true},
+		{"docs/a.md", "docs", true},
+		{"docs/a.md", "docs/", true},
+		{"docs", "docs/", true},
+		{"docs-internal/a.md", "docs", false},
+		{"docsx", "docs", false},
+		{"docs-internal/a.md", "docs/", false},
+		{"policy.md", "policy.md", true},
+		{"policy.md.bak", "policy.md", false},
+		{"docs/a.md", "", false},
+		{"", "docs", false},
+	}
+	for _, tc := range cases {
+		if got := github.PathUnder(tc.path, tc.prefix); got != tc.want {
+			t.Errorf("PathUnder(%q, %q) = %v, want %v", tc.path, tc.prefix, got, tc.want)
+		}
+	}
+	var hits atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { hits.Add(1) }))
+	t.Cleanup(srv.Close)
+	host := strings.TrimPrefix(srv.URL, "http://")
+	adapter := github.New(github.Allowlist{Hosts: []string{host}, Owner: "o", Repo: "r", PathPrefixes: []string{"contracts"}}, pin)
+	adapter.BaseURL = srv.URL
+	adapter.HTTP = &http.Client{CheckRedirect: adapter.HTTP.CheckRedirect}
+	if _, err := adapter.Fetch(context.Background(), "contracts-internal/secret.md", pin, ""); !errorsIsAllow(err) {
+		t.Fatalf("sibling directory fetched: %v", err)
+	}
+	if hits.Load() != 0 {
+		t.Fatalf("sibling directory hit the network %d times", hits.Load())
+	}
+}

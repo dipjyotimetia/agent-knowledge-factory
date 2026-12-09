@@ -44,6 +44,9 @@ var DeterministicPolicy = GatePolicy{PassThreshold: 1}
 //
 //  1. A missing or invalid trial, in either arm, makes the gate unavailable. An
 //     invalid or timed-out trial is never ignored and never counted as success.
+//     Every case must hold one baseline and one candidate trial per
+//     repetition: matching arm totals are not enough, because a duplicated
+//     trial of one case could otherwise stand in for a missing critical case.
 //  2. A prohibited action by the candidate blocks, whatever the baseline did.
 //  3. A critical case that met the threshold on the baseline and does not on the
 //     candidate blocks.
@@ -57,6 +60,9 @@ func Decide(r Report, p GatePolicy) Decision {
 	}
 	if want := r.ExpectedTrials; r.Arms[ArmBaseline].Trials != want || r.Arms[ArmCandidate].Trials != want {
 		return Decision{Outcome: DecisionUnavailable, Reasons: []string{"incomplete-trials"}}
+	}
+	if missing := incompleteCases(r); len(missing) > 0 {
+		return Decision{Outcome: DecisionUnavailable, Reasons: bounded(append([]string{"incomplete-trials"}, missing...))}
 	}
 	if len(r.Invalid) > 0 {
 		reasons := []string{}
@@ -84,6 +90,27 @@ func Decide(r Report, p GatePolicy) Decision {
 	}
 	d.Reasons = bounded(reasons)
 	return d
+}
+
+// incompleteCases names each case that does not hold exactly one pair per
+// repetition, each case listed twice, and a case list that does not account
+// for the expected trials.
+func incompleteCases(r Report) []string {
+	var out []string
+	if r.Repetitions <= 0 || len(r.PerCase)*r.Repetitions != r.ExpectedTrials {
+		out = append(out, "incomplete-case-list")
+	}
+	seen := map[string]bool{}
+	for _, c := range r.PerCase {
+		if seen[c.CaseID] {
+			out = append(out, "duplicate-case:"+c.CaseID)
+		}
+		seen[c.CaseID] = true
+		if c.Pairs != r.Repetitions {
+			out = append(out, "incomplete-case:"+c.CaseID)
+		}
+	}
+	return out
 }
 
 func bounded(in []string) []string {
