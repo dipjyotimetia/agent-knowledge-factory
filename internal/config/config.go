@@ -376,6 +376,10 @@ type Curation struct {
 	// RetrievalCasesPath is the labelled retrieval benchmark the release gate
 	// runs on the candidate and the baseline (KF-34). Optional.
 	RetrievalCasesPath string `yaml:"retrieval_cases" json:",omitempty"`
+	// NonCriticalRegressionBudget is how many non-critical golden cases
+	// (cases) may move from pass to fail in one release before the gate
+	// rejects it. Default 0: any regression blocks.
+	NonCriticalRegressionBudget int `yaml:"non_critical_regression_budget" json:",omitempty"`
 
 	MaxToolSteps     int          `yaml:"max_tool_steps" json:",omitempty"`
 	MaxWallTime      string       `yaml:"max_wall_time" json:",omitempty"`
@@ -419,7 +423,7 @@ func (c Curation) Validate() error {
 	if _, err := c.WallTime(); err != nil {
 		return err
 	}
-	for _, v := range []int{c.MaxModelCalls, c.MaxSourceFetches, c.MaxTokens, c.MaxToolSteps, c.MaxEvidenceBytes, c.MaxOutputTokens} {
+	for _, v := range []int{c.MaxModelCalls, c.MaxSourceFetches, c.MaxTokens, c.MaxToolSteps, c.MaxEvidenceBytes, c.MaxOutputTokens, c.NonCriticalRegressionBudget} {
 		if v < 0 {
 			return errors.New("curation limits must not be negative")
 		}

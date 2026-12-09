@@ -96,6 +96,11 @@ func (s *Service) dataset() (string, []evaluations.Case, error) {
 	if err != nil {
 		return "", nil, err
 	}
+	if s.NonCriticalRegressionBudget > 0 {
+		// A budget changes what passes, so it is part of what a receipt was
+		// evaluated against. The default (0) leaves the digest unchanged.
+		raw = fmt.Appendf(raw, "non-critical-regression-budget:%d", s.NonCriticalRegressionBudget)
+	}
 	if s.RetrievalCasesPath != "" {
 		// The benchmark is part of what a receipt was evaluated against.
 		extra, err := os.ReadFile(s.RetrievalCasesPath) // #nosec G304 -- operator configuration, not request input
@@ -364,7 +369,7 @@ func (s *Service) evaluate(ctx context.Context, op operation, proposal string, b
 			return reject(reason)
 		}
 	}
-	if ((base.ReleaseID == "" || sha == base.SHA) && receipt.After.CriticalFailures > 0) || regressed(receipt.Before, receipt.After) {
+	if ((base.ReleaseID == "" || sha == base.SHA) && receipt.After.CriticalFailures > 0) || evaluations.Regressed(receipt.Before, receipt.After, s.NonCriticalRegressionBudget) {
 		return reject("critical-retrieval")
 	}
 	// The execution replay is a separate phase after retrieval: the same
@@ -509,21 +514,6 @@ func (a *arm) note(res retrieval.SearchResponse) {
 			a.degraded = true
 		}
 	}
-}
-
-func regressed(before, after evaluations.Report) bool {
-	passed := map[string]bool{}
-	for _, r := range before.Results {
-		if r.Critical && r.Passed {
-			passed[r.ID] = true
-		}
-	}
-	for _, r := range after.Results {
-		if passed[r.ID] && !r.Passed {
-			return true
-		}
-	}
-	return false
 }
 
 func materialize(files map[string]string) (string, error) {

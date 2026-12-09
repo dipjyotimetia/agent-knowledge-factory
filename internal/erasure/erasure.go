@@ -84,11 +84,22 @@ type Report struct {
 	Counts       map[string]int64 `json:"counts"`
 	// Quoting are items in retained releases that still quote the target.
 	Quoting []Quote `json:"quoting"`
-	// ReviewRecords counts review rows (proposals, gaps, curator decisions)
-	// that contain a term. They are kept as the review record and listed so a
-	// human can decide on them.
+	// ReviewRecords counts review and derived rows (proposals, gaps, curator
+	// decisions, claim conflicts, learning and procedure candidates, feedback
+	// classification notes) that contain a term. They are kept as the review
+	// record and listed so a human can decide on them.
 	ReviewRecords map[string]int64 `json:"review_records,omitempty"`
+	// Notice says what erasure cannot remove by itself. It holds no value.
+	Notice string `json:"notice,omitempty"`
 }
+
+// ServedNotice is the report notice of a term erasure whose target is still
+// quoted by an active item. Search serves Git content, so lexical search keeps
+// returning the text until a Git change that removes it is published. The
+// erased section digests stay in the ledger, and the re-embed pass never sends
+// them to an embedding provider again.
+const ServedNotice = "the active release still quotes the term: search serves that text until a Git change that removes it is published; " +
+	"its section embeddings are deleted and will not be recreated"
 
 // targets are the row keys an erasure touched, by table. Ids and digests only.
 type targets map[string][]string
@@ -250,6 +261,10 @@ func eraseTerm(ctx context.Context, tx pgx.Tx, ws, term string, found targets, r
 			match("s.active_revision") + ` OR ` + match("coalesce(s.check_ref,'')") + ` OR EXISTS (SELECT 1 FROM experience_events e
 			WHERE (e.workspace_id, e.actor_id, e.run_id)=(s.workspace_id, s.actor_id, s.run_id) AND (` + eventMatch("e") + `)))`},
 		{"embeddings", `SELECT DISTINCT body_digest FROM knowledge_sections WHERE workspace_id=$1 AND ` + match("body")},
+		// Claims are derived from served knowledge and rebuilt by the next
+		// governance scan, so a matching row is deleted rather than kept.
+		{"knowledge_claims", `SELECT release_id::text||':'||id::text FROM knowledge_claims WHERE workspace_id=$1 AND (` +
+			match("entity") + ` OR ` + match("normalized_value") + `)`},
 	}
 	for _, q := range queries {
 		if _, err := collect(ctx, tx, found, q.table, q.sql, ws, term); err != nil {
@@ -266,11 +281,23 @@ func eraseTerm(ctx context.Context, tx pgx.Tx, ws, term string, found targets, r
 		return err
 	}
 	rep.Quoting = quotes
+	for _, q := range quotes {
+		if q.Active {
+			rep.Notice = ServedNotice
+			break
+		}
+	}
 	rep.ReviewRecords = map[string]int64{}
 	for table, sql := range map[string]string{
 		"proposals":         `SELECT count(*) FROM proposals WHERE workspace_id=$1 AND (` + match("diff") + ` OR ` + match("edits::text") + `)`,
 		"gap_reports":       `SELECT count(*) FROM gap_reports WHERE workspace_id=$1 AND (` + match("summary") + ` OR ` + match("observed") + ` OR ` + match("expected") + `)`,
 		"curator_decisions": `SELECT count(*) FROM curator_decisions WHERE workspace_id=$1 AND (` + match("summary") + ` OR ` + match("claims::text") + `)`,
+		"claim_conflicts":   `SELECT count(*) FROM claim_conflicts WHERE workspace_id=$1 AND ` + match("entity"),
+		"learning_candidates": `SELECT count(*) FROM learning_candidates WHERE workspace_id=$1 AND (` + match("entity") + ` OR ` +
+			match("coalesce(dismiss_note,'')") + `)`,
+		"procedure_candidates": `SELECT count(*) FROM procedure_candidates WHERE workspace_id=$1 AND (` + match("steps::text") + ` OR ` +
+			match("array_to_string(entities, chr(31))") + `)`,
+		"feedback_classifications": `SELECT count(*) FROM feedback_classifications WHERE workspace_id=$1 AND note<>'' AND ` + match("note"),
 	} {
 		var n int64
 		if err := tx.QueryRow(ctx, sql, ws, term).Scan(&n); err != nil {
@@ -340,6 +367,7 @@ func purge(ctx context.Context, tx pgx.Tx, ws string, found targets, counts map[
 		// UPDATE it. The run summaries are reduced again after this loop.
 		{"experience_events", `UPDATE experience_events SET correction_text=NULL, attributes='{}'::jsonb
 			WHERE workspace_id=$1 AND id::text = ANY($2::text[]) AND (correction_text IS NOT NULL OR attributes<>'{}'::jsonb)`},
+		{"knowledge_claims", `DELETE FROM knowledge_claims WHERE workspace_id=$1 AND release_id::text||':'||id::text = ANY($2::text[])`},
 	}
 	for _, s := range statements {
 		keys := found[s.table]

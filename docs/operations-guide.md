@@ -418,7 +418,8 @@ File: path in `AKF_CONFIG`. Sample: `examples/banking/config.yaml`.
 | `curation.model.allow_personal_data` | Send personal data to the model. Off masks it in prompts and the client refuses a prompt that still holds it. See [security](security.md#personal-data-and-provider-egress) | `false` |
 | `embeddings.allowed_hosts` | Hosts the embedding base URL may name. Same rules as the model list | empty (warning outside dev) |
 | `embeddings.allow_personal_data` | Send personal data to the embedding provider. Off sends the redacted view | `false` |
-| `curation.cases` | Required publication retrieval suite. `kfactory eval` uses it by default. | empty |
+| `curation.cases` | Required publication retrieval suite. `kfactory eval` uses it by default. Only `documentation-gap` cases are scored by the gate; the file needs at least 10 of them, 3 critical. See [Evaluation](evaluation.md#the-release-gate-suite) | empty |
+| `curation.non_critical_regression_budget` | How many non-critical `curation.cases` may move from pass to fail in one release before the gate rejects it (`critical-retrieval`). A critical regression always rejects. Joins the dataset digest when above 0 | 0 |
 | `curation.retrieval_cases` | Optional labelled retrieval benchmark (KF-34). The release gate scores the baseline and the candidate on it with one ranking configuration and rejects a held-out regression or any forbidden result. Joins the dataset digest. | empty |
 | `curation.max_investigations` | Workspace slots for running attempts. Attempts in review or parked do not take a slot. | 4 |
 | `curation.review_reminder` | Go duration until a review reminder is recorded. | `168h` |

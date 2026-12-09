@@ -95,7 +95,8 @@ func NewPublication(cfg config.Config, db *postgres.DB, knowledge *index.Service
 		Identity:  publish.Identity{Repository: strings.ToLower(forge.Owner + "/" + forge.Repo), Installation: forge.Installation, Branch: branch},
 		CasesPath: cfg.Curation.CasesPath, PolicyDigest: policyDigest, EnforceSources: true,
 		Retrieval: engine, RetrievalCasesPath: cfg.Curation.RetrievalCasesPath,
-		NotifyReleases: cfg.Notifications.Enabled(),
+		NonCriticalRegressionBudget: cfg.Curation.NonCriticalRegressionBudget,
+		NotifyReleases:              cfg.Notifications.Enabled(),
 		Sources: func(ctx context.Context) (publication.EvidenceSet, error) {
 			values, err := workflows.EvidenceFromConfig(ctx, cfg, lookup)
 			return publication.EvidenceSet(values), err

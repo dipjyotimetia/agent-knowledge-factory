@@ -22,7 +22,12 @@ kfactory publication status --config <config>
 ```
 
 Note `generation`, `mode`, `active_sha`, `last_safe_release`, `head_sha`,
-`quarantine` lines and `pending_operations`.
+`quarantine` lines and `pending_operations`. The `rollback_target` lines list
+up to 20 retained releases of the configured repository, newest first, that
+passed the gate, are not pruned and are not under an open quarantine, marked
+`active` or `last-safe` where they are. These are the SHAs `--sha` can name.
+Rollback still revalidates the target (ancestor of the head, withdrawals,
+sources) and refuses it with a stable code.
 
 ## 1. Stop the bleeding: hold
 
