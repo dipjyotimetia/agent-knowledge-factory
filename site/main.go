@@ -105,7 +105,7 @@ type page struct {
 	Description string
 	Minutes     int
 	TOC         []heading
-	Body        template.HTML
+	Body        []byte // rendered Markdown, spliced in at bodySlot
 	HasMermaid  bool
 	Prev, Next  *page
 }
@@ -199,20 +199,28 @@ func build(c config) error {
 	if err := os.RemoveAll(c.out); err != nil {
 		return err
 	}
+	if err := os.MkdirAll(c.out, 0o750); err != nil {
+		return err
+	}
+	w, err := os.OpenRoot(c.out)
+	if err != nil {
+		return err
+	}
+	defer w.Close()
 	nav := navigation(pages)
 	year := time.Now().UTC().Year()
 	for _, p := range pages {
 		data := map[string]any{"Page": p, "Nav": nav, "Year": year, "RepoURL": r.repoURL, "Branch": r.branch}
-		if err := writeTemplate(tpl, "page.html", filepath.Join(c.out, filepath.FromSlash(p.Out)), data); err != nil {
+		if err := writeTemplate(w, tpl, "page.html", p.Out, data, p.Body); err != nil {
 			return err
 		}
 	}
 	index := &page{Out: "index.html", Title: "Agent Knowledge Factory"}
 	data := map[string]any{"Page": index, "Nav": nav, "Year": year, "RepoURL": r.repoURL, "Branch": r.branch}
-	if err := writeTemplate(tpl, "index.html", filepath.Join(c.out, "index.html"), data); err != nil {
+	if err := writeTemplate(w, tpl, "index.html", index.Out, data, nil); err != nil {
 		return err
 	}
-	if err := copyAssets(c.out); err != nil {
+	if err := copyAssets(w); err != nil {
 		return err
 	}
 	for _, f := range copied {
@@ -220,12 +228,12 @@ func build(c config) error {
 		if err != nil {
 			return err
 		}
-		if err := writeFile(filepath.Join(c.out, filepath.FromSlash(f)), b); err != nil {
+		if err := writeFile(w, f, b); err != nil {
 			return err
 		}
 	}
 	// GitHub Pages: serve files as they are, without Jekyll.
-	if err := writeFile(filepath.Join(c.out, ".nojekyll"), nil); err != nil {
+	if err := writeFile(w, ".nojekyll", nil); err != nil {
 		return err
 	}
 	log.Printf("wrote %d pages to %s", len(pages)+1, c.out)
@@ -281,22 +289,41 @@ func relLink(from, to string) string {
 	return up + to
 }
 
-func writeTemplate(tpl *template.Template, name, dst string, data any) error {
+// bodySlot is the element in page.html that the rendered Markdown replaces.
+// The body is spliced into the executed template rather than passed through
+// html/template as trusted HTML: it is goldmark's output for first-party
+// documents, with raw HTML in the Markdown dropped.
+const bodySlot = `<div class="prose" data-body></div>`
+
+func writeTemplate(w *os.Root, tpl *template.Template, name, dst string, data any, body []byte) error {
 	var buf bytes.Buffer
 	if err := tpl.ExecuteTemplate(&buf, name, data); err != nil {
 		return fmt.Errorf("%s: %w", dst, err)
 	}
-	return writeFile(dst, buf.Bytes())
-}
-
-func writeFile(dst string, b []byte) error {
-	if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
-		return err
+	out := buf.Bytes()
+	if body != nil {
+		if bytes.Count(out, []byte(bodySlot)) != 1 {
+			return fmt.Errorf("%s: template must contain the body slot exactly once", dst)
+		}
+		slot := []byte(bodySlot)
+		filled := append(append([]byte(`<div class="prose">`+"\n"), body...), "</div>"...)
+		out = bytes.Replace(out, slot, filled, 1)
 	}
-	return os.WriteFile(dst, b, 0o644)
+	return writeFile(w, dst, out)
 }
 
-func copyAssets(out string) error {
+// writeFile writes a site-relative, slash-separated path inside the output
+// root. os.Root refuses a path that escapes it.
+func writeFile(w *os.Root, dst string, b []byte) error {
+	if dir := path.Dir(dst); dir != "." {
+		if err := w.MkdirAll(dir, 0o750); err != nil {
+			return err
+		}
+	}
+	return w.WriteFile(dst, b, 0o600)
+}
+
+func copyAssets(w *os.Root) error {
 	return fs.WalkDir(assetFS, "assets", func(p string, d fs.DirEntry, err error) error {
 		if err != nil || d.IsDir() {
 			return err
@@ -305,7 +332,7 @@ func copyAssets(out string) error {
 		if err != nil {
 			return err
 		}
-		return writeFile(filepath.Join(out, filepath.FromSlash(p)), b)
+		return writeFile(w, p, b)
 	})
 }
 
@@ -390,7 +417,7 @@ func (r *renderer) render(p *page, raw []byte) error {
 	}
 	html = strings.ReplaceAll(html, "<table>", `<div class="table-wrap"><table>`)
 	html = strings.ReplaceAll(html, "</table>", "</table></div>")
-	p.Body = template.HTML(html) // goldmark output of first-party docs; raw HTML is dropped.
+	p.Body = []byte(html)
 	words := len(wordRE.FindAll(raw, -1))
 	p.Minutes = max(1, (words+229)/230)
 	return nil
