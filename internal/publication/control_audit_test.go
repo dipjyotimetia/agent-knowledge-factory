@@ -188,6 +188,22 @@ func Test25GRuntimeRoleCannotControlPublication(t *testing.T) {
 	if err := run(`UPDATE publication_control_events SET actor='x' WHERE workspace_id=$1`); pgCode(err) != "42501" {
 		t.Fatalf("runtime role rewrote the event log: %v", err)
 	}
+	// While held it cannot move the active release or re-enable retrieval
+	// (migration 009), even without lifting the hold.
+	for name, statement := range map[string]string{
+		"cleared the active release":    `UPDATE workspaces SET active_release_id=NULL,active_publication_receipt_id=NULL WHERE id=$1`,
+		"rewrote the last safe release": `UPDATE workspaces SET last_safe_release_id=gen_random_uuid() WHERE id=$1`,
+	} {
+		if err := run(statement); pgCode(err) != "42501" {
+			t.Fatalf("runtime role %s under a hold: %v", name, err)
+		}
+	}
+	if err := run(`UPDATE workspaces SET retrieval_unavailable=true WHERE id=$1`); err != nil {
+		t.Fatalf("runtime role could not disable retrieval: %v", err)
+	}
+	if err := run(`UPDATE workspaces SET retrieval_unavailable=false WHERE id=$1`); pgCode(err) != "42501" {
+		t.Fatalf("runtime role re-enabled retrieval under a hold: %v", err)
+	}
 	// It may still place a hold, which only restricts publication.
 	if err := run(`UPDATE workspaces SET publication_hold=true WHERE id=$1`); err != nil {
 		t.Fatalf("runtime role could not hold: %v", err)

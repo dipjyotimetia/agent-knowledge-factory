@@ -132,3 +132,34 @@ func TestOversizedFilesAreErrorsNotTruncatedReads(t *testing.T) {
 		t.Fatalf("oversized SKILL.md: valid=%v name=%q diags=%s", skill.Valid(), skill.Name, diagnostics(skill))
 	}
 }
+
+// LoadTree skips dot-prefixed directories, as okf.Load does, so a SKILL.md
+// under .archive or .github is never indexed or served.
+func TestLoadTreeSkipsDotDirectories(t *testing.T) {
+	root := filepath.Join(t.TempDir(), ".root-may-be-dotted")
+	write := func(dir, name string) {
+		t.Helper()
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		body := "---\nname: " + name + "\ndescription: A skill.\n---\n\nSteps.\n"
+		if err := os.WriteFile(filepath.Join(dir, "SKILL.md"), []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write(filepath.Join(root, "skills", "kept"), "kept")
+	write(filepath.Join(root, ".archive", "old"), "old")
+	write(filepath.Join(root, ".github", "skills", "ci"), "ci")
+	write(filepath.Join(root, "skills", ".hidden"), "hidden")
+	loaded, err := skills.LoadTree(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(loaded) != 1 || loaded[0].Name != "kept" {
+		names := []string{}
+		for _, s := range loaded {
+			names = append(names, s.Name)
+		}
+		t.Fatalf("loaded %v, want only kept", names)
+	}
+}

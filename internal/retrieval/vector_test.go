@@ -224,6 +224,18 @@ func Test34EVectorUnavailableFallsBackOrFailsStrictly(t *testing.T) {
 	if err != nil || len(res.Results) != 0 || !contains(res.Warnings, "query-withheld") || ready.calls != before || strings.Contains(ready.sent(), "rotation") {
 		t.Fatalf("a secret-bearing query: %+v calls %d->%d %v", res, before, ready.calls, err)
 	}
+	// A query that holds personal data is answered lexically but never sent to
+	// the provider, since the query log redacts it.
+	before = ready.calls
+	res, err = vectorEngine(ready, "policy-v1", false).Search(ctx, src, retrieval.SearchRequest{Query: "rotation for jane.doe@example.com"})
+	if err != nil || !contains(res.Warnings, "vector-unavailable:query-withheld") || ready.calls != before || strings.Contains(ready.sent(), "jane.doe") {
+		t.Fatalf("a PII-bearing query: %+v calls %d->%d %v", res, before, ready.calls, err)
+	}
+	strictPII := vectorEngine(ready, "policy-v1", true)
+	var ve *retrieval.VectorError
+	if _, err := strictPII.Search(ctx, src, retrieval.SearchRequest{Query: "rotation for jane.doe@example.com"}); !errors.As(err, &ve) || ve.Reason != "query-withheld" || ready.calls != before {
+		t.Fatalf("a PII-bearing query in strict mode: %v calls %d->%d", err, before, ready.calls)
+	}
 	// A provider that fails while embedding the corpus changes nothing.
 	failing.spec.Version = "v9"
 	if _, _, err := vectorEngine(failing, "policy-v1", false).EmbedPending(ctx, src, 100); !errors.Is(err, retrieval.ErrVectorUnavailable) {

@@ -407,10 +407,6 @@ func (c *Control) Rollback(ctx context.Context, req ControlRequest) (ControlResu
 	if before.sha == req.SHA {
 		return ControlResult{}, &TargetError{Code: "already-active"}
 	}
-	plan, err := c.prepareTarget(ctx, req.SHA, held, nil)
-	if err != nil {
-		return ControlResult{}, err
-	}
 	var pending []quarantineRecord
 	if req.QuarantinePrevious && before.sha != "" {
 		// The quarantined content is what the previous release introduced
@@ -426,6 +422,13 @@ func (c *Control) Rollback(ctx context.Context, req ControlRequest) (ControlResu
 		}
 		digests, _ := c.svc.quarantineDigests(ctx, before.sha, reference)
 		pending = append(pending, quarantineRecord{id: uuid.NewString(), sha: before.sha, digests: digests})
+	}
+	// The target is revalidated with the quarantine about to be recorded, as
+	// Quarantine does: switchTx checks only quarantined commits, so a target
+	// that carries the newly denied content must be refused here.
+	plan, err := c.prepareTarget(ctx, req.SHA, held, pending)
+	if err != nil {
+		return ControlResult{}, err
 	}
 	var res ControlResult
 	err = c.svc.DB.WithWorkspace(ctx, c.svc.Workspace, func(ctx context.Context, tx pgx.Tx) error {

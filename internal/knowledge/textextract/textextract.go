@@ -42,7 +42,10 @@ func reject(reason string) error { return &RejectedError{Reason: reason} }
 
 var docxName = regexp.MustCompile(`^word/(document|header[0-9]*|footer[0-9]*)\.xml$`)
 
-// HTML renders page HTML as text. script and style contents are dropped. The
+// HTML renders page HTML as text. script and style contents and comments are
+// dropped; an unterminated comment runs to the end of the document, as in a
+// browser. A '<' that cannot open a tag ("1 < 2") or has no '>' after it is
+// kept as text. The
 // result is capped at limit bytes.
 func HTML(raw string, limit int) (string, error) {
 	if limit <= 0 {
@@ -54,11 +57,41 @@ func HTML(raw string, limit int) (string, error) {
 	var b strings.Builder
 	i := 0
 	skip := ""
+	// unclosed is set once no '>' follows: every later '<' is literal text,
+	// and the search is not repeated for each one.
+	unclosed := false
 	for i < len(raw) && b.Len() < limit {
 		if raw[i] == '<' {
-			end := strings.IndexByte(raw[i:], '>')
+			if skip == "" && strings.HasPrefix(raw[i:], "<!--") {
+				// A comment ends at the first "-->", not at the first '>'.
+				// Searching from "--" lets "<!-->" close at once, as in a
+				// browser.
+				end := strings.Index(raw[i+2:], "-->")
+				if end < 0 {
+					break
+				}
+				i += 2 + end + 3
+				continue
+			}
+			end := -1
+			if skip == "" && !tagStart(raw[i+1:]) {
+				// As in a browser, "<" not followed by a letter, '/', '!' or
+				// '?' starts no tag ("1 < 2").
+				b.WriteByte('<')
+				i++
+				continue
+			}
+			if !unclosed {
+				end = strings.IndexByte(raw[i:], '>')
+				unclosed = end < 0
+			}
 			if end < 0 {
-				break
+				if skip != "" {
+					break
+				}
+				b.WriteByte('<')
+				i++
+				continue
 			}
 			// Fold only the tag: strings.ToLower on the whole document
 			// changes byte lengths (for example U+0130), so offsets into
@@ -103,6 +136,16 @@ func HTML(raw string, limit int) (string, error) {
 		return "", reject("empty page")
 	}
 	return text, nil
+}
+
+// tagStart reports whether the bytes after a '<' can open a tag, comment or
+// declaration.
+func tagStart(s string) bool {
+	if s == "" {
+		return false
+	}
+	c := s[0]
+	return ('a' <= c && c <= 'z') || ('A' <= c && c <= 'Z') || c == '/' || c == '!' || c == '?'
 }
 
 func asciiLower(s string) string {

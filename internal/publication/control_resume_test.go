@@ -368,3 +368,43 @@ func TestRollbackQuarantinePreviousAcrossTwoReleases(t *testing.T) {
 		t.Fatalf("final %+v, want %s", final, head)
 	}
 }
+
+// A rollback that quarantines the previous release revalidates the target with
+// that quarantine applied: a target carrying the content the quarantine denies
+// is refused, and nothing is quarantined or switched.
+func TestRollbackQuarantinePreviousRefusesTargetCarryingDeniedContent(t *testing.T) {
+	f := newControlFixture(t)
+	ctx := t.Context()
+	r1 := f.base
+	r2 := f.publish(t, blueAlpha) // R2: alpha blue
+	// Roll back to R1, then resume onto R3, which restores R1's alpha. R3 is
+	// grounded against R1, so it publishes.
+	if _, err := f.control.Rollback(ctx, f.req(r2.Generation, "maintenance", r1.SHA)); err != nil {
+		t.Fatal(err)
+	}
+	r3sha := f.commit(restoreAlpha)
+	if _, err := f.control.Resume(ctx, f.req(f.baseline(t).Generation, "remediation-reviewed", "")); err != nil {
+		t.Fatal(err)
+	}
+	if done, err := f.restart(t).Process(ctx); !done || err != nil {
+		t.Fatalf("worker: %t %v", done, err)
+	}
+	r3 := f.baseline(t)
+	if r3.SHA != r3sha {
+		t.Fatalf("active %+v, want %s", r3, r3sha)
+	}
+	// Quarantining R3 denies what it introduced relative to R2: R1's alpha.
+	req := f.req(r3.Generation, "bad-release", r1.SHA)
+	req.QuarantinePrevious = true
+	_, err := f.control.Rollback(ctx, req)
+	if code := targetCode(t, err); code != "revalidation-quarantined-change" {
+		t.Fatalf("code %q (%v)", code, err)
+	}
+	after := f.baseline(t)
+	if after.SHA != r3.SHA || !after.Held || after.ReleaseID != r3.ReleaseID {
+		t.Fatalf("refused rollback moved the pointer: %+v", after)
+	}
+	if n := f.count(t, `SELECT count(*) FROM release_quarantines WHERE workspace_id=$1`); n != 0 {
+		t.Fatalf("refused rollback recorded %d quarantines", n)
+	}
+}
