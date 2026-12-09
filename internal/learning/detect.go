@@ -16,7 +16,7 @@ type Detector interface {
 
 // DefaultDetectors returns the KF-27 detectors.
 func DefaultDetectors() []Detector {
-	return []Detector{RetrievalMissDetector{}, KnowledgeFailureDetector{}, CorrectionDetector{}, FeedbackDetector{}}
+	return []Detector{RetrievalMissDetector{}, KnowledgeFailureDetector{}, CorrectionDetector{}, FlagDetector{}, FeedbackDetector{}}
 }
 
 // severityOf is the trusted severity policy. An agent cannot influence it.
@@ -137,6 +137,39 @@ func (CorrectionDetector) Detect(run Run) []Signal {
 		sig := base(run, a, KindHumanCorrection, ReasonHumanCorrection, &first)
 		sig.Entity = SafeEntity(entity)
 		sig.Release = release(a, run.Summary, entity)
+		out = append(out, sig)
+	}
+	return out
+}
+
+// FlagDetector reports a run in which the agent raised a human.flagged
+// signal (ADR 0025). The flag carries no knowledge references of its own: it
+// is attributed to the knowledge the run cited, or to no entity. However many
+// flags a run raised, it yields one signal per entity, and Evaluate counts the
+// run once. A run with an infrastructure failure is recorded and not counted,
+// because the person's frustration may be about the outage.
+type FlagDetector struct{}
+
+// Name implements Detector.
+func (FlagDetector) Name() string { return "human-flag" }
+
+// Detect implements Detector.
+func (FlagDetector) Detect(run Run) []Signal {
+	a := Analyse(run)
+	if len(a.Flags) == 0 {
+		return nil
+	}
+	first := a.Flags[0]
+	entities := a.Entities
+	if len(entities) == 0 {
+		entities = []string{EntityNone}
+	}
+	out := make([]Signal, 0, len(entities))
+	for _, entity := range entities {
+		sig := base(run, a, KindHumanFlag, ReasonHumanFlag, &first)
+		sig.Entity = SafeEntity(entity)
+		sig.Release = release(a, run.Summary, entity)
+		sig.Counted = !a.HasInfra
 		out = append(out, sig)
 	}
 	return out

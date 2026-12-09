@@ -51,7 +51,7 @@ remove a package, update this file. A `*` marks a directory with its own
 | `internal/governance` | Lifecycle on the database side: claim and conflict scan, review and expiry, withdrawal. |
 | `internal/erasure` | Operator-only erasure of a source object or term, its salted-digest ledger and re-apply after restore. |
 | `internal/knowledge/okf` | Reads and validates an OKF v0.3 bundle. |
-| `internal/knowledge/skills` | Reads Agent Skills directories (scripts are data, never run). |
+| `internal/knowledge/skills` | Reads Agent Skills directories (scripts are data, never run) and checks the standard work skill. |
 | `internal/knowledge/sections` | Splits approved Markdown into stable, citable sections. |
 | `internal/knowledge/frontmatter` | YAML frontmatter of a Markdown file. |
 | `internal/knowledge/claims` | Typed claims and the explicit conflict rule. |
@@ -84,7 +84,7 @@ remove a package, update this file. A `*` marks a directory with its own
 | `internal/learning/{discovery,procedure,steering}` | Candidate detector, procedure mining, steering mining. |
 | `internal/learning/learningtest` | Deterministic experience fixtures for the learning detectors (tests only). |
 | `internal/evaluations` | Scores knowledge against golden cases. |
-| `internal/evaluations/replay` | Execution replay and comparative evaluation. |
+| `internal/evaluations/replay` | Execution replay and comparative evaluation; advisory keep decision (sign test). |
 | `internal/metrics/learning` | Learning effectiveness report. |
 | `internal/metrics/learning/metricstest` | Loads the synthetic learning-metrics fixture into a workspace (tests only). |
 | `internal/reviewview` | Proposal and evaluation summaries. |

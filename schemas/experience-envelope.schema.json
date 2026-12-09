@@ -51,7 +51,7 @@
         "schema_version": {"const": 1},
         "client_event_id": {"$ref": "#/$defs/id"},
         "run_id": {"$ref": "#/$defs/id"},
-        "event_type": {"enum": ["run.started", "knowledge.retrieved", "knowledge.used", "tool.completed", "human.corrected", "run.completed"]},
+        "event_type": {"enum": ["run.started", "knowledge.retrieved", "knowledge.used", "tool.completed", "human.corrected", "human.flagged", "run.completed"]},
         "occurred_at": {"type": "string", "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\\.[0-9]{1,9})?Z$"},
         "sequence": {"type": "integer", "minimum": 0, "maximum": 1000000000},
         "trace_id": {"type": "string", "pattern": "^[0-9a-f]{32}$", "not": {"pattern": "^0{32}$"}},
@@ -66,10 +66,16 @@
         "output_tokens": {"$ref": "#/$defs/count"},
         "error_code": {"type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]{0,63}$"},
         "correction_text": {"type": "string", "maxLength": 2048, "description": "Optional and untrusted. Stored only when the deployment sets experience.allow_correction_text. The server limit is 2048 bytes."},
+        "flag_reason": {"enum": ["frustration", "re_ask", "knowledge_wrong", "knowledge_missing"], "description": "Required on human.flagged and refused on every other type. A flag has no text and no knowledge references (ADR 0025)."},
         "attributes": {"$ref": "#/$defs/attributes"}
       },
       "dependentRequired": {"parent_span_id": ["span_id"]},
       "allOf": [
+        {
+          "if": {"properties": {"event_type": {"const": "human.flagged"}}},
+          "then": {"required": ["flag_reason"]},
+          "else": {"not": {"required": ["flag_reason"]}}
+        },
         {
           "if": {"properties": {"event_type": {"enum": ["knowledge.retrieved", "knowledge.used"]}}},
           "then": {"required": ["knowledge_refs"], "properties": {"knowledge_refs": {"minItems": 1}}},

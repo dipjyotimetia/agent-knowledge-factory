@@ -97,6 +97,11 @@ type ContextRequest struct {
 	TaskKind         string   `json:"task_kind,omitempty"`
 	TokenBudget      int      `json:"token_budget,omitempty"`
 	ReleaseSessionID string   `json:"release_session_id,omitempty"`
+	// IncludeStandardWork asks for the workspace's standard work skill (ADR
+	// 0025) ahead of the ranked sections, with reason standard. It is charged
+	// to TokenBudget first and is ignored when the operator has not configured
+	// one (SEARCH_STANDARD_WORK_URI).
+	IncludeStandardWork bool `json:"include_standard_work,omitempty"`
 }
 
 // Context statuses. A bundle is never an answer: no_answer and conflicting
@@ -171,6 +176,11 @@ const (
 	// to it from a matched item (ADR 0024). Its citation names the edge kind
 	// and the seed.
 	ReasonRelated = "related"
+	// ReasonStandard marks a section of the workspace's standard work skill,
+	// prepended on request (ADR 0025). It was not retrieved for the query: it
+	// is not a citation of what answered it, and KnowledgeRefs leaves it out
+	// so it does not enter learning as knowledge the run used.
+	ReasonStandard = "standard"
 )
 
 // ContextBundle is assembled approved text for one query at one release.
@@ -195,11 +205,22 @@ type ContextBundle struct {
 
 // KnowledgeRefs returns the citations as experience knowledge references, one
 // per cited item, so a client can attach them to its own knowledge.retrieved
-// event unchanged.
+// event unchanged. Standard work sections are left out: they are sent with
+// every bundle that asks for them, so citing them would credit or blame the
+// skill for runs it did not answer.
 func (b ContextBundle) KnowledgeRefs() []experience.KnowledgeRef {
 	var refs []experience.KnowledgeRef
 	seen := map[experience.KnowledgeRef]bool{}
+	standard := map[string]bool{}
+	for _, it := range b.Items {
+		if it.Reason == ReasonStandard {
+			standard[it.Citation] = true
+		}
+	}
 	for _, c := range b.Citations {
+		if standard[c.ID] {
+			continue
+		}
 		ref := experience.KnowledgeRef{URI: c.URI, ReleaseSHA: c.ReleaseSHA}
 		if !seen[ref] {
 			seen[ref] = true

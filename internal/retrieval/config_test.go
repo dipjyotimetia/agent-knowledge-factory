@@ -1,6 +1,7 @@
 package retrieval
 
 import (
+	"encoding/json"
 	"math"
 	"strings"
 	"testing"
@@ -189,6 +190,36 @@ func TestGraphConfigEnvironmentValidationAndDigest(t *testing.T) {
 	for _, m := range []string{"vector", "hybrid-rrf"} {
 		if _, err := FromEnv(env(map[string]string{"SEARCH_MODE": m, "SEARCH_GRAPH_WEIGHT": "1"})); err != nil {
 			t.Fatalf("%s: %v", m, err)
+		}
+	}
+}
+
+// ADR 0025: standard work is off by default and then leaves the digest as it
+// was; a configured URI changes it, and only a standard work skill URI is
+// accepted.
+func TestStandardWorkConfigEnvironmentValidationAndDigest(t *testing.T) {
+	off, err := FromEnv(env(nil))
+	if err != nil || !off.StandardWork.IsZero() || off.Digest() != DefaultConfig().Digest() {
+		t.Fatalf("default: %+v %v", off.StandardWork, err)
+	}
+	raw, _ := json.Marshal(off)
+	if strings.Contains(string(raw), "standard_work") {
+		t.Fatalf("an off block is serialised: %s", raw)
+	}
+	on, err := FromEnv(env(map[string]string{"SEARCH_STANDARD_WORK_URI": " kb://payments/skills/standard-work "}))
+	if err != nil || on.StandardWork.URI != "kb://payments/skills/standard-work" {
+		t.Fatalf("on: %+v %v", on.StandardWork, err)
+	}
+	if on.Digest() == off.Digest() {
+		t.Fatal("standard work did not change the digest")
+	}
+	for _, bad := range []string{
+		"https://example.com/skills/standard-work", "kb:///skills/standard-work", "kb://payments/skills/close",
+		"kb://payments/skills/standard-work/x", "kb://payments/../skills/standard-work", "kb://payments//skills/standard-work",
+		"kb://payments/skills/standard-work?x", "kb://pay ments/skills/standard-work",
+	} {
+		if _, err := FromEnv(env(map[string]string{"SEARCH_STANDARD_WORK_URI": bad})); err == nil {
+			t.Fatalf("accepted %q", bad)
 		}
 	}
 }

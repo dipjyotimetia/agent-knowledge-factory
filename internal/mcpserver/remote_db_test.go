@@ -338,6 +338,31 @@ func Test37D_DuplicateReportAndEventsOnRealDatabase(t *testing.T) {
 	if n, _ := stored(d.wsB); n != 0 {
 		t.Fatalf("workspace b holds %d events", n)
 	}
+	// knowledge.flag stores one reason-only event on the caller's own run, and
+	// another actor cannot flag that run.
+	flag := func(s *mcp.ClientSession, id string) *mcp.CallToolResult {
+		res, err := callTool(t, s, "knowledge.flag", map[string]any{"run_id": "run-mcp-1", "client_event_id": id, "reason": "re_ask",
+			"sequence": 2, "occurred_at": now.Add(2 * time.Second).Format("2006-01-02T15:04:05Z")})
+		if err != nil || res.IsError {
+			t.Fatalf("flag: %v %v", err, res)
+		}
+		return res
+	}
+	if st := flag(a, "mcp-flag").StructuredContent.(map[string]any)["receipt"].(map[string]any)["status"]; st != "accepted" {
+		t.Fatalf("flag status = %v", st)
+	}
+	if st := flag(a2, "mcp-flag-hijack").StructuredContent.(map[string]any)["receipt"].(map[string]any)["status"]; st != "rejected" {
+		t.Fatalf("another actor's flag status = %v", st)
+	}
+	var reason string
+	if err := d.admin.WithWorkspace(context.Background(), d.wsA, func(ctx context.Context, tx pgx.Tx) error {
+		return tx.QueryRow(ctx, `SELECT flag_reason FROM experience_events WHERE workspace_id=$1 AND event_type='human.flagged' AND correction_text IS NULL`, d.wsA).Scan(&reason)
+	}); err != nil || reason != "re_ask" {
+		t.Fatalf("stored flag reason = %q %v", reason, err)
+	}
+	if n, _ := stored(d.wsA); n != 3 {
+		t.Fatalf("stored %d events after a flag", n)
+	}
 	// A batch-level failure is a stable code with no input text.
 	bad, err := callTool(t, a, "experience.submit_events", map[string]any{"events": []any{map[string]any{"schema_version": 1, "client_event_id": "x"}}})
 	if err != nil || bad.IsError || counts(bad)["rejected"] != json.Number("1") {

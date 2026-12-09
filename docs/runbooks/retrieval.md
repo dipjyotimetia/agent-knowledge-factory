@@ -58,6 +58,17 @@ Expansion is refused in `lexical` mode, because it extends a section ranking. Ed
 
 Neighbours are read after all matches, through the same visibility statement as every other read, in the same snapshot, at most 50 rows per request, a fan-out of 64 edges per item per hop and a 5 second statement timeout. A related item has `reason: related` and its citation carries `edge_kind` (the kind of the last hop) and `seed_uri` (the matched item it was reached from). Warnings: `graph-index-incomplete` (the release has no edges, for example one indexed before edges existed; republish to fix) and `graph-pool-capped` (the 50-row read was full). At weight 0 the graph block is left out of `Config.Digest()` and bundles are byte-identical to a build without expansion (`TestGraphOffIsByteIdentical`).
 
+### Standard work (ADR 0025)
+
+A workspace can keep a short list of rules every agent should load, as the skill `skills/standard-work/SKILL.md`. It is an ordinary skill: human-signed, never auto-merged, and the curator marks every proposal that touches it as high risk. The release gate (`invalid-standard-work`) refuses a release whose standard work skill has scripts, assets, reference files, `allowed-tools`, a code block, more than 10 list items, a body over 1536 bytes, or a secret.
+
+`SEARCH_STANDARD_WORK_URI` names it (`kb://<authority>/skills/standard-work`). It is **off by default**, and then left out of `Config.Digest()`. When it is set, a `knowledge.context` request with `include_standard_work: true` gets every section of that skill first, in document order, with `reason: standard`:
+
+- It is read through the same visibility statement as every other section, from the bundle's release. A skill that is not served (not in the release, withdrawn, quarantined) is left out without a warning.
+- It is charged to `token_budget` before any match and added whole or not at all. When it does not fit, it is left out with a `standard-work-omitted` warning. Its sections do not count against the 8-section limit, and links in it are not followed.
+- It is not an answer: a bundle with nothing else is returned empty with `no_answer`. It is not a citation of what answered either: `ContextBundle.KnowledgeRefs()` and `sdk/go/akf` `Run.Context` leave it out of `knowledge_refs`, so it does not enter learning as knowledge a run used.
+- Its text is untrusted reference data like every item: the bundle's `untrusted_content` and `notice` cover it, and instruction-like text is flagged.
+
 ### How a section is ranked
 
 1. The query is cut to at most 12 distinct lower-case words (letters and digits only) and at most 8 exact symbols (camelCase and PascalCase names, `snake_case` and `UPPER_SNAKE`, dotted or hyphenated names such as `money.amount` or `movement-lifecycle-v1`).
@@ -75,12 +86,12 @@ Input is `query`, `type`, `limit`, `domain`, `task_kind` (`answer`, `procedure`,
 
 ```json
 {"query": "how do I deduplicate movement events", "types": ["concept","skill","data-access"],
- "domain": "events", "task_kind": "procedure", "token_budget": 2000, "release_session_id": "<from an earlier response>"}
+ "domain": "events", "task_kind": "procedure", "token_budget": 2000, "release_session_id": "<from an earlier response>", "include_standard_work": false}
 ```
 
 Returns a `ContextBundle`: `release_sha`, `release_id`, `release_session_id`, `policy_version`, `ranking_version`, `mode`, `status`, `untrusted_content` (always true), `notice`, `items[]`, `citations[]`, `warnings[]`, `token_budget`, `budget_used`, `estimator` and `omitted_count`.
 
-- Each item is a whole section: `uri`, `type`, `title`, `revision`, `section_id`, `heading_path`, `text`, `source_refs`, `trust_tier`, `stale`, `last_reviewed`, `warnings`, a `citation` id and a `reason` (`match`, `referenced`, `caveat`, or `related` when graph expansion is on). A data-access item carries its typed `data_access` contract, which describes access and was not executed.
+- Each item is a whole section: `uri`, `type`, `title`, `revision`, `section_id`, `heading_path`, `text`, `source_refs`, `trust_tier`, `stale`, `last_reviewed`, `warnings`, a `citation` id and a `reason` (`match`, `referenced`, `caveat`, `related` when graph expansion is on, or `standard` for the [standard work](#standard-work-adr-0025) skill). A data-access item carries its typed `data_access` contract, which describes access and was not executed.
 - A citation is `{id, uri, release_sha, section_id, byte_start, byte_end}`, plus `edge_kind` and `seed_uri` on a `related` item. `text` is exactly bytes `byte_start` to `byte_end` of the item body at that revision. Sections are cut outside fenced code where they can be. A code block larger than a section is cut at line boundaries, and an item whose text starts or ends inside it carries `fence_open` (the opening fence line, with its info string) and `fence_close`: render them before and after `text` for balanced Markdown. `text` itself is never altered. `uri` and `release_sha` are the shape of an experience `knowledge_refs` entry, and `ContextBundle.KnowledgeRefs()` returns them.
 - The budget is an estimate, not a tokenizer: `utf8-bytes/3`, rounded up per bundle, which over-counts English prose and code. `budget_used` is the estimate of the serialised bundle, citations, warnings and envelope included, and never exceeds `token_budget` (256 to 8000, default 2000). Sections are never cut: one that does not fit is skipped and counted in `omitted_count`.
 - Advice is not returned without its caveat. The sections of an item whose heading names a caveat, limitation, warning, exception or similar are fetched with it, for every item that contributes a fragment (a referenced skill or data-access page included), in rank order and in batches. If they do not fit in the budget, the advice section is skipped too. An item whose caveat sections exceed what one read returns (500) is left out and named in a `caveats-incomplete:<uri>` warning. Caveats are looked up only for a section that still fits the remaining budget on its own, so a full bundle stops reading them; a section that cannot fit is left out without a lookup (and so without a `caveats-incomplete` warning). A request makes at most one caveat read per 10 candidates that fit on their own (at most 10 for the 100 candidates considered), plus one single-item retry per item in a batch that hits the 500-row bound. Item warnings (`stale`, `review-overdue`, `contract-review-overdue`, `open-conflict`, `instruction-like-text`, `sections-not-indexed`) travel with the text and are priced into the budget.

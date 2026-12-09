@@ -275,7 +275,7 @@ func validateV1(env Envelope, now time.Time, lim Limits) (Event, *RejectError) {
 		ClientEventID: env.ClientEventID, RunID: env.RunID, Type: env.EventType, OccurredAt: occurred.UTC(),
 		Sequence: *env.Sequence, TraceID: env.TraceID, SpanID: env.SpanID, ParentSpanID: env.ParentSpanID,
 		TaskKind: env.TaskKind, ToolName: env.ToolName, Outcome: env.Outcome, DurationMS: env.DurationMS,
-		InputTokens: env.InputTokens, OutputTokens: env.OutputTokens, ErrorCode: env.ErrorCode,
+		InputTokens: env.InputTokens, OutputTokens: env.OutputTokens, ErrorCode: env.ErrorCode, FlagReason: env.FlagReason,
 	}
 	if env.Attributes != nil {
 		ev.Attributes = *env.Attributes
@@ -388,6 +388,8 @@ func typeRules(ev *Event, env Envelope) *RejectError {
 		return invalid
 	case env.CorrectionText != "" && !is(TypeHumanCorrected):
 		return invalid
+	case ev.FlagReason != "" && !is(TypeHumanFlagged):
+		return invalid
 	case ev.Outcome != "" && !is(TypeToolCompleted, TypeRunCompleted):
 		return invalid
 	case (ev.ErrorCode != "" || ev.DurationMS != nil || ev.InputTokens != nil || ev.OutputTokens != nil) &&
@@ -404,6 +406,14 @@ func typeRules(ev *Event, env Envelope) *RejectError {
 	}
 	if is(TypeToolCompleted) && !idPattern.MatchString(ev.ToolName) {
 		return invalid
+	}
+	if is(TypeHumanFlagged) {
+		if ev.FlagReason == "" {
+			return reject(ReasonMissingField)
+		}
+		if !ev.FlagReason.Valid() {
+			return invalid
+		}
 	}
 	if is(TypeToolCompleted, TypeRunCompleted) && ev.Outcome == "" {
 		ev.Outcome = OutcomeUnknown
@@ -450,7 +460,10 @@ type canonicalEvent struct {
 	OutputTokens   *int64         `json:"output_tokens"`
 	ErrorCode      string         `json:"error_code"`
 	CorrectionText string         `json:"correction_text"`
-	Attributes     Attributes     `json:"attributes"`
+	// FlagReason is omitted when empty, so the digest of every event type that
+	// existed before human.flagged is unchanged.
+	FlagReason FlagReason `json:"flag_reason,omitempty"`
+	Attributes Attributes `json:"attributes"`
 }
 
 // Digest is the SHA-256 of the canonical sanitised event. A digest is not
@@ -465,7 +478,7 @@ func Digest(ev Event) string {
 		OccurredAt: ev.OccurredAt.UTC().Format(time.RFC3339Nano), Sequence: ev.Sequence, TraceID: ev.TraceID,
 		SpanID: ev.SpanID, ParentSpanID: ev.ParentSpanID, TaskKind: ev.TaskKind, Refs: refs, ToolName: ev.ToolName,
 		Outcome: ev.Outcome, DurationMS: ev.DurationMS, InputTokens: ev.InputTokens, OutputTokens: ev.OutputTokens,
-		ErrorCode: ev.ErrorCode, CorrectionText: ev.CorrectionText, Attributes: ev.Attributes,
+		ErrorCode: ev.ErrorCode, CorrectionText: ev.CorrectionText, FlagReason: ev.FlagReason, Attributes: ev.Attributes,
 	})
 	sum := sha256.Sum256(raw)
 	return hex.EncodeToString(sum[:])

@@ -148,6 +148,8 @@ type Analysis struct {
 	Stale          *experience.StoredEvent
 	CheckFailed    *experience.StoredEvent
 	Corrections    []experience.StoredEvent
+	// Flags are the human.flagged events of the run, in canonical order.
+	Flags []experience.StoredEvent
 
 	// Entities are the cited knowledge URIs, used refs first, sorted, bounded.
 	Entities []string
@@ -179,6 +181,8 @@ func Analyse(run Run) Analysis {
 			}
 		case experience.TypeHumanCorrected:
 			a.Corrections = append(a.Corrections, *ev)
+		case experience.TypeHumanFlagged:
+			a.Flags = append(a.Flags, *ev)
 		case experience.TypeRunCompleted:
 			if s.OutcomeSource == experience.SourceIndependentCheck && a.CheckFailed == nil &&
 				ev.Attributes.CheckOutcome == experience.OutcomeFailure && s.Outcome == experience.OutcomeFailure {
@@ -237,6 +241,9 @@ func RunReasons(run Run) []Reason {
 	}
 	if len(a.Corrections) > 0 {
 		out = append(out, ReasonHumanCorrection)
+	}
+	if len(a.Flags) > 0 {
+		out = append(out, ReasonHumanFlag)
 	}
 	if a.HasInfra {
 		out = append(out, ReasonToolInfra)

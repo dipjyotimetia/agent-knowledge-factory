@@ -6,7 +6,7 @@ Remote MCP lets several agents reach the factory over HTTPS with the same tools 
 
 - `POST /mcp`: Streamable HTTP MCP, protocol revisions `2025-11-25` and `2025-06-18`. Stateless: no session ID is issued, GET and DELETE answer 405, nothing can be resumed. Responses are `application/json`.
 - `GET /.well-known/oauth-protected-resource` and `/.well-known/oauth-protected-resource/mcp`: RFC 9728 metadata (only in `oauth` mode).
-- Tools: `knowledge.search`, `knowledge.context`, `knowledge.get`, `knowledge.list`, `knowledge.report_gap`, `knowledge.submit_feedback`, `knowledge.get_gap_status`, `knowledge.list_gaps`, and `experience.submit_events` (a bounded batch for your own runs, registered only when experience ingestion is enabled). Resource template `kb://{authority}/{+path}`; a read carries the untrusted marker in `_meta`. Tool errors start with a stable code (see the operations guide).
+- Tools: `knowledge.search`, `knowledge.context`, `knowledge.get`, `knowledge.list`, `knowledge.report_gap`, `knowledge.submit_feedback`, `knowledge.get_gap_status`, `knowledge.list_gaps`, and, registered only when experience ingestion is enabled, `experience.submit_events` (a bounded batch for your own runs) and `knowledge.flag` (one `human.flagged` event with an enumerated reason and no text, for your own run; ADR 0025). Resource template `kb://{authority}/{+path}`; a read carries the untrusted marker in `_meta`. Tool errors start with a stable code (see the operations guide).
 - Nothing else: no Git, source-host, curator or publication-control tool, no candidate or historical read.
 
 ## Enable it (production, OAuth)
@@ -54,7 +54,7 @@ A client that gets a 401 with `WWW-Authenticate: Bearer resource_metadata="…"`
 |---|---|
 | `knowledge:read` | search, get, context, gap status, resource reads |
 | `knowledge:report` | `knowledge.report_gap`, `knowledge.submit_feedback` |
-| `experience:write` | `experience.submit_events` |
+| `experience:write` | `experience.submit_events`, `knowledge.flag` |
 
 An unknown scope grants nothing. A token with none of the three scopes is 403 `insufficient_scope`. Each allowlist entry can narrow the scopes further.
 

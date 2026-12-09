@@ -32,6 +32,9 @@ internal/evaluations/eval.go contractPair
 internal/evaluations/eval.go decisionRequest
 internal/evaluations/eval.go knowledgeFiles
 internal/evaluations/replay/check.go CheckIDs
+internal/evaluations/replay/keep.go DecideKeep
+internal/evaluations/replay/keep.go KeepPolicy.Valid
+internal/evaluations/replay/keep.go SignTestOneSided
 internal/gaps/memory.go Memory.Feedback
 internal/gaps/memory.go Memory.FeedbackAs
 internal/gaps/memory.go Memory.Report
@@ -134,6 +137,7 @@ sdk/go/akf/client.go Client.SubmitFeedback
 sdk/go/akf/client.go StaticToken
 sdk/go/akf/run.go Run.Dropped
 sdk/go/akf/run.go Run.ExperienceDisabled
+sdk/go/akf/run.go Run.Flag
 sdk/go/akf/run.go Run.Pending
 sdk/go/akf/run.go Run.ReleaseSHA
 sdk/go/akf/run.go Run.Search

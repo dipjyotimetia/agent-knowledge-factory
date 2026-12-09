@@ -187,6 +187,7 @@ type events struct {
 	seen      map[string]experience.Receipt
 	principal []auth.Principal
 	batches   int
+	raw       [][]byte
 }
 
 func (e *events) IngestNative(_ context.Context, p auth.Principal, raw []byte) (experience.Result, error) {
@@ -197,6 +198,7 @@ func (e *events) IngestNative(_ context.Context, p auth.Principal, raw []byte) (
 	}
 	e.batches++
 	e.principal = append(e.principal, p)
+	e.raw = append(e.raw, append([]byte(nil), raw...))
 	batch, err := experience.DecodeBatch(raw, experience.DefaultLimits())
 	if err != nil {
 		return experience.Result{}, err

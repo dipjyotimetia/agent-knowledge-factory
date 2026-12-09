@@ -15,8 +15,8 @@ transaction.
   database after such an edit. From `v0.1.0` on, never edit a file that is in
   a tagged release: each applied file is checksummed, and a changed file
   fails startup with "changed after it was applied".
-- A schema change after `v0.1.0` is a new file with the next number
-  (`009_<name>.sql` after `008_row_level_security.sql`). A name lower than the
+- A schema change is a new file with the next number (`009_held_pointer_guard.sql`
+  set the precedent before `v0.1.0`; the next file is `010_<name>.sql`). A name lower than the
   highest applied one fails as out of order. The pre-upgrade job applies it
   while the previous release still serves, so it must be additive (expand,
   then contract in a later release). See `docs/runbooks/upgrade.md`.

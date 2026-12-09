@@ -31,12 +31,13 @@ experience:
 { "schema_version": 1, "events": [ { "...": "ExperienceEnvelopeV1" } ] }
 ```
 
-[`schemas/experience-envelope.schema.json`](../../schemas/experience-envelope.schema.json) is the structural contract. [`examples/banking/experience/native-batch.json`](../../examples/banking/experience/native-batch.json) is a synthetic example. Event types are `run.started`, `knowledge.retrieved`, `knowledge.used`, `tool.completed`, `human.corrected` and `run.completed`. Outcomes are `success`, `failure`, `cancelled` and `unknown`. The server assigns workspace, actor, `received_at` and the event UUID. A client cannot supply them.
+[`schemas/experience-envelope.schema.json`](../../schemas/experience-envelope.schema.json) is the structural contract. [`examples/banking/experience/native-batch.json`](../../examples/banking/experience/native-batch.json) is a synthetic example. Event types are `run.started`, `knowledge.retrieved`, `knowledge.used`, `tool.completed`, `human.corrected`, `human.flagged` and `run.completed`. Outcomes are `success`, `failure`, `cancelled` and `unknown`. The server assigns workspace, actor, `received_at` and the event UUID. A client cannot supply them.
 
 What a client should send:
 
 - `run.started` carries `agent_version`, `model`, `tool_config_version` and `active_revision` in `attributes`. Anything not reported is stored and shown as `unknown`. The service does not invent it.
 - `knowledge.retrieved` and `knowledge.used` carry up to 20 `knowledge_refs` (`kb://` URI plus release SHA, or `unknown`). A reference records what the client says it observed. It is not proof that the knowledge was used.
+- `human.flagged` (ADR 0025) is the thin Andon signal: the agent saw the person re-ask, show frustration or say the knowledge was wrong or missing. It requires `flag_reason` (`frustration`, `re_ask`, `knowledge_wrong` or `knowledge_missing`) and carries nothing else: no text, no knowledge references, no outcome. `flag_reason` on any other type is `invalid_field`, and a flag without one is `missing_field`. Discovery attributes a flag to the knowledge the run retrieved or used. Remote MCP also offers it as the `knowledge.flag` tool, and `sdk/go/akf` as `Run.Flag`; both go through this same service. The scrape endpoint counts flags in `akf_experience_flags_total{reason,status}`.
 - `run.completed` may carry an `outcome` and an independent task check: `attributes.check_ref` plus `attributes.check_outcome`. With both present the run outcome comes from the check and `outcome_source` is `independent_check`. The factory stores the reference and does not verify the check. With only an `outcome` the source is `agent_reported`. With neither the outcome is `unknown`. The absence of an error is never success.
 - Order comes from `sequence`, then `occurred_at`, then event type, then `client_event_id`. Delivery order does not matter.
 

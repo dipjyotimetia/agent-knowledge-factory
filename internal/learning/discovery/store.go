@@ -92,6 +92,7 @@ func scanView(row pgx.Row, workspace string) (View, error) {
 	if v.ReasonCodes == nil {
 		v.ReasonCodes = []string{}
 	}
+	v.Label()
 	return v, nil
 }
 

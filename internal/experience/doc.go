@@ -21,5 +21,6 @@
 // read.go. No other package writes SQL against the experience tables (ADR 0023
 // §4; enforced by TestOnlyExperienceNamesItsTables). Event
 // consumers must de-duplicate by event ID and must treat CorrectionText as
-// untrusted data.
+// untrusted data. A human.flagged event (ADR 0025) carries only an enumerated
+// FlagReason: no text and no knowledge references.
 package experience

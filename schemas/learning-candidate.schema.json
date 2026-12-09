@@ -18,7 +18,7 @@
       "properties": {
         "id": { "type": "string", "format": "uuid" },
         "detector_version": { "type": "integer", "minimum": 1 },
-        "kind": { "enum": ["retrieval-miss", "recurring-knowledge-failure", "human-correction", "repeated-tool-misuse", "drift", "procedure-opportunity", "knowledge-conflict"] },
+        "kind": { "enum": ["retrieval-miss", "recurring-knowledge-failure", "human-correction", "human-flag", "repeated-tool-misuse", "drift", "procedure-opportunity", "knowledge-conflict"] },
         "signature": { "type": "string", "pattern": "^[a-f0-9]{64}$" },
         "family": { "type": "string", "pattern": "^[a-f0-9]{64}$" },
         "scope": { "type": "string", "maxLength": 128 },
@@ -38,6 +38,20 @@
         "status": { "enum": ["observed", "eligible", "linked", "dismissed", "expired"] },
         "reason_codes": { "type": "array", "items": { "type": "string", "pattern": "^[a-z][a-z0-9_]{1,47}$" } },
         "prior_candidate_id": { "type": "string", "format": "uuid" },
+        "finding_kind": { "enum": ["workflow", "domain", "standard-work", "preference", "dropped"], "description": "Reviewer label derived on read (ADR 0025). It does not change eligibility." },
+        "support": {
+          "type": "object",
+          "description": "What backs the candidate, derived on read. score is distinct_actors plus one for each true flag. It orders work and is not a probability.",
+          "required": ["distinct_actors", "flagged", "source_backed", "check_failed", "score"],
+          "additionalProperties": false,
+          "properties": {
+            "distinct_actors": { "type": "integer", "minimum": 0 },
+            "flagged": { "type": "boolean" },
+            "source_backed": { "type": "boolean" },
+            "check_failed": { "type": "boolean" },
+            "score": { "type": "integer", "minimum": 0 }
+          }
+        },
         "created_at": { "type": "string", "format": "date-time" },
         "updated_at": { "type": "string", "format": "date-time" },
         "gap_id": { "type": "string", "format": "uuid" },

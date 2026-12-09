@@ -930,6 +930,19 @@ func (s *Service) checkLifecycle(ctx context.Context, bundle *okf.Bundle, loaded
 	// rules, whoever proposed it: no scripts or tool grants, use conditions,
 	// owner, review date, sources and the required sections. This is the one
 	// gate every candidate release passes, curator pull request or human merge.
+	// The standard work skill (ADR 0025) can be sent with every context
+	// bundle, so an oversized or script-bearing one fails the release here,
+	// not at retrieval.
+	for _, sk := range loaded {
+		if !skills.IsStandardWork(sk) {
+			continue
+		}
+		for _, d := range skills.ValidateStandardWork(sk) {
+			if d.Severity == skills.SeverityError {
+				return "invalid-standard-work", nil
+			}
+		}
+	}
 	for _, sk := range loaded {
 		if !skills.IsProcedureSkill(sk) {
 			continue

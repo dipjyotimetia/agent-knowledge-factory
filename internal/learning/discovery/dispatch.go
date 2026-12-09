@@ -479,6 +479,8 @@ func signalText(reason learning.Reason) (text, category string) {
 		return "a failed independent task check after citing knowledge", domain.CategoryStaleInstruction
 	case learning.ReasonHumanCorrection:
 		return "human corrections of the agent after citing knowledge", domain.CategoryStaleInstruction
+	case learning.ReasonHumanFlag:
+		return "people re-asking, showing frustration or reporting knowledge wrong or missing after the agent cited knowledge", domain.CategoryStaleInstruction
 	case learning.ReasonSourceChanged:
 		return "a change in a source that approved knowledge cites", domain.CategoryStaleInstruction
 	case learning.ReasonSourceDeleted:

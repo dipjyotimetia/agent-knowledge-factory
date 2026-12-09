@@ -56,6 +56,7 @@ func (m *recorder) Call(_ context.Context, op akf.Op, in, out any) error {
 		req, _ := json.Marshal(in)
 		var pinned struct {
 			ReleaseSessionID string `json:"release_session_id"`
+			Standard         bool   `json:"include_standard_work"`
 		}
 		_ = json.Unmarshal(req, &pinned)
 		if pinned.ReleaseSessionID != "" && pinned.ReleaseSessionID != session {
@@ -64,7 +65,11 @@ func (m *recorder) Call(_ context.Context, op akf.Op, in, out any) error {
 		if op == akf.OpSearch {
 			res = akf.SearchResponse{ReleaseSHA: release, ReleaseSessionID: session, Results: []akf.Hit{{URI: "kb://m/a", Revision: release}, {URI: "kb://m/b", Revision: release}}}
 		} else {
-			res = akf.ContextBundle{ReleaseSHA: release, ReleaseSessionID: session, Status: akf.ContextOK, Items: []akf.ContextItem{{URI: "kb://m/a", Revision: release}}}
+			items := []akf.ContextItem{{URI: "kb://m/a", Revision: release, Reason: "match"}}
+			if pinned.Standard {
+				items = append([]akf.ContextItem{{URI: "kb://m/skills/standard-work", Revision: release, Reason: akf.ContextReasonStandard}}, items...)
+			}
+			res = akf.ContextBundle{ReleaseSHA: release, ReleaseSessionID: session, Status: akf.ContextOK, Items: items}
 		}
 	case akf.OpSubmitEvents:
 		if m.failEvents > 0 {
@@ -173,6 +178,32 @@ func Test37F_WithRunRecordsStableEvents(t *testing.T) {
 	}
 	if evs[0]["attributes"].(map[string]any)["agent_version"] != "1.2" || evs[0]["task_kind"] != "reconcile" {
 		t.Fatalf("started = %v", evs[0])
+	}
+}
+
+// Run.Flag records one reason-only human.flagged event in sequence.
+func TestRunFlagRecordsReasonOnly(t *testing.T) {
+	m := &recorder{release: "1a2b3c4"}
+	c := mockClient(t, m)
+	err := c.WithRun(context.Background(), akf.RunOptions{RunID: "task-f"}, func(ctx context.Context, run *akf.Run) error {
+		run.Flag(akf.FlagKnowledgeMissing)
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	evs := m.events()
+	if len(evs) != 3 {
+		t.Fatalf("events = %v", evs)
+	}
+	f := evs[1]
+	if f["event_type"] != "human.flagged" || f["flag_reason"] != "knowledge_missing" || f["client_event_id"] != "task-f:1" || f["sequence"] != float64(1) {
+		t.Fatalf("flag = %v", f)
+	}
+	for _, key := range []string{"correction_text", "knowledge_refs", "outcome"} {
+		if _, ok := f[key]; ok {
+			t.Fatalf("flag carries %s: %v", key, f)
+		}
 	}
 }
 
@@ -295,6 +326,7 @@ func Test37D_WithRunAgainstRealService(t *testing.T) {
 					return err
 				}
 				run.Used(res.Results[0].URI)
+				run.Flag(akf.FlagReAsk)
 				return nil
 			}
 			if err := c.WithRun(context.Background(), akf.RunOptions{RunID: runID, TaskKind: "limits"}, fn); err != nil {
@@ -318,8 +350,14 @@ func Test37D_WithRunAgainstRealService(t *testing.T) {
 				}
 				return rows.Err()
 			})
-			if err != nil || n != 4 {
+			if err != nil || n != 5 {
 				t.Fatalf("stored %d events (%v) err=%v", n, actors, err)
+			}
+			var reason string
+			if err := r.admin.WithWorkspace(context.Background(), r.wsA, func(ctx context.Context, tx pgx.Tx) error {
+				return tx.QueryRow(ctx, `SELECT flag_reason FROM experience_events WHERE workspace_id=$1 AND run_id=$2 AND event_type='human.flagged'`, r.wsA, runID).Scan(&reason)
+			}); err != nil || reason != "re_ask" {
+				t.Fatalf("flag reason = %q err=%v", reason, err)
 			}
 			for _, a := range actors {
 				if a != "actor-a" {
@@ -371,4 +409,32 @@ func Test37F_NoInternalImports(t *testing.T) {
 	if seen < 6 {
 		t.Fatalf("only %d source files parsed", seen)
 	}
+}
+
+// ADR 0025: a standard work section is not knowledge the run retrieved for its
+// task, so Run.Context does not put it in the knowledge.retrieved event.
+func TestRunContextDoesNotRecordStandardWork(t *testing.T) {
+	m := &recorder{release: "1a2b3c4"}
+	c := mockClient(t, m)
+	err := c.WithRun(context.Background(), akf.RunOptions{RunID: "task-sw"}, func(ctx context.Context, run *akf.Run) error {
+		b, err := run.Context(ctx, akf.ContextRequest{Query: "limit", IncludeStandardWork: true})
+		if err == nil && (len(b.Items) != 2 || b.Items[0].Reason != akf.ContextReasonStandard) {
+			t.Errorf("bundle items = %+v", b.Items)
+		}
+		return err
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, e := range m.events() {
+		if e["event_type"] != "knowledge.retrieved" {
+			continue
+		}
+		refs := e["knowledge_refs"].([]any)
+		if len(refs) != 1 || refs[0].(map[string]any)["uri"] != "kb://m/a" {
+			t.Fatalf("retrieved refs = %v", refs)
+		}
+		return
+	}
+	t.Fatal("no knowledge.retrieved event")
 }

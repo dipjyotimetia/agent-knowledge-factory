@@ -14,7 +14,14 @@ const DefaultMinCreateBytes = 40
 // Screen is the curator's refusal to hoard. A create whose body is already in
 // the tree, or is below the size floor, becomes no-change with a stable reason.
 // Retire is not screened out: retiring low-value knowledge is the point.
+//
+// A proposal that touches the standard work skill is forced to high risk
+// whatever its decision: that skill can be sent with every context bundle, so
+// it is the highest-value injection target in the repository (ADR 0025).
 func Screen(files map[string]string, prop Proposal, minCreateBytes int) Proposal {
+	if TouchesStandardWork(prop) {
+		prop.Risk = "high"
+	}
 	if prop.Decision != DecisionUpdate && prop.Decision != DecisionCreateSkill {
 		return prop
 	}
@@ -31,6 +38,25 @@ func Screen(files map[string]string, prop Proposal, minCreateBytes int) Proposal
 		return noChange(prop, ReasonLowValue, "change is below the value threshold")
 	}
 	return prop
+}
+
+// StandardWorkDir is the directory of the standard work skill (ADR 0025).
+const StandardWorkDir = "skills/standard-work/"
+
+// TouchesStandardWork reports whether a proposal edits or targets a file of
+// the standard work skill.
+func TouchesStandardWork(prop Proposal) bool {
+	for _, e := range prop.Edits {
+		if strings.HasPrefix(strings.TrimPrefix(e.Path, "./"), StandardWorkDir) {
+			return true
+		}
+	}
+	for _, p := range prop.TargetPaths {
+		if strings.HasPrefix(strings.TrimPrefix(p, "./"), StandardWorkDir) {
+			return true
+		}
+	}
+	return false
 }
 
 func noChange(prop Proposal, reason, detail string) Proposal {

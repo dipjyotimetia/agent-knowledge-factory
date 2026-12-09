@@ -111,6 +111,36 @@ type Config struct {
 	// without it keeps the digest it always had. RankingVersion is not bumped
 	// for it: the graph block is what tells the two rankings apart.
 	Graph GraphConfig `json:"graph,omitzero"`
+	// StandardWork is the workspace's standard work skill (ADR 0025), which a
+	// context request may ask to have prepended. It is off at its zero value
+	// and then left out of Config.Digest, so a configuration without it keeps
+	// the digest it always had.
+	StandardWork StandardWorkConfig `json:"standard_work,omitzero"`
+}
+
+// StandardWorkConfig names the standard work skill context assembly may
+// prepend. Empty URI is off.
+type StandardWorkConfig struct {
+	// URI is the kb:// URI of the skill, ending in /skills/standard-work. It
+	// is read through the same visibility statement as every other section:
+	// a withdrawn, quarantined or unapproved skill is simply not served.
+	URI string `json:"uri,omitempty"`
+}
+
+// IsZero reports whether standard work is off.
+func (s StandardWorkConfig) IsZero() bool { return s.URI == "" }
+
+func (s StandardWorkConfig) validate() error {
+	if s.IsZero() {
+		return nil
+	}
+	rest, ok := strings.CutPrefix(s.URI, "kb://")
+	authority, _, _ := strings.Cut(rest, "/")
+	if !ok || authority == "" || !strings.HasSuffix(rest, "/skills/standard-work") || len(s.URI) > 300 ||
+		strings.ContainsAny(s.URI, " \t\n\r?#") || strings.Contains(rest, "//") || strings.Contains(rest, "..") {
+		return errors.New("standard work uri must be a kb:// URI ending in /skills/standard-work")
+	}
+	return nil
 }
 
 // GraphConfig is graph expansion of context assembly (ADR 0024). Weight 0 is
@@ -238,6 +268,9 @@ func (c Config) Validate() error {
 	if !(c.VectorMinCosine >= -1 && c.VectorMinCosine <= 1) || c.VectorScanCap < 1 || c.VectorScanCap > 5000 {
 		return errors.New("vector bounds are invalid")
 	}
+	if err := c.StandardWork.validate(); err != nil {
+		return err
+	}
 	return c.Graph.validate(c.Mode)
 }
 
@@ -278,6 +311,7 @@ func (c Config) ID() string {
 //	SEARCH_GRAPH_DEPTH         1 (default) or 2
 //	SEARCH_GRAPH_KINDS         kind=weight list, e.g. "links-to=1,reads=0.5"
 //	SEARCH_GRAPH_MAX_RELATED   0..8, default 0 (no extra bound)
+//	SEARCH_STANDARD_WORK_URI   kb:// URI of the standard work skill, default off
 func FromEnv(getenv func(string) string) (Config, error) {
 	cfg := DefaultConfig()
 	switch raw := strings.ToLower(strings.TrimSpace(getenv("SEARCH_MODE"))); raw {
@@ -324,6 +358,7 @@ func FromEnv(getenv func(string) string) (Config, error) {
 	if err := graphFromEnv(getenv, &cfg.Graph); err != nil {
 		return Config{}, err
 	}
+	cfg.StandardWork.URI = strings.TrimSpace(getenv("SEARCH_STANDARD_WORK_URI"))
 	if err := cfg.Validate(); err != nil {
 		return Config{}, err
 	}

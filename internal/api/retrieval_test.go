@@ -224,3 +224,21 @@ func Test34FRetrievalRoutesAreUnavailableWithoutRetrieval(t *testing.T) {
 		t.Fatalf("search %d", got.Code)
 	}
 }
+
+// ADR 0025: the HTTP context route takes include_standard_work like MCP and the
+// SDK. With no standard work configured it is accepted and ignored.
+func TestContextRouteAcceptsIncludeStandardWork(t *testing.T) {
+	r := newHTTPRig(t, retrieval.ModeSections, true)
+	r.reindex("h1", httpTree())
+	raw, _ := json.Marshal(map[string]any{"query": "money.amount", "include_standard_work": true})
+	rec := r.do(http.MethodPost, "/v1/context", "agent-token", raw)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status %d: %s", rec.Code, rec.Body.String())
+	}
+	bundle := decode(t, rec)
+	for _, it := range bundle["items"].([]any) {
+		if it.(map[string]any)["reason"] == retrieval.ReasonStandard {
+			t.Fatal("an unconfigured engine sent standard work")
+		}
+	}
+}

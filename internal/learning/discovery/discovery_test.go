@@ -500,6 +500,12 @@ func Test27DRecurrenceLinksPriorVerifiedGapWithoutResettingIt(t *testing.T) {
 	if d, err := r.svc.Get(t.Context(), v1.ID); err != nil || len(d.Signals) != 3 || d.SignalCount != 3 {
 		t.Fatalf("first candidate evidence = %+v err=%v", d, err)
 	}
+	// Reads carry the derived reviewer labels (ADR 0025); they are not stored.
+	for _, v := range views {
+		if v.FindingKind != learning.FindingOf(v.Candidate) || v.Support == nil || *v.Support != learning.SupportOf(v.Candidate) {
+			t.Fatalf("labels of %s = %s %+v", v.ID, v.FindingKind, v.Support)
+		}
+	}
 	r.dispatch(t)
 	for _, v := range r.list(t, discovery.ListFilter{Status: learning.StatusLinked}) {
 		if v.ID != v1.ID {
