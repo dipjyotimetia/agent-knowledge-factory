@@ -180,8 +180,36 @@ func TestAgentSeesOnlyItsGapsAndSharedCanonical(t *testing.T) {
 	if _, err := svc.StatusForAgent(ctx, "banking-demo", aGap.ID, "actor:bob"); !errors.Is(err, gaps.ErrNotFound) {
 		t.Fatalf("bob read alice gap: %v", err)
 	}
-	if got, err := svc.StatusForAgent(ctx, "banking-demo", canon.ID, "actor:bob"); err != nil || got.ID != canon.ID {
+	got, err := svc.StatusForAgent(ctx, "banking-demo", canon.ID, "actor:bob")
+	if err != nil || got.ID != canon.ID {
 		t.Fatalf("bob canonical %+v %v", got, err)
+	}
+	// Bob reads the state of alice's canonical gap, never her report text,
+	// run ID or idempotency key.
+	if got.State != canon.State || got.Report.Summary != "" || got.Report.Observed != "" || got.Report.Expected != "" ||
+		got.Report.AgentRunID != "" || got.Report.ClientEventID != "" || got.Report.TaskKind != "" ||
+		len(got.Report.KnowledgeRefs) != 0 || got.Report.Category != canon.Report.Category {
+		t.Fatalf("bob read alice's report text: %+v", got.Report)
+	}
+	items, err := svc.ListForAgent(ctx, "banking-demo", "actor:bob", experience.Cursor{}, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, item := range items {
+		switch item.ID {
+		case canon.ID:
+			if item.Report.Summary != "" || item.Report.Observed != "" || item.Report.ClientEventID != "" {
+				t.Fatalf("listed canonical carries alice's text: %+v", item.Report)
+			}
+		case dup.ID:
+			if item.Report.Observed != sharedB.Observed || item.Report.ClientEventID != sharedB.ClientEventID {
+				t.Fatalf("bob's own duplicate lost its text: %+v", item.Report)
+			}
+		}
+	}
+	// Alice still reads her own canonical gap in full.
+	if own, err := svc.StatusForAgent(ctx, "banking-demo", canon.ID, "actor:alice"); err != nil || own.Report.Summary != sharedA.Summary {
+		t.Fatalf("alice canonical %+v %v", own.Report, err)
 	}
 }
 

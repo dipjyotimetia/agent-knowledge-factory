@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/config"
+	"github.com/dipjyotimetia/agent-knowledge-factory/internal/domain"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/gaps"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/mcpserver"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/ratelimit"
@@ -77,6 +78,10 @@ func TestToolErrorsCarryStableCodes(t *testing.T) {
 	status, err := callTool(t, s, "knowledge.get_gap_status", map[string]any{"gap_id": id})
 	if err != nil || status.IsError {
 		t.Fatalf("the named gap is not readable: %v %v", err, status)
+	}
+	// A gap status carries the untrusted-content marker, as on HTTP.
+	if m, _ := status.StructuredContent.(map[string]any); m["untrusted_content"] != true || m["notice"] != domain.GapNotice || m["id"] != id {
+		t.Fatalf("status marker: %v", status.StructuredContent)
 	}
 
 	for _, gid := range []string{"not-a-uuid", "1", uuid.NewString() + "x"} {
@@ -199,7 +204,8 @@ func TestListToolsOverRealDatabase(t *testing.T) {
 		}
 	}
 	mine, err := callTool(t, a, "knowledge.list_gaps", map[string]any{"limit": 1})
-	if err != nil || mine.IsError || structuredString(t, mine, "next_cursor") == "" {
+	if err != nil || mine.IsError || structuredString(t, mine, "next_cursor") == "" ||
+		structuredString(t, mine, "notice") != domain.GapNotice {
 		t.Fatalf("list gaps: %v %v", err, mine)
 	}
 	others, err := callTool(t, a2, "knowledge.list_gaps", map[string]any{})

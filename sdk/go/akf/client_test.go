@@ -142,6 +142,9 @@ func Test37F_DTOsCoverServerResponses(t *testing.T) {
 	rep := get("POST", "/v1/gaps", `{"agent_run_id":"r","task_kind":"t","category":"stale-instruction","summary":"s","observed":"o","expected":"e","client_event_id":"strict-1","suggested_edit":{"path":"a.md","old":"x","new":"y"}}`)
 	var gap akf.Gap
 	strict(rep, &gap)
+	strict(get("GET", "/v1/gaps/"+gap.ID, ""), &gap)
+	var page akf.GapPage
+	strict(get("GET", "/v1/gaps", ""), &page)
 	var ack akf.FeedbackAck
 	strict(get("POST", "/v1/feedback", `{"knowledge_uri":"`+r.prefix(r.wsA)+`/limits","revision":"a1b2c3d","observation":"o"}`), &ack)
 	now := time.Now().UTC().Add(-time.Minute).Format(time.RFC3339)
@@ -172,6 +175,7 @@ func Test37F_DTOsCoverServerResponses(t *testing.T) {
 	strict(call("knowledge.context", map[string]any{"query": "retail daily limit"}), &bundle)
 	strict(call("knowledge.report_gap", map[string]any{"agent_run_id": "r", "task_kind": "t", "category": "stale-instruction", "summary": "s", "observed": "o", "expected": "e", "client_event_id": "strict-2"}), &gap)
 	strict(call("knowledge.get_gap_status", map[string]any{"gap_id": gap.ID}), &gap)
+	strict(call("knowledge.list_gaps", map[string]any{}), &page)
 	strict(call("knowledge.submit_feedback", map[string]any{"knowledge_uri": r.prefix(r.wsA) + "/limits", "revision": "a1b2c3d", "observation": "o2"}), &ack)
 	strict(call("experience.submit_events", map[string]any{"events": []any{map[string]any{"schema_version": 1, "client_event_id": "strict-e2", "run_id": "strict-run", "event_type": "run.completed", "occurred_at": now, "sequence": 1}}}), &res)
 }

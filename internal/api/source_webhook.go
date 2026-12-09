@@ -4,10 +4,14 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"regexp"
 
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/sources"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/workspace"
 )
+
+// sourceSignaturePattern is the only shape sources.SignEvent produces.
+var sourceSignaturePattern = regexp.MustCompile(`^sha256=[0-9a-f]{64}$`)
 
 func (s *Server) sourceWebhook(w http.ResponseWriter, r *http.Request) {
 	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 64<<10))
@@ -27,6 +31,14 @@ func (s *Server) sourceWebhook(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusUnauthorized, "signature rejected")
 		return
 	}
+	// The HMAC key is a per-source reference stored in the database, so the
+	// full check needs a read. A signature that cannot be an HMAC-SHA256
+	// value is refused first, at no database cost; the timestamp window is
+	// checked before the read too (sources.WebhookIngest.Accept).
+	if !sourceSignaturePattern.MatchString(r.Header.Get("X-AKF-Signature-256")) {
+		writeError(w, http.StatusUnauthorized, "signature rejected")
+		return
+	}
 	result, err := s.SourceEvents.Accept(r.Context(), ws, r.PathValue("id"),
 		r.Header.Get("X-AKF-Timestamp"), r.Header.Get("X-AKF-Signature-256"), body)
 	switch {
@@ -35,6 +47,7 @@ func (s *Server) sourceWebhook(w http.ResponseWriter, r *http.Request) {
 	case errors.Is(err, sources.ErrWebhookInvalid):
 		writeError(w, http.StatusBadRequest, "event rejected")
 	case err != nil:
+		s.logError(r, "source webhook", err)
 		writeError(w, http.StatusServiceUnavailable, "source webhook unavailable")
 	case result.Status == "duplicate":
 		writeJSON(w, http.StatusOK, map[string]string{"status": "duplicate"})

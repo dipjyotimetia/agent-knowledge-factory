@@ -1040,6 +1040,9 @@ func Load(path string, lookup Lookup) (Config, error) {
 	if err := cfg.Identity.Validate(cfg.Dev, cfg.Workspace.ID); err != nil {
 		return Config{}, err
 	}
+	if err := separateAudiences(cfg.Identity, cfg.MCP.HTTP); err != nil {
+		return Config{}, err
+	}
 	if err := cfg.Feedback.Validate(); err != nil {
 		return Config{}, err
 	}

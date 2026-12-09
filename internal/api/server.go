@@ -140,8 +140,10 @@ func (s *Server) Handler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /healthz", s.healthz)
 	mux.HandleFunc("GET /readyz", s.readyz)
-	mux.HandleFunc("POST /v1/github/webhook", s.githubWebhook)
-	mux.HandleFunc("POST /v1/sources/{id}/events", s.sourceWebhook)
+	// The webhook routes are unauthenticated: they are throttled before any
+	// body read or database work, and each checks its signature itself.
+	mux.Handle("POST /v1/github/webhook", s.throttleWebhook("github", http.HandlerFunc(s.githubWebhook)))
+	mux.Handle("POST /v1/sources/{id}/events", s.throttleWebhook("source", http.HandlerFunc(s.sourceWebhook)))
 	protected := http.NewServeMux()
 	// Every protected route is registered from one list, each behind its
 	// role policy (routes.go). Add a route there, never here.

@@ -97,14 +97,23 @@ func TestAgentGapsAreFiledAndReadUnderOneKey(t *testing.T) {
 	}
 	var filed domain.Gap
 	decodeInto(t, rec, &filed)
-	if got := g.do("alice", http.MethodGet, "/v1/gaps/"+filed.ID, nil); got.Code != http.StatusOK {
+	got := g.do("alice", http.MethodGet, "/v1/gaps/"+filed.ID, nil)
+	if got.Code != http.StatusOK {
 		t.Fatalf("own gap %d %s", got.Code, got.Body)
 	}
+	// Gap reads carry the untrusted-content marker, as on MCP and the SDK.
+	var shown domain.MarkedGap
+	decodeInto(t, got, &shown)
+	if shown.ID != filed.ID || !shown.UntrustedContent || shown.Notice != domain.GapNotice {
+		t.Fatalf("status marker %+v", shown)
+	}
 	var list struct {
-		Gaps []domain.Gap `json:"gaps"`
+		Gaps             []domain.Gap `json:"gaps"`
+		UntrustedContent bool         `json:"untrusted_content"`
+		Notice           string       `json:"notice"`
 	}
 	decodeInto(t, g.do("alice", http.MethodGet, "/v1/gaps", nil), &list)
-	if len(list.Gaps) != 1 || list.Gaps[0].ID != filed.ID {
+	if len(list.Gaps) != 1 || list.Gaps[0].ID != filed.ID || !list.UntrustedContent || list.Notice != domain.GapNotice {
 		t.Fatalf("own list %+v", list)
 	}
 	if got := g.do("bob", http.MethodGet, "/v1/gaps/"+filed.ID, nil); got.Code != http.StatusNotFound {

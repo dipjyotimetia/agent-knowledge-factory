@@ -25,6 +25,7 @@ func newAudit() *cobra.Command {
 
 func newAuditVerify() *cobra.Command {
 	var configPath, workspace, checkpointPath string
+	var allowUnsigned bool
 	cmd := &cobra.Command{
 		Use:   "verify",
 		Short: "Check every audit hash, and optionally that the chain still holds stored checkpoints",
@@ -42,6 +43,7 @@ func newAuditVerify() *cobra.Command {
 			}
 			defer svc.DB.Close()
 			var rep audit.Report
+			unsigned := 0
 			err = svc.DB.WithWorkspace(cmd.Context(), id, func(ctx context.Context, tx pgx.Tx) error {
 				var err error
 				if rep, err = audit.VerifyReport(ctx, tx, id); err != nil {
@@ -51,8 +53,14 @@ func newAuditVerify() *cobra.Command {
 					if cp.WorkspaceID != id {
 						return fmt.Errorf("checkpoint is for workspace %q, not %q", cp.WorkspaceID, id)
 					}
-					if _, err := audit.VerifyCheckpoint(ctx, tx, cp); err != nil {
+					if _, err := audit.VerifyCheckpoint(ctx, tx, cp, audit.CheckpointOptions{AllowUnsigned: allowUnsigned}); err != nil {
+						if errors.Is(err, audit.ErrUnsignedCheckpoint) {
+							return fmt.Errorf("checkpoint chain_seq %d: %w (pass --allow-unsigned for checkpoints taken before the key was set)", cp.ChainSeq, err)
+						}
 						return fmt.Errorf("checkpoint chain_seq %d: %w", cp.ChainSeq, err)
+					}
+					if cp.MACAlg == audit.MACNone {
+						unsigned++
 					}
 				}
 				return nil
@@ -63,7 +71,7 @@ func newAuditVerify() *cobra.Command {
 			out := cmd.OutOrStdout()
 			fmt.Fprintf(out, "audit chain ok: %d rows (%d keyed), head chain_seq %d\n", rep.Rows, rep.KeyedRows, rep.HeadSeq)
 			if len(checkpoints) > 0 {
-				fmt.Fprintf(out, "%d checkpoint(s) match\n", len(checkpoints))
+				fmt.Fprintf(out, "%d checkpoint(s) match, %d of them unsigned\n", len(checkpoints), unsigned)
 			} else {
 				fmt.Fprintln(out, "no checkpoint given: deletion of the newest rows is not detectable without one")
 			}
@@ -73,6 +81,7 @@ func newAuditVerify() *cobra.Command {
 	cmd.Flags().StringVar(&configPath, "config", "", "config file")
 	cmd.Flags().StringVar(&workspace, "workspace", "", "workspace id")
 	cmd.Flags().StringVar(&checkpointPath, "checkpoint", "", "file of one or more JSON checkpoints from 'kfactory audit checkpoint'")
+	cmd.Flags().BoolVar(&allowUnsigned, "allow-unsigned", false, "accept unsigned checkpoints while an audit key is configured (checkpoints taken before the key was set)")
 	return cmd
 }
 

@@ -170,7 +170,7 @@ func (s *Service) report(ctx context.Context, report domain.GapReport, agentID s
 			return err
 		}
 		sig := signature(report)
-		canonical, err := findOpen(ctx, tx, sig)
+		canonical, err := findOpen(ctx, tx, report.WorkspaceID, sig)
 		if err != nil && !errors.Is(err, ErrNotFound) {
 			return err
 		}
@@ -239,10 +239,10 @@ func (s *Service) Status(ctx context.Context, workspaceID, id string) (domain.Ga
 	var gap domain.Gap
 	err := s.DB.WithWorkspace(ctx, workspaceID, func(ctx context.Context, tx pgx.Tx) error {
 		var err error
-		if gap, err = loadGap(ctx, tx, id); err != nil {
+		if gap, err = loadGap(ctx, tx, workspaceID, id); err != nil {
 			return err
 		}
-		return addDetails(ctx, tx, &gap, true)
+		return addDetails(ctx, tx, workspaceID, &gap, true)
 	})
 	if err != nil {
 		return domain.Gap{}, fmt.Errorf("gap status: %w", err)
@@ -266,6 +266,20 @@ const ownedBy = `(
 		    )
 		)`
 
+// forAgent is the view of gap that the agent reader may see. A gap another
+// agent filed (the canonical gap of a duplicate the reader filed) keeps its
+// state and metadata only: its report text, run ID, idempotency key and
+// suggested edit were written by someone else and are not returned.
+func forAgent(gap domain.Gap, owner, reader string) domain.Gap {
+	if owner == reader {
+		return gap
+	}
+	gap.Report = domain.GapReport{
+		WorkspaceID: gap.Report.WorkspaceID, Category: gap.Report.Category, Severity: gap.Report.Severity,
+	}
+	return gap
+}
+
 // ListForAgent returns a page of the gaps this agent filed and the canonical
 // gap of a duplicate it filed, newest first, after the cursor. agentID is the
 // value AgentKey derives.
@@ -284,15 +298,15 @@ func (s *Service) StatusForAgent(ctx context.Context, workspaceID, id, agentID s
 	}
 	var gap domain.Gap
 	err := s.DB.WithWorkspace(ctx, workspaceID, func(ctx context.Context, tx pgx.Tx) error {
-		var err error
-		gap, err = scanGap(tx.QueryRow(ctx, selectGap+` FROM gap_reports
+		row, owner, err := scanGapOwner(tx.QueryRow(ctx, selectGap+` FROM gap_reports
 			WHERE workspace_id = $1 AND id = $3::uuid AND `+ownedBy, workspaceID, agentID, id))
 		if err != nil {
 			return err
 		}
+		gap = forAgent(row, owner, agentID)
 		// An agent gets the pull request number and state, not its URL: the
 		// proposal is unapproved content behind a curator-only route.
-		return addDetails(ctx, tx, &gap, false)
+		return addDetails(ctx, tx, workspaceID, &gap, false)
 	})
 	if err != nil {
 		return domain.Gap{}, fmt.Errorf("gap status: %w", err)
@@ -354,9 +368,12 @@ func (s *Service) listGaps(ctx context.Context, workspaceID, where, agentID stri
 		}
 		defer rows.Close()
 		for rows.Next() {
-			gap, err := scanGap(rows)
+			gap, owner, err := scanGapOwner(rows)
 			if err != nil {
 				return err
+			}
+			if agentID != "" {
+				gap = forAgent(gap, owner, agentID)
 			}
 			out = append(out, gap)
 		}
@@ -381,13 +398,13 @@ func (s *Service) Transition(ctx context.Context, workspaceID, id, to, actor, re
 		// Lock the row so two concurrent transitions are serialised and the
 		// second validates against the state the first left.
 		var locked string
-		if err := tx.QueryRow(ctx, `SELECT state FROM gap_reports WHERE id = $1 FOR UPDATE`, id).Scan(&locked); err != nil {
+		if err := tx.QueryRow(ctx, `SELECT state FROM gap_reports WHERE workspace_id = $2 AND id = $1 FOR UPDATE`, id, workspaceID).Scan(&locked); err != nil {
 			if errors.Is(err, pgx.ErrNoRows) {
 				return ErrNotFound
 			}
 			return err
 		}
-		current, err := loadGap(ctx, tx, id)
+		current, err := loadGap(ctx, tx, workspaceID, id)
 		if err != nil {
 			return err
 		}
@@ -395,8 +412,8 @@ func (s *Service) Transition(ctx context.Context, workspaceID, id, to, actor, re
 			return ErrConflict
 		}
 		tag, err := tx.Exec(ctx, `
-			UPDATE gap_reports SET state = $2, updated_at = now() WHERE id = $1 AND state = $3
-		`, id, to, locked)
+			UPDATE gap_reports SET state = $2, updated_at = now() WHERE workspace_id = $4 AND id = $1 AND state = $3
+		`, id, to, locked, workspaceID)
 		if err != nil {
 			return err
 		}
@@ -406,7 +423,7 @@ func (s *Service) Transition(ctx context.Context, workspaceID, id, to, actor, re
 		if err := insertEvent(ctx, tx, workspaceID, id, current.State, to, actor, reason); err != nil {
 			return err
 		}
-		gap, err = loadGap(ctx, tx, id)
+		gap, err = loadGap(ctx, tx, workspaceID, id)
 		return err
 	})
 	if err != nil {
@@ -437,8 +454,8 @@ func (s *Service) Events(ctx context.Context, workspaceID, id string) ([]Event, 
 	err := s.DB.WithWorkspace(ctx, workspaceID, func(ctx context.Context, tx pgx.Tx) error {
 		rows, err := tx.Query(ctx, `
 			SELECT coalesce(from_state, ''), to_state, actor, reason
-			FROM gap_events WHERE gap_id = $1 ORDER BY created_at, id
-		`, id)
+			FROM gap_events WHERE workspace_id = $2 AND gap_id = $1 ORDER BY created_at, id
+		`, id, workspaceID)
 		if err != nil {
 			return err
 		}
@@ -497,6 +514,11 @@ func scanReport(report domain.GapReport) []policy.Finding {
 	var out []policy.Finding
 	for _, field := range fields {
 		out = append(out, policy.ScanSecrets(field.name, field.value)...)
+	}
+	if edit := report.Suggested; edit != nil {
+		out = append(out, policy.ScanSecrets("suggested_path", edit.Path)...)
+		out = append(out, policy.ScanSecrets("suggested_old", edit.Old)...)
+		out = append(out, policy.ScanSecrets("suggested_new", edit.New)...)
 	}
 	for _, ref := range append(append([]string{}, report.KnowledgeRefs...), report.EvidenceRefs...) {
 		out = append(out, policy.ScanSecrets("ref", ref)...)
@@ -567,17 +589,17 @@ func findIdempotent(ctx context.Context, tx pgx.Tx, workspaceID, agentID, client
 		}
 		return domain.Gap{}, err
 	}
-	return loadGap(ctx, tx, id)
+	return loadGap(ctx, tx, workspaceID, id)
 }
 
-func findOpen(ctx context.Context, tx pgx.Tx, sig string) (domain.Gap, error) {
+func findOpen(ctx context.Context, tx pgx.Tx, workspaceID, sig string) (domain.Gap, error) {
 	row := tx.QueryRow(ctx, `
 		SELECT id FROM gap_reports
-		WHERE dedupe_signature = $1
+		WHERE workspace_id = $2 AND dedupe_signature = $1
 		  AND canonical_gap_id IS NULL
 		  AND state IN ('new','triaged','investigating','proposal-ready','awaiting-review','accepted','published')
 		FOR UPDATE
-	`, sig)
+	`, sig, workspaceID)
 	var id string
 	if err := row.Scan(&id); err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
@@ -585,7 +607,7 @@ func findOpen(ctx context.Context, tx pgx.Tx, sig string) (domain.Gap, error) {
 		}
 		return domain.Gap{}, err
 	}
-	return loadGap(ctx, tx, id)
+	return loadGap(ctx, tx, workspaceID, id)
 }
 
 func insertGap(ctx context.Context, tx pgx.Tx, gap domain.Gap, agentID string, principal auth.Principal, recurrenceOf string) error {
@@ -596,19 +618,29 @@ func insertGap(ctx context.Context, tx pgx.Tx, gap domain.Gap, agentID string, p
 	if report.EvidenceRefs == nil {
 		report.EvidenceRefs = []string{}
 	}
+	// A suggested edit is stored as JSON, or NULL when there is none.
+	var suggested []byte
+	if report.Suggested != nil {
+		var err error
+		if suggested, err = json.Marshal(report.Suggested); err != nil {
+			return fmt.Errorf("encode suggested edit: %w", err)
+		}
+	}
 	_, err := tx.Exec(ctx, `
 		INSERT INTO gap_reports (
 			id, workspace_id, agent_id, agent_run_id, task_kind, category, summary, observed, expected,
 			knowledge_refs, evidence_refs, trace_ref, client_event_id, reported_severity, state,
-			dedupe_signature, failure_signature, canonical_gap_id, source_revision, trace_actor, trace_curator, recurrence_of
+			dedupe_signature, failure_signature, canonical_gap_id, source_revision, trace_actor, trace_curator, recurrence_of,
+			suggested_edit
 		) VALUES (
 			$1, $2, $3, $4, $5, $6, $7, $8, $9,
 			$10, $11, $12, $13, $14, $15,
-			$16, $16, NULLIF($17, '')::uuid, '', CASE WHEN $12::text IS NOT NULL THEN $18::text END, $12 IS NOT NULL AND $19, NULLIF($20, '')::uuid
+			$16, $16, NULLIF($17, '')::uuid, '', CASE WHEN $12::text IS NOT NULL THEN $18::text END, $12 IS NOT NULL AND $19, NULLIF($20, '')::uuid,
+			$21::jsonb
 		)
 	`, gap.ID, report.WorkspaceID, agentID, report.AgentRunID, report.TaskKind, report.Category, report.Summary, report.Observed, report.Expected,
 		report.KnowledgeRefs, report.EvidenceRefs, report.TraceRef, report.ClientEventID, report.Severity, gap.State,
-		gap.DedupeSignature, gap.CanonicalID, principal.ActorID, principal.Role == auth.RoleCurator, recurrenceOf)
+		gap.DedupeSignature, gap.CanonicalID, principal.ActorID, principal.Role == auth.RoleCurator, recurrenceOf, suggested)
 	if err != nil {
 		return fmt.Errorf("insert gap: %w", err)
 	}
@@ -630,10 +662,11 @@ func insertEvent(ctx context.Context, tx pgx.Tx, workspaceID, gapID, from, to, a
 const selectGap = `
 		SELECT id, state, coalesce(canonical_gap_id::text, ''), dedupe_signature, reported_severity,
 		       agent_run_id, task_kind, category, summary, observed, expected,
-		       knowledge_refs, evidence_refs, trace_ref, client_event_id, created_at, updated_at`
+		       knowledge_refs, evidence_refs, trace_ref, client_event_id, created_at, updated_at,
+		       suggested_edit, agent_id`
 
-func loadGap(ctx context.Context, tx pgx.Tx, id string) (domain.Gap, error) {
-	return scanGap(tx.QueryRow(ctx, selectGap+` FROM gap_reports WHERE id = $1`, id))
+func loadGap(ctx context.Context, tx pgx.Tx, workspaceID, id string) (domain.Gap, error) {
+	return scanGap(tx.QueryRow(ctx, selectGap+` FROM gap_reports WHERE workspace_id = $1 AND id = $2`, workspaceID, id))
 }
 
 // ErrInvalidCursor means a list cursor does not name a position.
@@ -653,11 +686,11 @@ var reasonStates = map[string]bool{
 // the reason code of its latest terminal or insufficient-evidence transition,
 // the pull request of its latest proposal, and the release that verified it.
 // Each is a read of rows other paths write. Nothing here creates state.
-func addDetails(ctx context.Context, tx pgx.Tx, gap *domain.Gap, withURL bool) error {
+func addDetails(ctx context.Context, tx pgx.Tx, workspaceID string, gap *domain.Gap, withURL bool) error {
 	if reasonStates[gap.State] {
 		var reason string
-		err := tx.QueryRow(ctx, `SELECT reason FROM gap_events WHERE gap_id = $1 AND to_state = $2
-			ORDER BY created_at DESC, id DESC LIMIT 1`, gap.ID, gap.State).Scan(&reason)
+		err := tx.QueryRow(ctx, `SELECT reason FROM gap_events WHERE workspace_id = $3 AND gap_id = $1 AND to_state = $2
+			ORDER BY created_at DESC, id DESC LIMIT 1`, gap.ID, gap.State, workspaceID).Scan(&reason)
 		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
 			return err
 		}
@@ -676,8 +709,8 @@ func addDetails(ctx context.Context, tx pgx.Tx, gap *domain.Gap, withURL bool) e
 	var url, approval string
 	err := tx.QueryRow(ctx, `SELECT p.git_pr_number, p.git_pr_url, p.approval_status FROM proposals p
 		LEFT JOIN investigation_attempts a ON (a.workspace_id, a.proposal_id) = (p.workspace_id, p.id) AND a.gap_id = $1::uuid
-		WHERE $1::uuid = ANY(p.gap_ids) AND p.git_pr_number > 0
-		ORDER BY a.created_at DESC NULLS LAST, p.created_at DESC, p.id DESC LIMIT 1`, gap.ID).Scan(&number, &url, &approval)
+		WHERE p.workspace_id = $2 AND $1::uuid = ANY(p.gap_ids) AND p.git_pr_number > 0
+		ORDER BY a.created_at DESC NULLS LAST, p.created_at DESC, p.id DESC LIMIT 1`, gap.ID, workspaceID).Scan(&number, &url, &approval)
 	switch {
 	case err == nil:
 		gap.PullRequest = &domain.GapPullRequest{Number: number, State: pullRequestState(approval)}
@@ -691,8 +724,8 @@ func addDetails(ctx context.Context, tx pgx.Tx, gap *domain.Gap, withURL bool) e
 		var release domain.GapRelease
 		err := tx.QueryRow(ctx, `SELECT e.release_id::text, r.git_sha FROM gap_release_effects e
 			JOIN knowledge_releases r ON (r.workspace_id, r.id) = (e.workspace_id, e.release_id)
-			WHERE e.gap_id = $1 AND e.effect = 'effective'
-			ORDER BY e.recorded_at DESC, e.release_id DESC LIMIT 1`, gap.ID).Scan(&release.ID, &release.SHA)
+			WHERE e.workspace_id = $2 AND e.gap_id = $1 AND e.effect = 'effective'
+			ORDER BY e.recorded_at DESC, e.release_id DESC LIMIT 1`, gap.ID, workspaceID).Scan(&release.ID, &release.SHA)
 		switch {
 		case err == nil:
 			gap.Release = &release
@@ -708,21 +741,37 @@ type scanner interface {
 }
 
 func scanGap(row scanner) (domain.Gap, error) {
+	gap, _, err := scanGapOwner(row)
+	return gap, err
+}
+
+// scanGapOwner is scanGap that also returns the agent ID that filed the gap.
+func scanGapOwner(row scanner) (domain.Gap, string, error) {
 	var gap domain.Gap
 	var trace *string
+	var suggested []byte
+	var agentID string
 	err := row.Scan(&gap.ID, &gap.State, &gap.CanonicalID, &gap.DedupeSignature, &gap.ReportedSeverity,
 		&gap.Report.AgentRunID, &gap.Report.TaskKind, &gap.Report.Category, &gap.Report.Summary, &gap.Report.Observed, &gap.Report.Expected,
-		&gap.Report.KnowledgeRefs, &gap.Report.EvidenceRefs, &trace, &gap.Report.ClientEventID, &gap.CreatedAt, &gap.UpdatedAt)
+		&gap.Report.KnowledgeRefs, &gap.Report.EvidenceRefs, &trace, &gap.Report.ClientEventID, &gap.CreatedAt, &gap.UpdatedAt,
+		&suggested, &agentID)
 	if errors.Is(err, pgx.ErrNoRows) {
-		return domain.Gap{}, ErrNotFound
+		return domain.Gap{}, "", ErrNotFound
 	}
 	if err != nil {
-		return domain.Gap{}, err
+		return domain.Gap{}, "", err
 	}
 	gap.Report.TraceRef = trace
 	gap.Report.Severity = gap.ReportedSeverity
+	if len(suggested) > 0 {
+		var edit domain.SuggestedEdit
+		if err := json.Unmarshal(suggested, &edit); err != nil {
+			return domain.Gap{}, "", fmt.Errorf("decode suggested edit: %w", err)
+		}
+		gap.Report.Suggested = &edit
+	}
 	gap.CreatedAt, gap.UpdatedAt = gap.CreatedAt.UTC(), gap.UpdatedAt.UTC()
-	return gap, nil
+	return gap, agentID, nil
 }
 
 // Linked returns the canonical gap and every submission that points at it.
@@ -730,7 +779,7 @@ func (s *Service) Linked(ctx context.Context, workspaceID, id string) (domain.Ga
 	var canonical domain.Gap
 	var related []domain.Gap
 	err := s.DB.WithWorkspace(ctx, workspaceID, func(ctx context.Context, tx pgx.Tx) error {
-		gap, err := loadGap(ctx, tx, id)
+		gap, err := loadGap(ctx, tx, workspaceID, id)
 		if err != nil {
 			return err
 		}
@@ -738,13 +787,13 @@ func (s *Service) Linked(ctx context.Context, workspaceID, id string) (domain.Ga
 		if gap.CanonicalID != "" {
 			canonicalID = gap.CanonicalID
 		}
-		canonical, err = loadGap(ctx, tx, canonicalID)
+		canonical, err = loadGap(ctx, tx, workspaceID, canonicalID)
 		if err != nil {
 			return err
 		}
 		rows, err := tx.Query(ctx, selectGap+`
-			FROM gap_reports WHERE canonical_gap_id = $1 ORDER BY created_at, id
-		`, canonicalID)
+			FROM gap_reports WHERE workspace_id = $2 AND canonical_gap_id = $1 ORDER BY created_at, id
+		`, canonicalID, workspaceID)
 		if err != nil {
 			return err
 		}

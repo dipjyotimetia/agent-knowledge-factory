@@ -118,6 +118,9 @@ func main() {
 	flag.Parse()
 	logH, levelOK := logHandler(os.Getenv("AKF_LOG_FORMAT"), os.Getenv("AKF_LOG_LEVEL"))
 	log := slog.New(logH)
+	// Code that has no handler logger in scope logs through the default; make
+	// it the configured one.
+	slog.SetDefault(log)
 	if !levelOK {
 		log.Warn("AKF_LOG_LEVEL is not debug, info, warn or error; logging at info")
 	}

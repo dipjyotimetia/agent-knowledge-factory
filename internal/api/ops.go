@@ -3,6 +3,7 @@ package api
 import (
 	"context"
 	"errors"
+	"log/slog"
 	"net/http"
 	"strconv"
 
@@ -87,7 +88,9 @@ func (s *Server) listGaps(w http.ResponseWriter, r *http.Request) {
 	for i := range items {
 		items[i].Report.TraceRef = nil
 	}
-	body := map[string]any{"gaps": items}
+	// Gap text was written by agents: the page carries the same
+	// untrusted-content marker as MCP and the SDK.
+	body := map[string]any{"gaps": items, "untrusted_content": true, "notice": domain.GapNotice}
 	if len(items) == limit {
 		body["next_cursor"] = gaps.GapCursor(items[len(items)-1]).String()
 	}
@@ -132,7 +135,7 @@ func (s *Server) showGap(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	gap.Report.TraceRef = nil
-	writeJSON(w, http.StatusOK, gap)
+	writeJSON(w, http.StatusOK, domain.Marked(gap))
 }
 
 // maxDecisionBody bounds a review decision body.
@@ -229,6 +232,7 @@ func (s *Server) listProposals(w http.ResponseWriter, r *http.Request) {
 	}
 	rows, err := reader.Proposals(r.Context(), principal.WorkspaceID)
 	if err != nil {
+		s.logError(r, "list proposals", err)
 		writeError(w, http.StatusInternalServerError, "internal error")
 		return
 	}
@@ -252,6 +256,7 @@ func (s *Server) listEvaluations(w http.ResponseWriter, r *http.Request) {
 	}
 	rows, err := reader.Evaluations(r.Context(), principal.WorkspaceID)
 	if err != nil {
+		s.logError(r, "list evaluations", err)
 		writeError(w, http.StatusInternalServerError, "internal error")
 		return
 	}
@@ -265,6 +270,9 @@ func writeReleaseError(w http.ResponseWriter, err error) {
 	case errors.Is(err, publication.ErrIdentity):
 		writeCoded(w, http.StatusForbidden, "identity_rejected", "forge identity rejected")
 	default:
+		// The handler's logger is not in scope here: log through the process
+		// default (factoryd sets it) with the request id of the response.
+		slog.Error("release enqueue", "err", err, "request_id", w.Header().Get("X-Request-ID"))
 		writeError(w, http.StatusBadGateway, "release enqueue failed")
 	}
 }

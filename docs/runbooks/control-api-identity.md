@@ -31,7 +31,7 @@ identity:
   oidc:
     enabled: true
     issuer: https://login.example.com/
-    audience: https://akf.example.com/v1      # required, exact aud
+    audience: https://akf.example.com/v1      # required, exact aud; must differ from the MCP audience of the same issuer
     jwks_url: https://login.example.com/.well-known/jwks.json
     algorithms: [RS256]                        # default RS256, ES256
     clock_skew: 30s

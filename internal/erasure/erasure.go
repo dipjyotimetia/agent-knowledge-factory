@@ -290,7 +290,7 @@ func eraseTerm(ctx context.Context, tx pgx.Tx, ws, term string, found targets, r
 	rep.ReviewRecords = map[string]int64{}
 	for table, sql := range map[string]string{
 		"proposals":         `SELECT count(*) FROM proposals WHERE workspace_id=$1 AND (` + match("diff") + ` OR ` + match("edits::text") + `)`,
-		"gap_reports":       `SELECT count(*) FROM gap_reports WHERE workspace_id=$1 AND (` + match("summary") + ` OR ` + match("observed") + ` OR ` + match("expected") + `)`,
+		"gap_reports":       `SELECT count(*) FROM gap_reports WHERE workspace_id=$1 AND (` + match("summary") + ` OR ` + match("observed") + ` OR ` + match("expected") + ` OR ` + match("suggested_edit::text") + `)`,
 		"curator_decisions": `SELECT count(*) FROM curator_decisions WHERE workspace_id=$1 AND (` + match("summary") + ` OR ` + match("claims::text") + `)`,
 		"claim_conflicts":   `SELECT count(*) FROM claim_conflicts WHERE workspace_id=$1 AND ` + match("entity"),
 		"learning_candidates": `SELECT count(*) FROM learning_candidates WHERE workspace_id=$1 AND (` + match("entity") + ` OR ` +
