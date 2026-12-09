@@ -123,7 +123,20 @@ http() {
   local args=(-sS -m 10 -o /tmp/out -w '%{http_code}' -X "$method")
   [ -n "$token" ] && args+=(-H "Authorization: Bearer $token")
   [ -n "$body" ] && args+=(-H 'Content-Type: application/json' --data "$body")
-  k exec toolbox -- sh -c 'curl "$@"; echo; cat /tmp/out' _ "${args[@]}" "$url"
+  # Truncate first: a request that never connects writes no body, and the
+  # previous request's body must not show up in its failure message.
+  k exec toolbox -- sh -c ': >/tmp/out; curl "$@"; echo; cat /tmp/out' _ "${args[@]}" "$url"
+}
+# reachable URL waits until URL answers from the toolbox pod. A pod can be
+# Ready before kube-proxy has programmed a Service created alongside it, and
+# until then connections to the ClusterIP time out.
+reachable() {
+  local url=$1 i
+  for i in $(seq 1 30); do
+    k exec toolbox -- curl -fsS -m 2 -o /dev/null "$url" 2>/dev/null && return 0
+    sleep 2
+  done
+  fail "$url not reachable through its Service after 60s"
 }
 expect() {
   local want=$1; shift
@@ -136,6 +149,7 @@ expect() {
 
 API=http://akf-factoryd:8080
 log "API checks"
+reachable "$API/healthz"
 expect 200 GET "$API/healthz" >/dev/null
 expect 200 GET "$API/readyz" >/dev/null
 expect 401 GET "$API/v1/workspace" >/dev/null
@@ -211,6 +225,7 @@ k delete pod akf-serverless --ignore-not-found --wait
 k apply -f "$HERE/serverless.yaml"
 k wait pod/akf-serverless --for=condition=Ready --timeout=180s
 SVL=http://akf-serverless
+reachable "$SVL/healthz"
 expect 200 GET "$SVL/healthz" >/dev/null
 expect 200 GET "$SVL/readyz" >/dev/null
 expect 401 GET "$SVL/v1/workspace" >/dev/null
