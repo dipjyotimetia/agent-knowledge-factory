@@ -113,8 +113,8 @@ func underRoot(target, root string) bool {
 	if target == "" {
 		return false
 	}
-	if strings.HasSuffix(root, "/") {
-		return strings.HasPrefix(target, root) || target == strings.TrimSuffix(root, "/")
+	if dir, ok := strings.CutSuffix(root, "/"); ok {
+		return strings.HasPrefix(target, root) || target == dir
 	}
 	return target == root || strings.HasPrefix(target, root+"/")
 }
