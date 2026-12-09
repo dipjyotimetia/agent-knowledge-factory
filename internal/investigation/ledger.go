@@ -230,8 +230,7 @@ func (s Store) RequeueStaleBase(ctx context.Context, lease Lease) error {
             WHERE (workspace_id,attempt_id,kind,operation_key)=($1,$2,'open','step')`, s.Workspace, lease.AttemptID); err != nil {
 			return err
 		}
-		if _, err := tx.Exec(ctx, `UPDATE investigation_attempts SET state='failed',result='stale-base'
-            WHERE (workspace_id,id)=($1,$2)`, s.Workspace, lease.AttemptID); err != nil {
+		if err := s.endStaleBase(ctx, tx, lease, "open"); err != nil {
 			return err
 		}
 		if err := s.restartPreparation(ctx, tx, lease.GapID); err != nil {
@@ -245,10 +244,50 @@ func (s Store) RequeueStaleBase(ctx context.Context, lease Lease) error {
 		if _, err := (feedback.Store{DB: s.DB}).DisposeTx(ctx, tx, s.Workspace, lease.AttemptID, feedback.DispositionSuperseded); err != nil {
 			return err
 		}
-		_, err := tx.Exec(ctx, `INSERT INTO investigation_attempts(workspace_id,id,gap_id,base_release_id,policy_version,state)
-          VALUES($1,$2,$3,$4,$5,'queued')`, s.Workspace, uuid.NewString(), lease.GapID, lease.BaseReleaseID, lease.PolicyVersion)
-		return err
+		return s.queueAfterRelease(ctx, tx, lease)
 	}))
+}
+
+// DeferStaleBase ends an attempt whose pinned release is no longer the head
+// of the default branch, before its curator runs: the proposal could never be
+// opened (the pull request base check would refuse it), so no model budget or
+// evidence fetch is spent on it. The prepare step is closed, the attempt ends
+// failed with result stale-base and an audit record, and a new attempt waits,
+// queued, for a release newer than this one. The gap is left as it is.
+func (s Store) DeferStaleBase(ctx context.Context, lease Lease) error {
+	return wrap("defer stale base", s.DB.WithWorkspace(s.Fence(ctx, lease), s.Workspace, func(ctx context.Context, tx pgx.Tx) error {
+		if _, err := tx.Exec(ctx, `UPDATE operation_ledger SET status='completed',lease_until=NULL,error_code='stale-base'
+            WHERE (workspace_id,attempt_id,kind,operation_key)=($1,$2,$3,'step')`, s.Workspace, lease.AttemptID, lease.Kind); err != nil {
+			return err
+		}
+		if err := s.endStaleBase(ctx, tx, lease, lease.Kind); err != nil {
+			return err
+		}
+		if err := s.releaseFeedback(ctx, tx, lease.AttemptID); err != nil {
+			return err
+		}
+		return s.queueAfterRelease(ctx, tx, lease)
+	}))
+}
+
+// endStaleBase ends the leased attempt failed with result stale-base, sets
+// ended_at and audits it, like every other end.
+func (s Store) endStaleBase(ctx context.Context, tx pgx.Tx, lease Lease, step string) error {
+	if _, err := tx.Exec(ctx, `UPDATE investigation_attempts SET state='failed',result='stale-base',ended_at=now()
+        WHERE (workspace_id,id)=($1,$2)`, s.Workspace, lease.AttemptID); err != nil {
+		return err
+	}
+	_, err := audit.Append(ctx, tx, s.Workspace, audit.Event{Actor: "investigation", Action: "attempt-failed",
+		ObjectType: "attempt", ObjectID: lease.AttemptID, Details: map[string]string{"reason": "stale-base", "step": step}})
+	return err
+}
+
+// queueAfterRelease queues a new attempt of the gap that Starts promotes only
+// once a release other than the stale one is active.
+func (s Store) queueAfterRelease(ctx context.Context, tx pgx.Tx, lease Lease) error {
+	_, err := tx.Exec(ctx, `INSERT INTO investigation_attempts(workspace_id,id,gap_id,base_release_id,policy_version,state)
+      VALUES($1,$2,$3,$4,$5,'queued')`, s.Workspace, uuid.NewString(), lease.GapID, lease.BaseReleaseID, lease.PolicyVersion)
+	return err
 }
 
 func (s Store) restartPreparation(ctx context.Context, tx pgx.Tx, gap string) error {

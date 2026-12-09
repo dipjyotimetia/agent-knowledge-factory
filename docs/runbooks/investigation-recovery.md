@@ -25,6 +25,13 @@ rollback, resume, quarantine) is in the [rollback and recovery runbook](rollback
   also leaves the gap triaged, but it would repeat, so the drain does not
   retry it. Either way an operator can start another attempt with
   `kfactory curate --gap <gap-id>`.
+- Before the curator runs, the prepare step compares the default branch head
+  with the attempt's pinned release. If the branch has moved past it (a merge
+  not yet released, or one the release gate rejected), nothing the attempt
+  proposes could be opened, so it ends `failed` with result `stale-base` and
+  a new attempt waits, queued, for the next release; no evidence is fetched
+  and no model budget is spent. An open step that finds the base moved ends
+  the same way. Both are audited (`attempt-failed`, reason `stale-base`).
 - After three attempts in a row end `activity-failed-transient` within 15
   minutes, no queued attempt is promoted until that window has passed, so one
   outage does not spend the whole queue's evidence fetches and model budgets.

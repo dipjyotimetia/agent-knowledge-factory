@@ -68,6 +68,16 @@ func (a *InvestigationActivities) PrepareInvestigation(ctx context.Context, in i
 			actionableResult = attempt.ProposalID != ""
 			return err
 		}
+		// The proposal can only be opened on the pinned release. When the
+		// default branch has moved past it, nothing this attempt proposes
+		// could be opened, so it waits for the next release instead of
+		// spending its evidence fetch and model budget.
+		if stale, err := a.baseAdvanced(ctx, in); err != nil {
+			return err
+		} else if stale {
+			actionableResult = false
+			return a.Store.DeferStaleBase(ctx, lease)
+		}
 		load := a.Steps.FetchEvidence
 		if load == nil {
 			// Static evidence still passes the per-document access check
@@ -97,6 +107,23 @@ func (a *InvestigationActivities) PrepareInvestigation(ctx context.Context, in i
 		return a.Store.Finish(ctx, lease, state, reason, prepared.PropID)
 	})
 	return actionableResult, err
+}
+
+// baseAdvanced reports whether the forge's default branch head differs from
+// the attempt's pinned release. Without a forge it reports false.
+func (a *InvestigationActivities) baseAdvanced(ctx context.Context, in investigation.Input) (bool, error) {
+	if a.Steps.Publisher == nil {
+		return false, nil
+	}
+	base, err := a.Store.BaseSHA(ctx, in)
+	if err != nil {
+		return false, err
+	}
+	head, err := a.Steps.Publisher.DefaultHead(ctx)
+	if err != nil {
+		return false, err
+	}
+	return head != base, nil
 }
 
 // OpenInvestigation opens, or adopts, the pull request of a prepared

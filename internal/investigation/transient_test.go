@@ -235,3 +235,33 @@ func TestRecordDeclineIsAttributedAndDurable(t *testing.T) {
 		t.Fatalf("merged proposal: %v", err)
 	}
 }
+
+// An attempt whose release is behind the default branch is ended before its
+// curator runs, audited with ended_at set, and replaced by an attempt that
+// waits for the next release.
+func TestDeferStaleBaseWaitsForTheNextRelease(t *testing.T) {
+	f := newRecoveryFixture(t, 4)
+	ctx := t.Context()
+	gap := f.gap("stale")
+	in := f.start(gap)
+	lease, err := f.store.Acquire(ctx, in, "prepare", "digest")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := f.store.DeferStaleBase(ctx, lease); err != nil {
+		t.Fatal(err)
+	}
+	if state, result := f.attempt(in.AttemptID); state != StateFailed || result != "stale-base" {
+		t.Fatalf("attempt %s %s", state, result)
+	}
+	if f.count(`SELECT count(*) FROM investigation_attempts WHERE workspace_id=$1 AND id=$2 AND ended_at IS NOT NULL`, f.store.Workspace, in.AttemptID) != 1 ||
+		f.count(`SELECT count(*) FROM audit_events WHERE workspace_id=$1 AND action='attempt-failed' AND object_id=$2 AND details->>'reason'='stale-base'`, f.store.Workspace, in.AttemptID) != 1 {
+		t.Fatal("the stale-base end was not recorded like other ends")
+	}
+	if _, err := f.store.Starts(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if f.count(`SELECT count(*) FROM investigation_attempts WHERE workspace_id=$1 AND gap_id=$2 AND state='queued'`, f.store.Workspace, gap) != 1 {
+		t.Fatal("the replacement attempt did not wait for a new release")
+	}
+}
