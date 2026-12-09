@@ -269,3 +269,30 @@ func repoRoot(t *testing.T) string {
 		dir = parent
 	}
 }
+
+// A file over the read limit is an error, not a silently truncated read that
+// validates as if the prefix were the whole file.
+func TestOversizedFileIsAnErrorNotATruncatedRead(t *testing.T) {
+	root := t.TempDir()
+	mustWrite(t, filepath.Join(root, "ok.md"), "---\ntype: Note\ntitle: Inside\n---\n\ninside\n")
+	mustWrite(t, filepath.Join(root, "big.md"), "---\ntype: Note\ntitle: Big\n---\n\n"+strings.Repeat("a", okf.MaxFileBytes))
+	bundle, err := okf.Load(root, okf.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if bundle.Conformant() {
+		t.Fatal("an oversized file was accepted")
+	}
+	found := false
+	for _, d := range bundle.Diagnostics {
+		found = found || (d.Path == "big.md" && d.Severity == okf.SeverityError && strings.Contains(d.Message, "larger than"))
+	}
+	for _, c := range bundle.Concepts {
+		if c.Title == "Big" {
+			t.Fatal("the truncated file was read as a concept")
+		}
+	}
+	if !found {
+		t.Fatalf("diagnostics = %v", bundle.Diagnostics)
+	}
+}

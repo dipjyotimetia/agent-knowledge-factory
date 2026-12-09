@@ -100,7 +100,7 @@ func Load(dir string) (*Skill, error) {
 	if err != nil {
 		return nil, fmt.Errorf("skill: %w", err)
 	}
-	raw, err := io.ReadAll(io.LimitReader(file, 1<<20))
+	raw, over, err := readLimited(file)
 	closeErr := file.Close()
 	if err != nil {
 		return nil, fmt.Errorf("skill: %w", err)
@@ -109,6 +109,10 @@ func Load(dir string) (*Skill, error) {
 		return nil, fmt.Errorf("skill: %w", closeErr)
 	}
 	skill := &Skill{Dir: dir, Metadata: map[string]string{}}
+	if over {
+		skill.Diagnostics = append(skill.Diagnostics, oversized("SKILL.md"))
+		return skill, nil
+	}
 	fm, body, has := splitFrontmatter(string(raw))
 	if !has {
 		skill.Diagnostics = append(skill.Diagnostics, Diagnostic{
@@ -312,7 +316,7 @@ func inventory(skill *Skill, sub string, visit func(rel string, data []byte)) er
 		if err != nil {
 			return err
 		}
-		data, err := io.ReadAll(io.LimitReader(file, 1<<20))
+		data, over, err := readLimited(file)
 		closeErr := file.Close()
 		if err != nil {
 			return err
@@ -320,9 +324,34 @@ func inventory(skill *Skill, sub string, visit func(rel string, data []byte)) er
 		if closeErr != nil {
 			return closeErr
 		}
+		if over {
+			skill.Diagnostics = append(skill.Diagnostics, oversized(rel))
+			continue
+		}
 		visit(rel, data)
 	}
 	return nil
+}
+
+// MaxFileBytes is the largest file of a skill that is read. A larger file is
+// an error diagnostic, never a silently truncated read.
+const MaxFileBytes = 1 << 20
+
+// readLimited reads at most MaxFileBytes and reports whether the file is
+// larger. It reads one byte past the limit to tell.
+func readLimited(r io.Reader) ([]byte, bool, error) {
+	data, err := io.ReadAll(io.LimitReader(r, MaxFileBytes+1))
+	if err != nil {
+		return nil, false, err
+	}
+	if len(data) > MaxFileBytes {
+		return nil, true, nil
+	}
+	return data, false, nil
+}
+
+func oversized(rel string) Diagnostic {
+	return Diagnostic{Path: rel, Severity: SeverityError, Message: fmt.Sprintf("file is larger than %d bytes and was not read", MaxFileBytes)}
 }
 
 func splitFrontmatter(text string) (string, string, bool) { return frontmatter.Split(text) }

@@ -26,6 +26,11 @@ const (
 	SeverityWarning Severity = "warning"
 )
 
+// MaxFileBytes is the largest Markdown file Read reads. A larger file is an
+// error diagnostic and is not validated. Publication refuses a smaller size
+// before this reader runs.
+const MaxFileBytes = 8 << 20
+
 // Diagnostic is one validator finding.
 type Diagnostic struct {
 	Path     string
@@ -187,13 +192,22 @@ func Load(root string, opt Options) (*Bundle, error) {
 		if err != nil {
 			return err
 		}
-		body, err := io.ReadAll(io.LimitReader(file, 8<<20))
+		// Read one byte past the limit so an oversized file is reported, not
+		// validated as if its truncated prefix were the whole file.
+		body, err := io.ReadAll(io.LimitReader(file, MaxFileBytes+1))
 		closeErr := file.Close()
 		if err != nil {
 			return err
 		}
 		if closeErr != nil {
 			return closeErr
+		}
+		if len(body) > MaxFileBytes {
+			bundle.Diagnostics = append(bundle.Diagnostics, Diagnostic{
+				Path: rel, Severity: SeverityError,
+				Message: fmt.Sprintf("file is larger than %d bytes and was not read", MaxFileBytes),
+			})
+			return nil
 		}
 		if bytes.Contains(body, []byte{0}) {
 			bundle.Diagnostics = append(bundle.Diagnostics, Diagnostic{
