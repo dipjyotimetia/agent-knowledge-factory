@@ -14,6 +14,7 @@ import (
 	"os"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/curator"
@@ -67,9 +68,23 @@ func (a *InvestigationActivities) PrepareInvestigation(ctx context.Context, in i
 			actionableResult = attempt.ProposalID != ""
 			return err
 		}
+		// The proposal can only be opened on the pinned release. When the
+		// default branch has moved past it, nothing this attempt proposes
+		// could be opened, so it waits for the next release instead of
+		// spending its evidence fetch and model budget.
+		if stale, err := a.baseAdvanced(ctx, in); err != nil {
+			return err
+		} else if stale {
+			actionableResult = false
+			return a.Store.DeferStaleBase(ctx, lease)
+		}
 		load := a.Steps.FetchEvidence
 		if load == nil {
-			load = func(context.Context) ([]curator.Evidence, error) { return a.Steps.Evidence, nil }
+			// Static evidence still passes the per-document access check
+			// when it is stored.
+			load = func(context.Context, investigation.SourceCheck) ([]curator.Evidence, []investigation.Skip, error) {
+				return a.Steps.Evidence, nil, nil
+			}
 		}
 		evidence, err := a.Store.Evidence(ctx, in, load)
 		if err != nil {
@@ -92,6 +107,23 @@ func (a *InvestigationActivities) PrepareInvestigation(ctx context.Context, in i
 		return a.Store.Finish(ctx, lease, state, reason, prepared.PropID)
 	})
 	return actionableResult, err
+}
+
+// baseAdvanced reports whether the forge's default branch head differs from
+// the attempt's pinned release. Without a forge it reports false.
+func (a *InvestigationActivities) baseAdvanced(ctx context.Context, in investigation.Input) (bool, error) {
+	if a.Steps.Publisher == nil {
+		return false, nil
+	}
+	base, err := a.Store.BaseSHA(ctx, in)
+	if err != nil {
+		return false, err
+	}
+	head, err := a.Steps.Publisher.DefaultHead(ctx)
+	if err != nil {
+		return false, err
+	}
+	return head != base, nil
 }
 
 // OpenInvestigation opens, or adopts, the pull request of a prepared
@@ -282,25 +314,44 @@ func (a *InvestigationActivities) executeStep(ctx context.Context, in investigat
 	}
 	heartbeatCtx, cancel := context.WithCancel(ctx)
 	done := make(chan struct{})
+	var lost atomic.Bool
 	defer func() { cancel(); <-done }()
 	go func() {
 		defer close(done)
-		ticker := time.NewTicker(10 * time.Second)
+		ticker := time.NewTicker(leaseRenewEvery)
 		defer ticker.Stop()
+		renewed := time.Now()
 		for {
 			select {
 			case <-heartbeatCtx.Done():
 				return
 			case <-ticker.C:
-				if err := a.Store.Renew(heartbeatCtx, lease); err != nil {
+				err := a.Store.Renew(heartbeatCtx, lease)
+				switch {
+				case err == nil:
+					renewed = time.Now()
+				case errors.Is(err, investigation.ErrStale), errors.Is(err, investigation.ErrMismatch), time.Since(renewed) >= leaseRenewGrace:
+					// The lease is gone, or about to expire with no renewal:
+					// another worker may take the step over, so this one stops.
+					lost.Store(true)
 					cancel()
 					return
+				default:
+					// A transient renewal failure (a statement timeout, a
+					// failover) leaves the lease valid for a while yet.
+					slog.WarnContext(ctx, "investigation lease renewal failed; retrying", "attempt", in.AttemptID, "step", lease.Kind, "error_type", fmt.Sprintf("%T", err))
 				}
 				activity.RecordHeartbeat(heartbeatCtx, in.AttemptID)
 			}
 		}
 	}()
 	safe := safeActivityError(run(a.Store.Fence(heartbeatCtx, lease), lease))
+	if safe != nil && lost.Load() && ctx.Err() == nil {
+		// The step was stopped because its lease was lost, not because the
+		// activity was cancelled. Its error (a cancelled model or forge
+		// call, with its URL) never reaches history: the step is retried.
+		safe = temporal.NewApplicationError("investigation lease lost", "retryable")
+	}
 	if safe == nil {
 		result = "ok"
 	}
@@ -319,6 +370,14 @@ func (a *InvestigationActivities) executeStep(ctx context.Context, in investigat
 	}
 	return safe
 }
+
+// leaseRenewEvery is how often a held step lease is renewed, and
+// leaseRenewGrace how long renewals may keep failing before the step gives the
+// lease up. Both are well inside the 45 second lease.
+var (
+	leaseRenewEvery = 10 * time.Second
+	leaseRenewGrace = 30 * time.Second
+)
 
 func (a *InvestigationActivities) acquireLease(ctx context.Context, in investigation.Input, kind, digest string) (investigation.Lease, error) {
 	for {
@@ -363,7 +422,11 @@ func safeActivityError(err error) error {
 	switch {
 	case errors.Is(err, investigation.ErrMismatch), errors.Is(err, publication.ErrIdentity):
 		return temporal.NewNonRetryableApplicationError("investigation identity rejected", "identity", nil)
-	case errors.Is(err, investigation.ErrTerminal), errors.Is(err, investigation.ErrBudget), errors.Is(err, investigation.ErrSourceDenied),
+	case errors.Is(err, investigation.ErrBudget):
+		// The step was leased MaxStepAttempts times: retries are refused, but
+		// the cause was the infrastructure that failed those leases.
+		return temporal.NewNonRetryableApplicationError("investigation step budget exhausted", "budget", nil)
+	case errors.Is(err, investigation.ErrTerminal),
 		errors.Is(err, publication.ErrRejected), errors.Is(err, publish.ErrStaleBase), errors.Is(err, publish.ErrUnsafeTree), errors.Is(err, publish.ErrPRMismatch),
 		errors.Is(err, errProposalDoesNotApply):
 		return temporal.NewNonRetryableApplicationError("investigation validation rejected", "validation", nil)
@@ -380,7 +443,7 @@ func safeActivityError(err error) error {
 			return temporal.NewApplicationErrorWithOptions("forge rate limited", "rate-limited",
 				temporal.ApplicationErrorOptions{NextRetryDelay: min(max(status.RetryAfter, 30*time.Second), 10*time.Minute)})
 		}
-		if errors.As(err, &status) && status.Status >= 400 && status.Status < 500 &&
+		if errors.As(err, &status) && status.Status >= 400 && status.Status < 500 && status.Status != http.StatusUnauthorized &&
 			status.Status != http.StatusTooManyRequests && status.Status != http.StatusRequestTimeout && status.Status != http.StatusConflict {
 			return temporal.NewNonRetryableApplicationError("forge request rejected", "forge-rejected", nil)
 		}
@@ -401,7 +464,9 @@ func permissionDenied(err error) bool {
 		return provider.ProviderStatus() == http.StatusForbidden
 	}
 	if forge, ok := errors.AsType[*publish.HTTPError](err); ok {
-		return forge.Status == http.StatusForbidden
+		// An expired or revoked forge credential is a configuration
+		// problem, not a verdict on the request.
+		return forge.Status == http.StatusForbidden || forge.Status == http.StatusUnauthorized
 	}
 	msg := err.Error()
 	return strings.Contains(msg, "status 403") || strings.HasSuffix(msg, ": 403")
@@ -412,9 +477,20 @@ func (a *InvestigationActivities) CancelInvestigation(ctx context.Context, in in
 	return a.endInvestigation(ctx, in, investigation.StateCancelled)
 }
 
-// FailInvestigation records that the attempt's workflow failed.
+// FailInvestigation records that the attempt's workflow failed on a
+// deterministic verdict. A gap with no pull request fails with it.
 func (a *InvestigationActivities) FailInvestigation(ctx context.Context, in investigation.Input) error {
 	return a.endInvestigation(ctx, in, investigation.StateFailed)
+}
+
+// FailInvestigationTransient records that infrastructure stopped the
+// attempt's workflow. The attempt fails; a gap with no pull request returns to
+// triaged for the drain's bounded retry.
+func (a *InvestigationActivities) FailInvestigationTransient(ctx context.Context, in investigation.Input) error {
+	if err := workspace.Allows(a.BoundWorkspace, in.WorkspaceID); err != nil {
+		return temporal.NewNonRetryableApplicationError(err.Error(), "workspace_refused", err)
+	}
+	return safeActivityError(a.Store.EndTransient(ctx, in))
 }
 
 func (a *InvestigationActivities) endInvestigation(ctx context.Context, in investigation.Input, state string) error {
@@ -526,7 +602,11 @@ func (a *InvestigationActivities) checkInvestigationReview(ctx context.Context, 
 			return out, safeActivityError(err)
 		}
 		if domain.CanTransition(current.State, domain.StateRejected) {
-			if _, err = a.Steps.Gaps.Transition(ctx, in.WorkspaceID, in.GapID, domain.StateRejected, "reviewer", "review declined"); err != nil {
+			actor, err := a.Steps.declineActor(ctx, review.ProposalID)
+			if err != nil {
+				return out, safeActivityError(err)
+			}
+			if _, err = a.Steps.Gaps.Transition(ctx, in.WorkspaceID, in.GapID, domain.StateRejected, actor, "review declined"); err != nil {
 				return out, safeActivityError(err)
 			}
 		}

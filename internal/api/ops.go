@@ -11,6 +11,7 @@ import (
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/domain"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/experience"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/gaps"
+	"github.com/dipjyotimetia/agent-knowledge-factory/internal/policy"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/publication"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/reviewview"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/storage/postgres"
@@ -166,7 +167,23 @@ func (s *Server) decideGap(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "json rejected")
 		return
 	}
-	signal := domain.ReviewSignal{Reason: body.Reason}
+	// The decision is attributed to the authenticated principal. The reason
+	// is stored in the audit log, so it is bounded, refused when it matches a
+	// secret pattern and stripped of personal data.
+	if len(body.Reason) > domain.MaxReviewReason {
+		writeError(w, http.StatusBadRequest, "reason is too long")
+		return
+	}
+	if len(policy.ScanSecrets("reason", body.Reason)) > 0 {
+		writeError(w, http.StatusBadRequest, "reason matches a secret pattern")
+		return
+	}
+	actor := principal.ActorID
+	if actor == "" {
+		actor = "role:" + principal.Role
+	}
+	requestID, _ := r.Context().Value(requestIDContextKey{}).(string)
+	signal := domain.ReviewSignal{Reason: policy.RedactPII(body.Reason), Actor: actor, Role: principal.Role, RequestID: requestID}
 	switch body.Action {
 	case "reject":
 		// The curator proposes; only a reviewer may reject.
@@ -176,8 +193,10 @@ func (s *Server) decideGap(w http.ResponseWriter, r *http.Request) {
 		}
 		signal.Rejected = true
 	case "merged":
+		// merge_sha is accepted for compatibility and ignored: the release
+		// queue reads the merge commit from the forge and verifies it on the
+		// default branch. A caller's claim is never trusted.
 		signal.Merged = true
-		signal.MergeSHA = body.MergeSHA
 	default:
 		writeError(w, http.StatusBadRequest, "action must be reject or merged")
 		return
@@ -208,8 +227,17 @@ func (s *Server) decideGap(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusServiceUnavailable, "review signaler unavailable")
 		return
 	}
+	// A rejection is persisted, attributed and audited before this answers;
+	// the workflow is only woken to act on it.
 	if err := s.Reviews.Signal(r.Context(), r.PathValue("id"), signal); err != nil {
-		writeReleaseError(w, err)
+		switch {
+		case errors.Is(err, domain.ErrNoReview):
+			writeError(w, http.StatusNotFound, "no proposal awaits review for this gap")
+		case errors.Is(err, domain.ErrReviewClosed):
+			writeError(w, http.StatusConflict, "proposal already merged")
+		default:
+			writeReleaseError(w, err)
+		}
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]string{"status": "signaled"})

@@ -109,7 +109,9 @@ func (s Store) EndStranded(ctx context.Context) error {
 			return err
 		}
 		for _, in := range stranded {
-			if err := s.endTx(ctx, tx, in, StateFailed); err != nil {
+			// A configuration change, not the evidence, stranded it: the gap
+			// returns to triaged and the drain offers it again.
+			if err := s.endTx(ctx, tx, in, StateFailed, true); err != nil {
 				return err
 			}
 		}
@@ -152,7 +154,10 @@ func (s Store) EndDispatch(ctx context.Context, a LiveAttempt, state string) err
 		if err != nil || !same {
 			return err
 		}
-		return s.endTx(ctx, tx, a.Input, state)
+		// A workflow that closed without recording its end was stopped by
+		// infrastructure (a deterministic failure records its own end first),
+		// so a failed one ends transient. Cancellation is an operator's.
+		return s.endTx(ctx, tx, a.Input, state, state == StateFailed)
 	}))
 }
 

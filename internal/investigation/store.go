@@ -26,9 +26,6 @@ var (
 	ErrTerminal = errors.New("investigation is terminal")
 	// ErrBudget means a step was leased MaxStepAttempts times.
 	ErrBudget = errors.New("investigation operation exhausted its budget")
-	// ErrSourceDenied means evidence rests on a source that is no longer
-	// shareable. The attempt cannot continue from it (KF-31).
-	ErrSourceDenied = errors.New("investigation evidence source is no longer shareable")
 	// ErrPolicyChanged means the attempt is pinned to an older curation
 	// policy. Its open step may run only under the configuration it was
 	// prepared with.
@@ -163,7 +160,19 @@ func (s Store) Starts(ctx context.Context) ([]Input, error) {
             FROM workspaces WHERE id=$1 FOR UPDATE`, s.Workspace).Scan(&base, &held); err != nil {
 			return err
 		}
+		tripped := false
 		if !held && base != "" {
+			// After BreakerFailures attempts in a row ended by infrastructure
+			// within BreakerWindow, no queued attempt is promoted: each would
+			// spend its evidence fetch and its model budget on the same
+			// outage. The breaker closes on its own once the window passes.
+			if err := tx.QueryRow(ctx, `SELECT count(*)=$3 AND count(*) FILTER (WHERE state='failed' AND result=$4)=$3 FROM (
+                SELECT state,result FROM investigation_attempts WHERE workspace_id=$1 AND ended_at > now()-make_interval(secs=>$2)
+                ORDER BY ended_at DESC, id DESC LIMIT $3) recent`, s.Workspace, BreakerWindow.Seconds(), BreakerFailures, ResultFailedTransient).Scan(&tripped); err != nil {
+				return err
+			}
+		}
+		if !held && base != "" && !tripped {
 			var active int
 			if err := tx.QueryRow(ctx, `SELECT count(*) FROM investigation_attempts WHERE workspace_id=$1 AND state='running'`, s.Workspace).Scan(&active); err != nil {
 				return err
@@ -261,7 +270,9 @@ func (s Store) Page(ctx context.Context, after string) ([]string, error) {
 	err := s.DB.WithWorkspace(ctx, s.Workspace, func(ctx context.Context, tx pgx.Tx) error {
 		// A gap with no attempt is offered. So is a gap that is open again
 		// (triaged) because its last attempt was cut short by infrastructure
-		// (ResultTransient: provider outage or rate limit, wall time): no
+		// (ResultTransient: provider outage or rate limit, wall time;
+		// ResultFailedTransient: a step stopped by a database, forge or
+		// source failure): no
 		// attempt is live, the last one ended at least MinRetryDelay ago, and
 		// the gap has had fewer than MaxAutoAttempts attempts. A deterministic
 		// stop (budget, provider refusal) waits for an operator. A gap whose
@@ -275,10 +286,11 @@ func (s Store) Page(ctx context.Context, after string) ([]string, error) {
                      ORDER BY a.created_at DESC, a.id DESC LIMIT 1)
               OR (g.state='triaged'
                 AND (SELECT count(*) FROM investigation_attempts a WHERE a.workspace_id=g.workspace_id AND a.gap_id=g.id) < $3
-                AND (SELECT a.state='completed' AND a.result=$5 AND coalesce(a.ended_at,a.created_at) < now()-make_interval(secs=>$4)
+                AND (SELECT ((a.state='completed' AND a.result=$5) OR (a.state='failed' AND a.result=$6))
+                       AND coalesce(a.ended_at,a.created_at) < now()-make_interval(secs=>$4)
                      FROM investigation_attempts a WHERE a.workspace_id=g.workspace_id AND a.gap_id=g.id
                      ORDER BY a.created_at DESC, a.id DESC LIMIT 1)))
-            ORDER BY id LIMIT 50`, s.Workspace, after, MaxAutoAttempts, MinRetryDelay.Seconds(), ResultTransient)
+            ORDER BY id LIMIT 50`, s.Workspace, after, MaxAutoAttempts, MinRetryDelay.Seconds(), ResultTransient, ResultFailedTransient)
 		if err != nil {
 			return err
 		}
@@ -288,6 +300,13 @@ func (s Store) Page(ctx context.Context, after string) ([]string, error) {
 	return out, wrap("page investigable gaps", err)
 }
 
+// The queue's circuit breaker: BreakerFailures consecutive attempts ended by
+// infrastructure within BreakerWindow stop promotion until the window passes.
+const (
+	BreakerFailures = 3
+	BreakerWindow   = 15 * time.Minute
+)
+
 // Automatic re-investigation of a transient abstention is bounded: a gap gets
 // at most MaxAutoAttempts attempts from the drain, at least MinRetryDelay
 // apart. An operator can still enqueue one with kfactory curate --gap.
@@ -296,11 +315,14 @@ const (
 	MinRetryDelay   = time.Hour
 )
 
-// Results of an attempt that completed without a proposal. ResultTransient
-// marks a stop by infrastructure, which the drain retries.
+// Results of an attempt that ended without a proposal. ResultTransient marks
+// a completed attempt that the provider or the wall time cut short;
+// ResultFailedTransient marks a failed attempt whose step infrastructure
+// stopped (see EndTransient). The drain retries both.
 const (
-	ResultNoProposal = "no-proposal"
-	ResultTransient  = "no-proposal-transient"
+	ResultNoProposal      = "no-proposal"
+	ResultTransient       = "no-proposal-transient"
+	ResultFailedTransient = "activity-failed-transient"
 )
 
 // BaseSHA returns the Git commit of the release the attempt is based on.
@@ -360,6 +382,77 @@ func (s Store) Review(ctx context.Context, gap string) (Input, error) {
 		return nil
 	})
 	return in, wrap("find attempt in review", err)
+}
+
+// Decline is a reviewer's rejection as the API received it. Actor and Role
+// come from the authenticated principal; Reason is bounded and screened by
+// the caller and is never shown to a model.
+type Decline struct {
+	Actor, Role, Reason, RequestID string
+}
+
+// RecordDecline persists a reviewer's rejection of the gap's proposal in one
+// transaction: the audit log records DeclineRequested with the real actor,
+// role and reason, once per proposal. From then on the proposal is never
+// armed, adopted or opened again, and the attempt's next review check (or an
+// operator retry of a pending pull request) completes the rejection without
+// any workflow signal. It returns the attempt and whether its workflow is live
+// and should be woken. A gap with no proposal to decide is ErrNoReview, and a
+// merged proposal is ErrReviewClosed.
+func (s Store) RecordDecline(ctx context.Context, gap string, d Decline) (Input, bool, error) {
+	var in Input
+	var live bool
+	if _, err := uuid.Parse(gap); err != nil {
+		return in, false, domain.ErrNoReview
+	}
+	if d.Actor == "" {
+		return in, false, ErrMismatch
+	}
+	err := s.DB.WithWorkspace(ctx, s.Workspace, func(ctx context.Context, tx pgx.Tx) error {
+		// The attempt in review or parked, or one that ended with its pull
+		// request pending: that pull request is still open and may be armed.
+		var id, base, policy, state, proposal string
+		err := tx.QueryRow(ctx, `SELECT id::text,base_release_id::text,policy_version,state,proposal_id::text FROM investigation_attempts
+            WHERE workspace_id=$1 AND gap_id=$2 AND proposal_id IS NOT NULL AND base_release_id IS NOT NULL
+              AND (state IN ('review','parked') OR result IN ('pending-pr-failed','pending-pr-cancelled'))
+            ORDER BY (state IN ('review','parked')) DESC, created_at DESC, id DESC LIMIT 1 FOR UPDATE`, s.Workspace, gap).
+			Scan(&id, &base, &policy, &state, &proposal)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return domain.ErrNoReview
+		}
+		if err != nil {
+			return err
+		}
+		in, live = Input{s.Workspace, gap, id, base, policy}, state == StateReview || state == StateParked
+		var approval string
+		if err := tx.QueryRow(ctx, `SELECT approval_status FROM proposals WHERE workspace_id=$1 AND id=$2 FOR UPDATE`, s.Workspace, proposal).Scan(&approval); err != nil {
+			return err
+		}
+		if approval == "merged" {
+			return domain.ErrReviewClosed
+		}
+		var seen bool
+		if err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM audit_events WHERE workspace_id=$1 AND object_type='proposal' AND object_id=$2 AND action=$3)`,
+			s.Workspace, proposal, DeclineRequested).Scan(&seen); err != nil || seen {
+			return err
+		}
+		_, err = audit.Append(ctx, tx, s.Workspace, audit.Event{Actor: d.Actor, Action: DeclineRequested, ObjectType: "proposal", ObjectID: proposal,
+			RequestID: d.RequestID, Details: map[string]string{"role": d.Role, "reason": d.Reason, "gap_id": gap, "attempt_id": id}})
+		return err
+	})
+	return in, live, wrap("record review decline", err)
+}
+
+// DeclineActor returns who requested the proposal's rejection, as recorded by
+// RecordDecline, or "reviewer" when the request predates attribution.
+func DeclineActor(ctx context.Context, tx pgx.Tx, workspace, proposal string) (string, error) {
+	var actor string
+	err := tx.QueryRow(ctx, `SELECT actor FROM audit_events WHERE workspace_id=$1 AND object_type='proposal' AND object_id=$2 AND action=$3
+        ORDER BY created_at, id LIMIT 1`, workspace, proposal, DeclineRequested).Scan(&actor)
+	if errors.Is(err, pgx.ErrNoRows) || (err == nil && actor == "") {
+		return "reviewer", nil
+	}
+	return actor, err
 }
 
 // Resume returns a parked attempt to review, with a fresh review clock, when
@@ -462,17 +555,36 @@ func (s Store) ReviewClock(ctx context.Context, in Input) (ReviewClock, error) {
 	return result, wrap("read review clock", err)
 }
 
-// End records cancellation or an exhausted activity while preserving a pending PR.
+// End records cancellation or a deterministic failure while preserving a
+// pending PR. A gap with no pull request moves to the same terminal state.
 func (s Store) End(ctx context.Context, in Input, state string) error {
 	if state != StateCancelled && state != StateFailed {
 		return ErrMismatch
 	}
 	return wrap("end investigation attempt", s.DB.WithWorkspace(ctx, s.Workspace, func(ctx context.Context, tx pgx.Tx) error {
-		return s.endTx(ctx, tx, in, state)
+		return s.endTx(ctx, tx, in, state, false)
 	}))
 }
 
-func (s Store) endTx(ctx context.Context, tx pgx.Tx, in Input, state string) error {
+// EndTransient records an attempt that infrastructure stopped: a database,
+// forge, source or provider failure that outlasted the step's retries, a
+// timeout, or a workflow that closed without recording an end. The attempt
+// ends failed with ResultFailedTransient. A gap with no pull request is not
+// failed: it returns to triaged, so the drain's bounded retry offers it again
+// (see Page). A pending pull request is preserved exactly as End does.
+func (s Store) EndTransient(ctx context.Context, in Input) error {
+	return wrap("end investigation attempt", s.DB.WithWorkspace(ctx, s.Workspace, func(ctx context.Context, tx pgx.Tx) error {
+		return s.endTx(ctx, tx, in, StateFailed, true)
+	}))
+}
+
+// requeueable are the gap states an infrastructure failure returns to
+// triaged. Every later state has a pull request or a decision of its own.
+var requeueable = map[string]bool{
+	domain.StateNew: true, domain.StateTriaged: true, domain.StateInvestigating: true, domain.StateProposalReady: true,
+}
+
+func (s Store) endTx(ctx context.Context, tx pgx.Tx, in Input, state string, transient bool) error {
 	// An attempt pinned to an older curation policy can still be ended:
 	// a configuration change must not leave it holding a slot forever.
 	attempt, err := s.loadPinned(ctx, tx, in, true)
@@ -508,12 +620,24 @@ func (s Store) endTx(ctx context.Context, tx pgx.Tx, in Input, state string) err
 		if err := tx.QueryRow(ctx, `SELECT state FROM gap_reports WHERE workspace_id=$1 AND id=$2 FOR UPDATE`, s.Workspace, in.GapID).Scan(&gapState); err != nil {
 			return err
 		}
-		if domain.CanTransition(gapState, state) {
-			if _, err := tx.Exec(ctx, `UPDATE gap_reports SET state=$3,updated_at=now() WHERE workspace_id=$1 AND id=$2`, s.Workspace, in.GapID, state); err != nil {
+		target := state
+		if transient {
+			// Infrastructure says nothing about the gap. It goes back to
+			// triaged, the state the drain retries from, instead of a
+			// terminal failure. This is the one path that moves a gap back
+			// from investigating or proposal-ready; the move is recorded in
+			// the gap history like any other.
+			reason, target = ResultFailedTransient, domain.StateTriaged
+			if !requeueable[gapState] {
+				target = ""
+			}
+		}
+		if target != "" && target != gapState && (transient || domain.CanTransition(gapState, target)) {
+			if _, err := tx.Exec(ctx, `UPDATE gap_reports SET state=$3,updated_at=now() WHERE workspace_id=$1 AND id=$2`, s.Workspace, in.GapID, target); err != nil {
 				return err
 			}
 			if _, err := tx.Exec(ctx, `INSERT INTO gap_events(id,workspace_id,gap_id,from_state,to_state,actor,reason,correlation_id)
-                    VALUES($1,$2,$3,$4,$5,'investigation',$6,$7)`, uuid.NewString(), s.Workspace, in.GapID, gapState, state, reason, in.AttemptID); err != nil {
+                    VALUES($1,$2,$3,$4,$5,'investigation',$6,$7)`, uuid.NewString(), s.Workspace, in.GapID, gapState, target, reason, in.AttemptID); err != nil {
 				return err
 			}
 		}

@@ -67,6 +67,8 @@ the end.
 - `gosec`, `gitleaks` and `helm lint` also run. Do not add `#nosec` or a
   gitleaks allow entry to get past a finding without saying why in the PR.
 - Text from knowledge, sources or traces that reaches a model or an agent is
-  untrusted. The curator wraps it with `curator.Untrusted`. MCP and HTTP
+  untrusted. The curator wraps it, and its own echo of model requests, in
+  hash-delimited blocks with `curator.UntrustedBlock`; `curator.Untrusted`
+  (used by evaluations) delegates to it. MCP and HTTP
   search/get results carry `untrusted_content` and `Notice`. Keep both
   transports and `sdk/go/akf` in agreement.

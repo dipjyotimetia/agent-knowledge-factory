@@ -7,6 +7,8 @@ import (
 	"testing"
 
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/curator"
+	"github.com/dipjyotimetia/agent-knowledge-factory/internal/domain"
+	"github.com/dipjyotimetia/agent-knowledge-factory/internal/gaps"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/investigation"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/publication"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/publish"
@@ -82,6 +84,49 @@ func TestStoredAutoMergePinsTheEvaluatedHeadAndStoredSources(t *testing.T) {
 	steps.considerStoredAutoMerge(ctx, insert("evaluated-head", 6, pinned), 6)
 	if len(forge.got) != 3 {
 		t.Fatalf("an unarmed proposal reached the forge with the opt-in off: %+v", forge.got)
+	}
+	// No stored passing evaluation: the gate is told so, whatever the
+	// service configuration.
+	for i, req := range forge.got {
+		if req.EvalPassed {
+			t.Fatalf("request %d claimed an evaluation that was never stored", i)
+		}
+	}
+	// A passing receipt for the proposal, recorded on its attempt, is what
+	// makes the stored retry evaluated.
+	steps.AutoMerge.Enabled = true
+	evaluated := insert("evaluated-head", 7, pinned)
+	reported, err := gaps.NewService(app).Report(ctx, domain.GapReport{WorkspaceID: ws, AgentRunID: "run", TaskKind: "test",
+		Category: domain.CategoryMissingProcedure, Summary: "Need a procedure", Observed: "Missing", Expected: "Procedure",
+		ClientEventID: "evaluated"}, "fixture")
+	if err != nil {
+		t.Fatal(err)
+	}
+	gap, base := reported.ID, uuid.NewString()
+	if err := admin.WithWorkspace(ctx, ws, func(ctx context.Context, tx pgx.Tx) error {
+		if _, err := tx.Exec(ctx, `UPDATE proposals SET gap_ids=ARRAY[$3]::uuid[] WHERE workspace_id=$1 AND id=$2`, ws, evaluated, gap); err != nil {
+			return err
+		}
+		for _, row := range []struct{ id, proposal, outcome string }{{base, "", "passed"}, {evaluated, evaluated, "passed"}} {
+			if _, err := tx.Exec(ctx, `INSERT INTO publication_receipts(workspace_id,candidate_id,proposal_id,lease_token,baseline_sha,generation,git_sha,
+				tree_digest,policy_digest,dataset_digest,evaluator_digest,outcome,reason,results)
+				VALUES($1,$2,NULLIF($3,'')::uuid,0,'',0,'base','tree','policy','dataset','evaluator',$4,'fixture','[]')`, ws, row.id, row.proposal, row.outcome); err != nil {
+				return err
+			}
+		}
+		if _, err := tx.Exec(ctx, `INSERT INTO knowledge_releases(workspace_id,id,repository,git_sha,tree_digest,policy_digest,dataset_digest,receipt_id)
+			VALUES($1,$2,'fixture/knowledge','base','tree','policy','dataset',$2)`, ws, base); err != nil {
+			return err
+		}
+		_, err := tx.Exec(ctx, `INSERT INTO investigation_attempts(workspace_id,id,gap_id,base_release_id,policy_version,state,proposal_id,evaluation_receipt_id)
+			VALUES($1,$2,$3,$4,'v1','review',$2,$2)`, ws, evaluated, gap, base)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	steps.considerStoredAutoMerge(ctx, evaluated, 7)
+	if last := forge.got[len(forge.got)-1]; last.Number != 7 || !last.EvalPassed {
+		t.Fatalf("a stored passing evaluation was not forwarded: %+v", last)
 	}
 	var refused int
 	if err := admin.WithWorkspace(ctx, ws, func(ctx context.Context, tx pgx.Tx) error {
@@ -205,5 +250,34 @@ func TestUnreadableAutoMergeStateStillDisarms(t *testing.T) {
 	steps.considerAutoMerge(t.Context(), Prepared{PropID: uuid.NewString()}, 8, "head", true)
 	if len(forge.got) != 2 || !forge.got[1].Policy.Killed || forge.got[1].Number != 8 {
 		t.Fatalf("an unreadable audit log skipped the disarm: %+v", forge.got)
+	}
+}
+
+// The open step reads everything the auto-merge gate needs from the stored
+// proposal: risk, source revisions and conflicts, not only the edits.
+func TestLoadPreparedReadsTheGateFields(t *testing.T) {
+	admin, app := testutil.OpenMigrated(t)
+	ctx := t.Context()
+	ws := "load-prepared-" + uuid.NewString()
+	if err := admin.CreateWorkspace(ctx, postgres.Workspace{ID: ws, DisplayName: ws, KnowledgeRepo: "fixture/knowledge"}); err != nil {
+		t.Fatal(err)
+	}
+	id, gap := uuid.NewString(), uuid.NewString()
+	if err := admin.WithWorkspace(ctx, ws, func(ctx context.Context, tx pgx.Tx) error {
+		_, err := tx.Exec(ctx, `INSERT INTO proposals(id,workspace_id,gap_ids,risk_level,approval_status,decision,source_revisions,conflicts,target_paths)
+			VALUES($1,$2,ARRAY[$3]::uuid[],'low','draft','update','[{"location":"github://x/a.md","revision":"r","digest":"d"}]'::jsonb,'["seen"]'::jsonb,ARRAY['a.md'])`, id, ws, gap)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	steps := &Steps{Workspace: ws, DB: app, attemptID: id,
+		loadCorpus: func(context.Context) (string, map[string]string, error) { return "base", map[string]string{}, nil }}
+	got, err := steps.loadPrepared(ctx, domain.Gap{ID: gap})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Proposal.Risk != "low" || len(got.Proposal.SourceRevisions) != 1 || got.Proposal.SourceRevisions[0].Digest != "d" ||
+		len(got.Proposal.Conflicts) != 1 || len(got.Proposal.TargetPaths) != 1 {
+		t.Fatalf("loaded %+v", got.Proposal)
 	}
 }

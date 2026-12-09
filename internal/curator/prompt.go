@@ -97,12 +97,16 @@ func (p promptContext) user() string {
 	}
 	fmt.Fprintf(&b, "\nPINNED RELEASE\nbase_release: %s\nbase_sha: %s\nbase_tree_digest: %s\n", s.IC.BaseReleaseID, s.Base.SHA, s.Base.TreeDigest)
 	b.WriteString("\nALLOWED SOURCES (descriptors only, read content with read_evidence)\n")
+	// Locations and revisions come from the provider, so the descriptors
+	// are data, not instructions.
+	var descriptors strings.Builder
 	for _, id := range s.IC.AllowedSourceIDs {
 		if src, ok := s.byID[id]; ok {
 			raw, _ := json.Marshal(src)
-			b.WriteString(string(raw) + "\n")
+			descriptors.WriteString(string(raw) + "\n")
 		}
 	}
+	b.WriteString(UntrustedBlock("source-descriptors", strings.TrimSuffix(descriptors.String(), "\n")))
 	if len(s.IC.ExperienceIDs) > 0 || len(s.IC.FeedbackIDs) > 0 {
 		fmt.Fprintf(&b, "\nOBSERVATIONS (not evidence)\nexperience ids: %s\nfeedback ids: %s\n",
 			strings.Join(truncateStrings(s.IC.ExperienceIDs, 20, 80), ", "), strings.Join(truncateStrings(s.IC.FeedbackIDs, 20, 80), ", "))
@@ -120,7 +124,10 @@ func (p promptContext) user() string {
 		b.WriteString("NOTE: " + n + "\n")
 	}
 	for _, tn := range p.t.turns {
-		fmt.Fprintf(&b, "\nSTEP %d you requested: %s\n", tn.Step, tn.Request)
+		// The request echo is model output, which injected text may have
+		// steered, so it is data too.
+		fmt.Fprintf(&b, "\nSTEP %d you requested:\n", tn.Step)
+		b.WriteString(UntrustedBlock("requested-action", tn.Request))
 		b.WriteString(UntrustedBlock("tool-result", tn.Result))
 	}
 	b.WriteString("\nReply with one JSON action.\n")
