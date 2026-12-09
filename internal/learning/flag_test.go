@@ -18,8 +18,8 @@ func flagRun(run, actor, uri string, flags int, infra bool) learning.Run {
 	var events []experience.StoredEvent
 	seq := int64(0)
 	add := func(typ experience.EventType, mut func(*experience.StoredEvent)) {
-		ev := experience.StoredEvent{ID: fmt.Sprintf("%s-%d", run, seq), ActorID: actor,
-			Event: experience.Event{RunID: run, Type: typ, Sequence: seq, OccurredAt: at.Add(time.Duration(seq) * time.Second)}}
+		ev := experience.StoredEvent{ID: fmt.Sprintf("%s-%d", run, seq), ActorID: actor}
+		ev.RunID, ev.Type, ev.Sequence, ev.OccurredAt = run, typ, seq, at.Add(time.Duration(seq)*time.Second)
 		if mut != nil {
 			mut(&ev)
 		}

@@ -2,6 +2,7 @@ package experience_test
 
 import (
 	"context"
+	"maps"
 	"strings"
 	"testing"
 
@@ -14,9 +15,7 @@ import (
 func TestFlagValidation(t *testing.T) {
 	flag := func(over map[string]any) map[string]any {
 		m := map[string]any{"event_type": "human.flagged", "flag_reason": "re_ask"}
-		for k, v := range over {
-			m[k] = v
-		}
+		maps.Copy(m, over)
 		return base(m)
 	}
 	lim := experience.DefaultLimits()

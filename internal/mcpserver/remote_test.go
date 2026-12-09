@@ -447,7 +447,7 @@ func Test37B_ScopeEnforcedPerTool(t *testing.T) {
 			"expected": "e", "client_event_id": "c"},
 		"knowledge.submit_feedback": {"knowledge_uri": "kb://bank/a/one", "revision": "r", "observation": "o"},
 		"experience.submit_events":  {"events": []any{map[string]any{"client_event_id": "e"}}},
-		"knowledge.flag":            map[string]any{"run_id": "r", "client_event_id": "f", "reason": "re_ask", "sequence": 1, "occurred_at": "2026-11-02T11:00:00Z"},
+		"knowledge.flag":            {"run_id": "r", "client_event_id": "f", "reason": "re_ask", "sequence": 1, "occurred_at": "2026-11-02T11:00:00Z"},
 	} {
 		res, err := callTool(t, s, name, args)
 		if err == nil && (res == nil || !res.IsError || !strings.Contains(toolText(t, res), "insufficient_scope")) {
