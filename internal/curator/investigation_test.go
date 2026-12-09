@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net"
 	"strconv"
 	"strings"
@@ -12,6 +13,7 @@ import (
 
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/curator"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/evaluations"
+	"github.com/dipjyotimetia/agent-knowledge-factory/internal/model"
 )
 
 // 28-A: a mock provider investigates a non-banking gap using existing
@@ -462,9 +464,10 @@ func Test28EProviderFailuresNeverProduceEdits(t *testing.T) {
 		{"unknown-args-field", []step{reply(act("read_evidence", map[string]any{"id": "labelling-policy", "url": "http://x"})), reply(act("read_evidence", map[string]any{"id": "labelling-policy", "cmd": "x"})), reply(act("read_evidence", map[string]any{"id": "labelling-policy", "z": 1}))}, curator.ReasonValidation, 3},
 		{"unknown-abstain-reason", []step{reply(act("abstain", map[string]any{"reason": "because"})), reply(act("abstain", map[string]any{"reason": "so"})), reply(act("abstain", map[string]any{"reason": "yes"}))}, curator.ReasonValidation, 3},
 		{"unsupported-decision", []step{reply(act("propose_patch", map[string]any{"decision": "auto-merge"})), reply(act("propose_patch", map[string]any{"decision": "merge-now"})), reply(act("propose_patch", map[string]any{"decision": "x"}))}, curator.ReasonValidation, 3},
-		{"429-forever", []step{{err: statusErr(429)}, {err: statusErr(429)}, {err: statusErr(429)}, {err: statusErr(429)}}, curator.ReasonModelUnavailable, 3},
-		{"503-forever", []step{{err: statusErr(503)}, {err: statusErr(503)}, {err: statusErr(503)}}, curator.ReasonModelUnavailable, 3},
-		{"network-timeout", []step{{err: &net.DNSError{IsTimeout: true}}, {err: &net.DNSError{IsTimeout: true}}, {err: &net.DNSError{IsTimeout: true}}}, curator.ReasonModelUnavailable, 3},
+		{"429-forever", []step{{err: statusErr(429)}, {err: statusErr(429)}, {err: statusErr(429)}, {err: statusErr(429)}, {err: statusErr(429)}}, curator.ReasonModelUnavailable, 4},
+		{"503-forever", []step{{err: statusErr(503)}, {err: statusErr(503)}, {err: statusErr(503)}, {err: statusErr(503)}}, curator.ReasonModelUnavailable, 4},
+		{"network-timeout", []step{{err: &net.DNSError{IsTimeout: true}}, {err: &net.DNSError{IsTimeout: true}}, {err: &net.DNSError{IsTimeout: true}}, {err: &net.DNSError{IsTimeout: true}}}, curator.ReasonModelUnavailable, 4},
+		{"malformed-200-is-retried", []step{{err: fmt.Errorf("%w: malformed reply", curator.ErrUnavailable)}, good}, curator.ReasonModelAbstained, 2},
 		{"unauthorised-is-not-retried", []step{{err: statusErr(401)}, good}, curator.ReasonModelUnavailable, 1},
 		{"unknown-error-is-not-retried", []step{{err: errors.New("boom")}, good}, curator.ReasonModelUnavailable, 1},
 	}
@@ -502,6 +505,33 @@ func Test28EProviderFailuresNeverProduceEdits(t *testing.T) {
 		}
 		if len(waits) != 2 || waits[1] <= waits[0] {
 			t.Fatalf("backoff waits = %v", waits)
+		}
+	})
+	t.Run("retry-after-is-honoured", func(t *testing.T) {
+		r := newRig(t)
+		var waits []time.Duration
+		r.cur.Sleep = func(_ context.Context, d time.Duration) error { waits = append(waits, d); return nil }
+		r.provider.steps = []step{{err: &model.StatusError{Status: 429, RetryAfter: 45 * time.Second}}, good}
+		if _, err := r.run(); err != nil {
+			t.Fatal(err)
+		}
+		if len(waits) != 1 || waits[0] != 45*time.Second {
+			t.Fatalf("waits = %v, want the provider's 45s", waits)
+		}
+	})
+	t.Run("retry-after-past-the-deadline-stops-now", func(t *testing.T) {
+		r := newRig(t)
+		r.ic.Budget.MaxWall = time.Minute
+		slept := false
+		r.cur.Sleep = func(context.Context, time.Duration) error { slept = true; return nil }
+		r.provider.steps = []step{{err: &model.StatusError{Status: 429, RetryAfter: 5 * time.Minute}}, good}
+		dec, err := r.run()
+		if err != nil {
+			t.Fatal(err)
+		}
+		mustAbstain(t, dec, curator.ReasonModelUnavailable)
+		if slept || r.provider.callCount() != 1 {
+			t.Fatalf("slept=%t calls=%d", slept, r.provider.callCount())
 		}
 	})
 	t.Run("cancellation-is-an-error-not-an-abstention", func(t *testing.T) {

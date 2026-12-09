@@ -12,6 +12,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -57,15 +58,45 @@ type Request = curator.CompletionRequest
 type Response = curator.CompletionResponse
 
 // StatusError is a non-200 provider reply. The curator retries 429 and 5xx a
-// bounded number of times and abstains on any other status.
-type StatusError struct{ Status int }
+// bounded number of times and abstains on any other status. RetryAfter is
+// the provider's Retry-After header, when it sent a valid one.
+type StatusError struct {
+	Status     int
+	RetryAfter time.Duration
+}
 
 func (e *StatusError) Error() string { return fmt.Sprintf("model status %d", e.Status) }
 
 // ProviderStatus exposes the HTTP status to the curator.
 func (e *StatusError) ProviderStatus() int { return e.Status }
 
-var _ curator.ProviderError = (*StatusError)(nil)
+// RetryDelay is how long the provider asked the caller to wait.
+func (e *StatusError) RetryDelay() time.Duration { return e.RetryAfter }
+
+var (
+	_ curator.ProviderError = (*StatusError)(nil)
+	_ curator.RetryAfter    = (*StatusError)(nil)
+)
+
+// maxRetryAfter caps a provider's Retry-After; the curator's wall budget
+// bounds it further.
+const maxRetryAfter = 10 * time.Minute
+
+// retryAfter parses a Retry-After header: delta seconds or an HTTP date. An
+// absent, malformed or past value is zero.
+func retryAfter(header string, now time.Time) time.Duration {
+	header = strings.TrimSpace(header)
+	if header == "" {
+		return 0
+	}
+	var d time.Duration
+	if secs, err := strconv.Atoi(header); err == nil {
+		d = time.Duration(secs) * time.Second
+	} else if at, err := http.ParseTime(header); err == nil {
+		d = at.Sub(now)
+	}
+	return min(max(d, 0), maxRetryAfter)
+}
 
 // ErrRefused means the adapter would not send the request.
 var ErrRefused = errors.New("model request refused before sending")
@@ -159,7 +190,7 @@ func (o *OpenAI) Complete(ctx context.Context, req Request) (Response, error) {
 		return Response{}, err
 	}
 	if resp.StatusCode != http.StatusOK {
-		return Response{}, &StatusError{Status: resp.StatusCode}
+		return Response{}, &StatusError{Status: resp.StatusCode, RetryAfter: retryAfter(resp.Header.Get("Retry-After"), time.Now())}
 	}
 	var decoded struct {
 		Choices []struct {
@@ -172,11 +203,13 @@ func (o *OpenAI) Complete(ctx context.Context, req Request) (Response, error) {
 			CompletionTokens int `json:"completion_tokens"`
 		} `json:"usage"`
 	}
+	// A 200 the adapter cannot read (truncated, malformed, no choices) is a
+	// provider fault, not a refusal: the curator retries it like an outage.
 	if err := json.Unmarshal(body, &decoded); err != nil {
-		return Response{}, err
+		return Response{}, fmt.Errorf("%w: malformed reply", curator.ErrUnavailable)
 	}
 	if len(decoded.Choices) == 0 {
-		return Response{}, errors.New("model returned no choices")
+		return Response{}, fmt.Errorf("%w: model returned no choices", curator.ErrUnavailable)
 	}
 	o.recordUsage(ctx, decoded.Usage.PromptTokens, decoded.Usage.CompletionTokens)
 	return Response{

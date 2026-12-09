@@ -12,11 +12,31 @@ rollback, resume, quarantine) is in the [rollback and recovery runbook](rollback
   continues as new after up to 10 pages. Retention runs in a separate workflow.
 - An attempt that infrastructure cut short (the provider stayed unavailable or
   rate limited, or the wall time ran out) completes with result
-  `no-proposal-transient` and leaves the gap triaged. The drain offers it again
-  once that attempt ended at least an hour ago, up to three attempts per gap.
-  An exhausted token or call budget or a provider refusal also leaves the gap
-  triaged, but it would repeat, so the drain does not retry it. Either way an
-  operator can start another attempt with `kfactory curate --gap <gap-id>`.
+  `no-proposal-transient` and leaves the gap triaged. An attempt whose step
+  outlasted its retries on a database, forge, source or provider failure, a
+  timeout, an exhausted step budget or a permission or credential problem
+  ends `failed` with result `activity-failed-transient`, and its gap returns
+  to `triaged` (from new, triaged, investigating or proposal-ready); only a
+  deterministic verdict (validation, identity, workspace, a forge refusal of
+  the request) fails the gap. The drain offers either kind again once that
+  attempt ended at least an hour ago, up to three attempts per gap; the drain
+  runs every `CURATION_INTERVAL` (24 hours by default), so the retry follows
+  the next drain. An exhausted token or call budget or a provider refusal
+  also leaves the gap triaged, but it would repeat, so the drain does not
+  retry it. Either way an operator can start another attempt with
+  `kfactory curate --gap <gap-id>`.
+- After three attempts in a row end `activity-failed-transient` within 15
+  minutes, no queued attempt is promoted until that window has passed, so one
+  outage does not spend the whole queue's evidence fetches and model budgets.
+- Pinned evidence is decided per source before it is fetched, with the same
+  `source_access_allowed` decision serving and publication use. A source that
+  is not shareable, whose attestation or permission check lapsed, or that is
+  retired or unregistered is not fetched and nothing of it is stored. A fetched
+  document that is incomplete, over 1 MiB, holds a NUL byte or a secret,
+  conflicts with a stored version, or whose object is revoked or tagged is
+  skipped. Each skip is audited (`evidence-skipped`, with source, location and
+  reason) and the attempt goes on with the rest. Evidence whose source stops
+  being shareable after it was stored is left out when it is read.
 - The worker reconciles live attempts with Temporal one page (200 attempts)
   per pass, remembering where it stopped: while a pass is part-way through the
   list it takes the next page a few seconds later, and once it reaches the end
@@ -58,9 +78,17 @@ rollback, resume, quarantine) is in the [rollback and recovery runbook](rollback
   GitHub cannot be read at all. `kfactory curate --gap <gap-id>` then resumes
   the disable and closes the rejection under the attempt's own policy (it needs
   no free running slot and is allowed after a configuration change); or
-  disable auto-merge on the PR by hand. A reject signal is persisted by the
-  first check that receives it: if the workflow dies before that check, send
-  the reject again.
+  disable auto-merge on the PR by hand. A rejection through
+  `POST /v1/gaps/{id}/approval` is persisted in that request, before the API
+  answers: the audit log records `proposal-decline-requested` with the
+  reviewer's actor id, role, request id and reason (at most 1000 bytes; a
+  reason that matches a secret pattern is refused, personal data is masked).
+  The workflow is then only woken; a lost wake-up is picked up by the next
+  hourly check. `proposal-declined` and the gap's move to `rejected` carry the
+  same actor. An attempt that already ended `pending-pr-*` can still be
+  rejected; `kfactory curate --gap` then completes it. A merged proposal
+  answers 409, a gap with nothing in review 404. `merge_sha` on a `merged`
+  decision is ignored: the release queue verifies the merge from the forge.
 - If GitHub auto-merges a declined PR anyway (every disable failed, or
   auto-merge was enabled by hand), the proposal stays `rejected` and no merge
   link is recorded for it. The attempt's next check sees the merge and ends

@@ -8,6 +8,7 @@ import (
 	"errors"
 	"regexp"
 	"strings"
+	"time"
 )
 
 // Decisions. update, create-skill and retire carry operations. Retire
@@ -340,6 +341,13 @@ type ModelPolicy struct {
 type ProviderError interface {
 	error
 	ProviderStatus() int
+}
+
+// RetryAfter lets an adapter pass on how long the provider asked the caller
+// to wait before retrying (an HTTP Retry-After header).
+type RetryAfter interface {
+	error
+	RetryDelay() time.Duration
 }
 
 // Sentinel errors.
