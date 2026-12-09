@@ -230,7 +230,7 @@ func (s *Service) evaluate(ctx context.Context, op operation, proposal string, b
 	if err != nil {
 		return reject("invalid-bundle")
 	}
-	if base.SHA != "" && !s.allowURIPrefixChange() {
+	if base.ReleaseID != "" && base.SHA != "" && !s.allowURIPrefixChange() {
 		previous, err := s.Forge.Tree(ctx, base.SHA)
 		if err != nil {
 			return receipt, err
