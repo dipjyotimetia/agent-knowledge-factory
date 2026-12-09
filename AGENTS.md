@@ -56,6 +56,8 @@ the end.
   `AKF_TEST_APP_DSN`) before you run them. To list them:
   `grep -rl 'testutil\.' --include=*_test.go . | xargs -n1 dirname | sort -u`.
 - Live Temporal tests skip unless `TEMPORAL_ADDRESS` is set.
+- Documentation changes: `make site` renders the Pages site from the Markdown and
+  fails on a link to a file that does not exist. `site/` is its own Go module.
 - Before a pull request, run `make check` (golangci-lint, vet, then
   `go test -race -count=1 -p 1 ./...`). Packages share one database, so keep `-p 1`.
 

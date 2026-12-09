@@ -1,0 +1,139 @@
+{{template "head" .}}
+<body class="home">
+{{template "masthead" .}}
+<main id="main">
+
+  <section class="hero" aria-labelledby="hero-title">
+    <p class="kicker hero-kicker"><span>A closed-loop knowledge maintenance service</span><span aria-hidden="true">·</span><span>for coding and testing agents</span></p>
+    <h1 id="hero-title" class="hero-title">Every answer an agent reads was <em>reviewed</em>, cited and merged.</h1>
+
+    <figure class="proof" aria-label="An example correction, proposed by the curator">
+      <figcaption class="proof-file"><span>events/movement-lifecycle.md</span><span>proposed edit · awaiting human merge</span></figcaption>
+      <p class="proof-line">There is no in-repo consumer. External consumers must deduplicate by
+        <span class="proof-change"><del><code>movementId</code></del><ins><code>eventId</code></ins></span>.</p>
+      <aside class="proof-note">
+        <span class="proof-mark" aria-hidden="true">⁂</span>
+        <p><strong>Evidence.</strong> <code>contracts/avro/README.md</code> at a pinned commit says consumers of <code>movement-lifecycle-v1</code> deduplicate by <code>eventId</code>. Span located and hashed. Two agents reported the stale guidance.</p>
+      </aside>
+    </figure>
+
+    <div class="hero-deck">
+      <p>Agents retrieve approved knowledge and report what is missing or wrong. A bounded curator turns the report into the smallest edit it can ground in pinned evidence — or abstains. A person reviews and merges the pull request in GitHub, and only then does the factory publish the revision to search.</p>
+      <p class="hero-actions">
+        <a class="btn" href="{{rel .Page.Out "README.html"}}">Read the overview</a>
+        <a class="btn btn-quiet" href="{{rel .Page.Out "docs/architecture.html"}}">Architecture</a>
+        <a class="btn btn-quiet" href="{{rel .Page.Out "docs/runbooks/local-development.html"}}">Run it locally</a>
+      </p>
+    </div>
+  </section>
+
+  <section class="loop" aria-labelledby="loop-title">
+    <header class="band-head">
+      <p class="kicker">The loop</p>
+      <h2 id="loop-title">Four steps. A person decides the one that counts.</h2>
+    </header>
+    <ol class="loop-steps">
+      <li>
+        <span class="numeral">I</span>
+        <h3>Retrieve &amp; report</h3>
+        <p>Agents search the active release over MCP or HTTP. Open pull requests stay out of search. A gap report is validated, deduplicated, secret-checked and audited.</p>
+      </li>
+      <li>
+        <span class="numeral">II</span>
+        <h3>Prepare a proposal</h3>
+        <p>A Temporal workflow runs the curator against the pinned tree. Every added sentence is tied to an exact evidence span, a proven token swap or a reviewer acknowledgement.</p>
+      </li>
+      <li>
+        <span class="numeral">III</span>
+        <h3>Validate &amp; review</h3>
+        <p>The worker validates the OKF bundle, skills and data-access contracts, checks retrieval for critical regressions, then opens a pull request. A person merges it.</p>
+      </li>
+      <li>
+        <span class="numeral">IV</span>
+        <h3>Publish</h3>
+        <p>Publication re-reads the merged tree, stages a private index, runs the release gate against the pinned baseline and promotes it. An operator can hold or roll back.</p>
+      </li>
+    </ol>
+  </section>
+
+  <section class="creed" aria-labelledby="creed-title">
+    <blockquote class="pull">
+      <p>Git is the source of truth for approved knowledge. An open pull request is not published knowledge.</p>
+      <footer>— from the hard rules</footer>
+    </blockquote>
+    <div class="refusals">
+      <h2 id="creed-title" class="kicker">What it refuses to do</h2>
+      <ul>
+        <li><strong>Merge a skill.</strong> Non-skill auto-merge is opt-in and off by default.</li>
+        <li><strong>Run a script</strong> found in a skill or a fetched document. They are indexed as untrusted bytes.</li>
+        <li><strong>Move the published pointer</strong> from anywhere but an operator's local CLI.</li>
+        <li><strong>Store a secret.</strong> Configuration holds a reference such as <code>env:NAME</code>.</li>
+        <li><strong>Give agents Git write.</strong> Task agents and MCP read; only the curator opens a pull request.</li>
+      </ul>
+    </div>
+  </section>
+
+  <section class="contents" aria-labelledby="contents-title">
+    <header class="band-head band-head-row">
+      <div>
+        <p class="kicker">Contents</p>
+        <h2 id="contents-title">The whole manual, in one place.</h2>
+      </div>
+      <label class="filter">
+        <span>Find a page</span>
+        <input type="search" id="filter" placeholder="publication, rollback, MCP…" autocomplete="off">
+      </label>
+    </header>
+    {{range .Nav}}{{if .Pages}}
+    <div class="contents-section" data-section>
+      <div class="contents-label">
+        <h3>{{.Title}}</h3>
+        <p>{{.Blurb}}</p>
+      </div>
+      <ol class="contents-list">
+        {{range .Pages}}<li data-entry><a href="{{rel $.Page.Out .Out}}"><span class="entry-title">{{.Title}}</span><span class="entry-desc">{{.Description}}</span></a></li>
+        {{end}}
+      </ol>
+    </div>
+    {{end}}{{end}}
+    <p class="filter-empty" hidden>No page matches. Try a shorter word.</p>
+  </section>
+
+  <section class="specimen" aria-labelledby="specimen-title">
+    <header class="band-head">
+      <p class="kicker">Colophon</p>
+      <h2 id="specimen-title">Set for long reading.</h2>
+    </header>
+    <div class="specimen-grid">
+      <div class="specimen-card specimen-display">
+        <p class="specimen-glyph">Aa</p>
+        <p class="specimen-name">Gloock</p>
+        <p class="specimen-role">Display · headlines and numerals</p>
+        <p class="specimen-sample">Proposed, grounded, merged.</p>
+      </div>
+      <div class="specimen-card specimen-body">
+        <p class="specimen-glyph"><em>Aa</em></p>
+        <p class="specimen-name">Newsreader</p>
+        <p class="specimen-role">Text · optical sizes 6–72, roman and italic</p>
+        <p class="specimen-sample">The curator grounds every edit in a pinned evidence span <em>or abstains</em>, and a person merges the pull request.</p>
+      </div>
+      <div class="specimen-card specimen-mono">
+        <p class="specimen-glyph">{ }</p>
+        <p class="specimen-name">IBM Plex Mono</p>
+        <p class="specimen-role">Code, labels and marginalia</p>
+        <p class="specimen-sample"><span class="prompt">$</span> kfactory publication resume</p>
+      </div>
+    </div>
+    <ul class="swatches" aria-label="Palette">
+      <li style="--s: var(--paper)"><span>Paper</span></li>
+      <li style="--s: var(--ink)"><span>Ink</span></li>
+      <li style="--s: var(--proof)"><span>Proof red</span></li>
+      <li style="--s: var(--rule)"><span>Rule</span></li>
+    </ul>
+    <p class="specimen-note">The proof red is the reviewer's pencil: it marks a change that a person has to look at. It appears nowhere else.</p>
+  </section>
+
+</main>
+{{template "footer" .}}
+</body>
+</html>

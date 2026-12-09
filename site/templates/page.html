@@ -1,0 +1,57 @@
+{{template "head" .}}
+<body class="doc">
+{{template "masthead" .}}
+<div class="doc-grid">
+  <aside class="rail" aria-label="Section navigation">
+    {{range .Nav}}{{if eq .Key $.Page.Section}}
+    <p class="rail-label">{{.Title}}</p>
+    <ol class="rail-pages">
+      {{range .Pages}}<li><a href="{{rel $.Page.Out .Out}}"{{if eq .Out $.Page.Out}} aria-current="page"{{end}}>{{.Title}}</a></li>
+      {{end}}
+    </ol>
+    {{end}}{{end}}
+  </aside>
+
+  <main id="main" class="article-wrap">
+    <article class="article">
+      <header class="article-head">
+        <p class="kicker"><span>{{section .Page.Section}}</span><span aria-hidden="true">·</span><span>{{.Page.Minutes}} min read</span></p>
+        <h1>{{.Page.Title}}</h1>
+        <p class="byline"><a href="{{.RepoURL}}/blob/{{.Branch}}/{{.Page.Src}}">{{.Page.Src}}</a></p>
+      </header>
+      <div class="prose">
+{{.Page.Body}}
+      </div>
+      <nav class="turn" aria-label="Previous and next">
+        {{with .Page.Prev}}<a class="turn-prev" href="{{rel $.Page.Out .Out}}"><span>Previous</span>{{.Title}}</a>{{else}}<span></span>{{end}}
+        {{with .Page.Next}}<a class="turn-next" href="{{rel $.Page.Out .Out}}"><span>Next</span>{{.Title}}</a>{{end}}
+      </nav>
+    </article>
+  </main>
+
+  <aside class="margin" aria-label="On this page">
+    {{$n := 0}}{{range .Page.TOC}}{{if eq .Level 2}}{{$n = 1}}{{end}}{{end}}
+    {{if $n}}
+    <p class="rail-label">On this page</p>
+    <ol class="toc">
+      {{range .Page.TOC}}{{if eq .Level 2}}<li><a href="#{{.ID}}">{{.Text}}</a></li>
+      {{end}}{{end}}
+    </ol>
+    {{end}}
+    <p class="margin-note"><a href="{{.RepoURL}}/edit/{{.Branch}}/{{.Page.Src}}">Suggest an edit</a> — changes land through a reviewed pull request, like everything else here.</p>
+  </aside>
+</div>
+{{template "footer" .}}
+{{if .Page.HasMermaid}}
+<script type="module">
+  import mermaid from "https://cdn.jsdelivr.net/npm/mermaid@11/dist/mermaid.esm.min.mjs";
+  const dark = document.documentElement.dataset.edition === "evening" ||
+    (!document.documentElement.dataset.edition && matchMedia("(prefers-color-scheme: dark)").matches);
+  mermaid.initialize({ startOnLoad: true, theme: "base", fontFamily: "IBM Plex Mono, monospace",
+    themeVariables: dark
+      ? { background: "#17150f", primaryColor: "#221f18", primaryTextColor: "#ece4d6", primaryBorderColor: "#5a5246", lineColor: "#8c8273", noteBkgColor: "#2a2419", noteTextColor: "#ece4d6", actorBkg: "#221f18", actorTextColor: "#ece4d6", actorBorder: "#5a5246", signalColor: "#ece4d6", signalTextColor: "#ece4d6" }
+      : { background: "#f5f0e6", primaryColor: "#fbf8f2", primaryTextColor: "#1c1a16", primaryBorderColor: "#b9ad99", lineColor: "#6d6558", noteBkgColor: "#f3e3d6", noteTextColor: "#1c1a16", actorBkg: "#fbf8f2", actorBorder: "#b9ad99" } });
+</script>
+{{end}}
+</body>
+</html>

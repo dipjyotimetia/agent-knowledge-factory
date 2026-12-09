@@ -18,6 +18,7 @@ Thank you for helping. This file covers how to build, test and send a change. Th
 | `make check` | Lint and the full suite. Run it before you open a pull request |
 | `make helm-check` | Lints and renders the chart with `ci/minimal-values.yaml` and `ci/full-values.yaml` |
 | `make demo-v2` | The banking showcase ([runbook](docs/runbooks/banking-showcase.md)) |
+| `make site` | Tests the docs site generator and renders the site into `site/out`; it fails on a link to a missing file ([site/README.md](site/README.md)) |
 
 Packages that import `internal/testutil` need PostgreSQL and fail without it. Set it up once as in the [local development runbook](docs/runbooks/local-development.md#database-for-tests):
 

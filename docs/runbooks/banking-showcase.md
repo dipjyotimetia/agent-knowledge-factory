@@ -29,7 +29,7 @@ Why a test and not a `kfactory` subcommand: the showcase needs the fixture forge
 - `AKF_TEST_ADMIN_DSN` (installer, superuser) and `AKF_TEST_APP_DSN` (the non-superuser application role). Both must be local: a Unix socket, `localhost` or a loopback address.
 - Go 1.27.4 and `git`.
 - Optional, for the live re-run: a Temporal server. `temporal server start-dev --headless --port 17238` is enough, then `export TEMPORAL_ADDRESS=127.0.0.1:17238`.
-- No credential. The showcase refuses to start if any of `GITHUB_APP_*`, `GITHUB_TOKEN`, `GH_TOKEN`, `GITHUB_READONLY_TOKEN`, `NOTION_READONLY_TOKEN`, `SLACK_READONLY_TOKEN`, `AKF_MODEL_API_KEY`, `OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, `TEMPORAL_API_KEY` or `TEMPORAL_TLS_*` is set, if `AKF_ENV` says production, or if a database host is not local. It also refuses a workspace whose id does not start with `demo-v2-`. The refusal names the variable and never prints its value.
+- No credential. The showcase refuses to start if any of `GITHUB_APP_*`, `GITHUB_TOKEN`, `GH_TOKEN`, `GITHUB_READONLY_TOKEN`, `NOTION_READONLY_TOKEN`, `SLACK_READONLY_TOKEN`, `AKF_MODEL_API_KEY`, `OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, `TEMPORAL_API_KEY` or `TEMPORAL_TLS_*` is set, if `AKF_ENV` says production (`production` or `prod`) or `AKF_PRODUCTION=1`, or if a database host is not local. It also refuses a workspace whose id does not start with `demo-v2-`. The refusal names the variable and never prints its value.
 
 ## Setup and teardown
 

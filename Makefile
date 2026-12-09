@@ -1,7 +1,7 @@
 PATH := /usr/local/go/bin:$(PATH)
 export PATH
 
-.PHONY: test lint vet check dev-up dev-down db-init build tidy demo-v2 chart-rules helm-check
+.PHONY: test lint vet check dev-up dev-down db-init build tidy demo-v2 chart-rules helm-check site site-serve
 
 test: vet
 	go test -race -count=1 -p 1 ./...
@@ -70,3 +70,10 @@ dev-up:
 
 dev-down:
 	docker compose -f deployments/compose.yaml down
+
+# Render the documentation site (GitHub Pages) into site/out.
+site:
+	cd site && go test -count=1 ./... && go run . -root .. -out out
+
+site-serve: site
+	cd site/out && python3 -m http.server 8000

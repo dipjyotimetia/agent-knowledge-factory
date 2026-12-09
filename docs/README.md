@@ -3,6 +3,8 @@
 Start with the [architecture guide](architecture.md) and [security](security.md).
 The [codebase map](codebase-map.md) gives one line per package.
 
+The same pages are published as a typeset reading site on GitHub Pages: <https://dipjyotimetia.github.io/agent-knowledge-factory/>. It is rendered from this directory by [`site/`](../site/README.md) on every change to `main`; Git stays the source.
+
 ## Reference
 
 - [Architecture](architecture.md): the knowledge lifecycle, publication gates and the interactive diagram.
