@@ -416,7 +416,7 @@ func Test28DRetriesAreCountedAndRestartResumes(t *testing.T) {
 		if second.callCount() != 1 {
 			t.Fatalf("the resumed run repeated a completed step: %d calls", second.callCount())
 		}
-		if !strings.Contains(second.prompts(), "STEP 0 you requested: read_evidence") {
+		if !strings.Contains(second.prompts(), "STEP 0 you requested:\n<<<UNTRUSTED requested-action") {
 			t.Fatal("the resumed prompt lost the replayed step")
 		}
 		if dec.Budget.ModelCalls != 3 || dec.Budget.SourceFetches != 1 {
