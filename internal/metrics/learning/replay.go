@@ -185,7 +185,7 @@ func (w *window) replayRow(id string, c replayCohort, num, den int64) Metric {
 	def := definition(id)
 	m := Metric{ID: id, Name: def.Name, Evidence: c.evidence(), Unit: def.Unit, Numerator: new(num), Denominator: new(den), SampleSize: den,
 		Value: ratio(num, den), Cohort: c.key(), Caveats: c.caveats()}
-	m.Status, m.Reason = w.statusFor(den, w.cfg.MinReplayPairs)
+	m.Status, m.Reason = statusFor(den, w.cfg.MinReplayPairs)
 	return m
 }
 

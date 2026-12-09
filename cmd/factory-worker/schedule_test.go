@@ -52,11 +52,61 @@ func TestReconcileSchedule(t *testing.T) {
 		described := *same
 		described.Schedule.Spec = &client.ScheduleSpec{Intervals: []client.ScheduleIntervalSpec{{Every: 2 * time.Minute}}}
 		handle.On("Describe", mock.Anything).Return(&described, nil)
-		handle.On("Update", mock.Anything, mock.Anything).Return(nil)
+		var update *client.ScheduleUpdate
+		handle.On("Update", mock.Anything, mock.Anything).Run(func(args mock.Arguments) {
+			update = runDoUpdate(t, args, described)
+		}).Return(nil)
 		if err := reconcileSchedule(ctx, sc, opts, false); err != nil {
 			t.Fatal(err)
 		}
 		handle.AssertCalled(t, "Update", mock.Anything, mock.Anything)
+		if update == nil || update.Schedule.Spec.Intervals[0].Every != time.Minute {
+			t.Fatalf("update = %+v", update)
+		}
+	})
+	// An interval change on a schedule an operator paused keeps the pause
+	// and its note, and sends a non-nil State: the SDK dereferences it.
+	t.Run("interval change keeps operator pause", func(t *testing.T) {
+		sc, handle := &mocks.ScheduleClient{}, &mocks.ScheduleHandle{}
+		sc.On("Create", mock.Anything, mock.Anything).Return(nil, serviceerror.NewAlreadyExists("curation"))
+		sc.On("GetHandle", mock.Anything, "curation").Return(handle)
+		described := *same
+		described.Schedule.Spec = &client.ScheduleSpec{Intervals: []client.ScheduleIntervalSpec{{Every: 2 * time.Minute}}}
+		described.Schedule.State = &client.ScheduleState{Paused: true, Note: "operator hold"}
+		described.Schedule.Policy = &client.SchedulePolicies{PauseOnFailure: true}
+		handle.On("Describe", mock.Anything).Return(&described, nil)
+		var update *client.ScheduleUpdate
+		handle.On("Update", mock.Anything, mock.Anything).Run(func(args mock.Arguments) {
+			update = runDoUpdate(t, args, described)
+		}).Return(nil)
+		if err := reconcileSchedule(ctx, sc, opts, false); err != nil {
+			t.Fatal(err)
+		}
+		handle.AssertNotCalled(t, "Unpause", mock.Anything, mock.Anything)
+		if update == nil || update.Schedule == nil {
+			t.Fatal("DoUpdate did not run")
+		}
+		got := update.Schedule
+		if got.State == nil || !got.State.Paused || got.State.Note != "operator hold" {
+			t.Fatalf("state = %+v", got.State)
+		}
+		if got.Policy == nil || !got.Policy.PauseOnFailure || got.Policy.Overlap != opts.Overlap {
+			t.Fatalf("policy = %+v", got.Policy)
+		}
+		if got.Spec == nil || got.Spec.Intervals[0].Every != time.Minute || got.Action != opts.Action {
+			t.Fatalf("spec or action not updated: %+v", got)
+		}
+		if described.Schedule.Spec.Intervals[0].Every != 2*time.Minute {
+			t.Fatal("the described schedule was modified in place")
+		}
+	})
+	// A description without State or Policy still yields both: the SDK's
+	// convertToPBSchedule reads them without a nil check.
+	t.Run("update fills nil state and policy", func(t *testing.T) {
+		got := updatedSchedule(client.Schedule{}, opts)
+		if got.State == nil || got.Policy == nil || got.Spec == nil {
+			t.Fatalf("schedule = %+v", got)
+		}
 	})
 	t.Run("pause", func(t *testing.T) {
 		sc, handle := &mocks.ScheduleClient{}, &mocks.ScheduleHandle{}
@@ -87,8 +137,6 @@ func TestReconcileSchedule(t *testing.T) {
 // the intake flag paused earlier is resumed.
 func TestPauseIntakePausesCurationNotRetention(t *testing.T) {
 	ctx := context.Background()
-	t.Setenv("CURATION_INTERVAL", "1m")
-	t.Setenv("AKF_PAUSE_INTAKE", "1")
 	c, sc := &mocks.Client{}, &mocks.ScheduleClient{}
 	curation, retention := &mocks.ScheduleHandle{}, &mocks.ScheduleHandle{}
 	c.On("ScheduleClient").Return(sc)
@@ -107,10 +155,25 @@ func TestPauseIntakePausesCurationNotRetention(t *testing.T) {
 		State: &client.ScheduleState{Paused: true, Note: pauseNote},
 	}}, nil)
 	retention.On("Unpause", mock.Anything, client.ScheduleUnpauseOptions{Note: pauseNote}).Return(nil)
-	if err := ensureCurationSchedule(ctx, c, "q", "ws"); err != nil {
+	if err := ensureCurationSchedule(ctx, c, "q", "ws", time.Minute, true); err != nil {
 		t.Fatal(err)
 	}
 	curation.AssertCalled(t, "Pause", mock.Anything, client.SchedulePauseOptions{Note: pauseNote})
 	retention.AssertNotCalled(t, "Pause", mock.Anything, mock.Anything)
 	retention.AssertCalled(t, "Unpause", mock.Anything, client.ScheduleUnpauseOptions{Note: pauseNote})
+}
+
+// runDoUpdate runs the DoUpdate callback a mocked Update received against
+// the described schedule, as the SDK does.
+func runDoUpdate(t *testing.T, args mock.Arguments, described client.ScheduleDescription) *client.ScheduleUpdate {
+	t.Helper()
+	opts, ok := args.Get(1).(client.ScheduleUpdateOptions)
+	if !ok || opts.DoUpdate == nil {
+		t.Fatalf("update options = %#v", args.Get(1))
+	}
+	update, err := opts.DoUpdate(client.ScheduleUpdateInput{Description: described})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return update
 }

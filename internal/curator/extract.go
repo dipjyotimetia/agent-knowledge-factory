@@ -12,10 +12,11 @@ import (
 // to the source-fetch budget up front under one idempotent key.
 func (r *run) extract(ctx context.Context) (ProposalDecision, bool, error) {
 	ids := r.ic.AllowedSourceIDs
-	if d := r.reserve(ctx, Reservation{Key: "extract", SourceFetches: len(ids)}); d != nil {
-		if r.fail != nil {
-			return ProposalDecision{}, false, r.fail
-		}
+	d, err := r.reserve(ctx, Reservation{Key: "extract", SourceFetches: len(ids)})
+	if err != nil {
+		return ProposalDecision{}, false, err
+	}
+	if d != nil {
 		return *d, true, nil
 	}
 	evs := make([]Evidence, 0, len(ids))

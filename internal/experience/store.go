@@ -129,6 +129,9 @@ type commit struct {
 	touched  map[string]string
 	accepted map[itemKey]Receipt
 	digests  map[itemKey]string
+	// prior holds the accepted receipts that existed before this batch,
+	// loaded once by preflight under the workspace lock.
+	prior    map[itemKey]existing
 	secrets  map[string]bool
 	rejected int
 }
@@ -136,10 +139,26 @@ type commit struct {
 type existing struct{ receipt, event, digest string }
 
 // preflight detects idempotency conflicts and applies the rate limit before
-// any row is written.
+// any row is written. It loads the batch's earlier accepted receipts in one
+// query into c.prior, which apply then reads.
 func (c *commit) preflight(ctx context.Context) error {
-	fresh := 0
 	batch := map[itemKey]string{}
+	var actors, clients []string
+	for _, item := range c.in.Items {
+		if item.Reject != nil {
+			continue
+		}
+		key := itemKey{item.ActorID, item.Decoded.Event.ClientEventID}
+		if _, ok := batch[key]; !ok {
+			batch[key] = item.Decoded.Digest
+			actors, clients = append(actors, key.actor), append(clients, key.client)
+		}
+	}
+	if err := c.loadPrior(ctx, actors, clients); err != nil {
+		return err
+	}
+	fresh := 0
+	clear(batch)
 	for _, item := range c.in.Items {
 		if item.Reject != nil {
 			fresh++
@@ -153,12 +172,9 @@ func (c *commit) preflight(ctx context.Context) error {
 			continue
 		}
 		batch[key] = item.Decoded.Digest
-		found, err := c.lookup(ctx, key)
-		if err != nil {
-			return err
-		}
+		found, ok := c.prior[key]
 		switch {
-		case found == nil:
+		case !ok:
 			fresh++
 		case found.digest != item.Decoded.Digest:
 			return ErrConflict
@@ -178,18 +194,33 @@ func (c *commit) preflight(ctx context.Context) error {
 	return nil
 }
 
-func (c *commit) lookup(ctx context.Context, key itemKey) (*existing, error) {
-	var found existing
-	err := c.tx.QueryRow(ctx, `SELECT id::text, event_id::text, payload_digest FROM ingestion_receipts
-		WHERE workspace_id=$1 AND actor_id=$2 AND client_event_id=$3 AND status='accepted'`,
-		c.in.WorkspaceID, key.actor, key.client).Scan(&found.receipt, &found.event, &found.digest)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return nil, nil
+// loadPrior reads the accepted receipts of the given (actor, client event)
+// keys in one query.
+func (c *commit) loadPrior(ctx context.Context, actors, clients []string) error {
+	c.prior = make(map[itemKey]existing, len(actors))
+	if len(actors) == 0 {
+		return nil
 	}
+	rows, err := c.tx.Query(ctx, `SELECT actor_id, client_event_id, id::text, event_id::text, payload_digest FROM ingestion_receipts
+		WHERE workspace_id=$1 AND status='accepted'
+		AND (actor_id, client_event_id) IN (SELECT a, k FROM unnest($2::text[], $3::text[]) AS u(a, k))`,
+		c.in.WorkspaceID, actors, clients)
 	if err != nil {
-		return &found, fmt.Errorf("look up receipt: %w", err)
+		return fmt.Errorf("look up receipts: %w", err)
 	}
-	return &found, nil
+	defer rows.Close()
+	for rows.Next() {
+		var key itemKey
+		var found existing
+		if err := rows.Scan(&key.actor, &key.client, &found.receipt, &found.event, &found.digest); err != nil {
+			return fmt.Errorf("scan receipt: %w", err)
+		}
+		c.prior[key] = found
+	}
+	if err := rows.Err(); err != nil {
+		return fmt.Errorf("look up receipts: %w", err)
+	}
+	return nil
 }
 
 func (c *commit) apply(ctx context.Context, item Item) (Receipt, error) {
@@ -202,11 +233,7 @@ func (c *commit) apply(ctx context.Context, item Item) (Receipt, error) {
 		prior.Index, prior.Status = item.Index, StatusDuplicate
 		return prior, nil
 	}
-	found, err := c.lookup(ctx, key)
-	if err != nil {
-		return Receipt{}, err
-	}
-	if found != nil {
+	if found, ok := c.prior[key]; ok {
 		return Receipt{Index: item.Index, ClientEventID: ev.ClientEventID, ReceiptID: found.receipt, EventID: found.event, Status: StatusDuplicate}, nil
 	}
 	if ev.OccurredAt.Before(c.received.Add(-c.content)) {

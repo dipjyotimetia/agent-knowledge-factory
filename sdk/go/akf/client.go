@@ -153,7 +153,9 @@ func New(opts Options) (*Client, error) {
 	return c, nil
 }
 
-// Close releases the connection. The client can be discarded without it.
+// Close releases the client's idle connections and its MCP session. The
+// transport of a caller-supplied HTTPClient is left alone. The client can be
+// discarded without it.
 func (c *Client) Close() error { return c.backend.Close() }
 
 func checkBaseURL(raw string) (*url.URL, error) {

@@ -19,6 +19,37 @@ import (
 	"github.com/jackc/pgx/v5"
 )
 
+// Sync outcomes. The values are stored in source_sync_runs, audit details,
+// metric labels and workflow results, so they never change.
+const (
+	OutcomeComplete = "complete"
+	OutcomePartial  = "partial"
+	OutcomeFailed   = "failed"
+	OutcomeSkipped  = "skipped"
+	OutcomeRevoked  = "revoked"
+)
+
+// Stable sync result codes, stored like the outcomes.
+const (
+	codeInternal            = "internal"
+	codeNotShareable        = "not-shareable"
+	codeAuthUnavailable     = "credential-unavailable"
+	codeConnectorConfig     = "connector-config"
+	codeProviderDenied      = "provider-denied"
+	codeAttestationExpired  = "attestation-expired"
+	codePermissionUnknown   = "permission-unknown"
+	codePageLimit           = "page-limit"
+	codeBudgetExhausted     = "budget-exhausted"
+	codeRateLimited         = "rate-limited"
+	codeUnauthorized        = "unauthorized"
+	codeNotAllowlisted      = "not-allowlisted"
+	codeContentRejected     = "content-rejected"
+	codeCheckpointMoved     = "checkpoint-moved"
+	codeCanceled            = "canceled"
+	codeNotFound            = "not-found"
+	codeProviderUnavailable = "provider-unavailable"
+)
+
 // Result is what one source sync did. It carries counts and stable codes only.
 type Result struct {
 	SourceID string
@@ -137,9 +168,9 @@ func (s *Syncer) SyncAll(ctx context.Context, trigger string, force bool) ([]Res
 			return out, ctx.Err()
 		}
 		if err != nil {
-			res.SourceID, res.Outcome = id, "failed"
+			res.SourceID, res.Outcome = id, OutcomeFailed
 			if res.Code == "" {
-				res.Code = "internal"
+				res.Code = codeInternal
 			}
 		}
 		out = append(out, res)
@@ -177,16 +208,7 @@ func (s *Syncer) due(ctx context.Context, id string) (bool, error) {
 }
 
 func (s *Syncer) probe(src config.Source) ingestion.SourceRef {
-	ref := ingestion.SourceRef{SourceID: src.ID}
-	switch src.Provider {
-	case "notion":
-		if len(src.Paths) > 0 {
-			ref.Location = "notion://" + src.Paths[0]
-		}
-	case "slack":
-		ref.Location = "slack://" + src.Channel + "/0.0"
-	}
-	return ref
+	return ingestion.SourceRef{SourceID: src.ID, Location: probeLocation(src)}
 }
 
 type checkpoint struct {
@@ -223,7 +245,7 @@ func (s *Syncer) SyncSource(ctx context.Context, sourceID, trigger string) (Resu
 	}
 	recorded := res
 	if err != nil && recorded.Outcome == "" {
-		recorded.Outcome, recorded.Code = "failed", "internal"
+		recorded.Outcome, recorded.Code = OutcomeFailed, codeInternal
 	}
 	s.recordSync(ctx, sourceID, recorded)
 	return res, err
@@ -249,7 +271,7 @@ func (s *Syncer) syncSource(ctx context.Context, sourceID, trigger string) (Resu
 		return res, ErrUnknownSource
 	}
 	if !src.WorkspaceShareable {
-		res.Outcome, res.Code = "skipped", "not-shareable"
+		res.Outcome, res.Code = OutcomeSkipped, codeNotShareable
 		if err := s.DB.WithWorkspace(ctx, s.Workspace, func(ctx context.Context, tx pgx.Tx) error {
 			_, err := tx.Exec(ctx, `UPDATE source_sync_requests SET state='done' WHERE workspace_id=$1 AND source_id=$2 AND state='pending'`, s.Workspace, sourceID)
 			return err
@@ -270,7 +292,8 @@ func (s *Syncer) syncSource(ctx context.Context, sourceID, trigger string) (Resu
 	// that arrives mid-run stays pending for the next run.
 	covered, err := s.pendingRequests(ctx, sourceID)
 	if err != nil {
-		res.Outcome, res.Code = "failed", "internal"
+		res.Outcome, res.Code = OutcomeFailed, codeInternal
+		logSyncError(ctx, sourceID, "load pending sync requests", res.Code, err)
 		s.finishRunBestEffort(ctx, runID, sourceID, nil, &res)
 		return res, nil
 	}
@@ -286,13 +309,13 @@ func (s *Syncer) syncSource(ctx context.Context, sourceID, trigger string) (Resu
 	// here. The provider is never called without the credential it expects.
 	token, err := Credential(src.CredentialRef, s.Lookup)
 	if err != nil {
-		res.Outcome, res.Code = "failed", "credential-unavailable"
+		res.Outcome, res.Code = OutcomeFailed, codeAuthUnavailable
 		return res, nil
 	}
 	connector, err := s.factory()(src, FactoryOptions{Token: token, Budget: budget,
 		AllowLoopback: s.AllowLoopback, Sleep: s.Sleep, Now: s.Now})
 	if err != nil {
-		res.Outcome, res.Code = "failed", "connector-config"
+		res.Outcome, res.Code = OutcomeFailed, codeConnectorConfig
 		return res, nil
 	}
 	if stop := s.checkPermission(ctx, src, conn, connector, &res); stop {
@@ -306,6 +329,10 @@ func (s *Syncer) syncSource(ctx context.Context, sourceID, trigger string) (Resu
 	return res, s.finishRun(ctx, runID, sourceID, covered, &res)
 }
 
+// errStore marks a failure of this service's own database during a scan, so
+// failureCode reports it as internal and not as a provider outage.
+var errStore = errors.New("source store")
+
 // failureCode maps an error to a stable, content-free code. Provider text,
 // URLs and tokens never reach a stored row or a workflow result.
 func failureCode(err error) string {
@@ -314,23 +341,25 @@ func failureCode(err error) string {
 	case err == nil:
 		return ""
 	case errors.Is(err, ingestion.ErrBudgetExhausted):
-		return "budget-exhausted"
+		return codeBudgetExhausted
 	case errors.As(err, &rl), errors.Is(err, ingestion.ErrRateLimited):
-		return "rate-limited"
+		return codeRateLimited
 	case errors.Is(err, ingestion.ErrUnauthorized):
-		return "unauthorized"
+		return codeUnauthorized
 	case errors.Is(err, ingestion.ErrNotAllowlisted), errors.Is(err, safehttp.ErrNotAllowed):
-		return "not-allowlisted"
+		return codeNotAllowlisted
 	case errors.Is(err, ingestion.ErrContentRejected), errors.Is(err, safehttp.ErrTooLarge):
-		return "content-rejected"
+		return codeContentRejected
 	case errors.Is(err, ErrCheckpointMoved):
-		return "checkpoint-moved"
+		return codeCheckpointMoved
 	case errors.Is(err, context.Canceled), errors.Is(err, context.DeadlineExceeded):
-		return "canceled"
+		return codeCanceled
 	case errors.Is(err, ingestion.ErrNotFound):
-		return "not-found"
+		return codeNotFound
+	case errors.Is(err, errStore):
+		return codeInternal
 	}
-	return "provider-unavailable"
+	return codeProviderUnavailable
 }
 
 // checkPermission refreshes the source's access state. It returns true when
@@ -339,13 +368,14 @@ func (s *Syncer) checkPermission(ctx context.Context, src config.Source, conn Co
 	state, err := c.Permissions(ctx, s.probe(src))
 	now := s.now()
 	if err != nil {
-		res.Outcome, res.Code = "failed", failureCode(err)
+		res.Outcome, res.Code = OutcomeFailed, failureCode(err)
+		logSyncError(ctx, src.ID, "source permission check failed", res.Code, err)
 		s.noteFailure(ctx, src.ID, res.Code, now)
 		return true
 	}
 	switch state.Status {
 	case ingestion.PermissionDenied:
-		res.Outcome, res.Code = "revoked", "provider-denied"
+		res.Outcome, res.Code = OutcomeRevoked, codeProviderDenied
 		err := s.DB.WithWorkspace(ctx, s.Workspace, func(ctx context.Context, tx pgx.Tx) error {
 			// One 404 or 403 can be a transient provider answer, so the first
 			// denial only stops serving. Bodies are purged when the denial
@@ -361,7 +391,7 @@ func (s *Syncer) checkPermission(ctx context.Context, src config.Source, conn Co
 		})
 		if err != nil {
 			slog.Default().ErrorContext(ctx, "source revocation failed", "source", src.ID, "err", err)
-			res.Outcome, res.Code = "failed", "internal"
+			res.Outcome, res.Code = OutcomeFailed, codeInternal
 		}
 		return true
 	case ingestion.PermissionGranted:
@@ -372,10 +402,10 @@ func (s *Syncer) checkPermission(ctx context.Context, src config.Source, conn Co
 			// attestation makes this source shareable.
 			until, perr := src.ShareableExpiry()
 			if perr != nil || until.IsZero() || !until.After(now) {
-				res.Outcome, res.Code = "revoked", "attestation-expired"
+				res.Outcome, res.Code = OutcomeRevoked, codeAttestationExpired
 				if err := s.revokeOnce(ctx, src.ID, KindShareabilityWithdrawn, "attestation-expired"); err != nil {
 					slog.Default().ErrorContext(ctx, "source revocation failed", "source", src.ID, "err", err)
-					res.Outcome, res.Code = "failed", "internal"
+					res.Outcome, res.Code = OutcomeFailed, codeInternal
 				}
 				return true
 			}
@@ -388,14 +418,15 @@ func (s *Syncer) checkPermission(ctx context.Context, src config.Source, conn Co
 			return SetAllowTx(ctx, tx, s.Workspace, src.ID, string(proof), "ok", now, expires)
 		})
 		if err != nil {
-			res.Outcome, res.Code = "failed", "internal"
+			res.Outcome, res.Code = OutcomeFailed, codeInternal
+			logSyncError(ctx, src.ID, "record source access", res.Code, err)
 			return true
 		}
 		return false
 	}
 	// Unknown: nothing was proven. The previous check, if any, keeps its own
 	// expiry. No content is fetched and nothing is marked deleted.
-	res.Outcome, res.Code = "failed", "permission-unknown"
+	res.Outcome, res.Code = OutcomeFailed, codePermissionUnknown
 	s.noteFailure(ctx, src.ID, res.Code, now)
 	return true
 }
@@ -405,7 +436,9 @@ func (s *Syncer) checkPermission(ctx context.Context, src config.Source, conn Co
 // reports.
 // It is best effort: the run has already failed, so an error is logged.
 func (s *Syncer) noteFailure(ctx context.Context, sourceID, code string, at time.Time) {
-	err := s.DB.WithWorkspace(context.WithoutCancel(ctx), s.Workspace, func(ctx context.Context, tx pgx.Tx) error {
+	dctx, cancel := detached(ctx)
+	defer cancel()
+	err := s.DB.WithWorkspace(dctx, s.Workspace, func(ctx context.Context, tx pgx.Tx) error {
 		if err := NoteFailureTx(ctx, tx, s.Workspace, sourceID, code, at); err != nil {
 			return err
 		}
@@ -420,12 +453,32 @@ func (s *Syncer) noteFailure(ctx context.Context, sourceID, code string, at time
 }
 
 // finishRunBestEffort closes a run on a path that has no error to return.
-// It ignores cancellation of ctx so the run row is still closed, and logs a
-// failure instead of dropping it.
+// It ignores cancellation of ctx so the run row is still closed, within
+// detachedTimeout, and logs a failure instead of dropping it.
 func (s *Syncer) finishRunBestEffort(ctx context.Context, runID, sourceID string, covered []string, res *Result) {
-	if err := s.finishRun(context.WithoutCancel(ctx), runID, sourceID, covered, res); err != nil {
+	dctx, cancel := detached(ctx)
+	defer cancel()
+	if err := s.finishRun(dctx, runID, sourceID, covered, res); err != nil {
 		slog.Default().ErrorContext(ctx, "finish source sync run", "source", sourceID, "run", runID, "err", err)
 	}
+}
+
+// detachedTimeout bounds a cleanup write that must outlive the caller's
+// cancellation, so a stalled database cannot hold the activity or the CLI.
+const detachedTimeout = 10 * time.Second
+
+// detached keeps ctx's values but not its cancellation or deadline, and
+// applies detachedTimeout instead.
+func detached(ctx context.Context) (context.Context, context.CancelFunc) {
+	return context.WithTimeout(context.WithoutCancel(ctx), detachedTimeout)
+}
+
+// logSyncError logs why a sync stopped. The stored result keeps only the
+// stable code; the error is for the operator. Connector errors carry no URL,
+// token or content (safehttp strips them) and store errors carry no content,
+// so only the error value is logged, never a snapshot or request body.
+func logSyncError(ctx context.Context, sourceID, msg, code string, err error) {
+	slog.Default().WarnContext(ctx, msg, "source", sourceID, "code", code, "err", err)
 }
 
 // revokeOnce revokes a source unless it is already denied. A failure to read
@@ -477,7 +530,8 @@ func (s *Syncer) scan(ctx context.Context, src config.Source, conn Connection, c
 		}
 		return err
 	}); err != nil {
-		res.Outcome, res.Code = "failed", "internal"
+		res.Outcome, res.Code = OutcomeFailed, codeInternal
+		logSyncError(ctx, src.ID, "load source checkpoint", res.Code, err)
 		return
 	}
 	scope := ingestion.Scope{SourceID: src.ID, Roots: src.Paths}
@@ -515,22 +569,23 @@ func (s *Syncer) scan(ctx context.Context, src config.Source, conn Connection, c
 		cp.flag = firstNonEmpty(page.Flag, cp.flag)
 		cursor = page.Next
 		if !page.More {
-			res.Outcome, res.Complete = "complete", true
+			res.Outcome, res.Complete = OutcomeComplete, true
 			return
 		}
 		if res.Changes >= src.ChangeLimit() {
 			break
 		}
 	}
-	res.Outcome, res.Code = "partial", "page-limit"
+	res.Outcome, res.Code = OutcomePartial, codePageLimit
 }
 
 func (s *Syncer) fail(ctx context.Context, id string, res *Result, err error) {
 	res.Code = failureCode(err)
-	res.Outcome = "failed"
-	if res.Code == "rate-limited" || res.Code == "budget-exhausted" || res.Pages > 0 {
-		res.Outcome = "partial"
+	res.Outcome = OutcomeFailed
+	if res.Code == codeRateLimited || res.Code == codeBudgetExhausted || res.Pages > 0 {
+		res.Outcome = OutcomePartial
 	}
+	logSyncError(ctx, id, "source sync failed", res.Code, err)
 	s.noteFailure(ctx, id, res.Code, s.now())
 }
 
@@ -544,7 +599,7 @@ func (s *Syncer) prepare(ctx context.Context, src config.Source, conn Connection
 	}
 	objs, snaps, err := s.lookup(ctx, src.ID, conn.ID, locations)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("%w: %w", errStore, err)
 	}
 	out := make([]prepared, 0, len(page.Changes))
 	for _, ch := range page.Changes {
@@ -563,7 +618,7 @@ func (s *Syncer) prepare(ctx context.Context, src config.Source, conn Connection
 			// permissions in any acl mode, must refetch: a stored snapshot
 			// does not carry the permission tags, and stale or missing tags
 			// must never stand in for the provider's current ACL.
-			if snap, ok := snaps[ch.Location+"\x00"+ch.Version]; ok && !src.ACLEnforced() && src.Provider != "sharepoint" {
+			if snap, ok := snaps[ch.Location+"\x00"+ch.Version]; ok && !src.ACLEnforced() && !traitsOf(src.Provider).perObjectACL {
 				snap := snap
 				p.snap = &snap
 				out = append(out, p)
@@ -668,7 +723,7 @@ func (s *Syncer) apply(ctx context.Context, src config.Source, conn Connection, 
 				return err
 			}
 		}
-		if !page.More && full && page.ListsAll && page.Flag != "tree-truncated" {
+		if !page.More && full && page.ListsAll && page.Flag != ingestion.FlagTreeTruncated {
 			if err := s.inferDeletions(ctx, tx, src, conn, cp.batch, page.Head, &out); err != nil {
 				return err
 			}
@@ -686,7 +741,7 @@ func (s *Syncer) apply(ctx context.Context, src config.Source, conn Connection, 
 			return err
 		}
 		rescan := 0
-		if page.Flag == "non-fast-forward" || cp.flag == "non-fast-forward" {
+		if page.Flag == ingestion.FlagNonFastForward || cp.flag == ingestion.FlagNonFastForward {
 			rescan = 1
 		}
 		_, err = tx.Exec(ctx, `UPDATE source_checkpoints SET cursor=$3, head=CASE WHEN $4<>'' THEN $4 ELSE head END, scanning=false, full_scan=false,
@@ -694,10 +749,13 @@ func (s *Syncer) apply(ctx context.Context, src config.Source, conn Connection, 
 			WHERE workspace_id=$1 AND source_id=$2`, s.Workspace, src.ID, storedCursor, page.Head, firstNonEmpty(page.Flag, cp.flag), rescan, now)
 		return err
 	})
-	if err != nil {
+	switch {
+	case err == nil:
+		return out, nil
+	case errors.Is(err, ErrCheckpointMoved), errors.Is(err, context.Canceled), errors.Is(err, context.DeadlineExceeded):
 		return applied{}, err
 	}
-	return out, nil
+	return applied{}, fmt.Errorf("%w: %w", errStore, err)
 }
 
 // objectTags is what source_objects stores. Nil tags mean the connector makes
@@ -730,186 +788,232 @@ func firstNonEmpty(values ...string) string {
 	return ""
 }
 
+// objectApply applies one prepared change to its locked source_objects row
+// inside the page transaction.
+type objectApply struct {
+	s        *Syncer
+	tx       pgx.Tx
+	src      config.Source
+	conn     Connection
+	batch    string
+	fullPage bool
+	it       prepared
+	// obj is the row as locked; exists is false when there is none yet.
+	obj    known
+	exists bool
+	out    *applied
+}
+
+// changeRow is one source_changes row. Empty strings are stored as empty
+// (SnapshotID as NULL).
+type changeRow struct {
+	Kind, State, RejectCode, Digest, SnapshotID string
+}
+
 func (s *Syncer) applyOne(ctx context.Context, tx pgx.Tx, src config.Source, conn Connection, batch string, fullPage bool, it prepared, out *applied) error {
-	ch := it.change
-	var obj known
-	var objExists bool
+	a := objectApply{s: s, tx: tx, src: src, conn: conn, batch: batch, fullPage: fullPage, it: it, out: out}
 	err := tx.QueryRow(ctx, `SELECT state, version, content_id, digest FROM source_objects WHERE workspace_id=$1 AND source_id=$2 AND location=$3 FOR UPDATE`,
-		s.Workspace, src.ID, ch.Location).Scan(&obj.state, &obj.version, &obj.contentID, &obj.digest)
+		s.Workspace, src.ID, it.change.Location).Scan(&a.obj.state, &a.obj.version, &a.obj.contentID, &a.obj.digest)
 	switch {
 	case err == nil:
-		objExists = true
+		a.exists = true
 	case errors.Is(err, pgx.ErrNoRows):
 	default:
 		return err
 	}
-	seen := func() error {
-		if !fullPage || !objExists {
-			return nil
-		}
-		_, err := tx.Exec(ctx, `UPDATE source_objects SET last_seen_batch=$4 WHERE workspace_id=$1 AND source_id=$2 AND location=$3`, s.Workspace, src.ID, ch.Location, batch)
-		return err
-	}
-	insertChange := func(kind, state, reject, digest, snapshot string) (bool, error) {
-		previousVersion, previousDigest := "", ""
-		if objExists && obj.state == "active" {
-			previousVersion, previousDigest = obj.version, obj.digest
-		}
-		tag, err := tx.Exec(ctx, `INSERT INTO source_changes(workspace_id,id,source_id,location,version,kind,state,reject_code,detail,digest,content_id,previous_version,previous_digest,
-			snapshot_id,batch_id,observed_at) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,NULLIF($14,'')::uuid,$15,$16)
-			ON CONFLICT (workspace_id,source_id,location,version,kind) DO NOTHING`,
-			s.Workspace, uuid.NewString(), src.ID, ch.Location, ch.Version, kind, state, reject, safeDetail(ch.Detail), digest, it.contentID,
-			previousVersion, previousDigest, snapshot, batch, ch.ObservedAt)
-		return err == nil && tag.RowsAffected() == 1, err
-	}
-	switch ch.Kind {
+	switch it.change.Kind {
 	case ingestion.ChangeUpsert:
-		switch {
-		case it.skip == "unchanged":
-			return seen()
-		case it.skip != "":
-			out.skipped++
-			return seen()
-		case it.reject != "":
-			inserted, err := insertChange("upsert", "rejected", it.reject, "", "")
-			if inserted {
-				out.rejected++
-			}
-			if err != nil {
-				return err
-			}
-			return seen()
-		}
-		snap := it.snap
-		if snap == nil {
-			return errors.New("source snapshot missing")
-		}
-		if _, pinErr := akfsource.EvidencePin(*snap); pinErr != nil {
-			inserted, err := insertChange("upsert", "rejected", "unpinned", "", "")
-			if inserted {
-				out.rejected++
-			}
-			if err != nil {
-				return err
-			}
-			return seen()
-		}
-		snapID := uuid.NewSHA1(uuid.NameSpaceURL, []byte(s.Workspace+"/"+conn.ID+"/"+ch.Location+"/"+ch.Version)).String()
-		meta, _ := json.Marshal(snap.Metadata) // cannot fail: Metadata holds only strings, ints, bools and a string map
-		if len(meta) > 3000 {
-			meta = []byte("{}")
-		}
-		class := snap.Classification
-		if class != "contract" && class != "policy" {
-			class = "secondary"
-		}
-		status, proof := string(snap.Permission.Status), string(snap.Permission.Proof)
-		if status != "granted" && status != "denied" {
-			status = "unknown"
-		}
-		if proof != "provider" && proof != "attestation" {
-			proof = "none"
-		}
-		var fetched *time.Time
-		if !snap.FetchedAt.IsZero() {
-			fetched = &snap.FetchedAt
-		}
-		tag, err := tx.Exec(ctx, `INSERT INTO source_snapshots(id,workspace_id,connection_id,location,digest,revision,observed_at,acl,content,classification,source_id,identity_state,
-			original_digest,permission_status,permission_proof,provider_metadata,fetched_at,batch_id)
-			VALUES($1,$2,$3,$4,$5,$6,$7,'{}',$8,$9,$10,'proven',$11,$12,$13,$14,$15,$16)
-			ON CONFLICT (workspace_id,connection_id,location,revision) WHERE connection_id IS NOT NULL DO NOTHING`,
-			snapID, s.Workspace, conn.ID, ch.Location, snap.Digest, ch.Version, s.now(), string(snap.Content), class, src.ID,
-			snap.OriginalDigest, status, proof, meta, fetched, batch)
-		if err != nil {
+		return a.upsert(ctx)
+	case ingestion.ChangeDelete, ingestion.ChangePermissionChange:
+		return a.tombstone(ctx)
+	}
+	return nil
+}
+
+// seen marks the object as listed by this scan batch. Only a full listing
+// page counts, since only a full scan infers deletions from absence.
+func (a *objectApply) seen(ctx context.Context) error {
+	if !a.fullPage || !a.exists {
+		return nil
+	}
+	ch := a.it.change
+	_, err := a.tx.Exec(ctx, `UPDATE source_objects SET last_seen_batch=$4 WHERE workspace_id=$1 AND source_id=$2 AND location=$3`,
+		a.s.Workspace, a.src.ID, ch.Location, a.batch)
+	return err
+}
+
+// insertChange records one change. It reports whether the row is new; a
+// repeat of the same (location, version, kind) is not.
+func (a *objectApply) insertChange(ctx context.Context, row changeRow) (bool, error) {
+	ch := a.it.change
+	previousVersion, previousDigest := "", ""
+	if a.exists && a.obj.state == "active" {
+		previousVersion, previousDigest = a.obj.version, a.obj.digest
+	}
+	tag, err := a.tx.Exec(ctx, `INSERT INTO source_changes(workspace_id,id,source_id,location,version,kind,state,reject_code,detail,digest,content_id,previous_version,previous_digest,
+		snapshot_id,batch_id,observed_at) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,NULLIF($14,'')::uuid,$15,$16)
+		ON CONFLICT (workspace_id,source_id,location,version,kind) DO NOTHING`,
+		a.s.Workspace, uuid.NewString(), a.src.ID, ch.Location, ch.Version, row.Kind, row.State, row.RejectCode, safeDetail(ch.Detail), row.Digest, a.it.contentID,
+		previousVersion, previousDigest, row.SnapshotID, a.batch, ch.ObservedAt)
+	if err != nil {
+		return false, err
+	}
+	return tag.RowsAffected() == 1, nil
+}
+
+// reject records a rejected upsert and counts it when it is new.
+func (a *objectApply) reject(ctx context.Context, code string) (bool, error) {
+	inserted, err := a.insertChange(ctx, changeRow{Kind: "upsert", State: "rejected", RejectCode: code})
+	if err != nil {
+		return false, err
+	}
+	if inserted {
+		a.out.rejected++
+	}
+	return inserted, nil
+}
+
+func (a *objectApply) upsert(ctx context.Context) error {
+	s, tx, src, ch, it := a.s, a.tx, a.src, a.it.change, a.it
+	switch {
+	case it.skip == "unchanged":
+		return a.seen(ctx)
+	case it.skip != "":
+		a.out.skipped++
+		return a.seen(ctx)
+	case it.reject != "":
+		if _, err := a.reject(ctx, it.reject); err != nil {
 			return err
 		}
-		stored := snapID
-		if tag.RowsAffected() == 0 {
-			var digest, content string
-			var purged *time.Time
-			if err := tx.QueryRow(ctx, `SELECT id::text, digest, content, purged_at FROM source_snapshots WHERE workspace_id=$1 AND connection_id=$2 AND location=$3 AND revision=$4`,
-				s.Workspace, conn.ID, ch.Location, ch.Version).Scan(&stored, &digest, &content, &purged); err != nil {
-				return err
-			}
-			if digest != snap.Digest {
-				// Never update a stored version. Record the conflict and keep
-				// the object as it was.
-				inserted, err := insertChange("upsert", "rejected", "version-conflict", "", "")
-				if inserted {
-					out.rejected++
-					if _, err := audit.Append(ctx, tx, s.Workspace, audit.Event{Actor: "source-sync", Action: "source-version-conflict", ObjectType: "source", ObjectID: src.ID,
-						Details: map[string]any{"change_kind": "upsert"}}); err != nil {
-						return err
-					}
-				}
-				if err != nil {
-					return err
-				}
-				return seen()
-			}
-			if content == "" && purged == nil {
-				if _, err := tx.Exec(ctx, `UPDATE source_snapshots SET content=$3 WHERE workspace_id=$1 AND id=$2`, s.Workspace, stored, string(snap.Content)); err != nil {
-					return err
-				}
-			}
-		} else {
-			out.snapshots++
+		return a.seen(ctx)
+	}
+	snap := it.snap
+	if snap == nil {
+		return errors.New("source snapshot missing")
+	}
+	if _, pinErr := akfsource.EvidencePin(*snap); pinErr != nil {
+		if _, err := a.reject(ctx, "unpinned"); err != nil {
+			return err
 		}
-		if objExists && obj.state == "revoked" && obj.digest == snap.Digest {
-			// An operator or the provider withdrew this object. The same content
-			// does not bring it back. New content is a new version and does.
-			return seen()
+		return a.seen(ctx)
+	}
+	snapID := uuid.NewSHA1(uuid.NameSpaceURL, []byte(s.Workspace+"/"+a.conn.ID+"/"+ch.Location+"/"+ch.Version)).String()
+	meta, _ := json.Marshal(snap.Metadata) // cannot fail: Metadata holds only strings, ints, bools and a string map
+	if len(meta) > 3000 {
+		meta = []byte("{}")
+	}
+	class := snap.Classification
+	if class != "contract" && class != "policy" {
+		class = "secondary"
+	}
+	status, proof := string(snap.Permission.Status), string(snap.Permission.Proof)
+	if status != "granted" && status != "denied" {
+		status = "unknown"
+	}
+	if proof != "provider" && proof != "attestation" {
+		proof = "none"
+	}
+	var fetched *time.Time
+	if !snap.FetchedAt.IsZero() {
+		fetched = &snap.FetchedAt
+	}
+	tag, err := tx.Exec(ctx, `INSERT INTO source_snapshots(id,workspace_id,connection_id,location,digest,revision,observed_at,acl,content,classification,source_id,identity_state,
+		original_digest,permission_status,permission_proof,provider_metadata,fetched_at,batch_id)
+		VALUES($1,$2,$3,$4,$5,$6,$7,'{}',$8,$9,$10,'proven',$11,$12,$13,$14,$15,$16)
+		ON CONFLICT (workspace_id,connection_id,location,revision) WHERE connection_id IS NOT NULL DO NOTHING`,
+		snapID, s.Workspace, a.conn.ID, ch.Location, snap.Digest, ch.Version, s.now(), string(snap.Content), class, src.ID,
+		snap.OriginalDigest, status, proof, meta, fetched, a.batch)
+	if err != nil {
+		return err
+	}
+	stored := snapID
+	if tag.RowsAffected() == 0 {
+		var digest, content string
+		var purged *time.Time
+		if err := tx.QueryRow(ctx, `SELECT id::text, digest, content, purged_at FROM source_snapshots WHERE workspace_id=$1 AND connection_id=$2 AND location=$3 AND revision=$4`,
+			s.Workspace, a.conn.ID, ch.Location, ch.Version).Scan(&stored, &digest, &content, &purged); err != nil {
+			return err
 		}
-		unchanged := objExists && obj.state == "active" && obj.digest == snap.Digest
-		if !unchanged {
-			inserted, err := insertChange("upsert", "recorded", "", snap.Digest, stored)
+		if digest != snap.Digest {
+			// Never update a stored version. Record the conflict and keep
+			// the object as it was.
+			inserted, err := a.reject(ctx, "version-conflict")
 			if err != nil {
 				return err
 			}
 			if inserted {
-				out.changes++
+				if _, err := audit.Append(ctx, tx, s.Workspace, audit.Event{Actor: "source-sync", Action: "source-version-conflict", ObjectType: "source", ObjectID: src.ID,
+					Details: map[string]any{"change_kind": "upsert"}}); err != nil {
+					return err
+				}
+			}
+			return a.seen(ctx)
+		}
+		if content == "" && purged == nil {
+			if _, err := tx.Exec(ctx, `UPDATE source_snapshots SET content=$3 WHERE workspace_id=$1 AND id=$2`, s.Workspace, stored, string(snap.Content)); err != nil {
+				return err
 			}
 		}
-		tags := objectTags(src, snap.Permission.AuthzTags)
-		_, err = tx.Exec(ctx, `INSERT INTO source_objects(workspace_id,source_id,location,state,version,content_id,digest,snapshot_id,last_seen_batch,authz_tags,updated_at)
-			VALUES($1,$2,$3,'active',$4,$5,$6,$7::uuid,$8::uuid,$10,clock_timestamp())
-			ON CONFLICT (workspace_id,source_id,location) DO UPDATE SET state='active',version=$4,content_id=$5,digest=$6,snapshot_id=$7::uuid,
-			last_seen_batch=CASE WHEN $9 THEN $8::uuid ELSE source_objects.last_seen_batch END,authz_tags=$10,updated_at=clock_timestamp()`,
-			s.Workspace, src.ID, ch.Location, ch.Version, it.contentID, snap.Digest, stored, batch, fullPage, tags)
-		return err
-	case ingestion.ChangeDelete, ingestion.ChangePermissionChange:
-		if !objExists || obj.state != "active" {
-			out.skipped++
-			return nil
-		}
-		kind := string(ch.Kind)
-		inserted, err := insertChange(kind, "recorded", "", "", "")
+	} else {
+		a.out.snapshots++
+	}
+	if a.exists && a.obj.state == "revoked" && a.obj.digest == snap.Digest {
+		// An operator or the provider withdrew this object. The same content
+		// does not bring it back. New content is a new version and does.
+		return a.seen(ctx)
+	}
+	unchanged := a.exists && a.obj.state == "active" && a.obj.digest == snap.Digest
+	if !unchanged {
+		inserted, err := a.insertChange(ctx, changeRow{Kind: "upsert", State: "recorded", Digest: snap.Digest, SnapshotID: stored})
 		if err != nil {
 			return err
 		}
 		if inserted {
-			out.changes++
+			a.out.changes++
 		}
-		// The object really moved from active, so count the tombstone and
-		// withdraw below even when this (location,version,kind) was already
-		// recorded by an earlier delete of the same id.
-		out.tombstones++
-		next := "deleted"
+	}
+	tags := objectTags(src, snap.Permission.AuthzTags)
+	_, err = tx.Exec(ctx, `INSERT INTO source_objects(workspace_id,source_id,location,state,version,content_id,digest,snapshot_id,last_seen_batch,authz_tags,updated_at)
+		VALUES($1,$2,$3,'active',$4,$5,$6,$7::uuid,$8::uuid,$10,clock_timestamp())
+		ON CONFLICT (workspace_id,source_id,location) DO UPDATE SET state='active',version=$4,content_id=$5,digest=$6,snapshot_id=$7::uuid,
+		last_seen_batch=CASE WHEN $9 THEN $8::uuid ELSE source_objects.last_seen_batch END,authz_tags=$10,updated_at=clock_timestamp()`,
+		s.Workspace, src.ID, ch.Location, ch.Version, it.contentID, snap.Digest, stored, a.batch, a.fullPage, tags)
+	return err
+}
+
+// tombstone applies a delete or a permission change to an active object.
+func (a *objectApply) tombstone(ctx context.Context) error {
+	s, tx, src, ch := a.s, a.tx, a.src, a.it.change
+	if !a.exists || a.obj.state != "active" {
+		a.out.skipped++
+		return nil
+	}
+	inserted, err := a.insertChange(ctx, changeRow{Kind: string(ch.Kind), State: "recorded"})
+	if err != nil {
+		return err
+	}
+	if inserted {
+		a.out.changes++
+	}
+	// The object really moved from active, so count the tombstone and
+	// withdraw below even when this (location,version,kind) was already
+	// recorded by an earlier delete of the same id.
+	a.out.tombstones++
+	next := "deleted"
+	if ch.Kind == ingestion.ChangePermissionChange {
+		next = "revoked"
+	}
+	if _, err := tx.Exec(ctx, `UPDATE source_objects SET state=$5,version=$4,updated_at=clock_timestamp() WHERE workspace_id=$1 AND source_id=$2 AND location=$3`,
+		s.Workspace, src.ID, ch.Location, ch.Version, next); err != nil {
+		return err
+	}
+	if ch.Kind == ingestion.ChangePermissionChange || a.conn.WithdrawOnDelete {
+		revKind, reason := KindDeleted, "object-deleted"
 		if ch.Kind == ingestion.ChangePermissionChange {
-			next = "revoked"
+			revKind, reason = KindPermissionChange, "object-permission-change"
 		}
-		if _, err := tx.Exec(ctx, `UPDATE source_objects SET state=$5,version=$4,updated_at=clock_timestamp() WHERE workspace_id=$1 AND source_id=$2 AND location=$3`,
-			s.Workspace, src.ID, ch.Location, ch.Version, next); err != nil {
+		if _, err := RevokeTx(ctx, tx, s.Workspace, RevokeRequest{SourceID: src.ID, Location: ch.Location, Kind: revKind, Reason: reason, Actor: "source-sync", Purge: true}); err != nil {
 			return err
-		}
-		if ch.Kind == ingestion.ChangePermissionChange || conn.WithdrawOnDelete {
-			revKind, reason := KindDeleted, "object-deleted"
-			if ch.Kind == ingestion.ChangePermissionChange {
-				revKind, reason = KindPermissionChange, "object-permission-change"
-			}
-			if _, err := RevokeTx(ctx, tx, s.Workspace, RevokeRequest{SourceID: src.ID, Location: ch.Location, Kind: revKind, Reason: reason, Actor: "source-sync", Purge: true}); err != nil {
-				return err
-			}
 		}
 	}
 	return nil
@@ -991,11 +1095,11 @@ func (s *Syncer) pendingRequests(ctx context.Context, sourceID string) ([]string
 func (s *Syncer) finishRun(ctx context.Context, runID, sourceID string, covered []string, res *Result) error {
 	outcome := res.Outcome
 	switch outcome {
-	case "complete", "partial", "failed":
+	case OutcomeComplete, OutcomePartial, OutcomeFailed:
 	default:
-		outcome = "failed"
-		if res.Outcome == "revoked" || res.Outcome == "skipped" {
-			outcome = "complete"
+		outcome = OutcomeFailed
+		if res.Outcome == OutcomeRevoked || res.Outcome == OutcomeSkipped {
+			outcome = OutcomeComplete
 		}
 	}
 	return s.DB.WithWorkspace(ctx, s.Workspace, func(ctx context.Context, tx pgx.Tx) error {
@@ -1003,12 +1107,12 @@ func (s *Syncer) finishRun(ctx context.Context, runID, sourceID string, covered 
 			WHERE workspace_id=$1 AND id=$2`, s.Workspace, runID, outcome, res.Code, res.Pages, res.Changes, res.Snapshots); err != nil {
 			return err
 		}
-		if outcome == "complete" {
+		if outcome == OutcomeComplete {
 			if _, err := tx.Exec(ctx, `UPDATE source_sync_requests SET state='done' WHERE workspace_id=$1 AND source_id=$2 AND state='pending' AND id::text=ANY($3)`, s.Workspace, sourceID, covered); err != nil {
 				return err
 			}
 		}
-		if res.Outcome != "complete" || res.Changes > 0 || res.Rejected > 0 {
+		if res.Outcome != OutcomeComplete || res.Changes > 0 || res.Rejected > 0 {
 			_, err := audit.Append(ctx, tx, s.Workspace, audit.Event{Actor: "source-sync", Action: "source-sync", ObjectType: "source", ObjectID: sourceID, RequestID: runID,
 				Details: map[string]any{"outcome": res.Outcome, "code": res.Code, "pages": res.Pages, "changes": res.Changes, "snapshots": res.Snapshots,
 					"rejected": res.Rejected, "tombstones": res.Tombstones, "requests": res.Requests, "flag": res.Flag}})

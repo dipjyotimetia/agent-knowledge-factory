@@ -51,29 +51,39 @@ func (t AttemptStarter) StartInvestigation(ctx context.Context, gapID string) er
 // reused only for an attempt that still needs a workflow: an operator retry
 // of a pending pull request (Store.RetryPendingPR), an attempt whose
 // workflow Temporal no longer knows (Reconcile), or one whose start was not
-// recorded. Its steps are idempotent in the operation ledger.
+// recorded. Its steps are idempotent in the operation ledger. A failure on
+// one attempt does not stop the others: the errors are joined.
 func (t AttemptStarter) Dispatch(ctx context.Context) error {
 	inputs, err := t.Store.Starts(ctx)
 	if err != nil {
 		return err
 	}
+	var errs []error
 	for _, in := range inputs {
-		attempt, err := t.Store.Get(ctx, in)
-		if err != nil {
-			return err
+		if err := ctx.Err(); err != nil {
+			return errors.Join(append(errs, err)...)
 		}
-		_, err = t.Client.ExecuteWorkflow(ctx, client.StartWorkflowOptions{
-			ID: investigation.WorkflowID(in), TaskQueue: t.Queue,
-			WorkflowIDReusePolicy: enums.WORKFLOW_ID_REUSE_POLICY_ALLOW_DUPLICATE,
-		}, InvestigateGapWorkflow, InvestigationRun{Input: in, ReviewOnly: attempt.State == investigation.StateReview || attempt.State == investigation.StateParked})
-		if err = ignoreAlreadyStarted(err); err != nil {
-			return err
-		}
-		if err = t.Store.Started(ctx, in); err != nil {
-			return err
+		if err := t.dispatchOne(ctx, in); err != nil {
+			// One attempt that cannot start must not block the later ones.
+			errs = append(errs, fmt.Errorf("dispatch %s: %w", in.AttemptID, err))
 		}
 	}
-	return nil
+	return errors.Join(errs...)
+}
+
+func (t AttemptStarter) dispatchOne(ctx context.Context, in investigation.Input) error {
+	attempt, err := t.Store.Get(ctx, in)
+	if err != nil {
+		return err
+	}
+	_, err = t.Client.ExecuteWorkflow(ctx, client.StartWorkflowOptions{
+		ID: investigation.WorkflowID(in), TaskQueue: t.Queue,
+		WorkflowIDReusePolicy: enums.WORKFLOW_ID_REUSE_POLICY_ALLOW_DUPLICATE,
+	}, InvestigateGapWorkflow, InvestigationRun{Input: in, ReviewOnly: attempt.State == investigation.StateReview || attempt.State == investigation.StateParked})
+	if err = ignoreAlreadyStarted(err); err != nil {
+		return err
+	}
+	return t.Store.Started(ctx, in)
 }
 
 // ErrReconcileList reports that Reconcile could not list the live attempts,

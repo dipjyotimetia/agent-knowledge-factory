@@ -36,6 +36,22 @@ type Principal struct {
 	AuthzTags   []string
 }
 
+// Actor names the principal for an audit record or a quota: its actor id,
+// or "role:<role>" for a credential without one.
+func (p Principal) Actor() string {
+	if p.ActorID == "" {
+		return "role:" + p.Role
+	}
+	return p.ActorID
+}
+
+// RateKey is the per-actor quota and in-flight key, workspace/actor. The /v1
+// API and the remote MCP endpoint share one limiter, so both must build the
+// key here: one actor then has one budget across both surfaces.
+func (p Principal) RateKey() string {
+	return p.WorkspaceID + "/" + p.Actor()
+}
+
 type principalKey struct{}
 
 // FromContext returns the principal stored by Middleware.

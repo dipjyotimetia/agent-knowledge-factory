@@ -3,6 +3,7 @@ package curator
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"strings"
@@ -159,7 +160,7 @@ func parseAction(text string) (modelAction, error) {
 	if err := dec.Decode(&a); err != nil {
 		return modelAction{}, fmt.Errorf("%w: %w", ErrInvalidArgs, err)
 	}
-	if _, err := dec.Token(); err != io.EOF {
+	if _, err := dec.Token(); !errors.Is(err, io.EOF) {
 		return modelAction{}, fmt.Errorf("%w: trailing data", ErrInvalidArgs)
 	}
 	if a.Action == "" || len(a.Args) == 0 || a.Args[0] != '{' {

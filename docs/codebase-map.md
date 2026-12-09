@@ -19,6 +19,7 @@ remove a package, update this file. A `*` marks a directory with its own
 | Path | Role |
 |---|---|
 | `internal/api` | HTTP control API. Search and get results are marked untrusted. |
+| `internal/api/errcode` | One mapping from gap, feedback and experience errors to API codes, shared by HTTP and MCP. |
 | `internal/mcpserver` * | MCP tools for approved knowledge, gap reports and feedback. Read-only for Git. |
 | `internal/auth` | Bearer token (static or OIDC) to one workspace and one role. |
 | `internal/ratelimit` | Per-actor quota and in-flight bound shared by `/v1` and remote MCP. |

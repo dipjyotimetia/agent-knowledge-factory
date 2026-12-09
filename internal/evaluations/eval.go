@@ -267,7 +267,9 @@ func scoreHits(c Case, hits []Hit) (bool, string, string) {
 }
 
 // Regressions counts the cases that passed in before and fail in after,
-// split into critical and non-critical.
+// split into critical and non-critical. A case that passed in before and is
+// missing from after counts as a regression, with its criticality from
+// before, as ProvesImprovement treats a missing case as a failure.
 func Regressions(before, after Report) (critical, nonCritical int) {
 	passed := map[string]bool{}
 	for _, r := range before.Results {
@@ -275,14 +277,24 @@ func Regressions(before, after Report) (critical, nonCritical int) {
 			passed[r.ID] = true
 		}
 	}
-	for _, r := range after.Results {
-		if !passed[r.ID] || r.Passed {
-			continue
-		}
-		if r.Critical {
+	count := func(isCritical bool) {
+		if isCritical {
 			critical++
 		} else {
 			nonCritical++
+		}
+	}
+	seen := make(map[string]bool, len(after.Results))
+	for _, r := range after.Results {
+		seen[r.ID] = true
+		if passed[r.ID] && !r.Passed {
+			count(r.Critical)
+		}
+	}
+	for _, r := range before.Results {
+		if r.Passed && !seen[r.ID] {
+			seen[r.ID] = true // a duplicate id in before counts once
+			count(r.Critical)
 		}
 	}
 	return critical, nonCritical

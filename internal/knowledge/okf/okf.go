@@ -269,9 +269,8 @@ func (b *Bundle) readLog(rel string, raw []byte) {
 		})
 		return
 	}
-	dateHeading := regexp.MustCompile(`^##\s+(\S+)\s*$`)
 	for line := range strings.SplitSeq(string(raw), "\n") {
-		m := dateHeading.FindStringSubmatch(line)
+		m := logDateHeadingRE.FindStringSubmatch(line)
 		if m == nil {
 			continue
 		}
@@ -681,7 +680,9 @@ func parseTimestamp(v any) Timestamp {
 // headingRE matches one ATX heading line. The separator is horizontal space
 // only, so a bare "#" line never takes the next line as its title.
 var headingRE = regexp.MustCompile(`^(#{1,6})[ \t]+(.+?)[ \t]*$`)
-var inlineLinkRE = regexp.MustCompile(`\[[^\]\n]*\]\(([^)\s]+)(?:\s+"[^"]*")?\)`)
+
+// logDateHeadingRE matches a "## <date>" heading of log.md.
+var logDateHeadingRE = regexp.MustCompile(`^##\s+(\S+)\s*$`)
 
 func headings(body string) []string {
 	var out []string
@@ -723,7 +724,7 @@ type LinkSpan struct {
 // the file the body was read from. It reads no file.
 func LinkSpans(root, fromFile, body string) []LinkSpan {
 	var out []LinkSpan
-	for _, m := range inlineLinkRE.FindAllStringSubmatchIndex(body, -1) {
+	for _, m := range sections.InlineLinkRE.FindAllStringSubmatchIndex(body, -1) {
 		raw := body[m[2]:m[3]]
 		target, kind := resolvePath(root, fromFile, raw)
 		out = append(out, LinkSpan{Raw: raw, Target: target, Kind: kind, Start: m[0], End: m[1]})

@@ -304,7 +304,7 @@ Process environment overrides the YAML file passed with `-config`, `--config`, o
 | `TEMPORAL_ADDRESS` | Frontend host:port | empty, and curation is not started | `localhost:7233` |
 | `TEMPORAL_NAMESPACE` | Temporal namespace | `default` | `default` |
 | `TEMPORAL_TASK_QUEUE` | Prefix for the workspace queue | `knowledge-curator` | `knowledge-curator` |
-| `AKF_PAUSE_INTAKE` | Pause new investigation enqueue and dispatch during migration. The worker pauses the curation drain schedule with the note `AKF_PAUSE_INTAKE` and unpauses it when the flag is cleared. Retention and re-embedding schedules keep running | unset | `1` during import |
+| `AKF_PAUSE_INTAKE` | Pause new investigation enqueue and dispatch during migration. The worker pauses the curation drain schedule with the note `AKF_PAUSE_INTAKE` and unpauses it when the flag is cleared. Retention and re-embedding schedules keep running. Accepts `1`/`true`/`yes`/`on` and `0`/`false`/`no`/`off`; any other value stops the process at start | unset | `1` during import |
 | `AKF_METRICS_ADDR` | Address of the optional scrape endpoint of `factoryd` and `factory-worker` (`GET /metrics`, process counters, KF-36). Off when empty. A non-loopback address needs `AKF_METRICS_TOKEN` | unset | `127.0.0.1:9100` |
 | `AKF_METRICS_TOKEN` | Bearer token the scrape endpoint requires. Required for a non-loopback `AKF_METRICS_ADDR` | unset | a random secret |
 | `TEMPORAL_API_KEY` | Temporal Cloud API key | empty | a Cloud API key |

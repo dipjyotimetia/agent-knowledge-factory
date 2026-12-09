@@ -61,7 +61,7 @@ func (e Engine) Context(ctx context.Context, src Source, req ContextRequest) (Co
 	if err != nil {
 		return ContextBundle{}, err
 	}
-	r, err := e.rank(ctx, src, req.Query, req.Types, req.Domain, req.TaskKind, req.ReleaseSessionID)
+	r, err := e.rank(ctx, src, rankRequest{Query: req.Query, Types: req.Types, Domain: req.Domain, Task: req.TaskKind, Session: req.ReleaseSessionID})
 	if err != nil {
 		return ContextBundle{}, fmt.Errorf("rank context: %w", err)
 	}

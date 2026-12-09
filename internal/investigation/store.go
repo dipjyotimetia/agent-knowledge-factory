@@ -81,7 +81,7 @@ func wrap(op string, err error) error {
 }
 
 func (s Store) input(gap, id, base string) Input {
-	return Input{s.Workspace, gap, id, base, s.PolicyVersion}
+	return Input{WorkspaceID: s.Workspace, GapID: gap, AttemptID: id, BaseReleaseID: base, PolicyVersion: s.PolicyVersion}
 }
 
 // Enqueue returns the live attempt of the gap's canonical gap, or queues a
@@ -111,7 +111,7 @@ func (s Store) Enqueue(ctx context.Context, gap string) (Input, error) {
             FROM investigation_attempts WHERE workspace_id=$1 AND gap_id=$2 AND state IN ('queued','running','review','parked')`,
 			s.Workspace, canonical).Scan(&id, &base, &policyVersion)
 		if err == nil {
-			result = Input{s.Workspace, canonical, id, base, policyVersion}
+			result = Input{WorkspaceID: s.Workspace, GapID: canonical, AttemptID: id, BaseReleaseID: base, PolicyVersion: policyVersion}
 			return nil
 		}
 		if !errors.Is(err, pgx.ErrNoRows) {
@@ -378,7 +378,7 @@ func (s Store) Review(ctx context.Context, gap string) (Input, error) {
 		if err != nil {
 			return err
 		}
-		in = Input{s.Workspace, gap, id, base, policy}
+		in = Input{WorkspaceID: s.Workspace, GapID: gap, AttemptID: id, BaseReleaseID: base, PolicyVersion: policy}
 		return nil
 	})
 	return in, wrap("find attempt in review", err)
@@ -423,7 +423,7 @@ func (s Store) RecordDecline(ctx context.Context, gap string, d Decline) (Input,
 		if err != nil {
 			return err
 		}
-		in, live = Input{s.Workspace, gap, id, base, policy}, state == StateReview || state == StateParked
+		in, live = Input{WorkspaceID: s.Workspace, GapID: gap, AttemptID: id, BaseReleaseID: base, PolicyVersion: policy}, state == StateReview || state == StateParked
 		var approval string
 		if err := tx.QueryRow(ctx, `SELECT approval_status FROM proposals WHERE workspace_id=$1 AND id=$2 FOR UPDATE`, s.Workspace, proposal).Scan(&approval); err != nil {
 			return err
@@ -477,7 +477,7 @@ func (s Store) Resume(ctx context.Context, id string) (Input, error) {
 		if err != nil {
 			return err
 		}
-		in = Input{s.Workspace, gap, id, base, policy}
+		in = Input{WorkspaceID: s.Workspace, GapID: gap, AttemptID: id, BaseReleaseID: base, PolicyVersion: policy}
 		if state == StateReview {
 			return nil
 		}

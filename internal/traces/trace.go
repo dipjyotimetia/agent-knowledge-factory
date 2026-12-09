@@ -113,7 +113,7 @@ func readObject(d *json.Decoder, field func(string, string) bool) bool {
 		key, keyOK := next(d).(string)
 		value, valueOK := next(d).(string)
 		if !keyOK || !valueOK || len(key) > 200 || seen[key] || len(seen) >= maxTurns ||
-			strings.ContainsAny(key+value, "\x00\ufffd") || !field(key, value) {
+			strings.ContainsAny(key, "\x00\ufffd") || strings.ContainsAny(value, "\x00\ufffd") || !field(key, value) {
 			return false
 		}
 		seen[key] = true

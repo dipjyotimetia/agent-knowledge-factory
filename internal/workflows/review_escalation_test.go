@@ -160,6 +160,28 @@ func TestEscalateInvestigationReviewAuditsOnce(t *testing.T) {
 	if _, err := store.ClaimEscalation(ctx, in, reviewAt.UTC().Format(time.RFC3339Nano)); !errors.Is(err, investigation.ErrDone) {
 		t.Fatalf("claim after completion: %v", err)
 	}
+	// A released claim (a forge failure) is claimed again at once by the
+	// activity's retry; a release with a superseded token frees nothing.
+	held, err := store.ClaimEscalation(ctx, in, "release-check")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := store.ReleaseEscalation(ctx, held); err != nil {
+		t.Fatal(err)
+	}
+	retry, err := store.ClaimEscalation(ctx, in, "release-check")
+	if err != nil {
+		t.Fatalf("claim after release: %v", err)
+	}
+	if err := store.ReleaseEscalation(ctx, held); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.ClaimEscalation(ctx, in, "release-check"); !errors.Is(err, investigation.ErrBusy) {
+		t.Fatalf("a stale release freed the claim: %v", err)
+	}
+	if err := store.CompleteEscalation(ctx, retry, nil); err != nil {
+		t.Fatal(err)
+	}
 	// The check reports the deadline as due, and only while in review.
 	if !acts.Escalation.due("review", 73*time.Hour) || acts.Escalation.due("parked", 73*time.Hour) || acts.Escalation.due("review", time.Hour) {
 		t.Fatal("due rule")

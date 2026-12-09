@@ -64,6 +64,15 @@ func TestMalformedGapIDIsNotFound(t *testing.T) {
 		if _, err := svc.StatusForAgent(ctx, ws, id, "actor:a"); !errors.Is(err, gaps.ErrNotFound) {
 			t.Fatalf("StatusForAgent(%q): %v", id, err)
 		}
+		if _, err := svc.Transition(ctx, ws, id, "triaged", "curator", "check"); !errors.Is(err, gaps.ErrNotFound) {
+			t.Fatalf("Transition(%q): %v", id, err)
+		}
+		if _, err := svc.Events(ctx, ws, id); !errors.Is(err, gaps.ErrNotFound) {
+			t.Fatalf("Events(%q): %v", id, err)
+		}
+		if _, _, err := svc.Linked(ctx, ws, id); !errors.Is(err, gaps.ErrNotFound) {
+			t.Fatalf("Linked(%q): %v", id, err)
+		}
 	}
 }
 

@@ -32,6 +32,18 @@ type ScanResult struct {
 	Cursor string
 }
 
+// add merges the figures of one committed page into r. More and Cursor are
+// set by the caller.
+func (r *ScanResult) add(page ScanResult) {
+	r.EventsRead += page.EventsRead
+	r.RunsEvaluated += page.RunsEvaluated
+	r.RunsSkipped += page.RunsSkipped
+	r.SignalsAttached += page.SignalsAttached
+	r.CandidatesTouched += page.CandidatesTouched
+	r.CandidatesCreated += page.CandidatesCreated
+	r.BecameEligible += page.BecameEligible
+}
+
 // counterSet accumulates low-cardinality work counters for the checkpoint.
 type counterSet map[string]int64
 
@@ -197,7 +209,11 @@ func (s *Service) processPage(ctx context.Context, cp Checkpoint, events []exper
 	next := cp
 	truncated := false
 	processedEvents := 0
+	// page holds this page's figupage. It is merged into res only after the
+	// transaction commits, so a rolled-back page reports nothing.
+	var page ScanResult
 	err := s.DB.WithWorkspace(ctx, s.WorkspaceID, func(ctx context.Context, tx pgx.Tx) error {
+		page, truncated, processedEvents = ScanResult{}, false, 0
 		// Serialise scanners per workspace, then re-read: a second scanner that
 		// moved the checkpoint wins, and this page is abandoned without a write.
 		if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtext($1))`, "learning-scan:"+s.WorkspaceID); err != nil {
@@ -230,9 +246,9 @@ func (s *Service) processPage(ctx context.Context, cp Checkpoint, events []exper
 				processedEvents = processed
 				break
 			}
-			res.RunsEvaluated++
+			page.RunsEvaluated++
 			if w.skipped != "" {
-				res.RunsSkipped++
+				page.RunsSkipped++
 				current.Counters["runs_skipped_"+w.skipped]++
 				continue
 			}
@@ -257,13 +273,13 @@ func (s *Service) processPage(ctx context.Context, cp Checkpoint, events []exper
 				if err != nil {
 					return err
 				}
-				res.SignalsAttached += out.attached
+				page.SignalsAttached += out.attached
 				if out.created {
-					res.CandidatesCreated++
+					page.CandidatesCreated++
 					current.Counters["candidates_created"]++
 				}
 				if out.eligible {
-					res.BecameEligible++
+					page.BecameEligible++
 					current.Counters["candidates_eligible"]++
 				}
 				current.Counters["signals_attached"] += int64(out.attached)
@@ -273,8 +289,8 @@ func (s *Service) processPage(ctx context.Context, cp Checkpoint, events []exper
 		if err := s.reevaluateChanged(ctx, tx, changed, now, current.Counters); err != nil {
 			return err
 		}
-		res.CandidatesTouched += len(touched)
-		res.EventsRead += processed
+		page.CandidatesTouched += len(touched)
+		page.EventsRead += processed
 		if processed > 0 {
 			current.Cursor = experience.EventCursor(events[processed-1])
 		}
@@ -291,6 +307,7 @@ func (s *Service) processPage(ctx context.Context, cp Checkpoint, events []exper
 	if err != nil {
 		return cp, false, err
 	}
+	res.add(page)
 	// Process counters (never durable figures): one per classified run, by
 	// reason, for the runs this page evaluated.
 	for _, id := range order {

@@ -129,8 +129,11 @@ func (p *Policy) Prepare() error {
 		default:
 			return fmt.Errorf("claim pattern %s: normalize must be exact, lower or upper", c.ID)
 		}
+		if len(c.Pattern) > 300 {
+			return fmt.Errorf("claim pattern %s: needs a valid expression with one capture group", c.ID)
+		}
 		re, err := regexp.Compile(c.Pattern)
-		if err != nil || re.NumSubexp() < 1 || len(c.Pattern) > 300 {
+		if err != nil || re.NumSubexp() < 1 {
 			return fmt.Errorf("claim pattern %s: needs a valid expression with one capture group", c.ID)
 		}
 		c.re = re

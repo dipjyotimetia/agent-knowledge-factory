@@ -13,7 +13,6 @@ import (
 var (
 	urlRE      = regexp.MustCompile(`(?i)[a-z][a-z0-9+.-]{1,15}://`)
 	credURLRE  = regexp.MustCompile(`(?i)[a-z][a-z0-9+.-]{1,15}://[^/\s]*@`)
-	emailRE    = regexp.MustCompile(`[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}`)
 	longDigits = regexp.MustCompile(`\d{9,}|(?:\d[ -]?){13,19}`)
 	ibanRE     = regexp.MustCompile(`\b[A-Z]{2}\d{2}[A-Z0-9]{10,30}\b`)
 	sqlRE      = regexp.MustCompile(`(?i)\b(?:select|insert|update|delete|drop|alter|truncate|create|grant|merge|exec|execute|call)\b.{0,200}?\b(?:from|into|table|set|where|values|procedure|function|database)\b`)
@@ -44,7 +43,7 @@ func scanText(s string) string {
 		return "sql-statement"
 	case jsonRowRE.MatchString(s):
 		return "raw-rows"
-	case emailRE.MatchString(s), longDigits.MatchString(hexDigest.ReplaceAllString(s, " ")), ibanRE.MatchString(s):
+	case policy.EmailRE.MatchString(s), longDigits.MatchString(hexDigest.ReplaceAllString(s, " ")), ibanRE.MatchString(s):
 		return "customer-literal"
 	case filePathRE.MatchString(s):
 		return "url-not-allowed"

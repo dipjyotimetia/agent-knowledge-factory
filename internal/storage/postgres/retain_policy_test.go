@@ -275,3 +275,72 @@ func TestRetentionDeletesFinishedOperationsWithoutReceipts(t *testing.T) {
 		t.Fatalf("operations left: %v (want the receipted promotion and the queued row)", states)
 	}
 }
+
+func addOrphanEmbeddings(t *testing.T, admin *postgres.DB, ws string, n int) {
+	t.Helper()
+	exec(t, admin, ws, `INSERT INTO knowledge_embeddings(workspace_id,content_digest,model,model_version,dimension,data_policy,embedding,created_at)
+		SELECT $1,encode(sha256(('orphan '||g)::bytea),'hex'),'m','1',2,'approved','{0.1,0.2}',now()-interval '2 hours' FROM generate_series(1,$2::int) g`, n)
+}
+
+// A legal hold placed while a pass runs stops the pass at its next batch:
+// each batch re-checks the hold under the workspace row lock.
+func TestLegalHoldPlacedMidPassStopsRetention(t *testing.T) {
+	admin, app := testutil.OpenMigrated(t)
+	operator := testutil.OpenOperator(t)
+	ctx := t.Context()
+	ws := newRetentionWorkspace(t, admin, 1)
+	exec(t, admin, ws, `INSERT INTO publication_candidates(workspace_id,id,tree_digest,expires_at)
+		SELECT $1, gen_random_uuid(), repeat('a', 64), now() - interval '1 day' FROM generate_series(1, 3)`)
+	exec(t, admin, ws, `INSERT INTO query_logs(id,workspace_id,query_redacted,result_count,created_at)
+		SELECT gen_random_uuid(),$1,'q',1,now()-interval '5 days' FROM generate_series(1,5)`)
+	addOrphanEmbeddings(t, admin, ws, 3)
+	beats := 0
+	heartbeat := func() {
+		beats++
+		if beats == 1 {
+			if _, err := operator.SetLegalHold(ctx, ws, true, "litigation", "ops"); err != nil {
+				t.Errorf("set hold mid-pass: %v", err)
+			}
+		}
+	}
+	if err := app.EnforceRetention(ctx, ws, postgres.RetentionOptions{BatchSize: 1, Heartbeat: heartbeat}); err != nil {
+		t.Fatalf("a hold placed mid-pass is not an error: %v", err)
+	}
+	if beats != 1 {
+		t.Fatalf("retention ran %d batches, want 1 before the hold", beats)
+	}
+	if n := count(t, admin, ws, `SELECT count(*) FROM publication_candidates WHERE workspace_id=$1`); n != 2 {
+		t.Fatalf("candidates left = %d, want 2 (one batch before the hold)", n)
+	}
+	if n := count(t, admin, ws, `SELECT count(*) FROM query_logs WHERE workspace_id=$1`); n != 5 {
+		t.Fatalf("retention deleted %d query logs after the hold", 5-n)
+	}
+	if n := count(t, admin, ws, `SELECT count(*) FROM knowledge_embeddings WHERE workspace_id=$1`); n != 3 {
+		t.Fatalf("retention deleted %d embeddings after the hold", 3-n)
+	}
+}
+
+// A pass that stops partway still audits what its committed batches removed.
+func TestRetentionAuditsAPartialPass(t *testing.T) {
+	admin, app := testutil.OpenMigrated(t)
+	ws := newRetentionWorkspace(t, admin, 30)
+	addOrphanEmbeddings(t, admin, ws, 3)
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	heartbeat := func() {
+		if count(t, admin, ws, `SELECT count(*) FROM knowledge_embeddings WHERE workspace_id=$1`) < 3 {
+			cancel()
+		}
+	}
+	err := app.EnforceRetention(ctx, ws, postgres.RetentionOptions{BatchSize: 1, Heartbeat: heartbeat})
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("err = %v, want context.Canceled", err)
+	}
+	if n := count(t, admin, ws, `SELECT count(*) FROM knowledge_embeddings WHERE workspace_id=$1`); n != 2 {
+		t.Fatalf("embeddings left = %d, want 2", n)
+	}
+	if n := count(t, admin, ws, `SELECT count(*) FROM audit_events WHERE workspace_id=$1 AND action='retain-embeddings'
+		AND (details->>'embeddings_deleted')::int=1 AND (details->>'partial')::boolean`); n != 1 {
+		t.Fatal("the partial pass was not audited")
+	}
+}

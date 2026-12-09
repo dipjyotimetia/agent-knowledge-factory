@@ -49,7 +49,7 @@ func (s *Service) gapLatency(ctx context.Context, q *conn, w *window, _ *Complet
 	def := definition(GapResolutionLatency)
 	m := Metric{ID: def.ID, Name: def.Name, Evidence: def.Evidence, Unit: def.Unit, Value: p50, SampleSize: published,
 		Numerator: nil, Denominator: nil}
-	m.Status, m.Reason = w.statusFor(published, w.cfg.MinSample)
+	m.Status, m.Reason = statusFor(published, w.cfg.MinSample)
 	m.Details = []Detail{
 		count("cohort_gaps", total), count("gaps_published", published), count("gaps_verified", verified),
 		{Name: "published_p50", Unit: unitSeconds, Value: p50}, {Name: "published_p95", Unit: unitSeconds, Value: p95},

@@ -146,7 +146,7 @@ func newGapsReport() *cobra.Command {
 			if gap.CanonicalID != "" {
 				target = gap.CanonicalID
 			}
-			if os.Getenv("AKF_PAUSE_INTAKE") != "1" {
+			if !cfg.Switches.PauseIntake {
 				if cfg.Workspace.ID == id {
 					starter := workflows.AttemptStarter{Store: runtime.NewInvestigationStore(cfg, svc.DB)}
 					if err = starter.StartInvestigation(cmd.Context(), target); err != nil {

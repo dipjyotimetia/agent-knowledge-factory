@@ -14,6 +14,7 @@ import (
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/publish"
 	"github.com/stretchr/testify/mock"
 	"go.temporal.io/sdk/converter"
+	"go.temporal.io/sdk/temporal"
 	"go.temporal.io/sdk/testsuite"
 	"go.temporal.io/sdk/workflow"
 )
@@ -71,7 +72,7 @@ func TestRetainWorkspaceHeartbeatTimeout(t *testing.T) {
 	env.SetTestTimeout(2 * time.Minute)
 	activities := &InvestigationActivities{}
 	env.OnActivity(activities.RetainWorkspace, mock.Anything, mock.Anything).Return(func(ctx context.Context, _ string) error {
-		return heartbeatWhile(ctx, 10*time.Second, func(ctx context.Context) error {
+		return heartbeatWhile(ctx, func(ctx context.Context) error {
 			deadline := time.NewTimer(40 * time.Second)
 			defer deadline.Stop()
 			select {
@@ -139,5 +140,43 @@ func TestOpenRejectsProviderTokenBeforePullRequest(t *testing.T) {
 	}
 	if _, ferr := repo.BranchFiles(t.Context(), "curator/prop-1"); ferr == nil {
 		t.Fatal("fixture forge holds a pull request")
+	}
+}
+
+func TestReviewCheckRefusedIdentityFailsAtOnce(t *testing.T) {
+	var suite testsuite.WorkflowTestSuite
+	activities := &InvestigationActivities{}
+	env := suite.NewTestWorkflowEnvironment()
+	env.OnGetVersion(reviewCheckRefusedChange, workflow.DefaultVersion, 1).Return(workflow.Version(1))
+	checks := 0
+	env.OnActivity(activities.CheckInvestigationReview, mock.Anything, mock.Anything, mock.Anything).Return(func(context.Context, investigation.Input, bool) (ReviewState, error) {
+		checks++
+		return ReviewState{}, temporal.NewNonRetryableApplicationError("investigation identity rejected", "identity", nil)
+	})
+	failed := 0
+	env.OnActivity(activities.FailInvestigation, mock.Anything, mock.Anything).Return(func(context.Context, investigation.Input) error {
+		failed++
+		return nil
+	})
+	env.ExecuteWorkflow(InvestigateGapWorkflow, InvestigationRun{ReviewOnly: true})
+	if err := env.GetWorkflowError(); err == nil || checks != 1 || failed != 1 {
+		t.Fatalf("err %v checks %d failed %d", err, checks, failed)
+	}
+}
+
+func TestReviewCheckRefusedKeepsWaitingOnOldHistory(t *testing.T) {
+	var suite testsuite.WorkflowTestSuite
+	activities := &InvestigationActivities{}
+	env := suite.NewTestWorkflowEnvironment()
+	env.OnGetVersion(reviewCheckRefusedChange, workflow.DefaultVersion, 1).Return(workflow.DefaultVersion)
+	checks := 0
+	env.OnActivity(activities.CheckInvestigationReview, mock.Anything, mock.Anything, mock.Anything).Return(func(context.Context, investigation.Input, bool) (ReviewState, error) {
+		checks++
+		return ReviewState{}, temporal.NewNonRetryableApplicationError("investigation identity rejected", "identity", nil)
+	})
+	env.OnActivity(activities.FailInvestigation, mock.Anything, mock.Anything).Return(nil)
+	env.ExecuteWorkflow(InvestigateGapWorkflow, InvestigationRun{ReviewOnly: true})
+	if err := env.GetWorkflowError(); err == nil || checks != 24 {
+		t.Fatalf("err %v checks %d", err, checks)
 	}
 }

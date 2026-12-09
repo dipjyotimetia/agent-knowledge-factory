@@ -107,3 +107,32 @@ func TestRegressedBlocksCriticalAndOverBudget(t *testing.T) {
 		t.Fatalf("regressions = %d %d", critical, non)
 	}
 }
+
+// A case that passed before and is missing after is a regression, as
+// ProvesImprovement treats a missing case as a failure.
+func TestRegressionsCountsAPassingCaseMissingFromAfter(t *testing.T) {
+	before := evaluations.Report{Results: []evaluations.Result{
+		{ID: "c", Critical: true, Passed: true}, {ID: "n", Passed: true}, {ID: "f", Passed: false}, {ID: "kept", Passed: true},
+	}}
+	for _, tc := range []struct {
+		name          string
+		after         []evaluations.Result
+		critical, non int
+	}{
+		{"all present", []evaluations.Result{{ID: "c", Critical: true, Passed: true}, {ID: "n", Passed: true}, {ID: "f"}, {ID: "kept", Passed: true}}, 0, 0},
+		{"critical missing", []evaluations.Result{{ID: "n", Passed: true}, {ID: "f"}, {ID: "kept", Passed: true}}, 1, 0},
+		{"non-critical missing", []evaluations.Result{{ID: "c", Critical: true, Passed: true}, {ID: "f"}, {ID: "kept", Passed: true}}, 0, 1},
+		{"failing case missing", []evaluations.Result{{ID: "c", Critical: true, Passed: true}, {ID: "n", Passed: true}, {ID: "kept", Passed: true}}, 0, 0},
+		{"empty after", nil, 1, 2},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			critical, non := evaluations.Regressions(before, evaluations.Report{Results: tc.after})
+			if critical != tc.critical || non != tc.non {
+				t.Fatalf("regressions = %d %d, want %d %d", critical, non, tc.critical, tc.non)
+			}
+		})
+	}
+	if !evaluations.Regressed(before, evaluations.Report{}, 100) {
+		t.Fatal("an empty after report passed the gate")
+	}
+}

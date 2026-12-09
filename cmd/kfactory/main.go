@@ -36,8 +36,7 @@ func newRoot() *cobra.Command {
 		Short: "Operate the Agent Knowledge Factory",
 		// config.Load honours AKF_DEV for every command, as in factoryd and the worker.
 		PersistentPreRun: func(cmd *cobra.Command, _ []string) {
-			switch strings.ToLower(strings.TrimSpace(os.Getenv("AKF_DEV"))) {
-			case "1", "true", "yes", "on":
+			if config.Truthy(os.Getenv("AKF_DEV")) {
 				fmt.Fprintln(cmd.ErrOrStderr(), "warning: AKF_DEV is enabled; development tokens are accepted and safety checks are relaxed. Do not use it in production.")
 			}
 		},

@@ -39,6 +39,7 @@ const (
 	CodeStaleBase       = "stale-base"
 	CodeSecondaryOnly   = "secondary-only"
 	CodeConflict        = "conflicting-claims"
+	CodeScopeViolation  = "scope-violation"
 	CodePII             = "pii-in-output"
 	CodeSpanDigest      = "span-digest-mismatch"
 	CodeSpanUnverified  = "span-unverifiable-digest"

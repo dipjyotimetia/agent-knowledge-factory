@@ -62,7 +62,7 @@ func (s *Server) learningMetrics(w http.ResponseWriter, r *http.Request) {
 	}
 	report, err := s.Metrics.Compute(r.Context(), params)
 	if err != nil {
-		s.metricsError(w, err, &result)
+		s.metricsError(w, r, err, &result)
 		return
 	}
 	actor := principal.ActorID
@@ -70,21 +70,21 @@ func (s *Server) learningMetrics(w http.ResponseWriter, r *http.Request) {
 		actor = "role:" + principal.Role
 	}
 	if err := s.Metrics.RecordAccess(r.Context(), actor, "api", "json", report); err != nil {
-		s.metricsError(w, err, &result)
+		s.metricsError(w, r, err, &result)
 		return
 	}
 	w.Header().Set("Cache-Control", "no-store")
 	writeJSON(w, http.StatusOK, report)
 }
 
-func (s *Server) metricsError(w http.ResponseWriter, err error, result *string) {
+func (s *Server) metricsError(w http.ResponseWriter, r *http.Request, err error, result *string) {
 	if bad, ok := errors.AsType[*learningmetrics.InvalidError](err); ok {
 		*result = "invalid"
 		writeCoded(w, http.StatusBadRequest, bad.Code, bad.Message)
 		return
 	}
 	*result = "unavailable"
-	s.log.Error("learning metrics", "err", err)
+	s.logError(r, "learning metrics", err)
 	w.Header().Set("Retry-After", "5")
 	writeCoded(w, http.StatusServiceUnavailable, "metrics_unavailable", "learning metrics are unavailable")
 }

@@ -51,7 +51,10 @@ func (s *Service) scanFeedback(ctx context.Context, now time.Time, res *ScanResu
 				signals = append(signals, sig)
 			}
 		}
+		// page is merged into res only after the transaction commits.
+		var page ScanResult
 		err = s.DB.WithWorkspace(ctx, s.WorkspaceID, func(ctx context.Context, tx pgx.Tx) error {
+			page = ScanResult{}
 			if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtext($1))`, "learning-scan:"+s.WorkspaceID); err != nil {
 				return err
 			}
@@ -69,18 +72,18 @@ func (s *Service) scanFeedback(ctx context.Context, now time.Time, res *ScanResu
 				if err != nil {
 					return err
 				}
-				res.SignalsAttached += out.attached
+				page.SignalsAttached += out.attached
 				if out.created {
-					res.CandidatesCreated++
+					page.CandidatesCreated++
 					current.Counters["candidates_created"]++
 				}
 				if out.eligible {
-					res.BecameEligible++
+					page.BecameEligible++
 					current.Counters["candidates_eligible"]++
 				}
 				current.Counters["feedback_signals_attached"] += int64(out.attached)
 			}
-			res.CandidatesTouched += len(touched)
+			page.CandidatesTouched += len(touched)
 			current.Counters["feedback_out_of_window"] += int64(skipped)
 			current.Cursor = next
 			current.Scans++
@@ -95,6 +98,7 @@ func (s *Service) scanFeedback(ctx context.Context, now time.Time, res *ScanResu
 		if err != nil {
 			return err
 		}
+		res.add(page)
 	}
 	res.More = true
 	return nil

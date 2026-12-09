@@ -24,7 +24,9 @@ func (s *Syncer) recordSync(ctx context.Context, sourceID string, res Result) {
 	if res.Rejected > 0 {
 		telemetry.SourceObjectsRejected.Add(uint64(res.Rejected), provider)
 	}
-	s.sampleAccess(context.WithoutCancel(ctx))
+	dctx, cancel := detached(ctx)
+	defer cancel()
+	s.sampleAccess(dctx)
 }
 
 // sampleAccess sets the source access gauges from the database. A failure

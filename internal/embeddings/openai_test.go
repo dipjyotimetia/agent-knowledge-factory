@@ -132,3 +132,24 @@ func TestOpenAICompatibleRefusesAHostOutsideTheAllowlist(t *testing.T) {
 		t.Fatalf("err %v calls %d", err, calls)
 	}
 }
+
+func TestOpenAICompatibleKeepsStatusAndCancellation(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Error(w, "secret upstream detail", http.StatusForbidden)
+	}))
+	t.Cleanup(srv.Close)
+	p := embeddings.OpenAICompatible{BaseURL: srv.URL + "/v1", Model: "m", Dimensions: 2, APIKey: "k", HTTP: srv.Client()}
+	_, err := p.Embed(context.Background(), []string{"x"})
+	status, ok := errors.AsType[*embeddings.StatusError](err)
+	if !ok || status.ProviderStatus() != http.StatusForbidden || !errors.Is(err, embeddings.ErrUnavailable) || errors.Is(err, embeddings.ErrRefused) {
+		t.Fatalf("err %v", err)
+	}
+	if strings.Contains(err.Error(), "secret upstream detail") {
+		t.Fatalf("body leaked: %v", err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if _, err := p.Embed(ctx, []string{"x"}); !errors.Is(err, context.Canceled) || !errors.Is(err, embeddings.ErrUnavailable) {
+		t.Fatalf("cancelled err %v", err)
+	}
+}

@@ -90,7 +90,8 @@ func ensureRole(t *testing.T) {
 		END $$`); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := pool.Exec(ctx, "GRANT CONNECT ON DATABASE akf TO akf_app"); err != nil {
+	// The database named in AKF_TEST_ADMIN_DSN, not a fixed name.
+	if _, err := pool.Exec(ctx, `DO $$ BEGIN EXECUTE format('GRANT CONNECT ON DATABASE %I TO akf_app', current_database()); END $$`); err != nil {
 		t.Fatal(err)
 	}
 	// The operator role is created by the test harness with a login. Migration

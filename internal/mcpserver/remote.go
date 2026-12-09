@@ -325,7 +325,7 @@ func (rm *Remote) handle(w *recorder, req *http.Request, st *reqState) {
 	}
 	st.rpc, st.tool = call.method, call.tool
 	if call.counted {
-		key := rateKey(verified)
+		key := verified.Principal.RateKey()
 		if wait, ok := rm.limit.Allow(key); !ok {
 			w.Header().Set("Retry-After", strconv.Itoa(ratelimit.RetryAfterSeconds(wait)))
 			rm.deny(w, st, http.StatusTooManyRequests, "rate_limited", "rate_limited", "the tool call quota is exhausted")
@@ -543,14 +543,6 @@ func (rm *Remote) transportSecure(req *http.Request) bool {
 func mediaType(v string) string {
 	mt, _, _ := strings.Cut(v, ";")
 	return strings.ToLower(strings.TrimSpace(mt))
-}
-
-func rateKey(v auth.Verified) string {
-	actor := v.Principal.ActorID
-	if actor == "" {
-		actor = "role:" + v.Principal.Role
-	}
-	return v.Principal.WorkspaceID + "/" + actor
 }
 
 // callInfo is what the quota needs to know about one JSON-RPC message.

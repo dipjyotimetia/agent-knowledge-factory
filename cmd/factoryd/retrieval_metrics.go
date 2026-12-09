@@ -4,8 +4,23 @@ import (
 	"context"
 	"time"
 
+	"github.com/dipjyotimetia/agent-knowledge-factory/internal/api"
+	"github.com/dipjyotimetia/agent-knowledge-factory/internal/gaps"
+	"github.com/dipjyotimetia/agent-knowledge-factory/internal/mcpserver"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/metrics/telemetry"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/retrieval"
+)
+
+// The list routes find their capability by type assertion, so a wrapper that
+// dropped List (or a gap service without ListForAgent) would still compile and
+// answer "not configured" at run time. These assertions make it a build error.
+var (
+	_ api.Retrieval       = (*timedRetrieval)(nil)
+	_ api.Lister          = (*timedRetrieval)(nil)
+	_ mcpserver.Retrieval = (*timedRetrieval)(nil)
+	_ mcpserver.Lister    = (*timedRetrieval)(nil)
+	_ mcpserver.Reporter  = (*gaps.Service)(nil)
+	_ mcpserver.GapLister = (*gaps.Service)(nil)
 )
 
 // timedRetrieval records the duration of knowledge.search and

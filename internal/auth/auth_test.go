@@ -104,3 +104,22 @@ func stringsContainToken(v reflect.Value, secret string) bool {
 	}
 	return false
 }
+
+// The /v1 API and the remote MCP endpoint share one limiter keyed by
+// RateKey, so its shape is pinned here.
+func TestPrincipalRateKey(t *testing.T) {
+	for _, tc := range []struct {
+		p          Principal
+		actor, key string
+	}{
+		{Principal{WorkspaceID: "ws", Role: RoleAgent, ActorID: "agent-a"}, "agent-a", "ws/agent-a"},
+		{Principal{WorkspaceID: "ws", Role: RoleCurator}, "role:curator", "ws/role:curator"},
+	} {
+		if got := tc.p.Actor(); got != tc.actor {
+			t.Fatalf("Actor() = %q, want %q", got, tc.actor)
+		}
+		if got := tc.p.RateKey(); got != tc.key {
+			t.Fatalf("RateKey() = %q, want %q", got, tc.key)
+		}
+	}
+}

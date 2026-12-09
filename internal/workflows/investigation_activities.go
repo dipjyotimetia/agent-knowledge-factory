@@ -295,9 +295,19 @@ func (a *InvestigationActivities) attemptSteps(in investigation.Input) Steps {
 	return steps
 }
 
-func (a *InvestigationActivities) executeStep(ctx context.Context, in investigation.Input, kind string, run func(context.Context, investigation.Lease) error) error {
-	if err := workspace.Allows(a.BoundWorkspace, in.WorkspaceID); err != nil {
+// allow refuses a workspace other than the one this worker is bound to. Every
+// exported activity calls it first; the store's own workspace comparison
+// stays behind it.
+func (a *InvestigationActivities) allow(ws string) error {
+	if err := workspace.Allows(a.BoundWorkspace, ws); err != nil {
 		return temporal.NewNonRetryableApplicationError(err.Error(), "workspace_refused", err)
+	}
+	return nil
+}
+
+func (a *InvestigationActivities) executeStep(ctx context.Context, in investigation.Input, kind string, run func(context.Context, investigation.Lease) error) error {
+	if err := a.allow(in.WorkspaceID); err != nil {
+		return err
 	}
 	result := "error"
 	defer func() { telemetry.InvestigationSteps.Inc(kind, result) }()
@@ -456,9 +466,11 @@ func safeActivityError(err error) error {
 
 // permissionDenied reports whether err is an HTTP 403 refusal from the forge,
 // the model provider or a source. Typed errors are read by status. Producers
-// that only format the status into their message (source connectors,
-// embeddings, the GitHub App token and branch-protection reads) are still
-// matched by text until they expose a typed status.
+// that only format the status into their message (source connectors, the
+// GitHub App token and branch-protection reads) are still matched by text
+// until they expose a typed status. Embedding failures expose
+// embeddings.StatusError and never reach here as text: retrieval reports
+// them as a VectorError.
 func permissionDenied(err error) bool {
 	if provider, ok := errors.AsType[curator.ProviderError](err); ok {
 		return provider.ProviderStatus() == http.StatusForbidden
@@ -487,13 +499,16 @@ func (a *InvestigationActivities) FailInvestigation(ctx context.Context, in inve
 // attempt's workflow. The attempt fails; a gap with no pull request returns to
 // triaged for the drain's bounded retry.
 func (a *InvestigationActivities) FailInvestigationTransient(ctx context.Context, in investigation.Input) error {
-	if err := workspace.Allows(a.BoundWorkspace, in.WorkspaceID); err != nil {
-		return temporal.NewNonRetryableApplicationError(err.Error(), "workspace_refused", err)
+	if err := a.allow(in.WorkspaceID); err != nil {
+		return err
 	}
 	return safeActivityError(a.Store.EndTransient(ctx, in))
 }
 
 func (a *InvestigationActivities) endInvestigation(ctx context.Context, in investigation.Input, state string) error {
+	if err := a.allow(in.WorkspaceID); err != nil {
+		return err
+	}
 	return safeActivityError(a.Store.End(ctx, in, state))
 }
 
@@ -502,7 +517,10 @@ func (a *InvestigationActivities) endInvestigation(ctx context.Context, in inves
 // reminder after Reminder. reject records a reviewer's rejection first.
 func (a *InvestigationActivities) CheckInvestigationReview(ctx context.Context, in investigation.Input, reject bool) (ReviewState, error) {
 	var out ReviewState
-	err := heartbeatWhile(ctx, 10*time.Second, func(ctx context.Context) error {
+	if err := a.allow(in.WorkspaceID); err != nil {
+		return out, err
+	}
+	err := heartbeatWhile(ctx, func(ctx context.Context) error {
 		var callErr error
 		out, callErr = a.checkInvestigationReview(ctx, in, reject)
 		return callErr
@@ -627,8 +645,11 @@ func (a *InvestigationActivities) checkInvestigationReview(ctx context.Context, 
 // DrainInvestigationPage enqueues one page of open gaps, dispatches the
 // queue and returns the cursor of the next page, or "" when done.
 func (a *InvestigationActivities) DrainInvestigationPage(ctx context.Context, in DrainInvestigationsInput) (string, error) {
+	if err := a.allow(in.WorkspaceID); err != nil {
+		return "", err
+	}
 	var next string
-	err := heartbeatWhile(ctx, 10*time.Second, func(ctx context.Context) error {
+	err := heartbeatWhile(ctx, func(ctx context.Context) error {
 		var callErr error
 		next, callErr = a.drainInvestigationPage(ctx, in)
 		return callErr
@@ -671,12 +692,15 @@ func (a *InvestigationActivities) drainInvestigationPage(ctx context.Context, in
 }
 
 // RetainWorkspace enforces the workspace's data retention.
-func (a *InvestigationActivities) RetainWorkspace(ctx context.Context, workspace string) error {
-	return heartbeatWhile(ctx, 10*time.Second, func(ctx context.Context) error {
-		if workspace != a.Store.Workspace {
+func (a *InvestigationActivities) RetainWorkspace(ctx context.Context, ws string) error {
+	if err := a.allow(ws); err != nil {
+		return err
+	}
+	return heartbeatWhile(ctx, func(ctx context.Context) error {
+		if ws != a.Store.Workspace {
 			return safeActivityError(investigation.ErrMismatch)
 		}
-		if err := a.Store.DB.EnforceRetention(ctx, workspace, postgres.RetentionOptions{BatchSize: retentionBatch(), Heartbeat: func() { activity.RecordHeartbeat(ctx) }}); err != nil {
+		if err := a.Store.DB.EnforceRetention(ctx, ws, postgres.RetentionOptions{BatchSize: retentionBatch(), Heartbeat: func() { activity.RecordHeartbeat(ctx) }}); err != nil {
 			return safeActivityError(fmt.Errorf("retention: %w", err))
 		}
 		return nil
@@ -692,18 +716,22 @@ func retentionBatch() int {
 	return 1000
 }
 
-// heartbeatWhile records an activity heartbeat while fn runs. It does nothing
-// outside an activity.
-func heartbeatWhile(ctx context.Context, every time.Duration, fn func(context.Context) error) error {
+// heartbeatEvery is how often a long activity heartbeats. Every activity
+// that heartbeats has a heartbeat timeout of a minute or more.
+const heartbeatEvery = 10 * time.Second
+
+// heartbeatWhile records an activity heartbeat while fn runs and returns only
+// after the heartbeat goroutine has stopped, so nothing is recorded after the
+// activity function returns. It does nothing outside an activity.
+func heartbeatWhile(ctx context.Context, fn func(context.Context) error) error {
 	if !activity.IsActivity(ctx) {
 		return fn(ctx)
 	}
-	if every <= 0 {
-		every = 10 * time.Second
-	}
 	stop := make(chan struct{})
+	done := make(chan struct{})
 	go func() {
-		ticker := time.NewTicker(every)
+		defer close(done)
+		ticker := time.NewTicker(heartbeatEvery)
 		defer ticker.Stop()
 		for {
 			select {
@@ -714,9 +742,11 @@ func heartbeatWhile(ctx context.Context, every time.Duration, fn func(context.Co
 			}
 		}
 	}()
-	err := fn(ctx)
-	close(stop)
-	return err
+	defer func() {
+		close(stop)
+		<-done
+	}()
+	return fn(ctx)
 }
 
 // captureMerged records the human edits of a merged proposal (KF-29) and marks

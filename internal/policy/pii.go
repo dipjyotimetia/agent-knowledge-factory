@@ -34,11 +34,14 @@ type detector struct {
 	find func(text string) [][2]int
 }
 
+// EmailRE matches an email address. It is the one email pattern of the PII,
+// data-access and procedure detectors, so they cannot drift apart.
+var EmailRE = regexp.MustCompile(`[A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,}`)
+
 var (
-	emailRE = regexp.MustCompile(`[A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,}`)
-	ibanRE  = regexp.MustCompile(`\b[A-Z]{2}\d{2}(?: ?[A-Z0-9]{4}){2,7}(?: ?[A-Z0-9]{1,3})?\b`)
-	cardRE  = regexp.MustCompile(`\b\d(?:[ -]?\d){12,18}\b`)
-	ssnRE   = regexp.MustCompile(`\b\d{3}-\d{2}-\d{4}\b`)
+	ibanRE = regexp.MustCompile(`\b[A-Z]{2}\d{2}(?: ?[A-Z0-9]{4}){2,7}(?: ?[A-Z0-9]{1,3})?\b`)
+	cardRE = regexp.MustCompile(`\b\d(?:[ -]?\d){12,18}\b`)
+	ssnRE  = regexp.MustCompile(`\b\d{3}-\d{2}-\d{4}\b`)
 	// ssnLabelRE finds an unhyphenated SSN only when it is labelled.
 	ssnLabelRE = regexp.MustCompile(`(?i)\b(?:ssn|social security (?:number|no\.?))\s*[:#]?\s*(\d{3}[- ]?\d{2}[- ]?\d{4})\b`)
 	ninoRE     = regexp.MustCompile(`\b[A-CEGHJ-PR-TW-Z][A-CEGHJ-NPR-TW-Z] ?\d{2} ?\d{2} ?\d{2} ?[A-D]\b`)
@@ -216,7 +219,7 @@ func digitsOf(s string) string {
 
 func findEmails(text string) [][2]int {
 	var out [][2]int
-	for _, loc := range emailRE.FindAllStringIndex(text, -1) {
+	for _, loc := range EmailRE.FindAllStringIndex(text, -1) {
 		// user@host:path is an scp-style SSH remote such as
 		// git@github.com:org/repo, not a mailbox.
 		if loc[1]+1 < len(text) && text[loc[1]] == ':' && text[loc[1]+1] != ' ' && text[loc[1]+1] != '\n' {

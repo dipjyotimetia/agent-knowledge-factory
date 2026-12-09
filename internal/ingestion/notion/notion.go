@@ -18,12 +18,18 @@ type Page struct {
 // Options configure a pinned single-page read.
 type Options struct {
 	BaseURL       string
-	Token         string
+	Token         string `json:"-"`
 	Hosts         []string
 	MaxBytes      int
 	Budget        ingestion.Budget
 	AllowLoopback bool
 }
+
+// String implements fmt.Stringer without the token.
+func (c Options) String() string { return ingestion.Redacted("notion.Options", "", c.Token) }
+
+// GoString implements fmt.GoStringer without the token.
+func (c Options) GoString() string { return c.String() }
 
 // FetchWith reads one configured page through the hardened transport. Every
 // request reserves the budget first.

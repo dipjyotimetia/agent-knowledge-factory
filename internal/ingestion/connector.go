@@ -16,8 +16,10 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"net/http"
 	"strings"
 	"sync"
+	"time"
 	"unicode/utf8"
 
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/ingestion/safehttp"
@@ -80,15 +82,29 @@ var (
 
 // Budget reserves one unit before every outbound HTTP request, including
 // pages, retries and redirects. A reservation that fails prevents the call.
-type Budget interface {
-	Reserve(ctx context.Context) error
+// It is the SDK's RequestBudget, so a host budget passes straight through.
+type Budget = akfsource.RequestBudget
+
+// Flags a connector sets on a ChangePage. The sync compares them by value and
+// stores them, so the strings are stable.
+const (
+	// FlagTreeTruncated marks a listing that is not the whole tree. The sync
+	// never infers a deletion from it.
+	FlagTreeTruncated = "tree-truncated"
+	// FlagNonFastForward marks a history rewrite that forced a full rescan.
+	FlagNonFastForward = "non-fast-forward"
+	// FlagDiffTruncated marks a diff too large to trust, replaced by a rescan.
+	FlagDiffTruncated = "diff-truncated"
+)
+
+// UTCNow returns now(), or the wall clock when now is nil, in UTC. It is the
+// clock seam every connector and the source registry share.
+func UTCNow(now func() time.Time) time.Time {
+	if now != nil {
+		return now().UTC()
+	}
+	return time.Now().UTC()
 }
-
-// BudgetFunc adapts a reserve function to Budget.
-type BudgetFunc func(context.Context) error
-
-// Reserve implements Budget.
-func (f BudgetFunc) Reserve(ctx context.Context) error { return f(ctx) }
 
 // CountBudget is an in-memory Budget. Zero or negative limits reserve nothing.
 // It is safe for concurrent use.
@@ -141,6 +157,35 @@ func MapTransportErr(err error) error {
 		return err
 	}
 	return fmt.Errorf("%w: %w", ErrUnavailable, err)
+}
+
+// Redacted is the fmt form of a connector configuration that holds a
+// resolved credential: the type, the source id and whether a token is set,
+// never its value. Configuration types return it from String and GoString
+// so %v, %+v and %#v cannot print the token.
+func Redacted(typ, sourceID, token string) string {
+	state := "unset"
+	if token != "" {
+		state = "redacted"
+	}
+	return fmt.Sprintf("%s{SourceID:%q Token:[%s]}", typ, sourceID, state)
+}
+
+// MapStatus maps an HTTP status that no connector-specific rule claimed to a
+// shared sentinel: 401 and 403 are ErrUnauthorized, 429 is ErrRateLimited,
+// and anything else is ErrUnavailable. A 404 is deliberately not mapped to
+// ErrNotFound here: whether it means a vanished object or a wrong endpoint is
+// the connector's decision, and ErrNotFound can skip an object or, from a
+// permission probe, count as a denial. what names the provider call; it must
+// not hold a URL or token.
+func MapStatus(what string, status int) error {
+	switch status {
+	case http.StatusUnauthorized, http.StatusForbidden:
+		return fmt.Errorf("%s: status %d: %w", what, status, ErrUnauthorized)
+	case http.StatusTooManyRequests:
+		return fmt.Errorf("%s: %w", what, ErrRateLimited)
+	}
+	return fmt.Errorf("%s: status %d: %w", what, status, ErrUnavailable)
 }
 
 // ClassifyPermission turns the failed probe of a Permissions call into a

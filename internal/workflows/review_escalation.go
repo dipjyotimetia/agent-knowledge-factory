@@ -3,6 +3,8 @@ package workflows
 import (
 	"context"
 	"errors"
+	"fmt"
+	"log/slog"
 	"net/http"
 	"time"
 
@@ -10,7 +12,6 @@ import (
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/investigation"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/metrics/telemetry"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/publish"
-	"github.com/dipjyotimetia/agent-knowledge-factory/internal/workspace"
 	"github.com/jackc/pgx/v5"
 	"go.temporal.io/sdk/temporal"
 )
@@ -38,8 +39,8 @@ func (e ReviewEscalation) due(state string, elapsed time.Duration) bool {
 // reviewAt is the review clock the workflow saw: a later clock (a new review
 // window) is a new deadline.
 func (a *InvestigationActivities) EscalateInvestigationReview(ctx context.Context, in investigation.Input, reviewAt time.Time) error {
-	if err := workspace.Allows(a.BoundWorkspace, in.WorkspaceID); err != nil {
-		return temporal.NewNonRetryableApplicationError(err.Error(), "workspace_refused", err)
+	if err := a.allow(in.WorkspaceID); err != nil {
+		return err
 	}
 	if a.Escalation.After <= 0 {
 		return nil
@@ -47,7 +48,7 @@ func (a *InvestigationActivities) EscalateInvestigationReview(ctx context.Contex
 	// The forge calls may wait out a rate limit, so the activity heartbeats
 	// like every other investigation activity: a dead worker is noticed
 	// within the heartbeat timeout, and a cancelled execution stops.
-	return heartbeatWhile(ctx, 10*time.Second, func(ctx context.Context) error {
+	return heartbeatWhile(ctx, func(ctx context.Context) error {
 		return a.escalateInvestigationReview(ctx, in, reviewAt)
 	})
 }
@@ -72,13 +73,24 @@ func (a *InvestigationActivities) escalateInvestigationReview(ctx context.Contex
 	if err != nil {
 		return safeActivityError(err)
 	}
+	// Every return below that does not complete the claim releases it, so
+	// an activity retry (well inside escalationLease) can claim it again
+	// instead of being refused as busy until the next hourly check.
+	completed := false
+	defer func() {
+		if !completed {
+			a.releaseEscalation(ctx, in, claim)
+		}
+	}()
 	done, err := a.escalationRecorded(ctx, in, revision)
 	if err != nil {
 		return safeActivityError(err)
 	}
 	if done {
 		// Recorded before claims existed: only complete the claim.
-		return safeActivityError(a.Store.CompleteEscalation(ctx, claim, nil))
+		err := a.Store.CompleteEscalation(ctx, claim, nil)
+		completed = err == nil
+		return safeActivityError(err)
 	}
 	number := 0
 	if a.Steps.Publication != nil && review.ProposalID != "" {
@@ -112,6 +124,7 @@ func (a *InvestigationActivities) escalateInvestigationReview(ctx context.Contex
 	if err != nil {
 		return safeActivityError(err)
 	}
+	completed = true
 	telemetry.ReviewEscalations.Inc(result)
 	return nil
 }
@@ -140,6 +153,16 @@ func (a *InvestigationActivities) requestReviewers(ctx context.Context, number i
 		return "refused"
 	default:
 		return "error"
+	}
+}
+
+// releaseEscalation is best effort: on failure the claim expires after
+// escalationLease and the next review check escalates again.
+func (a *InvestigationActivities) releaseEscalation(ctx context.Context, in investigation.Input, claim investigation.Lease) {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
+	defer cancel()
+	if err := a.Store.ReleaseEscalation(ctx, claim); err != nil {
+		slog.WarnContext(ctx, "review escalation claim not released", "attempt", in.AttemptID, "error_type", fmt.Sprintf("%T", err))
 	}
 }
 

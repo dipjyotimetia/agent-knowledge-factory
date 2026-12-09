@@ -139,7 +139,6 @@ type run struct {
 	rows     map[int][]Action // by step
 	nextSeq  int
 	strikes  int
-	fail     error
 	fallback *ProposalDecision
 }
 
@@ -173,19 +172,21 @@ func (r *run) recordStop(ctx context.Context, a Action) {
 	}
 }
 
-func (r *run) reserve(ctx context.Context, res Reservation) *ProposalDecision {
+// reserve books res in the ledger. It returns a stop decision when a budget
+// is exhausted, nil when the reservation was granted, and an error when the
+// ledger could not be read or written.
+func (r *run) reserve(ctx context.Context, res Reservation) (*ProposalDecision, error) {
 	res.Now = r.c.now()
 	state, err := r.c.Ledger.Reserve(ctx, r.ic, res)
 	if reason, ok := IsExhausted(err); ok {
 		d := r.stop(ReasonBudget, reason)
-		return &d
+		return &d, nil
 	}
 	if err != nil {
-		r.fail = err
-		return &ProposalDecision{}
+		return nil, err
 	}
 	r.state = state
-	return nil
+	return nil, nil
 }
 
 func (r *run) investigate(ctx context.Context) (ProposalDecision, error) {
@@ -229,10 +230,11 @@ func (r *run) investigate(ctx context.Context) (ProposalDecision, error) {
 	for _, h := range r.seed {
 		size += len(h.Excerpt)
 	}
-	if d := r.reserve(ctx, Reservation{Key: "seed", EvidenceBytes: int64(size)}); d != nil {
-		if r.fail != nil {
-			return ProposalDecision{}, r.fail
-		}
+	d, err := r.reserve(ctx, Reservation{Key: "seed", EvidenceBytes: int64(size)})
+	if err != nil {
+		return ProposalDecision{}, err
+	}
+	if d != nil {
 		return *d, nil
 	}
 	return r.loop(ctx)
@@ -439,10 +441,11 @@ func (r *run) modelStep(ctx context.Context, step int) (modelAction, *ProposalDe
 			return modelAction{}, &d, nil
 		}
 		key := fmt.Sprintf("model:%d", r.state.Used.ModelCalls+1)
-		if d := r.reserve(ctx, Reservation{Key: key, ModelCalls: 1, Tokens: est + int64(maxOut)}); d != nil {
-			if r.fail != nil {
-				return modelAction{}, nil, r.fail
-			}
+		d, err := r.reserve(ctx, Reservation{Key: key, ModelCalls: 1, Tokens: est + int64(maxOut)})
+		if err != nil {
+			return modelAction{}, nil, err
+		}
+		if d != nil {
 			return modelAction{}, d, nil
 		}
 		started := r.c.now()
@@ -451,7 +454,7 @@ func (r *run) modelStep(ctx context.Context, step int) (modelAction, *ProposalDe
 		callCtx, cancel := context.WithTimeout(ctx, max(time.Millisecond, r.state.DeadlineAt.Sub(started)))
 		resp, err := r.c.Provider.Complete(callCtx, CompletionRequest{System: sys, User: usr, MaxTokens: maxOut})
 		cancel()
-		elapsed := max(time.Since(started).Milliseconds(), 0)
+		elapsed := max(r.c.now().Sub(started).Milliseconds(), 0)
 		inDigest := DigestOf(sys + usr)
 		if ctx.Err() != nil {
 			return modelAction{}, nil, ctx.Err()
@@ -550,18 +553,29 @@ func (r *run) dispatch(ctx context.Context, step int, act modelAction) (Proposal
 		return ProposalDecision{}, false, r.record(ctx, Action{Step: step, Kind: KindTool, Name: tool.Name,
 			InputDigest: DigestOf(string(act.Args)), Outcome: OutcomeInvalid, Reason: "invalid-arguments"})
 	}
-	if res := r.reserve(ctx, Reservation{Key: fmt.Sprintf("tool:%d", step), ToolSteps: 1, SourceFetches: boolInt(tool.Fetch)}); res != nil {
-		if r.fail != nil {
-			return ProposalDecision{}, false, r.fail
-		}
+	res, err := r.reserve(ctx, Reservation{Key: fmt.Sprintf("tool:%d", step), ToolSteps: 1, SourceFetches: boolInt(tool.Fetch)})
+	if err != nil {
+		return ProposalDecision{}, false, err
+	}
+	if res != nil {
 		r.recordStop(ctx, Action{Step: step, Kind: KindTool, Name: tool.Name, Outcome: OutcomeExhausted, Reason: res.ReasonDetail})
 		return *res, true, nil
 	}
+	// An injected registry may register these names with another decoder:
+	// refuse the mismatch instead of panicking inside the activity.
 	switch tool.Name {
 	case ToolAbstain:
-		return r.terminalAbstain(ctx, step, args.(abstainArgs))
+		a, ok := args.(abstainArgs)
+		if !ok {
+			return ProposalDecision{}, false, fmt.Errorf("tool %s: decoder returned %T", tool.Name, args)
+		}
+		return r.terminalAbstain(ctx, step, a)
 	case ToolProposePatch:
-		return r.terminalPropose(ctx, step, args.(Draft))
+		draft, ok := args.(Draft)
+		if !ok {
+			return ProposalDecision{}, false, fmt.Errorf("tool %s: decoder returned %T", tool.Name, args)
+		}
+		return r.terminalPropose(ctx, step, draft)
 	}
 	return r.runTool(ctx, step, tool, args, act.Args)
 }
@@ -596,10 +610,11 @@ func (r *run) runTool(ctx context.Context, step int, tool Tool, args any, raw js
 		return ProposalDecision{}, false, fmt.Errorf("tool %s returned an unbounded result", tool.Name)
 	}
 	if res.Bytes > 0 {
-		if d := r.reserve(ctx, Reservation{Key: fmt.Sprintf("bytes:%d", step), EvidenceBytes: int64(res.Bytes)}); d != nil {
-			if r.fail != nil {
-				return ProposalDecision{}, false, r.fail
-			}
+		d, err := r.reserve(ctx, Reservation{Key: fmt.Sprintf("bytes:%d", step), EvidenceBytes: int64(res.Bytes)})
+		if err != nil {
+			return ProposalDecision{}, false, err
+		}
+		if d != nil {
 			row.Outcome, row.Reason = OutcomeExhausted, d.ReasonDetail
 			r.recordStop(ctx, row)
 			return *d, true, nil
@@ -660,7 +675,7 @@ func (r *run) terminalPropose(ctx context.Context, step int, draft Draft) (Propo
 		return r.stop(ReasonConflict, v.Code), true, nil
 	case CodeStaleBase:
 		return r.stop(ReasonStaleBase, v.Code), true, nil
-	case "scope-violation":
+	case CodeScopeViolation:
 		return r.stop(ReasonScope, v.Code), true, nil
 	}
 	if v.Fatal() {

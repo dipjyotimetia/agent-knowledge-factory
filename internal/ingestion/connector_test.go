@@ -65,3 +65,36 @@ func TestClassifyPermission(t *testing.T) {
 		})
 	}
 }
+
+func TestMapStatus(t *testing.T) {
+	cases := []struct {
+		status int
+		want   error
+	}{
+		{401, ingestion.ErrUnauthorized},
+		{403, ingestion.ErrUnauthorized},
+		{429, ingestion.ErrRateLimited},
+		{404, ingestion.ErrUnavailable},
+		{400, ingestion.ErrUnavailable},
+		{503, ingestion.ErrUnavailable},
+	}
+	for _, tc := range cases {
+		err := ingestion.MapStatus("provider", tc.status)
+		if !errors.Is(err, tc.want) {
+			t.Errorf("MapStatus(%d) = %v, want %v", tc.status, err, tc.want)
+		}
+		if errors.Is(err, ingestion.ErrNotFound) {
+			t.Errorf("MapStatus(%d) is ErrNotFound", tc.status)
+		}
+	}
+}
+
+func TestRedactedNeverHoldsTheToken(t *testing.T) {
+	got := ingestion.Redacted("x.Config", "src", "ghp_secret")
+	if got != `x.Config{SourceID:"src" Token:[redacted]}` {
+		t.Fatalf("Redacted = %s", got)
+	}
+	if got := ingestion.Redacted("x.Config", "src", ""); got != `x.Config{SourceID:"src" Token:[unset]}` {
+		t.Fatalf("Redacted unset = %s", got)
+	}
+}

@@ -29,7 +29,6 @@ var (
 	headingLine  = regexp.MustCompile(`(?m)^##\s+(.+?)\s*$`)
 	numberedLine = regexp.MustCompile(`(?m)^(\d{1,2})\.\s+\S`)
 	uuidLike     = regexp.MustCompile(`(?i)\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b`)
-	emailLike    = regexp.MustCompile(`[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}`)
 	ipLike       = regexp.MustCompile(`\b\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3}\b`)
 	longNumber   = regexp.MustCompile(`\b\d{9,}\b`)
 	placeholder  = regexp.MustCompile(`<[a-z][a-z0-9_-]{0,40}>`)
@@ -136,7 +135,7 @@ func ValidateProcedure(s *Skill) []Diagnostic {
 	switch {
 	case len(policy.ScanSecrets("skill", text)) > 0:
 		fail("text matches a secret pattern")
-	case uuidLike.MatchString(text), emailLike.MatchString(text), ipLike.MatchString(text), longNumber.MatchString(text):
+	case uuidLike.MatchString(text), policy.EmailRE.MatchString(text), ipLike.MatchString(text), longNumber.MatchString(text):
 		fail("text holds a real value such as an identifier, address or number. Use a <placeholder>")
 	}
 	return out

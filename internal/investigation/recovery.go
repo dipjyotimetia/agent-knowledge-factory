@@ -241,7 +241,7 @@ func (s Store) RetryPendingPR(ctx context.Context, gap string) (Input, error) {
 				return err
 			}
 			// The review runs under the policy the attempt is pinned to.
-			in = Input{s.Workspace, canonical, id, base, policy}
+			in = Input{WorkspaceID: s.Workspace, GapID: canonical, AttemptID: id, BaseReleaseID: base, PolicyVersion: policy}
 			_, err := audit.Append(ctx, tx, s.Workspace, audit.Event{Actor: "operator", Action: "attempt-pr-retry", ObjectType: "attempt", ObjectID: id,
 				Details: map[string]string{"resume": "declined"}})
 			return err

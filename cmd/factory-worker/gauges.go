@@ -55,7 +55,8 @@ func (q publicationQueue) record() {
 }
 
 // samplePublicationQueue keeps the publication queue gauges current. A failed
-// read leaves the previous values; the error carries no row data.
+// read leaves the previous values and is logged; the error carries no row
+// data.
 func samplePublicationQueue(ctx context.Context, log *slog.Logger, db *postgres.DB, workspace string, every time.Duration) {
 	telemetry.Sample(ctx, every, func(ctx context.Context) {
 		run, cancel := context.WithTimeout(ctx, 10*time.Second)
@@ -63,7 +64,7 @@ func samplePublicationQueue(ctx context.Context, log *slog.Logger, db *postgres.
 		q, err := readPublicationQueue(run, db, workspace)
 		if err != nil {
 			if ctx.Err() == nil {
-				log.Warn("publication queue sample incomplete")
+				log.Warn("publication queue sample incomplete", "err", err)
 			}
 			return
 		}

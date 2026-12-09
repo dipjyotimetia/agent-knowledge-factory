@@ -13,7 +13,6 @@ import (
 	"net/http"
 	"net/url"
 	"slices"
-	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -69,10 +68,16 @@ type Snapshot struct {
 }
 
 // Adapter reads the GitHub contents API.
+//
+// The exported fields are configuration. Set them before the first Fetch
+// (New and NewConnector do) and do not change them afterwards: they are read
+// without a lock. mu guards only the state the adapter itself builds up
+// (exhausted, repoACL, extraRevs, fallback). Token is a resolved credential;
+// String and GoString omit it.
 type Adapter struct {
 	BaseURL    string
 	HTTP       *http.Client
-	Token      string
+	Token      string `json:"-"`
 	Allow      Allowlist
 	PinSHA     string
 	MaxRetries int
@@ -93,6 +98,14 @@ type Adapter struct {
 	// fallback is the safehttp client built on first use when HTTP is nil.
 	fallback *http.Client
 }
+
+// String implements fmt.Stringer without the token.
+func (a *Adapter) String() string {
+	return ingestion.Redacted("github.Adapter", a.Allow.Owner+"/"+a.Allow.Repo, a.Token)
+}
+
+// GoString implements fmt.GoStringer without the token.
+func (a *Adapter) GoString() string { return a.String() }
 
 // New returns an adapter that talks only to allowlisted https hosts
 // (http is accepted for 127.0.0.1 test servers).
@@ -288,7 +301,7 @@ func (a *Adapter) visibility(ctx context.Context) (ACL, error) {
 		Visibility string `json:"visibility"`
 	}
 	if err := json.Unmarshal(body, &payload); err != nil {
-		return ACL{}, fmt.Errorf("github repo: %w", err)
+		return ACL{}, fmt.Errorf("github repo: %w", ingestion.ErrUnavailable)
 	}
 	if payload.Visibility == "" {
 		if payload.Private {
@@ -318,7 +331,8 @@ func (a *Adapter) get(ctx context.Context, endpoint *url.URL, etag string, limit
 		}
 		req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint.String(), nil)
 		if err != nil {
-			return nil, nil, 0, err
+			// The error can name the request URL; only a fixed reason leaves.
+			return nil, nil, 0, &safehttp.TransportError{Reason: "invalid request"}
 		}
 		req.Header.Set("Accept", "application/vnd.github+json")
 		req.Header.Set("X-GitHub-Api-Version", "2022-11-28")
@@ -452,12 +466,15 @@ func remainingZero(h http.Header) bool {
 	return v == "0"
 }
 
-// wait honours Retry-After, capped at maxBackoff. A missing or malformed
-// header waits zero seconds. It returns the context error if the wait was
-// cut short.
+// wait honours Retry-After (delta-seconds or an HTTP date, parsed by
+// safehttp.RetryAfter), capped at maxBackoff. A missing header waits zero
+// seconds. It returns the context error if the wait was cut short.
 func (a *Adapter) wait(ctx context.Context, h http.Header) error {
-	seconds, _ := strconv.Atoi(h.Get("Retry-After")) // malformed means no wait
-	return a.sleep(ctx, akfsource.CapWait(time.Duration(seconds)*time.Second, maxBackoff))
+	var d time.Duration
+	if h.Get("Retry-After") != "" {
+		d = safehttp.RetryAfter(h)
+	}
+	return a.sleep(ctx, akfsource.CapWait(d, maxBackoff))
 }
 
 func (a *Adapter) sleep(ctx context.Context, d time.Duration) error {
@@ -498,16 +515,11 @@ var errListingTooLarge = errors.New("github listing exceeds the listing cap")
 // already turned those into ErrRateLimited) is a refusal, not a vanished
 // object: as ErrNotFound the sync would skip it and move the cursor past a
 // change that an incremental scan never lists again.
+//
+// A 404 reaching here (the repository check) is not mapped to ErrNotFound:
+// callers that read a 404 as a vanished object test for it first.
 func statusError(what string, status int) error {
-	switch {
-	case status == http.StatusUnauthorized:
-		return fmt.Errorf("%s: %w", what, ingestion.ErrUnauthorized)
-	case status == http.StatusForbidden:
-		return fmt.Errorf("%s: status %d: %w", what, status, ingestion.ErrUnauthorized)
-	case status >= 500:
-		return fmt.Errorf("%s: status %d: %w", what, status, ingestion.ErrUnavailable)
-	}
-	return fmt.Errorf("%s: status %d", what, status)
+	return ingestion.MapStatus(what, status)
 }
 
 // decodeContents reads a contents API response for one file. The answer is

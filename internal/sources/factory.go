@@ -20,23 +20,35 @@ import (
 
 // FactoryOptions carries what a connector needs besides the source config.
 type FactoryOptions struct {
-	Token         string
+	Token         string `json:"-"`
 	Budget        ingestion.Budget
 	AllowLoopback bool
 	Sleep         func(context.Context, time.Duration) error
 	Now           func() time.Time
 }
 
+// String implements fmt.Stringer without the token.
+func (c FactoryOptions) String() string {
+	return ingestion.Redacted("sources.FactoryOptions", "", c.Token)
+}
+
+// GoString implements fmt.GoStringer without the token.
+func (c FactoryOptions) GoString() string { return c.String() }
+
 // Factory builds a connector for a configured source. Tests replace it.
 type Factory func(src config.Source, opts FactoryOptions) (ingestion.SourceConnector, error)
 
 func init() {
 	// The three article sources are the built-in builders. A later provider
-	// calls akfsource.Register from its own init; this package's blank import
-	// of that provider is the only factoryd change it needs.
-	mustRegister("github", buildGitHub)
-	mustRegister("notion", buildNotion)
-	mustRegister("slack", buildSlack)
+	// calls akfsource.Register from its own init, and this package imports
+	// it blank. It also needs an entry in traits (registry.go): without one
+	// it fails closed (every upsert is refetched, no static retagging, no
+	// withdrawal on delete). Identity and Resolve must learn its connection
+	// identity and location scheme, or its sources and citations do not
+	// resolve.
+	mustRegister(ProviderGitHub, buildGitHub)
+	mustRegister(ProviderNotion, buildNotion)
+	mustRegister(ProviderSlack, buildSlack)
 }
 
 func mustRegister(provider string, build akfsource.Builder) {
@@ -48,10 +60,7 @@ func mustRegister(provider string, build akfsource.Builder) {
 // NewConnector is the production Factory. The credential is resolved by the
 // caller and handed over only here. It is never stored or logged.
 func NewConnector(src config.Source, opts FactoryOptions) (ingestion.SourceConnector, error) {
-	provider := src.Provider
-	if provider == "" {
-		provider = "github"
-	}
+	provider := providerName(src.Provider)
 	if !akfsource.Registered(provider) {
 		return nil, fmt.Errorf("unsupported source provider %q", provider)
 	}
@@ -79,7 +88,7 @@ func buildGitHub(cfg akfsource.HostConfig) (akfsource.Connector, error) {
 	return github.NewConnector(github.ConnectorConfig{
 		SourceID: cfg.SourceID, Owner: cfg.Owner, Repo: cfg.Repo, PinSHA: cfg.PinSHA, TrackedRef: cfg.TrackedRef,
 		Hosts: cfg.Hosts, BaseURL: cfg.BaseURL, Token: cfg.Token, PathPrefixes: cfg.AllowPaths, ClassByPrefix: cfg.ClassByPrefix,
-		MaxBytes: cfg.MaxBytes, MaxEntries: cfg.MaxEntries, Budget: asBudget(cfg.Budget), AllowLoopback: cfg.AllowLoopback,
+		MaxBytes: cfg.MaxBytes, MaxEntries: cfg.MaxEntries, Budget: cfg.Budget, AllowLoopback: cfg.AllowLoopback,
 		Sleep: cfg.Sleep, Now: cfg.Now,
 	}), nil
 }
@@ -87,7 +96,7 @@ func buildGitHub(cfg akfsource.HostConfig) (akfsource.Connector, error) {
 func buildNotion(cfg akfsource.HostConfig) (akfsource.Connector, error) {
 	return notion.NewConnector(notion.ConnectorConfig{
 		SourceID: cfg.SourceID, BaseURL: cfg.BaseURL, Token: cfg.Token, Hosts: cfg.Hosts, Roots: cfg.Roots, Tracked: cfg.Tracked,
-		Classification: cfg.Classification, MaxBytes: cfg.MaxBytes, Budget: asBudget(cfg.Budget), AllowLoopback: cfg.AllowLoopback,
+		Classification: cfg.Classification, MaxBytes: cfg.MaxBytes, Budget: cfg.Budget, AllowLoopback: cfg.AllowLoopback,
 		Sleep: cfg.Sleep, Now: cfg.Now,
 	})
 }
@@ -96,18 +105,8 @@ func buildSlack(cfg akfsource.HostConfig) (akfsource.Connector, error) {
 	return slack.NewConnector(slack.ConnectorConfig{
 		SourceID: cfg.SourceID, BaseURL: cfg.BaseURL, Token: cfg.Token, Hosts: cfg.Hosts, Channel: cfg.Channel, Messages: cfg.Paths,
 		Tracked: cfg.Tracked, Classification: cfg.Classification, OverlapSeconds: cfg.OverlapSeconds, MaxBytes: cfg.MaxBytes,
-		Budget: asBudget(cfg.Budget), AllowLoopback: cfg.AllowLoopback, Sleep: cfg.Sleep, Now: cfg.Now,
+		Budget: cfg.Budget, AllowLoopback: cfg.AllowLoopback, Sleep: cfg.Sleep, Now: cfg.Now,
 	})
-}
-
-func asBudget(b akfsource.RequestBudget) ingestion.Budget {
-	if b == nil {
-		return nil
-	}
-	if budget, ok := b.(ingestion.Budget); ok {
-		return budget
-	}
-	return ingestion.BudgetFunc(b.Reserve)
 }
 
 // defaultClass is the operator-assigned classification of a provider that has

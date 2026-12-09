@@ -12,7 +12,6 @@ import (
 
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/config"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/publication"
-	"github.com/dipjyotimetia/agent-knowledge-factory/internal/retrieval"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/runtime"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/storage/postgres"
 	"github.com/jackc/pgx/v5"
@@ -22,7 +21,7 @@ import (
 // newReleaseService builds the release service for the operator connection.
 // Tests replace it with a deterministic forge.
 var newReleaseService = func(cfg config.Config, db *postgres.DB) (*publication.Service, error) {
-	knowledge, _, err := retrieval.NewIndex(db, os.Getenv)
+	knowledge, _, err := runtime.NewIndex(cfg, db, os.Getenv)
 	if err != nil {
 		return nil, err
 	}

@@ -1,6 +1,7 @@
 package sources
 
 import (
+	"bytes"
 	"context"
 	"crypto/hmac"
 	"crypto/sha256"
@@ -8,12 +9,14 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"regexp"
 	"strconv"
 	"strings"
 	"time"
 
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/domain"
+	"github.com/dipjyotimetia/agent-knowledge-factory/internal/ingestion"
 	"github.com/dipjyotimetia/agent-knowledge-factory/sdk/go/akfsource"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
@@ -49,12 +52,7 @@ type WebhookIngest struct {
 	Now    func() time.Time
 }
 
-func (w WebhookIngest) now() time.Time {
-	if w.Now != nil {
-		return w.Now().UTC()
-	}
-	return time.Now().UTC()
-}
+func (w WebhookIngest) now() time.Time { return ingestion.UTCNow(w.Now) }
 
 // SignEvent is the X-AKF-Signature-256 value for timestamp and body.
 // The signed input is timestamp + "." + body, so a captured body cannot be
@@ -156,13 +154,15 @@ func decodeWebhook(body []byte) (webhookBody, error) {
 	if len(body) == 0 || len(body) > 64<<10 {
 		return webhookBody{}, ErrWebhookInvalid
 	}
-	dec := json.NewDecoder(strings.NewReader(string(body)))
+	dec := json.NewDecoder(bytes.NewReader(body))
 	dec.DisallowUnknownFields()
 	var event webhookBody
 	if err := dec.Decode(&event); err != nil {
 		return webhookBody{}, ErrWebhookInvalid
 	}
-	if dec.More() {
+	// Exactly one JSON value: anything after it, even a stray '}' or ']'
+	// that More would not report, is refused.
+	if _, err := dec.Token(); !errors.Is(err, io.EOF) {
 		return webhookBody{}, ErrWebhookInvalid
 	}
 	if event.Kind == "" {

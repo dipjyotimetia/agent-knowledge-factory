@@ -125,7 +125,7 @@ func (a *DiscoveryActivities) ScanExperience(ctx context.Context, workspace stri
 		return discovery.ScanResult{}, err
 	}
 	var res discovery.ScanResult
-	err := heartbeatWhile(ctx, 10*time.Second, func(ctx context.Context) error {
+	err := heartbeatWhile(ctx, func(ctx context.Context) error {
 		var err error
 		res, err = a.Service.Scan(ctx)
 		return err
@@ -139,7 +139,7 @@ func (a *DiscoveryActivities) DispatchLearning(ctx context.Context, workspace st
 		return discovery.DispatchResult{}, err
 	}
 	var res discovery.DispatchResult
-	err := heartbeatWhile(ctx, 10*time.Second, func(ctx context.Context) error {
+	err := heartbeatWhile(ctx, func(ctx context.Context) error {
 		var err error
 		res, err = a.Service.Dispatch(ctx)
 		return err
@@ -153,7 +153,7 @@ func (a *DiscoveryActivities) ExpireLearning(ctx context.Context, workspace stri
 		return discovery.ExpireResult{}, err
 	}
 	var res discovery.ExpireResult
-	err := heartbeatWhile(ctx, 10*time.Second, func(ctx context.Context) error {
+	err := heartbeatWhile(ctx, func(ctx context.Context) error {
 		var err error
 		res, err = a.Service.Expire(ctx)
 		return err
@@ -168,7 +168,7 @@ func (a *DiscoveryActivities) MineHumanSteering(ctx context.Context, workspace s
 		return 0, err
 	}
 	var n int
-	err := heartbeatWhile(ctx, 10*time.Second, func(ctx context.Context) error {
+	err := heartbeatWhile(ctx, func(ctx context.Context) error {
 		var err error
 		n, err = a.Service.MineSteering(ctx)
 		return err

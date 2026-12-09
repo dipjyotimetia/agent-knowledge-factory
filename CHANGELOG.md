@@ -25,6 +25,12 @@ Read **Changed** before upgrading a pre-release installation: several changes re
 - `schemas/openapi.yaml` lists 401, 403, 429 and 503 on every protected operation, names `workspace_refused`, `auth_unavailable`, `rate_limited` and `too_many_requests`, and describes the gap and review markers.
 - `akfsource.Allowlist.AllowsRoot` matches a root only at the start of a location's object part, after the provider prefix (scheme and container segments); a root with a scheme is matched against the whole location.
 - factoryd makes its configured logger the `slog` default.
+- The worker also makes its configured logger the `slog` default, so `AKF_LOG_FORMAT` and `AKF_LOG_LEVEL` apply to every package it runs.
+- Process switches (`AKF_PAUSE_INTAKE`, `AKF_MIGRATE_ON_START` and the other on/off variables) share one parser in `config`: `1`/`true`/`yes`/`on` and `0`/`false`/`no`/`off`, empty means the default, and any other value stops the process at start. `AKF_PAUSE_INTAKE=true` now pauses intake and `AKF_MIGRATE_ON_START=false` now turns migration off. `AKF_DEV` is unchanged: an unknown value means off.
+- The worker stops at start when a Temporal schedule cannot be created or updated after retries, or when `CURATION_INTERVAL` is malformed, instead of reporting ready without it. Updating a changed schedule keeps an operator's pause and note.
+- Retention re-checks the workspace legal hold before every delete batch and stops the pass when it is set. A pass that stops partway still writes its audit record, marked `partial`.
+- The release gate counts a golden case that passed before and is missing from the new report as a regression.
+- Replay's model runner moves to `model-runner/2`: the item title and the data-access contract are inside untrusted blocks, so the agent config digest changes.
 - Helm: `serviceAccount.create` defaults to true, so factoryd and the worker run under a dedicated ServiceAccount (no token mounted).
 - SharePoint: SharePoint site groups map to `spgroup:<web-id>:<group-id>` tags. A grant that cannot be mapped (site user without an Entra id, application, device, a sharing link that names no one) adds `acl:unknown`, so such an item is never stored untagged.
 - SharePoint: at most every 24 hours a scan drops its delta links and lists every drive whole, so a permission-only change on an unchanged item refreshes its tags.

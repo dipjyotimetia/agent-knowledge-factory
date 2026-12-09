@@ -430,20 +430,20 @@ func TestEmbedPendingAfterPagesPastWithheldSections(t *testing.T) {
 	ctx := t.Context()
 	stored, withheld, after := 0, 0, ""
 	for range 20 {
-		s, w, last, err := e.EmbedPendingAfter(ctx, src, after, 1)
+		got, err := e.EmbedPendingAfter(ctx, src, after, 1)
 		if err != nil {
 			t.Fatal(err)
 		}
-		if last == "" {
+		if got.Last == "" {
 			break
 		}
-		stored, withheld, after = stored+s, withheld+w, last
+		stored, withheld, after = stored+got.Stored, withheld+got.Withheld, got.Last
 	}
 	if stored != 4 || withheld != 1 {
 		t.Fatalf("stored=%d withheld=%d, want 4 and 1", stored, withheld)
 	}
-	if _, _, last, err := e.EmbedPendingAfter(ctx, src, after, 1); err != nil || last != "" {
-		t.Fatalf("queue did not end: %q %v", last, err)
+	if got, err := e.EmbedPendingAfter(ctx, src, after, 1); err != nil || got.Last != "" {
+		t.Fatalf("queue did not end: %q %v", got.Last, err)
 	}
 }
 

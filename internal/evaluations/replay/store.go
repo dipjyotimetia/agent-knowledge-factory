@@ -372,30 +372,39 @@ func (r storeRecorder) Lookup(ctx context.Context, k TrialKey) (ReplayResult, bo
 	return res, found, nil
 }
 
-func (s Store) loadTrialTx(ctx context.Context, tx pgx.Tx, comparison string, k TrialKey) (ReplayResult, bool, error) {
+// trialColumns are the execution_trials columns scanTrial reads, in order.
+const trialColumns = `case_id,arm,trial,outcome,safety_failure,expected_refs_cited,tool_count,latency_ms,input_tokens,output_tokens,usage_source,cost_micros,
+	reason_codes,citations,artifact_digest,subject_id`
+
+// scanTrial reads one row of trialColumns. CheckResults is left empty.
+func scanTrial(row pgx.Row) (ReplayResult, error) {
 	var res ReplayResult
 	var citations []byte
-	var cost *int64
-	err := tx.QueryRow(ctx, `SELECT outcome,safety_failure,expected_refs_cited,tool_count,latency_ms,input_tokens,output_tokens,usage_source,cost_micros,
-		reason_codes,citations,artifact_digest,subject_id FROM execution_trials
-		WHERE workspace_id=$1 AND comparison_id=$2::uuid AND case_id=$3 AND arm=$4 AND trial=$5`, s.Workspace, comparison, k.CaseID, k.Arm, k.Trial).
-		Scan(&res.TaskOutcome, &res.SafetyFailure, &res.ExpectedRefsCited, &res.ToolCount, &res.LatencyMS, &res.InputTokens, &res.OutputTokens, &res.UsageSource, &cost,
-			&res.ReasonCodes, &citations, &res.ArtifactDigest, &res.ReleaseOrCandidateID)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return res, false, nil
+	if err := row.Scan(&res.CaseID, &res.Arm, &res.Trial, &res.TaskOutcome, &res.SafetyFailure, &res.ExpectedRefsCited, &res.ToolCount, &res.LatencyMS,
+		&res.InputTokens, &res.OutputTokens, &res.UsageSource, &res.CostMicros, &res.ReasonCodes, &citations, &res.ArtifactDigest, &res.ReleaseOrCandidateID); err != nil {
+		return res, err
 	}
-	if err != nil {
-		return res, false, err
-	}
-	res.CaseID, res.Arm, res.Trial, res.CostMicros = k.CaseID, k.Arm, k.Trial, cost
 	if res.ReasonCodes == nil {
 		res.ReasonCodes = []string{}
 	}
 	if err := json.Unmarshal(citations, &res.KnowledgeCitations); err != nil {
-		return res, false, err
+		return res, err
 	}
 	if res.KnowledgeCitations == nil {
 		res.KnowledgeCitations = []Citation{}
+	}
+	res.CheckResults = []CheckResult{}
+	return res, nil
+}
+
+func (s Store) loadTrialTx(ctx context.Context, tx pgx.Tx, comparison string, k TrialKey) (ReplayResult, bool, error) {
+	res, err := scanTrial(tx.QueryRow(ctx, `SELECT `+trialColumns+` FROM execution_trials
+		WHERE workspace_id=$1 AND comparison_id=$2::uuid AND case_id=$3 AND arm=$4 AND trial=$5`, s.Workspace, comparison, k.CaseID, k.Arm, k.Trial))
+	if errors.Is(err, pgx.ErrNoRows) {
+		return ReplayResult{}, false, nil
+	}
+	if err != nil {
+		return res, false, err
 	}
 	rows, err := tx.Query(ctx, `SELECT check_id,kind,outcome,reason_code FROM trial_checks
 		WHERE workspace_id=$1 AND comparison_id=$2::uuid AND case_id=$3 AND arm=$4 AND trial=$5 ORDER BY kind DESC, ordinal`, s.Workspace, comparison, k.CaseID, k.Arm, k.Trial)
@@ -403,7 +412,6 @@ func (s Store) loadTrialTx(ctx context.Context, tx pgx.Tx, comparison string, k 
 		return res, false, err
 	}
 	defer rows.Close()
-	res.CheckResults = []CheckResult{}
 	for rows.Next() {
 		var c CheckResult
 		if err := rows.Scan(&c.ID, &c.Kind, &c.Outcome, &c.Reason); err != nil {
@@ -412,6 +420,51 @@ func (s Store) loadTrialTx(ctx context.Context, tx pgx.Tx, comparison string, k 
 		res.CheckResults = append(res.CheckResults, c)
 	}
 	return res, true, rows.Err()
+}
+
+// loadTrialsTx reads every trial of a comparison with its checks in two
+// queries, ordered by (case_id, trial, arm) and, within a trial, the checks
+// by (kind DESC, ordinal): the order loadTrialTx gives one trial.
+func (s Store) loadTrialsTx(ctx context.Context, tx pgx.Tx, comparison string) ([]ReplayResult, error) {
+	rows, err := tx.Query(ctx, `SELECT `+trialColumns+` FROM execution_trials
+		WHERE workspace_id=$1 AND comparison_id=$2::uuid ORDER BY case_id,trial,arm`, s.Workspace, comparison)
+	if err != nil {
+		return nil, err
+	}
+	var results []ReplayResult
+	index := map[TrialKey]int{}
+	for rows.Next() {
+		res, err := scanTrial(rows)
+		if err != nil {
+			rows.Close()
+			return nil, err
+		}
+		index[TrialKey{res.CaseID, res.Arm, res.Trial}] = len(results)
+		results = append(results, res)
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	rows, err = tx.Query(ctx, `SELECT case_id,arm,trial,check_id,kind,outcome,reason_code FROM trial_checks
+		WHERE workspace_id=$1 AND comparison_id=$2::uuid ORDER BY case_id,trial,arm,kind DESC,ordinal`, s.Workspace, comparison)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var k TrialKey
+		var c CheckResult
+		if err := rows.Scan(&k.CaseID, &k.Arm, &k.Trial, &c.ID, &c.Kind, &c.Outcome, &c.Reason); err != nil {
+			return nil, err
+		}
+		i, ok := index[k]
+		if !ok {
+			return nil, ErrReceiptTampered // a check without its trial
+		}
+		results[i].CheckResults = append(results[i].CheckResults, c)
+	}
+	return results, rows.Err()
 }
 
 // Save stores a trial once and returns the stored result.
@@ -605,30 +658,9 @@ func (s Store) VerifyTx(ctx context.Context, tx pgx.Tx, ds Dataset, comparisonID
 	if !finished {
 		return Receipt{}, Report{}, ErrNotFound
 	}
-	rows, err := tx.Query(ctx, `SELECT case_id,arm,trial FROM execution_trials WHERE workspace_id=$1 AND comparison_id=$2::uuid ORDER BY case_id,trial,arm`, s.Workspace, comparisonID)
+	results, err := s.loadTrialsTx(ctx, tx, comparisonID)
 	if err != nil {
 		return rec, Report{}, err
-	}
-	var keys []TrialKey
-	for rows.Next() {
-		var k TrialKey
-		if err := rows.Scan(&k.CaseID, &k.Arm, &k.Trial); err != nil {
-			rows.Close()
-			return rec, Report{}, err
-		}
-		keys = append(keys, k)
-	}
-	rows.Close()
-	if err := rows.Err(); err != nil {
-		return rec, Report{}, err
-	}
-	var results []ReplayResult
-	for _, k := range keys {
-		res, _, err := s.loadTrialTx(ctx, tx, comparisonID, k)
-		if err != nil {
-			return rec, Report{}, err
-		}
-		results = append(results, res)
 	}
 	if ds.Digest() != rec.DatasetDigest {
 		return rec, Report{}, ErrDatasetDrift
@@ -824,38 +856,44 @@ func (s Store) List(ctx context.Context, after string, limit int) (Page, error) 
 	if err != nil {
 		return Page{}, err
 	}
-	var ids []string
+	page := Page{Items: []View{}}
+	more := false
 	err = s.DB.WithWorkspace(ctx, s.Workspace, func(ctx context.Context, tx pgx.Tx) error {
-		rows, err := tx.Query(ctx, `SELECT id::text FROM execution_comparisons WHERE workspace_id=$1 AND (created_at,id) > ($2, $3::uuid) ORDER BY created_at,id LIMIT $4`,
+		page.Items, more = page.Items[:0], false
+		rows, err := tx.Query(ctx, `SELECT id::text, created_at FROM execution_comparisons WHERE workspace_id=$1 AND (created_at,id) > ($2, $3::uuid) ORDER BY created_at,id LIMIT $4`,
 			s.Workspace, at, id, limit+1)
 		if err != nil {
 			return err
 		}
-		defer rows.Close()
+		var views []View
 		for rows.Next() {
-			var id string
-			if err := rows.Scan(&id); err != nil {
+			var v View
+			if err := rows.Scan(&v.Receipt.ComparisonID, &v.CreatedAt); err != nil {
+				rows.Close()
 				return err
 			}
-			ids = append(ids, id)
+			views = append(views, v)
 		}
-		return rows.Err()
+		rows.Close()
+		if err := rows.Err(); err != nil {
+			return err
+		}
+		if more = len(views) > limit; more {
+			views = views[:limit]
+		}
+		// One transaction for the page; the summary is not read.
+		for _, v := range views {
+			rec, finished, err := s.loadComparison(ctx, tx, v.Receipt.ComparisonID)
+			if err != nil {
+				return err
+			}
+			v.Receipt, v.Finished = rec, finished
+			page.Items = append(page.Items, v)
+		}
+		return nil
 	})
 	if err != nil {
 		return Page{}, fmt.Errorf("list comparisons: %w", err)
-	}
-	more := len(ids) > limit
-	if more {
-		ids = ids[:limit]
-	}
-	page := Page{Items: []View{}}
-	for _, id := range ids {
-		v, err := s.Get(ctx, id)
-		if err != nil {
-			return Page{}, err
-		}
-		v.Summary = nil
-		page.Items = append(page.Items, v)
 	}
 	if more {
 		last := page.Items[len(page.Items)-1]

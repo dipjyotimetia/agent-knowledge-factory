@@ -2,7 +2,6 @@ package workflows
 
 import (
 	"errors"
-	"fmt"
 	"time"
 
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/investigation"
@@ -135,14 +134,19 @@ func InvestigateGapWorkflow(ctx workflow.Context, run InvestigationRun) error {
 				} else {
 					// The next hourly check tries again. Escalation never
 					// fails or ends the review wait.
-					workflow.GetLogger(ctx).Warn("review escalation failed", "error_type", fmt.Sprintf("%T", err))
+					workflow.GetLogger(ctx).Warn("review escalation failed", "error_type", activityErrorType(err))
 				}
 			}
 		} else if ctx.Err() != nil {
 			return ctx.Err()
 		} else {
+			if reviewCheckRefused(err) && workflow.GetVersion(ctx, reviewCheckRefusedChange, workflow.DefaultVersion, 1) == 1 {
+				// The attempt's identity or workspace was refused: no later
+				// check can pass, so do not hold the slot for a day.
+				return failInvestigation(ctx, run.Input, err)
+			}
 			failures++
-			workflow.GetLogger(ctx).Warn("review check failed", "error_type", fmt.Sprintf("%T", err), "consecutive_failures", failures)
+			workflow.GetLogger(ctx).Warn("review check failed", "error_type", activityErrorType(err), "consecutive_failures", failures)
 			if failures >= 24 {
 				return failInvestigation(ctx, run.Input, err)
 			}
@@ -197,6 +201,41 @@ var deterministicFailures = map[string]bool{"validation": true, "identity": true
 func deterministic(err error) bool {
 	var appErr *temporal.ApplicationError
 	return errors.As(err, &appErr) && deterministicFailures[appErr.Type()]
+}
+
+// reviewCheckRefusedChange versions the early end of the review wait on a
+// refused identity or workspace. Histories recorded before it keep waiting
+// out the 24 failed checks on replay.
+const reviewCheckRefusedChange = "review-check-refused-fails-at-once"
+
+// reviewCheckRefused reports a review-check failure that no retry can
+// change: the attempt's identity or the bound workspace was refused. Other
+// deterministic verdicts (validation, a forge 4xx) keep the hourly retry,
+// because an operator can still fix their cause during the review wait.
+func reviewCheckRefused(err error) bool {
+	switch activityErrorType(err) {
+	case "identity", "workspace_refused":
+		return true
+	}
+	return false
+}
+
+// activityErrorType names an activity failure for logs. The error from an
+// activity future is always a *temporal.ActivityError, so %T says nothing;
+// the application error type the activity chose does.
+func activityErrorType(err error) string {
+	var appErr *temporal.ApplicationError
+	var timeout *temporal.TimeoutError
+	var canceled *temporal.CanceledError
+	switch {
+	case errors.As(err, &appErr):
+		return appErr.Type()
+	case errors.As(err, &timeout):
+		return "timeout"
+	case errors.As(err, &canceled):
+		return "canceled"
+	}
+	return "unknown"
 }
 
 // DrainInvestigationsInput is the input of DrainInvestigationsWorkflow:

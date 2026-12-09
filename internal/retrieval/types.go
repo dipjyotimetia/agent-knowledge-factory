@@ -42,6 +42,10 @@ type VectorError struct{ Reason string }
 func (e *VectorError) Error() string { return "vector retrieval is unavailable: " + e.Reason }
 func (e *VectorError) Unwrap() error { return ErrVectorUnavailable }
 
+// Transient reports whether the cause may pass on its own (a provider
+// failure). Every other reason is configuration and needs an operator.
+func (e *VectorError) Transient() bool { return e.Reason == reasonProvider }
+
 // Item types a request may name.
 const (
 	TypeConcept    = "concept"

@@ -107,12 +107,12 @@ func BuildDecision(ctx context.Context, env BuildEnv, d Draft) (ProposalDecision
 	}
 	for _, id := range d.ExperienceIDs {
 		if !s.exp[id] {
-			return ProposalDecision{}, violate("scope-violation", "experience id is not linked to this gap")
+			return ProposalDecision{}, violate(CodeScopeViolation, "experience id is not linked to this gap")
 		}
 	}
 	for _, id := range d.FeedbackIDs {
 		if !s.fb[id] {
-			return ProposalDecision{}, violate("scope-violation", "feedback id is not linked to this attempt")
+			return ProposalDecision{}, violate(CodeScopeViolation, "feedback id is not linked to this attempt")
 		}
 	}
 	out.ExperienceIDs, out.FeedbackIDs = d.ExperienceIDs, d.FeedbackIDs

@@ -147,7 +147,7 @@ func (db *DB) workspaceTx(ctx context.Context, opts pgx.TxOptions, workspaceID s
 	if err != nil {
 		return fmt.Errorf("begin: %w", err)
 	}
-	defer func() { _ = tx.Rollback(ctx) }()
+	defer rollbackDetached(ctx, tx)
 	var tags, ms string
 	if t, ok := ctx.Value(authzTagsKey{}).([]string); ok {
 		tags = strings.Join(t, ",")
@@ -170,6 +170,19 @@ func (db *DB) workspaceTx(ctx context.Context, opts pgx.TxOptions, workspaceID s
 		return fmt.Errorf("commit: %w", err)
 	}
 	return nil
+}
+
+// rollbackTimeout bounds the rollback of a transaction whose context may
+// already be cancelled.
+const rollbackTimeout = 5 * time.Second
+
+// rollbackDetached rolls tx back with a context that ignores the caller's
+// cancellation, so a cancelled request still returns its connection to the
+// pool instead of closing it. After Commit it is a no-op.
+func rollbackDetached(ctx context.Context, tx pgx.Tx) {
+	rb, cancel := context.WithTimeout(context.WithoutCancel(ctx), rollbackTimeout)
+	defer cancel()
+	_ = tx.Rollback(rb)
 }
 
 // statementTimeout is the pool's statement timeout, or the context override.
@@ -371,7 +384,7 @@ func (db *DB) GrantAppRole(ctx context.Context, role string) error {
 	if err != nil {
 		return fmt.Errorf("begin grants: %w", err)
 	}
-	defer func() { _ = tx.Rollback(ctx) }() // a no-op after Commit
+	defer rollbackDetached(ctx, tx) // a no-op after Commit
 	if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtext('akf:grant'))`); err != nil {
 		return fmt.Errorf("grant lock: %w", err)
 	}

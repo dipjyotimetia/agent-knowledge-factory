@@ -73,7 +73,32 @@ func (r reviews) Signal(ctx context.Context, gapID string, signal workflows.Revi
 	return nil
 }
 
-// NewPublication wires intake and the worker to the same release configuration.
+// NewIndex builds the knowledge index every process serves and stages from:
+// the ranking of the environment, and the workspace's data-access and
+// lifecycle policies. A process builds its index here so the policy (and the
+// policy_version search reports) does not depend on whether publication is
+// wired.
+func NewIndex(cfg config.Config, db *postgres.DB, lookup func(string) string) (*index.Service, retrieval.Config, error) {
+	knowledge, ranking, err := retrieval.NewIndex(db, lookup)
+	if err != nil {
+		return nil, retrieval.Config{}, err
+	}
+	contracts, err := cfg.DataAccess.Policy()
+	if err != nil {
+		return nil, retrieval.Config{}, fmt.Errorf("data access policy: %w", err)
+	}
+	life, err := cfg.Lifecycle.Policy()
+	if err != nil {
+		return nil, retrieval.Config{}, fmt.Errorf("lifecycle policy: %w", err)
+	}
+	knowledge.DataAccess, knowledge.Lifecycle = contracts, life
+	return knowledge, ranking, nil
+}
+
+// NewPublication wires intake and the worker to the same release
+// configuration. It (re)applies the policies and ranking that NewIndex sets
+// to knowledge, so the release gate validates with them even for an index
+// built elsewhere; for an index from NewIndex this changes nothing.
 func NewPublication(cfg config.Config, db *postgres.DB, knowledge *index.Service, lookup func(string) string) (*publication.Service, error) {
 	forge, err := publish.GitHubFromConfig(cfg, lookup)
 	if err != nil {
@@ -200,6 +225,13 @@ func ModelRunner(cfg config.Config, lookup func(string) string) (replay.ModelRun
 	if err != nil {
 		return replay.ModelRunner{}, fmt.Errorf("a live replay needs the model API key: %w", err)
 	}
+	return replay.ModelRunner{Provider: ModelProvider(mc, key.Reveal(), lookup)}, nil
+}
+
+// ModelProvider is the curator model client for mc: AKF_MODEL_BASE_URL and
+// AKF_MODEL_NAME override the configured endpoint and model. The caller has
+// checked that the model is enabled and resolved apiKey from its reference.
+func ModelProvider(mc *config.ModelConfig, apiKey string, lookup func(string) string) *model.OpenAI {
 	base := lookup("AKF_MODEL_BASE_URL")
 	if base == "" {
 		base = mc.BaseURL
@@ -211,8 +243,8 @@ func ModelRunner(cfg config.Config, lookup func(string) string) (replay.ModelRun
 	if name == "" {
 		name = mc.Name
 	}
-	return replay.ModelRunner{Provider: &model.OpenAI{BaseURL: base, APIKey: key.Reveal(), Model: name,
-		AllowPersonalData: mc.AllowPersonalData, AllowedHosts: mc.AllowedHosts}}, nil
+	return &model.OpenAI{BaseURL: base, APIKey: apiKey, Model: name,
+		AllowPersonalData: mc.AllowPersonalData, AllowedHosts: mc.AllowedHosts}
 }
 
 // NewReplay builds the release service an operator replay needs: the same

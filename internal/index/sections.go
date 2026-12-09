@@ -385,7 +385,8 @@ func (s *Service) sectionPool(ctx context.Context, scope readScope, q SectionQue
 			return err
 		}
 		statement := readScopeSQL + sectionPoolSQL
-		args := append(scope.args(), types, q.Tsquery, q.Pool, idents, s.now(), q.Domain, terms, uris, q.Text, q.Mode)
+		sa := sectionArgs{types: types, tsquery: q.Tsquery, limit: q.Pool, idents: idents, now: s.now(), domain: q.Domain, terms: terms, uris: uris, text: q.Text, mode: q.Mode}
+		var extra []any
 		if neighbours {
 			if len(uris) == 0 || len(kinds) == 0 {
 				return nil
@@ -399,11 +400,11 @@ func (s *Service) sectionPool(ctx context.Context, scope readScope, q SectionQue
 				return err
 			}
 			// The section filter is in neighbourFilterSQL; mode "all" lets it decide.
-			args[15] = "all"
+			sa.mode = "all"
 			statement = strings.Replace(readScopeSQL, "WITH scope", "WITH RECURSIVE scope", 1) + sectionNeighbourSQL
-			args = append(args, kinds, depth)
+			extra = []any{kinds, depth}
 		}
-		rows, err := tx.Query(ctx, statement, args...)
+		rows, err := tx.Query(ctx, statement, sa.list(scope, extra...)...)
 		if err != nil {
 			return err
 		}
@@ -577,6 +578,36 @@ func viaPaths(seeds, seedSections, hops []string) []Via {
 		out = append(out, Via{Seed: seeds[i], SeedSection: seedSections[i], Kinds: strings.Split(hops[i], ",")})
 	}
 	return out
+}
+
+// sectionArgs are the parameters of the section statements (sectionFromSQL
+// and the statements built on it) after the read scope's $1..$6. list is the
+// only place their positions are written, so a caller cannot shift one. The
+// text arrays are never NULL: an empty array means no filter.
+type sectionArgs struct {
+	types   []string  // $7
+	tsquery string    // $8
+	limit   int       // $9
+	idents  []string  // $10
+	now     time.Time // $11
+	domain  string    // $12
+	terms   []string  // $13
+	uris    []string  // $14
+	text    string    // $15
+	mode    string    // $16
+}
+
+// list is the scope, the section arguments ($7..$16) and then extra in
+// order from $17.
+func (a sectionArgs) list(scope readScope, extra ...any) []any {
+	args := append(scope.args(), nonNil(a.types), a.tsquery, a.limit, nonNil(a.idents), a.now, a.domain, nonNil(a.terms), nonNil(a.uris), a.text, a.mode)
+	return append(args, extra...)
+}
+
+// specArgs are an embedding spec's model, version and dimension, which the
+// vector statements read at $17..$19.
+func specArgs(spec EmbeddingSpec, extra ...any) []any {
+	return append([]any{spec.Model, spec.Version, spec.Dim}, extra...)
 }
 
 func nonNil(in []string) []string {

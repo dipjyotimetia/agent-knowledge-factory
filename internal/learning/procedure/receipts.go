@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"strconv"
 	"time"
 
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/audit"
@@ -73,6 +72,7 @@ type SyncResult struct {
 func (s Store) SyncReceipts(ctx context.Context, now time.Time) (SyncResult, error) {
 	var res SyncResult
 	err := s.DB.WithWorkspace(ctx, s.Workspace, func(ctx context.Context, tx pgx.Tx) error {
+		res = SyncResult{}
 		// Keyset pages over every linked candidate, so none past the first page
 		// is starved of a receipt or a recurrence update.
 		cursorAt, cursorID := time.Unix(0, 0).UTC(), "00000000-0000-0000-0000-000000000000"
@@ -88,11 +88,14 @@ func (s Store) SyncReceipts(ctx context.Context, now time.Time) (SyncResult, err
 		}
 	})
 	if err != nil {
-		return res, fmt.Errorf("sync procedure receipts: %w", err)
+		// Nothing was committed, so nothing was created or updated.
+		return SyncResult{}, fmt.Errorf("sync procedure receipts: %w", err)
 	}
 	return res, nil
 }
 
+// receiptPageSize is the keyset page of SyncReceipts. A test lowers it
+// (export_test.go); it is passed to the query as a parameter.
 var receiptPageSize = 200
 
 func (s Store) syncReceiptPage(ctx context.Context, tx pgx.Tx, now, cursorAt time.Time, cursorID string, res *SyncResult) (int, time.Time, string, error) {
@@ -108,7 +111,7 @@ func (s Store) syncReceiptPage(ctx context.Context, tx pgx.Tx, now, cursorAt tim
 			LEFT JOIN LATERAL (SELECT * FROM proposals x WHERE x.workspace_id=l.workspace_id
 				AND x.gap_ids @> ARRAY[coalesce(g.canonical_gap_id, g.id)] ORDER BY x.updated_at DESC, x.id LIMIT 1) p ON true
 			WHERE l.workspace_id=$1 AND l.gap_id IS NOT NULL AND (l.created_at, l.candidate_id) > ($2, $3::uuid)
-			ORDER BY l.created_at, l.candidate_id LIMIT `+strconv.Itoa(receiptPageSize), s.Workspace, cursorAt, cursorID)
+			ORDER BY l.created_at, l.candidate_id LIMIT $4`, s.Workspace, cursorAt, cursorID, receiptPageSize)
 		if err != nil {
 			return 0, cursorAt, cursorID, err
 		}

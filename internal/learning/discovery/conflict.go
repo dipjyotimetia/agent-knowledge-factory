@@ -115,7 +115,7 @@ func (s *Service) ScanConflicts(ctx context.Context) (ConflictResult, error) {
 		return err
 	})
 	if err != nil {
-		return res, fmt.Errorf("retire conflict candidates: %w", err)
+		return ConflictResult{}, fmt.Errorf("retire conflict candidates: %w", err) // rolled back: nothing changed
 	}
 	return res, nil
 }

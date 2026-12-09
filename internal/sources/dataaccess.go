@@ -43,11 +43,11 @@ func DataAccessRegistryTx(ctx context.Context, tx pgx.Tx, workspace string, reso
 		out.Connections[c.SourceID] = info
 		out.Connections[c.ID] = info
 	}
-	objects := &objectLookup{ctx: ctx, tx: tx, workspace: workspace}
+	known := objectKnown(ctx, tx, workspace)
 	for _, resource := range resources {
-		ref, ok := Resolve(resource, conns, objects.known)
-		if objects.err != nil {
-			return nil, objects.err
+		ref, ok, err := Resolve(resource, conns, known)
+		if err != nil {
+			return nil, err
 		}
 		if ok {
 			out.Resources[resource] = ref.SourceID

@@ -91,7 +91,7 @@ func (g *GitHub) Resolve(ctx context.Context) (Identity, string, error) {
 	if !validSHA(head) {
 		return Identity{}, "", errors.New("invalid default head")
 	}
-	return Identity{strings.ToLower(name), g.Installation, branch}, head, nil
+	return Identity{Repository: strings.ToLower(name), Installation: g.Installation, Branch: branch}, head, nil
 }
 
 func (g *GitHub) verifyInstallationRepository(ctx context.Context, name string, id any) error {
@@ -392,7 +392,7 @@ func blobMatches(body, sha string, size int) bool {
 func (m *Memory) Resolve(context.Context) (Identity, string, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	return Identity{"fixture/knowledge", "fixture", "main"}, m.head, nil
+	return Identity{Repository: "fixture/knowledge", Installation: "fixture", Branch: "main"}, m.head, nil
 }
 
 // PullRequest returns a fixture pull request.

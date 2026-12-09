@@ -26,7 +26,7 @@ type ConnectorConfig struct {
 	TrackedRef    string
 	Hosts         []string
 	BaseURL       string
-	Token         string
+	Token         string `json:"-"`
 	PathPrefixes  []string
 	ClassByPrefix map[string]string
 	MaxBytes      int
@@ -41,6 +41,14 @@ type ConnectorConfig struct {
 	// HTTP overrides the transport in tests.
 	HTTP *http.Client
 }
+
+// String implements fmt.Stringer without the token.
+func (c ConnectorConfig) String() string {
+	return ingestion.Redacted("github.ConnectorConfig", c.SourceID, c.Token)
+}
+
+// GoString implements fmt.GoStringer without the token.
+func (c ConnectorConfig) GoString() string { return c.String() }
 
 // Connector implements ingestion.SourceConnector over the GitHub REST API. It
 // is read-only. Pinned mode only ever names the pin. Tracked mode resolves the
@@ -77,12 +85,7 @@ func NewConnector(cfg ConnectorConfig) *Connector {
 	return &Connector{cfg: cfg, a: a}
 }
 
-func (c *Connector) now() time.Time {
-	if c.cfg.Now != nil {
-		return c.cfg.Now().UTC()
-	}
-	return time.Now().UTC()
-}
+func (c *Connector) now() time.Time { return ingestion.UTCNow(c.cfg.Now) }
 
 func (c *Connector) tracked() bool { return c.cfg.TrackedRef != "" }
 
@@ -254,7 +257,7 @@ func (c *Connector) listTree(ctx context.Context, head string, offset, limit int
 	end := min(offset+limit, len(files))
 	page := ingestion.ChangePage{Head: head, Full: true, ListsAll: !tree.Truncated}
 	if tree.Truncated {
-		page.Flag = "tree-truncated"
+		page.Flag = ingestion.FlagTreeTruncated
 	}
 	for _, e := range files[offset:end] {
 		page.Changes = append(page.Changes, c.change(e.Path, head, ingestion.ChangeUpsert, "", e.SHA))
@@ -275,7 +278,7 @@ func (c *Connector) listTree(ctx context.Context, head string, offset, limit int
 // active evidence, so it falls back to a full rescan, as does a compare
 // response larger than the listing cap.
 func (c *Connector) compare(ctx context.Context, from, to string, offset, limit int) (ingestion.ChangePage, error) {
-	rescan := ingestion.ChangePage{Head: to, Flag: "non-fast-forward", More: true, Next: ingestion.Cursor("tree:" + to + ":0")}
+	rescan := ingestion.ChangePage{Head: to, Flag: ingestion.FlagNonFastForward, More: true, Next: ingestion.Cursor("tree:" + to + ":0")}
 	u, err := c.apiURL("/compare/"+url.PathEscape(from)+"..."+url.PathEscape(to), url.Values{"per_page": {"100"}, "page": {"1"}})
 	if err != nil {
 		return ingestion.ChangePage{}, err
@@ -298,7 +301,7 @@ func (c *Connector) compare(ctx context.Context, from, to string, offset, limit 
 		// Fewer than compareFileCeiling files can still pass the listing
 		// cap (long patches). The range would never shrink and the
 		// checkpoint would never move, so rescan the tree instead.
-		rescan.Flag = "diff-truncated"
+		rescan.Flag = ingestion.FlagDiffTruncated
 		return rescan, nil
 	}
 	if err != nil {
@@ -308,7 +311,7 @@ func (c *Connector) compare(ctx context.Context, from, to string, offset, limit 
 		return rescan, nil
 	}
 	if len(cmp.Files) >= compareFileCeiling {
-		rescan.Flag = "diff-truncated"
+		rescan.Flag = ingestion.FlagDiffTruncated
 		return rescan, nil
 	}
 	if offset > len(cmp.Files) {

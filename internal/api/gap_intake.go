@@ -1,17 +1,16 @@
 package api
 
 import (
-	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"net/http"
 
+	"github.com/dipjyotimetia/agent-knowledge-factory/internal/api/errcode"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/auth"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/domain"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/gaps"
-	"github.com/dipjyotimetia/agent-knowledge-factory/internal/traces"
 )
 
 func (s *Server) reportGap(w http.ResponseWriter, r *http.Request) {
@@ -61,24 +60,12 @@ func (s *Server) reportGap(w http.ResponseWriter, r *http.Request) {
 	case errors.As(err, &invalid):
 		writeInvalidReport(w, err)
 		return
-	case errors.Is(err, traces.ErrNotFound):
-		writeCoded(w, http.StatusNotFound, "trace_not_found", "trace not found")
-		return
-	case errors.Is(err, gaps.ErrSecret):
-		writeCoded(w, http.StatusBadRequest, "secret_detected", "gap report contained a secret and was rejected")
-		return
-	case errors.Is(err, gaps.ErrDailyLimit):
-		writeCoded(w, http.StatusTooManyRequests, "daily_limit", "daily limit of new gap reports reached")
-		return
-	case errors.Is(err, gaps.ErrActorRequired):
-		writeCoded(w, http.StatusForbidden, "actor_required", "a stable actor identity is required")
-		return
-	case errors.Is(err, context.Canceled), errors.Is(err, context.DeadlineExceeded):
-		w.Header().Set("Retry-After", "1")
-		writeCoded(w, http.StatusServiceUnavailable, "request_cancelled", "the request was cancelled; retry with the same client_event_id")
-		return
 	case err != nil:
-		s.log.Error("gap intake", "err", err)
+		if f, ok := errcode.Gap(err); ok {
+			writeFailure(w, f)
+			return
+		}
+		s.logError(r, "gap intake", err)
 		writeStoreFailure(w, err)
 		return
 	}
@@ -88,7 +75,7 @@ func (s *Server) reportGap(w http.ResponseWriter, r *http.Request) {
 			target = gap.CanonicalID
 		}
 		if err := s.StartGap(r.Context(), target); err != nil {
-			s.log.Error("start investigation", "err", err)
+			s.logError(r, "start investigation", err)
 			// The gap is stored. A retry with the same client_event_id returns
 			// it and queues the investigation again.
 			w.Header().Set("Retry-After", "5")

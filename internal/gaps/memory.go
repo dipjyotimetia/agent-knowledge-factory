@@ -30,23 +30,30 @@ func NewMemory() *Memory {
 	return &Memory{gaps: map[string]domain.Gap{}, agents: map[string]string{}, feedback: map[string]domain.Feedback{}}
 }
 
-// Report validates and stores a gap in state "new".
+// Report validates and stores a gap in state "new", as Service.Report does.
 func (m *Memory) Report(ctx context.Context, report domain.GapReport, agentID string) (domain.Gap, error) {
-	return m.ReportAs(ctx, report, agentID, auth.Principal{})
+	return m.ReportAs(ctx, report, agentID, auth.Principal{WorkspaceID: report.WorkspaceID})
 }
 
-// ReportAs validates and stores a gap for an authenticated principal.
+// ReportAs validates and stores a gap for an authenticated principal. It
+// applies the gates of Service.ReportAs: the principal's workspace must be the
+// report's, a report holding a secret is refused with ErrSecret, and personal
+// data is redacted before the gap is stored.
 func (m *Memory) ReportAs(_ context.Context, report domain.GapReport, agentID string, principal auth.Principal) (domain.Gap, error) {
 	if err := domain.ValidateReport(report); err != nil {
 		return domain.Gap{}, err
 	}
-	if report.TraceRef != nil {
+	if principal.WorkspaceID != report.WorkspaceID || report.TraceRef != nil {
 		return domain.Gap{}, traces.ErrNotFound
 	}
 	agentID, err := AgentKey(principal, agentID)
 	if err != nil {
 		return domain.Gap{}, err
 	}
+	if len(scanReport(report)) > 0 {
+		return domain.Gap{}, ErrSecret
+	}
+	report, _ = redactReport(report)
 	gap := domain.Gap{
 		ID:               uuid.NewString(),
 		State:            "new",

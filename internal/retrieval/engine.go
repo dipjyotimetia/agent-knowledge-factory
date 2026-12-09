@@ -147,9 +147,20 @@ func less(a, b section) bool {
 	return a.hit.Ordinal < b.hit.Ordinal
 }
 
+// rankRequest is what Search and Context pass to rank, named so that the
+// adjacent strings cannot be transposed at a call site.
+type rankRequest struct {
+	Query   string
+	Types   []string
+	Domain  string
+	Task    string
+	Session string
+}
+
 // rank is the shared ranking of Search and Context. The same code runs for a
 // candidate, a pinned baseline and the active release.
-func (e Engine) rank(ctx context.Context, src Source, query string, types []string, domain, task, session string) (ranking, error) {
+func (e Engine) rank(ctx context.Context, src Source, req rankRequest) (ranking, error) {
+	query, types, domain, task, session := req.Query, req.Types, req.Domain, req.Task, req.Session
 	cfg := e.config()
 	ts := terms(query)
 	syms := symbols(query)
@@ -251,7 +262,7 @@ func (e Engine) Search(ctx context.Context, src Source, req SearchRequest) (Sear
 	if req.Type != "" {
 		types = []string{req.Type}
 	}
-	r, err := e.rank(ctx, src, req.Query, types, req.Domain, req.TaskKind, req.ReleaseSessionID)
+	r, err := e.rank(ctx, src, rankRequest{Query: req.Query, Types: types, Domain: req.Domain, Task: req.TaskKind, Session: req.ReleaseSessionID})
 	if err != nil {
 		return SearchResponse{}, fmt.Errorf("rank search: %w", err)
 	}

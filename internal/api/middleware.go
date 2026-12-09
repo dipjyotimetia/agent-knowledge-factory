@@ -101,16 +101,8 @@ func requestID(next http.Handler) http.Handler {
 		info := &routeInfo{}
 		ctx := context.WithValue(r.Context(), routeContextKey{}, info)
 		ctx = context.WithValue(ctx, requestIDContextKey{}, id)
-		ctx = context.WithValue(ctx, loggerContextKey{}, logFrom(ctx).With("request_id", id))
 		next.ServeHTTP(w, r.WithContext(ctx))
 	})
-}
-
-func logFrom(ctx context.Context) *slog.Logger {
-	if log, ok := ctx.Value(loggerContextKey{}).(*slog.Logger); ok && log != nil {
-		return log
-	}
-	return slog.Default()
 }
 
 type requestIDContextKey struct{}
@@ -122,8 +114,6 @@ func (s *Server) logError(r *http.Request, msg string, err error) {
 	id, _ := r.Context().Value(requestIDContextKey{}).(string)
 	s.log.Error(msg, "err", err, "request_id", id)
 }
-
-type loggerContextKey struct{}
 
 func accessLog(log *slog.Logger, next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

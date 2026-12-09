@@ -3,6 +3,7 @@ package sharepoint
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/url"
@@ -85,12 +86,14 @@ type permission struct {
 	Link                  *json.RawMessage `json:"link"`
 }
 
-// authorize fetches a token when the cached one is missing or expired. The
-// lock is held across the request so concurrent callers fetch one token.
+// authorize fetches a token when the cached one is missing or expired.
+// tokenMu is held across the request so concurrent callers fetch one token;
+// mu is taken only to read and store it, so readers of the site, drive set
+// and download clients do not wait on the token endpoint.
 func (c *Connector) authorize(ctx context.Context) error {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	if c.token != "" && c.now().Before(c.exp) {
+	c.tokenMu.Lock()
+	defer c.tokenMu.Unlock()
+	if c.tokenValid() {
 		return nil
 	}
 	form, err := c.tokenForm()
@@ -105,6 +108,11 @@ func (c *Connector) authorize(ctx context.Context) error {
 	if err != nil {
 		return graphErr(0, err)
 	}
+	if resp.Status == http.StatusBadRequest {
+		// The login host answers a wrong tenant, client or assertion with
+		// 400. That is a configuration or credential error, not an outage.
+		return fmt.Errorf("%w: token request refused", ingestion.ErrUnauthorized)
+	}
 	if resp.Status != http.StatusOK {
 		return graphErr(resp.Status, nil)
 	}
@@ -115,10 +123,30 @@ func (c *Connector) authorize(ctx context.Context) error {
 	if err := json.Unmarshal(resp.Body, &tok); err != nil || tok.AccessToken == "" {
 		return ingestion.ErrUnauthorized
 	}
-	c.token = tok.AccessToken
 	ttl := max(time.Duration(tok.ExpiresIn)*time.Second, time.Minute)
+	c.mu.Lock()
+	c.token = tok.AccessToken
 	c.exp = c.now().Add(ttl - 30*time.Second)
+	c.mu.Unlock()
 	return nil
+}
+
+// tokenValid reports whether the cached token is set and not expired.
+func (c *Connector) tokenValid() bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.token != "" && c.now().Before(c.exp)
+}
+
+// dropToken forgets token if it is still the cached one, so the next
+// authorize fetches a new one. Graph answered 401 to it: it was revoked or
+// expired early.
+func (c *Connector) dropToken(token string) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if token != "" && c.token == token {
+		c.token, c.exp = "", time.Time{}
+	}
 }
 
 // loginHosts maps each Microsoft Graph host to the login authority of its
@@ -263,9 +291,14 @@ func (c *Connector) get(ctx context.Context, link string) ([]byte, int, error) {
 	if err != nil {
 		return nil, 0, fmt.Errorf("%w: url", ingestion.ErrNotAllowlisted)
 	}
-	resp, err := c.http.Do(ctx, safehttp.Request{URL: u, Bearer: c.bearer()})
+	bearer := c.bearer()
+	resp, err := c.http.Do(ctx, safehttp.Request{URL: u, Bearer: bearer})
 	if err != nil {
 		return nil, 0, err
+	}
+	if resp.Status == http.StatusUnauthorized {
+		// The request still fails; the next call refetches the token.
+		c.dropToken(bearer)
 	}
 	return resp.Body, resp.Status, nil
 }
@@ -282,6 +315,15 @@ func (c *Connector) allowLink(link string) error {
 	return nil
 }
 
+// errDrivesUnknown means a drive item was named before this connector listed
+// the site's drives and no drive ids are configured, so there is nothing to
+// check the drive against yet. checkLocation lists the drives and retries.
+var errDrivesUnknown = errors.New("sharepoint drive set not loaded")
+
+// allowLocation checks a location against the configured scope without a
+// network call. A drive item must be in the listed drive set (once listed)
+// and in DriveIDs (when set); a site page must be on the site. Any other
+// shape is refused.
 func (c *Connector) allowLocation(location string) error {
 	if !strings.HasPrefix(location, "sharepoint://") || strings.Contains(location, "..") {
 		return ingestion.ErrNotAllowlisted
@@ -290,19 +332,52 @@ func (c *Connector) allowLocation(location string) error {
 	drives, site := c.drives, c.siteID
 	c.mu.Unlock()
 	if drive, _, err := parseItem(location); err == nil {
-		if len(drives) > 0 && !drives[drive] {
+		if drives != nil && !drives[drive] {
 			return ingestion.ErrNotAllowlisted
 		}
 		if len(c.cfg.DriveIDs) > 0 && !slices.Contains(c.cfg.DriveIDs, drive) {
 			return ingestion.ErrNotAllowlisted
 		}
+		if drives == nil && len(c.cfg.DriveIDs) == 0 {
+			return errDrivesUnknown
+		}
 		return nil
+	}
+	if !strings.Contains(location, "/pages/") {
+		return ingestion.ErrNotAllowlisted
 	}
 	if site == "" {
 		site = c.cfg.SiteHost
 	}
-	if strings.Contains(location, "/pages/") && site != "" && !strings.Contains(location, "/"+site+"/") {
+	if site != "" && !strings.Contains(location, "/"+site+"/") {
 		return ingestion.ErrNotAllowlisted
+	}
+	return nil
+}
+
+// checkLocation is allowLocation, listing the site's drives first when a
+// drive item is named before any listing. The answer does not depend on
+// whether Discover ran on this connector.
+func (c *Connector) checkLocation(ctx context.Context, location string) error {
+	err := c.allowLocation(location)
+	if !errors.Is(err, errDrivesUnknown) {
+		return err
+	}
+	if err := c.authorize(ctx); err != nil {
+		return err
+	}
+	site, err := c.resolveSite(ctx)
+	if err != nil {
+		return err
+	}
+	if _, err := c.listDrives(ctx, site); err != nil {
+		return err
+	}
+	if err := c.allowLocation(location); err != nil {
+		if errors.Is(err, errDrivesUnknown) {
+			return ingestion.ErrNotAllowlisted
+		}
+		return err
 	}
 	return nil
 }
