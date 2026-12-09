@@ -438,3 +438,50 @@ func TestTermErasureIgnoresAttributeNames(t *testing.T) {
 		t.Fatalf("value not matched: %v", rep.Counts)
 	}
 }
+
+// Claims derived from knowledge are deleted (a governance scan rebuilds them),
+// and other derived rows that hold the term are counted as review records.
+func TestTermErasureDeletesClaimsAndCountsDerivedRows(t *testing.T) {
+	r := setup(t)
+	ctx := t.Context()
+	receipt, release := uuid.NewString(), uuid.NewString()
+	r.exec(t, `INSERT INTO publication_receipts(workspace_id,candidate_id,lease_token,baseline_sha,generation,git_sha,tree_digest,policy_digest,dataset_digest,evaluator_digest,outcome,reason,results)
+		VALUES($1,$2,1,'',0,repeat('a',40),'tree','policy','dataset','eval','passed','validated','{}')`, receipt)
+	r.exec(t, `INSERT INTO knowledge_releases(workspace_id,id,repository,git_sha,tree_digest,policy_digest,dataset_digest,receipt_id)
+		VALUES($1,$2,'o/r',repeat('a',40),'tree','policy','dataset',$3)`, release, receipt)
+	claim := `INSERT INTO knowledge_claims(workspace_id,release_id,id,knowledge_uri,identity_key,entity,predicate,normalized_value,origin,content_digest,policy_version)
+		VALUES($1,$2,gen_random_uuid(),'okf://x',repeat('1',64),$3,'owner',$4,'pattern',repeat('2',64),'p1')`
+	r.exec(t, claim, release, "escalation desk", "Jane Q. Example")
+	r.exec(t, claim, release, "jane q. example", "on call")
+	r.exec(t, claim, release, "escalation desk", "the duty manager")
+	r.exec(t, `INSERT INTO claim_conflicts(workspace_id,id,signature,identity_key,entity,predicate,status,resolution,reason_code,claim_ids,knowledge_uris,policy_version,first_release_id,last_release_id)
+		VALUES($1,gen_random_uuid(),repeat('3',64),repeat('1',64),'Jane Q. Example','owner','open','escalated','no-precedence',
+		ARRAY[gen_random_uuid(),gen_random_uuid()],ARRAY['okf://x'],'p1',$2,$2)`, release)
+	candidate := uuid.NewString()
+	r.exec(t, `INSERT INTO learning_candidates(workspace_id,id,detector_version,kind,signature,family,task_kind,failure_class,entity,observed_release,
+		window_start,first_seen,last_seen,severity,status)
+		VALUES($1,$2,1,'human-correction',repeat('4',64),repeat('5',64),'support','corrected','Jane Q. Example','unknown',now(),now(),now(),'low','observed')`, candidate)
+	r.exec(t, `INSERT INTO procedure_candidates(workspace_id,candidate_id,signature,task_kind,scope,entities,steps,first_run_at,last_run_at)
+		VALUES($1,$2,repeat('6',64),'support','team',ARRAY['other'],'["call Jane Q. Example"]'::jsonb,now(),now())`, candidate)
+	feedback := uuid.NewString()
+	r.exec(t, `INSERT INTO feedback(id,workspace_id,knowledge_uri,revision,observation,source_event_id,observation_digest,channel)
+		VALUES ($2,$1,'okf://x','r','',gen_random_uuid()::text,repeat('c',64),'http')`, feedback)
+	r.exec(t, `INSERT INTO feedback_classifications(workspace_id,feedback_id,seq,kind,scope,scope_id,valid_from,authority,confidence_reason,status,classifier,classifier_version,note)
+		VALUES($1,$2,1,'unknown','workspace',$1,now(),'unverified','none','new','deterministic','v1','asked jane q. example')`, feedback)
+
+	rep, err := erasure.Apply(ctx, r.op, r.ws, erasure.Request{Term: subject, Reason: "data-subject-request", Actor: "ops"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rep.Counts["knowledge_claims"] != 2 || r.count(t, `SELECT count(*) FROM knowledge_claims WHERE workspace_id=$1`) != 1 {
+		t.Fatalf("claims: counts=%v", rep.Counts)
+	}
+	for _, table := range []string{"claim_conflicts", "learning_candidates", "procedure_candidates", "feedback_classifications"} {
+		if rep.ReviewRecords[table] != 1 {
+			t.Fatalf("review records = %v (missing %s)", rep.ReviewRecords, table)
+		}
+	}
+	if rep.Notice != "" {
+		t.Fatalf("notice without an active quoting item: %q", rep.Notice)
+	}
+}

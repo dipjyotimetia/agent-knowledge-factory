@@ -151,7 +151,8 @@ func printErasure(out io.Writer, rep erasure.Report) {
 	for _, k := range keys {
 		fmt.Fprintf(out, "removed %s %d\n", k, rep.Counts[k])
 	}
-	for _, k := range []string{"proposals", "gap_reports", "curator_decisions"} {
+	for _, k := range []string{"proposals", "gap_reports", "curator_decisions", "claim_conflicts", "learning_candidates",
+		"procedure_candidates", "feedback_classifications"} {
 		if n := rep.ReviewRecords[k]; n > 0 {
 			fmt.Fprintf(out, "review-record %s %d (kept; decide manually)\n", k, n)
 		}
@@ -167,6 +168,9 @@ func printErasure(out io.Writer, rep erasure.Report) {
 			state = "active"
 		}
 		fmt.Fprintf(out, "  %s %s %s (%s)\n", q.GitSHA, q.Path, q.URI, state)
+	}
+	if rep.Notice != "" {
+		fmt.Fprintf(out, "notice: %s\n", rep.Notice)
 	}
 	fmt.Fprintln(out, "Open a pull request that removes the content; if it must leave Git history, follow docs/runbooks/erasure.md.")
 }

@@ -13,7 +13,7 @@ One transaction:
 | Target | Effect |
 |---|---|
 | source object | Revokes the object through the source revocation path (links revoked for every release, object recorded as revoked, generation advanced, snapshot bodies purged, gap provenance resting on them rejected). Deletes embeddings of sections of items that cite it and curator payloads of attempts that used its snapshots. |
-| term | Empties snapshot bodies that contain it (purge receipt `erasure`), deletes query logs, traces and curator payloads that contain it, removes feedback text that contains it, clears the correction text and attributes of experience events that contain it (the event itself is kept; only the operator role may change it), reduces the run summaries of those runs again from the scrubbed events (start attributes become `unknown`, the check reference is removed and the outcome falls back to the agent-reported one), scrubs the same summary columns in place for a run whose events are already gone, deletes embeddings of sections that contain it. |
+| term | Empties snapshot bodies that contain it (purge receipt `erasure`), deletes query logs, traces and curator payloads that contain it, removes feedback text that contains it, clears the correction text and attributes of experience events that contain it (the event itself is kept; only the operator role may change it), reduces the run summaries of those runs again from the scrubbed events (start attributes become `unknown`, the check reference is removed and the outcome falls back to the agent-reported one), scrubs the same summary columns in place for a run whose events are already gone, deletes embeddings of sections that contain it, deletes knowledge claims whose entity or value contains it (a governance scan rebuilds claims from served knowledge). |
 
 Matching is case-insensitive substring matching on the stored text (JSON text for
 curator payloads and traces). Experience event attributes are matched on their
@@ -32,9 +32,27 @@ The digest lets someone who already knows the value confirm it was erased; a
 short or guessable value can be confirmed by brute force, so treat the ledger as
 confidential.
 
-Review records (proposals, gap reports, curator decisions) that contain a term are
-counted in the report and kept: they are the review history. Decide on them
-separately.
+Review records and derived rows that contain a term are counted in the report
+and kept: proposals, gap reports, curator decisions, claim conflicts (entity),
+learning candidates (entity, dismissal note), procedure candidates (steps,
+entities) and feedback classification notes. They are the review history.
+Decide on them separately.
+
+### Search keeps serving quoted text until Git changes
+
+Term erasure does not withdraw or change a knowledge item that quotes the term.
+Search serves the approved Git content, so lexical search, context bundles and
+`get` keep returning that text until a pull request that removes it is merged
+and published (the report prints a `notice:` line when an item in the active
+release still quotes the term). If the text must stop being served at once,
+also withdraw the item (`kfactory knowledge withdraw`, see
+[knowledge lifecycle](knowledge-lifecycle.md)).
+
+The vectors of the quoting sections are deleted and are not recreated: the
+erased section digests stay in the ledger (`targets.embeddings`) and the
+re-embed pass never offers a digest the ledger names to an embedding provider
+again, for either kind of erasure. Once the rewritten content is published its
+new sections have new digests and are embedded normally.
 
 ## Run it
 
