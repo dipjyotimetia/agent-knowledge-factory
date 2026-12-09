@@ -46,7 +46,9 @@ kfactory publication rollback --sha <good-sha> --reason bad-release \
   --expected-generation <n> --yes --config <config>
 ```
 
-Add `--quarantine-previous` to quarantine the release you are leaving.
+Add `--quarantine-previous` to quarantine the release you are leaving. The quarantine covers what that release changed against the release installed
+before it, as `quarantine` does, so rolling back over several releases does not
+deny the valid releases in between.
 
 Rollback holds first, then revalidates the target against the current policy
 before it serves it. The target must be a release this workspace installed
@@ -73,7 +75,8 @@ kfactory publication quarantine --sha <bad-sha> --reason incident \
 ```
 
 The quarantine is permanent until cleared. Any later tree that still contains
-the invalid content is rejected with `quarantined-change`. A tree that removed
+the invalid content, at any path, is rejected with `quarantined-change`: moving
+the file does not get it past the quarantine. A tree that removed
 the content is evaluated normally. If the command output shows
 `active-applicability unknown`, the forge was unreachable: the workspace is held
 and the pointer is kept. Retry `status` and, if the active release carries the

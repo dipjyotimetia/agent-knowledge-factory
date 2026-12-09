@@ -165,6 +165,7 @@ CREATE TABLE knowledge_withdrawals (
 );
 CREATE UNIQUE INDEX knowledge_withdrawals_active ON knowledge_withdrawals (workspace_id, knowledge_uri) WHERE active;
 CREATE INDEX knowledge_withdrawals_uri ON knowledge_withdrawals (workspace_id, knowledge_uri, withdrawn_at);
+CREATE INDEX knowledge_withdrawals_digest ON knowledge_withdrawals (workspace_id, content_digest) WHERE content_digest <> '';
 
 CREATE FUNCTION knowledge_withdrawals_guard() RETURNS trigger
 LANGUAGE plpgsql AS $$
@@ -262,17 +263,22 @@ END $$;
 
 -- Whether an operator withdrawal denies the URI. strict is false only for a
 -- private candidate read, where an unchanged withdrawn text stays denied and a
--- changed text can be read so the remediation can be evaluated. A lifted
--- withdrawal still denies the exact text it was raised against, in every read:
--- a rollback to an older release or a commit that restores the text does not
--- serve it again.
+-- changed text can be read so the remediation can be evaluated. Active or
+-- lifted, a withdrawal denies the exact text it was raised against in every
+-- read and at any URI: a rollback to an older release, a commit that restores
+-- the text, a rename or a new URI prefix does not serve it again. The digest
+-- is computed only when the workspace has a withdrawal that carries one.
 CREATE FUNCTION knowledge_withdrawn(ws text, uri text, title text, description text, body text, strict boolean) RETURNS boolean
 LANGUAGE sql STABLE AS $$
     SELECT EXISTS (
         SELECT 1 FROM knowledge_withdrawals w
         WHERE w.workspace_id = ws AND w.knowledge_uri = uri
-          AND ((w.active AND (strict OR w.content_digest = ''))
-               OR (w.content_digest <> '' AND w.content_digest = knowledge_content_digest(title, description, body))))
+          AND w.active AND (strict OR w.content_digest = ''))
+      OR (EXISTS (SELECT 1 FROM knowledge_withdrawals w WHERE w.workspace_id = ws AND w.content_digest <> '')
+          AND EXISTS (
+            SELECT 1 FROM knowledge_withdrawals w
+            WHERE w.workspace_id = ws AND w.content_digest <> ''
+              AND w.content_digest = knowledge_content_digest(title, description, body)))
 $$;
 
 -- ===========================================================================

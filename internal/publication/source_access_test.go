@@ -469,3 +469,44 @@ func Test31EReleaseWithoutManifestFailsClosedAtRevocation(t *testing.T) {
 		t.Fatalf("alpha with retrieval disabled: %v", err)
 	}
 }
+
+// A skill that cites a source is linked to it and gated on it like a concept:
+// revoking the source withdraws the skill, and unrelated knowledge stays served.
+func TestSkillCitingRevokedSourceIsWithdrawn(t *testing.T) {
+	const skill = "---\nname: policy-steps\ndescription: Use when applying the pipeline protocol marker.\nsources:\n  - resource: " + policyLoc + "?revision=" +
+		"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\n---\n\n# Policy steps\n\n1. Check the pipeline protocol marker.\n"
+	f := sourceFixtureWith(t, map[string]string{"skills/policy-steps/SKILL.md": skill})
+	const uri = "kb://release/skills/policy-steps"
+	if err := f.get(uri); err != nil {
+		t.Fatalf("skill before revocation: %v", err)
+	}
+	links, err := f.store().LinksFor(t.Context(), f.baseline(t).ReleaseID, uri)
+	if err != nil || len(links) != 1 || links[0].SourceID != "policy" || links[0].Location != policyLoc {
+		t.Fatalf("skill links %+v %v", links, err)
+	}
+	f.revoke(t, sources.RevokeRequest{SourceID: "policy", Kind: sources.KindSourceDenied, Reason: "provider-denied", Actor: "source-sync", Purge: true})
+	if err := f.get(uri); !errors.Is(err, index.ErrNotFound) {
+		t.Fatalf("skill citing a revoked source is still served: %v", err)
+	}
+	if err := f.get("kb://release/beta"); err != nil {
+		t.Fatalf("unrelated knowledge: %v", err)
+	}
+	// A new candidate whose skill cites the revoked source is refused.
+	files := f.forge.Files()
+	files["skills/policy-steps/SKILL.md"] = strings.Replace(skill, "1. Check", "1. Verify", 1)
+	if _, err := f.svc.EvaluateCandidate(t.Context(), "", f.baseline(t).SHA, files); !errors.Is(err, ErrRejected) {
+		t.Fatalf("a skill citing a revoked source passed the gate: %v", err)
+	}
+}
+
+// A skill that cites a source with no registered evidence is refused at the
+// gate, as a concept would be.
+func TestSkillCitingUnknownSourceIsRejected(t *testing.T) {
+	f := newControlFixture(t)
+	files := f.forge.Files()
+	files["skills/stray/SKILL.md"] = "---\nname: stray\ndescription: Use when testing.\nsources:\n  - https://unregistered.example/doc\n---\n\n# Stray\n\n1. Do it.\n"
+	receipt, err := f.svc.EvaluateCandidate(t.Context(), "", f.base.SHA, files)
+	if !errors.Is(err, ErrRejected) || receipt.Reason != "source-access" {
+		t.Fatalf("reason %q err %v", receipt.Reason, err)
+	}
+}

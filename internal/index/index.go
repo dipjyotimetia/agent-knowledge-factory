@@ -14,6 +14,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"testing"
 	"time"
 	"unicode/utf8"
 
@@ -78,8 +79,14 @@ func New(db *postgres.DB) *Service {
 	return &Service{DB: db, Now: time.Now, counts: newCountCache()}
 }
 
-// NewFixture permits direct pointer writes for isolated local fixtures.
+// NewFixture permits direct pointer writes for isolated local fixtures. Those
+// writes skip the publication hold and generation checks, so it refuses to
+// run outside a test binary: production moves the pointer only through
+// internal/publication.
 func NewFixture(db *postgres.DB) *Service {
+	if !testing.Testing() {
+		panic("index: NewFixture is for tests only")
+	}
 	svc := New(db)
 	svc.fixture = true
 	return svc
@@ -793,7 +800,9 @@ func documents(bundle *okf.Bundle, loaded []*skills.Skill, now time.Time, pol da
 			TrustTier:   "unverified",
 			Approved:    approved,
 			Headings:    "Procedure",
-			Metadata:    map[string]any{"license": skill.License, "metadata": skill.Metadata},
+			// A skill's cited sources are linked and gated like a concept's,
+			// so a revoked or erased source withdraws the skill too.
+			Metadata: map[string]any{"license": skill.License, "metadata": skill.Metadata, "sources": skills.SourceResources(skill)},
 		})
 	}
 	return docs

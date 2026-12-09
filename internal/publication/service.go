@@ -20,6 +20,7 @@ import (
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/evaluations"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/index"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/knowledge/dataaccess"
+	"github.com/dipjyotimetia/agent-knowledge-factory/internal/knowledge/importer"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/knowledge/lifecycle"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/knowledge/okf"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/knowledge/skills"
@@ -230,6 +231,37 @@ func (s *Service) evaluate(ctx context.Context, op operation, proposal string, b
 	if err != nil || !bundle.Conformant() {
 		return reject("invalid-bundle")
 	}
+	loaded, err := skills.LoadTree(root)
+	if err != nil {
+		return reject("invalid-bundle")
+	}
+	if base.ReleaseID != "" && base.SHA != "" && !s.allowURIPrefixChange() {
+		previous, err := s.Forge.Tree(ctx, base.SHA)
+		if err != nil {
+			return receipt, err
+		}
+		// index.md is outside the merge-evidence check, so the prefix is
+		// pinned here: a new prefix gives every item a new URI.
+		if curator.URIPrefix(previous) != curator.URIPrefix(files) {
+			return reject("uri-prefix-changed")
+		}
+	}
+	// Every item that cites a source, concept or skill, is gated on it: a
+	// mined skill quotes its source as a concept does.
+	cited := make([][]string, 0, len(bundle.Concepts)+len(loaded))
+	for _, doc := range bundle.Concepts {
+		// An ignored entry (no resource) is kept: it is never allowed, so
+		// it rejects the candidate as source-access, as it always has.
+		list := make([]string, 0, len(doc.Sources))
+		for _, source := range doc.Sources {
+			list = append(list, source.Resource)
+		}
+		cited = append(cited, list)
+	}
+	conceptCount := len(cited)
+	for _, sk := range loaded {
+		cited = append(cited, skills.SourceResources(sk))
+	}
 	evidence, err := s.Sources(ctx)
 	if err != nil {
 		return receipt, err
@@ -243,10 +275,10 @@ func (s *Service) evaluate(ctx context.Context, op operation, proposal string, b
 	}
 	if s.EnforceSources {
 		var resources []string
-		for _, doc := range bundle.Concepts {
-			for _, source := range doc.Sources {
-				if !source.Ignored && source.Resource != "" {
-					resources = append(resources, source.Resource)
+		for _, list := range cited {
+			for _, resource := range list {
+				if resource != "" {
+					resources = append(resources, resource)
 				}
 			}
 		}
@@ -280,19 +312,26 @@ func (s *Service) evaluate(ctx context.Context, op operation, proposal string, b
 	if base.ReleaseID == "" && !hasAuthority {
 		return reject("claim-evidence")
 	}
-	for _, doc := range bundle.Concepts {
+	for i, list := range cited {
 		grounded := false
-		for _, source := range doc.Sources {
-			if !allowed[source.Resource] {
+		for _, resource := range list {
+			if !allowed[resource] {
 				return reject("source-access")
 			}
-			grounded = grounded || authoritative[source.Resource]
+			grounded = grounded || authoritative[resource]
 		}
-		if base.ReleaseID == "" && !grounded {
+		// At bootstrap every concept must be grounded. A skill that cites
+		// sources must cite an authoritative one; a skill that cites none is
+		// procedure text with no source to ground it, as before.
+		// An ADR 0021 import draft is not served, so it needs no grounding
+		// until a reviewed change promotes it to stable.
+		isSkill := i >= conceptCount
+		exempt := (isSkill && len(list) == 0) || (!isSkill && importDraft(bundle.Concepts[i]))
+		if base.ReleaseID == "" && !grounded && !exempt {
 			return reject("claim-evidence")
 		}
 	}
-	reason, err = s.checkLifecycle(ctx, bundle, root, base, authoritative)
+	reason, err = s.checkLifecycle(ctx, bundle, loaded, base, authoritative)
 	if err != nil {
 		return receipt, err
 	}
@@ -399,6 +438,18 @@ func (s *Service) evaluate(ctx context.Context, op operation, proposal string, b
 	}
 	keep = op.retain || (op.id != "" && op.trigger != "pr-head")
 	return receipt, nil
+}
+
+// importDraft reports whether a concept is an ADR 0021 bulk-import draft:
+// status draft with the importer's provenance block. A draft is never served,
+// so the release gate does not require it to be grounded. Promoting it to
+// stable is a change like any other and must be grounded then.
+func importDraft(c okf.Concept) bool {
+	if c.Status != importer.Status || c.StatusUnknown {
+		return false
+	}
+	_, ok := c.Extensions[importer.KeyImport].(map[string]any)
+	return ok
 }
 
 // recordPublishEval stores the gate result for this publish. The proposal
@@ -595,8 +646,12 @@ func (s *Service) Process(ctx context.Context) (bool, error) {
 	cancel()
 	ctx, cancelFinish := context.WithTimeout(context.WithoutCancel(ctx), finishTimeout)
 	defer cancelFinish()
-	if err == nil {
+	switch {
+	case err == nil:
 		telemetry.PublicationOperations.Inc(op.trigger, "promoted")
+		return true, nil
+	case errors.Is(err, errSuperseded):
+		telemetry.PublicationOperations.Inc(op.trigger, "superseded")
 		return true, nil
 	}
 	state, reason, result := "queued", "transient-error", "retry"
@@ -636,6 +691,18 @@ func (s *Service) Process(ctx context.Context) (bool, error) {
 	return true, err
 }
 
+// errSuperseded is returned by process when the operation finished as
+// superseded (nothing to promote), so the metric does not count it promoted.
+var errSuperseded = errors.New("publication operation superseded")
+
+// supersede finishes the operation as superseded and reports it.
+func (s *Service) supersede(ctx context.Context, op operation, reason string) error {
+	if err := s.finish(ctx, op, "superseded", reason); err != nil {
+		return err
+	}
+	return errSuperseded
+}
+
 func (s *Service) process(ctx context.Context, op operation) error {
 	head, err := s.head(ctx)
 	if err != nil {
@@ -655,7 +722,7 @@ func (s *Service) process(ctx context.Context, op operation) error {
 			return err
 		}
 		if pr.State != "open" {
-			return s.finish(ctx, op, "superseded", "PR already closed")
+			return s.supersede(ctx, op, "PR already closed")
 		}
 		files, err := s.Forge.Tree(ctx, pr.HeadSHA)
 		if err != nil {
@@ -664,7 +731,7 @@ func (s *Service) process(ctx context.Context, op operation) error {
 		if _, err = s.evaluate(ctx, op, op.proposal, base, pr.HeadSHA, files); err != nil {
 			return err
 		}
-		return s.finish(ctx, op, "superseded", "revised PR validated")
+		return s.supersede(ctx, op, "revised PR validated")
 	}
 	if base.ReleaseID != "" && base.SHA != "" {
 		ancestor, err := s.Forge.IsAncestor(ctx, base.SHA, head)
@@ -696,7 +763,7 @@ func (s *Service) process(ctx context.Context, op operation) error {
 						return err
 					}
 				}
-				return s.finish(ctx, op, "superseded", "release already current")
+				return s.supersede(ctx, op, "release already current")
 			}
 		}
 	}
@@ -835,7 +902,7 @@ func (s *Service) checkContracts(ctx context.Context, bundle *okf.Bundle) (strin
 // baseline release does not have) must also have an owner, and a declared claim
 // must cite a registered authoritative source. A legacy item is not rejected for
 // lacking metadata: a reviewed pull request migrates it.
-func (s *Service) checkLifecycle(ctx context.Context, bundle *okf.Bundle, root string, base Baseline, authoritative map[string]bool) (string, error) {
+func (s *Service) checkLifecycle(ctx context.Context, bundle *okf.Bundle, loaded []*skills.Skill, base Baseline, authoritative map[string]bool) (string, error) {
 	var existing map[string]string
 	if s.Lifecycle.Configured && base.SHA != "" {
 		tree, err := s.Forge.Tree(ctx, base.SHA)
@@ -843,10 +910,6 @@ func (s *Service) checkLifecycle(ctx context.Context, bundle *okf.Bundle, root s
 			return "", err
 		}
 		existing = tree
-	}
-	loaded, err := skills.LoadTree(root)
-	if err != nil {
-		return "invalid-bundle", nil
 	}
 	// A skill that declares itself mined (KF-30) must also pass the procedure
 	// rules, whoever proposed it: no scripts or tool grants, use conditions,

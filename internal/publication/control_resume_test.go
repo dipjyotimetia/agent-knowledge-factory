@@ -313,3 +313,58 @@ func Test25EBootstrapResumeInstallsFirstVerifiedRelease(t *testing.T) {
 		t.Fatalf("status after bootstrap %+v %v", after, err)
 	}
 }
+
+// Quarantined content is denied by its digest at any path: a fix-forward that
+// moves the invalid file unchanged is still refused.
+func TestQuarantinedContentIsDeniedAfterARename(t *testing.T) {
+	f := newControlFixture(t)
+	ctx := t.Context()
+	held, _ := f.rolledBack(t)
+	f.commit(func(files map[string]string) {
+		files["alpha-moved.md"] = files["alpha.md"]
+		delete(files, "alpha.md")
+	})
+	res, err := f.control.Resume(ctx, f.req(held.Generation, "remediation-reviewed", ""))
+	if !errors.Is(err, ErrResumeRejected) || res.Outcome != "quarantined-change" {
+		t.Fatalf("moved invalid content: %+v %v", res, err)
+	}
+}
+
+// A rollback over two releases that quarantines the previous one denies only
+// what that release introduced: a fix-forward that reverts it and keeps the
+// good intermediate release's change resumes.
+func TestRollbackQuarantinePreviousAcrossTwoReleases(t *testing.T) {
+	f := newControlFixture(t)
+	ctx := t.Context()
+	f.publish(t, blueAlpha)      // R2, good
+	r3 := f.publish(t, blueBeta) // R3, bad
+	req := f.req(r3.Generation, "bad-release", f.base.SHA)
+	req.QuarantinePrevious = true
+	if _, err := f.control.Rollback(ctx, req); err != nil {
+		t.Fatal(err)
+	}
+	held := f.baseline(t)
+	var raw string
+	if err := f.svc.DB.WithWorkspace(ctx, f.svc.Workspace, func(ctx context.Context, tx pgx.Tx) error {
+		return tx.QueryRow(ctx, `SELECT coalesce(invalid_digests::text,'') FROM release_quarantines WHERE workspace_id=$1 AND git_sha=$2`, f.svc.Workspace, r3.SHA).Scan(&raw)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(raw, "beta.md") || strings.Contains(raw, "alpha.md") {
+		t.Fatalf("quarantined digests %s", raw)
+	}
+	// Revert R3 only: alpha keeps R2's valid change.
+	head := f.commit(func(files map[string]string) {
+		files["beta.md"] = strings.ReplaceAll(files["beta.md"], "`blue`", "`teal`")
+	})
+	res, err := f.control.Resume(ctx, f.req(held.Generation, "remediation-reviewed", ""))
+	if err != nil || res.OperationID == "" {
+		t.Fatalf("resume: %+v %v", res, err)
+	}
+	if done, err := f.restart(t).Process(ctx); !done || err != nil {
+		t.Fatalf("worker: %t %v", done, err)
+	}
+	if final := f.baseline(t); final.SHA != head {
+		t.Fatalf("final %+v, want %s", final, head)
+	}
+}

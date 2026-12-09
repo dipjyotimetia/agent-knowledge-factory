@@ -715,3 +715,38 @@ func Test35ERollbackWithdrawsExecutionProofWithoutResettingTheGap(t *testing.T) 
 		t.Fatalf("a rollback rewrote the gap: %s %s", state, proof)
 	}
 }
+
+// Execution proof reads the receipt that installed the release now, as
+// reconciliation does, not the release row's first receipt: after a
+// re-promotion under another receipt, the old comparison proves nothing.
+func TestExecutionProofReadsTheActiveReceipt(t *testing.T) {
+	f := newExecFx(t, "near", true)
+	ctx := t.Context()
+	fx := f.fix(t, "exec-dedupe-key")
+	release := f.release(t, fx)
+	proof := func() replay.Proof {
+		t.Helper()
+		var p replay.Proof
+		if err := f.svc.DB.WithWorkspace(ctx, f.svc.Workspace, func(ctx context.Context, tx pgx.Tx) error {
+			var err error
+			p, err = f.svc.executionProofTx(ctx, tx, release, fx.gap)
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
+		return p
+	}
+	if p := proof(); !p.Proven {
+		t.Fatalf("proof under the installing receipt: %+v", p)
+	}
+	// A later receipt for the same release, with no comparison of its own.
+	other := uuid.NewString()
+	f.tamper(t, `INSERT INTO publication_receipts(workspace_id,candidate_id,lease_token,baseline_sha,generation,git_sha,tree_digest,policy_digest,dataset_digest,evaluator_digest,outcome,reason,results)
+		SELECT workspace_id,$2::uuid,lease_token,baseline_sha,generation,git_sha,tree_digest,policy_digest,dataset_digest,evaluator_digest,outcome,reason,results
+		FROM publication_receipts r WHERE r.workspace_id=$1 AND r.candidate_id=(SELECT receipt_id FROM knowledge_releases WHERE workspace_id=$1 AND id=$3::uuid)`,
+		f.svc.Workspace, other, release)
+	f.tamper(t, `UPDATE workspaces SET active_publication_receipt_id=$2::uuid WHERE id=$1`, f.svc.Workspace, other)
+	if p := proof(); p.Proven || p.Reason != "comparison-missing" {
+		t.Fatalf("proof read an older receipt: %+v", p)
+	}
+}
