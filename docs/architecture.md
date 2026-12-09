@@ -96,6 +96,18 @@ covers review parking, ambiguous pull requests and resuming the same attempt.
 
 The showcase is a harness, not a component. It adds no service, no table and no route, so [the interactive diagram](diagrams/architecture.json) does not change. It builds the production services (the SDK and remote MCP surface, the control API and its signed webhook, discovery, the investigation workflows, the bounded curator, the publication service with its retrieval and execution replay gates, retrieval and the KF-36 metrics) around one workspace per scenario on PostgreSQL under the application role. Only the forge (`publish.Memory`, whose `HumanMerge` plays the reviewer), the GitHub, Slack and Notion fakes, a fake OAuth issuer and the scripted mock model are test fixtures. See [ADR 0008](adr/0008-banking-showcase.md), the [runbook](runbooks/banking-showcase.md) and the Mermaid diagram and sequence walkthrough in [`examples/banking/README.md`](../examples/banking/README.md#architecture-of-the-showcase).
 
+## Deployment shapes
+
+The topology above is the same wherever it runs: one factoryd and one worker per workspace, PostgreSQL, Temporal and the knowledge repository. Only the packaging changes.
+
+| Shape | What runs | Where it is described |
+|---|---|---|
+| Local Compose | factoryd, factoryd-mcp, the worker, Temporal, both databases and a one-shot `factory-init`, for development only | [Local development](runbooks/local-development.md), [`deployments/compose.yaml`](../deployments/compose.yaml) |
+| Kubernetes (Helm) | A factoryd Deployment and Service, a worker Deployment, a ConfigMap and a pre-install and pre-upgrade migration Job that alone holds the installer role; optional Ingress, HPA, PDBs and Prometheus rules | [Install on Kubernetes](runbooks/install-kubernetes.md), [Kubernetes operations](runbooks/kubernetes-operations.md), [Upgrade](runbooks/upgrade.md) |
+| Serverless containers | factoryd scales with requests (it listens on `PORT`, reads `AKF_CONFIG_YAML` and probes itself with `-healthcheck`). The worker polls Temporal, so it runs only where an instance stays on with CPU allocated, never scaled to zero | [Serverless platforms](runbooks/install-serverless.md) |
+
+Temporal is external in every shape except Compose ([Temporal runbook](runbooks/temporal.md)). factoryd connects to it on first use, so a Temporal outage does not stop factoryd from starting. CI installs the chart on a kind cluster on every change (`kind-e2e`, [`deployments/kind/e2e.sh`](../deployments/kind/e2e.sh)).
+
 ## Regenerate the interactive diagram
 
 The editable [Archify candidate](diagrams/architecture.json) records the reviewed Git commit and source line ranges. When the topology changes, update the candidate and its evidence against a committed revision. From the repository root, set `ARCHIFY_CLI` to the installed `bin/archify.mjs` path and run the command with Node and Chrome or Edge available.

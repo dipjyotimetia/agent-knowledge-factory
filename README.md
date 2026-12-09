@@ -56,7 +56,7 @@ Search returns only a published release, and every new workspace starts held. Th
 6. An operator inspects the receipt and runs `kfactory publication resume` from a workstation ([publication runbook](docs/runbooks/publication.md)).
 7. An agent searches with its bearer token: `GET /v1/search?q=...`, or `knowledge.search` over MCP.
 
-For local builds and tests, the repository uses Go 1.27.4 in CI, PostgreSQL 19 with pgvector for integration tests, and golangci-lint v2.15.0 for linting. After configuring the test database as described in the runbook, run `make test`. Use `make build` to build the three binaries into `bin/`.
+For local builds and tests, the repository uses Go 1.27.4 in CI, PostgreSQL 19 with pgvector for integration tests, and golangci-lint v2.15.0 for linting. After configuring the test database as described in the runbook, run `make test`. Use `make build` to build the three binaries into `bin/`, and `make site` to render the documentation site into `site/out`.
 
 ## Banking demo
 
@@ -74,7 +74,7 @@ Two agents report stale movement-event deduplication guidance, and the second re
 
 ## Documentation
 
-The [documentation index](docs/README.md) lists every guide and runbook by area.
+The [documentation index](docs/README.md) lists every guide and runbook by area. The same documentation is published as a reading site at <https://dipjyotimetia.github.io/agent-knowledge-factory/>.
 
 - [Codebase map](docs/codebase-map.md) for one line per package, and [AGENTS.md](AGENTS.md) for contributor and agent rules.
 - [Operations guide](docs/operations-guide.md) for environment variables, workspace setup, CLI commands, and HTTP endpoints.

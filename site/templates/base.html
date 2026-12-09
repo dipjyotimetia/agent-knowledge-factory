@@ -1,0 +1,48 @@
+{{define "head"}}<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{{if eq .Page.Out "index.html"}}Agent Knowledge Factory — reviewed knowledge for coding agents{{else}}{{.Page.Title}} · Agent Knowledge Factory{{end}}</title>
+{{with .Page.Description}}<meta name="description" content="{{.}}">{{else}}<meta name="description" content="Agent Knowledge Factory: a closed-loop knowledge maintenance service. Agents retrieve approved knowledge and report gaps; a curator proposes evidence-backed edits; humans review and merge.">{{end}}
+<meta name="color-scheme" content="light dark">
+<script>
+  (function () {
+    try {
+      var t = localStorage.getItem("akf-edition");
+      if (t === "evening" || t === "morning") document.documentElement.dataset.edition = t;
+    } catch (e) {}
+  })();
+</script>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Gloock&family=IBM+Plex+Mono:ital,wght@0,400;0,500;1,400&family=Newsreader:ital,opsz,wght@0,6..72,300..700;1,6..72,300..700&display=swap">
+<link rel="stylesheet" href="{{rel .Page.Out "assets/site.css"}}">
+<link rel="icon" href="{{rel .Page.Out "assets/mark.svg"}}" type="image/svg+xml">
+<script src="{{rel .Page.Out "assets/site.js"}}" defer></script>
+</head>
+{{end}}
+
+{{define "masthead"}}
+<a class="skip" href="#main">Skip to content</a>
+<header class="masthead">
+  <a class="wordmark" href="{{rel .Page.Out "index.html"}}" aria-label="Agent Knowledge Factory, home">
+    <span class="wordmark-mark" aria-hidden="true">¶</span>
+    <span class="wordmark-text">Agent Knowledge Factory</span>
+  </a>
+  <nav class="mast-nav" aria-label="Sections">
+    {{range .Nav}}{{if .Pages}}<a href="{{rel $.Page.Out (index .Pages 0).Out}}"{{if eq .Key $.Page.Section}} aria-current="true"{{end}}>{{.Title}}</a>{{end}}{{end}}
+    <a href="{{.RepoURL}}" rel="noopener">GitHub ↗</a>
+  </nav>
+  <button class="edition" type="button" aria-label="Switch between morning and evening edition">
+    <span class="edition-morning">Morning</span><span class="edition-sep">/</span><span class="edition-evening">Evening</span>
+  </button>
+</header>
+{{end}}
+
+{{define "footer"}}
+<footer class="colophon-foot">
+  <p><span class="smallcaps">Agent Knowledge Factory</span> · Apache-2.0 · Set in Gloock, Newsreader and IBM Plex Mono.</p>
+  <p>Built from the Markdown in <a href="{{.RepoURL}}">the repository</a>. Git is the source of truth; this site is a reading copy of <code>{{.Branch}}</code>.</p>
+</footer>
+{{end}}

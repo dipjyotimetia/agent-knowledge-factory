@@ -13,6 +13,7 @@ Read **Changed** before upgrading a pre-release installation: several changes re
 - Helm: `extraEnv` (shared and per workload), `factoryd.tmp` and `worker.tmp` (`sizeLimit`, `medium`), `migrate.activeDeadlineSeconds` (600).
 - CI: `kind-e2e` installs the chart on a kind cluster and checks the API, an upgrade, a rolling restart without failed requests, SIGTERM shutdown and the serverless container contract (`deployments/kind/e2e.sh`).
 - Runbooks: [Kubernetes operations](docs/runbooks/kubernetes-operations.md) (health, scaling, rollouts, secret rotation, drains, diagnosis) and [Temporal](docs/runbooks/temporal.md) (deployment, schedules and workflows, `temporal` CLI inspection, version changes, outages).
+- Documentation site: `site/` renders the README, guides, runbooks, ADRs and project files into an editorial reading site (Gloock, Newsreader, IBM Plex Mono; morning and evening editions), deployed to GitHub Pages by `.github/workflows/pages.yml` from `main`. `make site` builds it locally and fails on a link to a missing file.
 - `sdk/go/akf`: `Run.Dropped` counts events dropped after a non-retryable batch refusal or the pending cap (1000).
 
 ### Changed
