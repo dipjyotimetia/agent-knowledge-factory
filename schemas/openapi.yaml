@@ -812,6 +812,7 @@ paths:
       tags: [learning]
       operationId: listLearningCandidates
       summary: Learning candidate metadata (curator or reviewer).
+      description: Each candidate carries a derived `finding_kind` and `support` breakdown (ADR 0025). Both are reviewer labels computed on read; they do not change eligibility, and the support score is not a probability.
       parameters:
         - $ref: "#/components/parameters/WorkspaceID"
         - { name: status, in: query, schema: { type: string } }

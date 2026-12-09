@@ -21,6 +21,8 @@
       "score": 50,
       "status": "linked",
       "reason_codes": ["stale_ref", "threshold_met"],
+      "finding_kind": "domain",
+      "support": { "distinct_actors": 3, "flagged": false, "source_backed": false, "check_failed": false, "score": 3 },
       "created_at": "2026-11-02T16:00:00Z",
       "updated_at": "2026-11-02T16:00:00Z",
       "gap_id": "0c1a4b52-9a9e-4f55-b1a4-0b0f6e0c0d11",

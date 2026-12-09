@@ -8,6 +8,7 @@ Read **Changed** before upgrading a pre-release installation: several changes re
 
 ### Added
 
+- Learning candidates carry a derived `finding_kind` (`workflow`, `domain`, `standard-work`, `preference`, `dropped`) and a `support` breakdown (distinct actors, flagged, source-backed, check failed, score) on every read (ADR 0025). They are labels only: computed on read, not stored, and they do not change eligibility.
 - Serverless platforms (Cloud Run, Knative, App Runner, ECS Fargate, Container Apps): factoryd listens on `PORT` when `AKF_HTTP_ADDR` is unset; `AKF_CONFIG_YAML` carries the config inline; `factoryd -healthcheck` probes the local `/healthz` for images without a shell. See [serverless](docs/runbooks/install-serverless.md).
 - `AKF_WORKER_STOP_TIMEOUT` sets the worker's activity drain on SIGTERM (default 100s).
 - Helm: `extraEnv` (shared and per workload), `factoryd.tmp` and `worker.tmp` (`sizeLimit`, `medium`), `migrate.activeDeadlineSeconds` (600).

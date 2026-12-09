@@ -50,6 +50,11 @@ Status: `observed` (below threshold or ambiguous), `eligible` (threshold met), `
 
 `score = min(5, distinct_runs) * 10 + severity_weight + correction_weight` with severity `high` 20, `medium` 10, `low` 0 and correction weight 10 when at least one counted run also had a correction. Severity comes from detector policy (`stale_ref` high, others medium). Score orders work and breaks ties by signature. It is not a probability.
 
+Every candidate read (`GET /v1/learning-candidates`, `kfactory learning candidates`) also carries two derived labels (ADR 0025, `internal/learning/finding.go`). They are computed on read, stored nowhere and do not change eligibility:
+
+- `finding_kind`: `workflow` (procedure opportunity), `domain` (retrieval miss, recurring knowledge failure, human correction, drift, claim conflict), or `dropped` (tool misuse, which is handed off, and any dismissed or expired candidate). `standard-work` and `preference` are reserved: no candidate carries them yet, because the cross-task grouping that would yield standard work does not exist and local feedback such as a user preference never becomes a candidate.
+- `support`: `distinct_actors`, `flagged` (a counted run had a human correction), `source_backed` (drift or a claim conflict), `check_failed` (an independent check failed) and `score`, which is the actor count plus one per true flag. Like `score` it orders work and is not a probability.
+
 Signals older than the rolling window are ignored (counted as `signals_out_of_window`). A late event inside the window is evaluated because the scan re-reads every run that a new event touched.
 
 ## Scan, checkpoint and dispatch

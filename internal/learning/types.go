@@ -150,8 +150,12 @@ type Candidate struct {
 	Status           Status    `json:"status"`
 	ReasonCodes      []string  `json:"reason_codes"`
 	PriorCandidateID string    `json:"prior_candidate_id,omitempty"`
-	CreatedAt        time.Time `json:"created_at"`
-	UpdatedAt        time.Time `json:"updated_at"`
+	// FindingKind and Support are derived on read (Label) and never stored.
+	// They are labels for a reviewer and do not change eligibility.
+	FindingKind FindingKind `json:"finding_kind,omitempty"`
+	Support     *Support    `json:"support,omitempty"`
+	CreatedAt   time.Time   `json:"created_at"`
+	UpdatedAt   time.Time   `json:"updated_at"`
 }
 
 // Signal is one piece of run evidence a detector emits. It carries identifiers
