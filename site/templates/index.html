@@ -56,6 +56,33 @@
     </ol>
   </section>
 
+  <section class="glance" aria-labelledby="glance-title">
+    <header class="band-head band-head-row">
+      <div>
+        <p class="kicker">At a glance</p>
+        <h2 id="glance-title">Three processes, one workspace, one source of truth.</h2>
+      </div>
+      <p class="glance-links"><a href="{{rel .Page.Out "docs/architecture.html"}}">Architecture guide →</a><br><a href="{{rel .Page.Out "docs/diagrams/architecture.html"}}">Interactive diagram →</a></p>
+    </header>
+    <figure class="glance-figure">
+<pre class="mermaid">
+flowchart LR
+    Agent["Coding or testing agent"] -->|"search, gap reports"| API["factoryd<br/>HTTP API and MCP"]
+    API --> DB[("PostgreSQL<br/>state and index")]
+    API -->|"start"| Temporal["Temporal"]
+    Temporal --> Worker["factory-worker<br/>investigate, gate, publish"]
+    Worker -->|"read allowlisted"| Sources["Evidence sources"]
+    Worker -->|"open pull request"| Git["GitHub knowledge repo"]
+    Reviewer["Human reviewer"] -->|"merge"| Git
+    Git -->|"signed webhook"| API
+    Worker -->|"promote release"| DB
+    Operator["Operator"] --> CLI["kfactory"]
+    CLI -->|"hold, rollback, resume"| DB
+</pre>
+      <figcaption>An agent reads only the promoted release. A gap becomes a gated pull request; a person merges it; publication re-checks the merged tree before agents see it.</figcaption>
+    </figure>
+  </section>
+
   <section class="creed" aria-labelledby="creed-title">
     <blockquote class="pull">
       <p>Git is the source of truth for approved knowledge. An open pull request is not published knowledge.</p>
@@ -135,5 +162,6 @@
 
 </main>
 {{template "footer" .}}
+{{template "mermaid" .}}
 </body>
 </html>

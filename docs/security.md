@@ -2,6 +2,32 @@
 
 Read ADR 0003 before enabling a real organization.
 
+```mermaid
+flowchart LR
+    subgraph Untrusted["Untrusted input"]
+        G["Gap reports and feedback"]
+        S["Source documents and<br/>skill scripts"]
+        T["Traces and experience"]
+        M["Model output"]
+    end
+    subgraph Gates["Gates that stay red on failure"]
+        R["Secret redaction and<br/>size bounds"]
+        E["Evidence grounding:<br/>exact, hashed spans"]
+        V["Validation and<br/>release gate"]
+        H["Human merge in GitHub"]
+    end
+    subgraph Trusted["Approved knowledge"]
+        K["Promoted release<br/>served to agents as data"]
+    end
+    G --> R
+    T --> R
+    S -->|"indexed as bytes, never run"| E
+    M --> E
+    R --> E --> V --> H --> K
+```
+
+Untrusted text never becomes an instruction: it is wrapped in hash-delimited blocks before it reaches a model, and search results carry `untrusted_content`. Each process is bound to one workspace, the API runs as the row-level-security role `akf_app`, and publication control needs the separate `akf_operator` role on the local CLI.
+
 ## Credentials
 
 | Use | Where it lives | What it must not do |
