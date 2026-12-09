@@ -3,6 +3,7 @@ package workflows
 import (
 	"context"
 	"errors"
+	"fmt"
 	"time"
 
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/learning/discovery"
@@ -42,8 +43,10 @@ type SyncSourcesResult struct {
 }
 
 func sourceActivityOptions(ctx workflow.Context) workflow.Context {
+	// The activities heartbeat while they run, so a worker that dies mid-sync
+	// is noticed within a minute instead of after the full timeout.
 	return workflow.WithActivityOptions(ctx, workflow.ActivityOptions{
-		StartToCloseTimeout: 10 * time.Minute,
+		StartToCloseTimeout: 10 * time.Minute, HeartbeatTimeout: time.Minute,
 		RetryPolicy: &temporal.RetryPolicy{
 			InitialInterval: 2 * time.Second, BackoffCoefficient: 2, MaximumInterval: time.Minute, MaximumAttempts: 3,
 			NonRetryableErrorTypes: []string{"sources-config"},
@@ -72,6 +75,9 @@ func SyncSourcesWorkflow(ctx workflow.Context, in SyncSourcesInput) (SyncSources
 	for _, id := range ids {
 		var res sources.Result
 		if err := workflow.ExecuteActivity(ctx, a.SyncSource, in.WorkspaceID, id, in.Force).Get(ctx, &res); err != nil {
+			// One failing source never stops the others, so the run still
+			// succeeds; the failure is in the result and in the worker log.
+			workflow.GetLogger(ctx).Warn("source sync failed", "source", id, "error_type", fmt.Sprintf("%T", err))
 			out.Sources = append(out.Sources, SourceSummary{SourceID: id, Outcome: "failed", Code: "activity-failed"})
 			continue
 		}
@@ -103,7 +109,12 @@ func (a *SourceActivities) ReconcileSources(ctx context.Context, workspace strin
 	if err := a.check(workspace); err != nil {
 		return sources.RegisterResult{}, err
 	}
-	res, err := a.Syncer.Reconcile(ctx, a.Syncer.Sources)
+	var res sources.RegisterResult
+	err := heartbeatWhile(ctx, 10*time.Second, func(ctx context.Context) error {
+		var err error
+		res, err = a.Syncer.Reconcile(ctx, a.Syncer.Sources)
+		return err
+	})
 	res.Rejected = nil
 	return res, sourceError(err)
 }
@@ -130,7 +141,12 @@ func (a *SourceActivities) SyncSource(ctx context.Context, workspace, sourceID s
 			return sources.Result{SourceID: sourceID, Outcome: "skipped", Code: "not-due"}, nil
 		}
 	}
-	res, err := a.Syncer.SyncSource(ctx, sourceID, "schedule")
+	var res sources.Result
+	err := heartbeatWhile(ctx, 10*time.Second, func(ctx context.Context) error {
+		var err error
+		res, err = a.Syncer.SyncSource(ctx, sourceID, "schedule")
+		return err
+	})
 	return res, sourceError(err)
 }
 
@@ -144,7 +160,12 @@ func (a *SourceActivities) ScanSourceDrift(ctx context.Context, workspace string
 	}
 	var total discovery.DriftResult
 	for range 5 {
-		res, err := a.Drift.ScanDrift(ctx)
+		var res discovery.DriftResult
+		err := heartbeatWhile(ctx, 10*time.Second, func(ctx context.Context) error {
+			var err error
+			res, err = a.Drift.ScanDrift(ctx)
+			return err
+		})
 		if err != nil {
 			return total, sourceError(err)
 		}

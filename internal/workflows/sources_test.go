@@ -1,8 +1,11 @@
 package workflows_test
 
 import (
+	"time"
+
 	"context"
 	"errors"
+	"go.temporal.io/sdk/activity"
 	"testing"
 
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/learning/discovery"
@@ -28,8 +31,10 @@ func Test31BSyncWorkflowOrdersStepsAndIsolatesSourceFailures(t *testing.T) {
 	env.OnActivity(a.ListSources, mock.Anything, "ws").Return(func(context.Context, string) ([]string, error) {
 		return []string{"alpha", "beta", "gamma"}, nil
 	})
-	env.OnActivity(a.SyncSource, mock.Anything, "ws", mock.Anything, false).Return(func(_ context.Context, _, id string, _ bool) (sources.Result, error) {
+	var heartbeat time.Duration
+	env.OnActivity(a.SyncSource, mock.Anything, "ws", mock.Anything, false).Return(func(ctx context.Context, _, id string, _ bool) (sources.Result, error) {
 		order = append(order, "sync-"+id)
+		heartbeat = activity.GetInfo(ctx).HeartbeatTimeout
 		switch id {
 		case "alpha":
 			return sources.Result{SourceID: id, Outcome: "complete", Changes: 3, Snapshots: 3, Requests: 5}, nil
@@ -52,6 +57,9 @@ func Test31BSyncWorkflowOrdersStepsAndIsolatesSourceFailures(t *testing.T) {
 	var res workflows.SyncSourcesResult
 	if err := env.GetWorkflowResult(&res); err != nil {
 		t.Fatal(err)
+	}
+	if heartbeat <= 0 || heartbeat > time.Minute {
+		t.Fatalf("source sync heartbeat timeout %s: a dead worker would hold the run for the full timeout", heartbeat)
 	}
 	want := []string{"reconcile", "sync-alpha", "sync-beta", "sync-gamma", "drift"}
 	if len(order) != len(want) {
