@@ -4,6 +4,15 @@ The factory is successful when a targeted task gets better after a reviewed know
 
 The MVP dataset is `examples/banking/tests/cases.json`: 11 documentation gaps, 5 contradictions, and 5 negative cases. Golden answers and sentinels stay out of `evaluations.CuratorPrompt`. On the stale fixture the critical dedupe case fails. After the reviewed edit it passes, and critical cases that already passed must still pass.
 
+## The release gate suite
+
+`curation.cases` is the release gate's golden suite. What it does and does not guard:
+
+- **Only documentation-gap cases gate a release.** The gate scores each of them on the pinned baseline and on the private candidate tree. Contradiction and negative cases are curator decision fixtures: `RunDecisions` replays them in `go test` against constant inputs, so their result does not depend on any knowledge tree. They never gate a release and do not count toward the minimums. Of the banking file's 21 cases, the 11 documentation gaps (4 critical) guard a release.
+- **Minimums.** `evaluations.Load` refuses a suite with fewer than 10 scored cases or fewer than 3 critical ones, a repeated id, or a scored case without `retrieval_query` and `answer`. Padding the file with decision cases does not meet the minimum.
+- **Scoring.** A case passes when one of the top 3 documents carries the answer (`contains`, or the extracted `dedupe-key`), and the result names that document's URI. Two optional assertions make a case stricter: `expected_uri` accepts the answer only from that document, and `must_not_contain` lists text that no returned document may hold (for example the stale value the answer replaced, or a sentence that forbids the answer). A `must_not_contain` entry may not be part of the answer.
+- **Regressions.** A critical case that passed on the baseline and fails on the candidate rejects the candidate (`critical-retrieval`), and so does a critical failure on the first release or on a re-evaluation of the published SHA. Non-critical cases that move from pass to fail are counted against `curation.non_critical_regression_budget` (default 0: any non-critical regression rejects). A case that already failed on the baseline and still fails does not block.
+
 Metrics and the case file are added with KF-09. The banking loop in KF-10 records before and after for the movement-event dedupe task.
 
 KF-34 adds a retrieval ranking benchmark, `examples/banking/tests/retrieval-cases.json` (49 labelled queries over `retrieval-corpus`, with a held-out split, no-answer cases, relational cases and forbidden URIs). It measures which pages come back and in what order. It does not measure whether an agent answers correctly, which is the job of `cases.json` and, later, replay evaluation. Run it with `go test ./internal/retrieval -run '^Test34DBenchmarkReport$' -count=1 -v`. See [Retrieval](runbooks/retrieval.md#benchmark) for the metrics, the denominators, the measured results and their limits.

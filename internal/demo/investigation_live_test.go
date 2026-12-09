@@ -109,7 +109,7 @@ func Test23RestartDuringBankingReviewAndReplay(t *testing.T) {
 		t.Fatal(err)
 	}
 	for i := range suite {
-		suite[i].Critical = suite[i].ID == "topic-name"
+		suite[i].Critical = suite[i].Critical && suite[i].ID != "mov-dedupe-key"
 	}
 	raw, err := json.Marshal(suite)
 	if err != nil {

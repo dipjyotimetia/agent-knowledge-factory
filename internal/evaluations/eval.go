@@ -13,7 +13,8 @@ import (
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/curator"
 )
 
-// Case is one golden task. Answer and Sentinel are not curator inputs.
+// Case is one golden task. Answer, ExpectedURI, MustNotContain and Sentinel
+// are not curator inputs.
 type Case struct {
 	ID             string `json:"id"`
 	Kind           string `json:"kind"`
@@ -22,9 +23,30 @@ type Case struct {
 	RetrievalQuery string `json:"retrieval_query"`
 	Extract        string `json:"extract"`
 	Answer         string `json:"answer"`
-	Decision       string `json:"decision"`
-	Sentinel       string `json:"sentinel"`
+	// ExpectedURI, when set, is the only document whose text may satisfy the
+	// answer. Another page that happens to contain the answer does not count.
+	ExpectedURI string `json:"expected_uri,omitempty"`
+	// MustNotContain lists text that no returned document may contain, such
+	// as a stale value the answer replaced. Any occurrence fails the case.
+	MustNotContain []string `json:"must_not_contain,omitempty"`
+	Decision       string   `json:"decision"`
+	Sentinel       string   `json:"sentinel"`
 }
+
+// KindRetrieval is the case kind the release gate scores. Contradiction and
+// negative cases are curator decision fixtures: RunDecisions replays them
+// against constant inputs, not against a knowledge tree, so they never gate a
+// release and do not count toward the suite minimums.
+const KindRetrieval = "documentation-gap"
+
+// Suite minimums. Only gate-scored cases count.
+const (
+	MinScoredCases   = 10
+	MinCriticalCases = 3
+)
+
+// Scored reports whether the release gate scores the case.
+func (c Case) Scored() bool { return c.Kind == KindRetrieval }
 
 // Hit is the text the evaluator is allowed to read from retrieval.
 type Hit struct {
@@ -55,6 +77,9 @@ type Result struct {
 	Critical bool   `json:"critical"`
 	Passed   bool   `json:"passed"`
 	Detail   string `json:"detail"`
+	// URI is the document that satisfied the answer, or that held forbidden
+	// text when the case failed on MustNotContain. It names a page, not content.
+	URI string `json:"uri,omitempty"`
 }
 
 // Load reads the case file.
@@ -67,25 +92,59 @@ func Load(path string) ([]Case, error) {
 	if err := json.Unmarshal(raw, &cases); err != nil {
 		return nil, fmt.Errorf("decode cases: %w", err)
 	}
-	if len(cases) < 20 {
-		return nil, fmt.Errorf("evaluation set has %d cases, want at least 20", len(cases))
+	if err := Validate(cases); err != nil {
+		return nil, err
 	}
 	return cases, nil
+}
+
+// Validate checks a case set: unique ids, complete scored cases, and at least
+// MinScoredCases gate-scored cases of which MinCriticalCases are critical.
+// Decision cases are kept for curator tests but never counted.
+func Validate(cases []Case) error {
+	ids := map[string]bool{}
+	scored, critical := 0, 0
+	for _, c := range cases {
+		if c.ID == "" || ids[c.ID] {
+			return fmt.Errorf("evaluation case id %q is empty or repeated", c.ID)
+		}
+		ids[c.ID] = true
+		if !c.Scored() {
+			continue
+		}
+		if c.RetrievalQuery == "" || c.Answer == "" {
+			return fmt.Errorf("evaluation case %s needs retrieval_query and answer", c.ID)
+		}
+		for _, text := range c.MustNotContain {
+			if text == "" || strings.Contains(c.Answer, text) {
+				return fmt.Errorf("evaluation case %s: must_not_contain entries must be non-empty and not part of the answer", c.ID)
+			}
+		}
+		scored++
+		if c.Critical {
+			critical++
+		}
+	}
+	if scored < MinScoredCases || critical < MinCriticalCases {
+		return fmt.Errorf("evaluation set has %d scored cases (%d critical), want at least %d (%d critical)",
+			scored, critical, MinScoredCases, MinCriticalCases)
+	}
+	return nil
 }
 
 // RunRetrieval scores documentation-gap cases. Decision cases are skipped.
 func RunRetrieval(ctx context.Context, cases []Case, search SearchFunc) (Report, error) {
 	var report Report
 	for _, c := range cases {
-		if c.Kind != "documentation-gap" {
+		if !c.Scored() {
 			continue
 		}
 		hits, err := search(ctx, c.RetrievalQuery)
 		if err != nil {
 			return Report{}, err
 		}
-		passed, got := scoreHits(c, hits)
-		result := Result{ID: c.ID, Critical: c.Critical, Passed: passed, Detail: got}
+		passed, got, uri := scoreHits(c, hits)
+		result := Result{ID: c.ID, Critical: c.Critical, Passed: passed, Detail: got, URI: uri}
 		if !passed && c.Critical {
 			report.CriticalFailures++
 		}
@@ -101,10 +160,12 @@ func RunRetrieval(ctx context.Context, cases []Case, search SearchFunc) (Report,
 
 // RunDecisions scores contradiction and negative cases with the deterministic curator.
 // The golden decision is compared after the call. It is not placed in the request.
+// The inputs are constant fixtures, so the result does not depend on any
+// knowledge tree: it is a curator regression test, never a release gate.
 func RunDecisions(ctx context.Context, cases []Case) (Report, error) {
 	var report Report
 	for _, c := range cases {
-		if c.Kind == "documentation-gap" {
+		if c.Scored() {
 			continue
 		}
 		req := decisionRequest(c)
@@ -170,26 +231,68 @@ func ProvesImprovement(before, after Report, ids []string) bool {
 	return moved
 }
 
-// scoreHits passes when any of the top-k documents contains the answer.
-// Ranking the right page first is not required.
-func scoreHits(c Case, hits []Hit) (bool, string) {
+// scoreHits passes when one of the top-k documents carries the answer, and
+// it reports that document's URI. Ranking the right page first is not
+// required. With ExpectedURI only that document may carry the answer. With
+// MustNotContain, any returned document that holds one of those strings fails
+// the case, so a page that names the answer only to forbid it does not pass.
+func scoreHits(c Case, hits []Hit) (bool, string, string) {
+	for _, hit := range hits {
+		for _, text := range c.MustNotContain {
+			if strings.Contains(hit.Body, text) {
+				return false, "forbidden text returned", hit.URI
+			}
+		}
+	}
 	detail := ""
 	for _, hit := range hits {
 		got := extract(c.Extract, hit.Body)
 		if detail == "" {
 			detail = got
 		}
+		if c.ExpectedURI != "" && hit.URI != c.ExpectedURI {
+			continue
+		}
 		if c.Extract == "contains" {
 			if strings.Contains(hit.Body, c.Answer) {
-				return true, c.Answer
+				return true, c.Answer, hit.URI
 			}
 			continue
 		}
 		if got == c.Answer {
-			return true, got
+			return true, got, hit.URI
 		}
 	}
-	return false, detail
+	return false, detail, ""
+}
+
+// Regressions counts the cases that passed in before and fail in after,
+// split into critical and non-critical.
+func Regressions(before, after Report) (critical, nonCritical int) {
+	passed := map[string]bool{}
+	for _, r := range before.Results {
+		if r.Passed {
+			passed[r.ID] = true
+		}
+	}
+	for _, r := range after.Results {
+		if !passed[r.ID] || r.Passed {
+			continue
+		}
+		if r.Critical {
+			critical++
+		} else {
+			nonCritical++
+		}
+	}
+	return critical, nonCritical
+}
+
+// Regressed is the release rule over two reports: any critical regression, or
+// more non-critical regressions than budget, blocks. A negative budget is 0.
+func Regressed(before, after Report, budget int) bool {
+	critical, nonCritical := Regressions(before, after)
+	return critical > 0 || nonCritical > max(budget, 0)
 }
 
 func extract(kind, body string) string {

@@ -211,7 +211,7 @@ func newAgenticFixtureWith(t *testing.T, model curator.Completer, budget curator
 		t.Fatal(err)
 	}
 	for i := range cases {
-		cases[i].Critical = cases[i].ID == "topic-name"
+		cases[i].Critical = cases[i].Critical && cases[i].ID != "mov-dedupe-key"
 	}
 	raw, err := json.Marshal(cases)
 	if err != nil {

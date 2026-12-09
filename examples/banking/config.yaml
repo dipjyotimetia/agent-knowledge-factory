@@ -185,6 +185,8 @@ curation:
   max_model_calls: 4
   max_tokens: 8000
   cases: examples/banking/tests/cases.json
+  # Non-critical golden cases that may regress in one release (default 0).
+  # non_critical_regression_budget: 0
   # Optional (KF-34): a labelled retrieval benchmark the release gate runs on the
   # candidate and the baseline. The bundled dataset describes a synthetic corpus
   # (examples/banking/tests/retrieval-corpus), not this workspace, so it is not enabled here.

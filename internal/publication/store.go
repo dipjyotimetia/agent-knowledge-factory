@@ -63,7 +63,11 @@ type Service struct {
 	// the candidate must not lower held-out critical recall or MRR against the
 	// baseline and must expose no forbidden item. It joins the dataset digest.
 	RetrievalCasesPath string
-	Sources            func(context.Context) (EvidenceSet, error)
+	// NonCriticalRegressionBudget is how many non-critical golden cases may
+	// move from pass to fail before the gate rejects a candidate. The zero
+	// value blocks any regression; a critical regression always blocks.
+	NonCriticalRegressionBudget int
+	Sources                     func(context.Context) (EvidenceSet, error)
 	// EnforceSources makes the shared source permission decision part of the
 	// release gate (KF-31): every source a tree cites must be registered and
 	// shareable at evaluation, at promotion and at rollback, and the release's
