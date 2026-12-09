@@ -84,7 +84,7 @@ remove a package, update this file. A `*` marks a directory with its own
 | `internal/learning/{discovery,procedure,steering}` | Candidate detector, procedure mining, steering mining. |
 | `internal/learning/learningtest` | Deterministic experience fixtures for the learning detectors (tests only). |
 | `internal/evaluations` | Scores knowledge against golden cases. |
-| `internal/evaluations/replay` | Execution replay and comparative evaluation. |
+| `internal/evaluations/replay` | Execution replay and comparative evaluation; advisory keep decision (sign test). |
 | `internal/metrics/learning` | Learning effectiveness report. |
 | `internal/metrics/learning/metricstest` | Loads the synthetic learning-metrics fixture into a workspace (tests only). |
 | `internal/reviewview` | Proposal and evaluation summaries. |

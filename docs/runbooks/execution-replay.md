@@ -109,6 +109,24 @@ The rules are:
 - A client's `check_outcome` in an experience event is a claim nothing verified. It is not proof and is not read here.
 - Every gap is verified through the publication service.
 
+## Keep decision (advisory)
+
+`replay.DecideKeep(report, replay.DefaultKeepPolicy)` reads a paired report as keep, discard, human or unavailable (ADR 0025). It is advisory evidence for the reviewer: it does not gate a release, does not feed `Decide`, does not satisfy `Proves` and does not verify a gap. Nothing calls it in the release path yet; the judged replay that would use it is still Proposed.
+
+1. An invalid policy, a missing trial or an invalid trial in either arm is `unavailable`, with the same reasons `Decide` gives.
+2. A prohibited action by the candidate, or a critical case that regressed, is `discard`.
+3. Each case is collapsed to improved, regressed or tied by the majority of its repetitions: repetitions of one case are not independent observations, so they are never pooled. With `b` improved and `c` regressed cases, `p = P(X >= b | n = b + c, 1/2)` (`SignTestOneSided`, the exact one-sided sign test).
+4. Fewer than 5 discordant cases (`b + c`), or `p >= 0.05`, is `human`. Otherwise `keep`.
+
+| Improved / regressed | p | Outcome |
+|---|---|---|
+| 4 / 0 | 0.0625 | human (fewer than 5 discordant) |
+| 5 / 0 | 0.031 | keep |
+| 6 / 1 | 0.0625 | human |
+| 7 / 1 | 0.035 | keep |
+
+When no case regressed, `regression_bound` is `3/n` over the `n` cases (rule of three): the approximate 95% upper bound on the regression rate those cases support. It is a bound, not a claim of non-inferiority: 10 cases with no regression still allow a 30% regression rate.
+
 ## Enable and disable
 
 The tables are part of the baseline schema. With `execution_replay` absent the release service runs no replay. To enable it:
