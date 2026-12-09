@@ -14,6 +14,7 @@ import (
 	"os"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/curator"
@@ -286,25 +287,44 @@ func (a *InvestigationActivities) executeStep(ctx context.Context, in investigat
 	}
 	heartbeatCtx, cancel := context.WithCancel(ctx)
 	done := make(chan struct{})
+	var lost atomic.Bool
 	defer func() { cancel(); <-done }()
 	go func() {
 		defer close(done)
-		ticker := time.NewTicker(10 * time.Second)
+		ticker := time.NewTicker(leaseRenewEvery)
 		defer ticker.Stop()
+		renewed := time.Now()
 		for {
 			select {
 			case <-heartbeatCtx.Done():
 				return
 			case <-ticker.C:
-				if err := a.Store.Renew(heartbeatCtx, lease); err != nil {
+				err := a.Store.Renew(heartbeatCtx, lease)
+				switch {
+				case err == nil:
+					renewed = time.Now()
+				case errors.Is(err, investigation.ErrStale), errors.Is(err, investigation.ErrMismatch), time.Since(renewed) >= leaseRenewGrace:
+					// The lease is gone, or about to expire with no renewal:
+					// another worker may take the step over, so this one stops.
+					lost.Store(true)
 					cancel()
 					return
+				default:
+					// A transient renewal failure (a statement timeout, a
+					// failover) leaves the lease valid for a while yet.
+					slog.WarnContext(ctx, "investigation lease renewal failed; retrying", "attempt", in.AttemptID, "step", lease.Kind, "error_type", fmt.Sprintf("%T", err))
 				}
 				activity.RecordHeartbeat(heartbeatCtx, in.AttemptID)
 			}
 		}
 	}()
 	safe := safeActivityError(run(a.Store.Fence(heartbeatCtx, lease), lease))
+	if safe != nil && lost.Load() && ctx.Err() == nil {
+		// The step was stopped because its lease was lost, not because the
+		// activity was cancelled. Its error (a cancelled model or forge
+		// call, with its URL) never reaches history: the step is retried.
+		safe = temporal.NewApplicationError("investigation lease lost", "retryable")
+	}
 	if safe == nil {
 		result = "ok"
 	}
@@ -323,6 +343,14 @@ func (a *InvestigationActivities) executeStep(ctx context.Context, in investigat
 	}
 	return safe
 }
+
+// leaseRenewEvery is how often a held step lease is renewed, and
+// leaseRenewGrace how long renewals may keep failing before the step gives the
+// lease up. Both are well inside the 45 second lease.
+var (
+	leaseRenewEvery = 10 * time.Second
+	leaseRenewGrace = 30 * time.Second
+)
 
 func (a *InvestigationActivities) acquireLease(ctx context.Context, in investigation.Input, kind, digest string) (investigation.Lease, error) {
 	for {
