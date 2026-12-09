@@ -23,6 +23,9 @@ spec:
       {{- include "akf.podMetadata" (dict "root" . "component" "worker" "checksum" true) | nindent 6 }}
     spec:
       automountServiceAccountToken: false
+      # Service links inject variables such as TEMPORAL_PORT for every Service
+      # in the namespace; the processes read TEMPORAL_* and AKF_* settings.
+      enableServiceLinks: false
       serviceAccountName: {{ include "akf.serviceAccountName" . }}
       {{- include "akf.imagePullSecrets" . | nindent 6 }}
       terminationGracePeriodSeconds: {{ .Values.worker.terminationGracePeriodSeconds }}
@@ -65,6 +68,7 @@ spec:
             - name: OTEL_SERVICE_NAME
               value: factory-worker
             {{- end }}
+            {{- include "akf.extraEnv" (dict "root" . "env" .Values.worker.extraEnv) | nindent 12 }}
           {{- include "akf.envFrom" (dict "root" . "secret" .Values.worker.extraSecret) | nindent 10 }}
           {{- with .Values.worker.startupProbe }}
           startupProbe:
@@ -95,8 +99,7 @@ spec:
         - name: config
           configMap:
             name: {{ include "akf.configMapName" . }}
-        - name: tmp
-          emptyDir: {}
+        {{- include "akf.tmpVolume" .Values.worker.tmp | nindent 8 }}
         {{- with .Values.extraVolumes }}
         {{- toYaml . | nindent 8 }}
         {{- end }}

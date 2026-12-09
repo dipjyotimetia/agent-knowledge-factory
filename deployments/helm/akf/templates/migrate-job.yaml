@@ -14,12 +14,18 @@ metadata:
     helm.sh/hook-delete-policy: before-hook-creation,hook-succeeded
 spec:
   backoffLimit: 2
+  {{- with .Values.migrate.activeDeadlineSeconds }}
+  activeDeadlineSeconds: {{ . }}
+  {{- end }}
   template:
     metadata:
       {{- include "akf.podMetadata" (dict "root" . "component" "migrate" "checksum" false) | nindent 6 }}
     spec:
       restartPolicy: Never
       automountServiceAccountToken: false
+      # Service links inject variables such as TEMPORAL_PORT for every Service
+      # in the namespace; the processes read TEMPORAL_* and AKF_* settings.
+      enableServiceLinks: false
       {{- /* A ServiceAccount the chart creates does not exist yet when the pre-install hook runs. */}}
       {{- if not .Values.serviceAccount.create }}
       serviceAccountName: {{ include "akf.serviceAccountName" . }}
@@ -39,6 +45,7 @@ spec:
                 secretKeyRef:
                   name: {{ .Values.env.installerDatabaseUrlSecret }}
                   key: {{ .Values.env.installerDatabaseUrlKey }}
+            {{- include "akf.extraEnv" (dict "root" . "env" .Values.migrate.extraEnv) | nindent 12 }}
           {{- /* env.extraSecret and migrate.extraSecret, so env: references in the config (audit.hmac_key_ref, for example) resolve. */}}
           {{- include "akf.envFrom" (dict "root" . "secret" .Values.migrate.extraSecret) | nindent 10 }}
           resources:

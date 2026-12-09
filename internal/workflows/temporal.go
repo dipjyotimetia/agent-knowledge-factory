@@ -5,9 +5,11 @@ import (
 	"crypto/x509"
 	"errors"
 	"fmt"
+	"log/slog"
 	"os"
 
 	"go.temporal.io/sdk/client"
+	tlog "go.temporal.io/sdk/log"
 )
 
 // TemporalConfig is how a process reaches Temporal.
@@ -48,7 +50,9 @@ func (c TemporalConfig) Options() (client.Options, error) {
 	if namespace == "" {
 		namespace = "default"
 	}
-	opts := client.Options{HostPort: c.Address, Namespace: namespace}
+	// The SDK logs through the process's slog default, so its lines follow
+	// AKF_LOG_FORMAT and AKF_LOG_LEVEL instead of the SDK's own text logger.
+	opts := client.Options{HostPort: c.Address, Namespace: namespace, Logger: tlog.NewStructuredLogger(slog.Default())}
 	if c.APIKey != "" {
 		opts.Credentials = client.NewAPIKeyStaticCredentials(c.APIKey)
 	}

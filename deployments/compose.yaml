@@ -55,7 +55,6 @@ services:
       POSTGRES_USER: temporal
       POSTGRES_PWD: temporal
       POSTGRES_SEEDS: temporal-postgres
-      DYNAMIC_CONFIG_FILE_PATH: config/dynamicconfig/development-sql.yaml
     ports:
       - "127.0.0.1:7233:7233"
 
@@ -93,8 +92,8 @@ services:
     tmpfs:
       - /tmp
 
-  # factoryd dials Temporal at start and exits if it cannot. auto-setup takes
-  # a while on a cold start, so the restart policy retries until it answers.
+  # factoryd connects to Temporal on first use, so it serves while auto-setup
+  # is still starting; reviewer actions fail until Temporal answers.
   factoryd:
     build:
       context: ..

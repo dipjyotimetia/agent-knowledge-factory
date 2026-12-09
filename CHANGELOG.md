@@ -6,7 +6,25 @@ All notable changes to this project are recorded here. The format follows [Keep 
 
 Read **Changed** before upgrading a pre-release installation: several changes refuse what was accepted before.
 
+### Added
+
+- Serverless platforms (Cloud Run, Knative, App Runner, ECS Fargate, Container Apps): factoryd listens on `PORT` when `AKF_HTTP_ADDR` is unset; `AKF_CONFIG_YAML` carries the config inline; `factoryd -healthcheck` probes the local `/healthz` for images without a shell. See [serverless](docs/runbooks/install-serverless.md).
+- `AKF_WORKER_STOP_TIMEOUT` sets the worker's activity drain on SIGTERM (default 100s).
+- Helm: `extraEnv` (shared and per workload), `factoryd.tmp` and `worker.tmp` (`sizeLimit`, `medium`), `migrate.activeDeadlineSeconds` (600).
+- CI: `kind-e2e` installs the chart on a kind cluster and checks the API, an upgrade, a rolling restart without failed requests, SIGTERM shutdown and the serverless container contract (`deployments/kind/e2e.sh`).
+- `sdk/go/akf`: `Run.Dropped` counts events dropped after a non-retryable batch refusal or the pending cap (1000).
+
 ### Changed
+
+- The Temporal SDK logs through the process logger, so its lines follow `AKF_LOG_FORMAT` and `AKF_LOG_LEVEL` instead of mixing plain text into JSON logs.
+- factoryd connects to Temporal on first use instead of at start, so a Temporal outage no longer stops factoryd from starting.
+- Local Compose: Temporal no longer sets `DYNAMIC_CONFIG_FILE_PATH` to a file the `auto-setup:1.29.1` image does not contain, which made it exit at start.
+- Helm: `logFormat` defaults to `json`; the worker's `terminationGracePeriodSeconds` is 150 (was 120) so the whole shutdown fits with margin; pods set `enableServiceLinks: false`.
+- `AKF_PUBLICATION_MAX_ATTEMPTS`, `AKF_ALLOW_URI_PREFIX_CHANGE` and `AKF_RETENTION_BATCH` are parsed once at start, and a malformed value stops the worker instead of falling back silently. `AKF_ALLOW_URI_PREFIX_CHANGE` accepts any boolean (`true`, `1`, ...).
+- A publication operation interrupted by worker shutdown goes back to the queue at once without consuming an attempt.
+- A request cancelled by the client or its deadline answers 503 `request_cancelled` on every `/v1` route, and is no longer logged as an error or counted as a store failure.
+- JWKS: a cached key within `max_stale` is served while one background refresh runs, instead of every request waiting on the fetch after the cache TTL. A removed key therefore verifies for at most one fetch (5s) past the TTL.
+- `sdk/go/akf`: `Flush` sends every batch and reports all rejections at the end; a batch refused as non-retryable is dropped instead of being resent forever.
 
 - Database: the baseline migrations `001` (`query_logs_guard`), `004` (`gap_reports.suggested_edit`), `006` (operation ledger kind `escalation`) and `007` (withdrawal denial by content digest at any URI) were edited in place. Recreate a database created from `main` before this change.
 - Release gate: the evaluator digest moves to `retrieval-v4`, so receipts scored under the earlier golden-case rules are not reused and the next release is evaluated again.
@@ -21,7 +39,7 @@ Read **Changed** before upgrading a pre-release installation: several changes re
 - An agent reading the canonical gap of a duplicate it filed gets that gap's state and metadata only, not the other agent's report text, run ID, idempotency key or suggested edit.
 - `suggested_edit` on a gap report must have `path` and `new` and is bounded as `schemas/gap-report.schema.json` publishes (path 500 bytes, old/new 4000).
 - Startup is refused when `identity.oidc` and an OAuth `mcp.http.auth` share issuer and audience; give `/v1` its own audience.
-- `POST /v1/github/webhook` and `POST /v1/sources/{id}/events` are throttled per peer address (300 a minute) and in flight (8) before the body is read, answering 429 with `Retry-After`.
+- `POST /v1/github/webhook` and `POST /v1/sources/{id}/events` are throttled per peer address (300 a minute) before the body is read, answering 429 with `Retry-After`. The route-wide in-flight bound (8) is taken only after the checks that need no database (signature and delivery on GitHub), so slow unauthenticated senders cannot starve real deliveries; each peer is capped at 4 requests in flight on the source route and 32 on the GitHub route. A body over the limit answers 413 `payload_too_large` instead of 400.
 - `schemas/openapi.yaml` lists 401, 403, 429 and 503 on every protected operation, names `workspace_refused`, `auth_unavailable`, `rate_limited` and `too_many_requests`, and describes the gap and review markers.
 - `akfsource.Allowlist.AllowsRoot` matches a root only at the start of a location's object part, after the provider prefix (scheme and container segments); a root with a scheme is matched against the whole location.
 - factoryd makes its configured logger the `slog` default.

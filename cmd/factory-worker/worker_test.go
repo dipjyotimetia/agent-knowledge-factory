@@ -80,7 +80,7 @@ func TestWorkerHelpers(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(lazy.Close)
-	w := buildWorker(lazy, "q")
+	w := buildWorker(lazy, "q", defaultWorkerStopTimeout)
 	if opts, err := registerSources(context.Background(), log, w, "q", config.Config{}, nil, nil); err != nil || opts != nil {
 		t.Fatal(opts, err)
 	}
@@ -186,8 +186,24 @@ func TestWorkerDrainsActivitiesWithinTheGracePeriod(t *testing.T) {
 		t.Fatal(err)
 	}
 	grace := time.Duration(values.Worker.Grace) * time.Second
-	stop := workerOptions().WorkerStopTimeout
-	if stop <= 0 || stop+10*time.Second > grace {
-		t.Fatalf("worker stop timeout %s does not end 10s before the %s grace period", stop, grace)
+	// The whole shutdown (activities, background loops, telemetry flush)
+	// must end at least 10s before the kubelet sends SIGKILL.
+	stop := workerOptions(defaultWorkerStopTimeout).WorkerStopTimeout + loopStopTimeout + otelFlushTimeout
+	if stop+10*time.Second > grace {
+		t.Fatalf("worker shutdown budget %s does not end 10s before the %s grace period", stop, grace)
+	}
+}
+
+func TestWorkerStopTimeoutFromEnv(t *testing.T) {
+	for raw, want := range map[string]time.Duration{"": defaultWorkerStopTimeout, "8s": 8 * time.Second, "1h": time.Hour} {
+		got, err := workerStopTimeout(func(string) string { return raw })
+		if err != nil || got != want {
+			t.Fatalf("%q: got %s, %v; want %s", raw, got, err, want)
+		}
+	}
+	for _, raw := range []string{"soon", "0s", "500ms", "2h", "-5s"} {
+		if _, err := workerStopTimeout(func(string) string { return raw }); err == nil {
+			t.Fatalf("%q was accepted", raw)
+		}
 	}
 }

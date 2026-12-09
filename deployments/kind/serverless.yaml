@@ -1,0 +1,75 @@
+# The serverless container contract, checked in kind by e2e.sh. One factoryd
+# runs the way Cloud Run, Knative, App Runner, ECS Fargate or Container Apps
+# would run it:
+#   - the platform injects PORT (9090 here, not the 8080 default);
+#   - no config file is mounted: the config is inline in AKF_CONFIG_YAML;
+#   - no Temporal (reviewer actions off) and no migration at start: the
+#     migration job (a Cloud Run Job / one-off task) has already run;
+#   - the health check is the binary itself (/factoryd -healthcheck), because
+#     the distroless image has no shell or curl.
+# It reuses the Secrets e2e.sh creates for the chart.
+apiVersion: v1
+kind: Pod
+metadata:
+  name: akf-serverless
+  labels: {app: akf-serverless}
+spec:
+  automountServiceAccountToken: false
+  enableServiceLinks: false
+  securityContext:
+    runAsNonRoot: true
+    runAsUser: 65532
+    runAsGroup: 65532
+    seccompProfile: {type: RuntimeDefault}
+  containers:
+    - name: factoryd
+      image: akf:e2e
+      imagePullPolicy: Never
+      command: ["/factoryd"]
+      env:
+        - {name: PORT, value: "9090"}
+        - {name: AKF_WORKSPACE_ID, value: e2e}
+        - {name: AKF_LOG_FORMAT, value: json}
+        - {name: AKF_MIGRATE_ON_START, value: "0"}
+        - {name: AKF_DB_MAX_CONNS, value: "2"}
+        - name: AKF_DATABASE_URL
+          valueFrom:
+            secretKeyRef: {name: akf-database, key: url}
+        - name: AKF_AGENT_TOKEN
+          valueFrom:
+            secretKeyRef: {name: akf-factoryd, key: AKF_AGENT_TOKEN}
+        - name: AKF_CONFIG_YAML
+          value: |
+            workspace:
+              workspace_id: e2e
+            tokens:
+              - token_env: AKF_AGENT_TOKEN
+                workspace_id: e2e
+                role: agent
+                actor_id: e2e-serverless
+      ports:
+        - containerPort: 9090
+      readinessProbe:
+        exec:
+          command: ["/factoryd", "-healthcheck"]
+        periodSeconds: 3
+        failureThreshold: 20
+      securityContext:
+        allowPrivilegeEscalation: false
+        readOnlyRootFilesystem: true
+        capabilities: {drop: ["ALL"]}
+      volumeMounts:
+        - {name: tmp, mountPath: /tmp}
+  volumes:
+    - name: tmp
+      emptyDir: {medium: Memory, sizeLimit: 64Mi}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: akf-serverless
+spec:
+  selector: {app: akf-serverless}
+  ports:
+    - port: 80
+      targetPort: 9090
