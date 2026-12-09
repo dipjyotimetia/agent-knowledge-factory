@@ -94,3 +94,34 @@ func Test31BSourceActivitiesRejectAnotherWorkspace(t *testing.T) {
 		t.Fatal("an unconfigured activity ran")
 	}
 }
+
+// A cancelled sync run stops: the sources after the cancellation are not
+// recorded as failed, and the workflow ends cancelled without a drift scan.
+func TestSyncWorkflowStopsWhenCancelled(t *testing.T) {
+	var suite testsuite.WorkflowTestSuite
+	env := suite.NewTestWorkflowEnvironment()
+	var a *workflows.SourceActivities
+	env.OnActivity(a.ReconcileSources, mock.Anything, "ws").Return(sources.RegisterResult{}, nil)
+	env.OnActivity(a.ListSources, mock.Anything, "ws").Return([]string{"alpha", "beta"}, nil)
+	var synced []string
+	env.OnActivity(a.SyncSource, mock.Anything, "ws", mock.Anything, false).After(time.Minute).Return(func(_ context.Context, _, id string, _ bool) (sources.Result, error) {
+		synced = append(synced, id)
+		return sources.Result{SourceID: id, Outcome: "complete"}, nil
+	})
+	drift := false
+	env.OnActivity(a.ScanSourceDrift, mock.Anything, "ws").Return(func(context.Context, string) (discovery.DriftResult, error) {
+		drift = true
+		return discovery.DriftResult{}, nil
+	})
+	env.RegisterDelayedCallback(env.CancelWorkflow, 30*time.Second)
+	env.ExecuteWorkflow(workflows.SyncSourcesWorkflow, workflows.SyncSourcesInput{WorkspaceID: "ws"})
+	if !env.IsWorkflowCompleted() {
+		t.Fatal("workflow did not complete")
+	}
+	if err := env.GetWorkflowError(); !temporal.IsCanceledError(err) {
+		t.Fatalf("workflow error = %v, want cancelled", err)
+	}
+	if drift || len(synced) > 1 {
+		t.Fatalf("synced %v, drift %v after cancellation", synced, drift)
+	}
+}

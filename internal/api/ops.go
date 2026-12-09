@@ -77,6 +77,9 @@ func (s *Server) listGaps(w http.ResponseWriter, r *http.Request) {
 		writeCoded(w, http.StatusBadRequest, "invalid_request", "a cursor or limit is invalid")
 		return
 	}
+	if writeCancelled(w, err) {
+		return
+	}
 	if err != nil {
 		s.logError(r, "list gaps", err)
 		writeError(w, http.StatusInternalServerError, "internal error")
@@ -128,6 +131,9 @@ func (s *Server) showGap(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		if errors.Is(err, postgres.ErrNotFound) || errors.Is(err, gaps.ErrNotFound) {
 			writeError(w, http.StatusNotFound, "gap not found")
+			return
+		}
+		if writeCancelled(w, err) {
 			return
 		}
 		s.logError(r, "gap status", err)
@@ -255,6 +261,9 @@ func (s *Server) listProposals(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	rows, err := reader.Proposals(r.Context(), principal.WorkspaceID)
+	if writeCancelled(w, err) {
+		return
+	}
 	if err != nil {
 		s.logError(r, "list proposals", err)
 		writeError(w, http.StatusInternalServerError, "internal error")
@@ -279,6 +288,9 @@ func (s *Server) listEvaluations(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	rows, err := reader.Evaluations(r.Context(), principal.WorkspaceID)
+	if writeCancelled(w, err) {
+		return
+	}
 	if err != nil {
 		s.logError(r, "list evaluations", err)
 		writeError(w, http.StatusInternalServerError, "internal error")
@@ -293,6 +305,7 @@ func (s *Server) writeReleaseError(w http.ResponseWriter, r *http.Request, err e
 		writeCoded(w, http.StatusNotFound, "unmapped_pull_request", "unmapped pull request")
 	case errors.Is(err, publication.ErrIdentity):
 		writeCoded(w, http.StatusForbidden, "identity_rejected", "forge identity rejected")
+	case writeCancelled(w, err):
 	default:
 		s.logError(r, "release enqueue", err)
 		writeError(w, http.StatusBadGateway, "release enqueue failed")

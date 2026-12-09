@@ -235,7 +235,7 @@ func (s *Service) evaluate(ctx context.Context, op operation, proposal string, b
 	if err != nil {
 		return reject("invalid-bundle")
 	}
-	if base.ReleaseID != "" && base.SHA != "" && !s.allowURIPrefixChange() {
+	if base.ReleaseID != "" && base.SHA != "" && !s.AllowURIPrefixChange {
 		previous, err := s.Forge.Tree(ctx, base.SHA)
 		if err != nil {
 			return receipt, err
@@ -644,6 +644,11 @@ func (s *Service) Process(ctx context.Context) (bool, error) {
 	run, cancel := context.WithTimeout(ctx, runDeadline)
 	err = s.process(publish.WithTreeCache(run), op)
 	cancel()
+	// The caller cancelled (worker shutdown), as opposed to the run or the
+	// caller hitting a deadline: the failure says nothing about the release.
+	// A deadline still counts as an attempt, so a release that never finishes
+	// in time ends retry-exhausted.
+	shutdown := errors.Is(ctx.Err(), context.Canceled)
 	ctx, cancelFinish := context.WithTimeout(context.WithoutCancel(ctx), finishTimeout)
 	defer cancelFinish()
 	switch {
@@ -663,6 +668,16 @@ func (s *Service) Process(ctx context.Context) (bool, error) {
 		state, reason, result, transient = "rejected", "publication-check-failed", "rejected", false
 	case errors.Is(err, ErrStale), errors.Is(err, publish.ErrStaleBase):
 		reason, result, transient, stale = "baseline-or-head-advanced", "stale", false, true
+	}
+	if transient && shutdown {
+		// Requeue for the next worker without spending the attempt the
+		// claim counted, so repeated deploys do not push a healthy release
+		// toward retry-exhausted.
+		telemetry.PublicationOperations.Inc(op.trigger, "retry")
+		if finishErr := s.finishRequeue(ctx, op, "worker-shutdown"); finishErr != nil && !errors.Is(finishErr, ErrStale) {
+			return true, errors.Join(err, finishErr)
+		}
+		return true, err
 	}
 	// Stale reclaims count toward exhaustion too, or an operation could be
 	// requeued and reclaimed forever.

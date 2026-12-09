@@ -85,6 +85,7 @@ func (s *Server) learningError(w http.ResponseWriter, r *http.Request, err error
 		writeCoded(w, http.StatusNotFound, "not_found", "learning candidate not found")
 	case errors.Is(err, discovery.ErrInvalidInput):
 		writeCoded(w, http.StatusBadRequest, "invalid_request", "status, kind, cursor or limit is invalid")
+	case writeCancelled(w, err):
 	default:
 		s.logError(r, "learning store", err)
 		w.Header().Set("Retry-After", "5")

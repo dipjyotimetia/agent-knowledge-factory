@@ -153,3 +153,63 @@ func TestGitHubClientTimesOutAHungServer(t *testing.T) {
 		t.Fatal("hung github call returned")
 	}
 }
+
+func TestAppTokenCancelledLeaderDoesNotFailWaiters(t *testing.T) {
+	key, err := rsa.GenerateKey(rand.Reader, 2048)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pemBytes := pem.EncodeToMemory(&pem.Block{Type: "RSA PRIVATE KEY", Bytes: x509.MarshalPKCS1PrivateKey(key)})
+	arrived := make(chan struct{})
+	release := make(chan struct{})
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		close(arrived)
+		<-release
+		w.WriteHeader(http.StatusCreated)
+		_, _ = w.Write([]byte(`{"token":"ghs_shared","expires_at":"2099-11-23T05:00:00Z"}`))
+	}))
+	t.Cleanup(srv.Close)
+	source := publish.NewAppToken(publish.AppCredentials{
+		BaseURL: srv.URL, AppID: "123", InstallationID: "99", PrivateKeyPEM: string(pemBytes),
+		Repository: "knowledge", HTTP: srv.Client(),
+	})
+	leaderCtx, cancelLeader := context.WithCancel(t.Context())
+	leaderErr := make(chan error, 1)
+	go func() {
+		_, err := source.Token(leaderCtx)
+		leaderErr <- err
+	}()
+	<-arrived
+	waiter := make(chan error, 1)
+	go func() {
+		token, err := source.Token(t.Context())
+		if err == nil && token != "ghs_shared" {
+			err = context.DeadlineExceeded
+		}
+		waiter <- err
+	}()
+	cancelLeader()
+	if err := <-leaderErr; err == nil {
+		t.Fatal("cancelled leader returned no error")
+	}
+	close(release)
+	if err := <-waiter; err != nil {
+		t.Fatalf("waiter: %v", err)
+	}
+}
+
+func TestDefaultHeadKeepsSlashesInBranch(t *testing.T) {
+	var gotPath string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotPath = r.URL.EscapedPath()
+		_, _ = w.Write([]byte(`{"object":{"sha":"` + strings.Repeat("a", 40) + `"}}`))
+	}))
+	t.Cleanup(srv.Close)
+	client := &publish.GitHub{BaseURL: srv.URL, Owner: "acme", Repo: "knowledge", Branch: "release/v1", Token: "token", HTTP: srv.Client()}
+	if _, err := client.DefaultHead(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if want := "/repos/acme/knowledge/git/ref/heads/release/v1"; gotPath != want {
+		t.Fatalf("path = %q, want %q", gotPath, want)
+	}
+}

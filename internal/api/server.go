@@ -140,10 +140,13 @@ func (s *Server) Handler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /healthz", s.healthz)
 	mux.HandleFunc("GET /readyz", s.readyz)
-	// The webhook routes are unauthenticated: they are throttled before any
-	// body read or database work, and each checks its signature itself.
-	mux.Handle("POST /v1/github/webhook", s.throttleWebhook("github", http.HandlerFunc(s.githubWebhook)))
-	mux.Handle("POST /v1/sources/{id}/events", s.throttleWebhook("source", http.HandlerFunc(s.sourceWebhook)))
+	// The webhook routes are unauthenticated: they are rate limited per peer
+	// before any body read, take the route-wide in-flight slot only around
+	// database work, and each checks its signature itself. The GitHub route
+	// has no per-peer in-flight cap: deliveries arrive in bursts from a few
+	// GitHub addresses and are verified before they hold a shared slot.
+	mux.Handle("POST /v1/github/webhook", s.throttleWebhook("github", githubPeerInFlight, s.githubWebhook))
+	mux.Handle("POST /v1/sources/{id}/events", s.throttleWebhook("source", webhookPeerInFlight, s.sourceWebhook))
 	protected := http.NewServeMux()
 	// Every protected route is registered from one list, each behind its
 	// role policy (routes.go). Add a route there, never here.
@@ -155,17 +158,12 @@ func (s *Server) Handler() http.Handler {
 	protected.Handle("/v1/", unmatched(protected))
 	// Protected routes deny by default: a server built without an
 	// authenticator serves no /v1 route rather than serving them open.
-	guarded := noteRoutes(protected)
-	if s.requestTimeout > 0 {
-		// noteRoutes sits inside the timeout wrapper: TimeoutHandler hands the
-		// mux a request copy, so only a note taken there sees the pattern.
-		guarded = withTimeout(guarded, s.requestTimeout)
-	}
+	routed := noteRoutes(protected)
 	if s.authn != nil || s.bearer != nil {
-		authn := auth.RequestAuthenticator{Static: s.authn, Bearer: s.bearer, OnReject: func(reason string) {
-			s.log.Info("oidc token rejected", "reason", reason)
-		}}
-		mux.Handle("/v1/", authn.Middleware(s.onlyBoundWorkspace(s.limit(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		// limit sits inside the timeout wrapper: TimeoutHandler answers on
+		// time but leaves the handler goroutine running, and the in-flight
+		// slot must stay held until that goroutine actually finishes.
+		guarded := s.limit(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			if p, ok := auth.FromContext(r.Context()); ok && len(p.AuthzTags) > 0 {
 				r = r.WithContext(postgres.WithAuthzTags(r.Context(), p.AuthzTags))
 			}
@@ -175,8 +173,18 @@ func (s *Server) Handler() http.Handler {
 				r = r.WithContext(audit.WithReader(r.Context(), audit.Reader{
 					Actor: audit.ReaderActor(p.ActorID, p.Role), Role: p.Role, Client: "http"}))
 			}
-			guarded.ServeHTTP(w, r)
-		})))))
+			routed.ServeHTTP(w, r)
+		}))
+		if s.requestTimeout > 0 {
+			// noteRoutes sits inside the timeout wrapper too: TimeoutHandler
+			// hands the mux a request copy, so only a note taken there sees
+			// the pattern.
+			guarded = withTimeout(guarded, s.requestTimeout)
+		}
+		authn := auth.RequestAuthenticator{Static: s.authn, Bearer: s.bearer, OnReject: func(reason string) {
+			s.log.Info("oidc token rejected", "reason", reason)
+		}}
+		mux.Handle("/v1/", authn.Middleware(s.onlyBoundWorkspace(guarded)))
 	} else {
 		mux.Handle("/v1/", http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 			writeCoded(w, http.StatusUnauthorized, "unauthenticated", "authentication required")
@@ -289,6 +297,9 @@ func (s *Server) getWorkspace(w http.ResponseWriter, r *http.Request) {
 	ws, err := s.spaces.GetWorkspace(r.Context(), principal.WorkspaceID)
 	if errors.Is(err, postgres.ErrNotFound) {
 		writeError(w, http.StatusNotFound, "workspace is not initialized")
+		return
+	}
+	if writeCancelled(w, err) {
 		return
 	}
 	if err != nil {

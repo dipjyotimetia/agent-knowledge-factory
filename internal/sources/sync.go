@@ -321,12 +321,22 @@ func (s *Syncer) syncSource(ctx context.Context, sourceID, trigger string) (Resu
 	if stop := s.checkPermission(ctx, src, conn, connector, &res); stop {
 		res.Requests = budget.used
 		finished = true
-		return res, s.finishRun(ctx, runID, sourceID, covered, &res)
+		return res, s.finishRunDetached(ctx, runID, sourceID, covered, &res)
 	}
 	s.scan(ctx, src, conn, connector, &res)
 	res.Requests = budget.used
 	finished = true
-	return res, s.finishRun(ctx, runID, sourceID, covered, &res)
+	return res, s.finishRunDetached(ctx, runID, sourceID, covered, &res)
+}
+
+// finishRunDetached closes a run on the normal exit path. Like
+// finishRunBestEffort it ignores cancellation of ctx, so a run whose caller
+// was cancelled mid-scan is still closed and audited, but it returns the
+// error to the caller.
+func (s *Syncer) finishRunDetached(ctx context.Context, runID, sourceID string, covered []string, res *Result) error {
+	dctx, cancel := detached(ctx)
+	defer cancel()
+	return s.finishRun(dctx, runID, sourceID, covered, res)
 }
 
 // errStore marks a failure of this service's own database during a scan, so

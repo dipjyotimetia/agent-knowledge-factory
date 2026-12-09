@@ -13,6 +13,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/ingestion/github"
 )
@@ -244,5 +245,33 @@ func TestConfigAndAdapterFormatWithoutToken(t *testing.T) {
 		if strings.Contains(got, "secretvalue") {
 			t.Fatalf("token printed: %s", got)
 		}
+	}
+}
+
+func TestRateLimitWithoutRetryAfterBacksOff(t *testing.T) {
+	var calls atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if !strings.Contains(r.URL.Path, "/contents/") {
+			_ = json.NewEncoder(w).Encode(map[string]any{"private": false, "visibility": "public"})
+			return
+		}
+		if calls.Add(1) == 1 {
+			w.WriteHeader(http.StatusTooManyRequests)
+			return
+		}
+		writeContents(w, []byte("ok"))
+	}))
+	t.Cleanup(srv.Close)
+	adapter := newAdapter(t, srv.URL)
+	var waits []time.Duration
+	adapter.Sleep = func(_ context.Context, d time.Duration) error {
+		waits = append(waits, d)
+		return nil
+	}
+	if _, err := adapter.Fetch(context.Background(), "contracts/avro/README.md", pin, ""); err != nil {
+		t.Fatal(err)
+	}
+	if len(waits) != 1 || waits[0] <= 0 {
+		t.Fatalf("waits = %v, want one positive backoff", waits)
 	}
 }

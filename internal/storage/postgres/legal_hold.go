@@ -101,5 +101,9 @@ func (db *DB) SetLegalHold(ctx context.Context, workspaceID string, on bool, rea
 			Details: map[string]any{"reason": reason}})
 		return err
 	})
-	return changed, err
+	if err != nil {
+		// The transaction rolled back: nothing changed.
+		return false, err
+	}
+	return changed, nil
 }

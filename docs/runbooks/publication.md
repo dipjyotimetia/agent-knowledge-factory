@@ -59,7 +59,11 @@ are constants in `internal/publication/service.go`, not configuration.
 One run is bounded at 4 minutes, inside its 5-minute lease. The run's result
 (retry, rejection, hold) is written with its own short deadline, so a run that
 times out still counts toward `AKF_PUBLICATION_MAX_ATTEMPTS` and a failed
-`resume` returns the workspace to held. The terminal write is fenced by the
+`resume` returns the workspace to held. A transient failure caused by the
+worker shutting down is requeued at once and gives its attempt back, so
+repeated deploys do not exhaust a healthy operation. A bad
+`AKF_PUBLICATION_MAX_ATTEMPTS` or `AKF_ALLOW_URI_PREFIX_CHANGE` value stops
+the process at startup. The terminal write is fenced by the
 lease token: a worker whose operation was reclaimed by another cannot
 overwrite it. Retention removes finished `held` operations with no receipt,
 like `rejected`, `promoted` and `superseded` ones.

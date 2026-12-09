@@ -50,23 +50,30 @@ type dismissalRequest struct {
 }
 
 func decodeStrict(w http.ResponseWriter, r *http.Request, into any) bool {
-	raw, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxFeedbackBody))
+	return decodeStrictBody(w, r, into, maxFeedbackBody, "feedback request")
+}
+
+// decodeStrictBody decodes one JSON value of at most limit bytes into into,
+// refusing unknown fields and trailing data. It answers 413 for an oversized
+// body and 400 otherwise; noun names the request in the message.
+func decodeStrictBody(w http.ResponseWriter, r *http.Request, into any, limit int64, noun string) bool {
+	raw, err := io.ReadAll(http.MaxBytesReader(w, r.Body, limit))
 	if _, ok := errors.AsType[*http.MaxBytesError](err); ok {
-		writeCoded(w, http.StatusRequestEntityTooLarge, "payload_too_large", "feedback request is too large")
+		writeCoded(w, http.StatusRequestEntityTooLarge, "payload_too_large", noun+" is too large")
 		return false
 	}
 	if err != nil {
-		writeCoded(w, http.StatusBadRequest, "invalid_request", "feedback request could not be read")
+		writeCoded(w, http.StatusBadRequest, "invalid_request", noun+" could not be read")
 		return false
 	}
 	dec := json.NewDecoder(bytes.NewReader(raw))
 	dec.DisallowUnknownFields()
 	if err := dec.Decode(into); err != nil {
-		writeCoded(w, http.StatusBadRequest, "invalid_request", "feedback request has an unknown or invalid field")
+		writeCoded(w, http.StatusBadRequest, "invalid_request", noun+" has an unknown or invalid field")
 		return false
 	}
 	if _, err := dec.Token(); !errors.Is(err, io.EOF) {
-		writeCoded(w, http.StatusBadRequest, "invalid_request", "feedback request has trailing data")
+		writeCoded(w, http.StatusBadRequest, "invalid_request", noun+" has trailing data")
 		return false
 	}
 	return true

@@ -84,6 +84,9 @@ func (s *Server) metricsError(w http.ResponseWriter, r *http.Request, err error,
 		return
 	}
 	*result = "unavailable"
+	if writeCancelled(w, err) {
+		return
+	}
 	s.logError(r, "learning metrics", err)
 	w.Header().Set("Retry-After", "5")
 	writeCoded(w, http.StatusServiceUnavailable, "metrics_unavailable", "learning metrics are unavailable")

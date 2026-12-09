@@ -11,8 +11,6 @@ import (
 	"maps"
 	"net"
 	"net/http"
-	"os"
-	"strconv"
 	"strings"
 	"sync/atomic"
 	"time"
@@ -20,6 +18,7 @@ import (
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/curator"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/domain"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/feedback"
+	"github.com/dipjyotimetia/agent-knowledge-factory/internal/ingestion"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/investigation"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/metrics/telemetry"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/publication"
@@ -55,6 +54,10 @@ type InvestigationActivities struct {
 	// Escalation is the review SLA (review.escalate_after). The zero value is
 	// off and leaves the review wait unchanged.
 	Escalation ReviewEscalation
+	// RetentionBatch is how many rows one retention statement deletes. Zero
+	// is the default, 1000. Production wiring reads AKF_RETENTION_BATCH with
+	// runtime.RetentionBatch.
+	RetentionBatch int
 }
 
 // PrepareInvestigation runs the curator for the attempt and records its
@@ -365,13 +368,15 @@ func (a *InvestigationActivities) executeStep(ctx context.Context, in investigat
 	if safe == nil {
 		result = "ok"
 	}
-	var appErr *temporal.ApplicationError
-	if ctx.Err() == nil && errors.As(safe, &appErr) {
-		// Releasing the lease is best effort: an unreleased lease expires and
-		// the retry acquires it again.
-		if err := a.Store.Release(ctx, lease, appErr.Type(), appErr.NonRetryable()); err != nil {
-			slog.WarnContext(ctx, "investigation lease not released", "attempt", in.AttemptID, "step", lease.Kind, "error_type", fmt.Sprintf("%T", err))
-		}
+	if safe != nil && ctx.Err() != nil {
+		// The activity was cancelled (worker shutdown, workflow cancel or
+		// timeout). Whatever the step returned was caused by that, so the
+		// lease is handed back as pending, never as a terminal failure.
+		a.releaseLease(ctx, in, lease, "cancelled", false)
+		return safe
+	}
+	if appErr, ok := errors.AsType[*temporal.ApplicationError](safe); ok {
+		a.releaseLease(ctx, in, lease, appErr.Type(), appErr.NonRetryable())
 		if !appErr.NonRetryable() && activity.IsActivity(ctx) {
 			delay := max(investigationRetryDelay(activity.GetInfo(ctx).Attempt), appErr.NextRetryDelay())
 			return temporal.NewApplicationErrorWithOptions(appErr.Message(), appErr.Type(),
@@ -379,6 +384,18 @@ func (a *InvestigationActivities) executeStep(ctx context.Context, in investigat
 		}
 	}
 	return safe
+}
+
+// releaseLease hands a failed step's lease back. It is best effort: an
+// unreleased lease expires and the retry acquires it again. It runs on a
+// context detached from the activity's cancellation, so a cancelled activity
+// still frees its lease instead of making the retry wait for expiry.
+func (a *InvestigationActivities) releaseLease(ctx context.Context, in investigation.Input, lease investigation.Lease, code string, terminal bool) {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
+	defer cancel()
+	if err := a.Store.Release(ctx, lease, code, terminal); err != nil {
+		slog.WarnContext(ctx, "investigation lease not released", "attempt", in.AttemptID, "step", lease.Kind, "error_type", fmt.Sprintf("%T", err))
+	}
 }
 
 // leaseRenewEvery is how often a held step lease is renewed, and
@@ -465,10 +482,11 @@ func safeActivityError(err error) error {
 }
 
 // permissionDenied reports whether err is an HTTP 403 refusal from the forge,
-// the model provider or a source. Typed errors are read by status. Producers
-// that only format the status into their message (source connectors, the
-// GitHub App token and branch-protection reads) are still matched by text
-// until they expose a typed status. Embedding failures expose
+// the model provider or a source. Typed errors are read by status; source
+// connectors report 401 and 403 as ingestion.ErrUnauthorized. Producers in
+// internal/publish that only format the status into their message (the
+// GitHub App installation token and branch-protection reads) are still
+// matched by text until they expose a typed status. Embedding failures expose
 // embeddings.StatusError and never reach here as text: retrieval reports
 // them as a VectorError.
 func permissionDenied(err error) bool {
@@ -479,6 +497,9 @@ func permissionDenied(err error) bool {
 		// An expired or revoked forge credential is a configuration
 		// problem, not a verdict on the request.
 		return forge.Status == http.StatusForbidden || forge.Status == http.StatusUnauthorized
+	}
+	if errors.Is(err, ingestion.ErrUnauthorized) {
+		return true
 	}
 	msg := err.Error()
 	return strings.Contains(msg, "status 403") || strings.HasSuffix(msg, ": 403")
@@ -700,18 +721,16 @@ func (a *InvestigationActivities) RetainWorkspace(ctx context.Context, ws string
 		if ws != a.Store.Workspace {
 			return safeActivityError(investigation.ErrMismatch)
 		}
-		if err := a.Store.DB.EnforceRetention(ctx, ws, postgres.RetentionOptions{BatchSize: retentionBatch(), Heartbeat: func() { activity.RecordHeartbeat(ctx) }}); err != nil {
+		if err := a.Store.DB.EnforceRetention(ctx, ws, postgres.RetentionOptions{BatchSize: a.retentionBatch(), Heartbeat: func() { activity.RecordHeartbeat(ctx) }}); err != nil {
 			return safeActivityError(fmt.Errorf("retention: %w", err))
 		}
 		return nil
 	})
 }
 
-func retentionBatch() int {
-	if raw := os.Getenv("AKF_RETENTION_BATCH"); raw != "" {
-		if n, err := strconv.Atoi(raw); err == nil && n > 0 {
-			return n
-		}
+func (a *InvestigationActivities) retentionBatch() int {
+	if a.RetentionBatch > 0 {
+		return a.RetentionBatch
 	}
 	return 1000
 }

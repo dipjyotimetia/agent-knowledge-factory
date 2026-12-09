@@ -39,15 +39,14 @@ type ReviewSignaler interface {
 	Signal(ctx context.Context, gapID string, signal domain.ReviewSignal) error
 }
 
-func (s *Server) githubWebhook(w http.ResponseWriter, r *http.Request) {
+func (s *Server) githubWebhook(w http.ResponseWriter, r *http.Request, admit admitFunc) {
 	// Without a secret no signature can verify: refuse before reading a body.
 	if s.WebhookSecret == "" {
 		writeError(w, http.StatusUnauthorized, "signature rejected")
 		return
 	}
-	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 1<<20))
-	if err != nil {
-		writeError(w, http.StatusBadRequest, "body unreadable")
+	body, ok := readWebhookBody(w, r, 1<<20)
+	if !ok {
 		return
 	}
 	if !SignatureOK(s.WebhookSecret, body, r.Header.Get("X-Hub-Signature-256")) {
@@ -63,7 +62,29 @@ func (s *Server) githubWebhook(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusServiceUnavailable, "release_queue_unavailable")
 		return
 	}
+	// The route-wide slot is taken only for a verified delivery, around the
+	// database work: unauthenticated or slow senders cannot hold it.
+	release, ok := admit(w)
+	if !ok {
+		return
+	}
+	defer release()
 	s.enqueueWebhook(w, r, delivery, body)
+}
+
+// readWebhookBody reads at most limit bytes. An oversized body answers 413
+// payload_too_large, any other read failure 400.
+func readWebhookBody(w http.ResponseWriter, r *http.Request, limit int64) ([]byte, bool) {
+	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, limit))
+	if _, tooLarge := errors.AsType[*http.MaxBytesError](err); tooLarge {
+		writeCoded(w, http.StatusRequestEntityTooLarge, "payload_too_large", "webhook body is too large")
+		return nil, false
+	}
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "body unreadable")
+		return nil, false
+	}
+	return body, true
 }
 
 func (s *Server) enqueueWebhook(w http.ResponseWriter, r *http.Request, delivery string, raw []byte) {
@@ -143,15 +164,42 @@ func (s *Server) enqueueWebhook(w http.ResponseWriter, r *http.Request, delivery
 // on a route cannot pin the database pool that /v1 and MCP share.
 const (
 	webhookPerMinute = 300
-	webhookInFlight  = 8
+	// webhookInFlight bounds the route's database work. A handler takes it
+	// through admitFunc only after the cheap checks that need no database.
+	webhookInFlight = 8
+	// webhookPeerInFlight bounds one peer's requests in flight on the source
+	// route, body read included, so a few slow senders cannot hold every
+	// route-wide slot's worth of connections.
+	webhookPeerInFlight = 4
+	// githubPeerInFlight is the same bound on the GitHub route. Deliveries
+	// burst from a few GitHub addresses, so it is generous; it still caps
+	// the 1 MiB bodies one address can hold open at once.
+	githubPeerInFlight = 32
 )
 
+// admitFunc takes one of the route's webhookInFlight slots, or answers 429
+// with Retry-After and reports false.
+type admitFunc func(w http.ResponseWriter) (release func(), ok bool)
+
 // throttleWebhook refuses with 429 and Retry-After, never queues, before the
-// body is read: webhookPerMinute requests a minute per peer address, and
-// webhookInFlight requests in flight on the route.
-func (s *Server) throttleWebhook(route string, next http.Handler) http.Handler {
+// body is read: webhookPerMinute requests a minute per peer address and, when
+// peerInFlight > 0, that many in flight per peer. The route-wide in-flight
+// bound is left to the handler (admit), which takes it around database work.
+func (s *Server) throttleWebhook(route string, peerInFlight int, next func(http.ResponseWriter, *http.Request, admitFunc)) http.Handler {
 	perPeer := ratelimit.NewLimiter(webhookPerMinute, s.now)
+	var peers *ratelimit.Gate
+	if peerInFlight > 0 {
+		peers = ratelimit.NewGate(peerInFlight)
+	}
 	inflight := ratelimit.NewGate(webhookInFlight)
+	admit := func(w http.ResponseWriter) (func(), bool) {
+		release, ok := inflight.Acquire(route)
+		if !ok {
+			w.Header().Set("Retry-After", "1")
+			writeCoded(w, http.StatusTooManyRequests, "too_many_requests", "too many webhook deliveries in flight")
+		}
+		return release, ok
+	}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		peer := r.RemoteAddr
 		if host, _, err := net.SplitHostPort(peer); err == nil {
@@ -162,13 +210,15 @@ func (s *Server) throttleWebhook(route string, next http.Handler) http.Handler {
 			writeCoded(w, http.StatusTooManyRequests, "rate_limited", "too many webhook deliveries from this address")
 			return
 		}
-		release, ok := inflight.Acquire(route)
-		if !ok {
-			w.Header().Set("Retry-After", "1")
-			writeCoded(w, http.StatusTooManyRequests, "too_many_requests", "too many webhook deliveries in flight")
-			return
+		if peers != nil {
+			release, ok := peers.Acquire(peer)
+			if !ok {
+				w.Header().Set("Retry-After", "1")
+				writeCoded(w, http.StatusTooManyRequests, "too_many_requests", "too many webhook deliveries in flight from this address")
+				return
+			}
+			defer release()
 		}
-		defer release()
-		next.ServeHTTP(w, r)
+		next(w, r, admit)
 	})
 }

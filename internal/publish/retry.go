@@ -6,6 +6,7 @@ import (
 	"crypto/rand"
 	"encoding/json"
 	"io"
+	"math"
 	"math/big"
 	"net/http"
 	"strconv"
@@ -147,8 +148,10 @@ func (g *GitHub) retryAfter(h http.Header) (time.Duration, bool) {
 	if raw == "" {
 		return 0, false
 	}
-	if seconds, err := strconv.Atoi(raw); err == nil && seconds >= 0 {
-		return time.Duration(seconds) * time.Second, true
+	if seconds, err := strconv.ParseInt(raw, 10, 64); err == nil && seconds >= 0 {
+		// Clamp before multiplying so a huge value saturates instead of
+		// overflowing to a negative wait; the caller then gives up.
+		return time.Duration(min(seconds, int64(math.MaxInt64/time.Second))) * time.Second, true
 	}
 	if at, err := http.ParseTime(raw); err == nil {
 		return max(at.Sub(g.clock()), 0), true

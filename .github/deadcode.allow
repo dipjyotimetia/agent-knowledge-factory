@@ -132,6 +132,7 @@ sdk/go/akf/client.go Client.ListGaps
 sdk/go/akf/client.go Client.Search
 sdk/go/akf/client.go Client.SubmitFeedback
 sdk/go/akf/client.go StaticToken
+sdk/go/akf/run.go Run.Dropped
 sdk/go/akf/run.go Run.ExperienceDisabled
 sdk/go/akf/run.go Run.Pending
 sdk/go/akf/run.go Run.ReleaseSHA

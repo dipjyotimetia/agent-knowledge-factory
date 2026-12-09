@@ -41,6 +41,7 @@ type Run struct {
 	seq        int64
 	gaps       int
 	pending    []Event
+	dropped    int
 	sessionID  string
 	releaseSHA string
 	stale      bool
@@ -57,6 +58,20 @@ func (r *Run) Pending() int {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	return len(r.pending)
+}
+
+// MaxPendingEvents bounds a run's unsent events. Past it, new events are
+// dropped and counted in Dropped; run.completed is always kept.
+const MaxPendingEvents = 10 * MaxEventsPerBatch
+
+// Dropped is the number of events the run discarded without the service
+// accepting them: events recorded past MaxPendingEvents, and batches the
+// service refused as a whole with an error a retry cannot fix. Events the
+// service rejected one by one are reported in *EventsRejectedError instead.
+func (r *Run) Dropped() int {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.dropped
 }
 
 // ExperienceDisabled reports whether the service refused this run's events
@@ -132,6 +147,10 @@ func (r *Run) record(e Event) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if r.disabled {
+		return
+	}
+	if len(r.pending) >= MaxPendingEvents && e.Type != EventRunCompleted {
+		r.dropped++
 		return
 	}
 	e.RunID = r.id
@@ -308,21 +327,39 @@ func (r *Run) ReportGap(ctx context.Context, report GapReport) (*Gap, error) {
 	return r.c.ReportGap(ctx, report)
 }
 
-// Flush submits the recorded events. Events are kept until the service accepts
-// them, so a failed Flush can be repeated. A rejected event is dropped and
-// reported in an *EventsRejectedError. When the service answers
-// ErrExperienceDisabled the pending events are dropped, later events are not
-// recorded, and that error is returned once. Flush is safe for concurrent use.
+// Flush submits the recorded events, batch by batch. Events are kept until
+// the service accepts them, so a failed Flush can be repeated. A rejected event
+// is dropped; every batch is still sent, and the rejections of all batches are
+// reported together in one *EventsRejectedError. A batch the service refuses
+// as a whole with a non-retryable request error (see Error.Retryable) is
+// dropped and counted in Dropped, so it is not resent forever, and that error
+// is returned. When the service answers ErrExperienceDisabled the pending
+// events are dropped, later events are not recorded, and that error is
+// returned once. Flush is safe for concurrent use.
 func (r *Run) Flush(ctx context.Context) error {
 	r.flushMu.Lock()
 	defer r.flushMu.Unlock()
+	var rejectedAll []EventReceipt
+	rejection := func() error {
+		if len(rejectedAll) == 0 {
+			return nil
+		}
+		return &EventsRejectedError{Receipts: rejectedAll}
+	}
+	// withRejections keeps err's own type when no earlier batch had a rejection.
+	withRejections := func(err error) error {
+		if len(rejectedAll) == 0 {
+			return err
+		}
+		return errors.Join(err, rejection())
+	}
 	for {
 		r.mu.Lock()
 		n := min(len(r.pending), MaxEventsPerBatch)
 		batch := append([]Event(nil), r.pending[:n]...)
 		r.mu.Unlock()
 		if n == 0 {
-			return nil
+			return rejection()
 		}
 		_, err := r.c.SubmitEvents(ctx, batch)
 		var rejected *EventsRejectedError
@@ -333,13 +370,34 @@ func (r *Run) Flush(ctx context.Context) error {
 			return err
 		}
 		if err != nil && !errors.As(err, &rejected) {
-			return err
+			if poisonBatch(err) {
+				r.mu.Lock()
+				r.pending = r.pending[n:]
+				r.dropped += n
+				r.mu.Unlock()
+			}
+			return withRejections(err)
 		}
 		r.mu.Lock()
 		r.pending = r.pending[n:]
 		r.mu.Unlock()
 		if rejected != nil {
-			return rejected
+			rejectedAll = append(rejectedAll, rejected.Receipts...)
 		}
 	}
+}
+
+// poisonBatch reports whether the service refused a batch in a way resending
+// it cannot fix. A credential problem (401, 403) is fixed by the caller and the
+// events are kept; a transport or context error is not the service's answer.
+func poisonBatch(err error) bool {
+	var apiErr *Error
+	if !errors.As(err, &apiErr) || apiErr.Retryable() {
+		return false
+	}
+	switch apiErr.Status {
+	case 401, 403:
+		return false
+	}
+	return apiErr.Status >= 400 && apiErr.Status < 500
 }

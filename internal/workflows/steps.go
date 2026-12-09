@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
 	"slices"
 	"strings"
 	"unicode/utf8"
@@ -485,6 +486,8 @@ func (s *Steps) considerStoredAutoMerge(ctx context.Context, proposalID string, 
 			FROM proposals WHERE workspace_id=$1 AND id=$2`, s.Workspace, proposalID).Scan(&decision, &head, &storedNumber, &conflicts, &sources, &risk, &claimMap)
 	})
 	if err != nil {
+		// The next review check retries the gate.
+		slog.WarnContext(ctx, "auto-merge proposal unreadable; gate not retried", "proposal", proposalID, "error_type", fmt.Sprintf("%T", err))
 		return
 	}
 	if storedNumber != number {
@@ -791,8 +794,10 @@ func (s *Steps) autoMergeBarred(ctx context.Context, proposalID string) bool {
 func scanPullRequest(title, body string, files map[string]string) error {
 	findings := policy.ScanSecrets("title", title)
 	findings = append(findings, policy.ScanSecrets("body", body)...)
-	for _, contents := range files {
-		findings = append(findings, policy.ScanSecrets("file", contents)...)
+	// Sorted, so the rule reported for a tree with several findings is
+	// the same on every run.
+	for _, path := range slices.Sorted(maps.Keys(files)) {
+		findings = append(findings, policy.ScanSecrets("file", files[path])...)
 	}
 	if len(findings) == 0 {
 		return nil

@@ -34,6 +34,8 @@ func TestClassify(t *testing.T) {
 		{"feedback conflict", Feedback, feedback.ErrConflict, http.StatusConflict, "idempotency_conflict"},
 		{"feedback not found", Feedback, feedback.ErrNotFound, http.StatusNotFound, "not_found"},
 		{"feedback forbidden", Feedback, feedback.ErrForbidden, http.StatusForbidden, "forbidden"},
+		{"feedback cancelled", Feedback, context.Canceled, http.StatusServiceUnavailable, CodeCancelled},
+		{"cancelled", func(error) (Failure, bool) { return CancelledFailure(), true }, nil, http.StatusServiceUnavailable, CodeCancelled},
 		{"experience large", Experience, experience.ErrTooLarge, http.StatusRequestEntityTooLarge, "payload_too_large"},
 		{"experience invalid", Experience, experience.ErrBatchInvalid, http.StatusBadRequest, "invalid_batch"},
 		{"experience too many", Experience, experience.ErrTooMany, http.StatusBadRequest, "invalid_batch"},
@@ -55,8 +57,5 @@ func TestClassify(t *testing.T) {
 		if _, ok := fn(unknown); ok {
 			t.Fatal("an unknown error was classified")
 		}
-	}
-	if _, ok := Feedback(context.Canceled); ok {
-		t.Fatal("the HTTP API answers a cancelled feedback request as a store failure")
 	}
 }

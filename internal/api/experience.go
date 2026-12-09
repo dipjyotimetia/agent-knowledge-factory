@@ -30,6 +30,17 @@ func writeFailure(w http.ResponseWriter, f errcode.Failure) {
 	writeCoded(w, f.Status, f.Code, f.Message)
 }
 
+// writeCancelled answers a request whose context ended with the cancelled
+// failure, without logging it as a server error, and reports whether it did.
+// Handlers call it before logging an unclassified store error.
+func writeCancelled(w http.ResponseWriter, err error) bool {
+	if !errcode.Cancelled(err) {
+		return false
+	}
+	writeFailure(w, errcode.CancelledFailure())
+	return true
+}
+
 func responseRequestID(w http.ResponseWriter) string {
 	if id := w.Header().Get("X-Request-ID"); id != "" {
 		return id
