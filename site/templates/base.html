@@ -46,3 +46,41 @@
   <p>Built from the Markdown in <a href="{{.RepoURL}}">the repository</a>. Git is the source of truth; this site is a reading copy of <code>{{.Branch}}</code>.</p>
 </footer>
 {{end}}
+
+{{define "mermaid"}}
+<script type="module">
+  import mermaid from "https://cdn.jsdelivr.net/npm/mermaid@11/dist/mermaid.esm.min.mjs";
+  const dark = document.documentElement.dataset.edition === "evening" ||
+    (!document.documentElement.dataset.edition && matchMedia("(prefers-color-scheme: dark)").matches);
+  mermaid.initialize({ startOnLoad: false, theme: "base", fontFamily: "IBM Plex Mono, monospace",
+    flowchart: { curve: "basis", padding: 12, nodeSpacing: 36, rankSpacing: 48 }, sequence: { mirrorActors: false, actorMargin: 28, messageMargin: 28, boxMargin: 8, useMaxWidth: true },
+    themeVariables: dark
+      ? { fontSize: "15px", background: "#17150f", primaryColor: "#221f18", primaryTextColor: "#ece4d6", primaryBorderColor: "#5a5246", lineColor: "#8c8273", noteBkgColor: "#2a2419", noteTextColor: "#ece4d6", actorBkg: "#221f18", actorTextColor: "#ece4d6", actorBorder: "#5a5246", signalColor: "#ece4d6", signalTextColor: "#ece4d6", clusterBkg: "#1c1912", clusterBorder: "#3a342a", edgeLabelBackground: "#17150f", titleColor: "#c9bfae" }
+      : { fontSize: "15px", background: "#f5f0e6", primaryColor: "#fbf8f2", primaryTextColor: "#1c1a16", primaryBorderColor: "#b9ad99", lineColor: "#6d6558", noteBkgColor: "#f3e3d6", noteTextColor: "#1c1a16", actorBkg: "#fbf8f2", actorBorder: "#b9ad99", clusterBkg: "#efe8da", clusterBorder: "#d6ccba", edgeLabelBackground: "#f5f0e6", titleColor: "#4a443b" } });
+  await mermaid.run();
+  // Each diagram gets an Expand button that shows it at full size.
+  const dlg = document.createElement("dialog");
+  dlg.className = "diagram-dialog";
+  dlg.innerHTML = '<form method="dialog"><button class="diagram-close" aria-label="Close">Close ×</button></form><div class="diagram-stage"></div>';
+  document.body.append(dlg);
+  dlg.addEventListener("click", (e) => { if (e.target === dlg) dlg.close(); });
+  document.querySelectorAll("pre.mermaid").forEach((pre) => {
+    const svg = pre.querySelector("svg");
+    if (!svg) return;
+    const btn = document.createElement("button");
+    btn.type = "button"; btn.className = "diagram-expand"; btn.textContent = "Expand ⤢";
+    btn.addEventListener("click", () => {
+      const clone = svg.cloneNode(true);
+      clone.removeAttribute("style");
+      const vb = svg.viewBox.baseVal;
+      clone.setAttribute("width", Math.max(vb.width, 900));
+      clone.removeAttribute("height");
+      const stage = dlg.querySelector(".diagram-stage");
+      stage.replaceChildren(clone);
+      dlg.showModal();
+    });
+    pre.classList.add("has-expand");
+    pre.append(btn);
+  });
+</script>
+{{end}}

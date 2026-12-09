@@ -6,6 +6,39 @@ Agent Knowledge Factory maintains the knowledge that coding and testing agents r
 
 Open the HTML file from a checkout in a browser. GitHub displays the file as source, and the [README Mermaid overview](../README.md#architecture) renders inline on GitHub. The Archify source covers the main edges: it adds the Streamable HTTP MCP edge, SharePoint and the signed source webhooks, the operator-only publication control path and the opt-in model and embedding providers. The generated HTML predates those edges until it is regenerated with the command at the end of this guide. The Mermaid overview already shows them, and also the `kfactory curate` signal from the CLI to Temporal, which the Archify source does not draw.
 
+## System at a glance
+
+```mermaid
+flowchart TB
+    Agent["Coding or testing agent<br/>MCP or Go SDK"]
+    Reviewer["Human reviewer"]
+    Operator["Operator"]
+    API["factoryd<br/>HTTP API and MCP"]
+    CLI["kfactory<br/>operator CLI"]
+    Temporal["Temporal<br/>workflows and schedules"]
+    Worker["factory-worker<br/>investigate, gate, publish"]
+    DB[("PostgreSQL 19, RLS<br/>state and search index")]
+    Git["GitHub knowledge repo<br/>approved history"]
+    Sources["Evidence sources<br/>GitHub, Notion, Slack, SharePoint"]
+    Providers["Model and embedding APIs"]
+
+    Agent -->|"search, gaps, experience"| API
+    Operator --> CLI
+    API -->|"akf_app"| DB
+    API -->|"start, signal"| Temporal
+    CLI -->|"akf_operator: hold, rollback"| DB
+    CLI -->|"curate"| Temporal
+    Temporal --> Worker
+    Worker -->|"stage, gate, promote"| DB
+    Worker -->|"read allowlisted"| Sources
+    Worker -->|"open pull request"| Git
+    Worker -.->|"opt-in"| Providers
+    Reviewer -->|"merge"| Git
+    Git -->|"signed webhook"| API
+```
+
+Solid edges are always on; dashed edges are opt-in. Agents only read the active release of their workspace. The worker can open a pull request but never merges a skill, and only an operator on the local CLI can move the published pointer.
+
 ## Runtime and data ownership
 
 | Component | Responsibility |
@@ -22,10 +55,64 @@ The banking evidence repository is separate from the knowledge repository. The [
 
 ## Knowledge maintenance loop
 
+```mermaid
+sequenceDiagram
+    autonumber
+    actor Agent
+    participant API as factoryd
+    participant DB as PostgreSQL
+    participant W as Temporal and worker
+    participant C as Curator
+    participant GH as GitHub
+    actor Reviewer
+
+    Agent->>API: search (active release)
+    API->>DB: read index
+    Agent->>API: report gap
+    API->>DB: validate, dedupe, audit, queue
+    DB-->>W: dispatch investigation
+    W->>C: prepare (pinned evidence)
+    alt grounded edit
+        C-->>W: proposal
+        W->>W: validate, regression check
+        W->>GH: open pull request
+        Reviewer->>GH: merge
+        GH-->>API: signed webhook
+        API->>DB: queue publication
+        W->>DB: gate and promote
+        Agent->>API: search sees the fix
+    else not enough evidence
+        C-->>W: abstain
+        W->>DB: insufficient-evidence
+    end
+```
+
 1. **Retrieve and report.** MCP search and get use the workspace index. Default search returns approved, stable items at the published revision. PostgreSQL full-text search is the default. `SEARCH_MODE=sections` ranks citable sections, and `knowledge.context` assembles a bounded, cited bundle of whole sections for the active release (KF-34). `retrieval.Public` is the only retrieval capability an HTTP or MCP surface holds. The release gate reads a private candidate and the pinned baseline through `retrieval.EvaluationSource` with the same engine and configuration. `SEARCH_MODE=vector` is an opt-in fusion with cached embeddings and needs an operator-built provider. See [Retrieval](runbooks/retrieval.md). MCP or `kfactory gaps report` accepts a gap, validates it, applies idempotency and deduplication, and audits the result. Secret-bearing reports are rejected with a redacted audit record. Intake and scheduled drain enqueue the same canonical investigation attempt. [Index](../internal/index/index.go) · [Retrieval](../internal/retrieval/engine.go) · [Gap service](../internal/gaps/service.go)
 2. **Prepare a proposal.** `InvestigateGapWorkflow` carries workspace, gap, attempt, release and policy IDs. Its activities read the pinned release tree and attempt-specific evidence and feedback. The curator runs configured deterministic extractors first, then, only if the workspace enabled a model, a bounded investigation (see below). An actionable proposal needs claims grounded in exact evidence spans before it can reach review. [Workflow](../internal/workflows/investigate.go) · [Curator](../internal/curator/investigate.go)
 3. **Validate and request review.** The worker validates the proposed OKF bundle, Agent Skills (including the mined-skill rules for `procedure-mining` skills) and data-access contracts. It checks the configured evaluation suite for critical retrieval regressions before opening a PR; publication rejects a missing suite. The workflow waits for review. A PR head update triggers revalidation, and closing without a merge rejects the proposal. The worker observes the exact persisted PR. Signed webhooks and reviewer merge hints queue publication. [Validation gate](../internal/workflows/gate.go) · [Webhook](../internal/api/webhook.go) · [Approval endpoint](../internal/api/ops.go)
 4. **Request a release.** The signed webhook, reviewer merge hint, worker reconciliation and `kfactory index` enqueue workspace-scoped work. The publication worker resolves GitHub identity and reads an immutable full tree, then stages a private index and compares retrieval with the pinned baseline. A passing receipt binds the data, policy, ranking and generation before promotion.
+
+A gap moves through these states ([`internal/domain/state.go`](../internal/domain/state.go)). A transient abstention (model unavailable, budget exhausted) or an operator triage reopens a gap closed for lack of evidence. Same-state moves are refused, so a no-op cannot look like progress. `verified` is the only state that means the published revision was checked after the merge.
+
+```mermaid
+flowchart TB
+    new([new]) --> triaged --> investigating --> proposal_ready["proposal-ready"]
+    proposal_ready --> awaiting_review["awaiting-review"]
+    awaiting_review -->|"merged"| accepted
+    accepted -->|"release promoted"| published --> verified([verified])
+    new --> duplicate([duplicate])
+    new --> rejected([rejected])
+    awaiting_review -->|"closed or declined"| rejected
+    accepted --> rejected
+    awaiting_review -->|"head updated"| proposal_ready
+    accepted -.-> awaiting_review
+    triaged --> insufficient["insufficient-evidence"]
+    investigating --> insufficient
+    proposal_ready --> insufficient
+    insufficient -.->|"reopened"| triaged
+```
+
+Rounded nodes are where a gap starts or ends. Any open state can also end `cancelled` or `failed`; those edges are left out of the drawing.
 
 ## Bounded agentic curator
 
@@ -77,6 +164,24 @@ The investigation is the ordinary bounded one. For a gap behind a procedure cand
 
 ## Reconciliation and rollback
 
+```mermaid
+flowchart TB
+    Webhook["Signed merge webhook"] --> Queue
+    Hint["Reviewer merge hint"] --> Queue
+    Recon["Worker reconciliation"] --> Queue
+    Index["kfactory index"] --> Queue
+    Queue["Workspace publication queue"] --> Control{"Hold or quarantine?<br/>read under the workspace row lock"}
+    Control -->|"held"| Wait["Wait for an operator"]
+    Control -->|"clear"| Tree["Resolve GitHub identity,<br/>read the immutable full tree"]
+    Tree --> Validate["Validate OKF, skills,<br/>data-access contracts"]
+    Validate --> Stage["Stage a private index"]
+    Stage --> Gate{"Release gate against<br/>the pinned baseline"}
+    Gate -->|"regression or invalid"| Reject["Reject, keep the active release"]
+    Gate -->|"pass"| Receipt["Receipt binds data, policy,<br/>ranking and generation"]
+    Receipt --> Promote["Promote: agents search it"]
+    Operator["Operator on the local CLI"] -.->|"hold, rollback, resume,<br/>quarantine, clear-quarantine"| Control
+```
+
 The worker rechecks Git history and fences installation with the active generation and its operation lease. Reconciliation verifies each proposal's exact PR and surviving merged changes. An explicit gap-to-case link can establish retrieval proof from a failing baseline and passing release. Follow the [publication runbook](runbooks/publication.md) for held bootstrap and recovery.
 
 Rollback and recovery are persistent operator actions. `kfactory publication hold|rollback|resume|quarantine|clear-quarantine` change the workspace control state in PostgreSQL, never Git, and the worker, reconciliation and `kfactory index` read that state under the workspace row lock before every promotion. A rollback holds the workspace, revalidates a previously installed release against the current trust policy and serves it. Nothing publishes again until an operator resumes under a validated head. Quarantine is persistent per commit and denies the invalid content, not only the SHA, by digest at any path. If no safe release can be proven, retrieval returns 503. See [security](security.md) and the [rollback and recovery runbook](runbooks/rollback.md).
@@ -105,6 +210,26 @@ The topology above is the same wherever it runs: one factoryd and one worker per
 | Local Compose | factoryd, factoryd-mcp, the worker, Temporal, both databases and a one-shot `factory-init`, for development only | [Local development](runbooks/local-development.md), [`deployments/compose.yaml`](../deployments/compose.yaml) |
 | Kubernetes (Helm) | A factoryd Deployment and Service, a worker Deployment, a ConfigMap and a pre-install and pre-upgrade migration Job that alone holds the installer role; optional Ingress, HPA, PDBs and Prometheus rules | [Install on Kubernetes](runbooks/install-kubernetes.md), [Kubernetes operations](runbooks/kubernetes-operations.md), [Upgrade](runbooks/upgrade.md) |
 | Serverless containers | factoryd scales with requests (it listens on `PORT`, reads `AKF_CONFIG_YAML` and probes itself with `-healthcheck`). The worker polls Temporal, so it runs only where an instance stays on with CPU allocated, never scaled to zero | [Serverless platforms](runbooks/install-serverless.md) |
+
+```mermaid
+flowchart LR
+    subgraph Cluster["Kubernetes namespace: one Helm release per workspace"]
+        Job["Migration Job<br/>pre-install, pre-upgrade<br/>kfactory init, installer role"]
+        D["factoryd Deployment<br/>+ Service, optional Ingress, HPA"]
+        Wk["factory-worker Deployment"]
+        CM["ConfigMap<br/>env:NAME references only"]
+    end
+    Secrets["Existing Secrets<br/>database URLs, App key"] --> D
+    Secrets --> Wk
+    Secrets --> Job
+    CM --> D
+    CM --> Wk
+    Job --> PG[("PostgreSQL")]
+    D --> PG
+    Wk --> PG
+    D --> T["Temporal (external)"]
+    Wk --> T
+```
 
 Temporal is external in every shape except Compose ([Temporal runbook](runbooks/temporal.md)). factoryd connects to it on first use, so a Temporal outage does not stop factoryd from starting. CI installs the chart on a kind cluster on every change (`kind-e2e`, [`deployments/kind/e2e.sh`](../deployments/kind/e2e.sh)).
 
