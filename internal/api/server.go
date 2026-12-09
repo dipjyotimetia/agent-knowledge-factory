@@ -7,6 +7,7 @@ import (
 	"errors"
 	"log/slog"
 	"net/http"
+	"net/netip"
 	"strings"
 	"time"
 
@@ -63,6 +64,7 @@ type Server struct {
 	knowledge       Knowledge
 	retrieval       Retrieval
 	mcpStatus       func() string
+	trustedProxies  []netip.Prefix
 	WebhookSecret   string
 	ReviewWorkspace string
 	// SourceEvents verifies per-source webhooks and enqueues a sync. Nil

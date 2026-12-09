@@ -154,3 +154,70 @@ func TestUnknownToolAndResourceAreNeverEchoed(t *testing.T) {
 		}
 	}
 }
+
+// Transport-level probes the library would answer by quoting the caller (an
+// unknown method, a protocol version header, the standard request headers of
+// a later revision, a protocol _meta key) are refused, or stripped, before the
+// library sees them, and no answer carries the probe.
+func TestTransportProbesAreNeverEchoed(t *testing.T) {
+	r := newRig(t, nil)
+	good := r.token("agent-a")
+	probe := func(name string, req *http.Request, wantStatus int) string {
+		t.Helper()
+		resp, raw := r.do(req)
+		if strings.Contains(raw, "AKIA") || strings.Contains(strings.ToLower(raw), "secret") {
+			t.Fatalf("%s echoed the probe: %d %s", name, resp.StatusCode, raw)
+		}
+		if wantStatus != 0 && resp.StatusCode != wantStatus {
+			t.Fatalf("%s: status %d %s", name, resp.StatusCode, raw)
+		}
+		return raw
+	}
+	for _, method := range []string{"tools/" + echoSecret, "tasks/list", echoSecret} {
+		raw := probe("method "+method, r.req(http.MethodPost, good, rpc(1, method, "")), http.StatusBadRequest)
+		if !strings.Contains(raw, "invalid_request") {
+			t.Fatalf("method %s: %s", method, raw)
+		}
+	}
+	// A message with no method (a response the server never asked for).
+	probe("no method", r.req(http.MethodPost, good, `{"jsonrpc":"2.0","id":"`+echoSecret+`","result":{}}`), http.StatusBadRequest)
+	for _, version := range []string{echoSecret, "9999-" + echoSecret, "2026-07-28"} {
+		req := r.req(http.MethodPost, good, callSearch)
+		req.Header.Set("MCP-Protocol-Version", version)
+		raw := probe("version "+version, req, http.StatusBadRequest)
+		if !strings.Contains(raw, "unsupported_protocol_version") {
+			t.Fatalf("version %s: %s", version, raw)
+		}
+	}
+	req := r.req(http.MethodPost, good, callSearch)
+	req.Header.Add("MCP-Protocol-Version", "2025-06-18")
+	req.Header.Add("MCP-Protocol-Version", "2025-11-25")
+	probe("repeated version", req, http.StatusBadRequest)
+	// The standard headers of a later revision are dropped, so a pinned
+	// revision call is served normally and never quotes them.
+	req = r.req(http.MethodPost, good, callSearch)
+	req.Header.Set("MCP-Protocol-Version", "2025-11-25")
+	req.Header.Set("Mcp-Method", "x-"+echoSecret)
+	req.Header.Set("Mcp-Name", "x-"+echoSecret)
+	req.Header.Set("Mcp-Param-Query", "x-"+echoSecret)
+	probe("standard headers", req, http.StatusOK)
+	for _, key := range []string{"io.modelcontextprotocol/protocolVersion", "io.modelcontextprotocol/PROTOCOLVERSION", "io.modelcontextprotocol/clientInfo"} {
+		for _, method := range []string{"tools/call", "notifications/initialized", "ping"} {
+			params := `{"name":"knowledge.search","arguments":{"query":"alpha"},"_meta":{"` + key + `":"` + echoSecret + `"}}`
+			if method != "tools/call" {
+				params = `{"_meta":{"` + key + `":"` + echoSecret + `"}}`
+			}
+			body := rpc(3, method, params)
+			if strings.HasPrefix(method, "notifications/") {
+				body = `{"jsonrpc":"2.0","method":"` + method + `","params":` + params + `}`
+			}
+			raw := probe("meta "+key+" "+method, r.req(http.MethodPost, good, body), http.StatusBadRequest)
+			if !strings.Contains(raw, "invalid_request") {
+				t.Fatalf("meta %s %s: %s", key, method, raw)
+			}
+		}
+	}
+	if n := r.store.readCount(); n != 1 {
+		t.Fatalf("index reads = %d, want 1 (the standard-headers call)", n)
+	}
+}

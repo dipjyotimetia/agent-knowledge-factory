@@ -191,13 +191,9 @@ func (s *Server) limit(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		principal, _ := auth.FromContext(r.Context())
 		key := principal.RateKey()
-		if s.rateLimit != nil {
-			if wait, ok := s.rateLimit.Allow(key); !ok {
-				w.Header().Set("Retry-After", strconv.Itoa(ratelimit.RetryAfterSeconds(wait)))
-				writeCoded(w, http.StatusTooManyRequests, "rate_limited", "the request quota for this credential is exhausted")
-				return
-			}
-		}
+		// The in-flight slot is taken before the quota is charged, as the
+		// remote MCP endpoint does: a request refused as busy must not spend
+		// the budget both surfaces share. A quota refusal releases the slot.
 		if s.inflight != nil {
 			release, ok := s.inflight.Acquire(key)
 			if !ok {
@@ -206,6 +202,13 @@ func (s *Server) limit(next http.Handler) http.Handler {
 				return
 			}
 			defer release()
+		}
+		if s.rateLimit != nil {
+			if wait, ok := s.rateLimit.Allow(key); !ok {
+				w.Header().Set("Retry-After", strconv.Itoa(ratelimit.RetryAfterSeconds(wait)))
+				writeCoded(w, http.StatusTooManyRequests, "rate_limited", "the request quota for this credential is exhausted")
+				return
+			}
 		}
 		next.ServeHTTP(w, r)
 	})

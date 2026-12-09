@@ -10,6 +10,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/netip"
 	"strconv"
 	"strings"
 
@@ -201,10 +202,7 @@ func (s *Server) throttleWebhook(route string, peerInFlight int, next func(http.
 		return release, ok
 	}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		peer := r.RemoteAddr
-		if host, _, err := net.SplitHostPort(peer); err == nil {
-			peer = host
-		}
+		peer := s.webhookPeer(r)
 		if wait, ok := perPeer.Allow(peer); !ok {
 			w.Header().Set("Retry-After", strconv.Itoa(ratelimit.RetryAfterSeconds(wait)))
 			writeCoded(w, http.StatusTooManyRequests, "rate_limited", "too many webhook deliveries from this address")
@@ -221,4 +219,58 @@ func (s *Server) throttleWebhook(route string, peerInFlight int, next func(http.
 		}
 		next(w, r, admit)
 	})
+}
+
+// SetTrustedProxies names the reverse proxies whose X-Forwarded-For the
+// webhook throttle believes (mcp.http.tls.trusted_proxies). Without it every
+// sender behind the proxy would share the proxy's bucket. Call it before
+// Handler.
+func (s *Server) SetTrustedProxies(prefixes []netip.Prefix) {
+	s.trustedProxies = prefixes
+}
+
+func (s *Server) trustedProxy(addr netip.Addr) bool {
+	for _, prefix := range s.trustedProxies {
+		if prefix.Contains(addr) {
+			return true
+		}
+	}
+	return false
+}
+
+// webhookPeer is the throttle key of a webhook sender. It is the connection's
+// address unless that address is a trusted proxy: then it is the nearest
+// X-Forwarded-For entry, read from the right, that is not itself a trusted
+// proxy. Entries further left are the client's own claim and are ignored. An
+// IPv6 sender is keyed by its /64, which one host usually controls whole.
+func (s *Server) webhookPeer(r *http.Request) string {
+	host, _, err := net.SplitHostPort(r.RemoteAddr)
+	if err != nil {
+		host = r.RemoteAddr
+	}
+	addr, err := netip.ParseAddr(host)
+	if err != nil {
+		return host
+	}
+	addr = addr.Unmap()
+	if s.trustedProxy(addr) {
+		var hops []string
+		for _, v := range r.Header.Values("X-Forwarded-For") {
+			hops = append(hops, strings.Split(v, ",")...)
+		}
+		for i := len(hops) - 1; i >= 0; i-- {
+			hop, err := netip.ParseAddr(strings.TrimSpace(hops[i]))
+			if err != nil {
+				break // an unparsable hop ends what can be believed
+			}
+			addr = hop.Unmap()
+			if !s.trustedProxy(addr) {
+				break
+			}
+		}
+	}
+	if addr.Is6() {
+		return netip.PrefixFrom(addr, 64).Masked().String()
+	}
+	return addr.String()
 }

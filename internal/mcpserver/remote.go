@@ -192,10 +192,13 @@ func NewRemoteHandler(opts RemoteOptions) (*Remote, error) {
 type verifiedKey struct{}
 
 // tokenInfo carries a credential the HTTP layer has already verified to the
-// tool handlers. UserID names the principal for the SDK's own checks.
+// tool handlers. UserID names the principal for the SDK's own checks. It
+// carries no Expiration: the verifier has already enforced expiry with the
+// configured clock skew, and the SDK's own strict check would refuse a token
+// inside that window with a plain-text 401 instead of the coded challenge.
 func tokenInfo(ctx context.Context, v auth.Verified) *sdkauth.TokenInfo {
 	id := v.Principal.WorkspaceID + "/" + v.Principal.ActorID
-	return &sdkauth.TokenInfo{Scopes: v.Scopes, Expiration: v.Expires, UserID: id,
+	return &sdkauth.TokenInfo{Scopes: v.Scopes, UserID: id,
 		Extra: map[string]any{callerKey: v, requestCtxKey: ctx}}
 }
 
@@ -301,6 +304,13 @@ func (rm *Remote) handle(w *recorder, req *http.Request, st *reqState) {
 		rm.deny(w, st, http.StatusUnsupportedMediaType, "content_type", "unsupported_media_type", "Content-Type must be application/json")
 		return
 	}
+	if !protocolVersionAllowed(req.Header) {
+		// The SDK quotes an unknown version back, and passes a later one
+		// through to errors that quote it; only a pinned revision reaches it.
+		rm.deny(w, st, http.StatusBadRequest, "bad_request", "unsupported_protocol_version", "the MCP protocol version is not supported")
+		return
+	}
+	stripStandardHeaders(req.Header)
 	if req.ContentLength > rm.maxBytes {
 		rm.deny(w, st, http.StatusRequestEntityTooLarge, "too_large", "payload_too_large", "the request body is too large")
 		return
@@ -545,6 +555,36 @@ func (rm *Remote) transportSecure(req *http.Request) bool {
 	return rm.dev
 }
 
+// protocolVersionAllowed reports whether the request carries at most one
+// MCP-Protocol-Version header and, when present, one of
+// RemoteProtocolVersions.
+func protocolVersionAllowed(h http.Header) bool {
+	values := h.Values("Mcp-Protocol-Version")
+	switch len(values) {
+	case 0:
+		return true
+	case 1:
+		for _, v := range RemoteProtocolVersions {
+			if values[0] == v {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// stripStandardHeaders drops the Mcp-Method, Mcp-Name and Mcp-Param-*
+// headers of protocol revisions this endpoint does not negotiate. The SDK
+// quotes them in its mismatch errors, and no pinned revision uses them.
+func stripStandardHeaders(h http.Header) {
+	for name := range h {
+		lower := strings.ToLower(name)
+		if lower == "mcp-method" || lower == "mcp-name" || strings.HasPrefix(lower, "mcp-param-") {
+			delete(h, name)
+		}
+	}
+}
+
 func mediaType(v string) string {
 	mt, _, _ := strings.Cut(v, ";")
 	return strings.ToLower(strings.TrimSpace(mt))
@@ -583,10 +623,19 @@ func inspect(body []byte) (callInfo, error) {
 			return callInfo{}, err
 		}
 	}
+	// Only a method the library serves reaches it: its answer to any other
+	// (and to a message with no method) quotes the method name.
+	decode := paramsDecoders[method]
+	if decode == nil {
+		return callInfo{}, errors.New("method not served")
+	}
 	info := callInfo{method: boundedLabel(method), counted: !cheapMethods[method]}
-	if raw, ok := top["params"]; ok && paramsDecoders[method] != nil {
+	if raw, ok := top["params"]; ok {
 		// The library would answer params it cannot decode by quoting them.
-		if err := paramsDecoders[method](raw); err != nil {
+		if err := decode(raw); err != nil {
+			return callInfo{}, err
+		}
+		if err := refuseProtocolMeta(raw); err != nil {
 			return callInfo{}, err
 		}
 	}
@@ -603,6 +652,42 @@ func inspect(body []byte) (callInfo, error) {
 		info.tool = boundedLabel(tool)
 	}
 	return info, nil
+}
+
+// protocolMetaKeys are the _meta keys of protocol revisions this endpoint
+// does not negotiate (SEP-2575). The library validates them before any
+// handler and quotes their values in its errors.
+var protocolMetaKeys = []string{
+	mcp.MetaKeyProtocolVersion, mcp.MetaKeyClientInfo, mcp.MetaKeyClientCapabilities, mcp.MetaKeyLogLevel,
+}
+
+// refuseProtocolMeta refuses params whose _meta carries a protocolMetaKeys
+// key, in any case, or that could be read two ways.
+func refuseProtocolMeta(raw json.RawMessage) error {
+	trimmed := bytes.TrimSpace(raw)
+	if len(trimmed) == 0 || trimmed[0] != '{' {
+		return nil
+	}
+	params, err := strictObject(trimmed, "_meta")
+	if err != nil {
+		return err
+	}
+	meta := bytes.TrimSpace(params["_meta"])
+	if len(meta) == 0 || meta[0] != '{' {
+		return nil
+	}
+	members, err := strictObject(meta)
+	if err != nil {
+		return err
+	}
+	for key := range members {
+		for _, reserved := range protocolMetaKeys {
+			if strings.EqualFold(key, reserved) {
+				return errors.New("protocol _meta key")
+			}
+		}
+	}
+	return nil
 }
 
 // strictObject decodes one JSON object and refuses it when a guarded key

@@ -79,6 +79,8 @@
         "content_removed": { "type": "boolean" },
         "observation": { "type": "string", "maxLength": 4096, "description": "Absent when the text failed the injection screen or expired." },
         "classification": { "$ref": "#/$defs/classification" },
+        "untrusted_content": { "const": true, "description": "Set on every HTTP response that carries a record: its observation is untrusted text." },
+        "notice": { "type": "string" },
         "links": {
           "type": "array",
           "items": {
@@ -100,7 +102,9 @@
       "additionalProperties": false,
       "properties": {
         "feedback": { "type": "array", "maxItems": 100, "items": { "$ref": "#/$defs/record" } },
-        "next_cursor": { "type": "string", "maxLength": 200 }
+        "next_cursor": { "type": "string", "maxLength": 200 },
+        "untrusted_content": { "const": true },
+        "notice": { "type": "string" }
       }
     },
     "classificationRequest": {

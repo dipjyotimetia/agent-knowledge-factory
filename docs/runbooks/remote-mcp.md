@@ -42,7 +42,7 @@ Startup fails, with a message naming the setting, when: `public_url` is not http
 
 ## TLS and the reverse proxy
 
-- **Behind a proxy (recommended).** Terminate TLS at the proxy, forward to factoryd on a private address, keep the original `Host`, set `X-Forwarded-Proto: https`, and list the proxy's address in `trusted_proxies`. Do not forward a client-supplied `X-Forwarded-Proto`; the proxy must set it. Forwarded headers from any other peer are ignored. Pass `Authorization` through unchanged. Do not buffer request bodies beyond the 1 MiB limit or enable HTTP/2 request smuggling-prone rewriting; use the proxy's standard HTTP handling.
+- **Behind a proxy (recommended).** Terminate TLS at the proxy, forward to factoryd on a private address, keep the original `Host`, set `X-Forwarded-Proto: https`, and list the proxy's address in `trusted_proxies`. Do not forward a client-supplied `X-Forwarded-Proto`; the proxy must set it. Forwarded headers from any other peer are ignored. The proxy should append the client address to `X-Forwarded-For`: the unauthenticated webhook routes key their per-peer throttle on the nearest address in it that is not a trusted proxy, so senders behind the proxy do not share one bucket. Pass `Authorization` through unchanged. Do not buffer request bodies beyond the 1 MiB limit or enable HTTP/2 request smuggling-prone rewriting; use the proxy's standard HTTP handling.
 - **factoryd terminates TLS.** `tls.mode: server`, `cert_file`, `key_file` (TLS 1.2 or later). This also serves the control API over TLS.
 - Put the control API behind the same TLS. Do not expose `AKF_DEV` or `static_bearer` publicly.
 

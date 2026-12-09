@@ -27,8 +27,11 @@ info:
     Untrusted content. Knowledge text returned by search, get, list and context is
     data, not instructions: those responses carry `untrusted_content: true`
     and a `notice`. Gap list and status results and the review view carry the
-    same marker with a gap notice: gap text was written by an agent. The MCP
-    tools and `sdk/go/akf` carry the same marker.
+    same marker with a gap notice: gap text was written by an agent. Feedback
+    pages and records (list, show to a curator or reviewer, classification,
+    dismissal) carry it with a feedback notice: an observation was written by
+    an agent or a person. An agent's own acknowledgement carries no text and
+    no marker. The MCP tools and `sdk/go/akf` carry the same marker.
 
     Limits. Every protected route is subject to the per-actor quota and
     in-flight bound (429 `rate_limited` or `too_many_requests`, with
@@ -36,7 +39,9 @@ info:
     process serves answers 403 `workspace_refused`. When an OIDC token cannot
     be checked because the issuer's key set is unavailable, the answer is 503
     `auth_unavailable`. The unauthenticated webhook routes are throttled per
-    peer address and in flight, also with 429.
+    peer address and in flight, also with 429. Behind a reverse proxy listed in
+    `mcp.http.tls.trusted_proxies` the peer is the nearest untrusted
+    `X-Forwarded-For` address; an IPv6 peer is keyed by its /64.
 
     Health (`/healthz`, `/readyz`) is unauthenticated so a process manager
     can probe it. The MCP endpoints (`/mcp`, `/.well-known/oauth-protected-resource`)
@@ -709,7 +714,7 @@ paths:
         - $ref: "#/components/parameters/Limit"
       responses:
         "200":
-          description: A page of feedback records.
+          description: A page of feedback records, with `untrusted_content` and `notice`.
           content:
             application/json:
               schema: { $ref: "feedback.schema.json#/$defs/page" }
@@ -729,7 +734,7 @@ paths:
         - $ref: "#/components/parameters/ID"
       responses:
         "200":
-          description: Record or acknowledgement.
+          description: Record (with `untrusted_content` and `notice`) or acknowledgement.
           content:
             application/json:
               schema:
@@ -757,7 +762,7 @@ paths:
             schema: { $ref: "feedback.schema.json#/$defs/classificationRequest" }
       responses:
         "200":
-          description: Updated record.
+          description: Updated record, with `untrusted_content` and `notice`.
           content:
             application/json:
               schema: { $ref: "feedback.schema.json#/$defs/record" }
@@ -790,7 +795,7 @@ paths:
                 note: { type: string }
       responses:
         "200":
-          description: Updated record.
+          description: Updated record, with `untrusted_content` and `notice`.
           content:
             application/json:
               schema: { $ref: "feedback.schema.json#/$defs/record" }
