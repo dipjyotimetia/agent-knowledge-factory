@@ -339,12 +339,12 @@ func (c *commit) accept(ctx context.Context, item Item) (Receipt, error) {
 	if _, err := c.tx.Exec(ctx, `INSERT INTO experience_events (
 		workspace_id,id,actor_id,client_event_id,run_id,schema_version,event_type,sequence,occurred_at,received_at,source,operator_actor,
 		trace_id,span_id,parent_span_id,task_kind,tool_name,outcome,duration_ms,input_tokens,output_tokens,error_code,correction_text,
-		attributes,payload_digest,expires_at)
-		VALUES ($1,$2,$3,$4,$5,1,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25)`,
+		attributes,payload_digest,expires_at,flag_reason)
+		VALUES ($1,$2,$3,$4,$5,1,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26)`,
 		c.in.WorkspaceID, id, item.ActorID, ev.ClientEventID, ev.RunID, string(ev.Type), ev.Sequence, ev.OccurredAt, c.received,
 		string(c.in.Source), nullable(c.in.OperatorActor), nullable(ev.TraceID), nullable(ev.SpanID), nullable(ev.ParentSpanID),
 		nullable(ev.TaskKind), nullable(ev.ToolName), nullable(string(ev.Outcome)), ev.DurationMS, ev.InputTokens, ev.OutputTokens,
-		nullable(ev.ErrorCode), nullable(ev.CorrectionText), attrs, item.Decoded.Digest, expires); err != nil {
+		nullable(ev.ErrorCode), nullable(ev.CorrectionText), attrs, item.Decoded.Digest, expires, nullable(string(ev.FlagReason))); err != nil {
 		return Receipt{}, fmt.Errorf("insert experience event: %w", err)
 	}
 	kind := "retrieved"
@@ -427,19 +427,19 @@ func (c *commit) audit(ctx context.Context, res Result) error {
 const eventColumns = `e.id::text, e.actor_id, e.client_event_id, e.run_id, e.event_type, e.sequence, e.occurred_at, e.received_at,
 	e.expires_at, e.source, coalesce(e.operator_actor,''), coalesce(e.trace_id,''), coalesce(e.span_id,''), coalesce(e.parent_span_id,''),
 	coalesce(e.task_kind,''), coalesce(e.tool_name,''), coalesce(e.outcome,''), e.duration_ms, e.input_tokens, e.output_tokens,
-	coalesce(e.error_code,''), coalesce(e.correction_text,''), e.attributes, e.payload_digest`
+	coalesce(e.error_code,''), coalesce(e.correction_text,''), e.attributes, e.payload_digest, coalesce(e.flag_reason,'')`
 
 func scanEvent(row pgx.Row, workspace string) (StoredEvent, error) {
 	var ev StoredEvent
-	var typ, source, outcome string
+	var typ, source, outcome, flag string
 	var attrs []byte
 	err := row.Scan(&ev.ID, &ev.ActorID, &ev.ClientEventID, &ev.RunID, &typ, &ev.Sequence, &ev.OccurredAt, &ev.ReceivedAt,
 		&ev.ExpiresAt, &source, &ev.OperatorActor, &ev.TraceID, &ev.SpanID, &ev.ParentSpanID, &ev.TaskKind, &ev.ToolName,
-		&outcome, &ev.DurationMS, &ev.InputTokens, &ev.OutputTokens, &ev.ErrorCode, &ev.CorrectionText, &attrs, &ev.PayloadDigest)
+		&outcome, &ev.DurationMS, &ev.InputTokens, &ev.OutputTokens, &ev.ErrorCode, &ev.CorrectionText, &attrs, &ev.PayloadDigest, &flag)
 	if err != nil {
 		return StoredEvent{}, err
 	}
-	ev.Type, ev.Source, ev.Outcome, ev.WorkspaceID = EventType(typ), Source(source), Outcome(outcome), workspace
+	ev.Type, ev.Source, ev.Outcome, ev.WorkspaceID, ev.FlagReason = EventType(typ), Source(source), Outcome(outcome), workspace, FlagReason(flag)
 	ev.OccurredAt, ev.ReceivedAt, ev.ExpiresAt = ev.OccurredAt.UTC(), ev.ReceivedAt.UTC(), ev.ExpiresAt.UTC()
 	if err := json.Unmarshal(attrs, &ev.Attributes); err != nil {
 		return StoredEvent{}, err

@@ -48,7 +48,7 @@ func FindingOf(c Candidate) FindingKind {
 	switch c.Kind {
 	case KindProcedureOpportunity:
 		return FindingWorkflow
-	case KindRetrievalMiss, KindRecurringFailure, KindHumanCorrection, KindDrift, KindConflict:
+	case KindRetrievalMiss, KindRecurringFailure, KindHumanCorrection, KindHumanFlag, KindDrift, KindConflict:
 		return FindingDomain
 	}
 	return FindingDropped
@@ -63,7 +63,7 @@ type Support struct {
 	// Actors is the number of distinct actors with a counted signal.
 	Actors int `json:"distinct_actors"`
 	// Flagged is true when a person signalled the problem: a human correction
-	// in at least one counted run.
+	// in at least one counted run, or a human-flag candidate.
 	Flagged bool `json:"flagged"`
 	// Sourced is true for deterministic, source-backed evidence: source drift
 	// or a claim conflict in approved knowledge.
@@ -78,7 +78,7 @@ type Support struct {
 func SupportOf(c Candidate) Support {
 	s := Support{
 		Actors:  max(c.DistinctActors, 0),
-		Flagged: c.CorrectionRuns > 0 || c.Kind == KindHumanCorrection,
+		Flagged: c.CorrectionRuns > 0 || c.Kind == KindHumanCorrection || c.Kind == KindHumanFlag,
 		Sourced: c.Kind == KindDrift || c.Kind == KindConflict,
 		Checked: c.FailureClass == ReasonCheckFailed || slices.Contains(c.ReasonCodes, string(ReasonCheckFailed)),
 	}

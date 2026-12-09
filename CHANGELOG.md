@@ -8,6 +8,8 @@ Read **Changed** before upgrading a pre-release installation: several changes re
 
 ### Added
 
+- Flag (Andon) signal (ADR 0025): experience event `human.flagged` with an enumerated `flag_reason` (`frustration`, `re_ask`, `knowledge_wrong`, `knowledge_missing`) and no text or knowledge references, accepted on `POST /v1/experience/events`, the remote MCP tool `knowledge.flag` (scope `experience:write`, registered only with experience ingestion on; stdio gains nothing) and `sdk/go/akf` `Run.Flag`. Discovery's `FlagDetector` turns flagged runs into `human-flag` candidates with a fixed threshold of 3 runs and a floor of 2 distinct actors; they reach gap intake only through the discovery outbox. Counter `akf_experience_flags_total{reason,status}`; the human correction rate gains `runs_with_flag` and `flag_catch_recall` details.
+- Database: `010_human_flag.sql` widens the `experience_events.event_type` and `learning_candidates.kind` CHECKs and adds the nullable `experience_events.flag_reason` (additive).
 - Learning candidates carry a derived `finding_kind` (`workflow`, `domain`, `standard-work`, `preference`, `dropped`) and a `support` breakdown (distinct actors, flagged, source-backed, check failed, score) on every read (ADR 0025). They are labels only: computed on read, not stored, and they do not change eligibility.
 - Serverless platforms (Cloud Run, Knative, App Runner, ECS Fargate, Container Apps): factoryd listens on `PORT` when `AKF_HTTP_ADDR` is unset; `AKF_CONFIG_YAML` carries the config inline; `factoryd -healthcheck` probes the local `/healthz` for images without a shell. See [serverless](docs/runbooks/install-serverless.md).
 - `AKF_WORKER_STOP_TIMEOUT` sets the worker's activity drain on SIGTERM (default 100s).

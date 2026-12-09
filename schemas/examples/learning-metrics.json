@@ -555,6 +555,18 @@
           "denominator": 14
         },
         {
+          "name": "runs_with_flag",
+          "unit": "count",
+          "value": 0
+        },
+        {
+          "name": "flag_catch_recall",
+          "unit": "ratio",
+          "value": 0,
+          "numerator": 0,
+          "denominator": 2
+        },
+        {
           "name": "excluded_completion_conflict",
           "unit": "count",
           "value": 1
@@ -1060,7 +1072,8 @@
       "owner": "KF-29",
       "version": 1,
       "caveats": [
-        "A correction is only classified when its text was stored (an opt-in) and a classification exists. Corrections without either are counted as correction events and not in the numerator."
+        "A correction is only classified when its text was stored (an opt-in) and a classification exists. Corrections without either are counted as correction events and not in the numerator.",
+        "flag_catch_recall is the share of runs with a correction event in which the agent also raised a human.flagged signal (ADR 0025). It measures whether agents notice the people they fail, not whether knowledge was wrong."
       ]
     },
     {

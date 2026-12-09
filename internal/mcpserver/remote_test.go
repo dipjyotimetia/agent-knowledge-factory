@@ -19,7 +19,7 @@ import (
 const callSearch = `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"knowledge.search","arguments":{"query":"alpha"}}}`
 
 var expectedTools = []string{
-	"experience.submit_events", "knowledge.context", "knowledge.get", "knowledge.get_gap_status",
+	"experience.submit_events", "knowledge.context", "knowledge.flag", "knowledge.get", "knowledge.get_gap_status",
 	"knowledge.list", "knowledge.list_gaps", "knowledge.report_gap", "knowledge.search", "knowledge.submit_feedback",
 }
 
@@ -352,6 +352,7 @@ func Test37G_WorkspaceAndActorFromCredentialOnly(t *testing.T) {
 		{"knowledge.report_gap", map[string]any{"workspace_id": wsB, "agent_run_id": "r", "task_kind": "t", "category": "stale-instruction",
 			"summary": "s", "observed": "o", "expected": "e", "client_event_id": "c"}},
 		{"experience.submit_events", map[string]any{"workspace_id": wsB, "events": []any{map[string]any{"client_event_id": "e"}}}},
+		{"knowledge.flag", map[string]any{"workspace_id": wsB, "run_id": "r", "client_event_id": "f", "reason": "re_ask", "sequence": 1, "occurred_at": "2026-11-02T11:00:00Z"}},
 	} {
 		res, err := callTool(t, a, tool.name, tool.args)
 		if err == nil && (res == nil || !res.IsError) {
@@ -446,6 +447,7 @@ func Test37B_ScopeEnforcedPerTool(t *testing.T) {
 			"expected": "e", "client_event_id": "c"},
 		"knowledge.submit_feedback": {"knowledge_uri": "kb://bank/a/one", "revision": "r", "observation": "o"},
 		"experience.submit_events":  {"events": []any{map[string]any{"client_event_id": "e"}}},
+		"knowledge.flag":            map[string]any{"run_id": "r", "client_event_id": "f", "reason": "re_ask", "sequence": 1, "occurred_at": "2026-11-02T11:00:00Z"},
 	} {
 		res, err := callTool(t, s, name, args)
 		if err == nil && (res == nil || !res.IsError || !strings.Contains(toolText(t, res), "insufficient_scope")) {
@@ -998,6 +1000,9 @@ func Test37A_StdioToolListUnchanged(t *testing.T) {
 	if res, err := callTool(t, s, "experience.submit_events", map[string]any{"events": []any{map[string]any{"client_event_id": "e"}}}); err == nil && !res.IsError {
 		t.Fatal("stdio accepted an experience submission")
 	}
+	if res, err := callTool(t, s, "knowledge.flag", map[string]any{"run_id": "r", "client_event_id": "f", "reason": "re_ask", "sequence": 1, "occurred_at": "2026-11-02T11:00:00Z"}); err == nil && !res.IsError {
+		t.Fatal("stdio accepted a flag")
+	}
 }
 
 // A token the verifier accepts inside its clock skew is served: the SDK's
@@ -1009,5 +1014,63 @@ func TestTokenInsideClockSkewIsServed(t *testing.T) {
 	resp, raw := r.do(r.req(http.MethodPost, r.iss.Sign("k1", c), callSearch))
 	if resp.StatusCode != http.StatusOK || !strings.Contains(raw, `"results"`) {
 		t.Fatalf("token inside skew: %d %s", resp.StatusCode, raw)
+	}
+}
+
+// knowledge.flag sends exactly one human.flagged event with the enumerated
+// reason and nothing else, under the credential's principal (ADR 0025).
+func TestFlagToolSendsOneReasonOnlyEvent(t *testing.T) {
+	r := newRig(t, nil)
+	s := r.connect(r.token("agent-a"))
+	args := map[string]any{"run_id": "run-f", "client_event_id": "flag-1", "reason": "knowledge_wrong", "sequence": 4, "occurred_at": "2026-11-02T11:00:00Z"}
+	res, err := callTool(t, s, "knowledge.flag", args)
+	if err != nil || res.IsError {
+		t.Fatalf("flag: %v %s", err, toolText(t, res))
+	}
+	receipt, _ := res.StructuredContent.(map[string]any)["receipt"].(map[string]any)
+	if receipt["status"] != "accepted" || receipt["client_event_id"] != "flag-1" {
+		t.Fatalf("receipt = %v", res.StructuredContent)
+	}
+	r.events.mu.Lock()
+	raw, principal := r.events.raw[len(r.events.raw)-1], r.events.principal[len(r.events.principal)-1]
+	r.events.mu.Unlock()
+	var batch struct {
+		Events []map[string]any `json:"events"`
+	}
+	if err := json.Unmarshal(raw, &batch); err != nil || len(batch.Events) != 1 {
+		t.Fatalf("batch = %s %v", raw, err)
+	}
+	ev := batch.Events[0]
+	if ev["event_type"] != "human.flagged" || ev["flag_reason"] != "knowledge_wrong" || ev["run_id"] != "run-f" {
+		t.Fatalf("event = %v", ev)
+	}
+	for _, key := range []string{"correction_text", "knowledge_refs", "workspace_id", "actor_id"} {
+		if _, ok := ev[key]; ok {
+			t.Fatalf("flag event carries %s: %v", key, ev)
+		}
+	}
+	if principal.WorkspaceID != wsA || principal.ActorID != "actor-a" {
+		t.Fatalf("principal = %+v", principal)
+	}
+	if again, err := callTool(t, s, "knowledge.flag", args); err != nil || again.IsError ||
+		again.StructuredContent.(map[string]any)["receipt"].(map[string]any)["status"] != "duplicate" {
+		t.Fatalf("retry: %v %v", err, again)
+	}
+	// An unknown reason or a text field is refused before the service.
+	before := r.events.batches
+	for _, bad := range []map[string]any{
+		{"run_id": "run-f", "client_event_id": "flag-2", "reason": "angry", "sequence": 5, "occurred_at": "2026-11-02T11:00:00Z"},
+		{"run_id": "run-f", "client_event_id": "flag-3", "reason": "re_ask", "sequence": 5, "occurred_at": "2026-11-02T11:00:00Z", "text": "the person said X"},
+	} {
+		res, err := callTool(t, s, "knowledge.flag", bad)
+		if err == nil && !res.IsError {
+			t.Fatalf("flag accepted %v", bad)
+		}
+		if err == nil && (strings.Contains(toolText(t, res), "angry") || strings.Contains(toolText(t, res), "person said")) {
+			t.Fatalf("error echoes input: %s", toolText(t, res))
+		}
+	}
+	if r.events.batches != before {
+		t.Fatal("a refused flag reached the service")
 	}
 }

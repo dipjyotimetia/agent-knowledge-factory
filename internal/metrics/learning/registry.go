@@ -92,6 +92,7 @@ var registry = []Definition{
 		Filters: []string{filterTaskKind, filterRelease}, Owner: "KF-29", Version: 1,
 		Caveats: []string{
 			"A correction is only classified when its text was stored (an opt-in) and a classification exists. Corrections without either are counted as correction events and not in the numerator.",
+			"flag_catch_recall is the share of runs with a correction event in which the agent also raised a human.flagged signal (ADR 0025). It measures whether agents notice the people they fail, not whether knowledge was wrong.",
 		},
 	},
 	{

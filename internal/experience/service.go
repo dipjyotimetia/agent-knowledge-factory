@@ -198,6 +198,9 @@ func (m *metrics) record(in CommitInput, res Result) {
 		// The process counters of the scrape endpoint use fixed label sets, so an
 		// unexpected event type or reason is recorded as "other".
 		telemetry.ExperienceEvents.Inc(string(in.Items[receipt.Index].Decoded.Event.Type), string(receipt.Status))
+		if ev := in.Items[receipt.Index].Decoded.Event; ev.Type == TypeHumanFlagged && ev.FlagReason != "" {
+			telemetry.ExperienceFlags.Inc(string(ev.FlagReason), string(receipt.Status))
+		}
 		switch receipt.Status {
 		case StatusAccepted:
 			m.m.Accepted++

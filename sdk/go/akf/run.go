@@ -313,6 +313,16 @@ func (r *Run) Tool(name string, outcome Outcome, took time.Duration, errorCode s
 	r.record(Event{Type: EventToolCompleted, ToolName: name, Outcome: outcome, DurationMS: &ms, ErrorCode: errorCode})
 }
 
+// Flag records that the person re-asked, showed frustration or said the
+// knowledge was wrong or missing. It sends the reason only: no text and no
+// knowledge references. The service attributes it to the knowledge this run
+// recorded as retrieved or used. A flag changes nothing by itself; only
+// repeated flags from several actors' runs become a gap for review. An
+// unknown reason is rejected by the service at Flush.
+func (r *Run) Flag(reason FlagReason) {
+	r.record(Event{Type: EventHumanFlagged, FlagReason: reason})
+}
+
 // ReportGap reports a gap from this run. The run ID is filled in, and when the
 // report has no ClientEventID one is derived from the run, so the same run
 // reports the same gap once.

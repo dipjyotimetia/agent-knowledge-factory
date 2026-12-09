@@ -31,6 +31,8 @@ type runCounts struct {
 	CorrectionRuns   int64
 	CorrectionEvents int64
 	Eligible         int64
+	FlagRuns         int64
+	CaughtRuns       int64
 	WithRevision     int64
 	WithTaskKind     int64
 }
@@ -46,7 +48,10 @@ const runCohortSQL = `
 WITH runs AS (
     SELECT r.workspace_id, r.run_id, r.outcome, r.outcome_source, r.completion_conflict, r.corrections, r.active_revision,
            coalesce(nullif(r.task_kind,''),'unknown') AS task_kind,
-           r.last_received_at > $4 AS late
+           r.last_received_at > $4 AS late,
+           EXISTS (SELECT 1 FROM experience_events e
+                    WHERE e.workspace_id = r.workspace_id AND e.run_id = r.run_id AND e.actor_id = r.actor_id
+                      AND e.event_type = 'human.flagged') AS has_flag
       FROM experience_run_summaries r
      WHERE r.workspace_id = $1 AND r.status = 'completed'
        AND r.completed_at >= $2 AND r.completed_at < $3
@@ -86,6 +91,8 @@ SELECT %s AS k,
        count(*) FILTER (WHERE NOT late AND NOT completion_conflict AND corrections > 0),
        coalesce(sum(corrections) FILTER (WHERE NOT late AND NOT completion_conflict), 0)::bigint,
        count(*) FILTER (WHERE NOT late AND NOT completion_conflict),
+       count(*) FILTER (WHERE NOT late AND NOT completion_conflict AND has_flag),
+       count(*) FILTER (WHERE NOT late AND NOT completion_conflict AND corrections > 0 AND has_flag),
        count(*) FILTER (WHERE NOT late AND active_revision <> 'unknown'),
        count(*) FILTER (WHERE NOT late AND task_kind <> 'unknown')
   FROM flagged
@@ -108,7 +115,7 @@ func (s *Service) runCohort(ctx context.Context, q *conn, w *window, by string) 
 	for rows.Next() {
 		var c runCounts
 		if err := rows.Scan(&c.Key, &c.Late, &c.Completed, &c.Conflicts, &c.Cancelled, &c.Unknown, &c.Unverified, &c.IndepSuccess, &c.IndepFailure,
-			&c.Known, &c.RecurringFailed, &c.Corrected, &c.CorrectionRuns, &c.CorrectionEvents, &c.Eligible, &c.WithRevision, &c.WithTaskKind); err != nil {
+			&c.Known, &c.RecurringFailed, &c.Corrected, &c.CorrectionRuns, &c.CorrectionEvents, &c.Eligible, &c.FlagRuns, &c.CaughtRuns, &c.WithRevision, &c.WithTaskKind); err != nil {
 			return nil, err
 		}
 		out = append(out, c)
@@ -137,6 +144,8 @@ func sumRuns(groups []runCounts) runCounts {
 		t.CorrectionRuns += c.CorrectionRuns
 		t.CorrectionEvents += c.CorrectionEvents
 		t.Eligible += c.Eligible
+		t.FlagRuns += c.FlagRuns
+		t.CaughtRuns += c.CaughtRuns
 		t.WithRevision += c.WithRevision
 		t.WithTaskKind += c.WithTaskKind
 	}
@@ -187,6 +196,9 @@ func (s *Service) runMetrics(ctx context.Context, q *conn, w *window, comp *Comp
 	res.correction.Details = []Detail{
 		count("runs_with_classified_correction", t.Corrected), count("runs_with_correction_events", t.CorrectionRuns),
 		count("correction_events", t.CorrectionEvents), per100,
+		// Catch recall (ADR 0025): of runs with a correction event, the share
+		// whose agent also raised a flag. It measures the Andon path.
+		count("runs_with_flag", t.FlagRuns), coverage("flag_catch_recall", t.CaughtRuns, t.CorrectionRuns),
 		count("excluded_completion_conflict", t.Conflicts), count("late_arrivals_excluded", t.Late),
 	}
 	if t.CorrectionRuns > t.Corrected {

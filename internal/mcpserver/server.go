@@ -27,6 +27,7 @@ import (
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/index"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/retrieval"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/storage/postgres"
+	"github.com/google/jsonschema-go/jsonschema"
 	"github.com/google/uuid"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
@@ -161,6 +162,14 @@ func (h *handlers) build(opts *mcp.ServerOptions) *mcp.Server {
 			Description: "Report events of your own task run: a bounded batch of at most 100 events, each with a client_event_id you choose. Resending the same event ID with the same content is safe and returns the same receipt. Events are observations about your run, never evidence, and never change knowledge. Never include secrets or customer data.",
 			InputSchema: eventsSchema,
 		}, vetted(h.submitEvents))
+		mcp.AddTool(server, &mcp.Tool{
+			Name: "knowledge.flag",
+			Description: "Raise a flag on your own run when the person you are helping re-asks the same question, shows frustration, or says the knowledge you used was wrong or missing. " +
+				"Send a reason (frustration, re_ask, knowledge_wrong or knowledge_missing) and nothing else: there is no text field, and the flag is attributed to the knowledge your run already reported retrieving or using. " +
+				"A flag is an observation about your run, never evidence. It changes no knowledge and opens no gap: only repeated flags from several agents' runs are reviewed. " +
+				"Resending the same client_event_id with the same content is safe and returns the same receipt.",
+			InputSchema: flagSchema(),
+		}, vetted(h.flag))
 	}
 	server.AddResourceTemplate(&mcp.ResourceTemplate{
 		URITemplate: "kb://{authority}/{+path}",
@@ -793,6 +802,67 @@ func (h *handlers) submitEvents(ctx context.Context, req *mcp.CallToolRequest, i
 	accepted, duplicate, rejected := result.Counts()
 	return nil, eventsOut{BatchID: result.BatchID, Receipts: result.Receipts,
 		Counts: map[string]int{"accepted": accepted, "duplicate": duplicate, "rejected": rejected}}, nil
+}
+
+// flagIn is the input of knowledge.flag: an enumerated reason and the
+// identifiers that place it in the caller's own run. It has no text field.
+type flagIn struct {
+	RunID         string `json:"run_id" jsonschema:"your own run, as in your experience events"`
+	ClientEventID string `json:"client_event_id" jsonschema:"idempotency key you choose for this flag"`
+	Reason        string `json:"reason" jsonschema:"frustration, re_ask, knowledge_wrong or knowledge_missing"`
+	Sequence      int64  `json:"sequence" jsonschema:"the flag's position in your run's event sequence"`
+	OccurredAt    string `json:"occurred_at" jsonschema:"RFC 3339 UTC time ending in Z when the person signalled it"`
+	WorkspaceID   string `json:"workspace_id,omitempty" jsonschema:"must match the credential's workspace when set"`
+}
+
+type flagOut struct {
+	BatchID string             `json:"batch_id"`
+	Receipt experience.Receipt `json:"receipt"`
+}
+
+// flagSchema is the published input of knowledge.flag: every field but the
+// workspace is required, the reason is the closed set and the sequence is
+// bounded as the experience envelope bounds it.
+func flagSchema() *jsonschema.Schema {
+	s := boundedInts[flagIn](map[string]float64{"sequence": 1_000_000_000})
+	reasons := make([]any, 0, len(experience.FlagReasons))
+	for _, r := range experience.FlagReasons {
+		reasons = append(reasons, string(r))
+	}
+	s.Properties["reason"].Enum = reasons
+	return s
+}
+
+// flag builds one human.flagged envelope and ingests it through the same
+// service, quotas, idempotency and run-ownership rules as
+// experience.submit_events. The decoder, not this handler, validates it.
+func (h *handlers) flag(ctx context.Context, req *mcp.CallToolRequest, in flagIn) (*mcp.CallToolResult, flagOut, error) {
+	who, err := h.who(req, auth.ScopeExperienceWrite)
+	if err != nil {
+		return nil, flagOut{}, err
+	}
+	if err := sameWorkspace(who, in.WorkspaceID); err != nil {
+		return nil, flagOut{}, err
+	}
+	version, seq := int64(experience.SchemaVersion), in.Sequence
+	env := experience.Envelope{SchemaVersion: &version, ClientEventID: in.ClientEventID, RunID: in.RunID,
+		EventType: experience.TypeHumanFlagged, OccurredAt: in.OccurredAt, Sequence: &seq, FlagReason: experience.FlagReason(in.Reason)}
+	raw, err := json.Marshal(struct {
+		SchemaVersion int                   `json:"schema_version"`
+		Events        []experience.Envelope `json:"events"`
+	}{experience.SchemaVersion, []experience.Envelope{env}})
+	if err != nil {
+		return nil, flagOut{}, rejectedErr("experience", "invalid_batch")
+	}
+	result, err := h.experience.IngestNative(ctx, who.Principal, raw)
+	if err != nil {
+		return nil, flagOut{}, h.experienceError(err)
+	}
+	if len(result.Receipts) != 1 {
+		h.log.Error("mcp flag", "receipts", len(result.Receipts))
+		return nil, flagOut{}, toolErr("store_unavailable", "experience store is unavailable; retry with the same client_event_id")
+	}
+	return nil, flagOut{BatchID: result.BatchID, Receipt: result.Receipts[0]}, nil
 }
 
 // experienceError maps a batch-level failure to a stable code. The codes match

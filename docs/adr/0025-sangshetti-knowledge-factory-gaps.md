@@ -69,8 +69,9 @@ feeds the existing experience path without requiring a full
   per-run event cap, the `/v1` and remote MCP per-actor limiter (ADR 0013), the
   rolling window and the daily gap quota.
 - Catch recall (of runs with a human correction, the share that also carried
-  a flag) and flag-to-gap conversion are reported in learning metrics, so the
-  nightly-reader revisit trigger below is measurable.
+  a flag) is reported in learning metrics as a detail of the human correction
+  rate, so the nightly-reader revisit trigger below is measurable. Flag-to-gap
+  conversion and flag precision are a follow-up.
 - Does not add a nightly full-chat reader (see Reject).
 
 #### 2. Finding taxonomy and recurrence / support scoring — size M

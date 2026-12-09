@@ -8,13 +8,14 @@ var Default = NewRegistry()
 var (
 	surfaces     = []string{"api", "cli"}
 	reportResult = []string{"ok", "invalid", "forbidden", "unavailable", "disabled"}
-	eventTypes   = []string{"run.started", "knowledge.retrieved", "knowledge.used", "tool.completed", "human.corrected", "run.completed"}
+	eventTypes   = []string{"run.started", "knowledge.retrieved", "knowledge.used", "tool.completed", "human.corrected", "human.flagged", "run.completed"}
 	receiptState = []string{"accepted", "duplicate", "rejected"}
+	flagReasons  = []string{"frustration", "re_ask", "knowledge_wrong", "knowledge_missing"}
 	reasonCodes  = []string{"malformed_json", "unknown_field", "invalid_field", "missing_field", "unsupported_schema_version", "timestamp_future",
 		"timestamp_expired", "secret_detected", "text_too_long", "run_not_available", "trace_not_available", "run_event_limit", "run_owner_unmapped"}
 	replayModes    = []string{"deterministic", "live"}
 	replayOutcomes = []string{"pass", "fail", "unavailable"}
-	detectorReason = []string{"retrieval_empty", "stale_ref", "check_failed", "human_correction", "tool_infra", "outcome_unknown"}
+	detectorReason = []string{"retrieval_empty", "stale_ref", "check_failed", "human_correction", "human_flag", "tool_infra", "outcome_unknown"}
 )
 
 // Instruments. Labels are event kind, decision or outcome, detector reason and
@@ -29,6 +30,11 @@ var (
 	// ExperienceEvents counts experience events by type and receipt status.
 	ExperienceEvents = Default.NewCounter("akf_experience_events_total", "Experience events by event type and receipt status.",
 		Label{"event_type", eventTypes}, Label{"status", receiptState})
+	// ExperienceFlags counts human.flagged events (ADR 0025) by flag reason and
+	// receipt status. A flag rejected before its reason was read is counted
+	// only in ExperienceEvents and ExperienceRejections.
+	ExperienceFlags = Default.NewCounter("akf_experience_flags_total", "human.flagged experience events by flag reason and receipt status.",
+		Label{"reason", flagReasons}, Label{"status", receiptState})
 	// ExperienceRejections counts rejected experience events by reason code.
 	ExperienceRejections = Default.NewCounter("akf_experience_rejections_total", "Rejected experience events by reason code.",
 		Label{"reason", reasonCodes})

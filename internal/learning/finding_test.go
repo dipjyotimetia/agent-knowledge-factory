@@ -7,6 +7,7 @@ func TestFindingOfEveryKind(t *testing.T) {
 		KindRetrievalMiss:        FindingDomain,
 		KindRecurringFailure:     FindingDomain,
 		KindHumanCorrection:      FindingDomain,
+		KindHumanFlag:            FindingDomain,
 		KindDrift:                FindingDomain,
 		KindConflict:             FindingDomain,
 		KindProcedureOpportunity: FindingWorkflow,

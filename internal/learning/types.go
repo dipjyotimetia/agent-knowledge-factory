@@ -14,9 +14,14 @@ type Kind string
 
 // Candidate kinds.
 const (
-	KindRetrievalMiss        Kind = "retrieval-miss"
-	KindRecurringFailure     Kind = "recurring-knowledge-failure"
-	KindHumanCorrection      Kind = "human-correction"
+	KindRetrievalMiss    Kind = "retrieval-miss"
+	KindRecurringFailure Kind = "recurring-knowledge-failure"
+	KindHumanCorrection  Kind = "human-correction"
+	// KindHumanFlag is a recurring human.flagged signal (ADR 0025): the agent
+	// saw a person re-ask, show frustration or say knowledge was wrong or
+	// missing. It is weaker evidence than a correction, so its policy has a
+	// higher threshold and its own distinct-actor floor.
+	KindHumanFlag            Kind = "human-flag"
 	KindRepeatedToolMisuse   Kind = "repeated-tool-misuse"
 	KindDrift                Kind = "drift"
 	KindProcedureOpportunity Kind = "procedure-opportunity"
@@ -28,7 +33,7 @@ const (
 // Valid reports whether k is a known kind.
 func (k Kind) Valid() bool {
 	switch k {
-	case KindRetrievalMiss, KindRecurringFailure, KindHumanCorrection,
+	case KindRetrievalMiss, KindRecurringFailure, KindHumanCorrection, KindHumanFlag,
 		KindRepeatedToolMisuse, KindDrift, KindProcedureOpportunity, KindConflict:
 		return true
 	}
@@ -69,6 +74,7 @@ const (
 	ReasonStaleRef        Reason = "stale_ref"
 	ReasonCheckFailed     Reason = "check_failed"
 	ReasonHumanCorrection Reason = "human_correction"
+	ReasonHumanFlag       Reason = "human_flag"
 	ReasonToolInfra       Reason = "tool_infra"
 	ReasonOutcomeUnknown  Reason = "outcome_unknown"
 )
@@ -107,7 +113,7 @@ const (
 // Knowledge reports whether r is a signal that points at knowledge.
 func (r Reason) Knowledge() bool {
 	switch r {
-	case ReasonRetrievalEmpty, ReasonStaleRef, ReasonCheckFailed, ReasonHumanCorrection:
+	case ReasonRetrievalEmpty, ReasonStaleRef, ReasonCheckFailed, ReasonHumanCorrection, ReasonHumanFlag:
 		return true
 	}
 	return false
@@ -226,15 +232,22 @@ type KindSpec struct {
 	// ActorsOptional means the distinct-actor requirement does not apply to
 	// this kind. Actor count is still recorded as a signal.
 	ActorsOptional bool
+	// MinActors is a floor on distinct actors that applies whatever the
+	// workspace's min_distinct_actors says. Zero means no floor.
+	MinActors int
 }
 
 // DefaultKinds returns the policy of each kind. Only knowledge hypotheses
 // create gaps. Procedure opportunities, tool misuse and drift are passed on.
 func DefaultKinds() map[Kind]KindSpec {
 	return map[Kind]KindSpec{
-		KindRetrievalMiss:      {Kind: KindRetrievalMiss, CreatesGap: true, Threshold: 3},
-		KindRecurringFailure:   {Kind: KindRecurringFailure, CreatesGap: true, Threshold: 3},
-		KindHumanCorrection:    {Kind: KindHumanCorrection, CreatesGap: true, Threshold: 2},
+		KindRetrievalMiss:    {Kind: KindRetrievalMiss, CreatesGap: true, Threshold: 3},
+		KindRecurringFailure: {Kind: KindRecurringFailure, CreatesGap: true, Threshold: 3},
+		KindHumanCorrection:  {Kind: KindHumanCorrection, CreatesGap: true, Threshold: 2},
+		// A flag is the agent's inference about a person, so it needs three
+		// distinct runs from at least two actors, even where the workspace
+		// accepts one actor for other kinds.
+		KindHumanFlag:          {Kind: KindHumanFlag, CreatesGap: true, Threshold: 3, MinActors: 2},
 		KindRepeatedToolMisuse: {Kind: KindRepeatedToolMisuse, Handoff: "KF-36", Threshold: 3},
 		// A source change is deterministic evidence, so one change makes a drift
 		// candidate eligible. It becomes a gap only when drift_creates_gap is on.

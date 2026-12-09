@@ -176,6 +176,32 @@ func Test37F_WithRunRecordsStableEvents(t *testing.T) {
 	}
 }
 
+// Run.Flag records one reason-only human.flagged event in sequence.
+func TestRunFlagRecordsReasonOnly(t *testing.T) {
+	m := &recorder{release: "1a2b3c4"}
+	c := mockClient(t, m)
+	err := c.WithRun(context.Background(), akf.RunOptions{RunID: "task-f"}, func(ctx context.Context, run *akf.Run) error {
+		run.Flag(akf.FlagKnowledgeMissing)
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	evs := m.events()
+	if len(evs) != 3 {
+		t.Fatalf("events = %v", evs)
+	}
+	f := evs[1]
+	if f["event_type"] != "human.flagged" || f["flag_reason"] != "knowledge_missing" || f["client_event_id"] != "task-f:1" || f["sequence"] != float64(1) {
+		t.Fatalf("flag = %v", f)
+	}
+	for _, key := range []string{"correction_text", "knowledge_refs", "outcome"} {
+		if _, ok := f[key]; ok {
+			t.Fatalf("flag carries %s: %v", key, f)
+		}
+	}
+}
+
 func itoa(i int) string { raw, _ := json.Marshal(i); return string(raw) }
 
 // 37-D: a run's outcome follows its function: failure on error, cancelled when
@@ -295,6 +321,7 @@ func Test37D_WithRunAgainstRealService(t *testing.T) {
 					return err
 				}
 				run.Used(res.Results[0].URI)
+				run.Flag(akf.FlagReAsk)
 				return nil
 			}
 			if err := c.WithRun(context.Background(), akf.RunOptions{RunID: runID, TaskKind: "limits"}, fn); err != nil {
@@ -318,8 +345,14 @@ func Test37D_WithRunAgainstRealService(t *testing.T) {
 				}
 				return rows.Err()
 			})
-			if err != nil || n != 4 {
+			if err != nil || n != 5 {
 				t.Fatalf("stored %d events (%v) err=%v", n, actors, err)
+			}
+			var reason string
+			if err := r.admin.WithWorkspace(context.Background(), r.wsA, func(ctx context.Context, tx pgx.Tx) error {
+				return tx.QueryRow(ctx, `SELECT flag_reason FROM experience_events WHERE workspace_id=$1 AND run_id=$2 AND event_type='human.flagged'`, r.wsA, runID).Scan(&reason)
+			}); err != nil || reason != "re_ask" {
+				t.Fatalf("flag reason = %q err=%v", reason, err)
 			}
 			for _, a := range actors {
 				if a != "actor-a" {

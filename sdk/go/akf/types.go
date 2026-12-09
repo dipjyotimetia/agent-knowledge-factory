@@ -313,7 +313,22 @@ const (
 	EventKnowledgeUsed      EventType = "knowledge.used"
 	EventToolCompleted      EventType = "tool.completed"
 	EventHumanCorrected     EventType = "human.corrected"
-	EventRunCompleted       EventType = "run.completed"
+	// EventHumanFlagged is the thin Andon signal: the person re-asked, showed
+	// frustration or said the knowledge was wrong or missing. It carries a
+	// FlagReason and nothing else. Record it with Run.Flag.
+	EventHumanFlagged EventType = "human.flagged"
+	EventRunCompleted EventType = "run.completed"
+)
+
+// FlagReason is the closed set of reasons of a human.flagged event.
+type FlagReason string
+
+// Flag reasons.
+const (
+	FlagFrustration      FlagReason = "frustration"
+	FlagReAsk            FlagReason = "re_ask"
+	FlagKnowledgeWrong   FlagReason = "knowledge_wrong"
+	FlagKnowledgeMissing FlagReason = "knowledge_missing"
 )
 
 // Outcome is a task or tool result. The absence of an error is not success.
@@ -366,7 +381,9 @@ type Event struct {
 	OutputTokens   *int64
 	ErrorCode      string
 	CorrectionText string
-	Attributes     *EventAttributes
+	// FlagReason is required on EventHumanFlagged and refused on any other type.
+	FlagReason FlagReason
+	Attributes *EventAttributes
 }
 
 type eventWire struct {
@@ -388,6 +405,7 @@ type eventWire struct {
 	OutputTokens   *int64           `json:"output_tokens,omitempty"`
 	ErrorCode      string           `json:"error_code,omitempty"`
 	CorrectionText string           `json:"correction_text,omitempty"`
+	FlagReason     FlagReason       `json:"flag_reason,omitempty"`
 	Attributes     *EventAttributes `json:"attributes,omitempty"`
 }
 
@@ -399,7 +417,7 @@ func (e Event) MarshalJSON() ([]byte, error) {
 		OccurredAt: e.OccurredAt.UTC().Format(time.RFC3339Nano), Sequence: e.Sequence, TraceID: e.TraceID, SpanID: e.SpanID,
 		ParentSpanID: e.ParentSpanID, TaskKind: e.TaskKind, KnowledgeRefs: e.KnowledgeRefs, ToolName: e.ToolName,
 		Outcome: e.Outcome, DurationMS: e.DurationMS, InputTokens: e.InputTokens, OutputTokens: e.OutputTokens,
-		ErrorCode: e.ErrorCode, CorrectionText: e.CorrectionText, Attributes: e.Attributes,
+		ErrorCode: e.ErrorCode, CorrectionText: e.CorrectionText, FlagReason: e.FlagReason, Attributes: e.Attributes,
 	})
 }
 

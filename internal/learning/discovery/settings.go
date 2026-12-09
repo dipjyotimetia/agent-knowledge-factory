@@ -68,6 +68,9 @@ type Settings struct {
 	KindPerDay map[learning.Kind]int
 	// ActorsOptional lists kinds that do not need MinActors distinct actors.
 	ActorsOptional map[learning.Kind]bool
+	// ActorFloor is a per-kind minimum of distinct actors that applies even
+	// when MinActors is lower (ADR 0025: human-flag needs two).
+	ActorFloor map[learning.Kind]int
 }
 
 // SettingsFrom applies configuration over the documented defaults. Quotas can
@@ -80,10 +83,14 @@ func SettingsFrom(cfg config.Learning, kinds map[learning.Kind]learning.KindSpec
 		MaxCandidates: config.LearningMaxCandidatesPerScan, MaxNewGaps: config.LearningMaxNewGapsPerDay,
 	}
 	st.KindWindows, st.KindPerDay, st.ActorsOptional = map[learning.Kind]time.Duration{}, map[learning.Kind]int{}, map[learning.Kind]bool{}
+	st.ActorFloor = map[learning.Kind]int{}
 	for kind, spec := range kinds {
 		st.Thresholds[kind] = spec.Threshold
 		if spec.ActorsOptional {
 			st.ActorsOptional[kind] = true
+		}
+		if spec.MinActors > 0 {
+			st.ActorFloor[kind] = spec.MinActors
 		}
 	}
 	// An open conflict stays a candidate until it is resolved or linked, so its
@@ -135,7 +142,7 @@ func (s Settings) MinActorsFor(kind learning.Kind) int {
 	if s.ActorsOptional[kind] {
 		return 1
 	}
-	return s.MinActors
+	return max(s.MinActors, s.ActorFloor[kind])
 }
 
 // PerDayFor returns the daily gap quota of a kind, never above MaxNewGaps.

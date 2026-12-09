@@ -27,12 +27,40 @@ const (
 	TypeKnowledgeUsed      EventType = "knowledge.used"
 	TypeToolCompleted      EventType = "tool.completed"
 	TypeHumanCorrected     EventType = "human.corrected"
-	TypeRunCompleted       EventType = "run.completed"
+	// TypeHumanFlagged is the thin Andon signal (ADR 0025): the agent saw the
+	// person re-ask, show frustration or say the knowledge was wrong or
+	// missing. It carries an enumerated FlagReason and nothing else: no text
+	// and no knowledge references.
+	TypeHumanFlagged EventType = "human.flagged"
+	TypeRunCompleted EventType = "run.completed"
 )
 
 var eventTypes = map[EventType]int{
 	TypeRunStarted: 0, TypeKnowledgeRetrieved: 1, TypeKnowledgeUsed: 2,
-	TypeToolCompleted: 3, TypeHumanCorrected: 4, TypeRunCompleted: 5,
+	TypeToolCompleted: 3, TypeHumanCorrected: 4, TypeHumanFlagged: 5, TypeRunCompleted: 6,
+}
+
+// FlagReason is the closed set of reasons of a human.flagged event.
+type FlagReason string
+
+// Flag reasons.
+const (
+	FlagFrustration      FlagReason = "frustration"
+	FlagReAsk            FlagReason = "re_ask"
+	FlagKnowledgeWrong   FlagReason = "knowledge_wrong"
+	FlagKnowledgeMissing FlagReason = "knowledge_missing"
+)
+
+// FlagReasons lists every flag reason in a stable order.
+var FlagReasons = []FlagReason{FlagFrustration, FlagReAsk, FlagKnowledgeWrong, FlagKnowledgeMissing}
+
+// Valid reports whether r is a known flag reason.
+func (r FlagReason) Valid() bool {
+	switch r {
+	case FlagFrustration, FlagReAsk, FlagKnowledgeWrong, FlagKnowledgeMissing:
+		return true
+	}
+	return false
 }
 
 // Valid reports whether t is a known event type.
@@ -124,8 +152,10 @@ type Envelope struct {
 	ErrorCode     string         `json:"error_code,omitempty"`
 	// CorrectionText is optional, untrusted, bounded and stored only when the
 	// deployment opts in.
-	CorrectionText string      `json:"correction_text,omitempty"`
-	Attributes     *Attributes `json:"attributes,omitempty"`
+	CorrectionText string `json:"correction_text,omitempty"`
+	// FlagReason is required on human.flagged and refused on every other type.
+	FlagReason FlagReason  `json:"flag_reason,omitempty"`
+	Attributes *Attributes `json:"attributes,omitempty"`
 }
 
 // Event is a validated, sanitised, normalised event. It carries no server
@@ -148,6 +178,7 @@ type Event struct {
 	OutputTokens   *int64
 	ErrorCode      string
 	CorrectionText string
+	FlagReason     FlagReason
 	Attributes     Attributes
 	// TextDropped is set when correction text was supplied but this deployment
 	// does not store it.

@@ -158,6 +158,12 @@ func Test26ExperienceSchemaAgreesWithDecoder(t *testing.T) {
 		{"negative duration", ev("run.completed", `"duration_ms":-1`), false},
 		{"text on correction", ev("human.corrected", `"correction_text":"wrong key"`), true},
 		{"text on run", ev("run.completed", `"correction_text":"x"`), false},
+		{"flag with reason", ev("human.flagged", `"flag_reason":"re_ask"`), true},
+		{"flag without reason", ev("human.flagged", ""), false},
+		{"flag unknown reason", ev("human.flagged", `"flag_reason":"angry"`), false},
+		{"reason on correction", ev("human.corrected", `"flag_reason":"frustration"`), false},
+		{"flag with text", ev("human.flagged", `"flag_reason":"frustration","correction_text":"x"`), false},
+		{"flag with ref", ev("human.flagged", `"flag_reason":"knowledge_wrong","knowledge_refs":[`+ref+`]`), false},
 		{"string schema version", strings.Replace(ev("run.started", ""), `"schema_version":1`, `"schema_version":"1"`, 1), false},
 		{"future schema version", strings.Replace(ev("run.started", ""), `"schema_version":1`, `"schema_version":2`, 1), false},
 	}
