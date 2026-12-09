@@ -400,6 +400,13 @@ paths:
         Only a reviewer may reject. `merged` asks the release queue to verify
         the merge on the default branch; it does not merge anything. A malformed
         gap id answers 404 and reaches no signal or release.
+
+        A rejection is attributed to the caller and stored, with its bounded
+        `reason` (at most 1000 bytes, refused if it matches a secret pattern),
+        before this answers; the workflow is then only woken. It answers 404
+        when no proposal awaits review for the gap and 409 when the proposal
+        is already merged. `merge_sha` is accepted and ignored: the release
+        queue reads the merge from the default branch.
       parameters:
         - $ref: "#/components/parameters/ID"
       requestBody:
@@ -411,8 +418,8 @@ paths:
               required: [action]
               properties:
                 action: { type: string, enum: [reject, merged] }
-                merge_sha: { type: string }
-                reason: { type: string }
+                merge_sha: { type: string, description: "Accepted and ignored." }
+                reason: { type: string, maxLength: 1000 }
       responses:
         "200":
           description: The review workflow was signaled.
@@ -424,6 +431,7 @@ paths:
         "401": { $ref: "#/components/responses/Unauthenticated" }
         "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
         "429": { $ref: "#/components/responses/RateLimited" }
         "502": { $ref: "#/components/responses/Unavailable" }
         "503": { $ref: "#/components/responses/Unavailable" }
