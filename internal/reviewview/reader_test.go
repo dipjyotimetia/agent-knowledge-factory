@@ -2,6 +2,10 @@ package reviewview_test
 
 import (
 	"context"
+	"encoding/json"
+	"maps"
+	"os"
+	"slices"
 	"testing"
 
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/reviewview"
@@ -71,4 +75,73 @@ func TestReaderFiltersByWorkspaceWithoutRLS(t *testing.T) {
 	if rows, err := reader.Proposals(ctx, other); err != nil || len(rows) != 1 {
 		t.Fatalf("own proposals: %d %v", len(rows), err)
 	}
+}
+
+// A proposal summary carries the keys the proposal schema names. The SQL
+// once selected coalesce(git_pr_url, ”) without an alias, so Postgres named
+// the column "coalesce" and clients got that key instead of git_pr_url.
+func TestProposalSummaryKeysMatchSchema(t *testing.T) {
+	admin, app := testutil.OpenMigrated(t)
+	ctx := t.Context()
+	id := "rv-" + uuid.NewString()[:8]
+	if err := admin.CreateWorkspace(ctx, postgres.Workspace{ID: id, DisplayName: id, KnowledgeRepo: "example/knowledge", KnowledgeRoot: "knowledge"}); err != nil {
+		t.Fatal(err)
+	}
+	const prURL = "https://github.com/example/knowledge/pull/7"
+	err := admin.WithWorkspace(ctx, id, func(ctx context.Context, tx pgx.Tx) error {
+		_, err := tx.Exec(ctx, `INSERT INTO proposals(id,workspace_id,gap_ids,risk_level,approval_status,decision,git_pr_number,git_pr_url)
+			VALUES (gen_random_uuid(),$1,'{}','low','open','update',7,$2)`, id, prURL)
+		return err
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	rows, err := reviewview.Reader{DB: app}.Proposals(ctx, id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(rows) != 1 {
+		t.Fatalf("proposals = %d", len(rows))
+	}
+	raw, err := json.Marshal(rows[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got map[string]any
+	if err := json.Unmarshal(raw, &got); err != nil {
+		t.Fatal(err)
+	}
+	if got["git_pr_url"] != prURL {
+		t.Fatalf("git_pr_url = %v in %s", got["git_pr_url"], raw)
+	}
+	want := []string{"approval_status", "decision", "git_pr_url", "id"}
+	if keys := slices.Sorted(maps.Keys(got)); !slices.Equal(keys, want) {
+		t.Fatalf("summary keys = %v, want %v (row %s)", keys, want, raw)
+	}
+	// The fields a summary shares with a full proposal use the schema's names.
+	properties := proposalSchemaProperties(t)
+	for _, key := range []string{"approval_status", "git_pr_url"} {
+		if !properties[key] {
+			t.Errorf("schemas/proposal.schema.json has no property %q", key)
+		}
+	}
+}
+
+func proposalSchemaProperties(t *testing.T) map[string]bool {
+	t.Helper()
+	data, err := os.ReadFile("../../schemas/proposal.schema.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var schema struct {
+		Properties map[string]json.RawMessage `json:"properties"`
+	}
+	if err := json.Unmarshal(data, &schema); err != nil {
+		t.Fatal(err)
+	}
+	out := make(map[string]bool, len(schema.Properties))
+	for key := range schema.Properties {
+		out[key] = true
+	}
+	return out
 }
