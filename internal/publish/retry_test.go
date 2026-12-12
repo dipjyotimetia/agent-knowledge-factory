@@ -157,7 +157,7 @@ func TestPOSTIsNeverRetried(t *testing.T) {
 			w.Header().Set("Retry-After", "1")
 			w.WriteHeader(status)
 		})
-		_, err := client.getJSON(t.Context(), http.MethodPost, client.repoPath("/pulls"), map[string]string{"title": "t"})
+		_, err := postJSON[ghPull](t.Context(), client, client.repoPath("/pulls"), map[string]string{"title": "t"})
 		if err == nil || calls.Load() != 1 || len(sleeps.all()) != 0 {
 			t.Fatalf("status %d: err=%v calls=%d", status, err, calls.Load())
 		}

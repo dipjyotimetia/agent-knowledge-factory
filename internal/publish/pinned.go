@@ -60,7 +60,7 @@ func (g *GitHub) createPinnedPull(ctx context.Context, req Request) (Result, err
 	if status != http.StatusOK {
 		return Result{}, g.statusError(http.MethodGet, status, header, raw)
 	}
-	var pulls []map[string]any
+	var pulls []ghPull
 	if err := json.Unmarshal(raw, &pulls); err != nil {
 		return Result{}, err
 	}
@@ -85,7 +85,7 @@ func (g *GitHub) createPinnedPull(ctx context.Context, req Request) (Result, err
 	if err != nil {
 		return Result{}, err
 	}
-	existing := map[string]any{}
+	var existing ghRef
 	if status == http.StatusOK && len(rawRef) > 0 && rawRef[0] == '{' {
 		if err := json.Unmarshal(rawRef, &existing); err != nil {
 			return Result{}, err
@@ -93,8 +93,7 @@ func (g *GitHub) createPinnedPull(ctx context.Context, req Request) (Result, err
 	}
 	switch status {
 	case http.StatusOK:
-		head, _ := nestedString(existing, "object", "sha")
-		if err := g.checkProposalCommit(ctx, head, req); err != nil {
+		if err := g.checkProposalCommit(ctx, existing.Object.SHA, req); err != nil {
 			return Result{}, err
 		}
 	case http.StatusNotFound:
@@ -111,7 +110,7 @@ func (g *GitHub) createPinnedPull(ctx context.Context, req Request) (Result, err
 	if newest != base {
 		return Result{}, ErrPRBaseAdvanced
 	}
-	opened, err := g.getJSON(ctx, http.MethodPost, g.repoPath("/pulls"), map[string]string{
+	opened, err := postJSON[ghPull](ctx, g, g.repoPath("/pulls"), map[string]string{
 		"title": req.Title, "body": req.Body, "head": req.Branch, "base": identity.Branch,
 	})
 	if err != nil {
@@ -131,16 +130,11 @@ func (g *GitHub) checkProposalCommit(ctx context.Context, sha string, req Reques
 	if !validSHA(sha) {
 		return ErrPRMismatch
 	}
-	commit, err := g.getJSON(ctx, http.MethodGet, g.repoPath("/git/commits/"+sha), nil)
+	commit, err := getJSON[ghCommit](ctx, g, g.repoPath("/git/commits/"+sha))
 	if err != nil {
 		return err
 	}
-	parents, _ := commit["parents"].([]any)
-	if len(parents) != 1 {
-		return ErrPRMismatch
-	}
-	parent, _ := parents[0].(map[string]any)
-	if parent["sha"] != req.ExpectedBase {
+	if len(commit.Parents) != 1 || commit.Parents[0].SHA != req.ExpectedBase {
 		return ErrPRMismatch
 	}
 	files, err := g.Tree(ctx, sha)
@@ -154,11 +148,11 @@ func (g *GitHub) checkProposalCommit(ctx context.Context, sha string, req Reques
 }
 
 func (g *GitHub) createProposalRef(ctx context.Context, req Request) error {
-	base, err := g.getJSON(ctx, http.MethodGet, g.repoPath("/git/commits/"+req.ExpectedBase), nil)
+	base, err := getJSON[ghCommit](ctx, g, g.repoPath("/git/commits/"+req.ExpectedBase))
 	if err != nil {
 		return err
 	}
-	baseTree, _ := nestedString(base, "tree", "sha")
+	baseTree := base.Tree.SHA
 	if !validSHA(baseTree) {
 		return ErrUnsafeTree
 	}
@@ -169,24 +163,24 @@ func (g *GitHub) createProposalRef(ctx context.Context, req Request) error {
 		}
 		entries = append(entries, map[string]string{"path": name, "type": "blob", "mode": "100644", "content": content})
 	}
-	tree, err := g.getJSON(ctx, http.MethodPost, g.repoPath("/git/trees"), map[string]any{"base_tree": baseTree, "tree": entries})
+	tree, err := postJSON[ghObject](ctx, g, g.repoPath("/git/trees"), map[string]any{"base_tree": baseTree, "tree": entries})
 	if err != nil {
 		return err
 	}
-	treeSHA, _ := tree["sha"].(string)
+	treeSHA := tree.SHA
 	if !validSHA(treeSHA) {
 		return ErrUnsafeTree
 	}
-	commit, err := g.getJSON(ctx, http.MethodPost, g.repoPath("/git/commits"), map[string]any{
+	commit, err := postJSON[ghCommit](ctx, g, g.repoPath("/git/commits"), map[string]any{
 		"message": "Propose knowledge update", "tree": treeSHA, "parents": []string{req.ExpectedBase},
 	})
 	if err != nil {
 		return err
 	}
-	sha, _ := commit["sha"].(string)
+	sha := commit.SHA
 	if err := g.checkProposalCommit(ctx, sha, req); err != nil {
 		return err
 	}
-	_, err = g.getJSON(ctx, http.MethodPost, g.repoPath("/git/refs"), map[string]string{"ref": "refs/heads/" + req.Branch, "sha": sha})
+	_, err = postJSON[struct{}](ctx, g, g.repoPath("/git/refs"), map[string]string{"ref": "refs/heads/" + req.Branch, "sha": sha})
 	return err
 }
