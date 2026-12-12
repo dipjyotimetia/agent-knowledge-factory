@@ -21,6 +21,7 @@ Read **Changed** before upgrading a pre-release installation: several changes re
 - Documentation site: `site/` renders the README, guides, runbooks, ADRs and project files into an editorial reading site (Gloock, Newsreader, IBM Plex Mono; morning and evening editions), deployed to GitHub Pages by `.github/workflows/pages.yml` from `main`. `make site` builds it locally and fails on a link to a missing file.
 - `sdk/go/akf`: `Run.Dropped` counts events dropped after a non-retryable batch refusal or the pending cap (1000).
 - `kfactory sources restore --source <id> --yes` clears a whole-source operator revocation; the source is shared again after its next successful permission check.
+- `sdk/go/akfsource`: optional `PinnedFetcher` capability and `ErrNoPinnedFetch`. Pinned evidence for an investigation is read through the source registry, so a registered connector that implements `PinnedFetcher` supports pinned sources with no other change. A provider without it (SharePoint) fails with `ErrNoPinnedFetch`, which configuration validation already reports as "sharepoint has no pinned fetch, set mode: tracked".
 - Database: `009_held_pointer_guard.sql` refuses, for any role but the operator, moving the active release or re-enabling retrieval while a workspace is held.
 
 ### Changed

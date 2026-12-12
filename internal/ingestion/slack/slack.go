@@ -3,51 +3,37 @@ package slack
 
 import (
 	"context"
+	"fmt"
 
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/ingestion"
+	"github.com/dipjyotimetia/agent-knowledge-factory/sdk/go/akfsource"
 )
 
-// Message is a pinned snapshot. Text is the sanitised message body.
-type Message struct {
-	Channel  string
-	TS       string
-	Text     string
-	Revision string
+// PinnedRequests is the one history read of the pinned message.
+func (c *Connector) PinnedRequests() int { return 1 }
+
+// FetchPinned reads the source's first configured message through the
+// hardened transport, for an investigation of a pinned source. The evidence
+// id is the source id, the location slack://<channel>/<ts> and the version
+// the same edited-or-posted timestamp sync stores, so the unique key
+// (location, revision) never maps to two digests. The prompt wraps the text
+// as untrusted when it is shown to a model.
+func (c *Connector) FetchPinned(ctx context.Context) ([]akfsource.Pinned, error) {
+	if len(c.cfg.Messages) == 0 {
+		return nil, fmt.Errorf("%w: no message timestamp", ingestion.ErrNotAllowlisted)
+	}
+	m, err := c.readMessage(ctx, c.cfg.Messages[0])
+	if err != nil {
+		return nil, err
+	}
+	clean, _, _, err := ingestion.Sanitize([]byte(m.Text), c.cfg.MaxBytes)
+	if err != nil {
+		return nil, err
+	}
+	return []akfsource.Pinned{{
+		ID: c.cfg.SourceID, Location: c.location(m.TS), Version: m.Version(),
+		Digest: ingestion.DigestOf(clean), Classification: c.cfg.Classification, Content: clean,
+	}}, nil
 }
 
-// Options configure a pinned single-message read.
-type Options struct {
-	BaseURL       string
-	Token         string `json:"-"`
-	Hosts         []string
-	MaxBytes      int
-	Budget        ingestion.Budget
-	AllowLoopback bool
-}
-
-// String implements fmt.Stringer without the token.
-func (c Options) String() string { return ingestion.Redacted("slack.Options", "", c.Token) }
-
-// GoString implements fmt.GoStringer without the token.
-func (c Options) GoString() string { return c.String() }
-
-// FetchWith reads one message through the hardened transport.
-func FetchWith(ctx context.Context, opts Options, channel, ts string) (Message, error) {
-	c, err := NewConnector(ConnectorConfig{BaseURL: opts.BaseURL, Token: opts.Token, Hosts: opts.Hosts, Channel: channel,
-		MaxBytes: opts.MaxBytes, Budget: opts.Budget, AllowLoopback: opts.AllowLoopback})
-	if err != nil {
-		return Message{}, err
-	}
-	m, err := c.readMessage(ctx, ts)
-	if err != nil {
-		return Message{}, err
-	}
-	// Same bytes and version as the sync path, so the unique key
-	// (location, revision) never maps to two digests. The prompt wraps the
-	// text as untrusted when it is shown to a model.
-	clean, _, _, err := ingestion.Sanitize([]byte(m.Text), opts.MaxBytes)
-	if err != nil {
-		return Message{}, err
-	}
-	return Message{Channel: channel, TS: m.TS, Revision: m.Version(), Text: string(clean)}, nil
-}
+var _ akfsource.PinnedFetcher = (*Connector)(nil)

@@ -78,6 +78,7 @@ var (
 	ErrVersionMoved    = akfsource.ErrVersionMoved
 	ErrBudgetExhausted = akfsource.ErrBudgetExhausted
 	ErrUnpinned        = akfsource.ErrUnpinned
+	ErrNoPinnedFetch   = akfsource.ErrNoPinnedFetch
 )
 
 // Budget reserves one unit before every outbound HTTP request, including

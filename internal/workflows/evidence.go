@@ -7,12 +7,9 @@ import (
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/config"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/curator"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/ingestion"
-	"github.com/dipjyotimetia/agent-knowledge-factory/internal/ingestion/github"
-	"github.com/dipjyotimetia/agent-knowledge-factory/internal/ingestion/notion"
-	"github.com/dipjyotimetia/agent-knowledge-factory/internal/ingestion/safehttp"
-	"github.com/dipjyotimetia/agent-knowledge-factory/internal/ingestion/slack"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/investigation"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/sources"
+	"github.com/dipjyotimetia/agent-knowledge-factory/sdk/go/akfsource"
 )
 
 // RulesFromConfig resolves the configured deterministic extractors: the named
@@ -63,6 +60,11 @@ func EvidenceFromConfig(ctx context.Context, cfg config.Config, lookup func(stri
 // made. A denied source is not fetched, does not count against the fetch
 // budget and is returned as skipped with the check's reason, so one source
 // whose shareability lapsed never blocks the others. A nil check allows all.
+//
+// Each source is read by its provider's registered connector
+// (sources.NewPinnedFetcher), so a provider needs no entry here. A provider
+// with no pinned fetch fails with akfsource.ErrNoPinnedFetch before any
+// request is made.
 func PinnedEvidence(ctx context.Context, cfg config.Config, lookup func(string) string, check investigation.SourceCheck) ([]curator.Evidence, []investigation.Skip, error) {
 	if lookup == nil {
 		lookup = func(string) string { return "" }
@@ -85,107 +87,43 @@ func PinnedEvidence(ctx context.Context, cfg config.Config, lookup func(string) 
 		}
 		pinned = append(pinned, src)
 	}
-	cfg.Sources = pinned
 	_, fetches, _ := cfg.Curation.Limits()
-	planned := 0
-	for _, src := range cfg.Sources {
-		if src.SourceMode() == "tracked" {
-			continue
-		}
-		switch src.Provider {
-		case "notion":
-			// The page object plus the first block-children page. Further
-			// pages and nested blocks reserve the same budget when requested.
-			planned += 2
-		case "slack":
-			planned++
-		default:
-			// One visibility request plus one request per path.
-			planned += 1 + len(src.Paths)
-		}
-	}
-	if planned > fetches {
-		return nil, nil, fmt.Errorf("source fetch budget exceeded: %d planned requests > %d", planned, fetches)
-	}
 	budget := &ingestion.CountBudget{Limit: fetches}
-	var out []curator.Evidence
-	for _, src := range cfg.Sources {
-		if src.SourceMode() == "tracked" {
-			continue
-		}
+	// Every connector is built, which makes no request, so the whole plan is
+	// checked before the first request leaves the process.
+	type pinnedSource struct {
+		id      string
+		fetcher akfsource.PinnedFetcher
+	}
+	fetchers := make([]pinnedSource, 0, len(pinned))
+	planned := 0
+	for _, src := range pinned {
 		token, err := sources.Credential(src.CredentialRef, lookup)
 		if err != nil {
 			return nil, nil, fmt.Errorf("source %s credential: %w", src.ID, err)
 		}
-		switch src.Provider {
-		case "notion":
-			if len(src.Paths) == 0 {
-				return nil, nil, fmt.Errorf("notion source %s needs a page id in paths", src.ID)
-			}
-			page, err := notion.FetchWith(ctx, notion.Options{BaseURL: src.BaseURL, Token: token, Hosts: src.AllowHosts, MaxBytes: src.ByteLimit(),
-				Budget: budget, AllowLoopback: cfg.Dev}, src.Paths[0])
-			if err != nil {
-				return nil, nil, fmt.Errorf("notion %s: %w", src.ID, err)
-			}
-			out = append(out, curator.Evidence{
-				SourceID: src.ID, ID: src.ID, Location: "notion://" + page.ID, Revision: page.Revision,
-				Digest: ingestion.DigestOf([]byte(page.Body)), Classification: classOf(src), Content: page.Body,
-			})
-			continue
-		case "slack":
-			if src.Channel == "" || len(src.Paths) == 0 {
-				return nil, nil, fmt.Errorf("slack source %s needs channel and a timestamp path", src.ID)
-			}
-			msg, err := slack.FetchWith(ctx, slack.Options{BaseURL: src.BaseURL, Token: token, Hosts: src.AllowHosts, MaxBytes: src.ByteLimit(),
-				Budget: budget, AllowLoopback: cfg.Dev}, src.Channel, src.Paths[0])
-			if err != nil {
-				return nil, nil, fmt.Errorf("slack %s: %w", src.ID, err)
-			}
-			out = append(out, curator.Evidence{
-				SourceID: src.ID, ID: src.ID, Location: "slack://" + msg.Channel + "/" + msg.TS, Revision: msg.Revision,
-				Digest: ingestion.DigestOf([]byte(msg.Text)), Classification: classOf(src), Content: msg.Text,
-			})
-			continue
-		case "", "github":
-		default:
-			return nil, nil, fmt.Errorf("unsupported source provider %q", src.Provider)
+		fetcher, err := sources.NewPinnedFetcher(src, sources.FactoryOptions{Token: token, Budget: budget, AllowLoopback: cfg.Dev})
+		if err != nil {
+			return nil, nil, fmt.Errorf("source %s: %w", src.ID, err)
 		}
-		adapter := github.New(github.Allowlist{
-			Hosts:         src.AllowHosts,
-			Owner:         src.Owner,
-			Repo:          src.Repo,
-			PathPrefixes:  src.AllowPaths,
-			ClassByPrefix: src.Classification,
-		}, src.PinSHA)
-		adapter.Token, adapter.Reserve, adapter.MaxBytes = token, budget.Reserve, src.ByteLimit()
-		if src.BaseURL != "" {
-			adapter.BaseURL = src.BaseURL
+		planned += fetcher.PinnedRequests()
+		fetchers = append(fetchers, pinnedSource{id: src.ID, fetcher: fetcher})
+	}
+	if planned > fetches {
+		return nil, nil, fmt.Errorf("source fetch budget exceeded: %d planned requests > %d", planned, fetches)
+	}
+	var out []curator.Evidence
+	for _, p := range fetchers {
+		docs, err := p.fetcher.FetchPinned(ctx)
+		if err != nil {
+			return nil, nil, fmt.Errorf("source %s: %w", p.id, err)
 		}
-		if cfg.Dev {
-			adapter.HTTP = safehttp.New(safehttp.Policy{Hosts: src.AllowHosts, AllowLoopback: true, MaxRedirects: 2}).HTTPClient()
-		}
-		for _, path := range src.Paths {
-			snap, err := adapter.Fetch(ctx, path, src.PinSHA, "")
-			if err != nil {
-				return nil, nil, fmt.Errorf("fetch %s: %w", path, err)
-			}
+		for _, doc := range docs {
 			out = append(out, curator.Evidence{
-				SourceID:       src.ID,
-				ID:             snap.Location + "@" + snap.Revision,
-				Location:       snap.Location,
-				Revision:       snap.Revision,
-				Digest:         snap.Digest,
-				Classification: snap.Classification,
-				Content:        string(snap.Content),
+				SourceID: p.id, ID: doc.ID, Location: doc.Location, Revision: doc.Version,
+				Digest: doc.Digest, Classification: doc.Classification, Content: string(doc.Content),
 			})
 		}
 	}
 	return out, skipped, nil
-}
-
-func classOf(src config.Source) string {
-	if v := src.Classification[""]; v == "contract" || v == "policy" {
-		return v
-	}
-	return "secondary"
 }
