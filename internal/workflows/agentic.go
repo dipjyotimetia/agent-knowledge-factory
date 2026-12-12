@@ -3,6 +3,7 @@ package workflows
 import (
 	"context"
 	"fmt"
+	"slices"
 	"time"
 
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/curator"
@@ -154,9 +155,8 @@ func (b *attemptBackend) Feedback(ctx context.Context, ic curator.InvestigationC
 // investigate runs the bounded curator for this attempt and returns the
 // proposal in the shared shape. The structured decision is recorded by the
 // curator's ledger.
-func (s *Steps) investigate(ctx context.Context, gap domain.Gap, base string, files map[string]string) (curator.ProposalDecision, error) {
-	a := s.Agentic
-	in := s.attemptIn
+func (t *attempt) investigate(ctx context.Context, gap domain.Gap, base string, files map[string]string) (curator.ProposalDecision, error) {
+	s, a, in := t.steps, t.agentic, t.in
 	experience, feedback, err := a.Store.CuratorScope(ctx, in)
 	if err != nil {
 		return curator.ProposalDecision{}, err
@@ -174,8 +174,8 @@ func (s *Steps) investigate(ctx context.Context, gap domain.Gap, base string, fi
 	for _, path := range withdrawn {
 		backend.withdrawn[path] = true
 	}
-	ids := make([]string, 0, len(s.Evidence))
-	for _, ev := range s.Evidence {
+	ids := make([]string, 0, len(t.evidence))
+	for _, ev := range t.evidence {
 		backend.evidence[ev.ID] = ev
 		backend.order = append(backend.order, ev.ID)
 		ids = append(ids, ev.ID)
@@ -190,7 +190,7 @@ func (s *Steps) investigate(ctx context.Context, gap domain.Gap, base string, fi
 	if registry == nil && a.Procedures != nil && a.ProcedureSource != nil {
 		registry = curator.ProcedureRegistry()
 	}
-	c := &curator.Curator{Backend: backend, Ledger: ledger, Provider: a.Provider, Policy: a.Policy, Extractors: s.Rules,
+	c := &curator.Curator{Backend: backend, Ledger: ledger, Provider: a.Provider, Policy: a.Policy, Extractors: slices.Clip(s.Rules),
 		Registry: registry, Paths: a.Paths, Clock: a.Clock, Sleep: a.Sleep,
 		DataAccess: &curator.DataAccessGate{Policy: s.DataAccess}}
 	if a.ProcedureSource != nil {

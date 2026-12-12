@@ -213,20 +213,20 @@ func (f failingDB) WithWorkspace(context.Context, string, func(context.Context, 
 // digest a later retry would not match.
 func TestReviewNoteErrorStopsThePullRequest(t *testing.T) {
 	ctx := t.Context()
-	if note, err := (&Steps{DB: failingDB{pgx.ErrNoRows}, attemptID: "a"}).reviewNote(ctx); err != nil || note != "" {
+	if note, err := (&attempt{steps: &Steps{DB: failingDB{pgx.ErrNoRows}}, in: investigation.Input{AttemptID: "a"}}).reviewNote(ctx); err != nil || note != "" {
 		t.Fatalf("no procedure decision: %q %v", note, err)
 	}
 	down := errors.New("database unavailable")
-	if _, err := (&Steps{DB: failingDB{down}, attemptID: "a"}).reviewNote(ctx); !errors.Is(err, down) {
+	if _, err := (&attempt{steps: &Steps{DB: failingDB{down}}, in: investigation.Input{AttemptID: "a"}}).reviewNote(ctx); !errors.Is(err, down) {
 		t.Fatalf("a failed read was swallowed: %v", err)
 	}
 	repo := publish.NewMemory("base", map[string]string{"guide.md": "clean text\n"})
-	steps := Steps{DB: failingDB{down}, Publisher: repo, attemptID: "prop-1"}
+	at := &attempt{steps: &Steps{DB: failingDB{down}, Publisher: repo}, in: investigation.Input{GapID: "gap-1", AttemptID: "prop-1"}}
 	prepared := Prepared{GapID: "gap-1", Decision: "update", PropID: "prop-1", BaseSHA: "base",
 		Files: map[string]string{"guide.md": "clean text\n"},
 		Proposal: curator.Proposal{Decision: "update", Claims: []curator.Claim{{Claim: "the guide"}},
 			Edits: []curator.Edit{{Path: "guide.md", Old: "clean text", New: "clean text, updated"}}}}
-	err := (&InvestigationActivities{}).ensurePull(ctx, steps, prepared, investigation.Input{GapID: "gap-1", AttemptID: "prop-1"})
+	err := (&InvestigationActivities{}).ensurePull(ctx, at, prepared)
 	if !errors.Is(err, down) {
 		t.Fatalf("ensurePull = %v", err)
 	}
@@ -277,9 +277,9 @@ func TestLoadPreparedReadsTheGateFields(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	steps := &Steps{Workspace: ws, DB: app, attemptID: id,
+	at := &attempt{steps: &Steps{Workspace: ws, DB: app}, in: investigation.Input{AttemptID: id},
 		loadCorpus: func(context.Context) (string, map[string]string, error) { return "base", map[string]string{}, nil }}
-	got, err := steps.loadPrepared(ctx, domain.Gap{ID: gap})
+	got, err := at.loadPrepared(ctx, domain.Gap{ID: gap})
 	if err != nil {
 		t.Fatal(err)
 	}
