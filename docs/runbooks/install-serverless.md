@@ -36,6 +36,14 @@ are `/factory-worker` and `/kfactory` in the same image.
   `/kfactory init` as a job with `AKF_INSTALLER_DATABASE_URL`. Otherwise every
   cold start would open an installer connection, take the migration lock and
   hold the schema-owner credential in an internet-facing service.
+- **Database preflight.** Set `AKF_DB_PREFLIGHT=1` on every process and on
+  the init job. The init job then checks the server before it migrates and the
+  schema after; factoryd and the worker check the runtime role and row-level
+  security before they serve, and exit with an actionable message (no
+  connection string) on a wrong major version, an old or missing extension, a
+  text-search configuration the server lacks, a privileged or operator role,
+  or a workspace table without forced row-level security. See
+  [Database preflight](#database-preflight).
 - **Health.** `/healthz` answers while the process runs (liveness, startup);
   `/readyz` also pings PostgreSQL (readiness). Where the platform runs a
   command instead (ECS container health checks), use
@@ -71,6 +79,41 @@ Above a few dozen instances put PgBouncer (transaction mode, 1.21 or later
 with `max_prepared_statements`) in front, as in
 [connection sizing](../operations-guide.md#connection-sizing-and-pgbouncer).
 
+## Database preflight
+
+The supported baseline is PostgreSQL 19 with pgvector 0.8.7 or later and
+`pg_trgm` ([ADR 0022](../adr/0022-postgresql-19-and-ann-recall.md)). A managed
+service that offers PostgreSQL 19 only in preview, or not at all, is not a
+supported target until the preflight and the acceptance suite pass on it; the
+preflight does not relax the baseline to fit one.
+
+Check a database before pointing a deployment at it, read-only, with the same
+image:
+
+```bash
+/kfactory preflight   # with AKF_INSTALLER_DATABASE_URL, AKF_DATABASE_URL or both
+```
+
+| Check | Connection | Fails when |
+|---|---|---|
+| `postgres version` | both | `server_version_num` is not major 19 |
+| `extension vector` | both | installed older than 0.8.7; on the runtime connection, or on the installer after migrating, not installed; before migrating, the server offers no 0.8.7 or later |
+| `extension pg_trgm` | both | as for `vector`, without a minimum version |
+| `text search config` | both | `SEARCH_TEXT_SEARCH_CONFIG` (default `english`) is not a `pg_catalog` configuration of the server. There is no fallback to another language |
+| `schema` | installer | a migration this image ships is missing or was changed after it was applied. Later migrations from a newer image are accepted, so an older image can run during a rollout |
+| `runtime role` | runtime | the role is a superuser, bypasses row-level security, or is a member of `akf_operator` |
+| `row-level security` | runtime | one of the publication, audit, control or index tables, or any `public` table with a `workspace_id` column, is missing, does not enable and force row-level security, or has no policy |
+| `runtime privileges` | runtime | the role cannot read `workspaces` and the search index, can update or delete `audit_events`, or can insert into `release_quarantines` |
+
+The whole preflight runs in one read-only transaction bounded by 15 seconds
+(5 seconds a statement), so it is safe through a transaction pooler.
+Migrations are not: give the init job a direct or session-pinned connection.
+If the provider does not let the installer create `vector` or `pg_trgm`, an
+administrator creates them first ([PostgreSQL](install-kubernetes.md#1-postgresql));
+the preflight then reports them installed and the installer needs no extra
+privilege. Keep the installer and operator URLs out of the serving
+processes' environment.
+
 ## Limits to know
 
 - **Rate limits are per instance.** The per-actor quota in `internal/ratelimit`
@@ -93,6 +136,7 @@ Put the non-secret settings, including the inline config, in an env file:
 # env.yaml (no secrets)
 AKF_WORKSPACE_ID: acme
 AKF_MIGRATE_ON_START: "0"
+AKF_DB_PREFLIGHT: "1"
 AKF_LOG_FORMAT: json
 AKF_DB_MAX_CONNS: "3"
 AKF_HTTP_REQUEST_TIMEOUT: 5s

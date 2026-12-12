@@ -44,7 +44,7 @@ func TestOpenDatabasesModes(t *testing.T) {
 	ensureAppRole(t, admin)
 
 	t.Run("installer url", func(t *testing.T) {
-		db, err := openDatabases(ctx, config.Config{InstallerDatabaseURL: admin, DatabaseURL: app, Switches: config.Switches{MigrateOnStart: true}}, log)
+		db, err := openDatabases(ctx, config.Config{InstallerDatabaseURL: admin, DatabaseURL: app, Switches: config.Switches{MigrateOnStart: true}}, log, noEnv)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -54,19 +54,70 @@ func TestOpenDatabasesModes(t *testing.T) {
 		}
 	})
 	t.Run("no installer outside dev", func(t *testing.T) {
-		_, err := openDatabases(ctx, config.Config{DatabaseURL: app, Switches: config.Switches{MigrateOnStart: true}}, log)
+		_, err := openDatabases(ctx, config.Config{DatabaseURL: app, Switches: config.Switches{MigrateOnStart: true}}, log, noEnv)
 		if err == nil || !strings.Contains(err.Error(), "AKF_INSTALLER_DATABASE_URL") {
 			t.Fatalf("err = %v", err)
 		}
 	})
 	t.Run("no installer in dev", func(t *testing.T) {
-		db, err := openDatabases(ctx, config.Config{DatabaseURL: admin, Dev: true, Switches: config.Switches{MigrateOnStart: true}}, log)
+		db, err := openDatabases(ctx, config.Config{DatabaseURL: admin, Dev: true, Switches: config.Switches{MigrateOnStart: true}}, log, noEnv)
 		if err != nil {
 			t.Fatal(err)
 		}
 		t.Cleanup(db.Close)
 	})
+	preflight := config.Database{Preflight: true}
+	t.Run("preflight with installer url", func(t *testing.T) {
+		db, err := openDatabases(ctx, config.Config{InstallerDatabaseURL: admin, DatabaseURL: app, Database: preflight, Switches: config.Switches{MigrateOnStart: true}}, log, noEnv)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(db.Close)
+	})
+	t.Run("preflight without migrating", func(t *testing.T) {
+		db, err := openDatabases(ctx, config.Config{DatabaseURL: app, Database: preflight}, log, noEnv)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(db.Close)
+	})
+	t.Run("preflight refuses an unknown text search config", func(t *testing.T) {
+		env := func(key string) string {
+			if key == "SEARCH_TEXT_SEARCH_CONFIG" {
+				return "polish"
+			}
+			return ""
+		}
+		db, err := openDatabases(ctx, config.Config{DatabaseURL: app, Database: preflight}, log, env)
+		if err != nil {
+			t.Fatalf("polish: %v", err)
+		}
+		db.Close()
+		env = func(key string) string {
+			if key == "SEARCH_TEXT_SEARCH_CONFIG" {
+				return "klingon"
+			}
+			return ""
+		}
+		if _, err := openDatabases(ctx, config.Config{DatabaseURL: app, Database: preflight}, log, env); err == nil {
+			t.Fatal("unknown text search config accepted")
+		}
+	})
+	t.Run("preflight refuses a superuser serving role", func(t *testing.T) {
+		_, err := openDatabases(ctx, config.Config{DatabaseURL: admin, Dev: true, Database: preflight}, log, noEnv)
+		if err == nil || !strings.Contains(err.Error(), "superuser") {
+			t.Fatalf("err = %v", err)
+		}
+	})
+	t.Run("preflight refuses the dev same-url migration", func(t *testing.T) {
+		_, err := openDatabases(ctx, config.Config{DatabaseURL: admin, Dev: true, Database: preflight, Switches: config.Switches{MigrateOnStart: true}}, log, noEnv)
+		if err == nil || !strings.Contains(err.Error(), "AKF_DB_PREFLIGHT") {
+			t.Fatalf("err = %v", err)
+		}
+	})
 }
+
+func noEnv(string) string { return "" }
 
 func ensureAppRole(t *testing.T, admin string) {
 	t.Helper()
