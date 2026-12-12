@@ -31,9 +31,7 @@ func TestProposalSummaryKeysOnTheWire(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	srv := api.New(nil, app, app, authn)
-	srv.DB = app
-	handler := srv.Handler()
+	handler := api.New(api.Deps{Ready: app, Workspaces: app, Authn: authn, DB: app}).Handler()
 	const prURL = "https://github.com/fixture/knowledge/pull/3"
 	err = admin.WithWorkspace(context.Background(), ws, func(ctx context.Context, tx pgx.Tx) error {
 		_, err := tx.Exec(ctx, `INSERT INTO proposals(id,workspace_id,gap_ids,risk_level,approval_status,decision,git_pr_number,git_pr_url)

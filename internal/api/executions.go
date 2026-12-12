@@ -23,11 +23,11 @@ func (s *Server) executionAccess(w http.ResponseWriter, r *http.Request) (auth.P
 		writeCoded(w, http.StatusForbidden, "forbidden", "this credential may not read execution evaluations")
 		return auth.Principal{}, false
 	}
-	if s.Replay == nil {
+	if s.replay == nil {
 		writeCoded(w, http.StatusServiceUnavailable, "execution_replay_unavailable", "execution replay is not configured")
 		return auth.Principal{}, false
 	}
-	if s.Replay.Workspace != principal.WorkspaceID {
+	if s.replay.Workspace != principal.WorkspaceID {
 		writeCoded(w, http.StatusNotFound, "not_found", "evaluation not found")
 		return auth.Principal{}, false
 	}
@@ -46,7 +46,7 @@ func (s *Server) listExecutions(w http.ResponseWriter, r *http.Request) {
 		writeCoded(w, http.StatusBadRequest, "invalid_request", "limit must be 1 to 100")
 		return
 	}
-	page, err := s.Replay.List(r.Context(), r.URL.Query().Get("cursor"), limit)
+	page, err := s.replay.List(r.Context(), r.URL.Query().Get("cursor"), limit)
 	switch {
 	case errors.Is(err, replay.ErrInvalidCursor):
 		writeCoded(w, http.StatusBadRequest, "invalid_request", "cursor is invalid")
@@ -66,7 +66,7 @@ func (s *Server) showExecution(w http.ResponseWriter, r *http.Request) {
 	if _, ok := s.executionAccess(w, r); !ok {
 		return
 	}
-	view, err := s.Replay.Get(r.Context(), r.PathValue("id"))
+	view, err := s.replay.Get(r.Context(), r.PathValue("id"))
 	switch {
 	case errors.Is(err, replay.ErrNotFound):
 		writeCoded(w, http.StatusNotFound, "not_found", "evaluation not found")

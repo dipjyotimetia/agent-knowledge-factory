@@ -60,9 +60,13 @@ func Test24HTTPAndMCPUseTheActiveRelease(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	srv := api.New(nil, app, app, authn)
-	srv.SetKnowledge(idx.Published())
-	srv.DB = app
+	srv := api.New(api.Deps{
+		Ready:      app,
+		Workspaces: app,
+		Authn:      authn,
+		Knowledge:  idx.Published(),
+		DB:         app,
+	})
 	handler := srv.Handler()
 	get := func(route, token string) *httptest.ResponseRecorder {
 		req := httptest.NewRequest(http.MethodGet, route, nil)

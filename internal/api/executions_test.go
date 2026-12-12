@@ -75,10 +75,14 @@ func newExecRig(t *testing.T, store bool) execRig {
 		}
 		rig.ids = append(rig.ids, c.ID)
 	}
-	srv := api.New(slog.New(slog.DiscardHandler), nil, nil, az)
-	if store {
-		srv.Replay = &st
+	deps := api.Deps{
+		Logger: slog.New(slog.DiscardHandler),
+		Authn:  az,
 	}
+	if store {
+		deps.Replay = &st
+	}
+	srv := api.New(deps)
 	rig.handler = srv.Handler()
 	return rig
 }

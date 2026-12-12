@@ -4,6 +4,7 @@ import (
 	"net/http"
 	"slices"
 	"strconv"
+	"time"
 
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/auth"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/metrics/telemetry"
@@ -156,30 +157,26 @@ func afterWorkspace(deny func(http.ResponseWriter, *http.Request)) func(http.Res
 	}
 }
 
-// SetRateLimit bounds /v1 calls per authenticated actor: perMinute requests
-// a minute and concurrent requests in flight. Zero for both turns it off.
-// Call it before Handler.
-func (s *Server) SetRateLimit(perMinute, concurrent int) {
-	s.rateLimit, s.inflight = nil, nil
+// ActorLimits is the /v1 per-actor quota and in-flight bound, either nil
+// when off. factoryd hands the same pair to the remote MCP endpoint so one
+// actor has one budget across both surfaces. The key is
+// auth.Principal.RateKey.
+type ActorLimits struct {
+	Quota    *ratelimit.Limiter
+	InFlight *ratelimit.Gate
+}
+
+// NewActorLimits bounds calls per actor: perMinute requests a minute and
+// concurrent requests in flight. Zero for either turns that bound off.
+func NewActorLimits(perMinute, concurrent int) ActorLimits {
+	var l ActorLimits
 	if perMinute > 0 {
-		s.rateLimit = ratelimit.NewLimiter(perMinute, s.now)
+		l.Quota = ratelimit.NewLimiter(perMinute, time.Now)
 	}
 	if concurrent > 0 {
-		s.inflight = ratelimit.NewGate(concurrent)
+		l.InFlight = ratelimit.NewGate(concurrent)
 	}
-}
-
-// ActorLimits returns the /v1 per-actor quota and in-flight bound, either nil
-// when off. factoryd hands them to the remote MCP endpoint so one actor has one
-// budget across both surfaces. The key is auth.Principal.RateKey.
-func (s *Server) ActorLimits() (*ratelimit.Limiter, *ratelimit.Gate) {
-	return s.rateLimit, s.inflight
-}
-
-// SetBearerVerifier adds OIDC access tokens to /v1 next to the static tokens.
-// Call it before Handler.
-func (s *Server) SetBearerVerifier(v auth.BearerVerifier) {
-	s.bearer = v
+	return l
 }
 
 // limit applies the per-actor quota and in-flight bound. It runs after

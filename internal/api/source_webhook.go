@@ -17,7 +17,7 @@ func (s *Server) sourceWebhook(w http.ResponseWriter, r *http.Request, admit adm
 	if !ok {
 		return
 	}
-	if s.SourceEvents == nil || s.SourceEvents.DB == nil {
+	if s.sourceEvents == nil || s.sourceEvents.DB == nil {
 		writeError(w, http.StatusServiceUnavailable, "source_webhook_unavailable")
 		return
 	}
@@ -25,7 +25,7 @@ func (s *Server) sourceWebhook(w http.ResponseWriter, r *http.Request, admit adm
 	// checked here, before any database access: a caller-supplied workspace
 	// header must not steer this process to another workspace's rows.
 	ws := r.Header.Get("X-AKF-Workspace")
-	if err := workspace.Allows(s.BoundWorkspace, ws); err != nil {
+	if err := workspace.Allows(s.boundWorkspace, ws); err != nil {
 		writeError(w, http.StatusUnauthorized, "signature rejected")
 		return
 	}
@@ -42,7 +42,7 @@ func (s *Server) sourceWebhook(w http.ResponseWriter, r *http.Request, admit adm
 		return
 	}
 	defer release()
-	result, err := s.SourceEvents.Accept(r.Context(), ws, r.PathValue("id"),
+	result, err := s.sourceEvents.Accept(r.Context(), ws, r.PathValue("id"),
 		r.Header.Get("X-AKF-Timestamp"), r.Header.Get("X-AKF-Signature-256"), body)
 	switch {
 	case errors.Is(err, sources.ErrWebhookRejected):

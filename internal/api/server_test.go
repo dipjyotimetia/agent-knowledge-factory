@@ -37,12 +37,16 @@ func TestHealthAndWorkspaceScope(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	srv := api.New(nil, readyFunc(func(context.Context) error { return nil }), spaceFunc(func(_ context.Context, id string) (postgres.Workspace, error) {
-		if id != "banking-demo" {
-			t.Fatalf("store was queried for %s", id)
-		}
-		return postgres.Workspace{ID: id, DisplayName: "Banking", KnowledgeRepo: "knowledge-factory-demo-knowledge", RetentionDays: 30}, nil
-	}), authn)
+	srv := api.New(api.Deps{
+		Ready: readyFunc(func(context.Context) error { return nil }),
+		Workspaces: spaceFunc(func(_ context.Context, id string) (postgres.Workspace, error) {
+			if id != "banking-demo" {
+				t.Fatalf("store was queried for %s", id)
+			}
+			return postgres.Workspace{ID: id, DisplayName: "Banking", KnowledgeRepo: "knowledge-factory-demo-knowledge", RetentionDays: 30}, nil
+		}),
+		Authn: authn,
+	})
 	handler := srv.Handler()
 
 	rec := httptest.NewRecorder()
@@ -80,7 +84,9 @@ func TestAgentCannotListProposals(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	srv := api.New(nil, nil, nil, authn)
+	srv := api.New(api.Deps{
+		Authn: authn,
+	})
 	req := httptest.NewRequest(http.MethodGet, "/v1/proposals", nil)
 	req.Header.Set("Authorization", "Bearer agent-secret")
 	rec := httptest.NewRecorder()
@@ -118,10 +124,13 @@ func TestShowGapAndApprovalErrors(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	srv := api.New(nil, nil, nil, authn)
-	srv.Gaps = gapFunc(func(context.Context, string, string) (domain.Gap, error) {
-		return domain.Gap{}, errors.New("database unavailable")
-	})
+	deps := api.Deps{
+		Authn: authn,
+		Gaps: gapFunc(func(context.Context, string, string) (domain.Gap, error) {
+			return domain.Gap{}, errors.New("database unavailable")
+		}),
+	}
+	srv := api.New(deps)
 	req := httptest.NewRequest(http.MethodGet, "/v1/gaps/"+uuid.NewString(), nil)
 	req.Header.Set("Authorization", "Bearer review-secret")
 	rec := httptest.NewRecorder()
@@ -129,9 +138,10 @@ func TestShowGapAndApprovalErrors(t *testing.T) {
 	if rec.Code != http.StatusInternalServerError {
 		t.Fatalf("store error status %d", rec.Code)
 	}
-	srv.Gaps = gapFunc(func(context.Context, string, string) (domain.Gap, error) {
+	deps.Gaps = gapFunc(func(context.Context, string, string) (domain.Gap, error) {
 		return domain.Gap{}, gaps.ErrNotFound
 	})
+	srv = api.New(deps)
 	rec = httptest.NewRecorder()
 	req = httptest.NewRequest(http.MethodGet, "/v1/gaps/gap-1", nil)
 	req.Header.Set("Authorization", "Bearer review-secret")
@@ -139,9 +149,10 @@ func TestShowGapAndApprovalErrors(t *testing.T) {
 	if rec.Code != http.StatusNotFound {
 		t.Fatalf("missing gap status %d", rec.Code)
 	}
-	srv.Reviews = signalFunc(func(context.Context, string, domain.ReviewSignal) error {
+	deps.Reviews = signalFunc(func(context.Context, string, domain.ReviewSignal) error {
 		return publication.ErrUnmapped
 	})
+	srv = api.New(deps)
 	rec = httptest.NewRecorder()
 	req = httptest.NewRequest(http.MethodPost, "/v1/gaps/0b0c6e0e-9a8f-4f43-9d1e-0d6c1b2a3c4d/approval", strings.NewReader(`{"action":"reject"}`))
 	req.Header.Set("Authorization", "Bearer review-secret")
@@ -149,9 +160,10 @@ func TestShowGapAndApprovalErrors(t *testing.T) {
 	if rec.Code != http.StatusNotFound || !strings.Contains(rec.Body.String(), "unmapped_pull_request") {
 		t.Fatalf("unmapped status %d body %s", rec.Code, rec.Body)
 	}
-	srv.Reviews = signalFunc(func(context.Context, string, domain.ReviewSignal) error {
+	deps.Reviews = signalFunc(func(context.Context, string, domain.ReviewSignal) error {
 		return publication.ErrIdentity
 	})
+	srv = api.New(deps)
 	rec = httptest.NewRecorder()
 	req = httptest.NewRequest(http.MethodPost, "/v1/gaps/0b0c6e0e-9a8f-4f43-9d1e-0d6c1b2a3c4d/approval", strings.NewReader(`{"action":"reject"}`))
 	req.Header.Set("Authorization", "Bearer review-secret")
@@ -162,7 +174,9 @@ func TestShowGapAndApprovalErrors(t *testing.T) {
 }
 
 func TestReadyzFailure(t *testing.T) {
-	srv := api.New(nil, readyFunc(func(context.Context) error { return errors.New("down") }), nil, nil)
+	srv := api.New(api.Deps{
+		Ready: readyFunc(func(context.Context) error { return errors.New("down") }),
+	})
 	rec := httptest.NewRecorder()
 	srv.Handler().ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/readyz", nil))
 	if rec.Code != http.StatusServiceUnavailable {

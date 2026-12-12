@@ -20,12 +20,14 @@ func TestRejectIsAttributedAndItsReasonScreened(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	srv := api.New(nil, nil, nil, authn)
 	var got []domain.ReviewSignal
 	var fail error
-	srv.Reviews = signalFunc(func(_ context.Context, _ string, s domain.ReviewSignal) error {
-		got = append(got, s)
-		return fail
+	srv := api.New(api.Deps{
+		Authn: authn,
+		Reviews: signalFunc(func(_ context.Context, _ string, s domain.ReviewSignal) error {
+			got = append(got, s)
+			return fail
+		}),
 	})
 	post := func(body string) *httptest.ResponseRecorder {
 		req := httptest.NewRequest(http.MethodPost, "/v1/gaps/0b0c6e0e-9a8f-4f43-9d1e-0d6c1b2a3c4d/approval", strings.NewReader(body))

@@ -90,7 +90,7 @@ type RemoteOptions struct {
 	// cover more than one workspace on one server.
 	BoundWorkspace string
 	// SharedLimit and SharedInflight are the control API's per-actor budget
-	// (api.Server.ActorLimits). When set, a counted tool call also spends from
+	// (api.ActorLimits). When set, a counted tool call also spends from
 	// them, so an actor cannot double its quota by using both surfaces. Nil
 	// leaves only the endpoint's own tool-call quota.
 	SharedLimit    *ratelimit.Limiter

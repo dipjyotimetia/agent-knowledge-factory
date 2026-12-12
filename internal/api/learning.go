@@ -23,11 +23,11 @@ func (s *Server) learningAccess(w http.ResponseWriter, r *http.Request) (auth.Pr
 		writeCoded(w, http.StatusForbidden, "forbidden", "this credential may not read learning candidates")
 		return auth.Principal{}, false
 	}
-	if !s.Learning.Enabled() {
+	if !s.learning.Enabled() {
 		writeCoded(w, http.StatusServiceUnavailable, "learning_disabled", "learning discovery is not enabled")
 		return auth.Principal{}, false
 	}
-	if s.Learning.WorkspaceID != principal.WorkspaceID {
+	if s.learning.WorkspaceID != principal.WorkspaceID {
 		// The service is bound to one workspace. Another workspace's caller
 		// gets the same answer as for a missing object.
 		writeCoded(w, http.StatusNotFound, "not_found", "learning candidate not found")
@@ -51,7 +51,7 @@ func (s *Server) listLearningCandidates(w http.ResponseWriter, r *http.Request) 
 		writeCoded(w, http.StatusBadRequest, "invalid_request", "status, kind, cursor or limit is invalid")
 		return
 	}
-	views, err := s.Learning.List(r.Context(), filter, after, limit)
+	views, err := s.learning.List(r.Context(), filter, after, limit)
 	if err != nil {
 		s.learningError(w, r, err)
 		return
@@ -71,7 +71,7 @@ func (s *Server) showLearningCandidate(w http.ResponseWriter, r *http.Request) {
 	if _, ok := s.learningAccess(w, r); !ok {
 		return
 	}
-	detail, err := s.Learning.Get(r.Context(), r.PathValue("id"))
+	detail, err := s.learning.Get(r.Context(), r.PathValue("id"))
 	if err != nil {
 		s.learningError(w, r, err)
 		return
