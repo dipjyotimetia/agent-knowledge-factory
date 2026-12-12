@@ -22,7 +22,9 @@ func TestReviewAndEvaluationsRefuseAgents(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	srv := api.New(nil, nil, nil, authn)
+	srv := api.New(api.Deps{
+		Authn: authn,
+	})
 	for _, path := range []string{"/v1/review", "/v1/evaluations"} {
 		for token, want := range map[string]int{
 			"agent-token-0123456789abcdefghij": http.StatusForbidden,
@@ -47,10 +49,11 @@ func (panicDB) WithWorkspace(context.Context, string, func(context.Context, pgx.
 }
 
 func TestSourceWebhookRefusesAnotherWorkspaceBeforeTheDatabase(t *testing.T) {
-	srv := api.New(nil, nil, nil, nil)
-	srv.BoundWorkspace = "home-ws"
-	// A nil-pointer DB would panic if the handler reached it.
-	srv.SourceEvents = &sources.WebhookIngest{DB: panicDB{}}
+	srv := api.New(api.Deps{
+		BoundWorkspace: "home-ws",
+		// A nil-pointer DB would panic if the handler reached it.
+		SourceEvents: &sources.WebhookIngest{DB: panicDB{}},
+	})
 	req := httptest.NewRequest(http.MethodPost, "/v1/sources/src1/events", strings.NewReader(`{}`))
 	req.Header.Set("X-AKF-Workspace", "other-ws")
 	req.Header.Set("X-AKF-Timestamp", "1")

@@ -35,9 +35,11 @@ func TestRequestTimeoutReturnsJSON(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	srv := New(nil, nil, nil, authn)
-	srv.SetRetrieval(slowRetrieval{delay: 300 * time.Millisecond})
-	srv.requestTimeout = 20 * time.Millisecond
+	srv := New(Deps{
+		Authn:          authn,
+		Retrieval:      slowRetrieval{delay: 300 * time.Millisecond},
+		RequestTimeout: 20 * time.Millisecond,
+	})
 	req := httptest.NewRequest(http.MethodGet, "/v1/search?q=x", nil)
 	req.Header.Set("Authorization", "Bearer "+token)
 	rec := httptest.NewRecorder()
@@ -55,8 +57,10 @@ func TestRouteLabelSurvivesTheTimeoutWrapper(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	srv := New(nil, nil, nil, authn)
-	srv.SetRequestTimeout(5 * time.Second)
+	srv := New(Deps{
+		Authn:          authn,
+		RequestTimeout: 5 * time.Second,
+	})
 	handler := Observe(slog.New(slog.NewTextHandler(io.Discard, nil)), srv.Handler())
 	req := httptest.NewRequest(http.MethodGet, "/v1/workspace", nil)
 	req.Header.Set("Authorization", "Bearer "+token)
@@ -76,10 +80,12 @@ func TestTimedOutRequestHoldsInFlightSlot(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	srv := New(nil, nil, nil, authn)
-	srv.SetRetrieval(slowRetrieval{delay: 500 * time.Millisecond})
-	srv.requestTimeout = 20 * time.Millisecond
-	srv.inflight = ratelimit.NewGate(1)
+	srv := New(Deps{
+		Authn:          authn,
+		Retrieval:      slowRetrieval{delay: 500 * time.Millisecond},
+		RequestTimeout: 20 * time.Millisecond,
+		ActorLimits:    ActorLimits{InFlight: ratelimit.NewGate(1)},
+	})
 	handler := srv.Handler()
 	do := func() *httptest.ResponseRecorder {
 		req := httptest.NewRequest(http.MethodGet, "/v1/search?q=x", nil)

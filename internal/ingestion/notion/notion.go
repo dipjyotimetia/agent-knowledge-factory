@@ -5,63 +5,43 @@ import (
 	"context"
 
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/ingestion"
+	"github.com/dipjyotimetia/agent-knowledge-factory/sdk/go/akfsource"
 )
 
-// Page is a pinned snapshot. Body is the sanitised page text, byte for byte what sync stores.
-type Page struct {
-	ID       string
-	Title    string
-	Revision string
-	Body     string
-}
+// PinnedRequests is the page object plus the first block-children page.
+// Further pages and nested blocks reserve the same budget when requested.
+func (c *Connector) PinnedRequests() int { return 2 }
 
-// Options configure a pinned single-page read.
-type Options struct {
-	BaseURL       string
-	Token         string `json:"-"`
-	Hosts         []string
-	MaxBytes      int
-	Budget        ingestion.Budget
-	AllowLoopback bool
-}
-
-// String implements fmt.Stringer without the token.
-func (c Options) String() string { return ingestion.Redacted("notion.Options", "", c.Token) }
-
-// GoString implements fmt.GoStringer without the token.
-func (c Options) GoString() string { return c.String() }
-
-// FetchWith reads one configured page through the hardened transport. Every
-// request reserves the budget first.
-func FetchWith(ctx context.Context, opts Options, pageID string) (Page, error) {
-	c, err := NewConnector(ConnectorConfig{BaseURL: opts.BaseURL, Token: opts.Token, Hosts: opts.Hosts, Roots: []string{pageID},
-		MaxBytes: opts.MaxBytes, Budget: opts.Budget, AllowLoopback: opts.AllowLoopback})
-	if err != nil {
-		return Page{}, err
-	}
+// FetchPinned reads the source's first root page through the hardened
+// transport, for an investigation of a pinned source. Every request reserves
+// the budget first. The evidence id is the source id, the location
+// notion://<page id> and the version the page's last-edited time. The body is
+// byte for byte what sync stores; the prompt wraps it as untrusted.
+func (c *Connector) FetchPinned(ctx context.Context) ([]akfsource.Pinned, error) {
+	pageID := c.cfg.Roots[0]
 	if !pageIDPattern.MatchString(pageID) {
-		return Page{}, ingestion.ErrNotAllowlisted
+		return nil, ingestion.ErrNotAllowlisted
 	}
 	p, err := c.readPage(ctx, pageID)
 	if err != nil {
-		return Page{}, err
+		return nil, err
 	}
 	body, err := c.pageBody(ctx, pageID)
 	if err != nil {
-		return Page{}, err
-	}
-	title := p.title
-	if title == "" {
-		title = pageID
+		return nil, err
 	}
 	id := p.ID
 	if id == "" {
 		id = pageID
 	}
-	// Same bytes as the sync path. The prompt wraps the body as untrusted.
-	clean, _, _, err := ingestion.Sanitize([]byte(body), opts.MaxBytes)
+	clean, _, _, err := ingestion.Sanitize([]byte(body), c.cfg.MaxBytes)
 	if err != nil {
-		return Page{}, err
+		return nil, err
 	}
-	return Page{ID: id, Title: title, Revision: p.Edited, Body: string(clean)}, nil
+	return []akfsource.Pinned{{
+		ID: c.cfg.SourceID, Location: "notion://" + id, Version: p.Edited,
+		Digest: ingestion.DigestOf(clean), Classification: c.cfg.Classification, Content: clean,
+	}}, nil
 }
+
+var _ akfsource.PinnedFetcher = (*Connector)(nil)

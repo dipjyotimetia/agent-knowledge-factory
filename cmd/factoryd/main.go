@@ -308,27 +308,32 @@ func run(log *slog.Logger, configPath string, mcpMode bool) error {
 		}
 		timed = instrumentRetrieval(retrieval.NewPublic(knowledge, engine))
 	}
-	apiServer := api.New(log, ready, reader, authn)
-	apiServer.BoundWorkspace = cfg.Workspace.ID
-	apiServer.SetRequestTimeout(cfg.HTTP.RequestTimeout)
+	deps := api.Deps{
+		Logger:         log,
+		Ready:          ready,
+		Workspaces:     reader,
+		Authn:          authn,
+		BoundWorkspace: cfg.Workspace.ID,
+		RequestTimeout: cfg.HTTP.RequestTimeout,
+	}
 	// Webhook senders are keyed by the forwarded client address only when the
 	// connection comes from a proxy listed in mcp.http.tls.trusted_proxies.
 	proxies, err := cfg.MCP.HTTP.TLS.TrustedProxyPrefixes()
 	if err != nil {
 		return fail("trusted proxies", err)
 	}
-	apiServer.SetTrustedProxies(proxies)
-	if err := configureIdentity(ctx, log, cfg, apiServer); err != nil {
+	deps.TrustedProxies = proxies
+	if deps.Bearer, deps.ActorLimits, err = configureIdentity(ctx, log, cfg); err != nil {
 		return fail("identity", err)
 	}
 	if knowledge != nil {
-		apiServer.SetKnowledge(knowledge.Published())
-		apiServer.SetRetrieval(timed)
+		deps.Knowledge = knowledge.Published()
+		deps.Retrieval = timed
 	}
-	apiServer.WebhookSecret = os.Getenv("GITHUB_WEBHOOK_SECRET")
-	apiServer.ReviewWorkspace = cfg.Workspace.ID
+	deps.WebhookSecret = os.Getenv("GITHUB_WEBHOOK_SECRET")
+	deps.ReviewWorkspace = cfg.Workspace.ID
 	if appDB != nil {
-		apiServer.SourceEvents = &sources.WebhookIngest{DB: appDB, Lookup: os.Getenv}
+		deps.SourceEvents = &sources.WebhookIngest{DB: appDB, Lookup: os.Getenv}
 	}
 	if appDB != nil && cfg.Workspace.ID != "" {
 		pub, disabled, err := wirePublication(cfg, appDB, knowledge, os.Getenv)
@@ -337,23 +342,23 @@ func run(log *slog.Logger, configPath string, mcpMode bool) error {
 		}
 		if disabled {
 			log.Warn("publication disabled: webhook answers 503")
-			apiServer.PublicationDisabled = true
+			deps.PublicationDisabled = true
 		} else {
-			apiServer.Publication = pub
+			deps.Publication = pub
 			log.Info("publication wired; factory-worker checks the default-branch ruleset")
 		}
-		apiServer.GapIntake = gaps.NewService(appDB)
-		apiServer.Gaps = apiServer.GapIntake
-		apiServer.DB = appDB
-		apiServer.Experience = experience.NewService(appDB, cfg.Experience)
-		apiServer.Feedback = &feedback.Store{DB: appDB}
+		deps.GapIntake = gaps.NewService(appDB)
+		deps.Gaps = deps.GapIntake
+		deps.DB = appDB
+		deps.Experience = experience.NewService(appDB, cfg.Experience)
+		deps.Feedback = &feedback.Store{DB: appDB}
 		// Read-only: factoryd lists candidates. The worker owns scanning and gap creation.
-		apiServer.Learning = discovery.New(appDB, cfg.Workspace.ID, cfg.Learning)
-		procedure.Enable(apiServer.Learning, cfg.Learning)
+		deps.Learning = discovery.New(appDB, cfg.Workspace.ID, cfg.Learning)
+		procedure.Enable(deps.Learning, cfg.Learning)
 		// Metadata only: receipts and summaries of execution replay.
-		apiServer.Replay = &replay.Store{DB: appDB, Workspace: cfg.Workspace.ID}
+		deps.Replay = &replay.Store{DB: appDB, Workspace: cfg.Workspace.ID}
 		// Read-only learning effectiveness report, computed from stored rows.
-		apiServer.Metrics = learningmetrics.New(appDB, cfg.Workspace.ID, cfg.Metrics)
+		deps.Metrics = learningmetrics.New(appDB, cfg.Workspace.ID, cfg.Metrics)
 	}
 	var startFn func(context.Context, string) error
 	var attempts investigation.Store
@@ -366,7 +371,7 @@ func run(log *slog.Logger, configPath string, mcpMode bool) error {
 		starter := workflows.AttemptStarter{Store: attempts}
 		startFn = starter.StartInvestigation
 	}
-	apiServer.StartGap = startFn
+	deps.StartGap = startFn
 	temporalCfg := workflows.TemporalFromLookup(os.Getenv)
 	if temporalCfg.Address != "" && appDB != nil {
 		// Lazy: only reviewer actions need Temporal, so an outage must not stop
@@ -382,28 +387,29 @@ func run(log *slog.Logger, configPath string, mcpMode bool) error {
 			return fail("temporal", err)
 		}
 		defer temporalClient.Close()
-		apiServer.Reviews = runtime.NewReviews(temporalClient, attempts)
+		deps.Reviews = runtime.NewReviews(temporalClient, attempts)
 	}
 
 	var remote *remoteMCP
 	if cfg.MCP.HTTP.Enabled {
 		in := remoteInputs{Start: startFn, Authn: authn}
-		in.SharedLimit, in.SharedInflight = apiServer.ActorLimits()
+		in.SharedLimit, in.SharedInflight = deps.ActorLimits.Quota, deps.ActorLimits.InFlight
 		if knowledge != nil {
 			in.Reader, in.Retrieval = knowledge.Published(), timed
 		}
 		if appDB != nil {
 			in.Gaps = gaps.NewService(appDB)
 		}
-		if apiServer.Experience.Enabled() {
-			in.Experience = apiServer.Experience
+		if deps.Experience.Enabled() {
+			in.Experience = deps.Experience
 		}
 		var buildErr error
 		if remote, buildErr = buildRemoteMCP(ctx, log, cfg, in); buildErr != nil {
 			return fail("remote mcp", buildErr)
 		}
 	}
-	apiServer.SetMCPStatus(remote.Status)
+	deps.MCPStatus = remote.Status
+	apiServer := api.New(deps)
 	handler := otelx.Middleware(api.Observe(log, remote.Mount(apiServer.Handler())))
 	tlsCert, tlsKey := "", ""
 	if remote != nil {

@@ -191,4 +191,7 @@ var (
 	ErrBudgetExhausted = errors.New("source request budget exhausted")
 	// ErrUnpinned means a snapshot is missing the identity required to store it.
 	ErrUnpinned = errors.New("source snapshot is not pinned")
+	// ErrNoPinnedFetch means the provider's connector has no pinned fetch
+	// ([PinnedFetcher]): its sources run in tracked mode only.
+	ErrNoPinnedFetch = errors.New("source provider has no pinned fetch, use mode: tracked")
 )

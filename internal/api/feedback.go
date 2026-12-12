@@ -94,7 +94,7 @@ func (s *Server) feedbackAccess(w http.ResponseWriter, r *http.Request, roles ..
 		writeCoded(w, http.StatusForbidden, "forbidden", "this credential may not use this feedback route")
 		return auth.Principal{}, false
 	}
-	if s.Feedback == nil || s.Feedback.DB == nil {
+	if s.feedback == nil || s.feedback.DB == nil {
 		writeCoded(w, http.StatusServiceUnavailable, "feedback_unavailable", "feedback is not available")
 		return auth.Principal{}, false
 	}
@@ -123,7 +123,7 @@ func (s *Server) postFeedback(w http.ResponseWriter, r *http.Request) {
 	if !decodeStrict(w, r, &req) {
 		return
 	}
-	ack, err := s.Feedback.Submit(r.Context(), feedback.Submission{
+	ack, err := s.feedback.Submit(r.Context(), feedback.Submission{
 		WorkspaceID: principal.WorkspaceID, Principal: principal, Channel: feedback.ChannelHTTP,
 		KnowledgeURI: req.KnowledgeURI, Revision: req.Revision, Observation: req.Observation, RunID: req.AgentRunID,
 		SourceEventID: req.SourceEventID, Hints: feedback.Hints{Kind: req.Kind, Scope: req.Scope, ScopeID: req.ScopeID, ValidUntil: req.ValidUntil},
@@ -155,7 +155,7 @@ func (s *Server) listFeedback(w http.ResponseWriter, r *http.Request) {
 		writeCoded(w, http.StatusBadRequest, "invalid_request", "a filter, cursor or limit is invalid")
 		return
 	}
-	records, err := s.Feedback.List(r.Context(), principal.WorkspaceID, filter, after, limit)
+	records, err := s.feedback.List(r.Context(), principal.WorkspaceID, filter, after, limit)
 	if err != nil {
 		s.feedbackError(w, r, err)
 		return
@@ -196,7 +196,7 @@ func (s *Server) showFeedback(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if principal.Role == auth.RoleAgent {
-		ack, err := s.Feedback.Acknowledge(r.Context(), principal.WorkspaceID, principal.ActorID, r.PathValue("id"))
+		ack, err := s.feedback.Acknowledge(r.Context(), principal.WorkspaceID, principal.ActorID, r.PathValue("id"))
 		if err != nil {
 			s.feedbackError(w, r, err)
 			return
@@ -204,7 +204,7 @@ func (s *Server) showFeedback(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, ack)
 		return
 	}
-	rec, err := s.Feedback.Get(r.Context(), principal.WorkspaceID, r.PathValue("id"))
+	rec, err := s.feedback.Get(r.Context(), principal.WorkspaceID, r.PathValue("id"))
 	if err != nil {
 		s.feedbackError(w, r, err)
 		return
@@ -235,7 +235,7 @@ func (s *Server) classifyFeedback(w http.ResponseWriter, r *http.Request) {
 		until = until.UTC()
 		decision.ValidUntil = &until
 	}
-	rec, err := s.Feedback.Decide(r.Context(), feedback.Reviewer{WorkspaceID: principal.WorkspaceID, ActorID: principal.ActorID, Role: principal.Role},
+	rec, err := s.feedback.Decide(r.Context(), feedback.Reviewer{WorkspaceID: principal.WorkspaceID, ActorID: principal.ActorID, Role: principal.Role},
 		r.PathValue("id"), decision)
 	if err != nil {
 		s.feedbackError(w, r, err)
@@ -254,7 +254,7 @@ func (s *Server) dismissFeedback(w http.ResponseWriter, r *http.Request) {
 	if !decodeStrict(w, r, &req) {
 		return
 	}
-	rec, err := s.Feedback.Dismiss(r.Context(), feedback.Reviewer{WorkspaceID: principal.WorkspaceID, ActorID: principal.ActorID, Role: principal.Role},
+	rec, err := s.feedback.Dismiss(r.Context(), feedback.Reviewer{WorkspaceID: principal.WorkspaceID, ActorID: principal.ActorID, Role: principal.Role},
 		r.PathValue("id"), req.ReasonCode, req.Note)
 	if err != nil {
 		s.feedbackError(w, r, err)

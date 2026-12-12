@@ -14,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/dipjyotimetia/agent-knowledge-factory/internal/api"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/config"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/curator"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/demo/showcase"
@@ -124,7 +125,8 @@ func runScenarioE(t *testing.T, r *showRig) {
 		codeRev != 200 && codeCand != 200 && !strings.Contains(bodyRev, "Consumers") && !strings.Contains(bodyCand, "Consumers"), fmt.Sprintf("%d %d", codeRev, codeCand))
 
 	// A candidate or comparison ID of someone else is not an object to an agent.
-	r.rest.Learning = discovery.New(r.app, r.ws, config.Learning{DiscoveryEnabled: true})
+	r.restDeps.Learning = discovery.New(r.app, r.ws, config.Learning{DiscoveryEnabled: true})
+	r.rest = api.New(r.restDeps)
 	agentCand, _ := r.rest1(http.MethodGet, "/v1/learning-candidates/"+forged, "demo-rest-agent", "")
 	curatorCand, _ := r.rest1(http.MethodGet, "/v1/learning-candidates/"+forged, "demo-rest-curator", "")
 	agentExec, _ := r.rest1(http.MethodGet, "/v1/evaluations/executions/"+forged, "demo-rest-agent", "")

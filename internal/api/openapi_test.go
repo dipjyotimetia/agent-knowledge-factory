@@ -243,7 +243,7 @@ func TestOpenAPIStructure(t *testing.T) {
 
 // A live error from the server matches the documented Error shape.
 func TestOpenAPIErrorShapeMatchesServer(t *testing.T) {
-	srv := New(nil, nil, nil, nil)
+	srv := New(Deps{})
 	rec := httptest.NewRecorder()
 	srv.Handler().ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/readyz", nil))
 	var body map[string]any

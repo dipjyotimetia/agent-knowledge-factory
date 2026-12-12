@@ -75,11 +75,11 @@ func (g *GitHub) Tree(ctx context.Context, sha string) (map[string]string, error
 	if !validSHA(sha) {
 		return nil, errors.New("refusing to read a tree that is not a commit SHA")
 	}
-	commit, err := g.getJSON(ctx, http.MethodGet, g.repoPath("/git/commits/"+sha), nil)
+	commit, err := getJSON[ghCommit](ctx, g, g.repoPath("/git/commits/"+sha))
 	if err != nil {
 		return nil, err
 	}
-	tree, _ := nestedString(commit, "tree", "sha")
+	tree := commit.Tree.SHA
 	if !validSHA(tree) {
 		return nil, ErrUnsafeTree
 	}
@@ -96,15 +96,15 @@ func (g *GitHub) Tree(ctx context.Context, sha string) (map[string]string, error
 }
 
 func (g *GitHub) blob(ctx context.Context, sha string) (string, error) {
-	payload, err := g.getJSON(ctx, http.MethodGet, g.repoPath("/git/blobs/"+sha), nil)
+	payload, err := getJSON[ghBlob](ctx, g, g.repoPath("/git/blobs/"+sha))
 	if err != nil {
 		return "", err
 	}
-	encoded, ok := payload["content"].(string)
-	if !ok || payload["encoding"] != "base64" || payload["sha"] != sha {
+	// An empty file has content "", so only a missing or null content is unsafe.
+	if payload.Content == nil || payload.Encoding != "base64" || payload.SHA != sha {
 		return "", ErrUnsafeTree
 	}
-	decoded, err := base64.StdEncoding.DecodeString(strings.ReplaceAll(encoded, "\n", ""))
+	decoded, err := base64.StdEncoding.DecodeString(strings.ReplaceAll(*payload.Content, "\n", ""))
 	if err != nil {
 		return "", err
 	}
@@ -113,26 +113,6 @@ func (g *GitHub) blob(ctx context.Context, sha string) (string, error) {
 
 func (g *GitHub) repoPath(suffix string) string {
 	return fmt.Sprintf("/repos/%s/%s%s", g.Owner, g.Repo, suffix)
-}
-
-func pullResult(opened map[string]any, branch string) Result {
-	number, _ := opened["number"].(float64)
-	url, _ := opened["html_url"].(string)
-	head, _ := nestedString(opened, "head", "sha")
-	return Result{Number: int(number), URL: url, HeadSHA: head, Branch: branch}
-}
-
-func nestedString(object map[string]any, keys ...string) (string, bool) {
-	var current any = object
-	for _, key := range keys {
-		next, ok := current.(map[string]any)
-		if !ok {
-			return "", false
-		}
-		current = next[key]
-	}
-	value, ok := current.(string)
-	return value, ok && value != ""
 }
 
 func (g *GitHub) branch() (string, error) {
@@ -152,33 +132,119 @@ func (g *GitHub) DefaultHead(ctx context.Context) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	payload, err := g.getJSON(ctx, "GET", g.repoPath("/git/ref/heads/"+escapeRepoPath(branch)), nil)
+	payload, err := getJSON[ghRef](ctx, g, g.repoPath("/git/ref/heads/"+escapeRepoPath(branch)))
 	if err != nil {
 		return "", err
 	}
-	sha, _ := nestedString(payload, "object", "sha")
+	sha := payload.Object.SHA
 	if sha == "" {
 		return "", errors.New("default branch has no sha")
 	}
 	return sha, nil
 }
 
-func (g *GitHub) getJSON(ctx context.Context, method, path string, body any) (map[string]any, error) {
+// callJSON sends one GitHub call and decodes a 2xx response into T. A
+// non-2xx status is a *HTTPError built from the status and headers, never the
+// body. An empty body decodes to the zero T. JSON null or a missing field
+// leaves the zero value, as reading an absent map key did; a field of the
+// wrong JSON type is a decode error rather than an empty value.
+func callJSON[T any](ctx context.Context, g *GitHub, method, path string, body any) (T, error) {
+	var out T
 	raw, status, header, err := g.requestFull(ctx, method, path, body)
 	if err != nil {
-		return nil, err
+		return out, err
 	}
 	if status >= 300 {
-		return nil, g.statusError(method, status, header, raw)
+		return out, g.statusError(method, status, header, raw)
 	}
 	if len(raw) == 0 {
-		return map[string]any{}, nil
+		return out, nil
 	}
-	var decoded map[string]any
-	if err := json.Unmarshal(raw, &decoded); err != nil {
-		return nil, err
+	if err := json.Unmarshal(raw, &out); err != nil {
+		var zero T
+		return zero, err
 	}
-	return decoded, nil
+	return out, nil
+}
+
+// getJSON reads path and decodes the response into T.
+func getJSON[T any](ctx context.Context, g *GitHub, path string) (T, error) {
+	return callJSON[T](ctx, g, http.MethodGet, path, nil)
+}
+
+// postJSON sends body to path and decodes the response into T. A caller
+// that reads nothing back uses struct{}, which still requires a JSON object.
+func postJSON[T any](ctx context.Context, g *GitHub, path string, body any) (T, error) {
+	return callJSON[T](ctx, g, http.MethodPost, path, body)
+}
+
+// The GitHub REST response shapes the forge reads. Each holds only the
+// fields a caller checks; GitHub sends many more, which are ignored.
+
+// ghObject is any object GitHub identifies by SHA: a commit, a tree, a
+// commit parent or a ref target.
+type ghObject struct {
+	SHA string `json:"sha"`
+}
+
+// ghRef is GET /git/ref/heads/{branch}.
+type ghRef struct {
+	Object ghObject `json:"object"`
+}
+
+// ghCommit is a Git commit from /git/commits.
+type ghCommit struct {
+	SHA     string     `json:"sha"`
+	Tree    ghObject   `json:"tree"`
+	Parents []ghObject `json:"parents"`
+}
+
+// ghBlob is GET /git/blobs/{sha}. Content is a pointer because an empty file
+// has content "", which is not the same as no content.
+type ghBlob struct {
+	Content  *string `json:"content"`
+	Encoding string  `json:"encoding"`
+	SHA      string  `json:"sha"`
+}
+
+// ghRepo is a repository, from GET /repos/{owner}/{repo} or the installation
+// repository list. ID is a pointer so a missing or null ID is refused.
+type ghRepo struct {
+	ID            *int64 `json:"id"`
+	FullName      string `json:"full_name"`
+	DefaultBranch string `json:"default_branch"`
+}
+
+// ghInstallationRepos is one page of GET /installation/repositories.
+type ghInstallationRepos struct {
+	Repositories []ghRepo `json:"repositories"`
+}
+
+// ghPullSide is the base or head of a pull request. Repo is null when a
+// head fork was deleted, which leaves FullName empty.
+type ghPullSide struct {
+	Ref  string `json:"ref"`
+	SHA  string `json:"sha"`
+	Repo struct {
+		FullName string `json:"full_name"`
+	} `json:"repo"`
+}
+
+// ghPull is a pull request from GET or POST /pulls.
+type ghPull struct {
+	Number         int        `json:"number"`
+	HTMLURL        string     `json:"html_url"`
+	State          string     `json:"state"`
+	Merged         bool       `json:"merged"`
+	MergeCommitSHA string     `json:"merge_commit_sha"`
+	Base           ghPullSide `json:"base"`
+	Head           ghPullSide `json:"head"`
+}
+
+// ghCompare is GET /compare/{base}...{head}.
+type ghCompare struct {
+	Status          string   `json:"status"`
+	MergeBaseCommit ghObject `json:"merge_base_commit"`
 }
 
 // allowedCall is the GitHub write allowlist. GET may read the knowledge

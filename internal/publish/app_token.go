@@ -39,6 +39,19 @@ type AppToken struct {
 	now   func() time.Time
 }
 
+// InstallationTokenError is a GitHub App installation token exchange that
+// GitHub answered with an unexpected status. It is a credential or
+// installation problem, not a verdict on the request the token was minted
+// for, so it is deliberately not an *HTTPError: callers read the status with
+// errors.AsType[*InstallationTokenError].
+type InstallationTokenError struct {
+	Status int
+}
+
+func (e *InstallationTokenError) Error() string {
+	return fmt.Sprintf("github installation token: %d", e.Status)
+}
+
 // NewAppToken returns a TokenSource that exchanges the app private key for an
 // installation token.
 func NewAppToken(creds AppCredentials) *AppToken {
@@ -142,7 +155,7 @@ func (a *AppToken) mint(ctx context.Context, now time.Time) (string, time.Time, 
 		return "", time.Time{}, fmt.Errorf("github installation token: app lacks contents:write, pull_requests:write or metadata:read on %s", a.creds.Repository)
 	}
 	if resp.StatusCode != http.StatusCreated && resp.StatusCode != http.StatusOK {
-		return "", time.Time{}, fmt.Errorf("github installation token: %d", resp.StatusCode)
+		return "", time.Time{}, &InstallationTokenError{Status: resp.StatusCode}
 	}
 	var payload struct {
 		Token     string    `json:"token"`

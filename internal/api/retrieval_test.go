@@ -51,11 +51,16 @@ func newHTTPRig(t *testing.T, mode retrieval.Mode, withRetrieval bool) *httpRig 
 	if err != nil {
 		t.Fatal(err)
 	}
-	srv := api.New(nil, app, app, authn)
-	srv.SetKnowledge(svc.Published())
-	if withRetrieval {
-		srv.SetRetrieval(retrieval.NewPublic(svc, retrieval.Engine{Config: cfg}))
+	deps := api.Deps{
+		Ready:      app,
+		Workspaces: app,
+		Authn:      authn,
+		Knowledge:  svc.Published(),
 	}
+	if withRetrieval {
+		deps.Retrieval = retrieval.NewPublic(svc, retrieval.Engine{Config: cfg})
+	}
+	srv := api.New(deps)
 	r := &httpRig{t: t, handler: srv.Handler(), svc: svc, ws: ws}
 	r.reindex = func(sha string, files map[string]string) {
 		root := t.TempDir()

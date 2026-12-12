@@ -176,11 +176,14 @@ type showRig struct {
 	exp     *experience.Service
 	fbStore *feedback.Store
 	rest    *api.Server
-	srv     *httptest.Server
-	iss     *fakeissuer.Issuer
-	handler http.Handler
-	retr    *retrieval.Public
-	pool    *pgxpool.Pool
+	// restDeps built rest. A step that serves with another dependency builds
+	// a new rest from a changed copy.
+	restDeps api.Deps
+	srv      *httptest.Server
+	iss      *fakeissuer.Issuer
+	handler  http.Handler
+	retr     *retrieval.Public
+	pool     *pgxpool.Pool
 	// live, when set, runs investigations on a live Temporal server instead of
 	// the test environment.
 	live *liveTemporal
@@ -424,16 +427,22 @@ func (r *showRig) startSurface() {
 	if err != nil {
 		t.Fatal(err)
 	}
-	r.rest = api.New(r.logger, r.app, r.app, authn)
-	r.rest.SetKnowledge(r.release.Index.Published())
-	r.rest.SetRetrieval(r.retr)
-	r.rest.GapIntake = r.gapStore
-	r.rest.Gaps = r.gapStore
-	r.rest.Feedback = r.fbStore
-	r.rest.Experience = r.exp
-	r.rest.Publication = r.release
-	r.rest.WebhookSecret = showWebhookKey
-	r.rest.DB = r.app
+	r.restDeps = api.Deps{
+		Logger:        r.logger,
+		Ready:         r.app,
+		Workspaces:    r.app,
+		Authn:         authn,
+		Knowledge:     r.release.Index.Published(),
+		Retrieval:     r.retr,
+		GapIntake:     r.gapStore,
+		Gaps:          r.gapStore,
+		Feedback:      r.fbStore,
+		Experience:    r.exp,
+		Publication:   r.release,
+		WebhookSecret: showWebhookKey,
+		DB:            r.app,
+	}
+	r.rest = api.New(r.restDeps)
 	mux := http.NewServeMux()
 	mux.Handle("/mcp", remote.Handler())
 	mux.Handle("/", r.rest.Handler())

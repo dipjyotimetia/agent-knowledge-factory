@@ -43,7 +43,7 @@ type ReviewSignaler interface {
 
 func (s *Server) githubWebhook(w http.ResponseWriter, r *http.Request, admit admitFunc) {
 	// Without a secret no signature can verify: refuse before reading a body.
-	if s.WebhookSecret == "" {
+	if s.webhookSecret == "" {
 		writeError(w, http.StatusUnauthorized, "signature rejected")
 		return
 	}
@@ -51,7 +51,7 @@ func (s *Server) githubWebhook(w http.ResponseWriter, r *http.Request, admit adm
 	if !ok {
 		return
 	}
-	if !SignatureOK(s.WebhookSecret, body, r.Header.Get("X-Hub-Signature-256")) {
+	if !SignatureOK(s.webhookSecret, body, r.Header.Get("X-Hub-Signature-256")) {
 		writeError(w, http.StatusUnauthorized, "signature rejected")
 		return
 	}
@@ -60,7 +60,7 @@ func (s *Server) githubWebhook(w http.ResponseWriter, r *http.Request, admit adm
 		writeError(w, http.StatusBadRequest, "delivery id is required")
 		return
 	}
-	if s.Publication == nil {
+	if s.publication == nil {
 		writeError(w, http.StatusServiceUnavailable, "release_queue_unavailable")
 		return
 	}
@@ -115,7 +115,7 @@ func (s *Server) enqueueWebhook(w http.ResponseWriter, r *http.Request, delivery
 		writeError(w, http.StatusBadRequest, "json rejected")
 		return
 	}
-	identity := s.Publication.Identity
+	identity := s.publication.Identity
 	if !strings.EqualFold(event.Repository.FullName, identity.Repository) || event.Installation.ID <= 0 ||
 		strconv.FormatInt(event.Installation.ID, 10) != identity.Installation {
 		writeError(w, http.StatusForbidden, "forge identity rejected")
@@ -144,7 +144,7 @@ func (s *Server) enqueueWebhook(w http.ResponseWriter, r *http.Request, delivery
 		writeJSON(w, http.StatusOK, map[string]string{"status": "ignored"})
 		return
 	}
-	id, err := s.Publication.RequestRelease(r.Context(), request)
+	id, err := s.publication.RequestRelease(r.Context(), request)
 	if errors.Is(err, publication.ErrUnmapped) {
 		writeError(w, http.StatusNotFound, "unmapped pull request")
 		return
@@ -220,14 +220,6 @@ func (s *Server) throttleWebhook(route string, peerInFlight int, next func(http.
 		}
 		next(w, r, admit)
 	})
-}
-
-// SetTrustedProxies names the reverse proxies whose X-Forwarded-For the
-// webhook throttle believes (mcp.http.tls.trusted_proxies). Without it every
-// sender behind the proxy would share the proxy's bucket. Call it before
-// Handler.
-func (s *Server) SetTrustedProxies(prefixes []netip.Prefix) {
-	s.trustedProxies = prefixes
 }
 
 func (s *Server) trustedProxy(addr netip.Addr) bool {

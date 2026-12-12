@@ -23,6 +23,23 @@ type RulesPolicy struct {
 	AutoMergeNonSkill bool
 }
 
+// statusDetail keeps an error's text and adds the forge's typed status, so
+// callers read the status with errors.AsType[*HTTPError] instead of parsing
+// the message. errors.Is still finds every error err wraps.
+type statusDetail struct {
+	err    error
+	status *HTTPError
+}
+
+func (e *statusDetail) Error() string   { return e.err.Error() }
+func (e *statusDetail) Unwrap() []error { return []error{e.err, e.status} }
+
+// withStatus attaches the status of a forge call to err without changing its
+// text.
+func withStatus(err error, method string, status int) error {
+	return &statusDetail{err: err, status: &HTTPError{Method: method, Status: status}}
+}
+
 type branchRule struct {
 	Type       string          `json:"type"`
 	RulesetID  int64           `json:"ruleset_id"`
@@ -92,7 +109,7 @@ func (g *GitHub) VerifyPublicationRules(ctx context.Context, policy RulesPolicy)
 			return fmt.Errorf("%w: ruleset %d not found", ErrUnprotected, id)
 		}
 		if status != http.StatusOK {
-			return fmt.Errorf("%w: ruleset %d status %d", ErrUnprotected, id, status)
+			return withStatus(fmt.Errorf("%w: ruleset %d status %d", ErrUnprotected, id, status), http.MethodGet, status)
 		}
 		var body struct {
 			Bypass string `json:"current_user_can_bypass"`
@@ -123,7 +140,7 @@ func (g *GitHub) branchRules(ctx context.Context) ([]branchRule, error) {
 		return nil, fmt.Errorf("%w: branch rules not found", ErrUnprotected)
 	}
 	if status != http.StatusOK {
-		return nil, fmt.Errorf("%w: branch rules status %d", ErrUnprotected, status)
+		return nil, withStatus(fmt.Errorf("%w: branch rules status %d", ErrUnprotected, status), http.MethodGet, status)
 	}
 	var rules []branchRule
 	if err := json.Unmarshal(raw, &rules); err != nil {
