@@ -138,6 +138,7 @@ Read **Changed** before upgrading a pre-release installation: several changes re
 
 ### Fixed
 
+- `GET /v1/proposals` and the proposals section of `GET /v1/review` send the pull request URL as `git_pr_url`, as `schemas/proposal.schema.json` names it. They sent it as `coalesce`. The review summaries are now scanned into typed rows.
 - `EscalateInvestigationReview` heartbeats and claims each escalation in the operation ledger before the forge call, so a retried execution no longer requests reviewers, audits or counts twice.
 - The open step loads the proposal's risk, source revisions, conflicts and target paths, and the stored auto-merge retry derives `EvalPassed` from the attempt's passing evaluation receipt instead of the presence of a publication service.
 - A transient lease renewal failure no longer cancels a step while the lease is valid; a step stopped for a lost lease returns a safe retryable error and releases its lease.
