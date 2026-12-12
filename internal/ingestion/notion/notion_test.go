@@ -505,3 +505,43 @@ func TestPinnedMissingPageIsADelete(t *testing.T) {
 		t.Fatalf("changes = %+v", page.Changes)
 	}
 }
+
+// A block whose in_trash or archived flag cannot be decoded is not read as a
+// live block. The fetch fails as unavailable and the trashed text is never
+// returned as page content. A well-formed trashed block is skipped and the
+// rest of the page is kept.
+func TestFetchFailsClosedOnAMalformedTrashFlag(t *testing.T) {
+	for name, flags := range map[string]string{
+		"in_trash string": `"archived":false,"in_trash":"yes"`,
+		"in_trash object": `"archived":false,"in_trash":{}`,
+		"archived number": `"archived":1,"in_trash":false`,
+		"in_trash true":   `"archived":false,"in_trash":true`,
+		"archived true":   `"archived":true`,
+	} {
+		malformed := !strings.HasSuffix(name, " true")
+		t.Run(name, func(t *testing.T) {
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				w.Header().Set("Content-Type", "application/json")
+				if strings.Contains(r.URL.Path, "/children") {
+					_, _ = w.Write([]byte(`{"object":"list","results":[` +
+						`{"object":"block","id":"b0","type":"paragraph","has_children":false,"archived":false,"in_trash":false,"paragraph":{"rich_text":[{"plain_text":"live text"}]}},` +
+						`{"object":"block","id":"b1","type":"paragraph","has_children":false,` + flags + `,"paragraph":{"rich_text":[{"plain_text":"trashed text"}]}}` +
+						`],"has_more":false,"next_cursor":null,"type":"block","block":{}}`))
+					return
+				}
+				_, _ = w.Write([]byte(notionPageFixture))
+			}))
+			defer srv.Close()
+			conn := testConn(t, srv, "page-1", false)
+			doc, err := conn.Fetch(t.Context(), ingestion.ImmutableSourceRef{
+				Location: "notion://page-1", Version: "2026-11-01T00:00:00.000Z",
+			})
+			if malformed != errors.Is(err, ingestion.ErrUnavailable) || (!malformed && (err != nil || !strings.Contains(string(doc.Content), "live text"))) {
+				t.Fatalf("err = %v, doc = %+v", err, doc)
+			}
+			if strings.Contains(string(doc.Content), "trashed text") {
+				t.Fatal("a block with a malformed trash flag was ingested")
+			}
+		})
+	}
+}
