@@ -15,6 +15,7 @@ import (
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/buildinfo"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/config"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/domain"
+	"github.com/dipjyotimetia/agent-knowledge-factory/internal/runtime"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/storage/postgres"
 	"github.com/dipjyotimetia/agent-knowledge-factory/migrations"
 	"github.com/spf13/cobra"
@@ -65,7 +66,7 @@ func newInit() *cobra.Command {
 			if configPath == "" {
 				configPath = os.Getenv("AKF_CONFIG")
 			}
-			cfg, err := config.Load(configPath, os.Getenv)
+			cfg, err := runtime.LoadConfig(configPath, os.Getenv)
 			if err != nil {
 				return fmt.Errorf("load config: %w", err)
 			}

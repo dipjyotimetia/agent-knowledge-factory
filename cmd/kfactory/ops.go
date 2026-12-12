@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 
+	"github.com/dipjyotimetia/agent-knowledge-factory/internal/runtime"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/storage/postgres"
 	"github.com/jackc/pgx/v5"
 	"github.com/spf13/cobra"
@@ -25,7 +26,7 @@ func newRetain() *cobra.Command {
 				return err
 			}
 			defer svc.DB.Close()
-			svc.DB.Retention = cfg.Retention.Policy()
+			svc.DB.Retention = runtime.RetentionPolicy(cfg.Retention)
 			if err := svc.DB.EnforceRetention(ctx, id, postgres.RetentionOptions{}); err != nil {
 				return fmt.Errorf("enforce retention: %w", err)
 			}

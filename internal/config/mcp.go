@@ -6,6 +6,7 @@ import (
 	"net"
 	"net/netip"
 	"net/url"
+	"slices"
 	"strings"
 	"time"
 
@@ -124,18 +125,11 @@ type MCPPrincipal struct {
 	AuthzTags []string `yaml:"authz_tags,omitempty"`
 }
 
-// MCP scopes. A token needs the scope of the tool it calls. An unknown scope
-// grants nothing.
-const (
-	ScopeKnowledgeRead   = "knowledge:read"
-	ScopeKnowledgeReport = "knowledge:report"
-	ScopeExperienceWrite = "experience:write"
-)
-
-// MCPScopes lists the scopes this service understands.
-func MCPScopes() []string {
-	return []string{ScopeKnowledgeRead, ScopeKnowledgeReport, ScopeExperienceWrite}
-}
+// mcpScopes are the OAuth scope names a principal's scopes may list. The
+// scopes themselves (auth.ScopeKnowledgeRead and the others) belong to
+// internal/auth, which config may not import; TestMCPScopesMatchAuth keeps
+// this list equal to auth.Scopes().
+var mcpScopes = []string{"knowledge:read", "knowledge:report", "experience:write"}
 
 // ResourcePath is where the MCP endpoint is mounted.
 const MCPResourcePath = "/mcp"
@@ -365,11 +359,7 @@ func (p MCPPrincipal) validate(workspaceID string) error {
 		return errors.New("mcp.http.auth.principals: role must be agent: the MCP surface has no curator or reviewer tool")
 	}
 	for _, scope := range p.Scopes {
-		known := false
-		for _, s := range MCPScopes() {
-			known = known || s == scope
-		}
-		if !known {
+		if !slices.Contains(mcpScopes, scope) {
 			return fmt.Errorf("mcp.http.auth.principals: unknown scope %q", scope)
 		}
 	}

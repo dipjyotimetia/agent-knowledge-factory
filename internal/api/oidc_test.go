@@ -48,7 +48,7 @@ func TestOIDCBearerOnTheControlAPI(t *testing.T) {
 		handler.ServeHTTP(rec, req)
 		return rec
 	}
-	agent := iss.Token("agent-sub", config.ScopeKnowledgeRead)
+	agent := iss.Token("agent-sub", auth.ScopeKnowledgeRead)
 	if rec := call(agent, "/v1/workspace"); rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"banking-demo"`) {
 		t.Fatalf("agent workspace read: %d %s", rec.Code, rec.Body)
 	}
@@ -66,7 +66,7 @@ func TestOIDCBearerOnTheControlAPI(t *testing.T) {
 		t.Fatalf("other workspace: %d %s", rec.Code, rec.Body)
 	}
 	// A token for another audience, such as the MCP resource, is not a /v1 token.
-	mcpClaims := iss.Claims("agent-sub", config.ScopeKnowledgeRead)
+	mcpClaims := iss.Claims("agent-sub", auth.ScopeKnowledgeRead)
 	mcpClaims["aud"] = "https://akf.test/mcp"
 	if rec := call(iss.Sign("k1", mcpClaims), "/v1/workspace"); rec.Code != http.StatusUnauthorized {
 		t.Fatalf("mcp-audience token on /v1: %d %s", rec.Code, rec.Body)

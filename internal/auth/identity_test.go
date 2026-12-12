@@ -27,7 +27,7 @@ func groupVerifier(t *testing.T, iss *fakeissuer.Issuer) *auth.OAuthVerifier {
 }
 
 func signed(iss *fakeissuer.Issuer, sub string, extra map[string]any) string {
-	c := iss.Claims(sub, config.ScopeKnowledgeRead)
+	c := iss.Claims(sub, auth.ScopeKnowledgeRead)
 	maps.Copy(c, extra)
 	return iss.Sign("k1", c)
 }

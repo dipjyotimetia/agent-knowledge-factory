@@ -7,7 +7,6 @@ import (
 	"os"
 
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/audit"
-	"github.com/dipjyotimetia/agent-knowledge-factory/internal/config"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/domain"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/index"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/publication"
@@ -96,7 +95,7 @@ func openIndex(ctx context.Context, configPath, workspace string) (*index.Servic
 	if configPath == "" {
 		configPath = os.Getenv("AKF_CONFIG")
 	}
-	cfg, err := config.Load(configPath, os.Getenv)
+	cfg, err := runtime.LoadConfig(configPath, os.Getenv)
 	if err != nil {
 		return nil, "", fmt.Errorf("load config: %w", err)
 	}

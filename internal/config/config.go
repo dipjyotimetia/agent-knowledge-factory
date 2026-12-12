@@ -1,5 +1,11 @@
 // Package config loads process configuration. Secret values are read from the
 // environment at startup. Files in Git hold references, never secret material.
+//
+// config is a leaf: it imports only the standard library, YAML and the leaf
+// packages listed in imports_test.go, so reading configuration never links the
+// database driver or a domain package. Domain policies are built from config
+// in internal/runtime (runtime.LoadConfig, DataAccessPolicy, LifecyclePolicy,
+// RetentionPolicy).
 package config
 
 import (
@@ -14,8 +20,6 @@ import (
 	"time"
 
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/domain"
-	"github.com/dipjyotimetia/agent-knowledge-factory/internal/knowledge/dataaccess"
-	"github.com/dipjyotimetia/agent-knowledge-factory/internal/knowledge/lifecycle"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/secretref"
 	"github.com/dipjyotimetia/agent-knowledge-factory/sdk/go/akfsource"
 	"go.yaml.in/yaml/v3"
@@ -525,23 +529,18 @@ type DataAccessTool struct {
 	Permissions []string `yaml:"permissions"`
 }
 
-// Policy converts the configuration into the contract validation policy.
-func (d DataAccess) Policy() (dataaccess.Policy, error) {
-	pol := dataaccess.Policy{}
-	if d.ReviewGrace != "" {
-		grace, err := time.ParseDuration(d.ReviewGrace)
-		if err != nil || grace < 24*time.Hour || grace > 8760*time.Hour {
-			return dataaccess.Policy{}, errors.New("data_access.review_grace must be between 24h and 8760h")
-		}
-		pol.ReviewGrace = grace
+// Grace returns the configured review grace, or zero for the default. Load
+// rejects a value outside 24h to 8760h. The data-access contract policy itself
+// is built by runtime.DataAccessPolicy, which also checks Tools.
+func (d DataAccess) Grace() (time.Duration, error) {
+	if d.ReviewGrace == "" {
+		return 0, nil
 	}
-	for _, tool := range d.Tools {
-		pol.OperatorTools = append(pol.OperatorTools, dataaccess.Tool{Name: tool.Name, Provider: "other", Permissions: tool.Permissions})
+	grace, err := time.ParseDuration(d.ReviewGrace)
+	if err != nil || grace < 24*time.Hour || grace > 8760*time.Hour {
+		return 0, errors.New("data_access.review_grace must be between 24h and 8760h")
 	}
-	if err := pol.Check(); err != nil {
-		return dataaccess.Policy{}, fmt.Errorf("data_access.tools: %w", err)
-	}
-	return pol, nil
+	return grace, nil
 }
 
 // Lifecycle configures KF-33 knowledge lifecycle, authority and conflict
@@ -563,9 +562,9 @@ type Lifecycle struct {
 	CriticalGrace string `yaml:"critical_grace" json:",omitempty"`
 	// OrdinaryMaxOverdue bounds the warning period of ordinary guidance
 	// (default 8760h): stale guidance is never permanent.
-	OrdinaryMaxOverdue string                    `yaml:"ordinary_max_overdue" json:",omitempty"`
-	ClaimPatterns      []lifecycle.ClaimPattern  `yaml:"claim_patterns" json:",omitempty"`
-	Authority          []lifecycle.AuthorityRule `yaml:"authority" json:",omitempty"`
+	OrdinaryMaxOverdue string                   `yaml:"ordinary_max_overdue" json:",omitempty"`
+	ClaimPatterns      []LifecycleClaimPattern  `yaml:"claim_patterns" json:",omitempty"`
+	Authority          []LifecycleAuthorityRule `yaml:"authority" json:",omitempty"`
 	// StructuredClaims extracts numeric limits, status and enum values, owners,
 	// versions and must/never rules in addition to claim_patterns.
 	StructuredClaims bool `yaml:"structured_claims" json:",omitempty"`
@@ -587,37 +586,65 @@ func (l Lifecycle) Set() bool {
 		len(l.GraphStopEntities) > 0
 }
 
-// Policy converts the configuration into the validated lifecycle policy.
-func (l Lifecycle) Policy() (lifecycle.Policy, error) {
-	pol := lifecycle.Policy{Configured: l.Set(), DefaultOwner: l.DefaultOwner, CriticalTypes: l.CriticalTypes,
-		Structured: l.StructuredClaims, GraphStopEntities: append([]string(nil), l.GraphStopEntities...),
-		Patterns: append([]lifecycle.ClaimPattern(nil), l.ClaimPatterns...), Authority: append([]lifecycle.AuthorityRule(nil), l.Authority...)}
-	for _, o := range l.Owners {
-		pol.Owners = append(pol.Owners, lifecycle.OwnerRule{Prefix: o.Prefix, Owner: o.Owner})
-	}
-	for name, field := range map[string]struct {
+// LifecycleClaimPattern is one operator-defined claim extraction pattern. It
+// mirrors lifecycle.ClaimPattern field for field, with the same YAML and JSON
+// names, so the release policy digest does not depend on which type holds it.
+type LifecycleClaimPattern struct {
+	ID        string `json:"id" yaml:"id"`
+	Predicate string `json:"predicate" yaml:"predicate"`
+	Pattern   string `json:"pattern" yaml:"pattern"`
+	// Domain restricts the pattern to items of this domain. Empty means any.
+	Domain  string `json:"domain,omitempty" yaml:"domain"`
+	Subject string `json:"subject,omitempty" yaml:"subject"`
+	// Normalize is exact (default), lower or upper.
+	Normalize string `json:"normalize,omitempty" yaml:"normalize"`
+}
+
+// LifecycleAuthorityRule gives claims from the listed sources precedence for a
+// domain and predicate. It mirrors lifecycle.AuthorityRule.
+type LifecycleAuthorityRule struct {
+	ID         string   `json:"id" yaml:"id"`
+	Domain     string   `json:"domain" yaml:"domain"`
+	Predicate  string   `json:"predicate" yaml:"predicate"`
+	Sources    []string `json:"sources" yaml:"sources"`
+	Precedence int      `json:"precedence" yaml:"precedence"`
+}
+
+// LifecycleWindows holds the parsed lifecycle durations. A zero field means
+// the lifecycle default.
+type LifecycleWindows struct {
+	ReviewLead         time.Duration
+	CriticalGrace      time.Duration
+	OrdinaryMaxOverdue time.Duration
+}
+
+// Windows parses and bounds the lifecycle durations. Load rejects a section
+// whose durations do not parse. The rest of the policy (patterns, authority
+// rules, owners) is validated by runtime.LifecyclePolicy, which builds the
+// lifecycle.Policy.
+func (l Lifecycle) Windows() (LifecycleWindows, error) {
+	var w LifecycleWindows
+	for _, field := range []struct {
+		name string
 		raw  string
 		dst  *time.Duration
 		min  time.Duration
 		zero bool
 	}{
-		"review_lead":          {l.ReviewLead, &pol.ReviewLead, 24 * time.Hour, false},
-		"critical_grace":       {l.CriticalGrace, &pol.CriticalGrace, 0, true},
-		"ordinary_max_overdue": {l.OrdinaryMaxOverdue, &pol.OrdinaryMaxOverdue, 24 * time.Hour, false},
+		{"review_lead", l.ReviewLead, &w.ReviewLead, 24 * time.Hour, false},
+		{"critical_grace", l.CriticalGrace, &w.CriticalGrace, 0, true},
+		{"ordinary_max_overdue", l.OrdinaryMaxOverdue, &w.OrdinaryMaxOverdue, 24 * time.Hour, false},
 	} {
 		if field.raw == "" {
 			continue
 		}
 		d, err := time.ParseDuration(field.raw)
 		if err != nil || d < field.min || d > 8760*3*time.Hour || (d == 0 && !field.zero) {
-			return lifecycle.Policy{}, fmt.Errorf("lifecycle.%s must be a duration of at least %s and at most 26280h", name, field.min)
+			return LifecycleWindows{}, fmt.Errorf("lifecycle.%s must be a duration of at least %s and at most 26280h", field.name, field.min)
 		}
 		*field.dst = d
 	}
-	if err := pol.Prepare(); err != nil {
-		return lifecycle.Policy{}, fmt.Errorf("lifecycle: %w", err)
-	}
-	return pol, nil
+	return w, nil
 }
 
 // Feedback configures KF-29 feedback classification. The deterministic rules
@@ -1041,6 +1068,10 @@ func readConfigSource(path string, lookup Lookup) ([]byte, error) {
 
 // Load reads an optional YAML file and applies environment overrides.
 // DevTokens are ignored unless AKF_DEV is 1, true, or yes.
+//
+// Load validates everything that needs no domain package. The data-access
+// and lifecycle policies are built and checked by runtime.LoadConfig, which
+// every process uses to load its configuration.
 func Load(path string, lookup Lookup) (Config, error) {
 	if lookup == nil {
 		lookup = os.Getenv
@@ -1127,10 +1158,10 @@ func Load(path string, lookup Lookup) (Config, error) {
 	if err := cfg.Feedback.Validate(); err != nil {
 		return Config{}, err
 	}
-	if _, err := cfg.DataAccess.Policy(); err != nil {
+	if _, err := cfg.DataAccess.Grace(); err != nil {
 		return Config{}, err
 	}
-	if _, err := cfg.Lifecycle.Policy(); err != nil {
+	if _, err := cfg.Lifecycle.Windows(); err != nil {
 		return Config{}, err
 	}
 	if err := cfg.ExecutionReplay.Validate(cfg.Curation.Model); err != nil {

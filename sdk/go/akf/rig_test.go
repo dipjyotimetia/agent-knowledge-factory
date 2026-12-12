@@ -192,7 +192,7 @@ func (r *rig) client(kind akf.Kind, ws string, mod func(*akf.Options)) *akf.Clie
 			if kind == akf.KindREST {
 				return rest, nil
 			}
-			return r.iss.Token(sub, config.ScopeKnowledgeRead, config.ScopeKnowledgeReport, config.ScopeExperienceWrite), nil
+			return r.iss.Token(sub, auth.ScopeKnowledgeRead, auth.ScopeKnowledgeReport, auth.ScopeExperienceWrite), nil
 		},
 		Sleep: func(context.Context, time.Duration) error { return nil },
 	}

@@ -448,7 +448,7 @@ func (r *showRig) agent(at time.Time) *akf.Client {
 	c, err := akf.New(akf.Options{
 		BaseURL: r.srv.URL, HTTPClient: r.srv.Client(), Kind: akf.KindMCP,
 		Token: func(context.Context) (string, error) {
-			return r.iss.Token("demo-agent", config.ScopeKnowledgeRead, config.ScopeKnowledgeReport, config.ScopeExperienceWrite), nil
+			return r.iss.Token("demo-agent", auth.ScopeKnowledgeRead, auth.ScopeKnowledgeReport, auth.ScopeExperienceWrite), nil
 		},
 		Sleep: func(context.Context, time.Duration) error { return nil },
 		Clock: func() time.Time { return at },

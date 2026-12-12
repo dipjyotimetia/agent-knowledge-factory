@@ -13,7 +13,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/dipjyotimetia/agent-knowledge-factory/internal/config"
+	"github.com/dipjyotimetia/agent-knowledge-factory/internal/auth"
 	"github.com/dipjyotimetia/agent-knowledge-factory/sdk/go/akf"
 	"github.com/jackc/pgx/v5"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
@@ -152,7 +152,7 @@ func Test37F_DTOsCoverServerResponses(t *testing.T) {
 	strict(get("POST", "/v1/experience/events", `{"schema_version":1,"events":[{"schema_version":1,"client_event_id":"strict-e1","run_id":"strict-run","event_type":"run.started","occurred_at":"`+now+`","sequence":0}]}`), &res)
 
 	// MCP structured content.
-	token := r.iss.Token("agent-a", config.MCPScopes()...)
+	token := r.iss.Token("agent-a", auth.Scopes()...)
 	hc := r.srv.Client()
 	session, err := mcp.NewClient(&mcp.Implementation{Name: "t", Version: "0"}, nil).Connect(context.Background(), &mcp.StreamableClientTransport{
 		Endpoint: r.srv.URL + "/mcp", DisableStandaloneSSE: true,
@@ -271,7 +271,7 @@ func Test37F_AuthFailuresAreTypedAndNeverLeakTheToken(t *testing.T) {
 	}
 	// A token without the scope is forbidden, not unauthenticated.
 	c := r.client(akf.KindMCP, r.wsA, func(o *akf.Options) {
-		o.Token = func(context.Context) (string, error) { return r.iss.Token("agent-a", config.ScopeKnowledgeReport), nil }
+		o.Token = func(context.Context) (string, error) { return r.iss.Token("agent-a", auth.ScopeKnowledgeReport), nil }
 		o.MaxRetries = -1
 	})
 	if _, err := c.Search(context.Background(), akf.SearchRequest{Query: "limit"}); err != nil && !errors.Is(err, akf.ErrForbidden) {

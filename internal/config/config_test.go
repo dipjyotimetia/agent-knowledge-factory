@@ -559,10 +559,10 @@ func TestFeedbackConfigIsBounded(t *testing.T) {
 	}
 }
 
-// 32-B: the data-access policy is optional, read-only and bounded. An operator
-// registers logical tools only for the "other" provider, and a write, an
-// unbounded grace or a malformed name is refused at load.
-func Test32DataAccessPolicyConfig(t *testing.T) {
+// 32-B: config bounds the data-access review grace at load. The contract
+// policy and its operator tools are checked by runtime.DataAccessPolicy (see
+// internal/runtime/policy_test.go).
+func Test32DataAccessGraceConfig(t *testing.T) {
 	load := func(body string) (Config, error) {
 		path := filepath.Join(t.TempDir(), "config.yaml")
 		if err := os.WriteFile(path, []byte("workspace:\n  workspace_id: w\n"+body), 0o600); err != nil {
@@ -574,24 +574,20 @@ func Test32DataAccessPolicyConfig(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	pol, err := cfg.DataAccess.Policy()
-	if err != nil || pol.ReviewGrace != 720*time.Hour || len(pol.OperatorTools) != 1 || pol.OperatorTools[0].Provider != "other" {
-		t.Fatalf("policy = %+v err=%v", pol, err)
+	if grace, err := cfg.DataAccess.Grace(); err != nil || grace != 720*time.Hour || len(cfg.DataAccess.Tools) != 1 {
+		t.Fatalf("grace = %v err=%v tools=%+v", grace, err, cfg.DataAccess.Tools)
 	}
 	if cfg, err = load(""); err != nil {
 		t.Fatal(err)
 	}
-	if pol, err = cfg.DataAccess.Policy(); err != nil || pol.ReviewGrace != 0 || len(pol.OperatorTools) != 0 {
-		t.Fatalf("the default policy has operator state: %+v err=%v", pol, err)
+	if grace, err := cfg.DataAccess.Grace(); err != nil || grace != 0 {
+		t.Fatalf("the default grace = %v err=%v", grace, err)
 	}
 	for name, body := range map[string]string{
-		"write tool":         "data_access:\n  tools:\n    - {name: bank.delete, permissions: [lookup-read]}\n",
-		"write permission":   "data_access:\n  tools:\n    - {name: bank.lookup, permissions: [lookup-write]}\n",
-		"no permission":      "data_access:\n  tools:\n    - {name: bank.lookup, permissions: []}\n",
-		"not a logical name": "data_access:\n  tools:\n    - {name: 'http://x', permissions: [lookup-read]}\n",
-		"duplicate":          "data_access:\n  tools:\n    - {name: bank.lookup, permissions: [lookup-read]}\n    - {name: bank.lookup, permissions: [lookup-read]}\n",
-		"no grace":           "data_access:\n  review_grace: 1h\n",
-		"endless grace":      "data_access:\n  review_grace: 99999h\n",
+		"no grace":      "data_access:\n  review_grace: 1h\n",
+		"endless grace": "data_access:\n  review_grace: 99999h\n",
+		"not a grace":   "data_access:\n  review_grace: soon\n",
+		"unknown key":   "data_access:\n  review_grase: 720h\n",
 	} {
 		if _, err := load(body); err == nil {
 			t.Errorf("%s was accepted", name)

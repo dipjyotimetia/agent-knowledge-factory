@@ -149,7 +149,7 @@ func loadOps(configPath, workspace string) (config.Config, string, error) {
 	if configPath == "" {
 		configPath = os.Getenv("AKF_CONFIG")
 	}
-	cfg, err := config.Load(configPath, os.Getenv)
+	cfg, err := runtime.LoadConfig(configPath, os.Getenv)
 	if err != nil {
 		return config.Config{}, "", fmt.Errorf("load config: %w", err)
 	}

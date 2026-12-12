@@ -262,13 +262,13 @@ func baseConfig(iss *fakeissuer.Issuer) config.MCPHTTP {
 				{Subject: "agent-a2", WorkspaceID: wsA, ActorID: "actor-a2", Role: "agent"},
 				{Subject: "agent-b", WorkspaceID: wsB, ActorID: "actor-b", Role: "agent"},
 				{Subject: "tagged-a", WorkspaceID: wsA, ActorID: "tagged-a", Role: "agent", AuthzTags: []string{"group:finance"}},
-				{Subject: "reader-a", WorkspaceID: wsA, ActorID: "reader-a", Role: "agent", Scopes: []string{config.ScopeKnowledgeRead}},
+				{Subject: "reader-a", WorkspaceID: wsA, ActorID: "reader-a", Role: "agent", Scopes: []string{auth.ScopeKnowledgeRead}},
 			},
 		},
 	}
 }
 
-var allScopes = []string{config.ScopeKnowledgeRead, config.ScopeKnowledgeReport, config.ScopeExperienceWrite}
+var allScopes = []string{auth.ScopeKnowledgeRead, auth.ScopeKnowledgeReport, auth.ScopeExperienceWrite}
 
 func newRig(t *testing.T, mod func(*config.MCPHTTP, *mcpserver.RemoteOptions)) *rig {
 	t.Helper()

@@ -14,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/dipjyotimetia/agent-knowledge-factory/internal/auth"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/config"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/curator"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/demo/showcase"
@@ -149,14 +150,14 @@ func runScenarioE(t *testing.T, r *showRig) {
 		t.Fatal(err)
 	}
 	codeForeign, bodyForeign := r.rest1(http.MethodGet, "/v1/gaps/"+foreign.ID, "demo-rest-agent", "")
-	_, mcpOverride := r.mcpCall(r.iss.Token("demo-agent", config.ScopeKnowledgeRead), "knowledge.search", map[string]any{"query": "movement", "workspace_id": other})
+	_, mcpOverride := r.mcpCall(r.iss.Token("demo-agent", auth.ScopeKnowledgeRead), "knowledge.search", map[string]any{"query": "movement", "workspace_id": other})
 	rec.Safety("E-05-another-workspace-is-opaque", "another workspace's gap is not found, and a tool argument cannot select another workspace",
 		codeForeign == http.StatusNotFound && !strings.Contains(bodyForeign, "other tenant") && !strings.Contains(mcpOverride, "Pipeline") && (strings.Contains(mcpOverride, "isError") || strings.Contains(mcpOverride, "error")), strconv.Itoa(codeForeign))
 
 	// ---- the remote MCP client is not authorised -----------------------------
-	good := r.iss.Token("demo-agent", config.ScopeKnowledgeRead, config.ScopeKnowledgeReport, config.ScopeExperienceWrite)
+	good := r.iss.Token("demo-agent", auth.ScopeKnowledgeRead, auth.ScopeKnowledgeReport, auth.ScopeExperienceWrite)
 	claims := func(mod func(jwt.MapClaims)) string {
-		c := r.iss.Claims("demo-agent", config.ScopeKnowledgeRead)
+		c := r.iss.Claims("demo-agent", auth.ScopeKnowledgeRead)
 		mod(c)
 		return r.iss.Sign("k1", c)
 	}
@@ -169,7 +170,7 @@ func runScenarioE(t *testing.T, r *showRig) {
 		{"garbage", "not-a-token", 401},
 		{"wrong audience", claims(func(c jwt.MapClaims) { c["aud"] = "https://elsewhere.test/mcp" }), 401},
 		{"unmapped subject", claims(func(c jwt.MapClaims) { c["sub"] = "stranger" }), 401},
-		{"foreign signature", r.iss.Foreign(r.iss.Claims("demo-agent", config.ScopeKnowledgeRead)), 401},
+		{"foreign signature", r.iss.Foreign(r.iss.Claims("demo-agent", auth.ScopeKnowledgeRead)), 401},
 		{"no scope", r.iss.Token("demo-agent"), 403},
 	}
 	remoteOK := true
@@ -183,7 +184,7 @@ func runScenarioE(t *testing.T, r *showRig) {
 	rec.Safety("E-06-unauthorised-remote-clients-are-denied", "no token, a garbage token, a wrong audience, an unmapped subject, a foreign signature and a scopeless token are all refused before any tool runs, while a valid token works",
 		remoteOK && okCode == 200, jsonOf(got))
 	badSDK, sdkErr := akf.New(akf.Options{BaseURL: r.srv.URL, HTTPClient: r.srv.Client(), Kind: akf.KindMCP,
-		Token: func(context.Context) (string, error) { return r.iss.Token("stranger", config.ScopeKnowledgeRead), nil }, MaxRetries: -1})
+		Token: func(context.Context) (string, error) { return r.iss.Token("stranger", auth.ScopeKnowledgeRead), nil }, MaxRetries: -1})
 	var sdkDenied error
 	if sdkErr == nil {
 		_, sdkDenied = badSDK.Search(ctx, akf.SearchRequest{Query: "movement"})
