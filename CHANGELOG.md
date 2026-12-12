@@ -25,6 +25,7 @@ Read **Changed** before upgrading a pre-release installation: several changes re
 
 ### Changed
 
+- Dependencies: `golang.org/x/net` v0.64.0, and CI and the documented toolchain move to Go 1.27.5, both for GO-2026-7052 (HTTP/2).
 - A whole-source operator revocation is no longer lifted by the next sync; syncs of that source stop with `operator-revoked` until `kfactory sources restore`. The reasons `provider-denied`, `attestation-expired`, `shareability-withdrawn`, `source-removed` and `identity-changed` are reserved for automatic revocations.
 - Curator grounding is stricter: a suggested edit must be whole evidence sentences that keep their negations; fence lines with more than a language tag and headings that are neither grounded, unchanged nor a short section label need grounding; source sentences are read across hard-wrapped lines; a `data_access` block inside a hunk that does not start the file is grounded as prose.
 - Non-skill auto-merge: every refusal after the head check disarms a pull request that is already armed, and parked pull requests are re-checked (without arming) so a new head or a later refusal disarms them.
