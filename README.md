@@ -56,7 +56,7 @@ Search returns only a published release, and every new workspace starts held. Th
 6. An operator inspects the receipt and runs `kfactory publication resume` from a workstation ([publication runbook](docs/runbooks/publication.md)).
 7. An agent searches with its bearer token: `GET /v1/search?q=...`, or `knowledge.search` over MCP.
 
-For local builds and tests, the repository uses Go 1.27.4 in CI, PostgreSQL 19 with pgvector for integration tests, and golangci-lint v2.15.0 for linting. After configuring the test database as described in the runbook, run `make test`. Use `make build` to build the three binaries into `bin/`, and `make site` to render the documentation site into `site/out`.
+For local builds and tests, the repository uses Go 1.27.5 in CI, PostgreSQL 19 with pgvector for integration tests, and golangci-lint v2.15.0 for linting. After configuring the test database as described in the runbook, run `make test`. Use `make build` to build the three binaries into `bin/`, and `make site` to render the documentation site into `site/out`.
 
 ## Banking demo
 
