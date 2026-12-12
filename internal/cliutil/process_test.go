@@ -39,7 +39,7 @@ func TestWait(t *testing.T) {
 // Fail ends the process context and Err reports why; a normal stop is not an
 // error.
 func TestFailEndsTheProcessWithItsCause(t *testing.T) {
-	p := Start()
+	p := Start(t.Context())
 	defer p.Stop()
 	if p.Err() != nil {
 		t.Fatal("a live process reports an error")
@@ -59,7 +59,7 @@ func TestFailEndsTheProcessWithItsCause(t *testing.T) {
 		t.Fatal("a second failure replaced the first")
 	}
 
-	q := Start()
+	q := Start(t.Context())
 	q.Stop()
 	<-q.Context().Done()
 	if q.Err() != nil {
@@ -70,7 +70,7 @@ func TestFailEndsTheProcessWithItsCause(t *testing.T) {
 // Join stops the process and waits for its loops, so a loop on the process
 // context has returned when Join does.
 func TestJoinStopsAndWaits(t *testing.T) {
-	p := Start()
+	p := Start(t.Context())
 	stopped := make(chan struct{})
 	p.Loops.Go(func() {
 		<-p.Context().Done()
@@ -83,4 +83,21 @@ func TestJoinStopsAndWaits(t *testing.T) {
 		t.Fatal("Join returned before the loop stopped")
 	}
 	p.Join(slog.New(slog.DiscardHandler), time.Second)
+}
+
+// The process context ends with its parent, and that is a normal stop, not
+// a failure.
+func TestParentEndsTheProcess(t *testing.T) {
+	parent, cancel := context.WithCancel(t.Context())
+	p := Start(parent)
+	defer p.Stop()
+	cancel()
+	select {
+	case <-p.Context().Done():
+	case <-time.After(5 * time.Second):
+		t.Fatal("the parent's end did not end the process context")
+	}
+	if p.Err() != nil {
+		t.Fatalf("a cancelled parent reports %v", p.Err())
+	}
 }

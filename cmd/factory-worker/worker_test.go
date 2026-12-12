@@ -21,23 +21,24 @@ import (
 	"go.yaml.in/yaml/v3"
 )
 
+// envOf is a fake process environment for run and the helpers it calls.
+func envOf(env map[string]string) func(string) string {
+	return func(key string) string { return env[key] }
+}
+
 func TestWorkerHelpers(t *testing.T) {
 	log := slog.New(slog.DiscardHandler)
-	if _, err := agenticFromConfig(config.Config{}, investigation.Store{}, log); err != nil {
+	if _, err := agenticFromConfig(config.Config{}, investigation.Store{}, log, envOf(nil)); err != nil {
 		t.Fatal(err)
 	}
-	t.Setenv("AKF_MODEL_API_KEY", "present")
-	if _, err := agenticFromConfig(config.Config{}, investigation.Store{}, log); err != nil {
+	if _, err := agenticFromConfig(config.Config{}, investigation.Store{}, log, envOf(map[string]string{"AKF_MODEL_API_KEY": "present"})); err != nil {
 		t.Fatal(err)
 	}
 	enabled := config.Config{Curation: config.Curation{Model: &config.ModelConfig{Enabled: true}}}
-	t.Setenv("AKF_MODEL_API_KEY", "")
-	if _, err := agenticFromConfig(enabled, investigation.Store{}, log); err == nil {
+	if _, err := agenticFromConfig(enabled, investigation.Store{}, log, envOf(nil)); err == nil {
 		t.Fatal("enabled model without a key")
 	}
-	t.Setenv("AKF_MODEL_API_KEY", "present")
-	t.Setenv("AKF_MODEL_NAME", "fixture-model")
-	agentic, err := agenticFromConfig(enabled, investigation.Store{}, log)
+	agentic, err := agenticFromConfig(enabled, investigation.Store{}, log, envOf(map[string]string{"AKF_MODEL_API_KEY": "present", "AKF_MODEL_NAME": "fixture-model"}))
 	if err != nil || agentic.Provider == nil {
 		t.Fatal(err)
 	}
@@ -51,14 +52,12 @@ func TestWorkerHelpers(t *testing.T) {
 	}
 	_ = feedback.Discovery{}
 
-	if _, _, err := rankedIndex(config.Config{}, nil); err != nil {
+	if _, _, err := rankedIndex(config.Config{}, nil, envOf(nil)); err != nil {
 		t.Fatal(err)
 	}
-	t.Setenv("SEARCH_MODE", "not-a-mode")
-	if _, _, err := rankedIndex(config.Config{}, nil); err == nil {
+	if _, _, err := rankedIndex(config.Config{}, nil, envOf(map[string]string{"SEARCH_MODE": "not-a-mode"})); err == nil {
 		t.Fatal("bad search mode")
 	}
-	t.Setenv("SEARCH_MODE", "")
 
 	c := &mocks.Client{}
 	sc := &mocks.ScheduleClient{}
@@ -79,8 +78,8 @@ func TestWorkerHelpers(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(lazy.Close)
-	w := buildWorker(lazy, "q", defaultWorkerStopTimeout)
-	if opts, err := registerSources(context.Background(), log, w, "q", config.Config{}, nil, nil); err != nil || opts != nil {
+	w := buildWorker(lazy, "q", config.DefaultWorkerStopTimeout)
+	if opts, err := registerSources(context.Background(), log, w, "q", config.Config{}, nil, nil, envOf(nil)); err != nil || opts != nil {
 		t.Fatal(opts, err)
 	}
 
@@ -98,7 +97,7 @@ func TestWorkerHelpers(t *testing.T) {
 	cancel()
 	pollInvestigations(ctx, log, workflows.AttemptStarter{})
 	pollPublications(ctx, log, nil)
-	enqueueReconciliation(ctx, log, nil, false)
+	enqueueReconciliation(ctx, log, nil, rulesetPolicy{})
 }
 
 func TestPublicationLogSkipsHeldAndCanceled(t *testing.T) {
@@ -160,22 +159,8 @@ func TestWorkerDrainsActivitiesWithinTheGracePeriod(t *testing.T) {
 	grace := time.Duration(values.Worker.Grace) * time.Second
 	// The whole shutdown (activities, background loops, telemetry flush)
 	// must end at least 10s before the kubelet sends SIGKILL.
-	stop := workerOptions(defaultWorkerStopTimeout).WorkerStopTimeout + loopStopTimeout + otelFlushTimeout
+	stop := workerOptions(config.DefaultWorkerStopTimeout).WorkerStopTimeout + loopStopTimeout + otelFlushTimeout
 	if stop+10*time.Second > grace {
 		t.Fatalf("worker shutdown budget %s does not end 10s before the %s grace period", stop, grace)
-	}
-}
-
-func TestWorkerStopTimeoutFromEnv(t *testing.T) {
-	for raw, want := range map[string]time.Duration{"": defaultWorkerStopTimeout, "8s": 8 * time.Second, "1h": time.Hour} {
-		got, err := workerStopTimeout(func(string) string { return raw })
-		if err != nil || got != want {
-			t.Fatalf("%q: got %s, %v; want %s", raw, got, err, want)
-		}
-	}
-	for _, raw := range []string{"soon", "0s", "500ms", "2h", "-5s"} {
-		if _, err := workerStopTimeout(func(string) string { return raw }); err == nil {
-			t.Fatalf("%q was accepted", raw)
-		}
 	}
 }

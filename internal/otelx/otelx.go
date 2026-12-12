@@ -8,7 +8,6 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
-	"os"
 	"strconv"
 	"strings"
 	"sync"
@@ -27,12 +26,14 @@ import (
 	sdktrace "go.opentelemetry.io/otel/sdk/trace"
 )
 
-// Start installs the global tracer and meter when an OTLP endpoint is
-// configured. The returned function flushes and shuts the exporters down.
-// Without an endpoint it is a no-op, so tests and local processes export
-// nothing.
-func Start(ctx context.Context, service string) (func(context.Context) error, error) {
-	if strings.TrimSpace(os.Getenv("OTEL_EXPORTER_OTLP_ENDPOINT")) == "" {
+// Start installs the global tracer and meter when lookup reports an OTLP
+// endpoint (OTEL_EXPORTER_OTLP_ENDPOINT). The returned function flushes and
+// shuts the exporters down. Without an endpoint it is a no-op, so tests and
+// local processes export nothing. The exporters themselves read the standard
+// OTEL_EXPORTER_OTLP_* variables from the process environment, as the
+// OpenTelemetry SDK does.
+func Start(ctx context.Context, service string, lookup func(string) string) (func(context.Context) error, error) {
+	if lookup == nil || strings.TrimSpace(lookup("OTEL_EXPORTER_OTLP_ENDPOINT")) == "" {
 		return func(context.Context) error { return nil }, nil
 	}
 	res, err := resource.New(ctx, resource.WithAttributes(

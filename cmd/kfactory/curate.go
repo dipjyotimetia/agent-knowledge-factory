@@ -46,7 +46,7 @@ func newCurate() *cobra.Command {
 				return err
 			}
 			if resumeID != "" {
-				temporalClient, err := workflows.Dial(workflows.TemporalFromLookup(os.Getenv))
+				temporalClient, err := workflows.Dial(workflows.TemporalFromConfig(cfg.Temporal))
 				if err != nil {
 					return err
 				}

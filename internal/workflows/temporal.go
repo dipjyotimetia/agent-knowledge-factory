@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"os"
 
+	"github.com/dipjyotimetia/agent-knowledge-factory/internal/config"
 	"go.temporal.io/sdk/client"
 	tlog "go.temporal.io/sdk/log"
 )
@@ -25,19 +26,17 @@ type TemporalConfig struct {
 	ServerName string
 }
 
-// TemporalFromLookup reads the Temporal environment variables.
-func TemporalFromLookup(lookup func(string) string) TemporalConfig {
-	if lookup == nil {
-		lookup = func(string) string { return "" }
-	}
+// TemporalFromConfig is the connection config.Load read from the TEMPORAL_*
+// variables.
+func TemporalFromConfig(t config.Temporal) TemporalConfig {
 	return TemporalConfig{
-		Address:    lookup("TEMPORAL_ADDRESS"),
-		Namespace:  lookup("TEMPORAL_NAMESPACE"),
-		APIKey:     lookup("TEMPORAL_API_KEY"),
-		TLSCert:    lookup("TEMPORAL_TLS_CERT"),
-		TLSKey:     lookup("TEMPORAL_TLS_KEY"),
-		TLSCA:      lookup("TEMPORAL_TLS_CA"),
-		ServerName: lookup("TEMPORAL_TLS_SERVER_NAME"),
+		Address:    t.Address,
+		Namespace:  t.Namespace,
+		APIKey:     t.APIKey.Reveal(),
+		TLSCert:    t.TLSCert,
+		TLSKey:     t.TLSKey,
+		TLSCA:      t.TLSCA,
+		ServerName: t.ServerName,
 	}
 }
 

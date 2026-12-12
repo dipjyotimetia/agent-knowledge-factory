@@ -247,7 +247,7 @@ Run one `factory-worker` (or more) against the same task queue, with `AKF_DATABA
 
 #### Worker startup and replicas
 
-Invalid configuration stops the worker at once: a config file that does not parse, a malformed `AKF_DATABASE_URL`, `TEMPORAL_TLS_*` files that cannot be read, `AKF_REQUIRE_BRANCH_RULESET=0` without `AKF_DEV`, or a forge that is not the GitHub App. An unreachable dependency does not. The worker retries Postgres, then the default-branch ruleset check, then the Temporal dial, with backoff from 1s doubling to 1m, and logs `dependency not ready; retrying` with the dependency name each time. Until all three succeed and polling has started, `/readyz` answers 503, `akf_process_ready` is 0, and the worker runs no loop and no activity. A ruleset that the App can bypass is retried the same way, so fixing the ruleset on GitHub brings the worker up without a restart. `AKF_STARTUP_RETRY_TIMEOUT` bounds the total wait.
+Invalid configuration stops the worker at once: a config file that does not parse, a malformed `AKF_DATABASE_URL`, `TEMPORAL_TLS_*` files that cannot be read, `AKF_REQUIRE_BRANCH_RULESET=0` without `AKF_DEV`, or a forge that is not the GitHub App. The process settings in the table below (`AKF_METRICS_*`, `AKF_HEALTH_ADDR`, `AKF_STARTUP_RETRY_TIMEOUT`, `AKF_WORKER_STOP_TIMEOUT`, `AKF_RETENTION_BATCH`, `AKF_REQUIRE_BRANCH_RULESET`, `TEMPORAL_*`, `AKF_FORGE_*` and `AKF_GITHUB_*`) are checked when the configuration loads, so a malformed one also stops factoryd and every `kfactory` command that loads the configuration, and a worker without `TEMPORAL_ADDRESS` checks them before it idles. An unreachable dependency does not. The worker retries Postgres, then the default-branch ruleset check, then the Temporal dial, with backoff from 1s doubling to 1m, and logs `dependency not ready; retrying` with the dependency name each time. Until all three succeed and polling has started, `/readyz` answers 503, `akf_process_ready` is 0, and the worker runs no loop and no activity. A ruleset that the App can bypass is retried the same way, so fixing the ruleset on GitHub brings the worker up without a restart. `AKF_STARTUP_RETRY_TIMEOUT` bounds the total wait.
 
 More than one worker replica per workspace is safe. Each loop was checked for it:
 
@@ -333,7 +333,7 @@ Process environment overrides the YAML file passed with `-config`, `--config`, o
 | `AKF_STARTUP_RETRY_TIMEOUT` | Worker only. Total time to keep retrying an unreachable Postgres, GitHub or Temporal at startup (backoff 1s doubling to 1m) before exiting. Empty or `0` retries until the process is stopped. Invalid configuration still exits at once | unset | `30m` |
 | `AKF_HTTP_READ_TIMEOUT` | HTTP server read timeout | `30s` | `30s` |
 | `AKF_HTTP_REQUEST_TIMEOUT` | Handler deadline for protected `/v1` routes (503 `timeout`). The server's write timeout is the longest of this and `mcp.http.request_timeout` plus 10s (off when this is 0), and shutdown drains in-flight requests for that longest timeout plus 5s: set the pod's termination grace period above it | `30s` | `30s` |
-| `AKF_GITHUB_TIMEOUT` | HTTP timeout for GitHub App and API calls | `30s` | `30s` |
+| `AKF_GITHUB_TIMEOUT` | HTTP timeout for GitHub App and API calls. A value that is not a positive duration stops the process at start | `30s` | `30s` |
 | `AKF_GITHUB_MAX_RETRIES` | Retries of an idempotent GitHub GET after a network error, a 5xx or a rate limit, 0 to 10. `0` disables. Writes are never retried | `3` | `3` |
 | `AKF_GITHUB_MAX_RETRY_WAIT` | Longest single wait for `Retry-After` or `x-ratelimit-reset`. A longer wait is not taken: the call fails and the durable operation retries later | `1m` | `1m` |
 | `AKF_FORGE_MAX_TREE_NODES` | Files plus directories in one knowledge tree, up to 1,000,000 | `50000` | `50000` |
@@ -343,9 +343,9 @@ Process environment overrides the YAML file passed with `-config`, `--config`, o
 | `AKF_FORGE_TARBALL_TIMEOUT` | Timeout for one tarball download, body included, up to `1h` | `10m` | `10m` |
 | `AKF_FORGE_BLOB_CONCURRENCY` | Parallel blob reads when the tarball is off, failed or lacks a file, 1 to 64 | `8` | `8` |
 | `AKF_PUBLICATION_MAX_ATTEMPTS` | Transient publication failures before `retry-exhausted`. A value that is not a positive integer stops the worker at start | `20` | `20` |
-| `AKF_RETENTION_BATCH` | Rows deleted per retention batch. A value that is not a positive integer stops the worker at start | `1000` | `1000` |
+| `AKF_RETENTION_BATCH` | Rows deleted per retention batch. A value that is not a positive integer stops the process at start | `1000` | `1000` |
 | `AKF_WORKER_STOP_TIMEOUT` | Worker only. How long a stopping worker lets in-flight activities finish after SIGTERM, 1s to 1h. The background loops get up to 15s more and the telemetry flush 5s, so keep the platform's grace period at least 10s above the sum | `100s` | `10s` on a platform with a short grace period |
-| `AKF_REQUIRE_BRANCH_RULESET` | Worker refuses to start unless the knowledge-repo ruleset cannot be bypassed. `0` is accepted only with `AKF_DEV`. With non-skill auto-merge on, the check also requires code owners, status checks and zero blanket approvals | `1` | `1` |
+| `AKF_REQUIRE_BRANCH_RULESET` | Worker refuses to start unless the knowledge-repo ruleset cannot be bypassed. `0` is accepted only with `AKF_DEV`; without it every process refuses it at start. With non-skill auto-merge on, the check also requires code owners, status checks and zero blanket approvals | `1` | `1` |
 | `AKF_AUTO_MERGE_KILL` | Forces non-skill auto-merge off and disables a pending GitHub auto-merge. It cannot turn the feature on | unset | unset |
 | `AKF_MIGRATE_ON_START` | factoryd applies migrations from the installer URL. `0` leaves that to `kfactory init` | `1` | `1` |
 | `AKF_REQUIRE_LIVE` | Test-only. `1` fails a live Temporal test that would otherwise skip | unset | `1` in the CI temporal job |

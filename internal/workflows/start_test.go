@@ -5,6 +5,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/dipjyotimetia/agent-knowledge-factory/internal/config"
 	"go.temporal.io/api/serviceerror"
 )
 
@@ -13,18 +14,21 @@ func TestTemporalOptions(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "TEMPORAL_ADDRESS") {
 		t.Fatal(err)
 	}
-	opts, err := TemporalFromLookup(func(key string) string {
-		if key == "TEMPORAL_ADDRESS" {
+	cfg, err := config.Load("", func(key string) string {
+		switch key {
+		case "TEMPORAL_ADDRESS":
 			return "example.invalid:7233"
-		}
-		if key == "TEMPORAL_API_KEY" {
+		case "TEMPORAL_API_KEY":
 			return "key"
-		}
-		if key == "TEMPORAL_NAMESPACE" {
+		case "TEMPORAL_NAMESPACE":
 			return "akf"
 		}
 		return ""
-	}).Options()
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	opts, err := TemporalFromConfig(cfg.Temporal).Options()
 	if err != nil {
 		t.Fatal(err)
 	}

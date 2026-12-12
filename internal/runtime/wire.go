@@ -186,13 +186,6 @@ func InvestigationStore(cfg config.Config, db *postgres.DB) (investigation.Store
 	return investigation.Store{DB: db, Workspace: cfg.Workspace.ID, PolicyVersion: publication.Digest(raw), MaxConcurrent: cfg.Curation.MaxInvestigations}, nil
 }
 
-// RetentionBatch reads AKF_RETENTION_BATCH, the rows one retention statement
-// deletes (workflows.InvestigationActivities.RetentionBatch). Unset is zero,
-// the default; a value that is not a positive integer is an error.
-func RetentionBatch(lookup func(string) string) (int, error) {
-	return positiveInt(lookup, "AKF_RETENTION_BATCH")
-}
-
 // positiveInt reads an optional positive integer setting. Unset is zero.
 func positiveInt(lookup func(string) string, name string) (int, error) {
 	raw := lookup(name)

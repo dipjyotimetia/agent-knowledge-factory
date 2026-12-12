@@ -4,6 +4,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"strings"
 	"sync"
 	"testing"
@@ -97,7 +98,7 @@ func TestOTLPExportCarriesTheRequestIDAndNotTheQuery(t *testing.T) {
 	t.Cleanup(srv.Close)
 	t.Setenv("OTEL_EXPORTER_OTLP_ENDPOINT", srv.URL)
 	t.Setenv("OTEL_EXPORTER_OTLP_PROTOCOL", "http/protobuf")
-	shutdown, err := otelx.Start(t.Context(), "factoryd-test")
+	shutdown, err := otelx.Start(t.Context(), "factoryd-test", os.Getenv)
 	if err != nil {
 		t.Fatal(err)
 	}

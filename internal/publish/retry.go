@@ -56,10 +56,10 @@ func (g *GitHub) send(ctx context.Context, method, path string, body any, client
 	if client == nil {
 		client = g.HTTP
 	}
-	if client == nil {
-		client = &http.Client{Timeout: GitHubTimeout()}
-	}
 	limits := g.limits()
+	if client == nil {
+		client = &http.Client{Timeout: limits.Timeout}
+	}
 	retries := 0
 	if method == http.MethodGet {
 		retries = limits.MaxRetries

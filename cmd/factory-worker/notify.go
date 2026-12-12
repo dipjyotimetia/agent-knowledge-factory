@@ -3,7 +3,6 @@ package main
 import (
 	"context"
 	"log/slog"
-	"os"
 	"sync"
 
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/config"
@@ -24,11 +23,11 @@ func reviewEscalation(cfg config.Config) workflows.ReviewEscalation {
 
 // startNotifications starts the release notification delivery loop when
 // notifications are configured. It does nothing otherwise.
-func startNotifications(ctx context.Context, log *slog.Logger, cfg config.Config, db *postgres.DB, loops *sync.WaitGroup) error {
+func startNotifications(ctx context.Context, log *slog.Logger, cfg config.Config, db *postgres.DB, loops *sync.WaitGroup, getenv func(string) string) error {
 	if !cfg.Notifications.Enabled() {
 		return nil
 	}
-	deliverer, err := notify.New(db, cfg.Workspace.ID, cfg.Notifications, os.Getenv)
+	deliverer, err := notify.New(db, cfg.Workspace.ID, cfg.Notifications, getenv)
 	if err != nil {
 		return err
 	}

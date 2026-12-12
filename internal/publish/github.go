@@ -11,7 +11,6 @@ import (
 	"maps"
 	"net/http"
 	"net/url"
-	"os"
 	"regexp"
 	"strings"
 	"time"
@@ -360,20 +359,6 @@ func (g *GitHub) statusError(method string, status int, header http.Header, body
 		out.RateLimited, out.RetryAfter = true, secondaryLimitWait
 	}
 	return out
-}
-
-// GitHubTimeout is the HTTP client timeout for GitHub calls. AKF_GITHUB_TIMEOUT
-// overrides the 30s default. An invalid value keeps the default.
-func GitHubTimeout() time.Duration {
-	raw := os.Getenv("AKF_GITHUB_TIMEOUT")
-	if raw == "" {
-		return 30 * time.Second
-	}
-	parsed, err := time.ParseDuration(raw)
-	if err != nil || parsed <= 0 {
-		return 30 * time.Second
-	}
-	return parsed
 }
 
 func urlQuery(value string) string {

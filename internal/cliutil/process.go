@@ -21,7 +21,7 @@ func (f failure) Error() string { return f.err.Error() }
 func (f failure) Unwrap() error { return f.err }
 
 // Process is the lifetime of one binary. Its context ends on SIGINT or
-// SIGTERM, on Stop, or on Fail. Goroutines that use resources the process
+// SIGTERM, when its parent ends, on Stop, or on Fail. Goroutines that use resources the process
 // closes at exit run on Loops, and Join waits for them before those close.
 type Process struct {
 	ctx     context.Context
@@ -30,9 +30,10 @@ type Process struct {
 	Loops   sync.WaitGroup
 }
 
-// Start returns a process whose context ends on SIGINT or SIGTERM.
-func Start() *Process {
-	sig, stopSig := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
+// Start returns a process whose context ends on SIGINT or SIGTERM, or when
+// parent ends. main passes context.Background(); a test passes its own.
+func Start(parent context.Context) *Process {
+	sig, stopSig := signal.NotifyContext(parent, syscall.SIGINT, syscall.SIGTERM)
 	ctx, cancel := context.WithCancelCause(sig)
 	return &Process{ctx: ctx, cancel: cancel, stopSig: stopSig}
 }

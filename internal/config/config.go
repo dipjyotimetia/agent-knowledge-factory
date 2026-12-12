@@ -928,7 +928,12 @@ type Config struct {
 	Review               Review
 	Notifications        Notifications
 	Switches             Switches
-	Warnings             []string
+	// Process and Temporal are the environment-only settings of factoryd and
+	// factory-worker; Forge bounds the knowledge-repository client.
+	Process  Process
+	Temporal Temporal
+	Forge    Forge
+	Warnings []string
 	// UnsetTokenEnvs names the token_env variables that were unset, so their
 	// tokens were skipped. factoryd refuses to start with any outside AKF_DEV;
 	// the worker and kfactory, which load the same file, only warn.
@@ -1116,14 +1121,30 @@ func Load(path string, lookup Lookup) (Config, error) {
 	if err != nil {
 		return Config{}, err
 	}
+	dev := Truthy(lookup("AKF_DEV"))
+	process, err := resolveProcess(lookup, dev)
+	if err != nil {
+		return Config{}, err
+	}
+	temporal, err := resolveTemporal(lookup)
+	if err != nil {
+		return Config{}, err
+	}
+	forge, err := LoadForge(lookup)
+	if err != nil {
+		return Config{}, err
+	}
 	cfg := Config{
 		Switches:             switches,
+		Process:              process,
+		Temporal:             temporal,
+		Forge:                forge,
 		HTTPAddr:             firstNonEmpty(lookup("AKF_HTTP_ADDR"), portAddr(lookup("PORT")), file.HTTPAddr, ":8080"),
 		DatabaseURL:          firstNonEmpty(lookup("AKF_DATABASE_URL"), file.DatabaseURL),
 		InstallerDatabaseURL: firstNonEmpty(lookup("AKF_INSTALLER_DATABASE_URL"), file.InstallerDatabaseURL),
 		Database:             database,
 		HTTP:                 httpCfg,
-		Dev:                  Truthy(lookup("AKF_DEV")),
+		Dev:                  dev,
 		Workspace:            workspace,
 		Sources:              file.Sources,
 		Curation:             file.Curation,

@@ -1,6 +1,7 @@
 package config
 
 import (
+	"errors"
 	"fmt"
 	"strconv"
 	"strings"
@@ -8,9 +9,9 @@ import (
 )
 
 // Forge bounds what the knowledge-repository client reads from GitHub in one
-// tree and how it retries reads. A zero field means the default. Values come
-// from environment variables (LoadForge), like AKF_GITHUB_TIMEOUT, so the
-// client can be built without the workspace file.
+// tree, how long one call may take and how it retries reads. A zero field
+// means the default. Values come from environment variables (LoadForge),
+// which Load reads into Config.Forge.
 //
 // Memory: a verified tree is held in memory as one string per file, so a
 // worker can hold roughly MaxTreeBytes for each tree a release reads (head,
@@ -38,6 +39,9 @@ type Forge struct {
 	// MaxRetryWait bounds one wait. A Retry-After or rate-limit reset beyond
 	// it is not waited for: the response goes back to the caller.
 	MaxRetryWait time.Duration
+	// Timeout is AKF_GITHUB_TIMEOUT, the HTTP client timeout of one GitHub
+	// or GitHub App call.
+	Timeout time.Duration
 }
 
 // Forge defaults and ceilings. A configured value above a ceiling is refused.
@@ -55,9 +59,10 @@ const (
 	ForgeMaxRetries             = 10
 	ForgeDefaultMaxRetryWait    = time.Minute
 	ForgeMaxRetryWait           = 15 * time.Minute
+	ForgeDefaultTimeout         = 30 * time.Second
 )
 
-// LoadForge reads the AKF_FORGE_* and AKF_GITHUB_* limits. An unset variable
+// LoadForge reads the AKF_FORGE_* and AKF_GITHUB_* limits and timeouts. An unset variable
 // keeps the default. An invalid or out-of-range value is an error, so a typo
 // does not silently restore a limit the operator meant to change.
 func LoadForge(lookup Lookup) (Forge, error) {
@@ -100,6 +105,13 @@ func LoadForge(lookup Lookup) (Forge, error) {
 	if f.MaxRetryWait, err = forgeDuration(lookup, "AKF_GITHUB_MAX_RETRY_WAIT", ForgeMaxRetryWait); err != nil {
 		return Forge{}, err
 	}
+	if raw := strings.TrimSpace(lookup("AKF_GITHUB_TIMEOUT")); raw != "" {
+		d, err := time.ParseDuration(raw)
+		if err != nil || d <= 0 {
+			return Forge{}, errors.New("AKF_GITHUB_TIMEOUT must be a positive duration")
+		}
+		f.Timeout = d
+	}
 	return f.Normalized(), nil
 }
 
@@ -131,6 +143,9 @@ func (f Forge) Normalized() Forge {
 		f.MaxRetryWait = ForgeDefaultMaxRetryWait
 	}
 	f.MaxRetryWait = min(f.MaxRetryWait, ForgeMaxRetryWait)
+	if f.Timeout <= 0 {
+		f.Timeout = ForgeDefaultTimeout
+	}
 	return f
 }
 
