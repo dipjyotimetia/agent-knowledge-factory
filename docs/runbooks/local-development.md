@@ -2,7 +2,7 @@
 
 ## Dependencies
 
-- Go 1.27.4 (the module language version is 1.26.0, which is the Temporal SDK floor).
+- Go 1.27.5 (the module language version is 1.26.0, which is the Temporal SDK floor).
 - PostgreSQL 19 with pgvector for `make test`.
 - Docker, only for `make dev-up`.
 - golangci-lint v2.15.0 for `make lint`.
