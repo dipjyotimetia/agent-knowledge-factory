@@ -101,14 +101,34 @@ func TestPermissionDeniedReadsTypedStatus(t *testing.T) {
 		{&publish.HTTPError{Method: "GET", Status: 404}, false},
 		{fmt.Errorf("load evidence: %w", ingestion.MapStatus("contents", 403)), true},
 		{ingestion.MapStatus("contents", 500), false},
-		{errors.New("github installation token: 403"), true},
-		{errors.New("load evidence: contents: status 403: unauthorized"), true},
+		{fmt.Errorf("open: %w", &publish.InstallationTokenError{Status: 403}), true},
+		{&publish.InstallationTokenError{Status: 500}, false},
+		{&publish.InstallationTokenError{Status: 401}, false},
+		// Text that only looks like a 403 is not read: every producer types
+		// its status.
+		{errors.New("github installation token: 403"), false},
+		{errors.New("load evidence: contents: status 403: unauthorized"), false},
 		{errors.New("database unavailable"), false},
 	}
 	for _, c := range cases {
 		if got := permissionDenied(c.err); got != c.want {
 			t.Errorf("permissionDenied(%v) = %v, want %v", c.err, got, c.want)
 		}
+	}
+}
+
+// A 403 from the GitHub App token exchange is a credential problem, not a
+// verdict on the request: it stays a non-retryable permission failure, which
+// does not fail the gap, and is not taken for a forge refusal of the request.
+func TestInstallationToken403IsAPermissionFailure(t *testing.T) {
+	var app *temporal.ApplicationError
+	got := safeActivityError(t.Context(), fmt.Errorf("create pull request: %w", &publish.InstallationTokenError{Status: 403}))
+	if !errors.As(got, &app) || !app.NonRetryable() || app.Type() != "permission" || deterministic(got) {
+		t.Fatalf("token 403: %v", got)
+	}
+	got = safeActivityError(t.Context(), &publish.InstallationTokenError{Status: 502})
+	if !errors.As(got, &app) || app.NonRetryable() {
+		t.Fatalf("token 502: %v", got)
 	}
 }
 

@@ -12,7 +12,6 @@ import (
 	"net"
 	"net/http"
 	"slices"
-	"strings"
 	"sync/atomic"
 	"time"
 
@@ -500,13 +499,13 @@ func safeActivityError(ctx context.Context, err error) error {
 }
 
 // permissionDenied reports whether err is an HTTP 403 refusal from the forge,
-// the model provider or a source. Typed errors are read by status; source
-// connectors report 401 and 403 as ingestion.ErrUnauthorized. Producers in
-// internal/publish that only format the status into their message (the
-// GitHub App installation token and branch-protection reads) are still
-// matched by text until they expose a typed status. Embedding failures expose
-// embeddings.StatusError and never reach here as text: retrieval reports
-// them as a VectorError.
+// the model provider or a source. Every producer exposes a typed status:
+// curator.ProviderError for the model provider, *publish.HTTPError for forge
+// calls (branch-protection reads included), *publish.InstallationTokenError
+// for the GitHub App token exchange, and ingestion.ErrUnauthorized for a
+// source's 401 or 403. Embedding failures expose embeddings.StatusError and
+// never reach here: retrieval reports them as a VectorError. Error text is
+// never parsed.
 func permissionDenied(err error) bool {
 	if provider, ok := errors.AsType[curator.ProviderError](err); ok {
 		return provider.ProviderStatus() == http.StatusForbidden
@@ -516,11 +515,10 @@ func permissionDenied(err error) bool {
 		// problem, not a verdict on the request.
 		return forge.Status == http.StatusForbidden || forge.Status == http.StatusUnauthorized
 	}
-	if errors.Is(err, ingestion.ErrUnauthorized) {
-		return true
+	if mint, ok := errors.AsType[*publish.InstallationTokenError](err); ok {
+		return mint.Status == http.StatusForbidden
 	}
-	msg := err.Error()
-	return strings.Contains(msg, "status 403") || strings.HasSuffix(msg, ": 403")
+	return errors.Is(err, ingestion.ErrUnauthorized)
 }
 
 // CancelInvestigation records that the attempt's workflow was cancelled.
