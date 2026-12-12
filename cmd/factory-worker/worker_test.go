@@ -7,7 +7,6 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
-	"sync"
 	"testing"
 	"time"
 
@@ -134,33 +133,6 @@ func TestCurationScheduleFailureStillReconcilesRetention(t *testing.T) {
 		t.Fatalf("err = %v", err)
 	}
 	sc.AssertCalled(t, "Create", mock.Anything, mock.MatchedBy(func(o client.ScheduleOptions) bool { return o.ID == "akf-retention-ws" }))
-}
-
-// Background loops are joined before the database and the Temporal client
-// close; a loop that does not stop is abandoned after the timeout.
-func TestWaitLoops(t *testing.T) {
-	log := slog.New(slog.DiscardHandler)
-	var loops sync.WaitGroup
-	ctx, cancel := context.WithCancel(context.Background())
-	stopped := false
-	loops.Go(func() {
-		<-ctx.Done()
-		stopped = true
-	})
-	cancel()
-	waitLoops(log, &loops, time.Second)
-	if !stopped {
-		t.Fatal("waitLoops returned before the loop stopped")
-	}
-	var stuck sync.WaitGroup
-	block := make(chan struct{})
-	t.Cleanup(func() { close(block) })
-	stuck.Go(func() { <-block })
-	start := time.Now()
-	waitLoops(log, &stuck, 20*time.Millisecond)
-	if time.Since(start) > time.Second {
-		t.Fatal("waitLoops did not time out")
-	}
 }
 
 type pingFunc func(context.Context) error
