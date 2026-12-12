@@ -87,7 +87,7 @@ remove a package, update this file. A `*` marks a directory with its own
 | `internal/evaluations/replay` | Execution replay and comparative evaluation; advisory keep decision (sign test). |
 | `internal/metrics/learning` | Learning effectiveness report. |
 | `internal/metrics/learning/metricstest` | Loads the synthetic learning-metrics fixture into a workspace (tests only). |
-| `internal/reviewview` | Proposal and evaluation summaries. |
+| `internal/reviewview` | Typed proposal, evaluation, gap and evidence summaries for the review API. |
 
 ## Platform
 

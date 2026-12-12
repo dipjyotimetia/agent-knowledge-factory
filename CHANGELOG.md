@@ -21,6 +21,7 @@ Read **Changed** before upgrading a pre-release installation: several changes re
 - Documentation site: `site/` renders the README, guides, runbooks, ADRs and project files into an editorial reading site (Gloock, Newsreader, IBM Plex Mono; morning and evening editions), deployed to GitHub Pages by `.github/workflows/pages.yml` from `main`. `make site` builds it locally and fails on a link to a missing file.
 - `sdk/go/akf`: `Run.Dropped` counts events dropped after a non-retryable batch refusal or the pending cap (1000).
 - `kfactory sources restore --source <id> --yes` clears a whole-source operator revocation; the source is shared again after its next successful permission check.
+- `sdk/go/akfsource`: optional `PinnedFetcher` capability and `ErrNoPinnedFetch`. Pinned evidence for an investigation is read through the source registry, so a registered connector that implements `PinnedFetcher` supports pinned sources with no other change. A provider without it (SharePoint) fails with `ErrNoPinnedFetch`, which configuration validation already reports as "sharepoint has no pinned fetch, set mode: tracked".
 - Database: `009_held_pointer_guard.sql` refuses, for any role but the operator, moving the active release or re-enabling retrieval while a workspace is held.
 
 ### Changed
@@ -111,6 +112,7 @@ Read **Changed** before upgrading a pre-release installation: several changes re
 - Internal: `internal/experience` is the only package that reads its tables. Feedback and the curator read experience through `experience.RunCitesRevision`, `ForeignRun`, `RunOwners`, `SummarizeEvent` and `EventKnowledgeURIs` (ADR 0023 §4), and a test fails when another package names `experience_events`, `experience_run_summaries` or `experience_knowledge_links`; storage, erasure, the metrics packages and the one bounded steering join are allowlisted. No behavior change.
 - Secret references: one resolver (`internal/secretref`) and one grammar. A notification webhook `secret` name longer than 64 characters is refused (it was 128). Resolved embedding, notification and model secrets have surrounding whitespace trimmed, as audit keys already did. A source whose `credential_ref` is set but unset in the environment now fails its sync with `credential-unavailable` before any request, instead of calling the provider without a token; leave `credential_ref` empty for an anonymous public read. Curator evidence fetches fail the same way. A malformed reference is an error everywhere instead of an empty credential.
 - With `GITHUB_APP_ID` set, factoryd and the worker refuse to start when the GitHub App private key does not resolve, instead of failing at the first token request.
+- Notion: a block whose `archived`, `in_trash`, `id`, `type` or `has_children` field has the wrong JSON type now fails the page fetch as unavailable instead of being read as live content (fail closed). A missing or null flag is still false.
 
 ### Added
 
@@ -139,6 +141,7 @@ Read **Changed** before upgrading a pre-release installation: several changes re
 
 ### Fixed
 
+- `GET /v1/proposals` and the proposals section of `GET /v1/review` send the pull request URL as `git_pr_url`, as `schemas/proposal.schema.json` names it. They sent it as `coalesce`. The review summaries are now scanned into typed rows.
 - `EscalateInvestigationReview` heartbeats and claims each escalation in the operation ledger before the forge call, so a retried execution no longer requests reviewers, audits or counts twice.
 - The open step loads the proposal's risk, source revisions, conflicts and target paths, and the stored auto-merge retry derives `EvalPassed` from the attempt's passing evaluation receipt instead of the presence of a publication service.
 - A transient lease renewal failure no longer cancels a step while the lease is valid; a step stopped for a lost lease returns a safe retryable error and releases its lease.

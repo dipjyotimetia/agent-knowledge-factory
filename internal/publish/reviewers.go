@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"net/http"
 	"regexp"
 	"slices"
 )
@@ -50,7 +49,7 @@ func (g *GitHub) RequestReviewers(ctx context.Context, req ReviewerRequest) erro
 		return ErrNotReviewable
 	}
 	body := map[string][]string{"reviewers": nonNil(req.Reviewers), "team_reviewers": nonNil(req.TeamReviewers)}
-	_, err = g.getJSON(ctx, http.MethodPost, g.repoPath(fmt.Sprintf("/pulls/%d/requested_reviewers", req.Number)), body)
+	_, err = postJSON[struct{}](ctx, g, g.repoPath(fmt.Sprintf("/pulls/%d/requested_reviewers", req.Number)), body)
 	return err
 }
 

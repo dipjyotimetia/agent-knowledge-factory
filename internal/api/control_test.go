@@ -34,10 +34,14 @@ func controlServer(t *testing.T) (*postgres.DB, *postgres.DB, string, http.Handl
 	if err != nil {
 		t.Fatal(err)
 	}
-	srv := api.New(nil, app, app, authn)
 	svc := index.New(app)
-	srv.SetKnowledge(svc.Published())
-	srv.SetRetrieval(retrieval.NewPublic(svc, retrieval.Engine{Config: retrieval.DefaultConfig()}))
+	srv := api.New(api.Deps{
+		Ready:      app,
+		Workspaces: app,
+		Authn:      authn,
+		Knowledge:  svc.Published(),
+		Retrieval:  retrieval.NewPublic(svc, retrieval.Engine{Config: retrieval.DefaultConfig()}),
+	})
 	return admin, app, ws, srv.Handler()
 }
 

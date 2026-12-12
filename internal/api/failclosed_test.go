@@ -15,7 +15,9 @@ import (
 // Before KF-37 it registered every /v1 route unauthenticated and relied on each
 // handler to notice the missing principal.
 func Test37G_AuthlessControlAPIDeniesEveryProtectedRoute(t *testing.T) {
-	srv := api.New(nil, readyFunc(func(context.Context) error { return nil }), nil, nil)
+	srv := api.New(api.Deps{
+		Ready: readyFunc(func(context.Context) error { return nil }),
+	})
 	h := srv.Handler()
 	routes := []struct{ method, path string }{
 		{"GET", "/v1/workspace"}, {"GET", "/v1/search?q=x"}, {"GET", "/v1/knowledge?uri=kb://a/b"}, {"POST", "/v1/context"},
@@ -49,7 +51,9 @@ func Test37G_AuthlessControlAPIDeniesEveryProtectedRoute(t *testing.T) {
 
 // 37-E: readiness reports the remote MCP state without detail.
 func Test37E_ReadyzReportsMCPStatus(t *testing.T) {
-	srv := api.New(nil, readyFunc(func(context.Context) error { return nil }), nil, nil)
+	srv := api.New(api.Deps{
+		Ready: readyFunc(func(context.Context) error { return nil }),
+	})
 	read := func() map[string]string {
 		rec := httptest.NewRecorder()
 		srv.Handler().ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/readyz", nil))
@@ -63,7 +67,10 @@ func Test37E_ReadyzReportsMCPStatus(t *testing.T) {
 		t.Fatalf("readyz = %v", body)
 	}
 	state := "enabled"
-	srv.SetMCPStatus(func() string { return state })
+	srv = api.New(api.Deps{
+		Ready:     readyFunc(func(context.Context) error { return nil }),
+		MCPStatus: func() string { return state },
+	})
 	if body := read(); body["mcp"] != "enabled" || body["status"] != "ready" || len(body) != 2 {
 		t.Fatalf("readyz = %v", body)
 	}

@@ -51,7 +51,7 @@ func (s *Server) listGaps(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	if s.Gaps == nil {
+	if s.gaps == nil {
 		writeError(w, http.StatusServiceUnavailable, "gap store is not configured")
 		return
 	}
@@ -69,9 +69,9 @@ func (s *Server) listGaps(w http.ResponseWriter, r *http.Request) {
 		if !ok {
 			return
 		}
-		items, err = s.Gaps.ListForAgent(r.Context(), principal.WorkspaceID, agentID, after, limit)
+		items, err = s.gaps.ListForAgent(r.Context(), principal.WorkspaceID, agentID, after, limit)
 	} else {
-		items, err = s.Gaps.ListPage(r.Context(), principal.WorkspaceID, after, limit)
+		items, err = s.gaps.ListPage(r.Context(), principal.WorkspaceID, after, limit)
 	}
 	if errors.Is(err, gaps.ErrInvalidCursor) {
 		writeCoded(w, http.StatusBadRequest, "invalid_request", "a cursor or limit is invalid")
@@ -105,7 +105,7 @@ func (s *Server) showGap(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	if s.Gaps == nil {
+	if s.gaps == nil {
 		writeError(w, http.StatusServiceUnavailable, "gap store is not configured")
 		return
 	}
@@ -124,9 +124,9 @@ func (s *Server) showGap(w http.ResponseWriter, r *http.Request) {
 	var gap domain.Gap
 	var err error
 	if agentID != "" {
-		gap, err = s.Gaps.StatusForAgent(r.Context(), principal.WorkspaceID, id, agentID)
+		gap, err = s.gaps.StatusForAgent(r.Context(), principal.WorkspaceID, id, agentID)
 	} else {
-		gap, err = s.Gaps.Status(r.Context(), principal.WorkspaceID, id)
+		gap, err = s.gaps.Status(r.Context(), principal.WorkspaceID, id)
 	}
 	if err != nil {
 		if errors.Is(err, postgres.ErrNotFound) || errors.Is(err, gaps.ErrNotFound) {
@@ -157,7 +157,7 @@ func (s *Server) decideGap(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusForbidden, "reviewer or curator role required")
 		return
 	}
-	if s.Reviews == nil && s.Publication == nil {
+	if s.reviews == nil && s.publication == nil {
 		writeError(w, http.StatusServiceUnavailable, "review signaler is not configured")
 		return
 	}
@@ -203,9 +203,9 @@ func (s *Server) decideGap(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "action must be reject or merged")
 		return
 	}
-	scope := s.ReviewWorkspace
-	if s.Publication != nil {
-		scope = s.Publication.Workspace
+	scope := s.reviewWorkspace
+	if s.publication != nil {
+		scope = s.publication.Workspace
 	}
 	if scope != "" && principal.WorkspaceID != scope {
 		writeError(w, http.StatusForbidden, "workspace rejected")
@@ -216,8 +216,8 @@ func (s *Server) decideGap(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotFound, "gap not found")
 		return
 	}
-	if s.Publication != nil && signal.Merged {
-		id, err := s.Publication.RequestRelease(r.Context(), publication.Request{Trigger: "pr-merge", GapID: r.PathValue("id")})
+	if s.publication != nil && signal.Merged {
+		id, err := s.publication.RequestRelease(r.Context(), publication.Request{Trigger: "pr-merge", GapID: r.PathValue("id")})
 		if err != nil {
 			s.writeReleaseError(w, r, err)
 			return
@@ -225,13 +225,13 @@ func (s *Server) decideGap(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusAccepted, map[string]string{"status": "pending", "operation_id": id})
 		return
 	}
-	if s.Reviews == nil {
+	if s.reviews == nil {
 		writeError(w, http.StatusServiceUnavailable, "review signaler unavailable")
 		return
 	}
 	// A rejection is persisted, attributed and audited before this answers;
 	// the workflow is only woken to act on it.
-	if err := s.Reviews.Signal(r.Context(), r.PathValue("id"), signal); err != nil {
+	if err := s.reviews.Signal(r.Context(), r.PathValue("id"), signal); err != nil {
 		switch {
 		case errors.Is(err, domain.ErrNoReview):
 			writeError(w, http.StatusNotFound, "no proposal awaits review for this gap")
@@ -313,8 +313,8 @@ func (s *Server) writeReleaseError(w http.ResponseWriter, r *http.Request, err e
 }
 
 func (s *Server) reviewReader() *reviewview.Reader {
-	if s.DB == nil {
+	if s.db == nil {
 		return nil
 	}
-	return &reviewview.Reader{DB: s.DB}
+	return &reviewview.Reader{DB: s.db}
 }

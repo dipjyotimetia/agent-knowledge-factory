@@ -60,7 +60,7 @@ func Test37A_DisabledByDefaultMountsNothing(t *testing.T) {
 	if none.Status() != "disabled" {
 		t.Fatalf("status = %q", none.Status())
 	}
-	api := api.New(nil, nil, nil, nil).Handler()
+	api := api.New(api.Deps{}).Handler()
 	h := none.Mount(api)
 	for _, path := range []string{"/mcp", "/.well-known/oauth-protected-resource", "/.well-known/oauth-protected-resource/mcp"} {
 		rec := httptest.NewRecorder()
@@ -147,8 +147,11 @@ func Test37A_MountedBesideControlAPI(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	apiServer := api.New(nil, readyOK{}, nil, mustAuthn(t))
-	apiServer.SetMCPStatus(m.Status)
+	apiServer := api.New(api.Deps{
+		Ready:     readyOK{},
+		Authn:     mustAuthn(t),
+		MCPStatus: m.Status,
+	})
 	srv := httptest.NewServer(m.Mount(apiServer.Handler()))
 	t.Cleanup(srv.Close)
 

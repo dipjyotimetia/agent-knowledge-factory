@@ -48,18 +48,34 @@ type notionBlock struct {
 	payload     map[string]any
 }
 
+// blockFields are the fixed fields every block carries.
+type blockFields struct {
+	ID          string `json:"id"`
+	Type        string `json:"type"`
+	Archived    bool   `json:"archived"`
+	InTrash     bool   `json:"in_trash"`
+	HasChildren bool   `json:"has_children"`
+}
+
+// UnmarshalJSON fails closed: a block whose archived or in_trash (or any
+// other fixed field) is not of its JSON type is an error, never a live block.
+// The error fails the whole children list, as other malformed Notion JSON
+// does, so a page with such a block is not ingested at all rather than
+// ingested with trashed text or with a block silently missing. A missing or
+// null flag is false, as in the page object.
 func (n *notionBlock) UnmarshalJSON(data []byte) error {
+	var fixed blockFields
+	if err := json.Unmarshal(data, &fixed); err != nil {
+		return err
+	}
+	*n = notionBlock{ID: fixed.ID, Type: fixed.Type, Archived: fixed.Archived, InTrash: fixed.InTrash, HasChildren: fixed.HasChildren}
+	if n.Type == "" {
+		return nil
+	}
+	// Only the type-named object is kept raw, to render it.
 	var raw map[string]json.RawMessage
 	if err := json.Unmarshal(data, &raw); err != nil {
 		return err
-	}
-	_ = json.Unmarshal(raw["id"], &n.ID)
-	_ = json.Unmarshal(raw["type"], &n.Type)
-	_ = json.Unmarshal(raw["archived"], &n.Archived)
-	_ = json.Unmarshal(raw["in_trash"], &n.InTrash)
-	_ = json.Unmarshal(raw["has_children"], &n.HasChildren)
-	if n.Type == "" {
-		return nil
 	}
 	body, ok := raw[n.Type]
 	if !ok {

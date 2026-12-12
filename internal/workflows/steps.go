@@ -50,8 +50,9 @@ type Steps struct {
 	// KnowledgeScan is the KF-33 claim, conflict and review scan of the active
 	// release. Nil skips it.
 	KnowledgeScan func(context.Context) error
-	// Agentic is the bounded curator (KF-28) of an investigation attempt.
-	// Prepare refuses to run without it.
+	// Agentic is the bounded curator (KF-28) of an investigation attempt when
+	// InvestigationActivities.Agentic is nil. The prepare step refuses to run
+	// without one.
 	Agentic *Agentic
 	// Procedures identifies gaps made from mined procedures (KF-30), so their
 	// skills get the extra validation. Nil applies it to tagged skills only.
@@ -65,16 +66,29 @@ type Steps struct {
 	// ReviewAttribution returns a verified forge identity for a human change in
 	// a merged pull request. Nil labels every human change unknown.
 	ReviewAttribution func(path, stage string) (actor string, ok bool)
-	attemptIn         investigation.Input
-	attemptID         string
-	loadCorpus        func(context.Context) (string, map[string]string, error)
-	attemptFeedback   func(context.Context) ([]string, error)
-	// attemptFeedbackIDs lists the feedback the attempt was offered.
-	attemptFeedbackIDs func(context.Context) ([]string, error)
-	// offeredFeedback and citedFeedback are what this Prepare call offered and
-	// what the decision used as leads. They are linked with the proposal.
-	offeredFeedback []string
-	citedFeedback   []string
+}
+
+// attempt is one investigation attempt's state. Steps holds only the
+// long-lived dependencies and is shared by pointer; everything an attempt
+// sets or appends lives here, in a value built fresh for each activity call
+// by InvestigationActivities.attempt, so no attempt can see another's.
+type attempt struct {
+	steps *Steps
+	in    investigation.Input
+	// agentic is the bounded curator bound to the attempt's store.
+	agentic *Agentic
+	// evidence is the attempt's stored, access-checked evidence.
+	evidence   []curator.Evidence
+	loadCorpus func(context.Context) (string, map[string]string, error)
+	// selectFeedback selects the attempt's feedback and records which
+	// feedback and which trace it was offered.
+	selectFeedback func(context.Context) ([]string, error)
+	// feedbackIDs lists the feedback the attempt was offered.
+	feedbackIDs func(context.Context) ([]string, error)
+	// offered and cited are what this prepare call offered and what the
+	// decision used as leads. They are linked with the proposal.
+	offered []string
+	cited   []string
 }
 
 // Prepared is a validated proposal that has not been published.
@@ -88,15 +102,16 @@ type Prepared struct {
 	BaseSHA  string
 }
 
-// errNoAttempt means Prepare ran outside an investigation attempt or without
+// errNoAttempt means prepare ran outside an investigation attempt or without
 // the bounded curator. Only InvestigationActivities builds such steps.
 var errNoAttempt = errors.New("prepare needs an investigation attempt and the bounded curator")
 
-// Prepare runs the bounded curator for one investigation attempt, stores the
+// prepare runs the bounded curator for one investigation attempt, stores the
 // proposal and moves the gap. It does not open a pull request: the
 // investigation's open step does that.
-func (s *Steps) Prepare(ctx context.Context, gapID string) (Prepared, error) {
-	if s.Agentic == nil || s.attemptID == "" {
+func (t *attempt) prepare(ctx context.Context, gapID string) (Prepared, error) {
+	s := t.steps
+	if t.agentic == nil || t.in.AttemptID == "" {
 		return Prepared{}, errNoAttempt
 	}
 	gap, err := s.Gaps.Status(ctx, s.Workspace, gapID)
@@ -125,33 +140,33 @@ func (s *Steps) Prepare(ctx context.Context, gapID string) (Prepared, error) {
 	case domain.StateInsufficientEvidence, domain.StateRejected, domain.StateCancelled, domain.StateFailed:
 		return Prepared{GapID: gap.ID, Decision: "insufficient-evidence", State: gap.State}, nil
 	case domain.StateProposalReady, domain.StateAwaitingReview, domain.StateAccepted, domain.StatePublished, domain.StateVerified:
-		return s.loadPrepared(ctx, gap)
+		return t.loadPrepared(ctx, gap)
 	}
-	if s.MaxSourceFetches > 0 && len(s.Evidence) > s.MaxSourceFetches {
+	if s.MaxSourceFetches > 0 && len(t.evidence) > s.MaxSourceFetches {
 		return Prepared{}, errors.New("source fetch budget exceeded")
 	}
-	base, files, err := s.proposalCorpus(ctx)
+	base, files, err := t.proposalCorpus(ctx)
 	if err != nil {
 		return Prepared{}, err
 	}
-	if s.attemptFeedback != nil {
+	if t.selectFeedback != nil {
 		// Selecting the attempt's feedback also records which feedback and which
 		// trace the attempt was offered. The curator reads them by id.
-		if _, err = s.attemptFeedback(ctx); err != nil {
+		if _, err = t.selectFeedback(ctx); err != nil {
 			return Prepared{}, err
 		}
 	}
-	if s.attemptFeedbackIDs != nil {
-		if s.offeredFeedback, err = s.attemptFeedbackIDs(ctx); err != nil {
+	if t.feedbackIDs != nil {
+		if t.offered, err = t.feedbackIDs(ctx); err != nil {
 			return Prepared{}, err
 		}
 	}
-	decision, err := s.investigate(ctx, gap, base, files)
+	decision, err := t.investigate(ctx, gap, base, files)
 	if err != nil {
 		return Prepared{}, err
 	}
-	s.citedFeedback = citedFeedback(decision, s.offeredFeedback)
-	return s.finishPrepare(ctx, gapID, base, files, decision.Proposal())
+	t.cited = citedFeedback(decision, t.offered)
+	return t.finishPrepare(ctx, gapID, base, files, decision.Proposal())
 }
 
 // citedFeedback is what a decision used as leads. The deterministic extractor
@@ -169,7 +184,8 @@ func citedFeedback(d curator.ProposalDecision, offered []string) []string {
 }
 
 // finishPrepare moves the gap and stores the proposal for any curator result.
-func (s *Steps) finishPrepare(ctx context.Context, gapID, base string, files map[string]string, prop curator.Proposal) (Prepared, error) {
+func (t *attempt) finishPrepare(ctx context.Context, gapID, base string, files map[string]string, prop curator.Proposal) (Prepared, error) {
+	s := t.steps
 	if _, err := s.Gaps.Status(ctx, s.Workspace, gapID); err != nil {
 		return Prepared{}, err
 	}
@@ -211,8 +227,8 @@ func (s *Steps) finishPrepare(ctx context.Context, gapID, base string, files map
 		prepared.State = next.State
 		return prepared, nil
 	}
-	prepared.PropID = s.attemptID
-	if err := s.upsertProposal(ctx, prepared); err != nil {
+	prepared.PropID = t.in.AttemptID
+	if err := t.upsertProposal(ctx, prepared); err != nil {
 		return Prepared{}, err
 	}
 	current, err := s.Gaps.Status(ctx, s.Workspace, gapID)
@@ -257,7 +273,8 @@ func retryableAbstain(conflicts []string) bool {
 	return false
 }
 
-func (s *Steps) upsertProposal(ctx context.Context, prepared Prepared) error {
+func (t *attempt) upsertProposal(ctx context.Context, prepared Prepared) error {
+	s := t.steps
 	if s.DB == nil {
 		return nil
 	}
@@ -328,9 +345,9 @@ func (s *Steps) upsertProposal(ctx context.Context, prepared Prepared) error {
 		// The links commit with the proposal or not at all. A retry of this
 		// step adds none, and feedback this proposal did not use is untouched.
 		_, err = s.Feedback.LinkProposalTx(ctx, tx, s.Workspace, feedback.LinkInput{
-			ProposalID: prepared.PropID, AttemptID: s.attemptID, GapID: prepared.GapID,
-			Offered: s.offeredFeedback, Cited: s.citedFeedback, AffectedPaths: paths,
-			EvidenceDigests: authoritativeDigests(s.Evidence), SourceDigests: sourceDigests(prepared.Proposal),
+			ProposalID: prepared.PropID, AttemptID: t.in.AttemptID, GapID: prepared.GapID,
+			Offered: t.offered, Cited: t.cited, AffectedPaths: paths,
+			EvidenceDigests: authoritativeDigests(t.evidence), SourceDigests: sourceDigests(prepared.Proposal),
 		})
 		return err
 	})
@@ -356,8 +373,9 @@ func sourceDigests(prop curator.Proposal) []string {
 	return out
 }
 
-func (s *Steps) loadPrepared(ctx context.Context, gap domain.Gap) (Prepared, error) {
-	base, files, err := s.proposalCorpus(ctx)
+func (t *attempt) loadPrepared(ctx context.Context, gap domain.Gap) (Prepared, error) {
+	s := t.steps
+	base, files, err := t.proposalCorpus(ctx)
 	if err != nil {
 		return Prepared{}, err
 	}
@@ -376,7 +394,7 @@ func (s *Steps) loadPrepared(ctx context.Context, gap domain.Gap) (Prepared, err
 			WHERE $1 = ANY(gap_ids) AND ($2='' OR id::text=$2)
 			ORDER BY created_at DESC
 			LIMIT 1
-		`, gap.ID, s.attemptID).Scan(&propID, &prop.Decision, &edits, &claims, &prop.Risk, &revisions, &conflicts, &prop.TargetPaths)
+		`, gap.ID, t.in.AttemptID).Scan(&propID, &prop.Decision, &edits, &claims, &prop.Risk, &revisions, &conflicts, &prop.TargetPaths)
 		if scanErr != nil {
 			return scanErr
 		}
@@ -847,14 +865,15 @@ const procedureReviewText = "Reviewer: this skill was mined from repeated verifi
 // data. It is empty for any other proposal. A failed read is returned, not
 // treated as "no note": the pull request body is part of the request digest,
 // so a body built without the note would differ from the one a retry builds.
-func (s *Steps) reviewNote(ctx context.Context) (string, error) {
-	if s.DB == nil || s.attemptID == "" {
+func (t *attempt) reviewNote(ctx context.Context) (string, error) {
+	s := t.steps
+	if s.DB == nil || t.in.AttemptID == "" {
 		return "", nil
 	}
 	var summary string
 	err := s.DB.WithWorkspace(ctx, s.Workspace, func(ctx context.Context, tx pgx.Tx) error {
 		return tx.QueryRow(ctx, `SELECT summary FROM curator_decisions WHERE workspace_id=$1 AND attempt_id=$2 AND method='procedure'`,
-			s.Workspace, s.attemptID).Scan(&summary)
+			s.Workspace, t.in.AttemptID).Scan(&summary)
 	})
 	if errors.Is(err, pgx.ErrNoRows) || (err == nil && summary == "") {
 		return "", nil
@@ -926,11 +945,11 @@ func prBodyHead(prop curator.Proposal, note string) string {
 }
 
 // proposalCorpus is the attempt's pinned base tree.
-func (s *Steps) proposalCorpus(ctx context.Context) (string, map[string]string, error) {
-	if s.loadCorpus == nil {
+func (t *attempt) proposalCorpus(ctx context.Context) (string, map[string]string, error) {
+	if t.loadCorpus == nil {
 		return "", nil, errNoAttempt
 	}
-	return s.loadCorpus(ctx)
+	return t.loadCorpus(ctx)
 }
 
 // errProposalDoesNotApply marks a proposal whose edits cannot be applied to

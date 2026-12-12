@@ -40,8 +40,10 @@ func TestApprovalRequiresReviewerOrCurator(t *testing.T) {
 		t.Fatal(err)
 	}
 	reviews := &memReviews{}
-	srv := api.New(nil, nil, nil, authn)
-	srv.Reviews = reviews
+	srv := api.New(api.Deps{
+		Authn:   authn,
+		Reviews: reviews,
+	})
 	body := []byte(`{"action":"reject","reason":"no"}`)
 	agent := httptest.NewRequest(http.MethodPost, "/v1/gaps/0b0c6e0e-9a8f-4f43-9d1e-0d6c1b2a3c4d/approval", bytes.NewReader(body))
 	agent.Header.Set("Authorization", "Bearer agent-token")
@@ -75,7 +77,7 @@ func TestApprovalRequiresReviewerOrCurator(t *testing.T) {
 }
 
 func TestReviewRequiresACaller(t *testing.T) {
-	srv := api.New(nil, nil, nil, nil)
+	srv := api.New(api.Deps{})
 	req := httptest.NewRequest(http.MethodGet, "/v1/review", nil)
 	rec := httptest.NewRecorder()
 	srv.Handler().ServeHTTP(rec, req)
@@ -85,7 +87,7 @@ func TestReviewRequiresACaller(t *testing.T) {
 }
 
 func TestApprovalRequiresACaller(t *testing.T) {
-	srv := api.New(nil, nil, nil, nil)
+	srv := api.New(api.Deps{})
 	req := httptest.NewRequest(http.MethodPost, "/v1/gaps/0b0c6e0e-9a8f-4f43-9d1e-0d6c1b2a3c4d/approval", bytes.NewReader([]byte(`{"action":"reject"}`)))
 	rec := httptest.NewRecorder()
 	srv.Handler().ServeHTTP(rec, req)
@@ -95,8 +97,9 @@ func TestApprovalRequiresACaller(t *testing.T) {
 }
 
 func TestWebhookRejectsABadSignature(t *testing.T) {
-	srv := api.New(nil, nil, nil, nil)
-	srv.WebhookSecret = "top-secret"
+	srv := api.New(api.Deps{
+		WebhookSecret: "top-secret",
+	})
 	body := []byte(`{"action":"closed"}`)
 	req := httptest.NewRequest(http.MethodPost, "/v1/github/webhook", bytes.NewReader(body))
 	req.Header.Set("X-Hub-Signature-256", "sha256=deadbeef")
@@ -110,12 +113,13 @@ func TestWebhookRejectsABadSignature(t *testing.T) {
 
 func TestWebhookWithoutPublicationReturns503(t *testing.T) {
 	reviews := &memReviews{}
-	srv := api.New(nil, nil, nil, nil)
-	srv.WebhookSecret = "top-secret"
-	srv.Reviews = reviews
+	srv := api.New(api.Deps{
+		WebhookSecret: "top-secret",
+		Reviews:       reviews,
+	})
 	body := []byte(`{"action":"closed","pull_request":{"merged":true,"merge_commit_sha":"abc","head":{"ref":"curator/gap-1","sha":"def"}}}`)
 	req := httptest.NewRequest(http.MethodPost, "/v1/github/webhook", bytes.NewReader(body))
-	req.Header.Set("X-Hub-Signature-256", api.Sign(srv.WebhookSecret, body))
+	req.Header.Set("X-Hub-Signature-256", api.Sign("top-secret", body))
 	req.Header.Set("X-GitHub-Delivery", "d1")
 	req.Header.Set("X-GitHub-Event", "pull_request")
 	rec := httptest.NewRecorder()
@@ -133,12 +137,13 @@ func Test22WebhookAtomicallyEnqueuesExactDelivery(t *testing.T) {
 	if err := admin.CreateWorkspace(ctx, postgres.Workspace{ID: ws, DisplayName: ws, KnowledgeRepo: identity.Repository}); err != nil {
 		t.Fatal(err)
 	}
-	srv := api.New(nil, nil, nil, nil)
-	srv.WebhookSecret = "local-fixture"
-	srv.Publication = &publication.Service{DB: app, Workspace: ws, Identity: identity}
+	srv := api.New(api.Deps{
+		WebhookSecret: "local-fixture",
+		Publication:   &publication.Service{DB: app, Workspace: ws, Identity: identity},
+	})
 	post := func(event, delivery, body string) *httptest.ResponseRecorder {
 		req := httptest.NewRequest(http.MethodPost, "/v1/github/webhook", strings.NewReader(body))
-		req.Header.Set("X-Hub-Signature-256", api.Sign(srv.WebhookSecret, []byte(body)))
+		req.Header.Set("X-Hub-Signature-256", api.Sign("local-fixture", []byte(body)))
 		req.Header.Set("X-GitHub-Delivery", delivery)
 		req.Header.Set("X-GitHub-Event", event)
 		rec := httptest.NewRecorder()
@@ -184,12 +189,13 @@ func TestWebhookReplayIsKeyedOnPayloadDigest(t *testing.T) {
 	if err := admin.CreateWorkspace(ctx, postgres.Workspace{ID: ws, DisplayName: ws, KnowledgeRepo: identity.Repository}); err != nil {
 		t.Fatal(err)
 	}
-	srv := api.New(nil, nil, nil, nil)
-	srv.WebhookSecret = "local-fixture"
-	srv.Publication = &publication.Service{DB: app, Workspace: ws, Identity: identity}
+	srv := api.New(api.Deps{
+		WebhookSecret: "local-fixture",
+		Publication:   &publication.Service{DB: app, Workspace: ws, Identity: identity},
+	})
 	post := func(delivery, body string) *httptest.ResponseRecorder {
 		req := httptest.NewRequest(http.MethodPost, "/v1/github/webhook", strings.NewReader(body))
-		req.Header.Set("X-Hub-Signature-256", api.Sign(srv.WebhookSecret, []byte(body)))
+		req.Header.Set("X-Hub-Signature-256", api.Sign("local-fixture", []byte(body)))
 		req.Header.Set("X-GitHub-Delivery", delivery)
 		req.Header.Set("X-GitHub-Event", "push")
 		rec := httptest.NewRecorder()
@@ -252,8 +258,10 @@ func TestReviewerViewsShowReceiptWithoutCandidatePayload(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	srv := api.New(nil, nil, nil, authn)
-	srv.DB = app
+	srv := api.New(api.Deps{
+		Authn: authn,
+		DB:    app,
+	})
 	for _, path := range []string{"/v1/evaluations", "/v1/review"} {
 		req := httptest.NewRequest(http.MethodGet, path, nil)
 		req.Header.Set("Authorization", "Bearer fixture-reviewer")

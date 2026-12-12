@@ -32,7 +32,7 @@ func (s *Server) reportGap(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	if s.GapIntake == nil {
+	if s.gapIntake == nil {
 		writeError(w, http.StatusServiceUnavailable, "gap intake is not configured")
 		return
 	}
@@ -54,7 +54,7 @@ func (s *Server) reportGap(w http.ResponseWriter, r *http.Request) {
 		writeInvalidReport(w, err)
 		return
 	}
-	gap, err := s.GapIntake.ReportAs(r.Context(), report, fallback, principal)
+	gap, err := s.gapIntake.ReportAs(r.Context(), report, fallback, principal)
 	var invalid *domain.ReportError
 	switch {
 	case errors.As(err, &invalid):
@@ -69,12 +69,12 @@ func (s *Server) reportGap(w http.ResponseWriter, r *http.Request) {
 		writeStoreFailure(w, err)
 		return
 	}
-	if s.StartGap != nil && principal.WorkspaceID == s.ReviewWorkspace {
+	if s.startGap != nil && principal.WorkspaceID == s.reviewWorkspace {
 		target := gap.ID
 		if gap.CanonicalID != "" {
 			target = gap.CanonicalID
 		}
-		if err := s.StartGap(r.Context(), target); err != nil {
+		if err := s.startGap(r.Context(), target); err != nil {
 			s.logError(r, "start investigation", err)
 			// The gap is stored. A retry with the same client_event_id returns
 			// it and queues the investigation again.
