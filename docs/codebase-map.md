@@ -98,6 +98,7 @@ remove a package, update this file. A `*` marks a directory with its own
 | `internal/audit` | Hash-chained, append-only audit records. |
 | `internal/policy` | Input gates that need no database (secret redaction). |
 | `internal/otelx`, `internal/metrics/telemetry` | OTLP export and Prometheus counters. |
+| `internal/cliutil` | Process lifecycle shared by factoryd and factory-worker: the signal context, failure after startup, and the bounded join of background goroutines. |
 | `internal/buildinfo` | Release version. |
 | `internal/testutil` | Test Postgres (installer, app and operator DSNs) and the Temporal test helper. |
 | `internal/testutil/fakeissuer` | In-process OAuth issuer for tests: serves a JWKS and signs access tokens. |
