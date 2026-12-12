@@ -61,7 +61,7 @@ func wirePublication(cfg config.Config, db *postgres.DB, knowledge *index.Servic
 // openDatabases returns the API pool. The installer pool is closed before
 // this function returns. AKF_MIGRATE_ON_START=0 (cfg.Switches.MigrateOnStart
 // off) leaves migration to kfactory init.
-func openDatabases(ctx context.Context, cfg config.Config, log *slog.Logger) (*postgres.DB, error) {
+func openDatabases(ctx context.Context, cfg config.Config, log *slog.Logger, getenv func(string) string) (*postgres.DB, error) {
 	if cfg.DatabaseURL == "" {
 		return nil, nil
 	}
@@ -77,7 +77,14 @@ func openDatabases(ctx context.Context, cfg config.Config, log *slog.Logger) (*p
 			if err != nil {
 				return nil, fmt.Errorf("open installer database: %w", err)
 			}
-			migrateErr := installer.Migrate(ctx, migrations.Files)
+			var migrateErr error
+			if cfg.Database.Preflight {
+				// The baseline is checked before any migration runs.
+				migrateErr = runtime.RequireDatabasePreflight(ctx, installer, getenv, nil)
+			}
+			if migrateErr == nil {
+				migrateErr = installer.Migrate(ctx, migrations.Files)
+			}
 			if migrateErr == nil {
 				migrateErr = installer.GrantAppRole(ctx, "akf_app")
 			}
@@ -94,6 +101,19 @@ func openDatabases(ctx context.Context, cfg config.Config, log *slog.Logger) (*p
 	if err := app.CheckUnprivileged(ctx); err != nil && !cfg.Dev {
 		app.Close()
 		return nil, fmt.Errorf("check api role: %w", err)
+	}
+	if cfg.Database.Preflight {
+		// AKF_DEV does not relax an explicit preflight. With the dev-only
+		// same-URL migration below the schema is not there yet, so that
+		// combination is refused rather than checked half-way.
+		if migrate && cfg.InstallerDatabaseURL == "" {
+			app.Close()
+			return nil, errors.New("AKF_DB_PREFLIGHT needs AKF_INSTALLER_DATABASE_URL or AKF_MIGRATE_ON_START=0")
+		}
+		if err := runtime.RequireDatabasePreflight(ctx, app, getenv, nil); err != nil {
+			app.Close()
+			return nil, err
+		}
 	}
 	if migrate && cfg.InstallerDatabaseURL == "" && cfg.Dev {
 		// Dev only: migrate through a short-lived installer pool on the same
@@ -282,7 +302,7 @@ func serve(parent context.Context, log *slog.Logger, getenv func(string) string,
 		}
 	}()
 
-	appDB, err := openDatabases(ctx, cfg, log)
+	appDB, err := openDatabases(ctx, cfg, log, getenv)
 	if err != nil {
 		return fail("database", err)
 	}

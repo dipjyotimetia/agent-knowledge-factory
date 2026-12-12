@@ -220,6 +220,13 @@ func work(parent context.Context, log *slog.Logger, getenv func(string) string) 
 	if err := db.CheckUnprivileged(ctx); err != nil && !cfg.Dev {
 		return fail("database role", err)
 	}
+	if cfg.Database.Preflight {
+		// A failed check is configuration, not a slow dependency: the worker
+		// stops instead of retrying.
+		if err := runtime.RequireDatabasePreflight(ctx, db, getenv, nil); err != nil {
+			return fail("database preflight", err)
+		}
+	}
 	knowledge, ranking, err := rankedIndex(cfg, db, getenv)
 	if err != nil {
 		return fail("search configuration", err)

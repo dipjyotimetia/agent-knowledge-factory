@@ -782,6 +782,13 @@ type Database struct {
 	MaxConns            int32         `yaml:"max_conns"`
 	StatementTimeout    time.Duration `yaml:"statement_timeout"`
 	StatementTimeoutSet bool          `yaml:"-"`
+	// Preflight is AKF_DB_PREFLIGHT (file: database.preflight), off unless
+	// set. When on, factoryd and factory-worker check the database baseline
+	// (PostgreSQL 19, pgvector 0.8.7 or later, pg_trgm, the text-search
+	// configuration, the runtime role and row-level security) and refuse to
+	// start on a failure, and kfactory init checks it before and after it
+	// migrates. Hosted profiles turn it on.
+	Preflight bool `yaml:"preflight"`
 }
 
 // HTTP is the factoryd server timeout configuration.
@@ -793,6 +800,7 @@ type HTTP struct {
 type fileDatabase struct {
 	MaxConns         int    `yaml:"max_conns"`
 	StatementTimeout string `yaml:"statement_timeout"`
+	Preflight        string `yaml:"preflight"`
 }
 
 type fileHTTP struct {
@@ -1008,6 +1016,11 @@ func resolveDatabase(file fileDatabase, lookup Lookup) (Database, error) {
 		out.StatementTimeout = d
 		out.StatementTimeoutSet = true
 	}
+	preflight, err := ParseSwitch("AKF_DB_PREFLIGHT", firstNonEmpty(lookup("AKF_DB_PREFLIGHT"), file.Preflight), false)
+	if err != nil {
+		return Database{}, err
+	}
+	out.Preflight = preflight
 	return out, nil
 }
 

@@ -42,7 +42,7 @@ func newRoot() *cobra.Command {
 			}
 		},
 	}
-	root.AddCommand(newVersion(), newInit(), newValidate(), newSearch(), newIndexCmd(), newGaps(), newTraces(), newExperience(), newLearning(), newFeedback(), newSources(), newCurate(), newEval(), newRetain(), newExport(), newAudit(), newPublication(), newKnowledge(), newMetrics(), newImport(), newErasure(), newLegalHold())
+	root.AddCommand(newVersion(), newInit(), newPreflight(), newValidate(), newSearch(), newIndexCmd(), newGaps(), newTraces(), newExperience(), newLearning(), newFeedback(), newSources(), newCurate(), newEval(), newRetain(), newExport(), newAudit(), newPublication(), newKnowledge(), newMetrics(), newImport(), newErasure(), newLegalHold())
 	return root
 }
 
@@ -96,6 +96,13 @@ func newInit() *cobra.Command {
 				return fmt.Errorf("open database: %w", err)
 			}
 			defer db.Close()
+			if cfg.Database.Preflight {
+				// Before migrating: the server version, the extensions the
+				// server offers and the text-search configuration.
+				if err := runtime.RequireDatabasePreflight(ctx, db, os.Getenv, nil); err != nil {
+					return err
+				}
+			}
 			if err := db.Migrate(ctx, migrations.Files); err != nil {
 				return fmt.Errorf("migrate: %w", err)
 			}
@@ -105,6 +112,13 @@ func newInit() *cobra.Command {
 			if cfg.InstallerDatabaseURL != "" {
 				if err := db.GrantAppRole(ctx, "akf_app"); err != nil {
 					return fmt.Errorf("grant app role: %w", err)
+				}
+			}
+			if cfg.Database.Preflight {
+				// After migrating: the extensions are installed and every
+				// migration this build ships is applied unchanged.
+				if err := runtime.RequireDatabasePreflight(ctx, db, os.Getenv, migrations.Files); err != nil {
+					return err
 				}
 			}
 			display := cfg.Workspace.DisplayName

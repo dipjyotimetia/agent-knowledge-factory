@@ -758,3 +758,38 @@ func TestInlineConfigYAML(t *testing.T) {
 		t.Fatalf("file and inline config together: err = %v", err)
 	}
 }
+
+func TestDatabasePreflightSwitch(t *testing.T) {
+	none := func(string) string { return "" }
+	cfg, err := Load("", none)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.Database.Preflight {
+		t.Fatal("preflight must be off by default")
+	}
+	path := filepath.Join(t.TempDir(), "config.yaml")
+	if err := os.WriteFile(path, []byte("database:\n  preflight: true\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if cfg, err = Load(path, none); err != nil || !cfg.Database.Preflight {
+		t.Fatalf("file preflight = %v, %v", cfg.Database.Preflight, err)
+	}
+	// The environment wins over the file.
+	if cfg, err = Load(path, func(key string) string {
+		if key == "AKF_DB_PREFLIGHT" {
+			return "0"
+		}
+		return ""
+	}); err != nil || cfg.Database.Preflight {
+		t.Fatalf("env preflight = %v, %v", cfg.Database.Preflight, err)
+	}
+	if _, err := Load("", func(key string) string {
+		if key == "AKF_DB_PREFLIGHT" {
+			return "maybe"
+		}
+		return ""
+	}); err == nil || !strings.Contains(err.Error(), "AKF_DB_PREFLIGHT") {
+		t.Fatalf("invalid preflight err = %v", err)
+	}
+}
