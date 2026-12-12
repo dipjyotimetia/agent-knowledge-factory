@@ -7,6 +7,7 @@ import (
 	"crypto/x509"
 	"encoding/json"
 	"encoding/pem"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"reflect"
@@ -93,6 +94,37 @@ func TestAppTokenRefusesMissingPermission(t *testing.T) {
 	_, err = source.Token(t.Context())
 	if err == nil || !strings.Contains(err.Error(), "lacks") {
 		t.Fatalf("err = %v", err)
+	}
+}
+
+// A refused token exchange carries its status as a typed error, with the
+// same text as before, and is not an *HTTPError: it is a credential problem,
+// not a refusal of the request the token was for.
+func TestAppTokenRefusalIsTyped(t *testing.T) {
+	key, err := rsa.GenerateKey(rand.Reader, 2048)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pemBytes := pem.EncodeToMemory(&pem.Block{Type: "RSA PRIVATE KEY", Bytes: x509.MarshalPKCS1PrivateKey(key)})
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusForbidden)
+		_, _ = w.Write([]byte(`{"message":"suspended"}`))
+	}))
+	t.Cleanup(srv.Close)
+	source := publish.NewAppToken(publish.AppCredentials{
+		BaseURL: srv.URL, AppID: "123", InstallationID: "99", PrivateKeyPEM: string(pemBytes),
+		Repository: "knowledge", HTTP: srv.Client(),
+	})
+	_, err = source.Token(t.Context())
+	mint, ok := errors.AsType[*publish.InstallationTokenError](err)
+	if !ok || mint.Status != http.StatusForbidden {
+		t.Fatalf("err = %v, want a typed 403", err)
+	}
+	if err.Error() != "github installation token: 403" {
+		t.Fatalf("text = %q", err.Error())
+	}
+	if _, ok := errors.AsType[*publish.HTTPError](err); ok {
+		t.Fatal("a token refusal reads as a forge request refusal")
 	}
 }
 

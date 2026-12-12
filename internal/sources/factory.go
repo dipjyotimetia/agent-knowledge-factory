@@ -45,7 +45,9 @@ func init() {
 	// it fails closed (every upsert is refetched, no static retagging, no
 	// withdrawal on delete). Identity and Resolve must learn its connection
 	// identity and location scheme, or its sources and citations do not
-	// resolve.
+	// resolve. Pinned mode needs its connector to implement
+	// akfsource.PinnedFetcher; without it a pinned source of the provider
+	// fails with akfsource.ErrNoPinnedFetch.
 	mustRegister(ProviderGitHub, buildGitHub)
 	mustRegister(ProviderNotion, buildNotion)
 	mustRegister(ProviderSlack, buildSlack)
@@ -65,6 +67,22 @@ func NewConnector(src config.Source, opts FactoryOptions) (ingestion.SourceConne
 		return nil, fmt.Errorf("unsupported source provider %q", provider)
 	}
 	return akfsource.Build(provider, hostConfig(src, opts))
+}
+
+// NewPinnedFetcher builds the registered connector of a pinned source and
+// returns its pinned-fetch capability. It performs no network call. A
+// provider whose connector has none (SharePoint is tracked only) fails with
+// akfsource.ErrNoPinnedFetch.
+func NewPinnedFetcher(src config.Source, opts FactoryOptions) (akfsource.PinnedFetcher, error) {
+	conn, err := NewConnector(src, opts)
+	if err != nil {
+		return nil, err
+	}
+	fetcher, ok := conn.(akfsource.PinnedFetcher)
+	if !ok {
+		return nil, fmt.Errorf("%w: provider %q", akfsource.ErrNoPinnedFetch, providerName(src.Provider))
+	}
+	return fetcher, nil
 }
 
 func hostConfig(src config.Source, opts FactoryOptions) akfsource.HostConfig {
@@ -87,7 +105,7 @@ func hostConfig(src config.Source, opts FactoryOptions) akfsource.HostConfig {
 func buildGitHub(cfg akfsource.HostConfig) (akfsource.Connector, error) {
 	return github.NewConnector(github.ConnectorConfig{
 		SourceID: cfg.SourceID, Owner: cfg.Owner, Repo: cfg.Repo, PinSHA: cfg.PinSHA, TrackedRef: cfg.TrackedRef,
-		Hosts: cfg.Hosts, BaseURL: cfg.BaseURL, Token: cfg.Token, PathPrefixes: cfg.AllowPaths, ClassByPrefix: cfg.ClassByPrefix,
+		Hosts: cfg.Hosts, BaseURL: cfg.BaseURL, Token: cfg.Token, PathPrefixes: cfg.AllowPaths, Paths: cfg.Paths, ClassByPrefix: cfg.ClassByPrefix,
 		MaxBytes: cfg.MaxBytes, MaxEntries: cfg.MaxEntries, Budget: cfg.Budget, AllowLoopback: cfg.AllowLoopback,
 		Sleep: cfg.Sleep, Now: cfg.Now,
 	}), nil

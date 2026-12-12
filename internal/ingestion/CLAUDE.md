@@ -10,6 +10,9 @@ provider-neutral contract.
 - Connectors read allowlisted content only and never write to the source.
 - Fetched documents and scripts are untrusted bytes. Never execute them.
 - Credentials are references such as `env:NAME`, never literal values.
+- Pinned evidence is read only through the source registry: a connector that
+  supports pinned mode implements `akfsource.PinnedFetcher`. Do not add a
+  provider switch in `internal/workflows`.
 - Tests use `httptest` servers and recorded responses, never the live network.
 
 Test: `go test -count=1 ./internal/ingestion/...` (no database).

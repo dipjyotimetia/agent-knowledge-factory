@@ -11,7 +11,7 @@ import (
 	"maps"
 	"net"
 	"net/http"
-	"strings"
+	"slices"
 	"sync/atomic"
 	"time"
 
@@ -81,21 +81,13 @@ func (a *InvestigationActivities) PrepareInvestigation(ctx context.Context, in i
 			actionableResult = false
 			return a.Store.DeferStaleBase(ctx, lease)
 		}
-		load := a.Steps.FetchEvidence
-		if load == nil {
-			// Static evidence still passes the per-document access check
-			// when it is stored.
-			load = func(context.Context, investigation.SourceCheck) ([]curator.Evidence, []investigation.Skip, error) {
-				return a.Steps.Evidence, nil, nil
-			}
-		}
-		evidence, err := a.Store.Evidence(ctx, in, load)
+		evidence, err := a.Store.Evidence(ctx, in, a.evidenceLoader())
 		if err != nil {
 			return err
 		}
-		steps := a.attemptSteps(in)
-		steps.Evidence = evidence
-		prepared, err := steps.Prepare(ctx, in.GapID)
+		t := a.attempt(in)
+		t.evidence = evidence
+		prepared, err := t.prepare(ctx, in.GapID)
 		if err != nil {
 			return err
 		}
@@ -110,6 +102,18 @@ func (a *InvestigationActivities) PrepareInvestigation(ctx context.Context, in i
 		return a.Store.Finish(ctx, lease, state, reason, prepared.PropID)
 	})
 	return actionableResult, err
+}
+
+// evidenceLoader is the configured fetcher, or the static evidence when there
+// is none. Static evidence still passes the per-document access check when it
+// is stored. It is cloned, so an attempt never holds the configured slice.
+func (a *InvestigationActivities) evidenceLoader() EvidenceLoader {
+	if a.Steps.FetchEvidence != nil {
+		return a.Steps.FetchEvidence
+	}
+	return func(context.Context, investigation.SourceCheck) ([]curator.Evidence, []investigation.Skip, error) {
+		return slices.Clone(a.Steps.Evidence), nil, nil
+	}
 }
 
 // baseAdvanced reports whether the forge's default branch head differs from
@@ -136,19 +140,19 @@ func (a *InvestigationActivities) OpenInvestigation(ctx context.Context, in inve
 		if lease.Done {
 			return nil
 		}
-		steps := a.attemptSteps(in)
-		gap, err := steps.Gaps.Status(ctx, in.WorkspaceID, in.GapID)
+		t := a.attempt(in)
+		gap, err := t.steps.Gaps.Status(ctx, in.WorkspaceID, in.GapID)
 		if err != nil {
 			return err
 		}
-		prepared, err := steps.loadPrepared(ctx, gap)
+		prepared, err := t.loadPrepared(ctx, gap)
 		if err != nil {
 			return err
 		}
 		if prepared.PropID != in.AttemptID || len(prepared.Proposal.Claims) == 0 {
 			return investigation.ErrMismatch
 		}
-		if err := a.ensurePull(ctx, steps, prepared, in); err != nil {
+		if err := a.ensurePull(ctx, t, prepared); err != nil {
 			if errors.Is(err, publish.ErrPRBaseAdvanced) {
 				return a.Store.RequeueStaleBase(ctx, lease)
 			}
@@ -158,7 +162,8 @@ func (a *InvestigationActivities) OpenInvestigation(ctx context.Context, in inve
 	})
 }
 
-func (a *InvestigationActivities) ensurePull(ctx context.Context, steps Steps, prepared Prepared, in investigation.Input) error {
+func (a *InvestigationActivities) ensurePull(ctx context.Context, t *attempt, prepared Prepared) error {
+	steps, in := t.steps, t.in
 	// A reviewer's rejection is final for this proposal: it is never opened,
 	// adopted or mapped again.
 	if declined, err := steps.proposalDeclined(ctx, prepared.PropID); err != nil {
@@ -183,7 +188,7 @@ func (a *InvestigationActivities) ensurePull(ctx context.Context, steps Steps, p
 	if err != nil {
 		return err
 	}
-	note, err := steps.reviewNote(ctx)
+	note, err := t.reviewNote(ctx)
 	if err != nil {
 		return err
 	}
@@ -266,24 +271,25 @@ func (a *InvestigationActivities) ensurePull(ctx context.Context, steps Steps, p
 	return err
 }
 
-func (a *InvestigationActivities) attemptSteps(in investigation.Input) Steps {
-	steps := a.Steps
-	steps.attemptID = in.AttemptID
-	steps.attemptIn = in
+// attempt builds the state of one investigation attempt over the shared
+// steps. Each call returns a new value, so two activity calls never share
+// per-attempt state.
+func (a *InvestigationActivities) attempt(in investigation.Input) *attempt {
+	t := &attempt{steps: &a.Steps, in: in, agentic: a.Steps.Agentic}
 	if a.Agentic != nil {
 		agentic := *a.Agentic
 		agentic.Store = a.Store
-		steps.Agentic = &agentic
+		t.agentic = &agentic
 	}
-	steps.loadCorpus = func(ctx context.Context) (string, map[string]string, error) {
+	t.loadCorpus = func(ctx context.Context) (string, map[string]string, error) {
 		sha, err := a.Store.BaseSHA(ctx, in)
 		if err != nil {
 			return "", nil, err
 		}
-		files, err := steps.Publication.Forge.Tree(ctx, sha)
+		files, err := a.Steps.Publication.Forge.Tree(ctx, sha)
 		return sha, files, err
 	}
-	steps.attemptFeedback = func(ctx context.Context) ([]string, error) {
+	t.selectFeedback = func(ctx context.Context) ([]string, error) {
 		feedback, err := a.Store.Feedback(ctx, in)
 		if err != nil {
 			return nil, err
@@ -294,8 +300,8 @@ func (a *InvestigationActivities) attemptSteps(in investigation.Input) Steps {
 		}
 		return append(feedback, traces.HumanAsks(doc)...), nil
 	}
-	steps.attemptFeedbackIDs = func(ctx context.Context) ([]string, error) { return a.Store.FeedbackIDs(ctx, in) }
-	return steps
+	t.feedbackIDs = func(ctx context.Context) ([]string, error) { return a.Store.FeedbackIDs(ctx, in) }
+	return t
 }
 
 // allow refuses a workspace other than the one this worker is bound to. Every
@@ -493,13 +499,13 @@ func safeActivityError(ctx context.Context, err error) error {
 }
 
 // permissionDenied reports whether err is an HTTP 403 refusal from the forge,
-// the model provider or a source. Typed errors are read by status; source
-// connectors report 401 and 403 as ingestion.ErrUnauthorized. Producers in
-// internal/publish that only format the status into their message (the
-// GitHub App installation token and branch-protection reads) are still
-// matched by text until they expose a typed status. Embedding failures expose
-// embeddings.StatusError and never reach here as text: retrieval reports
-// them as a VectorError.
+// the model provider or a source. Every producer exposes a typed status:
+// curator.ProviderError for the model provider, *publish.HTTPError for forge
+// calls (branch-protection reads included), *publish.InstallationTokenError
+// for the GitHub App token exchange, and ingestion.ErrUnauthorized for a
+// source's 401 or 403. Embedding failures expose embeddings.StatusError and
+// never reach here: retrieval reports them as a VectorError. Error text is
+// never parsed.
 func permissionDenied(err error) bool {
 	if provider, ok := errors.AsType[curator.ProviderError](err); ok {
 		return provider.ProviderStatus() == http.StatusForbidden
@@ -509,11 +515,10 @@ func permissionDenied(err error) bool {
 		// problem, not a verdict on the request.
 		return forge.Status == http.StatusForbidden || forge.Status == http.StatusUnauthorized
 	}
-	if errors.Is(err, ingestion.ErrUnauthorized) {
-		return true
+	if mint, ok := errors.AsType[*publish.InstallationTokenError](err); ok {
+		return mint.Status == http.StatusForbidden
 	}
-	msg := err.Error()
-	return strings.Contains(msg, "status 403") || strings.HasSuffix(msg, ": 403")
+	return errors.Is(err, ingestion.ErrUnauthorized)
 }
 
 // CancelInvestigation records that the attempt's workflow was cancelled.
@@ -793,12 +798,12 @@ func (a *InvestigationActivities) captureMerged(ctx context.Context, in investig
 	if store == nil || store.DB == nil || proposalID == "" {
 		return nil
 	}
-	steps := a.attemptSteps(in)
-	gap, err := steps.Gaps.Status(ctx, in.WorkspaceID, in.GapID)
+	t := a.attempt(in)
+	gap, err := t.steps.Gaps.Status(ctx, in.WorkspaceID, in.GapID)
 	if err != nil {
 		return err
 	}
-	prepared, err := steps.loadPrepared(ctx, gap)
+	prepared, err := t.loadPrepared(ctx, gap)
 	if err != nil {
 		return err
 	}
@@ -810,7 +815,7 @@ func (a *InvestigationActivities) captureMerged(ctx context.Context, in investig
 	if base == "" {
 		base = prepared.BaseSHA
 	}
-	if _, err := captureReview(ctx, store, steps.Publication.Forge, in.WorkspaceID, proposalID, edits,
+	if _, err := captureReview(ctx, store, t.steps.Publication.Forge, in.WorkspaceID, proposalID, edits,
 		reviewedPR{Number: status.Number, BaseSHA: base, HeadSHA: status.HeadSHA, MergeSHA: status.MergeSHA}, a.Steps.ReviewAttribution); err != nil {
 		return err
 	}

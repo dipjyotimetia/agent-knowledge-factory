@@ -12,6 +12,7 @@ import (
 
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/ingestion"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/ingestion/slack"
+	"github.com/dipjyotimetia/agent-knowledge-factory/sdk/go/akfsource"
 )
 
 func TestFetchPinsARecordedMessage(t *testing.T) {
@@ -26,28 +27,45 @@ func TestFetchPinsARecordedMessage(t *testing.T) {
 	}))
 	defer srv.Close()
 	host := strings.TrimPrefix(strings.TrimPrefix(srv.URL, "https://"), "http://")
-	msg, err := slack.FetchWith(t.Context(), slack.Options{BaseURL: srv.URL, Token: "token", Hosts: []string{host}, AllowLoopback: true}, "C1", "1700000000.000100")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if msg.Revision != "1700000000.000100" || !strings.Contains(msg.Text, "eventId") || msg.Text != "Use eventId in the header" {
+	msg := fetchPinned(t, srv.URL, host)
+	if msg.Version != "1700000000.000100" || msg.ID != "chat" || msg.Location != "slack://C1/1700000000.000100" ||
+		string(msg.Content) != "Use eventId in the header" || msg.Classification != "secondary" || msg.Digest != ingestion.DigestOf(msg.Content) {
 		t.Fatalf("message = %+v", msg)
 	}
 }
 
-func TestFetchWithUsesTheEditedVersionAndRawBody(t *testing.T) {
+func TestFetchPinnedUsesTheEditedVersionAndRawBody(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		_, _ = w.Write([]byte(`{"ok":true,"messages":[{"type":"message","user":"U1","text":"v2 text","ts":"1700000000.000100","edited":{"ts":"1700000500.000200"}}]}`))
 	}))
 	defer srv.Close()
 	host := strings.TrimPrefix(strings.TrimPrefix(srv.URL, "https://"), "http://")
-	msg, err := slack.FetchWith(t.Context(), slack.Options{BaseURL: srv.URL, Token: "token", Hosts: []string{host}, AllowLoopback: true}, "C1", "1700000000.000100")
+	msg := fetchPinned(t, srv.URL, host)
+	if msg.Version != "1700000500.000200" || msg.Location != "slack://C1/1700000000.000100" || string(msg.Content) != "v2 text" {
+		t.Fatalf("message = %+v", msg)
+	}
+}
+
+// fetchPinned reads message 1700000000.000100 of channel C1 as a pinned
+// source would.
+func fetchPinned(t *testing.T, base, host string) akfsource.Pinned {
+	t.Helper()
+	conn, err := slack.NewConnector(slack.ConnectorConfig{SourceID: "chat", BaseURL: base, Token: "token", Hosts: []string{host}, Channel: "C1",
+		Messages: []string{"1700000000.000100"}, AllowLoopback: true})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if msg.Revision != "1700000500.000200" || msg.TS != "1700000000.000100" || msg.Text != "v2 text" {
-		t.Fatalf("message = %+v", msg)
+	if conn.PinnedRequests() != 1 {
+		t.Fatalf("planned %d requests", conn.PinnedRequests())
 	}
+	got, err := conn.FetchPinned(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 1 {
+		t.Fatalf("pinned %d messages", len(got))
+	}
+	return got[0]
 }
 
 func TestDiscoverReadsPaginatedThreadReplies(t *testing.T) {
