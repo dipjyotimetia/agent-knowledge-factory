@@ -67,3 +67,50 @@ func TestVerifyNoBypass(t *testing.T) {
 		})
 	}
 }
+
+// A ruleset, branch-rules or CODEOWNERS read the forge refuses keeps its
+// text and its ErrUnprotected cause, and also carries the typed status.
+func TestProtectionReadStatusIsTyped(t *testing.T) {
+	rules := []map[string]any{
+		{"type": "pull_request", "ruleset_id": 7, "parameters": map[string]any{"required_approving_review_count": 0, "require_code_owner_review": true}},
+		{"type": "non_fast_forward", "ruleset_id": 7},
+		{"type": "required_status_checks", "ruleset_id": 7, "parameters": map[string]any{"required_status_checks": []map[string]any{{"context": "ci"}}}},
+	}
+	cases := []struct {
+		name, refuse, text string
+		policy             RulesPolicy
+	}{
+		{"branch rules", "/rules/branches/main", "branch ruleset does not block the app: branch rules status 403", RulesPolicy{}},
+		{"ruleset", "/rulesets/7", "branch ruleset does not block the app: ruleset 7 status 403", RulesPolicy{AutoMergeNonSkill: true}},
+		{"codeowners", "/contents/CODEOWNERS", "branch ruleset does not block the app: CODEOWNERS status 403", RulesPolicy{AutoMergeNonSkill: true}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				switch {
+				case strings.HasSuffix(r.URL.Path, tc.refuse):
+					w.WriteHeader(http.StatusForbidden)
+				case strings.HasSuffix(r.URL.Path, "/rules/branches/main"):
+					_ = json.NewEncoder(w).Encode(rules)
+				case strings.HasSuffix(r.URL.Path, "/rulesets/7"):
+					_ = json.NewEncoder(w).Encode(map[string]any{"current_user_can_bypass": "never"})
+				default:
+					http.NotFound(w, r)
+				}
+			}))
+			t.Cleanup(srv.Close)
+			gh := &GitHub{BaseURL: srv.URL, Owner: "acme", Repo: "knowledge", Token: "token", HTTP: srv.Client()}
+			err := gh.VerifyPublicationRules(t.Context(), tc.policy)
+			if !errors.Is(err, ErrUnprotected) {
+				t.Fatalf("err = %v", err)
+			}
+			if err.Error() != tc.text {
+				t.Fatalf("text = %q, want %q", err.Error(), tc.text)
+			}
+			status, ok := errors.AsType[*HTTPError](err)
+			if !ok || status.Status != http.StatusForbidden || status.Method != http.MethodGet {
+				t.Fatalf("typed status = %+v %v", status, ok)
+			}
+		})
+	}
+}

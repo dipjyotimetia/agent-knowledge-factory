@@ -23,7 +23,7 @@ import (
 // any work: a looping caller gets 429 with Retry-After, another peer is
 // unaffected.
 func TestWebhookRoutesAreThrottledPerPeer(t *testing.T) {
-	srv := api.New(nil, nil, nil, nil)
+	srv := api.New(api.Deps{})
 	handler := srv.Handler()
 	for _, path := range []string{"/v1/github/webhook", "/v1/sources/src/events"} {
 		var limited *httptest.ResponseRecorder
@@ -56,8 +56,9 @@ func TestWebhookRoutesAreThrottledPerPeer(t *testing.T) {
 // client cannot escape its bucket by prepending addresses, and IPv6 senders
 // share a /64 bucket.
 func TestWebhookThrottleBehindTrustedProxy(t *testing.T) {
-	srv := api.New(nil, nil, nil, nil)
-	srv.SetTrustedProxies([]netip.Prefix{netip.MustParsePrefix("10.0.0.0/8")})
+	srv := api.New(api.Deps{
+		TrustedProxies: []netip.Prefix{netip.MustParsePrefix("10.0.0.0/8")},
+	})
 	handler := srv.Handler()
 	send := func(remote string, forwarded ...string) int {
 		req := httptest.NewRequest(http.MethodPost, "/v1/github/webhook", strings.NewReader("{}"))
@@ -109,8 +110,9 @@ func (c *countingDB) WithWorkspace(context.Context, string, func(context.Context
 // before any database transaction.
 func TestSourceWebhookRefusesMalformedSignatureWithoutTheDatabase(t *testing.T) {
 	db := &countingDB{}
-	srv := api.New(nil, nil, nil, nil)
-	srv.SourceEvents = &sources.WebhookIngest{DB: db}
+	srv := api.New(api.Deps{
+		SourceEvents: &sources.WebhookIngest{DB: db},
+	})
 	handler := srv.Handler()
 	now := strconv.FormatInt(time.Now().Unix(), 10)
 	for _, sig := range []string{"", "sha256=zz", "sha1=" + strings.Repeat("a", 64), "sha256=" + strings.Repeat("A", 64)} {
@@ -131,8 +133,9 @@ func TestSourceWebhookRefusesMalformedSignatureWithoutTheDatabase(t *testing.T) 
 
 // An oversized webhook body answers 413 payload_too_large on both routes.
 func TestWebhookOversizedBodyIs413(t *testing.T) {
-	srv := api.New(nil, nil, nil, nil)
-	srv.WebhookSecret = "secret"
+	srv := api.New(api.Deps{
+		WebhookSecret: "secret",
+	})
 	handler := srv.Handler()
 	for path, size := range map[string]int{"/v1/github/webhook": 1<<20 + 1, "/v1/sources/src/events": 64<<10 + 1} {
 		req := httptest.NewRequest(http.MethodPost, path, strings.NewReader(strings.Repeat("a", size)))
@@ -149,8 +152,9 @@ func TestWebhookOversizedBodyIs413(t *testing.T) {
 // slots: a delivery is refused on its signature while more than
 // webhookInFlight bodies are still being read.
 func TestGitHubWebhookSlowSendersDoNotStarveRoute(t *testing.T) {
-	srv := api.New(nil, nil, nil, nil)
-	srv.WebhookSecret = "secret"
+	srv := api.New(api.Deps{
+		WebhookSecret: "secret",
+	})
 	handler := srv.Handler()
 	var wg sync.WaitGroup
 	writers := make([]*io.PipeWriter, 0, 12)
@@ -180,7 +184,7 @@ func TestGitHubWebhookSlowSendersDoNotStarveRoute(t *testing.T) {
 
 // The source route caps one peer's requests in flight before the body read.
 func TestSourceWebhookPerPeerInFlight(t *testing.T) {
-	srv := api.New(nil, nil, nil, nil)
+	srv := api.New(api.Deps{})
 	handler := srv.Handler()
 	var wg sync.WaitGroup
 	writers := make([]*io.PipeWriter, 0, 4)

@@ -26,7 +26,7 @@ type gapRig struct {
 	t       *testing.T
 	ws      string
 	handler http.Handler
-	srv     *api.Server
+	deps    api.Deps
 }
 
 func newGapRig(t *testing.T) *gapRig {
@@ -45,11 +45,23 @@ func newGapRig(t *testing.T) *gapRig {
 	if err != nil {
 		t.Fatal(err)
 	}
-	srv := api.New(nil, app, app, az)
-	srv.GapIntake = gaps.NewService(app)
-	srv.Gaps = srv.GapIntake
-	srv.ReviewWorkspace = ws
-	return &gapRig{t: t, ws: ws, handler: srv.Handler(), srv: srv}
+	intake := gaps.NewService(app)
+	deps := api.Deps{
+		Ready:           app,
+		Workspaces:      app,
+		Authn:           az,
+		GapIntake:       intake,
+		Gaps:            intake,
+		ReviewWorkspace: ws,
+	}
+	return &gapRig{t: t, ws: ws, handler: api.New(deps).Handler(), deps: deps}
+}
+
+// withStart serves the rig's routes from a new server whose StartGap is
+// start.
+func (g *gapRig) withStart(start func(context.Context, string) error) {
+	g.deps.StartGap = start
+	g.handler = api.New(g.deps).Handler()
 }
 
 func (g *gapRig) do(token, method, path string, body any) *httptest.ResponseRecorder {
@@ -183,16 +195,14 @@ func TestGapValidationNamesTheField(t *testing.T) {
 // retryable 503 that names the gap, and a retry returns the same gap.
 func TestStoredGapWithoutInvestigationNamesTheGap(t *testing.T) {
 	g := newGapRig(t)
-	g.srv.StartGap = func(context.Context, string) error { return errors.New("queue down") }
-	g.handler = g.srv.Handler()
+	g.withStart(func(context.Context, string) error { return errors.New("queue down") })
 	got := g.do("alice", http.MethodPost, "/v1/gaps", g.report("queued"))
 	var body map[string]string
 	decodeInto(t, got, &body)
 	if got.Code != http.StatusServiceUnavailable || body["code"] != "investigation_unavailable" || body["gap_id"] == "" || got.Header().Get("Retry-After") == "" {
 		t.Fatalf("queue failure: %d %s", got.Code, got.Body)
 	}
-	g.srv.StartGap = func(context.Context, string) error { return nil }
-	g.handler = g.srv.Handler()
+	g.withStart(func(context.Context, string) error { return nil })
 	var again domain.Gap
 	decodeInto(t, g.do("alice", http.MethodPost, "/v1/gaps", g.report("queued")), &again)
 	if again.ID != body["gap_id"] {
@@ -258,9 +268,11 @@ func TestUnmatchedRoutesAndTimeoutAreJSON(t *testing.T) {
 		t.Fatalf("unauthenticated unknown route: %d", got.Code)
 	}
 	az, _ := auth.New([]config.Token{{Token: "slow", WorkspaceID: "ws", Role: auth.RoleAgent, ActorID: "a"}})
-	srv := api.New(nil, nil, nil, az)
-	srv.SetRetrieval(blockingRetrieval{})
-	srv.SetRequestTimeout(20 * time.Millisecond)
+	srv := api.New(api.Deps{
+		Authn:          az,
+		Retrieval:      blockingRetrieval{},
+		RequestTimeout: 20 * time.Millisecond,
+	})
 	req := httptest.NewRequest(http.MethodGet, "/v1/search?q=x", nil)
 	req.Header.Set("Authorization", "Bearer slow")
 	timed := httptest.NewRecorder()

@@ -134,13 +134,19 @@ func newRigWith(t *testing.T, experienceOn bool) *rig {
 	if err != nil {
 		t.Fatal(err)
 	}
-	rest := api.New(log, app, app, authn)
-	rest.SetKnowledge(r.svc.Published())
-	rest.SetRetrieval(public)
-	rest.GapIntake = gaps.NewService(app)
-	rest.Gaps = rest.GapIntake
-	rest.Feedback = &feedback.Store{DB: app}
-	rest.Experience = expSvc
+	intake := gaps.NewService(app)
+	rest := api.New(api.Deps{
+		Logger:     log,
+		Ready:      app,
+		Workspaces: app,
+		Authn:      authn,
+		Knowledge:  r.svc.Published(),
+		Retrieval:  public,
+		GapIntake:  intake,
+		Gaps:       intake,
+		Feedback:   &feedback.Store{DB: app},
+		Experience: expSvc,
+	})
 	mux := http.NewServeMux()
 	mux.Handle("/mcp", r.remote.Handler())
 	mux.Handle("/", rest.Handler())

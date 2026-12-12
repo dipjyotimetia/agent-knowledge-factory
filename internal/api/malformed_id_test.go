@@ -48,16 +48,21 @@ func TestMalformedIDOnEveryIDRouteIsNotAServerError(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	srv := api.New(slog.New(slog.DiscardHandler), nil, app, az)
-	srv.GapIntake = gaps.NewService(app)
-	srv.Gaps = srv.GapIntake
-	srv.ReviewWorkspace = ws
+	intake := gaps.NewService(app)
 	signals := &signalRecorder{}
-	srv.Reviews = signals
-	srv.Feedback = &feedback.Store{DB: app}
-	srv.Experience = experience.NewService(app, config.Experience{Enabled: true})
-	srv.Learning = discovery.New(app, ws, config.Learning{DiscoveryEnabled: true})
-	srv.Replay = &replay.Store{DB: app, Workspace: ws}
+	srv := api.New(api.Deps{
+		Logger:          slog.New(slog.DiscardHandler),
+		Workspaces:      app,
+		Authn:           az,
+		GapIntake:       intake,
+		Gaps:            intake,
+		ReviewWorkspace: ws,
+		Reviews:         signals,
+		Feedback:        &feedback.Store{DB: app},
+		Experience:      experience.NewService(app, config.Experience{Enabled: true}),
+		Learning:        discovery.New(app, ws, config.Learning{DiscoveryEnabled: true}),
+		Replay:          &replay.Store{DB: app, Workspace: ws},
+	})
 	handler := srv.Handler()
 
 	bad := []string{"not-a-uuid", "00000000-0000-0000-0000-00000000000g", "'; DROP TABLE gaps; --", "%00", "é"}

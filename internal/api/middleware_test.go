@@ -19,7 +19,9 @@ func TestRequestIDRouteAndErrorBody(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	srv := New(nil, nil, nil, authn)
+	srv := New(Deps{
+		Authn: authn,
+	})
 	log := slog.New(slog.NewTextHandler(io.Discard, nil))
 	handler := Observe(log, srv.Handler())
 

@@ -39,7 +39,7 @@ func (g *GitHub) verifyCodeOwners(ctx context.Context) error {
 			continue
 		}
 		if status != http.StatusOK {
-			return fmt.Errorf("%w: CODEOWNERS status %d", ErrUnprotected, status)
+			return withStatus(fmt.Errorf("%w: CODEOWNERS status %d", ErrUnprotected, status), http.MethodGet, status)
 		}
 		text, found = body, true
 		break

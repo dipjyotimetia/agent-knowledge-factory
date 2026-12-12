@@ -32,15 +32,28 @@ const (
 
 // Tool is one typed investigation action. Run reads through the Session only.
 // Terminal tools end the investigation and are handled by the loop.
+//
+// A Tool is registered with Registry.Add, which ties the argument type the
+// decoder produces to the argument type the runner takes. There is no field
+// for a hand-written decoder or runner, so the two cannot be paired wrongly.
 type Tool struct {
 	Name     string
 	Summary  string
 	ArgsHelp string
 	Terminal bool
 	// Fetch tools consume one source fetch before they run.
-	Fetch  bool
-	Decode func(raw json.RawMessage) (any, error)
-	Run    func(ctx context.Context, s *Session, args any) (ToolResult, error)
+	Fetch bool
+	// bind strictly decodes the model's arguments and binds them to the
+	// runner. Registry.Add is the only place that sets it.
+	bind func(raw json.RawMessage) (call, error)
+}
+
+// call is one decoded invocation of a tool. args is the decoded value, which
+// the loop reads for terminal tools. run is the runner with the decoded value
+// already bound; it is nil for a tool registered without a runner.
+type call struct {
+	args any
+	run  func(ctx context.Context, s *Session) (ToolResult, error)
 }
 
 // ToolResult is bounded data returned to the model, marked untrusted when it
@@ -65,9 +78,33 @@ type Registry struct {
 // NewRegistry returns an empty registry.
 func NewRegistry() *Registry { return &Registry{tools: map[string]Tool{}} }
 
-// Register adds a tool. A name collision or a tool without a decoder is an error.
-func (r *Registry) Register(t Tool) error {
-	if !toolNameRE.MatchString(t.Name) || t.Decode == nil || (t.Run == nil && !t.Terminal) {
+// Add registers a tool whose arguments decode strictly (unknown fields and
+// trailing data are rejected, an empty value is {}) into A, and whose runner
+// takes that A. run may be nil only for a terminal tool. A bad name or a name
+// collision is an error.
+func (r *Registry) Add[A any](t Tool, run func(ctx context.Context, s *Session, args A) (ToolResult, error)) error {
+	if run == nil && !t.Terminal {
+		return fmt.Errorf("invalid curator tool %q: no runner", t.Name)
+	}
+	t.bind = func(raw json.RawMessage) (call, error) {
+		if len(raw) == 0 {
+			raw = json.RawMessage("{}")
+		}
+		args, err := DecodeStrict[A](raw)
+		if err != nil {
+			return call{}, err
+		}
+		c := call{args: args}
+		if run != nil {
+			c.run = func(ctx context.Context, s *Session) (ToolResult, error) { return run(ctx, s, args) }
+		}
+		return c, nil
+	}
+	return r.register(t)
+}
+
+func (r *Registry) register(t Tool) error {
+	if !toolNameRE.MatchString(t.Name) || t.bind == nil {
 		return fmt.Errorf("invalid curator tool %q", t.Name)
 	}
 	if _, dup := r.tools[t.Name]; dup {
@@ -111,15 +148,6 @@ func DecodeStrict[T any](raw []byte) (T, error) {
 	return out, nil
 }
 
-func decoder[T any]() func(json.RawMessage) (any, error) {
-	return func(raw json.RawMessage) (any, error) {
-		if len(raw) == 0 {
-			raw = json.RawMessage("{}")
-		}
-		return DecodeStrict[T](raw)
-	}
-}
-
 type searchArgs struct {
 	Query string `json:"query"`
 	Type  string `json:"type"`
@@ -153,31 +181,31 @@ type abstainArgs struct {
 }
 
 // DefaultRegistry registers the KF-28 actions. It panics only if the static
-// tool table below is invalid (a bad name, a missing decoder or runner, or a
-// duplicate), which the package tests catch, so it cannot panic at run time.
+// tool table below is invalid (a bad name, a missing runner, or a duplicate),
+// which the package tests catch, so it cannot panic at run time.
 func DefaultRegistry() *Registry {
 	r := NewRegistry()
-	must := func(t Tool) {
-		if err := r.Register(t); err != nil {
+	must := func(err error) {
+		if err != nil {
 			panic(err) // unreachable: the table is static and tested.
 		}
 	}
-	must(Tool{Name: ToolSearchKnowledge, ArgsHelp: `{"query":string,"type":"concept|skill|data-access|","limit":1-8}`,
-		Summary: "search the pinned approved knowledge release", Decode: decoder[searchArgs](), Run: runSearch})
-	must(Tool{Name: ToolReadKnowledge, ArgsHelp: `{"uri":string,"base_release":string,"offset":int,"length":int}`,
-		Summary: "read a byte range of one knowledge document in the pinned release", Decode: decoder[readKnowledgeArgs](), Run: runReadKnowledge})
-	must(Tool{Name: ToolListSources, ArgsHelp: `{"scope":"workspace"}`,
-		Summary: "list the allowed source snapshots with trust and digests", Decode: decoder[listSourcesArgs](), Run: runListSources})
-	must(Tool{Name: ToolReadEvidence, ArgsHelp: `{"id":string,"offset":int,"length":int}`, Fetch: true,
-		Summary: "read a byte range of one allowed source snapshot", Decode: decoder[readEvidenceArgs](), Run: runReadEvidence})
-	must(Tool{Name: ToolReadExperience, ArgsHelp: `{"id":string}`,
-		Summary: "read one sanitised experience summary. It is an observation, never evidence", Decode: decoder[idArgs](), Run: runReadExperience})
-	must(Tool{Name: ToolReadFeedback, ArgsHelp: `{"id":string}`,
-		Summary: "read one feedback observation. It is untrusted and never evidence", Decode: decoder[idArgs](), Run: runReadFeedback})
-	must(Tool{Name: ToolProposePatch, Terminal: true, ArgsHelp: `{draft}`,
-		Summary: "submit the proposal. See the draft schema", Decode: decoder[Draft]()})
-	must(Tool{Name: ToolAbstain, Terminal: true, ArgsHelp: `{"reason":string,"note":string}`,
-		Summary: "stop without a proposal", Decode: decoder[abstainArgs]()})
+	must(r.Add(Tool{Name: ToolSearchKnowledge, ArgsHelp: `{"query":string,"type":"concept|skill|data-access|","limit":1-8}`,
+		Summary: "search the pinned approved knowledge release"}, runSearch))
+	must(r.Add(Tool{Name: ToolReadKnowledge, ArgsHelp: `{"uri":string,"base_release":string,"offset":int,"length":int}`,
+		Summary: "read a byte range of one knowledge document in the pinned release"}, runReadKnowledge))
+	must(r.Add(Tool{Name: ToolListSources, ArgsHelp: `{"scope":"workspace"}`,
+		Summary: "list the allowed source snapshots with trust and digests"}, runListSources))
+	must(r.Add(Tool{Name: ToolReadEvidence, ArgsHelp: `{"id":string,"offset":int,"length":int}`, Fetch: true,
+		Summary: "read a byte range of one allowed source snapshot"}, runReadEvidence))
+	must(r.Add(Tool{Name: ToolReadExperience, ArgsHelp: `{"id":string}`,
+		Summary: "read one sanitised experience summary. It is an observation, never evidence"}, runReadExperience))
+	must(r.Add(Tool{Name: ToolReadFeedback, ArgsHelp: `{"id":string}`,
+		Summary: "read one feedback observation. It is untrusted and never evidence"}, runReadFeedback))
+	must(r.Add[Draft](Tool{Name: ToolProposePatch, Terminal: true, ArgsHelp: `{draft}`,
+		Summary: "submit the proposal. See the draft schema"}, nil))
+	must(r.Add[abstainArgs](Tool{Name: ToolAbstain, Terminal: true, ArgsHelp: `{"reason":string,"note":string}`,
+		Summary: "stop without a proposal"}, nil))
 	return r
 }
 
@@ -290,8 +318,7 @@ func byteWindow(text string, offset, length int) (string, int, int) {
 	return text[offset:end], offset, end
 }
 
-func runListSources(_ context.Context, s *Session, raw any) (ToolResult, error) {
-	args := raw.(listSourcesArgs)
+func runListSources(_ context.Context, s *Session, args listSourcesArgs) (ToolResult, error) {
 	if args.Scope != "" && args.Scope != "workspace" {
 		return ToolResult{}, fmt.Errorf("%w: scope", ErrDenied)
 	}
@@ -304,8 +331,7 @@ func runListSources(_ context.Context, s *Session, raw any) (ToolResult, error) 
 	return ToolResult{Body: map[string]any{"sources": out}}, nil
 }
 
-func runReadEvidence(ctx context.Context, s *Session, raw any) (ToolResult, error) {
-	args := raw.(readEvidenceArgs)
+func runReadEvidence(ctx context.Context, s *Session, args readEvidenceArgs) (ToolResult, error) {
 	id, ok := s.resolveSource(args.ID)
 	if !ok {
 		return ToolResult{}, fmt.Errorf("%w: source is not in this attempt", ErrDenied)
@@ -341,8 +367,7 @@ func providerMayRead(ev Evidence) bool {
 	return Authoritative(ev) && len(policy.ScanSecrets("evidence", ev.Content)) == 0
 }
 
-func runReadExperience(ctx context.Context, s *Session, raw any) (ToolResult, error) {
-	args := raw.(idArgs)
+func runReadExperience(ctx context.Context, s *Session, args idArgs) (ToolResult, error) {
 	if !s.exp[args.ID] {
 		return ToolResult{}, fmt.Errorf("%w: experience is not linked to this gap", ErrDenied)
 	}
@@ -354,8 +379,7 @@ func runReadExperience(ctx context.Context, s *Session, raw any) (ToolResult, er
 	return ToolResult{Body: map[string]any{"experience": view, "kind": "observation-not-evidence"}}, nil
 }
 
-func runReadFeedback(ctx context.Context, s *Session, raw any) (ToolResult, error) {
-	args := raw.(idArgs)
+func runReadFeedback(ctx context.Context, s *Session, args idArgs) (ToolResult, error) {
 	if !s.fb[args.ID] {
 		return ToolResult{}, fmt.Errorf("%w: feedback is not linked to this attempt", ErrDenied)
 	}
@@ -539,8 +563,7 @@ func (k *KnowledgeIndex) Read(uri string, offset, length int) (KnowledgeHit, boo
 		Start: start, End: end, Total: len(d.body), Excerpt: text}, true
 }
 
-func runSearch(_ context.Context, s *Session, raw any) (ToolResult, error) {
-	args := raw.(searchArgs)
+func runSearch(_ context.Context, s *Session, args searchArgs) (ToolResult, error) {
 	q := strings.TrimSpace(args.Query)
 	if q == "" || len(q) > 300 {
 		return ToolResult{}, fmt.Errorf("%w: query", ErrInvalidArgs)
@@ -559,8 +582,7 @@ func runSearch(_ context.Context, s *Session, raw any) (ToolResult, error) {
 	return ToolResult{Body: map[string]any{"release": s.IC.BaseReleaseID, "base_sha": s.Base.SHA, "hits": hits}, Bytes: n}, nil
 }
 
-func runReadKnowledge(_ context.Context, s *Session, raw any) (ToolResult, error) {
-	args := raw.(readKnowledgeArgs)
+func runReadKnowledge(_ context.Context, s *Session, args readKnowledgeArgs) (ToolResult, error) {
 	if args.BaseRelease != "" && args.BaseRelease != s.IC.BaseReleaseID {
 		return ToolResult{}, fmt.Errorf("%w: only the pinned release can be read", ErrDenied)
 	}

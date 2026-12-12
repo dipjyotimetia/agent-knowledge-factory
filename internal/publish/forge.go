@@ -68,12 +68,12 @@ func (g *GitHub) Resolve(ctx context.Context) (Identity, string, error) {
 	if err != nil {
 		return Identity{}, "", err
 	}
-	repo, err := g.getJSON(ctx, http.MethodGet, g.repoPath(""), nil)
+	repo, err := getJSON[ghRepo](ctx, g, g.repoPath(""))
 	if err != nil {
 		return Identity{}, "", err
 	}
-	name, _ := repo["full_name"].(string)
-	if !strings.EqualFold(name, g.Owner+"/"+g.Repo) || repo["default_branch"] != branch || g.Installation == "" {
+	name := repo.FullName
+	if !strings.EqualFold(name, g.Owner+"/"+g.Repo) || repo.DefaultBranch != branch || g.Installation == "" {
 		return Identity{}, "", errors.New("forge repository, default branch or installation mismatch")
 	}
 	// An installation token is scoped to the configured installation. Verify
@@ -81,7 +81,7 @@ func (g *GitHub) Resolve(ctx context.Context) (Identity, string, error) {
 	if g.Tokens == nil {
 		return Identity{}, "", errors.New("forge identity requires a configured GitHub App")
 	}
-	if err := g.verifyInstallationRepository(ctx, name, repo["id"]); err != nil {
+	if err := g.verifyInstallationRepository(ctx, name, repo.ID); err != nil {
 		return Identity{}, "", err
 	}
 	head, err := g.DefaultHead(ctx)
@@ -94,22 +94,21 @@ func (g *GitHub) Resolve(ctx context.Context) (Identity, string, error) {
 	return Identity{Repository: strings.ToLower(name), Installation: g.Installation, Branch: branch}, head, nil
 }
 
-func (g *GitHub) verifyInstallationRepository(ctx context.Context, name string, id any) error {
-	if _, ok := id.(float64); !ok {
+func (g *GitHub) verifyInstallationRepository(ctx context.Context, name string, id *int64) error {
+	if id == nil {
 		return errors.New("invalid forge repository ID")
 	}
 	for page := 1; page <= 20; page++ {
-		data, err := g.getJSON(ctx, http.MethodGet, fmt.Sprintf("/installation/repositories?per_page=100&page=%d", page), nil)
+		data, err := getJSON[ghInstallationRepos](ctx, g, fmt.Sprintf("/installation/repositories?per_page=100&page=%d", page))
 		if err != nil {
 			return err
 		}
-		repositories, ok := data["repositories"].([]any)
-		if !ok {
+		repositories := data.Repositories
+		if repositories == nil {
 			return errors.New("invalid installation repository list")
 		}
-		for _, value := range repositories {
-			repo, ok := value.(map[string]any)
-			if ok && repo["id"] == id && repo["full_name"] == name {
+		for _, repo := range repositories {
+			if repo.ID != nil && *repo.ID == *id && repo.FullName == name {
 				return nil
 			}
 		}
@@ -122,7 +121,7 @@ func (g *GitHub) verifyInstallationRepository(ctx context.Context, name string, 
 
 // PullRequest reads one pull request.
 func (g *GitHub) PullRequest(ctx context.Context, number int) (PullRequest, error) {
-	item, err := g.getJSON(ctx, http.MethodGet, g.repoPath(fmt.Sprintf("/pulls/%d", number)), nil)
+	item, err := getJSON[ghPull](ctx, g, g.repoPath(fmt.Sprintf("/pulls/%d", number)))
 	if err != nil {
 		return PullRequest{}, err
 	}
@@ -136,10 +135,8 @@ func (g *GitHub) PullRequest(ctx context.Context, number int) (PullRequest, erro
 	return pr, nil
 }
 
-func (g *GitHub) parsePull(item map[string]any) (PullRequest, error) {
-	base, _ := nestedString(item, "base", "repo", "full_name")
-	head, _ := nestedString(item, "head", "repo", "full_name")
-	ref, _ := nestedString(item, "base", "ref")
+func (g *GitHub) parsePull(item ghPull) (PullRequest, error) {
+	base, head, ref := item.Base.Repo.FullName, item.Head.Repo.FullName, item.Base.Ref
 	branch, err := g.branch()
 	if err != nil {
 		return PullRequest{}, err
@@ -147,12 +144,13 @@ func (g *GitHub) parsePull(item map[string]any) (PullRequest, error) {
 	if !strings.EqualFold(base, g.Owner+"/"+g.Repo) || !strings.EqualFold(head, base) || ref != branch {
 		return PullRequest{}, ErrPRMismatch
 	}
-	headRef, _ := nestedString(item, "head", "ref")
-	baseSHA, _ := nestedString(item, "base", "sha")
-	pr := PullRequest{Result: pullResult(item, headRef), BaseSHA: baseSHA}
-	pr.State, _ = item["state"].(string)
-	if merged, _ := item["merged"].(bool); merged {
-		pr.MergeSHA, _ = item["merge_commit_sha"].(string)
+	baseSHA := item.Base.SHA
+	pr := PullRequest{
+		Number: item.Number, URL: item.HTMLURL, HeadSHA: item.Head.SHA, Branch: item.Head.Ref,
+		BaseSHA: baseSHA, State: item.State,
+	}
+	if item.Merged {
+		pr.MergeSHA = item.MergeCommitSHA
 		if pr.State != "closed" || !validSHA(pr.MergeSHA) {
 			return PullRequest{}, errors.New("invalid forge merge identity")
 		}
@@ -172,13 +170,11 @@ func (g *GitHub) IsAncestor(ctx context.Context, ancestor, descendant string) (b
 	if ancestor == descendant {
 		return true, nil
 	}
-	data, err := g.getJSON(ctx, http.MethodGet, g.repoPath("/compare/"+ancestor+"..."+descendant), nil)
+	data, err := getJSON[ghCompare](ctx, g, g.repoPath("/compare/"+ancestor+"..."+descendant))
 	if err != nil {
 		return false, err
 	}
-	base, _ := nestedString(data, "merge_base_commit", "sha")
-	status, _ := data["status"].(string)
-	return status == "ahead" && base == ancestor, nil
+	return data.Status == "ahead" && data.MergeBaseCommit.SHA == ancestor, nil
 }
 
 // TreeDigest binds path and bytes independently of map iteration order.

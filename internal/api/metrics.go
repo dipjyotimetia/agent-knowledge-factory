@@ -39,18 +39,18 @@ func (s *Server) learningMetrics(w http.ResponseWriter, r *http.Request) {
 		writeCoded(w, http.StatusForbidden, "forbidden", "this credential may not read learning metrics")
 		return
 	}
-	if s.Metrics == nil {
+	if s.metrics == nil {
 		result = "unavailable"
 		writeCoded(w, http.StatusServiceUnavailable, "metrics_unavailable", "learning metrics are not configured")
 		return
 	}
-	if s.Metrics.Workspace != principal.WorkspaceID {
+	if s.metrics.Workspace != principal.WorkspaceID {
 		result = "forbidden"
 		writeCoded(w, http.StatusNotFound, "not_found", "learning metrics not found")
 		return
 	}
 	q := r.URL.Query()
-	params, err := learningmetrics.ParseParams(q.Get("from"), q.Get("to"), q.Get("task_kind"), q.Get("release"), q.Get("breakdown"), s.Metrics.Clock())
+	params, err := learningmetrics.ParseParams(q.Get("from"), q.Get("to"), q.Get("task_kind"), q.Get("release"), q.Get("breakdown"), s.metrics.Clock())
 	if err != nil {
 		result = "invalid"
 		if bad, ok := errors.AsType[*learningmetrics.InvalidError](err); ok {
@@ -60,7 +60,7 @@ func (s *Server) learningMetrics(w http.ResponseWriter, r *http.Request) {
 		writeCoded(w, http.StatusBadRequest, "invalid_request", "the request is invalid")
 		return
 	}
-	report, err := s.Metrics.Compute(r.Context(), params)
+	report, err := s.metrics.Compute(r.Context(), params)
 	if err != nil {
 		s.metricsError(w, r, err, &result)
 		return
@@ -69,7 +69,7 @@ func (s *Server) learningMetrics(w http.ResponseWriter, r *http.Request) {
 	if actor == "" {
 		actor = "role:" + principal.Role
 	}
-	if err := s.Metrics.RecordAccess(r.Context(), actor, "api", "json", report); err != nil {
+	if err := s.metrics.RecordAccess(r.Context(), actor, "api", "json", report); err != nil {
 		s.metricsError(w, r, err, &result)
 		return
 	}

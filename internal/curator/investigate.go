@@ -546,7 +546,7 @@ func (r *run) dispatch(ctx context.Context, step int, act modelAction) (Proposal
 		}
 		return r.stop(ReasonForbiddenTool, "requested action is not a registered tool"), true, nil
 	}
-	args, err := tool.Decode(act.Args)
+	c, err := tool.bind(act.Args)
 	if err != nil {
 		r.strikes++
 		r.tr.add(step, act.Action+" (arguments rejected)", `{"error":"invalid-arguments"}`)
@@ -561,23 +561,27 @@ func (r *run) dispatch(ctx context.Context, step int, act modelAction) (Proposal
 		r.recordStop(ctx, Action{Step: step, Kind: KindTool, Name: tool.Name, Outcome: OutcomeExhausted, Reason: res.ReasonDetail})
 		return *res, true, nil
 	}
-	// An injected registry may register these names with another decoder:
-	// refuse the mismatch instead of panicking inside the activity.
+	// An injected registry may register these names with another argument
+	// type: refuse the mismatch instead of panicking inside the activity.
 	switch tool.Name {
 	case ToolAbstain:
-		a, ok := args.(abstainArgs)
+		a, ok := c.args.(abstainArgs)
 		if !ok {
-			return ProposalDecision{}, false, fmt.Errorf("tool %s: decoder returned %T", tool.Name, args)
+			return ProposalDecision{}, false, fmt.Errorf("tool %s: arguments decoded to %T", tool.Name, c.args)
 		}
 		return r.terminalAbstain(ctx, step, a)
 	case ToolProposePatch:
-		draft, ok := args.(Draft)
+		draft, ok := c.args.(Draft)
 		if !ok {
-			return ProposalDecision{}, false, fmt.Errorf("tool %s: decoder returned %T", tool.Name, args)
+			return ProposalDecision{}, false, fmt.Errorf("tool %s: arguments decoded to %T", tool.Name, c.args)
 		}
 		return r.terminalPropose(ctx, step, draft)
 	}
-	return r.runTool(ctx, step, tool, args, act.Args)
+	if c.run == nil {
+		// A terminal tool the loop does not handle has nothing to run.
+		return ProposalDecision{}, false, fmt.Errorf("tool %s has no runner", tool.Name)
+	}
+	return r.runTool(ctx, step, tool, c, act.Args)
 }
 
 func boolInt(b bool) int {
@@ -590,9 +594,9 @@ func boolInt(b bool) int {
 // maxToolResultBytes bounds one tool result in the transcript.
 const maxToolResultBytes = 24 << 10
 
-func (r *run) runTool(ctx context.Context, step int, tool Tool, args any, raw json.RawMessage) (ProposalDecision, bool, error) {
+func (r *run) runTool(ctx context.Context, step int, tool Tool, c call, raw json.RawMessage) (ProposalDecision, bool, error) {
 	row := Action{Step: step, Kind: KindTool, Name: tool.Name, InputDigest: DigestOf(string(raw))}
-	res, err := tool.Run(ctx, r.sess, args)
+	res, err := c.run(ctx, r.sess)
 	switch {
 	case errors.Is(err, ErrDenied):
 		row.Outcome, row.Reason = OutcomeDenied, ReasonScope
