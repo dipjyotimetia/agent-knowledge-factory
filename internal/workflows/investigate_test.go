@@ -131,7 +131,7 @@ func TestOpenRejectsProviderTokenBeforePullRequest(t *testing.T) {
 			Edits:    []curator.Edit{{Path: "guide.md", Old: "clean text", New: "clean text " + token}},
 		},
 	}
-	err := (&InvestigationActivities{}).ensurePull(t.Context(), *steps, prepared, investigation.Input{GapID: "gap-1", AttemptID: "prop-1"})
+	err := (&InvestigationActivities{}).ensurePull(t.Context(), &attempt{steps: steps, in: investigation.Input{GapID: "gap-1", AttemptID: "prop-1"}}, prepared)
 	if err == nil || !errors.Is(err, publication.ErrRejected) || !strings.Contains(err.Error(), "github-app-token") {
 		t.Fatalf("err = %v", err)
 	}

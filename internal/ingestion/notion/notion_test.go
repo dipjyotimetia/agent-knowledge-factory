@@ -95,15 +95,23 @@ func TestFetchRendersPaginatedNestedBlocks(t *testing.T) {
 			t.Fatalf("fetched a child page: %s", p)
 		}
 	}
-	page, err := notion.FetchWith(t.Context(), notion.Options{BaseURL: srv.URL, Token: "token", Hosts: []string{host}, AllowLoopback: true}, "page-1")
+	pinnedConn, err := notion.NewConnector(notion.ConnectorConfig{SourceID: "wiki", BaseURL: srv.URL, Token: "token", Hosts: []string{host}, Roots: []string{"page-1"}, AllowLoopback: true})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if page.Revision != "2026-11-01T00:00:00.000Z" || page.Title != "Movement notes" ||
-		!strings.Contains(page.Body, "Do not copy rows.") || strings.Contains(page.Body, "UNTRUSTED SOURCE DATA") {
-		t.Fatalf("page = %+v", page)
+	pinned, err := pinnedConn.FetchPinned(t.Context())
+	if err != nil {
+		t.Fatal(err)
 	}
-	if _, err := notion.FetchWith(t.Context(), notion.Options{BaseURL: srv.URL, Token: "token", Hosts: []string{"example.invalid"}, AllowLoopback: true}, "page-1"); err == nil {
+	if len(pinned) != 1 || pinned[0].ID != "wiki" || pinned[0].Location != "notion://page-1" || pinned[0].Version != "2026-11-01T00:00:00.000Z" ||
+		pinned[0].Classification != "secondary" || pinned[0].Digest != ingestion.DigestOf(pinned[0].Content) ||
+		!strings.Contains(string(pinned[0].Content), "Do not copy rows.") || strings.Contains(string(pinned[0].Content), "UNTRUSTED SOURCE DATA") {
+		t.Fatalf("pinned = %+v", pinned)
+	}
+	if string(pinned[0].Content) != body {
+		t.Fatal("the pinned body differs from the bytes sync stores")
+	}
+	if _, err := notion.NewConnector(notion.ConnectorConfig{BaseURL: srv.URL, Token: "token", Hosts: []string{"example.invalid"}, Roots: []string{"page-1"}, AllowLoopback: true}); err == nil {
 		t.Fatal("expected a host outside the allowlist to fail")
 	}
 }

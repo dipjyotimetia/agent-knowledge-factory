@@ -20,14 +20,17 @@ import (
 // ConnectorConfig configures a GitHub SourceConnector. Exactly one of PinSHA
 // and TrackedRef is set.
 type ConnectorConfig struct {
-	SourceID      string
-	Owner, Repo   string
-	PinSHA        string
-	TrackedRef    string
-	Hosts         []string
-	BaseURL       string
-	Token         string `json:"-"`
-	PathPrefixes  []string
+	SourceID     string
+	Owner, Repo  string
+	PinSHA       string
+	TrackedRef   string
+	Hosts        []string
+	BaseURL      string
+	Token        string `json:"-"`
+	PathPrefixes []string
+	// Paths are the files a pinned source names. FetchPinned reads them at
+	// PinSHA.
+	Paths         []string
 	ClassByPrefix map[string]string
 	MaxBytes      int
 	// MaxEntries bounds one tree listing or compare. A larger repository is
@@ -448,3 +451,26 @@ func (c *Connector) Permissions(ctx context.Context, ref ingestion.SourceRef) (i
 
 var _ ingestion.SourceConnector = (*Connector)(nil)
 var _ akfsource.Connector = (*Connector)(nil)
+var _ akfsource.PinnedFetcher = (*Connector)(nil)
+
+// PinnedRequests is one visibility request plus one request per path.
+func (c *Connector) PinnedRequests() int { return 1 + len(c.cfg.Paths) }
+
+// FetchPinned reads each configured path at the pin, for an investigation
+// of a pinned source. Every request, including the repository visibility
+// check, retries and redirects, reserves the budget first. The evidence id is
+// location@revision.
+func (c *Connector) FetchPinned(ctx context.Context) ([]akfsource.Pinned, error) {
+	out := make([]akfsource.Pinned, 0, len(c.cfg.Paths))
+	for _, path := range c.cfg.Paths {
+		snap, err := c.a.Fetch(ctx, path, c.cfg.PinSHA, "")
+		if err != nil {
+			return nil, fmt.Errorf("fetch %s: %w", path, err)
+		}
+		out = append(out, akfsource.Pinned{
+			ID: snap.Location + "@" + snap.Revision, Location: snap.Location, Version: snap.Revision,
+			Digest: snap.Digest, Classification: snap.Classification, Content: snap.Content,
+		})
+	}
+	return out, nil
+}
