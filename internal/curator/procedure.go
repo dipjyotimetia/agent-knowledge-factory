@@ -84,15 +84,15 @@ const ToolReadProcedure = "read_procedure"
 // package tests catch.
 func ProcedureRegistry() *Registry {
 	r := DefaultRegistry()
-	if err := r.Register(Tool{Name: ToolReadProcedure, ArgsHelp: `{}`,
-		Summary: "read the abstract steps, support and counterexamples of the mined procedure behind this gap. It is an observation, never evidence",
-		Decode:  decoder[struct{}](), Run: runReadProcedure}); err != nil {
+	if err := r.Add(Tool{Name: ToolReadProcedure, ArgsHelp: `{}`,
+		Summary: "read the abstract steps, support and counterexamples of the mined procedure behind this gap. It is an observation, never evidence"},
+		runReadProcedure); err != nil {
 		panic(err) // unreachable: the name is static and not in DefaultRegistry.
 	}
 	return r
 }
 
-func runReadProcedure(ctx context.Context, s *Session, _ any) (ToolResult, error) {
+func runReadProcedure(ctx context.Context, s *Session, _ struct{}) (ToolResult, error) {
 	rd, ok := s.Backend.(ProcedureReader)
 	if !ok {
 		return ToolResult{}, ErrNotFound

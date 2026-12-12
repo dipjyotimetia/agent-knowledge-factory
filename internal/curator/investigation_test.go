@@ -2,7 +2,6 @@ package curator_test
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"net"
@@ -793,26 +792,23 @@ func Test28DKnowledgeToolsReadThePinnedTree(t *testing.T) {
 // same dispatcher, budget and ledger, and cannot reuse a name or sidestep them.
 func Test28RegistryAcceptsTypedToolsOnly(t *testing.T) {
 	reg := curator.DefaultRegistry()
-	if err := reg.Register(curator.Tool{Name: curator.ToolSearchKnowledge, Decode: func(raw json.RawMessage) (any, error) { return nil, nil }}); err == nil {
+	if err := reg.Add(curator.Tool{Name: curator.ToolSearchKnowledge}, noRun); err == nil {
 		t.Fatal("a duplicate tool name was accepted")
 	}
-	for _, bad := range []curator.Tool{
-		{Name: "Shell", Decode: noArgs, Run: noRun},
-		{Name: "sh", Decode: noArgs, Run: noRun},
-		{Name: "run command", Decode: noArgs, Run: noRun},
-		{Name: "no_decoder", Run: noRun},
-		{Name: "no_runner", Decode: noArgs},
-	} {
-		if err := reg.Register(bad); err == nil {
-			t.Errorf("tool %q was accepted", bad.Name)
+	for _, name := range []string{"Shell", "sh", "run command"} {
+		if err := reg.Add(curator.Tool{Name: name}, noRun); err == nil {
+			t.Errorf("tool %q was accepted", name)
 		}
 	}
+	if err := reg.Add[struct{}](curator.Tool{Name: "no_runner"}, nil); err == nil {
+		t.Error("a non-terminal tool without a runner was accepted")
+	}
 	var ran int
-	if err := reg.Register(curator.Tool{Name: "read_policy_index", ArgsHelp: "{}", Summary: "a later spec's typed read", Decode: noArgs,
-		Run: func(context.Context, *curator.Session, any) (curator.ToolResult, error) {
+	if err := reg.Add(curator.Tool{Name: "read_policy_index", ArgsHelp: "{}", Summary: "a later spec's typed read"},
+		func(context.Context, *curator.Session, struct{}) (curator.ToolResult, error) {
 			ran++
 			return curator.ToolResult{Body: map[string]any{"ok": true}, Bytes: 10}, nil
-		}}); err != nil {
+		}); err != nil {
 		t.Fatal(err)
 	}
 	r := newRig(t)
@@ -837,9 +833,27 @@ func Test28RegistryAcceptsTypedToolsOnly(t *testing.T) {
 	}
 }
 
-func noArgs(raw json.RawMessage) (any, error) { return curator.DecodeStrict[struct{}](raw) }
+// An injected registry that gives a terminal tool's name another argument
+// type fails the investigation with an error instead of a panic.
+func TestTerminalNameWithAnotherArgumentTypeIsAnError(t *testing.T) {
+	reg := curator.NewRegistry()
+	if err := reg.Add[struct{}](curator.Tool{Name: curator.ToolAbstain, Terminal: true}, nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := reg.Add[struct{}](curator.Tool{Name: "finish_now", Terminal: true}, nil); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{curator.ToolAbstain, "finish_now"} {
+		r := newRig(t)
+		r.cur.Registry = reg
+		r.provider.steps = []step{reply(act(name, map[string]any{}))}
+		if _, err := r.run(); err == nil {
+			t.Errorf("tool %s with struct{} arguments was accepted", name)
+		}
+	}
+}
 
-func noRun(context.Context, *curator.Session, any) (curator.ToolResult, error) {
+func noRun(context.Context, *curator.Session, struct{}) (curator.ToolResult, error) {
 	return curator.ToolResult{}, nil
 }
 
@@ -865,10 +879,10 @@ func Test28DBudgetNormalizeClampsBothWays(t *testing.T) {
 // same way on every retry.
 func TestOversizedToolResultIsReturnedToTheModel(t *testing.T) {
 	reg := curator.DefaultRegistry()
-	if err := reg.Register(curator.Tool{Name: "read_huge_index", ArgsHelp: "{}", Summary: "returns too much", Decode: noArgs,
-		Run: func(context.Context, *curator.Session, any) (curator.ToolResult, error) {
+	if err := reg.Add(curator.Tool{Name: "read_huge_index", ArgsHelp: "{}", Summary: "returns too much"},
+		func(context.Context, *curator.Session, struct{}) (curator.ToolResult, error) {
 			return curator.ToolResult{Body: map[string]any{"text": strings.Repeat("x", 30<<10)}}, nil
-		}}); err != nil {
+		}); err != nil {
 		t.Fatal(err)
 	}
 	r := newRig(t)
