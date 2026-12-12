@@ -94,3 +94,32 @@ func Test32FValidateReportsContractFindingsWithSafeCodesAndPaths(t *testing.T) {
 		t.Fatalf("a DataAccess page without a contract passed: err=%v out=%q", err, out)
 	}
 }
+
+// `kfactory validate` checks a knowledge tree and loads no configuration. The
+// commands that load the configuration (init, search, curate and the rest)
+// go through config.Load, which now also refuses a malformed factoryd or
+// worker process setting, so an operator sees it before a deploy.
+func TestConfigLoadingCommandsRefuseBadProcessSettings(t *testing.T) {
+	t.Setenv("AKF_CONFIG", "")
+	t.Setenv("AKF_CONFIG_YAML", "")
+	for name, tc := range map[string]struct{ value, want string }{
+		"AKF_WORKER_STOP_TIMEOUT": {"soon", "AKF_WORKER_STOP_TIMEOUT must be a duration from 1s to 1h"},
+		"AKF_METRICS_ADDR":        {"0.0.0.0:9090", "needs AKF_METRICS_TOKEN"},
+		"TEMPORAL_TLS_CERT":       {"/tls/cert.pem", "TEMPORAL_TLS_CERT and TEMPORAL_TLS_KEY must be set together"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Setenv("AKF_METRICS_TOKEN", "")
+			t.Setenv("TEMPORAL_TLS_KEY", "")
+			t.Setenv(name, tc.value)
+			root := newRoot()
+			var out bytes.Buffer
+			root.SetOut(&out)
+			root.SetErr(&out)
+			root.SetArgs([]string{"init", "--workspace", "ws"})
+			err := root.Execute()
+			if err == nil || !strings.HasPrefix(err.Error(), "load config: ") || !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("err = %v", err)
+			}
+		})
+	}
+}

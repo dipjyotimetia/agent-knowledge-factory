@@ -7,11 +7,10 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"os"
-	"os/signal"
 	"strings"
-	"syscall"
 	"time"
 
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/audit"
@@ -44,7 +43,20 @@ import (
 )
 
 func main() {
-	logH, levelOK := logHandler(os.Getenv("AKF_LOG_FORMAT"), os.Getenv("AKF_LOG_LEVEL"))
+	// run logs its own error; main only sets the exit status.
+	if err := run(context.Background(), os.Args[1:], os.Getenv, os.Stderr); err != nil {
+		os.Exit(1)
+	}
+}
+
+// run runs the worker until ctx ends or the process is signalled. args is
+// empty or "--check", which only logs the version. getenv is the only way run
+// and what it calls read the environment, and stderr receives the log. run
+// reports its own error on stderr before it returns it. It returns instead of
+// exiting so its deferred closes (signal handler, telemetry flush, Temporal
+// client, database pool) run first.
+func run(ctx context.Context, args []string, getenv func(string) string, stderr io.Writer) error {
+	logH, levelOK := logHandler(stderr, getenv("AKF_LOG_FORMAT"), getenv("AKF_LOG_LEVEL"))
 	log := slog.New(logH)
 	// Code that has no handler logger in scope (source sync, discovery
 	// dispatch, the model client) logs through the default; make it the
@@ -54,18 +66,17 @@ func main() {
 		log.Warn("AKF_LOG_LEVEL is not debug, info, warn or error; logging at info")
 	}
 	log.Info("factory-worker", "version", buildinfo.Version)
-	if len(os.Args) > 1 && os.Args[1] == "--check" {
-		return
+	if len(args) > 0 && args[0] == "--check" {
+		return nil
 	}
-	// run returns instead of exiting so its deferred closes (signal handler,
-	// telemetry flush, Temporal client, database pool) run before the exit.
-	if err := run(log); err != nil {
+	if err := work(ctx, log, getenv); err != nil {
 		logStartError(log, err)
-		os.Exit(1)
+		return err
 	}
+	return nil
 }
 
-// startError carries the log message of the step that failed, so main logs
+// startError carries the log message of the step that failed, so run logs
 // the same line the step logged before it exited the process itself.
 type startError struct {
 	msg string
@@ -107,33 +118,31 @@ const loopStopTimeout = 15 * time.Second
 // process context has been cancelled.
 const otelFlushTimeout = 5 * time.Second
 
-// run wires the worker and polls until the process is signalled. Every return
-// runs the deferred cleanup; a non-nil error makes main exit with status 1.
-func run(log *slog.Logger) error {
-	address := os.Getenv("TEMPORAL_ADDRESS")
-	if address == "" {
+// work wires the worker and polls until parent ends or the process is
+// signalled. Every return runs the deferred cleanup.
+func work(parent context.Context, log *slog.Logger, getenv func(string) string) error {
+	// Load validates every setting, AKF_WORKER_STOP_TIMEOUT,
+	// AKF_STARTUP_RETRY_TIMEOUT, the listeners and TEMPORAL_* included, so
+	// even an idle worker refuses a malformed value.
+	cfg, err := runtime.LoadConfig(getenv("AKF_CONFIG"), getenv)
+	if err != nil {
+		return fail("config", err)
+	}
+	if cfg.Temporal.Address == "" {
 		log.Info("TEMPORAL_ADDRESS is unset; worker is idle")
-		ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
-		defer stop()
-		<-ctx.Done()
+		proc := cliutil.Start(parent)
+		defer proc.Stop()
+		<-proc.Context().Done()
 		return nil
 	}
-	cfg, err := runtime.LoadConfig(os.Getenv("AKF_CONFIG"), os.Getenv)
-	if err != nil {
-		return fail("config", err)
-	}
 	cfg.ApplyWorkerDatabaseDefaults()
-	stopTimeout, err := workerStopTimeout(os.Getenv)
-	if err != nil {
-		return fail("config", err)
-	}
 	if cfg.Dev {
 		logDevMode(log)
 	}
 	for _, warning := range cfg.Warnings {
 		log.Warn(warning)
 	}
-	if err := audit.Setup(audit.KeyConfig(cfg.Audit), os.Getenv); err != nil {
+	if err := audit.Setup(audit.KeyConfig(cfg.Audit), getenv); err != nil {
 		return fail("audit key", err)
 	}
 	if cfg.DatabaseURL == "" {
@@ -143,13 +152,13 @@ func run(log *slog.Logger) error {
 	// startup. Goroutines that use the database or the Temporal client run on
 	// loops; join stops them and waits, at most loopStopTimeout, and is
 	// deferred after each of those closes so it runs before them.
-	proc := cliutil.Start()
+	proc := cliutil.Start(parent)
 	defer proc.Stop()
 	workerCtx := proc.Context()
 	loops := &proc.Loops
 	join := func() { proc.Join(log, loopStopTimeout) }
 	defer join()
-	stopOTEL, err := otelx.Start(workerCtx, "factory-worker")
+	stopOTEL, err := otelx.Start(workerCtx, "factory-worker", getenv)
 	if err != nil {
 		return fail("opentelemetry", err)
 	}
@@ -174,14 +183,11 @@ func run(log *slog.Logger) error {
 	// Invalid configuration stops the process. An unreachable dependency does
 	// not: the worker retries it with bounded backoff while /readyz reports
 	// not ready, so a slow Postgres, GitHub or Temporal does not crashloop it.
-	retry, err := startupRetryFromEnv(os.Getenv)
-	if err != nil {
-		return fail("startup retry", err)
-	}
+	retry := newStartupRetry(cfg.Process.StartupRetryTimeout)
 	if _, err := pgxpool.ParseConfig(cfg.DatabaseURL); err != nil {
 		return fail("AKF_DATABASE_URL is not a valid Postgres URL", nil)
 	}
-	temporalOptions, err := workflows.TemporalFromLookup(os.Getenv).Options()
+	temporalOptions, err := workflows.TemporalFromConfig(cfg.Temporal).Options()
 	if err != nil {
 		return fail("temporal", err)
 	}
@@ -190,10 +196,10 @@ func run(log *slog.Logger) error {
 	health := telemetry.Health{Ready: gate.Ready}
 	// AKF_HEALTH_ADDR serves /healthz and /readyz only, for probes. The scrape
 	// endpoint also answers both and keeps its token rule.
-	if err := telemetry.ServeHealth(workerCtx, loops, proc.Fail, log, os.Getenv("AKF_HEALTH_ADDR"), health); err != nil {
+	if err := telemetry.ServeHealth(workerCtx, loops, proc.Fail, log, cfg.Process.HealthAddr, health); err != nil {
 		return fail("health endpoint", err)
 	}
-	if err := telemetry.Serve(workerCtx, loops, proc.Fail, log, os.Getenv("AKF_METRICS_ADDR"), os.Getenv("AKF_METRICS_TOKEN"), health); err != nil {
+	if err := telemetry.Serve(workerCtx, loops, proc.Fail, log, cfg.Process.MetricsAddr, cfg.Process.MetricsToken.Reveal(), health); err != nil {
 		return fail("metrics endpoint", err)
 	}
 
@@ -214,15 +220,15 @@ func run(log *slog.Logger) error {
 	if err := db.CheckUnprivileged(ctx); err != nil && !cfg.Dev {
 		return fail("database role", err)
 	}
-	knowledge, ranking, err := rankedIndex(cfg, db)
+	knowledge, ranking, err := rankedIndex(cfg, db, getenv)
 	if err != nil {
 		return fail("search configuration", err)
 	}
-	engine, err := embeddings.Build(cfg.Embeddings, ranking, os.Getenv)
+	engine, err := embeddings.Build(cfg.Embeddings, ranking, getenv)
 	if err != nil {
 		return fail("embeddings", err)
 	}
-	releases, err := runtime.NewPublication(cfg, db, knowledge, os.Getenv)
+	releases, err := runtime.NewPublication(cfg, db, knowledge, getenv)
 	if err != nil {
 		return fail("github app", err)
 	}
@@ -232,7 +238,7 @@ func run(log *slog.Logger) error {
 	if err := retry.do(ctx, log, "forge", func(ctx context.Context) error {
 		check, cancel := context.WithTimeout(ctx, 30*time.Second)
 		defer cancel()
-		return verifyForge(check, log, releases.Forge, os.Getenv, cfg.Publication.AutoMergeNonSkill)
+		return verifyForge(check, log, releases.Forge, rulesetPolicyOf(cfg))
 	}, func(err error) bool { return errors.Is(err, errForgeConfig) }); err != nil {
 		return fail("branch ruleset", err)
 	}
@@ -258,8 +264,8 @@ func run(log *slog.Logger) error {
 		return nil
 	}
 	pauseIntake := cfg.Switches.PauseIntake
-	queue := workflows.AttemptQueue(os.Getenv("TEMPORAL_TASK_QUEUE"), cfg.Workspace.ID)
-	w := buildWorker(temporalClient, queue, stopTimeout)
+	queue := workflows.AttemptQueue(cfg.Temporal.TaskQueue, cfg.Workspace.ID)
+	w := buildWorker(temporalClient, queue, cfg.Process.WorkerStopTimeout)
 	if cfg.Embeddings.Provider != "" {
 		w.RegisterWorkflow(workflows.ReembedWorkspaceWorkflow)
 		w.RegisterActivity(&workflows.ReembedActivities{Index: knowledge, Engine: engine, BoundWorkspace: cfg.Workspace.ID, Batch: cfg.Embeddings.BatchSize})
@@ -273,10 +279,6 @@ func run(log *slog.Logger) error {
 	attempts, err := runtime.InvestigationStore(cfg, db)
 	if err != nil {
 		return fail("investigation store", err)
-	}
-	retentionBatch, err := runtime.RetentionBatch(os.Getenv)
-	if err != nil {
-		return fail("config", err)
 	}
 	starter := workflows.AttemptStarter{Client: temporalClient, Queue: queue, Store: attempts}
 	if err := reconcile("curation schedule", func(ctx context.Context) error {
@@ -306,11 +308,11 @@ func run(log *slog.Logger) error {
 		Rules:            rules,
 		MaxSourceFetches: fetches,
 		FetchEvidence: func(ctx context.Context, check investigation.SourceCheck) ([]curator.Evidence, []investigation.Skip, error) {
-			return workflows.PinnedEvidence(ctx, cfg, os.Getenv, check)
+			return workflows.PinnedEvidence(ctx, cfg, getenv, check)
 		},
 		Feedback: &feedback.Store{DB: db},
 	}
-	agentic, err := agenticFromConfig(cfg, attempts, log)
+	agentic, err := agenticFromConfig(cfg, attempts, log, getenv)
 	if err != nil {
 		return fail("curator", err)
 	}
@@ -357,7 +359,7 @@ func run(log *slog.Logger) error {
 			}
 		}
 	}
-	sourcesSchedule, err := registerSources(ctx, log, w, queue, cfg, db, driftScanner)
+	sourcesSchedule, err := registerSources(ctx, log, w, queue, cfg, db, driftScanner, getenv)
 	if err != nil {
 		return fail("sources", err)
 	}
@@ -368,17 +370,17 @@ func run(log *slog.Logger) error {
 			return err
 		}
 	}
-	w.RegisterActivity(&workflows.InvestigationActivities{Store: attempts, Steps: steps, Starter: starter, Reminder: reminder, ParkAfter: park, PauseIntake: pauseIntake, Agentic: agentic, BoundWorkspace: cfg.Workspace.ID, Escalation: reviewEscalation(cfg), RetentionBatch: retentionBatch})
+	w.RegisterActivity(&workflows.InvestigationActivities{Store: attempts, Steps: steps, Starter: starter, Reminder: reminder, ParkAfter: park, PauseIntake: pauseIntake, Agentic: agentic, BoundWorkspace: cfg.Workspace.ID, Escalation: reviewEscalation(cfg), RetentionBatch: cfg.Process.RetentionBatch})
 	loops.Go(func() { pollPublications(workerCtx, log, releases) })
 	loops.Go(func() { samplePublicationQueue(workerCtx, log, db, cfg.Workspace.ID, 30*time.Second) })
-	if err := startNotifications(workerCtx, log, cfg, db, loops); err != nil {
+	if err := startNotifications(workerCtx, log, cfg, db, loops, getenv); err != nil {
 		return fail("notifications", err)
 	}
 	if !pauseIntake {
 		loops.Go(func() { pollInvestigations(workerCtx, log, starter) })
 	}
 	log.Info("polling", "queue", queue, "rules", len(rules))
-	loops.Go(func() { enqueueReconciliation(workerCtx, log, releases, cfg.Publication.AutoMergeNonSkill) })
+	loops.Go(func() { enqueueReconciliation(workerCtx, log, releases, rulesetPolicyOf(cfg)) })
 
 	// From here /readyz pings the database and Temporal and returns no detail.
 	gate.set(workerReady(db, temporalClient))
@@ -400,8 +402,8 @@ func run(log *slog.Logger) error {
 // registers the sync workflow and returns the incremental sync schedule for
 // the caller to reconcile. It returns no schedule when no source has an id:
 // such a source cannot be registered and is never authority.
-func registerSources(ctx context.Context, log *slog.Logger, w worker.Worker, queue string, cfg config.Config, db *postgres.DB, drift *discovery.Service) (*client.ScheduleOptions, error) {
-	syncer := runtime.NewSyncer(cfg, db, os.Getenv)
+func registerSources(ctx context.Context, log *slog.Logger, w worker.Worker, queue string, cfg config.Config, db *postgres.DB, drift *discovery.Service, getenv func(string) string) (*client.ScheduleOptions, error) {
+	syncer := runtime.NewSyncer(cfg, db, getenv)
 	ids := syncer.SourceIDs()
 	if len(ids) == 0 {
 		return nil, nil
@@ -426,14 +428,14 @@ func registerSources(ctx context.Context, log *slog.Logger, w worker.Worker, que
 // agenticFromConfig builds the bounded curator settings. A model provider is
 // created only when curation.model.enabled is set. An API key in the
 // environment does not enable anything by itself.
-func agenticFromConfig(cfg config.Config, attempts investigation.Store, log *slog.Logger) (*workflows.Agentic, error) {
+func agenticFromConfig(cfg config.Config, attempts investigation.Store, log *slog.Logger, getenv func(string) string) (*workflows.Agentic, error) {
 	budget, err := workflows.BudgetFromConfig(cfg)
 	if err != nil {
 		return nil, fmt.Errorf("curation budget: %w", err)
 	}
 	agentic := &workflows.Agentic{Store: attempts, Budget: budget, Paths: curator.PathPolicy{AllowedPrefixes: cfg.Curation.AllowedPaths}}
 	mc := cfg.Curation.Model
-	key, keyErr := mc.ModelAPIKey(os.Getenv)
+	key, keyErr := mc.ModelAPIKey(getenv)
 	if mc == nil || !mc.Enabled {
 		if keyErr == nil {
 			log.Warn("a model API key is set but curation.model.enabled is not, so no model is used", "credential_ref", mc.ModelCredentialRef())
@@ -443,7 +445,7 @@ func agenticFromConfig(cfg config.Config, attempts investigation.Store, log *slo
 	if keyErr != nil {
 		return nil, fmt.Errorf("curation.model.enabled needs an API key: %w", keyErr)
 	}
-	agentic.Provider = runtime.ModelProvider(mc, key.Reveal(), os.Getenv)
+	agentic.Provider = runtime.ModelProvider(mc, key.Reveal(), getenv)
 	agentic.Policy = curator.ModelPolicy{Enabled: true, AllowDataTransfer: mc.AllowDataTransfer, AllowPersonalData: mc.AllowPersonalData}
 	if !mc.AllowDataTransfer {
 		log.Warn("curation.model.allow_data_transfer is false, so the model will not receive content and attempts will abstain")
@@ -467,27 +469,6 @@ func feedbackDiscovery(db *postgres.DB, cfg config.Config, agentic *workflows.Ag
 			AllowPersonalData: agentic.Policy.AllowPersonalData}
 	}
 	return d
-}
-
-// defaultWorkerStopTimeout is how long a stopping worker lets in-flight
-// activities finish. With loopStopTimeout and otelFlushTimeout it stays below
-// the Helm chart's 150s termination grace period, so SIGTERM drains
-// activities instead of abandoning them to a timeout. Platforms with a
-// shorter grace period set AKF_WORKER_STOP_TIMEOUT.
-const defaultWorkerStopTimeout = 100 * time.Second
-
-// workerStopTimeout reads AKF_WORKER_STOP_TIMEOUT, a Go duration from 1s to
-// 1h. Unset gives the default; anything else fails start.
-func workerStopTimeout(lookup func(string) string) (time.Duration, error) {
-	raw := lookup("AKF_WORKER_STOP_TIMEOUT")
-	if raw == "" {
-		return defaultWorkerStopTimeout, nil
-	}
-	d, err := time.ParseDuration(raw)
-	if err != nil || d < time.Second || d > time.Hour {
-		return 0, fmt.Errorf("AKF_WORKER_STOP_TIMEOUT must be a duration from 1s to 1h, got %q", raw)
-	}
-	return d, nil
 }
 
 func workerOptions(stop time.Duration) worker.Options {
@@ -521,8 +502,8 @@ func workerReady(db pinger, temporal client.Client) func(context.Context) error 
 // rankedIndex builds the index with the ranking configuration of the
 // environment and the workspace policies, the same as factoryd and the
 // release gate use.
-func rankedIndex(cfg config.Config, db *postgres.DB) (*index.Service, retrieval.Config, error) {
-	return runtime.NewIndex(cfg, db, os.Getenv)
+func rankedIndex(cfg config.Config, db *postgres.DB, getenv func(string) string) (*index.Service, retrieval.Config, error) {
+	return runtime.NewIndex(cfg, db, getenv)
 }
 
 // ensureCurationSchedule reconciles the curation drain (every, from
@@ -684,7 +665,7 @@ func pollInvestigations(ctx context.Context, log *slog.Logger, starter workflows
 	}
 }
 
-func enqueueReconciliation(ctx context.Context, log *slog.Logger, service *publication.Service, autoMerge bool) {
+func enqueueReconciliation(ctx context.Context, log *slog.Logger, service *publication.Service, policy rulesetPolicy) {
 	ticker := time.NewTicker(time.Minute)
 	defer ticker.Stop()
 	nextRules := time.Now().Add(6 * time.Hour)
@@ -706,7 +687,7 @@ func enqueueReconciliation(ctx context.Context, log *slog.Logger, service *publi
 			}
 			nextRules = time.Now().Add(6 * time.Hour)
 			check, cancelCheck := context.WithTimeout(ctx, 30*time.Second)
-			err = verifyForge(check, log, service.Forge, os.Getenv, autoMerge)
+			err = verifyForge(check, log, service.Forge, policy)
 			cancelCheck()
 			if err != nil {
 				log.Error("branch ruleset", "err", err)
@@ -718,22 +699,35 @@ func enqueueReconciliation(ctx context.Context, log *slog.Logger, service *publi
 	}
 }
 
+// rulesetPolicy is what the branch ruleset check reads from the loaded
+// configuration.
+type rulesetPolicy struct {
+	// Skip is AKF_REQUIRE_BRANCH_RULESET=0, honoured only with Dev (AKF_DEV).
+	Skip, Dev bool
+	// AutoMerge is publication.auto_merge_non_skill; Killed is
+	// AKF_AUTO_MERGE_KILL.
+	AutoMerge, Killed bool
+}
+
+func rulesetPolicyOf(cfg config.Config) rulesetPolicy {
+	return rulesetPolicy{
+		Skip:      cfg.Process.SkipBranchRuleset,
+		Dev:       cfg.Dev,
+		AutoMerge: cfg.Publication.AutoMergeNonSkill,
+		Killed:    cfg.Switches.AutoMergeKill,
+	}
+}
+
 // verifyForge refuses to run unless a ruleset on the default branch blocks the
-// App. AKF_REQUIRE_BRANCH_RULESET defaults to 1. 0 is accepted only with AKF_DEV.
-// When non-skill auto-merge is configured, the same check also requires code
-// owners on skills and scripts, required status checks, and zero blanket
-// approvals. The App must still be unable to bypass. The kill switch does not
-// relax the check.
-func verifyForge(ctx context.Context, log *slog.Logger, forge publish.Forge, getenv func(string) string, autoMerge bool) error {
-	if getenv == nil {
-		getenv = func(string) string { return "" }
-	}
-	require := getenv("AKF_REQUIRE_BRANCH_RULESET")
-	if require == "" {
-		require = "1"
-	}
-	if require == "0" {
-		if !config.Truthy(getenv("AKF_DEV")) {
+// App. AKF_REQUIRE_BRANCH_RULESET defaults to 1. 0 is accepted only with AKF_DEV;
+// config.Load refuses it otherwise, and this check stays for a hand-built
+// configuration. When non-skill auto-merge is configured, the same check also
+// requires code owners on skills and scripts, required status checks, and zero
+// blanket approvals. The App must still be unable to bypass. The kill switch
+// does not relax the check.
+func verifyForge(ctx context.Context, log *slog.Logger, forge publish.Forge, policy rulesetPolicy) error {
+	if policy.Skip {
+		if !policy.Dev {
 			return fmt.Errorf("%w: AKF_REQUIRE_BRANCH_RULESET=0 is allowed only when AKF_DEV is on", errForgeConfig)
 		}
 		log.Warn("branch ruleset check disabled")
@@ -743,10 +737,10 @@ func verifyForge(ctx context.Context, log *slog.Logger, forge publish.Forge, get
 	if !ok || gh == nil {
 		return fmt.Errorf("%w: branch ruleset check requires the GitHub App forge", errForgeConfig)
 	}
-	if autoMerge && config.Truthy(getenv("AKF_AUTO_MERGE_KILL")) {
+	if policy.AutoMerge && policy.Killed {
 		log.Warn("non-skill auto-merge kill switch is on")
 	}
-	return gh.VerifyPublicationRules(ctx, publish.RulesPolicy{AutoMergeNonSkill: autoMerge})
+	return gh.VerifyPublicationRules(ctx, publish.RulesPolicy{AutoMergeNonSkill: policy.AutoMerge})
 }
 
 func notePublication(log *slog.Logger, err error) {
@@ -771,10 +765,11 @@ func pollPublications(ctx context.Context, log *slog.Logger, service *publicatio
 	}
 }
 
-// logHandler returns a JSON handler when format is "json" and text otherwise.
+// logHandler returns a handler that writes to w: JSON when format is "json"
+// and text otherwise.
 // level is AKF_LOG_LEVEL: debug, info, warn or error, empty meaning info.
 // Any other value logs at info and returns false so the caller can warn.
-func logHandler(format, level string) (slog.Handler, bool) {
+func logHandler(w io.Writer, format, level string) (slog.Handler, bool) {
 	var lvl slog.Level
 	ok := true
 	switch strings.ToLower(strings.TrimSpace(level)) {
@@ -791,9 +786,9 @@ func logHandler(format, level string) (slog.Handler, bool) {
 	}
 	opts := &slog.HandlerOptions{Level: lvl}
 	if format == "json" {
-		return slog.NewJSONHandler(os.Stderr, opts), ok
+		return slog.NewJSONHandler(w, opts), ok
 	}
-	return slog.NewTextHandler(os.Stderr, opts), ok
+	return slog.NewTextHandler(w, opts), ok
 }
 
 // logDevMode reports that AKF_DEV is on. It logs at error level, the highest,

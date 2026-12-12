@@ -11,7 +11,7 @@ func TestLoadForgeDefaultsAndOverrides(t *testing.T) {
 		t.Fatal(err)
 	}
 	if got.MaxTreeNodes != 50_000 || got.MaxTreeBytes != 512<<20 || got.MaxFileBytes != 1<<20 || got.DisableTarball ||
-		got.MaxRetries != 3 || got.MaxRetryWait != time.Minute || got.BlobConcurrency != 8 {
+		got.MaxRetries != 3 || got.MaxRetryWait != time.Minute || got.BlobConcurrency != 8 || got.Timeout != 30*time.Second {
 		t.Fatalf("defaults = %+v", got)
 	}
 	env := map[string]string{
@@ -22,13 +22,14 @@ func TestLoadForgeDefaultsAndOverrides(t *testing.T) {
 		"AKF_FORGE_BLOB_CONCURRENCY": "16",
 		"AKF_GITHUB_MAX_RETRIES":     "0",
 		"AKF_GITHUB_MAX_RETRY_WAIT":  "5m",
+		"AKF_GITHUB_TIMEOUT":         "45s",
 	}
 	got, err = LoadForge(func(k string) string { return env[k] })
 	if err != nil {
 		t.Fatal(err)
 	}
 	if got.MaxTreeNodes != 200000 || got.MaxTreeBytes != 1<<30 || got.MaxFileBytes != 2<<20 || !got.DisableTarball ||
-		got.BlobConcurrency != 16 || got.MaxRetries != 0 || !got.RetriesDisabled || got.MaxRetryWait != 5*time.Minute {
+		got.BlobConcurrency != 16 || got.MaxRetries != 0 || !got.RetriesDisabled || got.MaxRetryWait != 5*time.Minute || got.Timeout != 45*time.Second {
 		t.Fatalf("overrides = %+v", got)
 	}
 }
@@ -42,6 +43,7 @@ func TestLoadForgeRejectsInvalidValues(t *testing.T) {
 		"AKF_GITHUB_MAX_RETRIES":    "11",
 		"AKF_GITHUB_MAX_RETRY_WAIT": "2h",
 		"AKF_FORGE_TARBALL_TIMEOUT": "nope",
+		"AKF_GITHUB_TIMEOUT":        "30",
 	} {
 		if _, err := LoadForge(func(k string) string {
 			if k == name {

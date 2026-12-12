@@ -13,6 +13,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/dipjyotimetia/agent-knowledge-factory/internal/config"
 	"github.com/golang-jwt/jwt/v5"
 	"golang.org/x/sync/singleflight"
 )
@@ -26,7 +27,9 @@ type AppCredentials struct {
 	PrivateKeyPEM  string
 	// Repository is the knowledge repository the installation token may access.
 	Repository string
-	HTTP       *http.Client
+	// HTTP is the client for the token exchange. Its Timeout also bounds one
+	// mint; nil uses config.ForgeDefaultTimeout.
+	HTTP *http.Client
 }
 
 // AppToken mints and caches an installation access token.
@@ -50,7 +53,7 @@ func NewAppToken(creds AppCredentials) *AppToken {
 
 // Token returns a cached installation token, minting a new one when it is
 // within a minute of expiry. Concurrent callers share one mint. The mint runs
-// detached from any one caller's cancellation, bounded by GitHubTimeout, so a
+// detached from any one caller's cancellation, bounded by the client timeout, so a
 // cancelled leader does not fail the callers waiting on it; each caller stops
 // waiting when its own ctx ends.
 func (a *AppToken) Token(ctx context.Context) (string, error) {
@@ -61,7 +64,7 @@ func (a *AppToken) Token(ctx context.Context) (string, error) {
 		if token, ok := a.cached(); ok {
 			return token, nil
 		}
-		mctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), GitHubTimeout())
+		mctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), a.timeout())
 		defer cancel()
 		token, exp, err := a.mint(mctx, a.now())
 		if err != nil {
@@ -83,6 +86,15 @@ func (a *AppToken) Token(ctx context.Context) (string, error) {
 		token, _ := res.Val.(string)
 		return token, nil
 	}
+}
+
+// timeout is the bound of one token exchange: the client's timeout, or the
+// GitHub default when the client sets none.
+func (a *AppToken) timeout() time.Duration {
+	if a.creds.HTTP != nil && a.creds.HTTP.Timeout > 0 {
+		return a.creds.HTTP.Timeout
+	}
+	return config.ForgeDefaultTimeout
 }
 
 func (a *AppToken) cached() (string, bool) {
@@ -127,7 +139,7 @@ func (a *AppToken) mint(ctx context.Context, now time.Time) (string, time.Time, 
 	req.Header.Set("Content-Type", "application/json")
 	client := a.creds.HTTP
 	if client == nil {
-		client = &http.Client{Timeout: GitHubTimeout()}
+		client = &http.Client{Timeout: a.timeout()}
 	}
 	resp, err := client.Do(req)
 	if err != nil {

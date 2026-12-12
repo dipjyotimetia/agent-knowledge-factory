@@ -55,7 +55,7 @@ func TestStartupRetryStopsOnPermanentError(t *testing.T) {
 	calls := 0
 	err := r.do(context.Background(), slog.New(slog.DiscardHandler), "forge", func(context.Context) error {
 		calls++
-		return verifyForge(context.Background(), slog.New(slog.DiscardHandler), nil, func(string) string { return "" }, false)
+		return verifyForge(context.Background(), slog.New(slog.DiscardHandler), nil, rulesetPolicy{})
 	}, func(err error) bool { return errors.Is(err, errForgeConfig) })
 	if !errors.Is(err, errForgeConfig) || calls != 1 || len(slept) != 0 {
 		t.Fatalf("err %v calls %d slept %v", err, calls, slept)
@@ -74,12 +74,8 @@ func TestStartupRetryHonoursLimitAndShutdown(t *testing.T) {
 	if err := r.do(ctx, slog.New(slog.DiscardHandler), "database", func(context.Context) error { return errors.New("down") }, nil); !errors.Is(err, context.Canceled) {
 		t.Fatalf("shutdown not honoured: %v", err)
 	}
-	if _, err := startupRetryFromEnv(func(string) string { return "soon" }); err == nil {
-		t.Fatal("invalid AKF_STARTUP_RETRY_TIMEOUT accepted")
-	}
-	got, err := startupRetryFromEnv(func(string) string { return "10m" })
-	if err != nil || got.Limit != 10*time.Minute {
-		t.Fatalf("%+v %v", got, err)
+	if got := newStartupRetry(10 * time.Minute); got.Limit != 10*time.Minute || got.Initial != time.Second || got.Max != time.Minute {
+		t.Fatalf("%+v", got)
 	}
 }
 

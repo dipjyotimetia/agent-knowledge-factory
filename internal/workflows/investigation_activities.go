@@ -55,8 +55,8 @@ type InvestigationActivities struct {
 	// off and leaves the review wait unchanged.
 	Escalation ReviewEscalation
 	// RetentionBatch is how many rows one retention statement deletes. Zero
-	// is the default, 1000. Production wiring reads AKF_RETENTION_BATCH with
-	// runtime.RetentionBatch.
+	// is the default, 1000. Production wiring sets it from AKF_RETENTION_BATCH
+	// (config.Process.RetentionBatch).
 	RetentionBatch int
 }
 

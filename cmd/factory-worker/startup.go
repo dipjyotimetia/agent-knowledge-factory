@@ -27,16 +27,10 @@ type startupRetry struct {
 	sleep func(context.Context, time.Duration) error
 }
 
-func startupRetryFromEnv(getenv func(string) string) (startupRetry, error) {
-	r := startupRetry{Initial: time.Second, Max: time.Minute}
-	if raw := getenv("AKF_STARTUP_RETRY_TIMEOUT"); raw != "" {
-		d, err := time.ParseDuration(raw)
-		if err != nil || d < 0 {
-			return startupRetry{}, errors.New("AKF_STARTUP_RETRY_TIMEOUT must be a duration of 0 or more")
-		}
-		r.Limit = d
-	}
-	return r, nil
+// newStartupRetry is the start-up backoff: 1s doubling to 1m, for at most
+// limit (AKF_STARTUP_RETRY_TIMEOUT; zero retries until the process stops).
+func newStartupRetry(limit time.Duration) startupRetry {
+	return startupRetry{Initial: time.Second, Max: time.Minute, Limit: limit}
 }
 
 func sleepCtx(ctx context.Context, d time.Duration) error {

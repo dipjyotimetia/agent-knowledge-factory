@@ -7,6 +7,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"io"
 	"log/slog"
 	"net"
 	"net/http"
@@ -113,18 +114,39 @@ func openDatabases(ctx context.Context, cfg config.Config, log *slog.Logger) (*p
 }
 
 func main() {
-	configPath := flag.String("config", os.Getenv("AKF_CONFIG"), "path to a YAML config file")
-	mcpMode := flag.Bool("mcp", false, "also serve the knowledge MCP server on stdio")
-	healthcheck := flag.Bool("healthcheck", false, "probe /healthz of the local server and exit 0 if it answers 200 (for container health checks in images without a shell)")
-	flag.Parse()
-	if *healthcheck {
-		if err := probeHealth(*configPath); err != nil {
-			fmt.Fprintln(os.Stderr, "healthcheck:", err)
-			os.Exit(1)
-		}
-		return
+	// run logs its own error; main only sets the exit status.
+	if err := run(context.Background(), os.Args[1:], os.Getenv, os.Stderr); err != nil {
+		os.Exit(1)
 	}
-	logH, levelOK := logHandler(os.Getenv("AKF_LOG_FORMAT"), os.Getenv("AKF_LOG_LEVEL"))
+}
+
+// run parses args and runs factoryd: the -healthcheck probe, or the server
+// until ctx ends or the process is signalled. getenv is the only way run and
+// what it calls read the environment, and stderr receives the log. run
+// reports its own error on stderr before it returns it. It returns instead of
+// exiting so its deferred closes (signal handler, telemetry flush, database
+// pool) run first.
+func run(ctx context.Context, args []string, getenv func(string) string, stderr io.Writer) error {
+	flags := flag.NewFlagSet("factoryd", flag.ContinueOnError)
+	flags.SetOutput(stderr)
+	configPath := flags.String("config", getenv("AKF_CONFIG"), "path to a YAML config file")
+	mcpMode := flags.Bool("mcp", false, "also serve the knowledge MCP server on stdio")
+	healthcheck := flags.Bool("healthcheck", false, "probe /healthz of the local server and exit 0 if it answers 200 (for container health checks in images without a shell)")
+	if err := flags.Parse(args); err != nil {
+		if errors.Is(err, flag.ErrHelp) {
+			return nil
+		}
+		// The flag set has printed the error and the usage.
+		return err
+	}
+	if *healthcheck {
+		if err := probeHealth(*configPath, getenv); err != nil {
+			fmt.Fprintln(stderr, "healthcheck:", err)
+			return err
+		}
+		return nil
+	}
+	logH, levelOK := logHandler(stderr, getenv("AKF_LOG_FORMAT"), getenv("AKF_LOG_LEVEL"))
 	log := slog.New(logH)
 	// Code that has no handler logger in scope logs through the default; make
 	// it the configured one.
@@ -132,12 +154,11 @@ func main() {
 	if !levelOK {
 		log.Warn("AKF_LOG_LEVEL is not debug, info, warn or error; logging at info")
 	}
-	// run returns instead of exiting so its deferred closes (signal handler,
-	// telemetry flush, database pool) run before the process exits.
-	if err := run(log, *configPath, *mcpMode); err != nil {
+	if err := serve(ctx, log, getenv, *configPath, *mcpMode); err != nil {
 		logStartError(log, err)
-		os.Exit(1)
+		return err
 	}
+	return nil
 }
 
 // healthcheckTimeout bounds one -healthcheck probe.
@@ -145,8 +166,8 @@ const healthcheckTimeout = 3 * time.Second
 
 // probeHealth asks the factoryd on this host for /healthz, on the port the
 // serving process would listen on (AKF_HTTP_ADDR, PORT or http_addr).
-func probeHealth(configPath string) error {
-	cfg, err := runtime.LoadConfig(configPath, os.Getenv)
+func probeHealth(configPath string, getenv func(string) string) error {
+	cfg, err := runtime.LoadConfig(configPath, getenv)
 	if err != nil {
 		return err
 	}
@@ -178,7 +199,7 @@ func probeHealthAt(addr string, timeout time.Duration) error {
 	return nil
 }
 
-// startError carries the log message of the step that failed, so main logs
+// startError carries the log message of the step that failed, so run logs
 // the same line the step logged before it exited the process itself.
 type startError struct {
 	msg string
@@ -220,10 +241,10 @@ const loopStopTimeout = 15 * time.Second
 // process context has been cancelled.
 const otelFlushTimeout = 5 * time.Second
 
-// run wires and serves factoryd until the process is signalled. Every return
-// runs the deferred cleanup; a non-nil error makes main exit with status 1.
-func run(log *slog.Logger, configPath string, mcpMode bool) error {
-	cfg, err := runtime.LoadConfig(configPath, os.Getenv)
+// serve wires and serves factoryd until parent ends or the process is
+// signalled. Every return runs the deferred cleanup.
+func serve(parent context.Context, log *slog.Logger, getenv func(string) string, configPath string, mcpMode bool) error {
+	cfg, err := runtime.LoadConfig(configPath, getenv)
 	if err != nil {
 		return fail("config", err)
 	}
@@ -236,19 +257,19 @@ func run(log *slog.Logger, configPath string, mcpMode bool) error {
 	for _, warning := range cfg.Warnings {
 		log.Warn(warning)
 	}
-	if err := audit.Setup(audit.KeyConfig(cfg.Audit), os.Getenv); err != nil {
+	if err := audit.Setup(audit.KeyConfig(cfg.Audit), getenv); err != nil {
 		return fail("audit key", err)
 	}
 	// proc's context ends on SIGINT, SIGTERM or a listener that fails after
 	// startup. Goroutines that use the database run on proc.Loops; join stops
 	// them and waits, and is deferred after the database close so it runs
 	// first. This is the same lifecycle factory-worker uses.
-	proc := cliutil.Start()
+	proc := cliutil.Start(parent)
 	defer proc.Stop()
 	ctx := proc.Context()
 	join := func() { proc.Join(log, loopStopTimeout) }
 	defer join()
-	stopOTEL, err := otelx.Start(ctx, "factoryd")
+	stopOTEL, err := otelx.Start(ctx, "factoryd", getenv)
 	if err != nil {
 		return fail("opentelemetry", err)
 	}
@@ -271,13 +292,13 @@ func run(log *slog.Logger, configPath string, mcpMode bool) error {
 	defer join()
 
 	// Optional process counters for a scraper. Off unless AKF_METRICS_ADDR is
-	// set, and a non-loopback address needs AKF_METRICS_TOKEN.
+	// set; Load refused a non-loopback address without AKF_METRICS_TOKEN.
 	var metricsHealth telemetry.Health
 	if appDB != nil {
 		metricsHealth.Ready = appDB.Ping
 		proc.Loops.Go(func() { telemetry.WatchPool(ctx, 15*time.Second, appDB.PoolSnapshot) })
 	}
-	if err := telemetry.Serve(ctx, &proc.Loops, proc.Fail, log, os.Getenv("AKF_METRICS_ADDR"), os.Getenv("AKF_METRICS_TOKEN"), metricsHealth); err != nil {
+	if err := telemetry.Serve(ctx, &proc.Loops, proc.Fail, log, cfg.Process.MetricsAddr, cfg.Process.MetricsToken.Reveal(), metricsHealth); err != nil {
 		return fail("metrics endpoint", err)
 	}
 
@@ -295,14 +316,14 @@ func run(log *slog.Logger, configPath string, mcpMode bool) error {
 	var timed *timedRetrieval
 	if appDB != nil {
 		var ranking retrieval.Config
-		knowledge, ranking, err = runtime.NewIndex(cfg, appDB, os.Getenv)
+		knowledge, ranking, err = runtime.NewIndex(cfg, appDB, getenv)
 		if err != nil {
 			return fail("search configuration", err)
 		}
 		// Lexical search stays the default. A configured provider is attached
 		// here and is not called unless the mode fuses vectors and a data
 		// policy is set.
-		engine, err := embeddings.Build(cfg.Embeddings, ranking, os.Getenv)
+		engine, err := embeddings.Build(cfg.Embeddings, ranking, getenv)
 		if err != nil {
 			return fail("embeddings", err)
 		}
@@ -325,13 +346,13 @@ func run(log *slog.Logger, configPath string, mcpMode bool) error {
 		apiServer.SetKnowledge(knowledge.Published())
 		apiServer.SetRetrieval(timed)
 	}
-	apiServer.WebhookSecret = os.Getenv("GITHUB_WEBHOOK_SECRET")
+	apiServer.WebhookSecret = cfg.Process.WebhookSecret.Reveal()
 	apiServer.ReviewWorkspace = cfg.Workspace.ID
 	if appDB != nil {
-		apiServer.SourceEvents = &sources.WebhookIngest{DB: appDB, Lookup: os.Getenv}
+		apiServer.SourceEvents = &sources.WebhookIngest{DB: appDB, Lookup: getenv}
 	}
 	if appDB != nil && cfg.Workspace.ID != "" {
-		pub, disabled, err := wirePublication(cfg, appDB, knowledge, os.Getenv)
+		pub, disabled, err := wirePublication(cfg, appDB, knowledge, getenv)
 		if err != nil {
 			return fail("publication wiring failed", err)
 		}
@@ -367,7 +388,7 @@ func run(log *slog.Logger, configPath string, mcpMode bool) error {
 		startFn = starter.StartInvestigation
 	}
 	apiServer.StartGap = startFn
-	temporalCfg := workflows.TemporalFromLookup(os.Getenv)
+	temporalCfg := workflows.TemporalFromConfig(cfg.Temporal)
 	if temporalCfg.Address != "" && appDB != nil {
 		// Lazy: only reviewer actions need Temporal, so an outage must not stop
 		// factoryd from starting (a restart, scale-up or serverless cold start
@@ -575,10 +596,11 @@ func serveHTTP(ctx context.Context, log *slog.Logger, addr string, handler http.
 	return nil
 }
 
-// logHandler returns a JSON handler when format is "json" and text otherwise.
+// logHandler returns a handler that writes to w: JSON when format is "json"
+// and text otherwise.
 // level is AKF_LOG_LEVEL: debug, info, warn or error, empty meaning info.
 // Any other value logs at info and returns false so the caller can warn.
-func logHandler(format, level string) (slog.Handler, bool) {
+func logHandler(w io.Writer, format, level string) (slog.Handler, bool) {
 	var lvl slog.Level
 	ok := true
 	switch strings.ToLower(strings.TrimSpace(level)) {
@@ -595,9 +617,9 @@ func logHandler(format, level string) (slog.Handler, bool) {
 	}
 	opts := &slog.HandlerOptions{Level: lvl}
 	if format == "json" {
-		return slog.NewJSONHandler(os.Stderr, opts), ok
+		return slog.NewJSONHandler(w, opts), ok
 	}
-	return slog.NewTextHandler(os.Stderr, opts), ok
+	return slog.NewTextHandler(w, opts), ok
 }
 
 // logDevMode reports that AKF_DEV is on. It logs at error level, the highest,

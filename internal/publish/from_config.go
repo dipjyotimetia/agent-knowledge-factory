@@ -11,7 +11,8 @@ import (
 // GitHubFromConfig builds the knowledge-repository client from the loaded
 // workspace. Owner and repo come from that config, which already applied
 // GITHUB_KNOWLEDGE_OWNER and GITHUB_KNOWLEDGE_REPO. Callers do not read those
-// variables again.
+// variables again. The limits and the HTTP timeout are cfg.Forge, which Load
+// read from AKF_FORGE_* and AKF_GITHUB_*.
 func GitHubFromConfig(cfg config.Config, lookup func(string) string) (*GitHub, error) {
 	if lookup == nil {
 		lookup = func(string) string { return "" }
@@ -19,11 +20,8 @@ func GitHubFromConfig(cfg config.Config, lookup func(string) string) (*GitHub, e
 	if cfg.Workspace.KnowledgeOwner == "" || cfg.Workspace.KnowledgeRepo == "" {
 		return nil, errors.New("set workspace.knowledge_owner and workspace.knowledge_repo")
 	}
-	limits, err := config.LoadForge(lookup)
-	if err != nil {
-		return nil, err
-	}
-	httpClient := &http.Client{Timeout: GitHubTimeout()}
+	limits := cfg.Forge.Normalized()
+	httpClient := &http.Client{Timeout: limits.Timeout}
 	client := &GitHub{
 		BaseURL:      firstNonEmpty(lookup("GITHUB_API_URL"), "https://api.github.com"),
 		Owner:        cfg.Workspace.KnowledgeOwner,

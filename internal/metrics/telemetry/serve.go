@@ -14,34 +14,18 @@ import (
 	"time"
 
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/buildinfo"
+	"github.com/dipjyotimetia/agent-knowledge-factory/internal/config"
 )
 
 // ErrExposed is returned for a scrape address that would publish process
 // counters to the network without a bearer token.
-var ErrExposed = errors.New("telemetry: a scrape address that is not loopback needs AKF_METRICS_TOKEN")
+var ErrExposed = config.ErrMetricsExposed
 
 // CheckAddress refuses an address that is reachable beyond this host unless a
-// bearer token is set. The counters are low-cardinality and carry no
-// identifier, but they are still operational detail, so the endpoint is off
-// unless an address is given and is authenticated or loopback only.
+// bearer token is set. config.Load applies the same check to AKF_METRICS_ADDR
+// and AKF_METRICS_TOKEN; Serve repeats it for an address from anywhere else.
 func CheckAddress(addr, token string) error {
-	if addr == "" {
-		return nil
-	}
-	host, _, err := net.SplitHostPort(addr)
-	if err != nil {
-		return err
-	}
-	if token != "" {
-		return nil
-	}
-	if host == "localhost" {
-		return nil
-	}
-	if ip := net.ParseIP(host); ip != nil && ip.IsLoopback() {
-		return nil
-	}
-	return ErrExposed
+	return config.CheckMetricsAddress(addr, token != "")
 }
 
 // Health is the readiness check for the scrape port. Ready is nil when the
