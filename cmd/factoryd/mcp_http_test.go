@@ -176,13 +176,13 @@ func Test37A_MountedBesideControlAPI(t *testing.T) {
 	if code, _ := do(http.MethodPost, "/mcp", "", initBody); code != 401 {
 		t.Fatalf("unauthenticated /mcp = %d", code)
 	}
-	if code, body := do(http.MethodPost, "/mcp", iss.Token("agent-a", config.ScopeKnowledgeRead), initBody); code != 200 || !strings.Contains(body, "2025-11-25") {
+	if code, body := do(http.MethodPost, "/mcp", iss.Token("agent-a", auth.ScopeKnowledgeRead), initBody); code != 200 || !strings.Contains(body, "2025-11-25") {
 		t.Fatalf("authenticated initialize = %d %s", code, body)
 	}
 	if code, body := do(http.MethodGet, "/.well-known/oauth-protected-resource/mcp", "", ""); code != 200 || !strings.Contains(body, `"resource":"https://akf.test/mcp"`) {
 		t.Fatalf("metadata = %d %s", code, body)
 	}
-	if code, _ := do(http.MethodGet, "/v1/workspace", iss.Token("agent-a", config.ScopeKnowledgeRead), ""); code != 401 {
+	if code, _ := do(http.MethodGet, "/v1/workspace", iss.Token("agent-a", auth.ScopeKnowledgeRead), ""); code != 401 {
 		t.Fatalf("an OAuth token was accepted by the control API: %d", code)
 	}
 	if code, _ := do(http.MethodGet, "/healthz", "", ""); code != 200 {

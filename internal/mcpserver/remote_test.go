@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/dipjyotimetia/agent-knowledge-factory/internal/auth"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/config"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/mcpserver"
 	"github.com/golang-jwt/jwt/v5"
@@ -458,7 +459,7 @@ func Test37B_ScopeEnforcedPerTool(t *testing.T) {
 		t.Fatal("a tool without its scope wrote")
 	}
 	// A token narrower than the allowlist: report-only cannot read.
-	w := r.connect(r.iss.Token("agent-a", config.ScopeKnowledgeReport))
+	w := r.connect(r.iss.Token("agent-a", auth.ScopeKnowledgeReport))
 	if res, err := callTool(t, w, "knowledge.search", map[string]any{"query": "x"}); err == nil && (res == nil || !res.IsError) {
 		t.Fatal("search ran without knowledge:read")
 	}

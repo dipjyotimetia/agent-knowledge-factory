@@ -21,10 +21,10 @@ remove a package, update this file. A `*` marks a directory with its own
 | `internal/api` | HTTP control API. Search and get results are marked untrusted. |
 | `internal/api/errcode` | One mapping from gap, feedback and experience errors to API codes, shared by HTTP and MCP. |
 | `internal/mcpserver` * | MCP tools for approved knowledge, gap reports and feedback. Read-only for Git. |
-| `internal/auth` | Bearer token (static or OIDC) to one workspace and one role. |
+| `internal/auth` | Bearer token (static or OIDC) to one workspace and one role. Defines the MCP OAuth scopes. |
 | `internal/ratelimit` | Per-actor quota and in-flight bound shared by `/v1` and remote MCP. |
 | `internal/workspace` | Binds a process to one workspace. |
-| `internal/config` | Process configuration. |
+| `internal/config` | Process configuration. A leaf: imports no domain or storage package (a test enforces it). |
 | `sdk/go/akf` | Go client for the agent surface. |
 | `sdk/go/akfsource` | Read-only contract a source connector implements. |
 
@@ -38,7 +38,7 @@ remove a package, update this file. A `*` marks a directory with its own
 | `internal/model` | Optional chat-completions adapter. |
 | `internal/publish` | Opens a pull request. Never merges. |
 | `internal/notify` | Signed release notification webhooks from the promotion outbox. Off unless configured. |
-| `internal/runtime` | Connects the control API to Temporal and the publisher. |
+| `internal/runtime` | Connects the control API to Temporal and the publisher. Loads configuration (`LoadConfig`) and builds the data-access, lifecycle and retention policies from it. |
 
 ## Publication and knowledge
 

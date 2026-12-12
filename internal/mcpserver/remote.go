@@ -436,7 +436,7 @@ func (rm *Remote) challenge(w *recorder, st *reqState, errCode, code, message st
 		params = append(params, fmt.Sprintf("error=%q", errCode))
 	}
 	if rm.oauthMode {
-		params = append(params, fmt.Sprintf("scope=%q", strings.Join(config.MCPScopes(), " ")))
+		params = append(params, fmt.Sprintf("scope=%q", strings.Join(auth.Scopes(), " ")))
 	}
 	challenge := "Bearer"
 	if len(params) > 0 {
@@ -474,7 +474,7 @@ func (rm *Remote) metadata(w http.ResponseWriter, req *http.Request) {
 	_ = json.NewEncoder(w).Encode(map[string]any{
 		"resource":                 rm.cfg.Resource(),
 		"authorization_servers":    []string{rm.cfg.Auth.Issuer},
-		"scopes_supported":         config.MCPScopes(),
+		"scopes_supported":         auth.Scopes(),
 		"bearer_methods_supported": []string{"header"},
 		"resource_name":            "Agent Knowledge Factory",
 	})

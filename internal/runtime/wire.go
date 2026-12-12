@@ -93,11 +93,11 @@ func NewIndex(cfg config.Config, db *postgres.DB, lookup func(string) string) (*
 	if err != nil {
 		return nil, retrieval.Config{}, err
 	}
-	contracts, err := cfg.DataAccess.Policy()
+	contracts, err := DataAccessPolicy(cfg.DataAccess)
 	if err != nil {
 		return nil, retrieval.Config{}, fmt.Errorf("data access policy: %w", err)
 	}
-	life, err := cfg.Lifecycle.Policy()
+	life, err := LifecyclePolicy(cfg.Lifecycle)
 	if err != nil {
 		return nil, retrieval.Config{}, fmt.Errorf("lifecycle policy: %w", err)
 	}
@@ -122,14 +122,14 @@ func NewPublication(cfg config.Config, db *postgres.DB, knowledge *index.Service
 	if err != nil {
 		return nil, err
 	}
-	contracts, err := cfg.DataAccess.Policy()
+	contracts, err := DataAccessPolicy(cfg.DataAccess)
 	if err != nil {
 		return nil, fmt.Errorf("data access policy: %w", err)
 	}
 	// The index validates contracts when it stages a candidate, with the same
 	// policy the release gate uses.
 	knowledge.DataAccess = contracts
-	life, err := cfg.Lifecycle.Policy()
+	life, err := LifecyclePolicy(cfg.Lifecycle)
 	if err != nil {
 		return nil, fmt.Errorf("lifecycle policy: %w", err)
 	}
@@ -234,7 +234,7 @@ func NewSyncer(cfg config.Config, db *postgres.DB, lookup func(string) string) *
 // configured lifecycle policy. The policy is validated again here: a policy
 // that does not validate is an error, never a silent default.
 func NewGovernance(cfg config.Config, db *postgres.DB) (governance.Store, error) {
-	life, err := cfg.Lifecycle.Policy()
+	life, err := LifecyclePolicy(cfg.Lifecycle)
 	if err != nil {
 		return governance.Store{}, fmt.Errorf("lifecycle policy: %w", err)
 	}

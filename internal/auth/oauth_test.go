@@ -32,7 +32,7 @@ func (c *clock) advance(d time.Duration) {
 func principals() []config.MCPPrincipal {
 	return []config.MCPPrincipal{
 		{Subject: "agent-a", WorkspaceID: "ws-a", ActorID: "actor-a", Role: "agent"},
-		{Subject: "agent-b", WorkspaceID: "ws-b", ActorID: "actor-b", Role: "agent", Scopes: []string{config.ScopeKnowledgeRead}},
+		{Subject: "agent-b", WorkspaceID: "ws-b", ActorID: "actor-b", Role: "agent", Scopes: []string{auth.ScopeKnowledgeRead}},
 		{Subject: "shared", ClientID: "client-1", WorkspaceID: "ws-a", ActorID: "actor-c1", Role: "agent"},
 		{Subject: "shared", WorkspaceID: "ws-a", ActorID: "actor-c0", Role: "agent"},
 	}
@@ -63,7 +63,7 @@ func Test37B_TokenValidationRejects(t *testing.T) {
 	v := verifier(t, iss, nil)
 	ctx := context.Background()
 	mutate := func(f func(jwt.MapClaims)) string {
-		c := iss.Claims("agent-a", config.ScopeKnowledgeRead)
+		c := iss.Claims("agent-a", auth.ScopeKnowledgeRead)
 		f(c)
 		return iss.Sign("k1", c)
 	}
@@ -84,7 +84,7 @@ func Test37B_TokenValidationRejects(t *testing.T) {
 		{"future iat", mutate(func(c jwt.MapClaims) { c["iat"] = time.Now().Add(time.Hour).Unix() }), "not_yet_valid"},
 		{"no subject", mutate(func(c jwt.MapClaims) { delete(c, "sub") }), "subject"},
 		{"unmapped subject", mutate(func(c jwt.MapClaims) { c["sub"] = "stranger" }), "unmapped"},
-		{"foreign key claiming our kid", iss.Foreign(iss.Claims("agent-a", config.ScopeKnowledgeRead)), "signature"},
+		{"foreign key claiming our kid", iss.Foreign(iss.Claims("agent-a", auth.ScopeKnowledgeRead)), "signature"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -108,7 +108,7 @@ func Test37B_AlgorithmConfusionRefused(t *testing.T) {
 	iss := fakeissuer.New(t)
 	v := verifier(t, iss, nil)
 	ctx := context.Background()
-	claims := iss.Claims("agent-a", config.ScopeKnowledgeRead)
+	claims := iss.Claims("agent-a", auth.ScopeKnowledgeRead)
 
 	none := jwt.NewWithClaims(jwt.SigningMethodNone, claims)
 	none.Header["kid"] = "k1"
@@ -145,7 +145,7 @@ func Test37G_IdentityMapping(t *testing.T) {
 	iss := fakeissuer.New(t)
 	v := verifier(t, iss, nil)
 	ctx := context.Background()
-	got, err := v.VerifyBearer(ctx, iss.Token("agent-a", config.ScopeKnowledgeRead, config.ScopeKnowledgeReport))
+	got, err := v.VerifyBearer(ctx, iss.Token("agent-a", auth.ScopeKnowledgeRead, auth.ScopeKnowledgeReport))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -154,20 +154,20 @@ func Test37G_IdentityMapping(t *testing.T) {
 		t.Fatalf("verified = %+v", got)
 	}
 	// Same subject, different clients, different actors.
-	c := iss.Claims("shared", config.ScopeKnowledgeRead)
+	c := iss.Claims("shared", auth.ScopeKnowledgeRead)
 	c["client_id"] = "client-1"
 	got, err = v.VerifyBearer(ctx, iss.Sign("k1", c))
 	if err != nil || got.Principal.ActorID != "actor-c1" {
 		t.Fatalf("client entry = %+v err=%v", got, err)
 	}
-	c = iss.Claims("shared", config.ScopeKnowledgeRead)
+	c = iss.Claims("shared", auth.ScopeKnowledgeRead)
 	c["azp"] = "client-unknown"
 	got, err = v.VerifyBearer(ctx, iss.Sign("k1", c))
 	if err != nil || got.Principal.ActorID != "actor-c0" {
 		t.Fatalf("subject-only entry = %+v err=%v", got, err)
 	}
 	// Claims cannot choose the workspace or actor.
-	c = iss.Claims("agent-b", config.ScopeKnowledgeRead)
+	c = iss.Claims("agent-b", auth.ScopeKnowledgeRead)
 	c["workspace_id"], c["actor_id"], c["role"] = "ws-a", "actor-a", "curator"
 	got, err = v.VerifyBearer(ctx, iss.Sign("k1", c))
 	if err != nil || got.Principal.WorkspaceID != "ws-b" || got.Principal.Role != "agent" || got.Principal.ActorID != "actor-b" || len(got.Principal.AuthzTags) != 0 {
@@ -185,12 +185,12 @@ func Test37B_ScopeGrant(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(got.Scopes) != 1 || !got.HasScope(config.ScopeKnowledgeRead) {
+	if len(got.Scopes) != 1 || !got.HasScope(auth.ScopeKnowledgeRead) {
 		t.Fatalf("scopes = %v", got.Scopes)
 	}
 	// agent-b is capped to knowledge:read by the allowlist.
 	got, err = v.VerifyBearer(ctx, iss.Token("agent-b", "knowledge:read", "knowledge:report", "experience:write"))
-	if err != nil || len(got.Scopes) != 1 || got.HasScope(config.ScopeKnowledgeReport) {
+	if err != nil || len(got.Scopes) != 1 || got.HasScope(auth.ScopeKnowledgeReport) {
 		t.Fatalf("allowlist cap not applied: %+v err=%v", got, err)
 	}
 	// scp as an array.

@@ -118,7 +118,7 @@ func run(log *slog.Logger) error {
 		<-ctx.Done()
 		return nil
 	}
-	cfg, err := config.Load(os.Getenv("AKF_CONFIG"), os.Getenv)
+	cfg, err := runtime.LoadConfig(os.Getenv("AKF_CONFIG"), os.Getenv)
 	if err != nil {
 		return fail("config", err)
 	}
@@ -209,7 +209,7 @@ func run(log *slog.Logger) error {
 	// join runs before db.Close, so no loop or listener still uses the
 	// database when it closes.
 	defer join()
-	db.Retention = cfg.Retention.Policy()
+	db.Retention = runtime.RetentionPolicy(cfg.Retention)
 	loops.Go(func() { telemetry.WatchPool(workerCtx, 15*time.Second, db.PoolSnapshot) })
 	if err := db.CheckUnprivileged(ctx); err != nil && !cfg.Dev {
 		return fail("database role", err)
@@ -286,7 +286,7 @@ func run(log *slog.Logger) error {
 	}
 
 	_, fetches, _ := cfg.Curation.Limits()
-	contractPolicy, err := cfg.DataAccess.Policy()
+	contractPolicy, err := runtime.DataAccessPolicy(cfg.DataAccess)
 	if err != nil {
 		return fail("data access policy", err)
 	}

@@ -9,7 +9,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/dipjyotimetia/agent-knowledge-factory/internal/config"
+	"github.com/dipjyotimetia/agent-knowledge-factory/internal/auth"
 	"github.com/dipjyotimetia/agent-knowledge-factory/sdk/go/akf"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
@@ -164,7 +164,7 @@ func TestListDTOsCoverServerResponses(t *testing.T) {
 	var page akf.GapPage
 	strict(get("/v1/gaps?limit=1"), &page)
 
-	token := r.iss.Token("agent-a", config.MCPScopes()...)
+	token := r.iss.Token("agent-a", auth.Scopes()...)
 	session, err := mcp.NewClient(&mcp.Implementation{Name: "t", Version: "0"}, nil).Connect(context.Background(), &mcp.StreamableClientTransport{
 		Endpoint: r.srv.URL + "/mcp", DisableStandaloneSSE: true,
 		HTTPClient: &http.Client{Transport: bearer{token: token, base: r.srv.Client().Transport}},

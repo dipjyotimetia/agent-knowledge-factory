@@ -146,7 +146,7 @@ const healthcheckTimeout = 3 * time.Second
 // probeHealth asks the factoryd on this host for /healthz, on the port the
 // serving process would listen on (AKF_HTTP_ADDR, PORT or http_addr).
 func probeHealth(configPath string) error {
-	cfg, err := config.Load(configPath, os.Getenv)
+	cfg, err := runtime.LoadConfig(configPath, os.Getenv)
 	if err != nil {
 		return err
 	}
@@ -223,7 +223,7 @@ const otelFlushTimeout = 5 * time.Second
 // run wires and serves factoryd until the process is signalled. Every return
 // runs the deferred cleanup; a non-nil error makes main exit with status 1.
 func run(log *slog.Logger, configPath string, mcpMode bool) error {
-	cfg, err := config.Load(configPath, os.Getenv)
+	cfg, err := runtime.LoadConfig(configPath, os.Getenv)
 	if err != nil {
 		return fail("config", err)
 	}

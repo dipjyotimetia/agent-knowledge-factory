@@ -5,17 +5,21 @@ import (
 	"errors"
 	"slices"
 	"time"
-
-	"github.com/dipjyotimetia/agent-knowledge-factory/internal/config"
 )
 
 // MCP scopes. A tool needs the scope that names its capability. A token scope
 // this service does not know grants nothing.
 const (
-	ScopeKnowledgeRead   = config.ScopeKnowledgeRead
-	ScopeKnowledgeReport = config.ScopeKnowledgeReport
-	ScopeExperienceWrite = config.ScopeExperienceWrite
+	ScopeKnowledgeRead   = "knowledge:read"
+	ScopeKnowledgeReport = "knowledge:report"
+	ScopeExperienceWrite = "experience:write"
 )
+
+// Scopes lists the scopes this service understands, in the order a granted
+// credential reports them.
+func Scopes() []string {
+	return []string{ScopeKnowledgeRead, ScopeKnowledgeReport, ScopeExperienceWrite}
+}
 
 // Verified is a bearer credential that passed verification. Principal is the
 // only source of workspace, actor and role for a request. Scopes holds granted
@@ -79,5 +83,5 @@ func (s StaticVerifier) VerifyBearer(_ context.Context, token string) (Verified,
 	if !ok {
 		return Verified{}, invalid("unknown_token")
 	}
-	return Verified{Principal: principal, Scopes: []string{ScopeKnowledgeRead, ScopeKnowledgeReport, ScopeExperienceWrite}}, nil
+	return Verified{Principal: principal, Scopes: Scopes()}, nil
 }

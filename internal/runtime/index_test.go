@@ -11,11 +11,11 @@ import (
 // one whether or not GitHub App credentials are set.
 func TestNewIndexAppliesWorkspacePolicies(t *testing.T) {
 	cfg := config.Config{Lifecycle: config.Lifecycle{DefaultOwner: "team-a", CriticalTypes: []string{"runbook"}, ReviewLead: "48h"}}
-	want, err := cfg.Lifecycle.Policy()
+	want, err := LifecyclePolicy(cfg.Lifecycle)
 	if err != nil {
 		t.Fatal(err)
 	}
-	plain, err := config.Lifecycle{}.Policy()
+	plain, err := LifecyclePolicy(config.Lifecycle{})
 	if err != nil {
 		t.Fatal(err)
 	}

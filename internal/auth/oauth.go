@@ -243,7 +243,7 @@ func tokenScopes(claims jwt.MapClaims) []string {
 // allowlist entry when it lists scopes. An unknown scope never grants anything.
 func grant(token, allowed []string) []string {
 	var out []string
-	for _, scope := range config.MCPScopes() {
+	for _, scope := range Scopes() {
 		if !slices.Contains(token, scope) {
 			continue
 		}
