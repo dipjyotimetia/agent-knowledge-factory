@@ -16,7 +16,7 @@ MCP, `POST /v1/gaps` and `kfactory gaps report` store gaps and enqueue canonical
 
 ## 2. Prerequisites
 
-- Go 1.27.4. The module language version is 1.26.0.
+- Go 1.27.5. The module language version is 1.26.0.
 - PostgreSQL 19 with the `vector` (pgvector) and `pg_trgm` extensions for the factory database. `make test` and Compose use Postgres 19. Temporal's own database in Compose is also Postgres 19 ([ADR 0022](adr/0022-postgresql-19-and-ann-recall.md)). Older versions are untested ([PostgreSQL version](#postgresql-version)).
 - Docker, only for `make dev-up`.
 - golangci-lint v2.15.0 for `make lint`.

@@ -4,7 +4,7 @@ Thank you for helping. This file covers how to build, test and send a change. Th
 
 ## Set up
 
-- Go 1.27.4 (CI's version), golangci-lint v2.15.0, and PostgreSQL 19 with pgvector for the tests. Docker only for the Compose stack. Helm 3 only for chart changes.
+- Go 1.27.5 (CI's version), golangci-lint v2.15.0, and PostgreSQL 19 with pgvector for the tests. Docker only for the Compose stack. Helm 3 only for chart changes.
 - [docs/codebase-map.md](docs/codebase-map.md) gives one line per package. Directories with local rules have their own `CLAUDE.md`; read the one for the directory you change.
 
 ## Build and test
