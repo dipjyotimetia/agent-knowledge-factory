@@ -11,10 +11,11 @@ import (
 
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/auth"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/config"
+	"github.com/dipjyotimetia/agent-knowledge-factory/internal/ratelimit"
 )
 
 func TestEveryProtectedRouteHasAPolicy(t *testing.T) {
-	s := New(nil, nil, nil, nil)
+	s := New(Deps{})
 	registered := map[string]bool{}
 	for _, rt := range s.protectedRoutes() {
 		if registered[rt.pattern] {
@@ -39,7 +40,7 @@ func TestEveryProtectedRouteHasAPolicy(t *testing.T) {
 }
 
 func TestRouteWithoutPolicyIsRefused(t *testing.T) {
-	s := New(nil, nil, nil, nil)
+	s := New(Deps{})
 	called := false
 	h := s.enforce("GET /v1/unlisted", http.HandlerFunc(func(http.ResponseWriter, *http.Request) { called = true }))
 	authn, _ := auth.New([]config.Token{{Token: "curator-tok", WorkspaceID: "banking-demo", Role: "curator"}})
@@ -113,7 +114,9 @@ func serve(h http.Handler, route, role, query string) *httptest.ResponseRecorder
 // status and body as the handlers' own inline checks without the policy.
 func TestRouteRolePolicyMatchesInlineChecks(t *testing.T) {
 	authn := roleTokens(t)
-	s := New(nil, nil, nil, authn)
+	s := New(Deps{
+		Authn: authn,
+	})
 	withPolicy := s.Handler()
 	bare := http.NewServeMux()
 	for _, rt := range s.protectedRoutes() {
@@ -144,9 +147,11 @@ func TestRouteRolePolicyMatchesInlineChecks(t *testing.T) {
 func TestRateLimitPerActor(t *testing.T) {
 	now := time.Unix(1_700_000_000, 0)
 	var mu sync.Mutex
-	s := New(nil, nil, nil, roleTokens(t))
-	s.now = func() time.Time { mu.Lock(); defer mu.Unlock(); return now }
-	s.SetRateLimit(2, 0)
+	clock := func() time.Time { mu.Lock(); defer mu.Unlock(); return now }
+	s := New(Deps{
+		Authn:       roleTokens(t),
+		ActorLimits: ActorLimits{Quota: ratelimit.NewLimiter(2, clock)},
+	})
 	h := s.Handler()
 	for i := range 2 {
 		if rec := serve(h, "GET /v1/workspace", "agent", ""); rec.Code == http.StatusTooManyRequests {
@@ -176,8 +181,10 @@ func TestRateLimitPerActor(t *testing.T) {
 }
 
 func TestConcurrencyLimitPerActor(t *testing.T) {
-	s := New(nil, nil, nil, roleTokens(t))
-	s.SetRateLimit(0, 1)
+	s := New(Deps{
+		Authn:       roleTokens(t),
+		ActorLimits: NewActorLimits(0, 1),
+	})
 	entered, release := make(chan struct{}), make(chan struct{})
 	blocking := s.limit(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
 		entered <- struct{}{}
@@ -199,9 +206,13 @@ func TestConcurrencyLimitPerActor(t *testing.T) {
 // refusal does not keep the in-flight slot.
 func TestBusyRefusalDoesNotSpendQuota(t *testing.T) {
 	now := time.Unix(1_700_000_000, 0)
-	s := New(nil, nil, nil, roleTokens(t))
-	s.now = func() time.Time { return now }
-	s.SetRateLimit(2, 1)
+	s := New(Deps{
+		Authn: roleTokens(t),
+		ActorLimits: ActorLimits{
+			Quota:    ratelimit.NewLimiter(2, func() time.Time { return now }),
+			InFlight: ratelimit.NewGate(1),
+		},
+	})
 	entered, release := make(chan struct{}), make(chan struct{})
 	blocking := s.limit(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		select {

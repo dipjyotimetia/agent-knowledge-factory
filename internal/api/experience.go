@@ -63,7 +63,7 @@ func (s *Server) experienceAccess(w http.ResponseWriter, r *http.Request, roles 
 		writeCoded(w, http.StatusForbidden, "forbidden", "this credential may not use experience ingestion")
 		return auth.Principal{}, false
 	}
-	if !s.Experience.Enabled() {
+	if !s.experience.Enabled() {
 		writeCoded(w, http.StatusServiceUnavailable, "experience_disabled", "experience ingestion is not enabled")
 		return auth.Principal{}, false
 	}
@@ -78,7 +78,7 @@ func (s *Server) postExperienceEvents(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	limit := s.Experience.Limits().MaxBatchBytes
+	limit := s.experience.Limits().MaxBatchBytes
 	if r.ContentLength > limit {
 		writeCoded(w, http.StatusRequestEntityTooLarge, "payload_too_large", "experience batch is too large")
 		return
@@ -92,7 +92,7 @@ func (s *Server) postExperienceEvents(w http.ResponseWriter, r *http.Request) {
 		writeCoded(w, http.StatusBadRequest, "invalid_batch", "experience batch could not be read")
 		return
 	}
-	result, err := s.Experience.IngestNative(r.Context(), principal, raw)
+	result, err := s.experience.IngestNative(r.Context(), principal, raw)
 	if err != nil {
 		s.experienceError(w, r, err)
 		return
@@ -138,7 +138,7 @@ func (s *Server) listExperienceRuns(w http.ResponseWriter, r *http.Request) {
 		writeCoded(w, http.StatusBadRequest, "invalid_request", "cursor or limit is invalid")
 		return
 	}
-	runs, err := s.Experience.Store.ListRuns(r.Context(), principal.WorkspaceID, scope(principal), after, limit)
+	runs, err := s.experience.Store.ListRuns(r.Context(), principal.WorkspaceID, scope(principal), after, limit)
 	if err != nil {
 		s.experienceError(w, r, err)
 		return
@@ -159,7 +159,7 @@ func (s *Server) showExperienceRun(w http.ResponseWriter, r *http.Request) {
 		writeCoded(w, http.StatusForbidden, "actor_required", "a stable actor identity is required")
 		return
 	}
-	run, err := s.Experience.Store.GetRun(r.Context(), principal.WorkspaceID, r.PathValue("run_id"), scope(principal))
+	run, err := s.experience.Store.GetRun(r.Context(), principal.WorkspaceID, r.PathValue("run_id"), scope(principal))
 	if err != nil {
 		s.experienceError(w, r, err)
 		return
@@ -172,12 +172,12 @@ func (s *Server) experienceStats(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	stats, err := s.Experience.Store.Stats(r.Context(), principal.WorkspaceID, s.Experience.Now())
+	stats, err := s.experience.Store.Stats(r.Context(), principal.WorkspaceID, s.experience.Now())
 	if err != nil {
 		s.experienceError(w, r, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"stats": stats, "process_metrics": s.Experience.Metrics()})
+	writeJSON(w, http.StatusOK, map[string]any{"stats": stats, "process_metrics": s.experience.Metrics()})
 }
 
 func validActor(p auth.Principal) bool { return p.ActorID != "" }

@@ -31,8 +31,11 @@ func TestSwallowedStoreErrorsAreLoggedWithRequestID(t *testing.T) {
 	}
 	var buf bytes.Buffer
 	log := slog.New(slog.NewTextHandler(&buf, nil))
-	srv := api.New(log, nil, nil, authn)
-	srv.DB = failingDB{}
+	srv := api.New(api.Deps{
+		Logger: log,
+		Authn:  authn,
+		DB:     failingDB{},
+	})
 	handler := api.Observe(log, srv.Handler())
 	for _, path := range []string{"/v1/review", "/v1/proposals", "/v1/evaluations"} {
 		buf.Reset()

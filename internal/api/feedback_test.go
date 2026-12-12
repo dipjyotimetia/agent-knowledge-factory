@@ -54,8 +54,11 @@ func newFBAPI(t *testing.T) *fbAPI {
 	if err != nil {
 		t.Fatal(err)
 	}
-	srv := api.New(slog.New(slog.DiscardHandler), nil, nil, az)
-	srv.Feedback = &feedback.Store{DB: app}
+	srv := api.New(api.Deps{
+		Logger:   slog.New(slog.DiscardHandler),
+		Authn:    az,
+		Feedback: &feedback.Store{DB: app},
+	})
 	return &fbAPI{t: t, ws: ws, other: other, admin: admin, handler: srv.Handler()}
 }
 
@@ -311,7 +314,7 @@ func TestFeedbackRoutesAreUnavailableWithoutAStore(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	h := api.New(slog.New(slog.DiscardHandler), nil, nil, az).Handler()
+	h := api.New(api.Deps{Logger: slog.New(slog.DiscardHandler), Authn: az}).Handler()
 	req := httptest.NewRequest(http.MethodPost, "/v1/feedback", strings.NewReader(`{}`))
 	req.Header.Set("Authorization", "Bearer alice")
 	rec := httptest.NewRecorder()

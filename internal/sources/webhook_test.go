@@ -52,14 +52,14 @@ func TestWebhookReplayAndRouting(t *testing.T) {
 	req.Header.Set("X-AKF-Timestamp", ts)
 	req.Header.Set("X-AKF-Signature-256", sig)
 	rr := httptest.NewRecorder()
-	(&api.Server{SourceEvents: &ing}).Handler().ServeHTTP(rr, req)
+	api.New(api.Deps{SourceEvents: &ing}).Handler().ServeHTTP(rr, req)
 	if rr.Code != http.StatusAccepted || !strings.Contains(rr.Body.String(), `"accepted"`) {
 		t.Fatalf("http accept: %d %s", rr.Code, rr.Body.String())
 	}
 	againReq := httptest.NewRequest(http.MethodPost, "/v1/sources/kb/events", strings.NewReader(string(body)))
 	againReq.Header = req.Header
 	againRR := httptest.NewRecorder()
-	(&api.Server{SourceEvents: &ing}).Handler().ServeHTTP(againRR, againReq)
+	api.New(api.Deps{SourceEvents: &ing}).Handler().ServeHTTP(againRR, againReq)
 	if againRR.Code != http.StatusOK || !strings.Contains(againRR.Body.String(), `"duplicate"`) {
 		t.Fatalf("http replay: %d %s", againRR.Code, againRR.Body.String())
 	}

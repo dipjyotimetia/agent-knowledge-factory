@@ -22,7 +22,7 @@ func (s *Server) review(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusForbidden, "forbidden")
 		return
 	}
-	if s.DB == nil {
+	if s.db == nil {
 		writeError(w, http.StatusServiceUnavailable, "database is not configured")
 		return
 	}
@@ -54,7 +54,7 @@ func (s *Server) review(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) reviewRows(r *http.Request, workspaceID, sql string) ([]map[string]any, error) {
 	var rowsOut []map[string]any
-	err := s.DB.WithWorkspace(r.Context(), workspaceID, func(ctx context.Context, tx pgx.Tx) error {
+	err := s.db.WithWorkspace(r.Context(), workspaceID, func(ctx context.Context, tx pgx.Tx) error {
 		rows, err := tx.Query(ctx, sql, workspaceID)
 		if err != nil {
 			return err

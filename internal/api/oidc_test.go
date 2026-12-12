@@ -15,7 +15,7 @@ import (
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/testutil/fakeissuer"
 )
 
-// /v1 behind an OIDC verifier (SetBearerVerifier): a verified token is held to
+// /v1 behind an OIDC verifier (Deps.Bearer): a verified token is held to
 // the same role gate, process workspace binding and per-actor limit as a
 // static token, and a token minted for another audience (the MCP resource) is
 // refused.
@@ -34,12 +34,14 @@ func TestOIDCBearerOnTheControlAPI(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	srv := api.New(nil, nil, spaceFunc(func(_ context.Context, id string) (postgres.Workspace, error) {
-		return postgres.Workspace{ID: id, DisplayName: id}, nil
-	}), nil)
-	srv.SetBearerVerifier(verifier)
-	srv.BoundWorkspace = "banking-demo"
-	srv.SetRateLimit(3, 0)
+	srv := api.New(api.Deps{
+		Workspaces: spaceFunc(func(_ context.Context, id string) (postgres.Workspace, error) {
+			return postgres.Workspace{ID: id, DisplayName: id}, nil
+		}),
+		Bearer:         verifier,
+		BoundWorkspace: "banking-demo",
+		ActorLimits:    api.NewActorLimits(3, 0),
+	})
 	handler := srv.Handler()
 	call := func(token, path string) *httptest.ResponseRecorder {
 		req := httptest.NewRequest(http.MethodGet, path, nil)

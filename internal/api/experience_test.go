@@ -56,10 +56,14 @@ func newExpRig(t *testing.T, cfg config.Experience) expRig {
 		t.Fatal(err)
 	}
 	logs := &bytes.Buffer{}
-	srv := api.New(slog.New(slog.NewTextHandler(logs, nil)), nil, app, az)
 	svc := experience.NewService(app, cfg)
 	svc.Clock = func() time.Time { return expNow }
-	srv.Experience = svc
+	srv := api.New(api.Deps{
+		Logger:     slog.New(slog.NewTextHandler(logs, nil)),
+		Workspaces: app,
+		Authn:      az,
+		Experience: svc,
+	})
 	return expRig{admin: admin, app: app, ws: ws, handler: srv.Handler(), svc: svc, logs: logs}
 }
 

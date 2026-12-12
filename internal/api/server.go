@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/netip"
+	"slices"
 	"strings"
 	"time"
 
@@ -55,29 +56,68 @@ type Retrieval interface {
 	Context(ctx context.Context, workspace string, req retrieval.ContextRequest) (retrieval.ContextBundle, error)
 }
 
-// Server is the control API. It does not hold an installer connection.
-type Server struct {
-	log             *slog.Logger
-	ready           ReadyCheck
-	spaces          WorkspaceReader
-	authn           *auth.Authenticator
-	knowledge       Knowledge
-	retrieval       Retrieval
-	mcpStatus       func() string
-	trustedProxies  []netip.Prefix
-	WebhookSecret   string
+// Deps is everything the control API serves from. New copies it, and the
+// server's dependencies cannot change afterwards: to serve with different
+// ones, build another server. A nil optional dependency answers 503 on its
+// routes, as each field says.
+type Deps struct {
+	// Logger receives internal failures. Nil uses slog.Default.
+	Logger *slog.Logger
+	// Ready is the database ping behind /readyz. Nil answers 503.
+	Ready ReadyCheck
+	// Workspaces loads the caller's workspace. Nil answers 503.
+	Workspaces WorkspaceReader
+	// Authn verifies the static tokens. With neither Authn nor Bearer the
+	// server serves no /v1 route: they deny by default.
+	Authn *auth.Authenticator
+	// Bearer verifies OIDC access tokens on /v1 next to the static tokens.
+	Bearer auth.BearerVerifier
+	// Knowledge serves GET /v1/knowledge. Nil answers 503.
+	Knowledge Knowledge
+	// Retrieval serves ranked search and context assembly. Nil answers 503.
+	Retrieval Retrieval
+	// MCPStatus reports the remote MCP endpoint state in /readyz as
+	// "disabled", "enabled" or "degraded". It carries no issuer or key
+	// detail. Nil leaves the field out.
+	MCPStatus func() string
+	// TrustedProxies names the reverse proxies whose X-Forwarded-For the
+	// webhook throttle believes (mcp.http.tls.trusted_proxies). Without it
+	// every sender behind the proxy would share the proxy's bucket.
+	TrustedProxies []netip.Prefix
+	// RequestTimeout limits protected /v1 handlers. Zero leaves them
+	// unbounded. Health, readiness and MCP are not wrapped.
+	RequestTimeout time.Duration
+	// ActorLimits bounds /v1 calls per authenticated actor. The zero value
+	// turns both bounds off.
+	ActorLimits ActorLimits
+	// BoundWorkspace is the only workspace this process serves. A credential
+	// for another workspace is refused. Empty means the process is not bound,
+	// which is how tests still prove database isolation across workspaces.
+	BoundWorkspace string
+	// WebhookSecret verifies GitHub deliveries. Empty refuses every one.
+	WebhookSecret string
+	// ReviewWorkspace is the workspace whose reported gaps StartGap curates.
+	// When Publication is nil and it is set, approval decisions from another
+	// workspace are refused.
 	ReviewWorkspace string
 	// SourceEvents verifies per-source webhooks and enqueues a sync. Nil
 	// answers 503. It is not behind the bearer middleware: the HMAC is the
 	// credential.
-	SourceEvents        *sources.WebhookIngest
-	Publication         *publication.Service
+	SourceEvents *sources.WebhookIngest
+	// Publication requests releases. Nil answers 503 on the GitHub webhook.
+	Publication *publication.Service
+	// PublicationDisabled reports publication as disabled in /readyz.
 	PublicationDisabled bool
-	Reviews             ReviewSignaler
-	Gaps                GapReader
-	GapIntake           *gaps.Service
-	StartGap            func(context.Context, string) error
-	DB                  Querier
+	// Reviews signals reviewer decisions. Nil answers 503.
+	Reviews ReviewSignaler
+	// Gaps reads gaps. Nil answers 503.
+	Gaps GapReader
+	// GapIntake files gap reports. Nil answers 503.
+	GapIntake *gaps.Service
+	// StartGap begins curation for a reported gap. Nil skips orchestration.
+	StartGap func(context.Context, string) error
+	// DB backs the reviewer views. Nil answers 503.
+	DB Querier
 	// Experience is the KF-26 ingestion service. Nil or disabled answers 503.
 	Experience *experience.Service
 	// Learning is the KF-27 candidate reader. Nil or disabled answers 503.
@@ -87,15 +127,40 @@ type Server struct {
 	// Replay is the KF-35 read side of execution replay: receipts and summaries
 	// of recorded comparisons. It holds no reader and cannot read knowledge.
 	// Nil answers 503 execution_replay_unavailable.
-	Replay         *replay.Store
-	requestTimeout time.Duration
+	Replay *replay.Store
 	// Metrics is the KF-36 learning effectiveness report. It is read-only and
 	// bound to one workspace. Nil answers 503 metrics_unavailable.
 	Metrics *learningmetrics.Service
-	// BoundWorkspace is the only workspace this process serves. A credential
-	// for another workspace is refused. Empty means the process is not bound,
-	// which is how tests still prove database isolation across workspaces.
-	BoundWorkspace string
+}
+
+// Server is the control API. It does not hold an installer connection. Its
+// dependencies are fixed by New.
+type Server struct {
+	log                 *slog.Logger
+	ready               ReadyCheck
+	spaces              WorkspaceReader
+	authn               *auth.Authenticator
+	knowledge           Knowledge
+	retrieval           Retrieval
+	mcpStatus           func() string
+	trustedProxies      []netip.Prefix
+	webhookSecret       string
+	reviewWorkspace     string
+	sourceEvents        *sources.WebhookIngest
+	publication         *publication.Service
+	publicationDisabled bool
+	reviews             ReviewSignaler
+	gaps                GapReader
+	gapIntake           *gaps.Service
+	startGap            func(context.Context, string) error
+	db                  Querier
+	experience          *experience.Service
+	learning            *discovery.Service
+	feedback            *feedback.Store
+	replay              *replay.Store
+	requestTimeout      time.Duration
+	metrics             *learningmetrics.Service
+	boundWorkspace      string
 
 	// bearer verifies OIDC access tokens next to the static tokens.
 	bearer    auth.BearerVerifier
@@ -104,36 +169,43 @@ type Server struct {
 	now       func() time.Time
 }
 
-// New constructs the HTTP API.
-func New(log *slog.Logger, ready ReadyCheck, spaces WorkspaceReader, authn *auth.Authenticator) *Server {
+// New constructs the HTTP API from deps.
+func New(deps Deps) *Server {
+	log := deps.Logger
 	if log == nil {
 		log = slog.Default()
 	}
-	return &Server{log: log, ready: ready, spaces: spaces, authn: authn, now: time.Now}
-}
-
-// SetKnowledge attaches published search. Call it before Handler.
-func (s *Server) SetKnowledge(k Knowledge) {
-	s.knowledge = k
-}
-
-// SetRetrieval attaches ranked search and context assembly. Call it before
-// Handler. Without it the search and context routes answer 503.
-func (s *Server) SetRetrieval(r Retrieval) {
-	s.retrieval = r
-}
-
-// SetRequestTimeout limits protected /v1 handlers. Zero leaves them unbounded.
-// Health, readiness and MCP are not wrapped.
-func (s *Server) SetRequestTimeout(d time.Duration) {
-	s.requestTimeout = d
-}
-
-// SetMCPStatus reports the remote MCP endpoint state in /readyz as "disabled",
-// "enabled" or "degraded". It carries no issuer or key detail. Call it before
-// Handler.
-func (s *Server) SetMCPStatus(status func() string) {
-	s.mcpStatus = status
+	return &Server{
+		log:                 log,
+		ready:               deps.Ready,
+		spaces:              deps.Workspaces,
+		authn:               deps.Authn,
+		bearer:              deps.Bearer,
+		knowledge:           deps.Knowledge,
+		retrieval:           deps.Retrieval,
+		mcpStatus:           deps.MCPStatus,
+		trustedProxies:      slices.Clone(deps.TrustedProxies),
+		requestTimeout:      deps.RequestTimeout,
+		rateLimit:           deps.ActorLimits.Quota,
+		inflight:            deps.ActorLimits.InFlight,
+		boundWorkspace:      deps.BoundWorkspace,
+		webhookSecret:       deps.WebhookSecret,
+		reviewWorkspace:     deps.ReviewWorkspace,
+		sourceEvents:        deps.SourceEvents,
+		publication:         deps.Publication,
+		publicationDisabled: deps.PublicationDisabled,
+		reviews:             deps.Reviews,
+		gaps:                deps.Gaps,
+		gapIntake:           deps.GapIntake,
+		startGap:            deps.StartGap,
+		db:                  deps.DB,
+		experience:          deps.Experience,
+		learning:            deps.Learning,
+		feedback:            deps.Feedback,
+		replay:              deps.Replay,
+		metrics:             deps.Metrics,
+		now:                 time.Now,
+	}
 }
 
 // Handler returns the public routes. Health stays unauthenticated so a
@@ -199,7 +271,7 @@ func (s *Server) onlyBoundWorkspace(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		principal, ok := auth.FromContext(r.Context())
 		if ok {
-			if err := workspace.Allows(s.BoundWorkspace, principal.WorkspaceID); err != nil {
+			if err := workspace.Allows(s.boundWorkspace, principal.WorkspaceID); err != nil {
 				writeCoded(w, http.StatusForbidden, "workspace_refused", "this process serves a different workspace")
 				return
 			}
@@ -273,7 +345,7 @@ func (s *Server) readyz(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	body := map[string]string{"status": "ready"}
-	if s.PublicationDisabled {
+	if s.publicationDisabled {
 		body["publication"] = "disabled"
 	}
 	if s.mcpStatus != nil {

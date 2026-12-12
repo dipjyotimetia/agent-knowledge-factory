@@ -31,11 +31,10 @@ type metricsRig struct {
 	fx        metricstest.Fixture
 	ids       metricstest.IDs
 	app       *postgres.DB
-	srv       *api.Server
 	handler   http.Handler
 }
 
-func newMetricsRig(t *testing.T, configure func(*api.Server, *postgres.DB, string)) *metricsRig {
+func newMetricsRig(t *testing.T, configure func(*api.Deps, *postgres.DB, string)) *metricsRig {
 	t.Helper()
 	ctx := context.Background()
 	admin, app := testutil.OpenMigrated(t)
@@ -56,14 +55,17 @@ func newMetricsRig(t *testing.T, configure func(*api.Server, *postgres.DB, strin
 	if err != nil {
 		t.Fatal(err)
 	}
-	r.srv = api.New(slog.New(slog.DiscardHandler), nil, nil, az)
 	svc := learningmetrics.New(app, r.ws, r.fx.Config.Metrics())
 	svc.Now = func() time.Time { return r.fx.Window.AsOf }
-	r.srv.Metrics = svc
-	if configure != nil {
-		configure(r.srv, app, r.ws)
+	deps := api.Deps{
+		Logger:  slog.New(slog.DiscardHandler),
+		Authn:   az,
+		Metrics: svc,
 	}
-	r.handler = r.srv.Handler()
+	if configure != nil {
+		configure(&deps, app, r.ws)
+	}
+	r.handler = api.New(deps).Handler()
 	return r
 }
 
@@ -303,7 +305,7 @@ func Test36ENoIdentifiersOrTextInTheResponse(t *testing.T) {
 // 36-F: the route fails closed. An unconfigured service and an unreachable
 // database are 503 with a stable code and Retry-After, and no figure or zero.
 func Test36FMetricsRouteFailsClosed(t *testing.T) {
-	r := newMetricsRig(t, func(s *api.Server, _ *postgres.DB, _ string) { s.Metrics = nil })
+	r := newMetricsRig(t, func(d *api.Deps, _ *postgres.DB, _ string) { d.Metrics = nil })
 	code, _, body := r.get("curator", "/v1/metrics/learning?"+window)
 	var e map[string]string
 	_ = json.Unmarshal([]byte(body), &e)

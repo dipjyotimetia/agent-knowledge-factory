@@ -60,8 +60,12 @@ func Test30FProcedureCandidatesAreReadOnlyToCuratorsAndWorkspaceScoped(t *testin
 	if _, err := svc.Scan(context.Background()); err != nil {
 		t.Fatal(err)
 	}
-	srv := api.New(slog.New(slog.NewTextHandler(&strings.Builder{}, nil)), nil, app, az)
-	srv.Learning = svc
+	srv := api.New(api.Deps{
+		Logger:     slog.New(slog.NewTextHandler(&strings.Builder{}, nil)),
+		Workspaces: app,
+		Authn:      az,
+		Learning:   svc,
+	})
 	get := func(path, token string) *httptest.ResponseRecorder {
 		req := httptest.NewRequest(http.MethodGet, path, nil)
 		req.Header.Set("Authorization", "Bearer "+token)

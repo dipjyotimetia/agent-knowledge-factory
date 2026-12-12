@@ -18,8 +18,10 @@ func TestBoundProcessRefusesAnotherWorkspace(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	srv := api.New(nil, nil, nil, az)
-	srv.BoundWorkspace = "banking-demo"
+	srv := api.New(api.Deps{
+		Authn:          az,
+		BoundWorkspace: "banking-demo",
+	})
 	h := srv.Handler()
 	req := httptest.NewRequest(http.MethodGet, "/v1/workspace", nil)
 	req.Header.Set("Authorization", "Bearer away")

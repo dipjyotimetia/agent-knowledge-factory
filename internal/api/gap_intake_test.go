@@ -35,8 +35,12 @@ func Test24HTTPTraceIntakeUsesBearerActor(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	srv := api.New(nil, app, app, az)
-	srv.GapIntake = gaps.NewService(app)
+	srv := api.New(api.Deps{
+		Ready:      app,
+		Workspaces: app,
+		Authn:      az,
+		GapIntake:  gaps.NewService(app),
+	})
 	handler := srv.Handler()
 	ref, err := (traces.Store{DB: app}).Import(ctx, auth.Principal{WorkspaceID: ws, ActorID: "operator", Role: auth.RoleCurator},
 		"run", "owner", []byte(`[{"gen_ai.human":"fixture"}]`))

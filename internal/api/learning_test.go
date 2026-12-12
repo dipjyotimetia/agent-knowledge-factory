@@ -78,8 +78,12 @@ func newLearnRig(t *testing.T, enabled bool, scenarios ...string) learnRig {
 			}
 		}
 	}
-	srv := api.New(slog.New(slog.NewTextHandler(&strings.Builder{}, nil)), nil, app, az)
-	srv.Learning = svc
+	srv := api.New(api.Deps{
+		Logger:     slog.New(slog.NewTextHandler(&strings.Builder{}, nil)),
+		Workspaces: app,
+		Authn:      az,
+		Learning:   svc,
+	})
 	return learnRig{ws: ws, handler: srv.Handler(), svc: svc}
 }
 
