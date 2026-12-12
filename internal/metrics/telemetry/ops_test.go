@@ -8,6 +8,8 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -55,10 +57,13 @@ func TestRetrievalAndEmbeddingLabelsAreFixed(t *testing.T) {
 }
 
 func TestServeHealthNeedsNoTokenAndServesNoCounters(t *testing.T) {
-	if err := telemetry.ServeHealth(t.Context(), nil, "", telemetry.Health{}); err != nil {
+	var wg sync.WaitGroup
+	_, cancel := context.WithCancelCause(t.Context())
+	defer cancel(nil)
+	if err := telemetry.ServeHealth(t.Context(), &wg, cancel, nil, "", telemetry.Health{}); err != nil {
 		t.Fatal(err)
 	}
-	if err := telemetry.ServeHealth(t.Context(), nil, "no-port", telemetry.Health{}); err == nil {
+	if err := telemetry.ServeHealth(t.Context(), &wg, cancel, nil, "no-port", telemetry.Health{}); err == nil {
 		t.Fatal("invalid address accepted")
 	}
 	srv := httptest.NewServer(telemetry.HealthHandler(telemetry.Health{Ready: func(context.Context) error { return nil }}))
@@ -84,16 +89,55 @@ func TestServeHealthReportsBindFailure(t *testing.T) {
 	}
 	defer busy.Close()
 	log := slog.New(slog.DiscardHandler)
-	if err := telemetry.ServeHealth(t.Context(), log, busy.Addr().String(), telemetry.Health{}); err == nil {
+	var wg sync.WaitGroup
+	defer wg.Wait()
+	ctx, cancel := context.WithCancelCause(t.Context())
+	defer cancel(nil)
+	if err := telemetry.ServeHealth(ctx, &wg, cancel, log, busy.Addr().String(), telemetry.Health{}); err == nil {
 		t.Fatal("a port in use was accepted")
 	}
-	if err := telemetry.Serve(t.Context(), log, busy.Addr().String(), "", telemetry.Health{}); err == nil {
+	if err := telemetry.Serve(ctx, &wg, cancel, log, busy.Addr().String(), "", telemetry.Health{}); err == nil {
 		t.Fatal("a metrics port in use was accepted")
 	}
-	ctx, cancel := context.WithCancel(t.Context())
-	defer cancel()
-	if err := telemetry.ServeHealth(ctx, log, "127.0.0.1:0", telemetry.Health{}); err != nil {
+	if err := telemetry.ServeHealth(ctx, &wg, cancel, log, "127.0.0.1:0", telemetry.Health{}); err != nil {
 		t.Fatalf("a free port was refused: %v", err)
+	}
+}
+
+// The listener's goroutines run on the caller's WaitGroup: once the context
+// ends and the group is done, the server has stopped and no handler runs, so
+// the caller may close the database behind /readyz.
+func TestServeHealthStopsBeforeTheCallerWaitReturns(t *testing.T) {
+	var lc net.ListenConfig
+	probe, err := lc.Listen(t.Context(), "tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	addr := probe.Addr().String()
+	_ = probe.Close()
+	var wg sync.WaitGroup
+	ctx, cancel := context.WithCancelCause(t.Context())
+	var closed atomic.Bool
+	ready := func(context.Context) error {
+		if closed.Load() {
+			t.Error("/readyz ran after the caller's wait returned")
+		}
+		return nil
+	}
+	if err := telemetry.ServeHealth(ctx, &wg, cancel, slog.New(slog.DiscardHandler), addr, telemetry.Health{Ready: ready}); err != nil {
+		t.Fatal(err)
+	}
+	resp, err := http.Get("http://" + addr + "/readyz")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = resp.Body.Close()
+	cancel(nil)
+	wg.Wait()
+	closed.Store(true)
+	if resp, err := http.Get("http://" + addr + "/readyz"); err == nil {
+		_ = resp.Body.Close()
+		t.Fatal("the health listener still answers after the caller's wait returned")
 	}
 }
 

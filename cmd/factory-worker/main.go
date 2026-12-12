@@ -11,12 +11,12 @@ import (
 	"os"
 	"os/signal"
 	"strings"
-	"sync"
 	"syscall"
 	"time"
 
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/audit"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/buildinfo"
+	"github.com/dipjyotimetia/agent-knowledge-factory/internal/cliutil"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/config"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/curator"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/embeddings"
@@ -103,22 +103,6 @@ func logStartError(log *slog.Logger, err error) {
 // that does not is abandoned so the process still exits.
 const loopStopTimeout = 15 * time.Second
 
-// waitLoops waits for the background loops, at most timeout.
-func waitLoops(log *slog.Logger, loops *sync.WaitGroup, timeout time.Duration) {
-	done := make(chan struct{})
-	go func() {
-		loops.Wait()
-		close(done)
-	}()
-	timer := time.NewTimer(timeout)
-	defer timer.Stop()
-	select {
-	case <-done:
-	case <-timer.C:
-		log.Warn("background loops did not stop in time", "timeout", timeout.String())
-	}
-}
-
 // otelFlushTimeout bounds the telemetry flush at exit, which runs after the
 // process context has been cancelled.
 const otelFlushTimeout = 5 * time.Second
@@ -155,8 +139,16 @@ func run(log *slog.Logger) error {
 	if cfg.DatabaseURL == "" {
 		return fail("AKF_DATABASE_URL is required to run activities", nil)
 	}
-	workerCtx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
-	defer stop()
+	// proc's context ends on SIGINT, SIGTERM or a listener that fails after
+	// startup. Goroutines that use the database or the Temporal client run on
+	// loops; join stops them and waits, at most loopStopTimeout, and is
+	// deferred after each of those closes so it runs before them.
+	proc := cliutil.Start()
+	defer proc.Stop()
+	workerCtx := proc.Context()
+	loops := &proc.Loops
+	join := func() { proc.Join(log, loopStopTimeout) }
+	defer join()
 	stopOTEL, err := otelx.Start(workerCtx, "factory-worker")
 	if err != nil {
 		return fail("opentelemetry", err)
@@ -198,10 +190,10 @@ func run(log *slog.Logger) error {
 	health := telemetry.Health{Ready: gate.Ready}
 	// AKF_HEALTH_ADDR serves /healthz and /readyz only, for probes. The scrape
 	// endpoint also answers both and keeps its token rule.
-	if err := telemetry.ServeHealth(workerCtx, log, os.Getenv("AKF_HEALTH_ADDR"), health); err != nil {
+	if err := telemetry.ServeHealth(workerCtx, loops, proc.Fail, log, os.Getenv("AKF_HEALTH_ADDR"), health); err != nil {
 		return fail("health endpoint", err)
 	}
-	if err := telemetry.Serve(workerCtx, log, os.Getenv("AKF_METRICS_ADDR"), os.Getenv("AKF_METRICS_TOKEN"), health); err != nil {
+	if err := telemetry.Serve(workerCtx, loops, proc.Fail, log, os.Getenv("AKF_METRICS_ADDR"), os.Getenv("AKF_METRICS_TOKEN"), health); err != nil {
 		return fail("metrics endpoint", err)
 	}
 
@@ -214,15 +206,8 @@ func run(log *slog.Logger) error {
 		return fail("database", err)
 	}
 	defer db.Close()
-	// The background loops run on workerCtx. join cancels it and waits for
-	// them, so none is still using the database or the Temporal client when
-	// those close. It is deferred after db.Close here, and again after the
-	// Temporal client's Close below, so it runs before both.
-	var loops sync.WaitGroup
-	join := func() {
-		stop()
-		waitLoops(log, &loops, loopStopTimeout)
-	}
+	// join runs before db.Close, so no loop or listener still uses the
+	// database when it closes.
 	defer join()
 	db.Retention = runtime.RetentionPolicy(cfg.Retention)
 	loops.Go(func() { telemetry.WatchPool(workerCtx, 15*time.Second, db.PoolSnapshot) })
@@ -386,7 +371,7 @@ func run(log *slog.Logger) error {
 	w.RegisterActivity(&workflows.InvestigationActivities{Store: attempts, Steps: steps, Starter: starter, Reminder: reminder, ParkAfter: park, PauseIntake: pauseIntake, Agentic: agentic, BoundWorkspace: cfg.Workspace.ID, Escalation: reviewEscalation(cfg), RetentionBatch: retentionBatch})
 	loops.Go(func() { pollPublications(workerCtx, log, releases) })
 	loops.Go(func() { samplePublicationQueue(workerCtx, log, db, cfg.Workspace.ID, 30*time.Second) })
-	if err := startNotifications(workerCtx, log, cfg, db, &loops); err != nil {
+	if err := startNotifications(workerCtx, log, cfg, db, loops); err != nil {
 		return fail("notifications", err)
 	}
 	if !pauseIntake {
@@ -397,8 +382,16 @@ func run(log *slog.Logger) error {
 
 	// From here /readyz pings the database and Temporal and returns no detail.
 	gate.set(workerReady(db, temporalClient))
-	if err := w.Run(worker.InterruptCh()); err != nil {
+	// The worker stops when the process context ends, whatever ended it: a
+	// signal, or a listener that failed. worker.InterruptCh would install a
+	// second signal handler that nothing else could trigger.
+	stopWorker := make(chan any)
+	context.AfterFunc(workerCtx, func() { close(stopWorker) })
+	if err := w.Run(stopWorker); err != nil {
 		return fail("worker", err)
+	}
+	if err := proc.Err(); err != nil {
+		return fail("worker stopped", err)
 	}
 	return nil
 }

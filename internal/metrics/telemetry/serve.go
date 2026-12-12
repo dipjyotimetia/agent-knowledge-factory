@@ -10,6 +10,7 @@ import (
 	"net"
 	"net/http"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/buildinfo"
@@ -106,40 +107,60 @@ func writeStatus(w http.ResponseWriter, status int, body map[string]string) {
 }
 
 // Serve runs the scrape listener until ctx ends. An empty address does
-// nothing. It returns an error for an address CheckAddress refuses.
-func Serve(ctx context.Context, log *slog.Logger, addr, token string, health Health) error {
+// nothing. It returns an error for an address CheckAddress refuses. The
+// listener's goroutines run on wg, so the caller can wait for the server to
+// stop before it closes what the handlers use. A listener that fails after it
+// started calls fail with the error, which should end the process.
+func Serve(ctx context.Context, wg *sync.WaitGroup, fail context.CancelCauseFunc, log *slog.Logger, addr, token string, health Health) error {
 	if addr == "" {
 		return nil
 	}
 	if err := CheckAddress(addr, token); err != nil {
 		return err
 	}
-	return listen(ctx, log, "metrics", addr, Handler(Default, token, health), token != "")
+	return listen(ctx, wg, fail, log, "metrics", addr, Handler(Default, token, health), token != "")
 }
 
 // ServeHealth runs a listener with /healthz and /readyz only until ctx ends.
 // An empty address does nothing. Health responses carry no detail and no
-// counter, so a non-loopback address needs no token.
-func ServeHealth(ctx context.Context, log *slog.Logger, addr string, health Health) error {
+// counter, so a non-loopback address needs no token. wg and fail are as for
+// Serve.
+func ServeHealth(ctx context.Context, wg *sync.WaitGroup, fail context.CancelCauseFunc, log *slog.Logger, addr string, health Health) error {
 	if addr == "" {
 		return nil
 	}
 	if _, _, err := net.SplitHostPort(addr); err != nil {
 		return err
 	}
-	return listen(ctx, log, "health", addr, HealthHandler(health), false)
+	return listen(ctx, wg, fail, log, "health", addr, HealthHandler(health), false)
 }
 
 // listen binds addr now, so a port in use fails the caller, then serves until
-// ctx ends.
-func listen(ctx context.Context, log *slog.Logger, name, addr string, handler http.Handler, authenticated bool) error {
+// ctx ends. Both goroutines run on wg: the server has stopped, and no handler
+// is still running, once wg is done. A Serve error after the bind is reported
+// through fail rather than only logged, so a process does not keep running
+// without its health endpoint.
+func listen(ctx context.Context, wg *sync.WaitGroup, fail context.CancelCauseFunc, log *slog.Logger, name, addr string, handler http.Handler, authenticated bool) error {
 	var lc net.ListenConfig
 	ln, err := lc.Listen(ctx, "tcp", addr)
 	if err != nil {
 		return fmt.Errorf("%s listen: %w", name, err)
 	}
+	log.Info(name+" listening", "addr", ln.Addr().String(), "authenticated", authenticated)
+	serveOn(ctx, wg, fail, log, name, ln, handler)
+	return nil
+}
+
+// serveOn serves handler on ln until ctx ends, with both goroutines on wg.
+func serveOn(ctx context.Context, wg *sync.WaitGroup, fail context.CancelCauseFunc, log *slog.Logger, name string, ln net.Listener, handler http.Handler) {
 	server := &http.Server{Handler: handler, ReadHeaderTimeout: 5 * time.Second}
-	go func() {
+	wg.Go(func() {
+		if err := server.Serve(ln); err != nil && !errors.Is(err, http.ErrServerClosed) {
+			log.Error(name+" serve", "err", err)
+			fail(fmt.Errorf("%s serve: %w", name, err))
+		}
+	})
+	wg.Go(func() {
 		<-ctx.Done()
 		// ctx is already cancelled; shutdown keeps its values but needs its
 		// own deadline.
@@ -148,12 +169,5 @@ func listen(ctx context.Context, log *slog.Logger, name, addr string, handler ht
 		if err := server.Shutdown(shutdownCtx); err != nil {
 			log.Warn(name+" shutdown", "err", err)
 		}
-	}()
-	log.Info(name+" listening", "addr", ln.Addr().String(), "authenticated", authenticated)
-	go func() {
-		if err := server.Serve(ln); err != nil && !errors.Is(err, http.ErrServerClosed) {
-			log.Error(name+" serve", "err", err)
-		}
-	}()
-	return nil
+	})
 }

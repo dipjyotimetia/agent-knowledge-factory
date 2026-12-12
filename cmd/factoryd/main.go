@@ -11,14 +11,13 @@ import (
 	"net"
 	"net/http"
 	"os"
-	"os/signal"
 	"strings"
-	"syscall"
 	"time"
 
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/api"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/audit"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/auth"
+	"github.com/dipjyotimetia/agent-knowledge-factory/internal/cliutil"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/config"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/embeddings"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/evaluations/replay"
@@ -212,6 +211,11 @@ func logStartError(log *slog.Logger, err error) {
 	}
 }
 
+// loopStopTimeout bounds how long a stopping factoryd waits for its
+// background goroutines (pool sampling, the metrics listener) after the HTTP
+// drain. One that does not stop is abandoned so the process still exits.
+const loopStopTimeout = 15 * time.Second
+
 // otelFlushTimeout bounds the telemetry flush at exit, which runs after the
 // process context has been cancelled.
 const otelFlushTimeout = 5 * time.Second
@@ -235,8 +239,15 @@ func run(log *slog.Logger, configPath string, mcpMode bool) error {
 	if err := audit.Setup(audit.KeyConfig(cfg.Audit), os.Getenv); err != nil {
 		return fail("audit key", err)
 	}
-	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
-	defer stop()
+	// proc's context ends on SIGINT, SIGTERM or a listener that fails after
+	// startup. Goroutines that use the database run on proc.Loops; join stops
+	// them and waits, and is deferred after the database close so it runs
+	// first. This is the same lifecycle factory-worker uses.
+	proc := cliutil.Start()
+	defer proc.Stop()
+	ctx := proc.Context()
+	join := func() { proc.Join(log, loopStopTimeout) }
+	defer join()
 	stopOTEL, err := otelx.Start(ctx, "factoryd")
 	if err != nil {
 		return fail("opentelemetry", err)
@@ -257,15 +268,16 @@ func run(log *slog.Logger, configPath string, mcpMode bool) error {
 	if appDB != nil {
 		defer appDB.Close()
 	}
+	defer join()
 
 	// Optional process counters for a scraper. Off unless AKF_METRICS_ADDR is
 	// set, and a non-loopback address needs AKF_METRICS_TOKEN.
 	var metricsHealth telemetry.Health
 	if appDB != nil {
 		metricsHealth.Ready = appDB.Ping
-		go telemetry.WatchPool(ctx, 15*time.Second, appDB.PoolSnapshot)
+		proc.Loops.Go(func() { telemetry.WatchPool(ctx, 15*time.Second, appDB.PoolSnapshot) })
 	}
-	if err := telemetry.Serve(ctx, log, os.Getenv("AKF_METRICS_ADDR"), os.Getenv("AKF_METRICS_TOKEN"), metricsHealth); err != nil {
+	if err := telemetry.Serve(ctx, &proc.Loops, proc.Fail, log, os.Getenv("AKF_METRICS_ADDR"), os.Getenv("AKF_METRICS_TOKEN"), metricsHealth); err != nil {
 		return fail("metrics endpoint", err)
 	}
 
@@ -437,6 +449,9 @@ func run(log *slog.Logger, configPath string, mcpMode bool) error {
 		if httpErr != nil {
 			return fail("listen", httpErr)
 		}
+		if err := proc.Err(); err != nil {
+			return fail("stopped", err)
+		}
 		if err != nil && ctx.Err() == nil {
 			return fail("mcp", err)
 		}
@@ -444,6 +459,9 @@ func run(log *slog.Logger, configPath string, mcpMode bool) error {
 	}
 	if err := serveHTTP(ctx, log, cfg.HTTPAddr, handler, tlsCert, tlsKey, timeoutsFor(cfg)); err != nil {
 		return fail("listen", err)
+	}
+	if err := proc.Err(); err != nil {
+		return fail("stopped", err)
 	}
 	return nil
 }
@@ -526,14 +544,16 @@ func serveHTTP(ctx context.Context, log *slog.Logger, addr string, handler http.
 	shutdownDone := make(chan struct{})
 	stopWatch := make(chan struct{})
 	defer close(stopWatch)
-	go func() { // #nosec G118 -- the process context is already cancelled; shutdown needs its own deadline
+	go func() {
 		defer close(shutdownDone)
 		select {
 		case <-ctx.Done():
 		case <-stopWatch:
 			return
 		}
-		shutdownCtx, cancel := context.WithTimeout(context.Background(), t.Drain)
+		// ctx is already cancelled; the drain keeps its values (trace and log
+		// attributes) but needs its own deadline.
+		shutdownCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), t.Drain)
 		defer cancel()
 		if err := server.Shutdown(shutdownCtx); err != nil {
 			log.Warn("http shutdown", "err", err)

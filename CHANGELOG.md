@@ -139,6 +139,7 @@ Read **Changed** before upgrading a pre-release installation: several changes re
 
 ### Fixed
 
+- factoryd and factory-worker exit with status 1 when the metrics or health listener stops serving after startup, instead of logging it and running on without the endpoint that probes use. Both binaries wait for the listener and the pool sampler to stop before closing the database, so `/readyz` no longer pings a closed pool during shutdown, and the worker's Temporal worker stops whenever the process context ends.
 - `EscalateInvestigationReview` heartbeats and claims each escalation in the operation ledger before the forge call, so a retried execution no longer requests reviewers, audits or counts twice.
 - The open step loads the proposal's risk, source revisions, conflicts and target paths, and the stored auto-merge retry derives `EvalPassed` from the attempt's passing evaluation receipt instead of the presence of a publication service.
 - A transient lease renewal failure no longer cancels a step while the lease is valid; a step stopped for a lost lease returns a safe retryable error and releases its lease.
