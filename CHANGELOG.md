@@ -8,6 +8,7 @@ Read **Changed** before upgrading a pre-release installation: several changes re
 
 ### Added
 
+- Operator runbook entry point at [docs/runbooks/README.md](docs/runbooks/README.md): system overview, deploy and day-2 pointers, consolidated incident playbooks, backup/release/security checklists, and documented gaps (links existing runbooks; does not duplicate them).
 - `make demo` / `make demo-postgres`: one-command path from a fresh clone to the banking showcase (Compose PostgreSQL 19 + pgvector, then `make demo-v2`). README places the showcase near the top with a terminal recording (`docs/assets/demo.gif`).
 - `make db-init` creates the `akf` database when missing and respects `AKF_TEST_ADMIN_DSN`, `AKF_INSTALLER_DATABASE_URL`, `DATABASE_URL` and `PG*` (`scripts/db-init.sh`).
 - Compose: factory Postgres volume mounts at `/var/lib/postgresql` so PostgreSQL 19 images start (the previous `/var/lib/postgresql/data` mount failed on 18+ images).
