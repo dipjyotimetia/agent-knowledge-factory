@@ -1,0 +1,19 @@
+CHANGELOG.md
+  s_852da54a962835::t_7b68d006e0db5d 11-13,38-39
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "0c2e24fc213298ec2b3772f5ff4393b89ebea414",
+  "prompts": {},
+  "sessions": {
+    "s_852da54a962835": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "f7845e8c-83aa-4279-94f9-0fbb83232bbb",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Dipjyoti Metia <dipjyotimetia@gmail.com>"
+    }
+  }
+}
