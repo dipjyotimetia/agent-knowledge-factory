@@ -75,6 +75,10 @@ type Deps struct {
 	Gaps      Reporter
 	// Start begins curation for the canonical gap. Nil skips orchestration.
 	Start func(ctx context.Context, gapID string) error
+	// RetrievalOnly is the retrieval deployment profile: knowledge.report_gap
+	// and knowledge.submit_feedback answer profile_disabled, because no worker
+	// would drain them. Reads are unchanged.
+	RetrievalOnly bool
 	// Logger receives internal failures. Tool input is never logged.
 	Logger *slog.Logger
 }
@@ -90,7 +94,7 @@ func New(deps Deps) *mcp.Server {
 			Principal: auth.Principal{WorkspaceID: deps.WorkspaceID, Role: auth.RoleAgent, ActorID: deps.ActorID},
 			Scopes:    []string{auth.ScopeKnowledgeRead, auth.ScopeKnowledgeReport, auth.ScopeExperienceWrite},
 		},
-		agentID: deps.AgentID, start: deps.Start, startWorkspace: deps.WorkspaceID,
+		agentID: deps.AgentID, start: deps.Start, startWorkspace: deps.WorkspaceID, retrievalOnly: deps.RetrievalOnly,
 	}
 	return h.build(nil)
 }
@@ -195,6 +199,14 @@ type handlers struct {
 	// workspace this process orchestrates.
 	start          func(ctx context.Context, gapID string) error
 	startWorkspace string
+	// retrievalOnly refuses gap reports and feedback (profile_disabled).
+	retrievalOnly bool
+}
+
+// profileDisabled is the tool error of a write the retrieval-only profile
+// refuses. The REST API answers 503 with the same code.
+func profileDisabled() error {
+	return toolErr("profile_disabled", "this deployment is retrieval-only; gap reports and feedback need the full factory")
 }
 
 // callerKey is the TokenInfo.Extra member that carries the verified
@@ -497,6 +509,9 @@ func (h *handlers) report(ctx context.Context, req *mcp.CallToolRequest, in repo
 	if err := sameWorkspace(who, in.WorkspaceID); err != nil {
 		return nil, domain.Gap{}, err
 	}
+	if h.retrievalOnly {
+		return nil, domain.Gap{}, profileDisabled()
+	}
 	if h.gaps == nil {
 		return nil, domain.Gap{}, toolErr("unavailable", "gap intake is not configured")
 	}
@@ -592,6 +607,9 @@ func (h *handlers) feedback(ctx context.Context, req *mcp.CallToolRequest, in fe
 	}
 	if err := sameWorkspace(who, in.WorkspaceID); err != nil {
 		return nil, feedbackOut{}, err
+	}
+	if h.retrievalOnly {
+		return nil, feedbackOut{}, profileDisabled()
 	}
 	if h.gaps == nil {
 		return nil, feedbackOut{}, toolErr("feedback_unavailable", "feedback is not configured")

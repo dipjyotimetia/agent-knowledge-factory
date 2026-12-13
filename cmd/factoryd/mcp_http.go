@@ -81,7 +81,7 @@ func buildRemoteMCP(ctx context.Context, log *slog.Logger, cfg config.Config, in
 	}
 	server := mcpserver.NewRemote(mcpserver.RemoteDeps{
 		Reader: in.Reader, Retrieval: in.Retrieval, Gaps: in.Gaps, Experience: in.Experience,
-		Start: in.Start, StartWorkspace: cfg.Workspace.ID, Logger: log,
+		Start: in.Start, StartWorkspace: cfg.Workspace.ID, RetrievalOnly: cfg.RetrievalOnly(), Logger: log,
 	})
 	remote, err := mcpserver.NewRemoteHandler(mcpserver.RemoteOptions{
 		Server: server, Config: h, Dev: cfg.Dev, Verifier: verifier, Ready: ready, Logger: log,

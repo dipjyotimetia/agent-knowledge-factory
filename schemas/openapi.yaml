@@ -86,7 +86,14 @@ paths:
     get:
       tags: [health]
       operationId: readyz
-      summary: Readiness probe (database ping).
+      summary: Readiness probe (database ping, plus the deployment profile's own checks).
+      description: |
+        With no deployment profile, ready means the database answers. With
+        `AKF_PROFILE=retrieval` the workspace must also have an active release
+        (503 otherwise), and intake is reported disabled. With
+        `AKF_PROFILE=factory` the database is enough: intake persists while
+        Temporal or the worker is away, and `processing` reports the queued
+        backlog beside readiness, or `unknown` when it cannot be read.
       security: []
       responses:
         "200":
@@ -98,6 +105,24 @@ paths:
                 required: [status]
                 properties:
                   status: { type: string, const: ready }
+                  profile: { type: string, enum: [retrieval, factory] }
+                  release: { type: string, enum: [active] }
+                  intake: { type: string, enum: [enabled, disabled] }
+                  review: { type: string, enum: [disabled] }
+                  processing:
+                    oneOf:
+                      - { type: string, enum: [unknown] }
+                      - type: object
+                        required: [state, queued_investigations, pending_publications, pending_source_syncs, count_cap]
+                        properties:
+                          state: { type: string, enum: [idle, queued] }
+                          queued_investigations: { type: integer, description: Counts stop at count_cap. }
+                          oldest_investigation_seconds: { type: integer }
+                          pending_publications: { type: integer }
+                          oldest_publication_seconds: { type: integer }
+                          pending_source_syncs: { type: integer }
+                          oldest_source_sync_seconds: { type: integer }
+                          count_cap: { type: integer }
                   publication: { type: string, enum: [disabled] }
                   mcp: { type: string, enum: [disabled, enabled, degraded] }
         "503": { $ref: "#/components/responses/Unavailable" }
@@ -946,7 +971,11 @@ components:
       description: |
         A dependency is not configured or not available, or the OIDC key set
         could not be loaded to check the credential (code `auth_unavailable`).
-        Retrying may succeed.
+        Retrying may succeed, except for `profile_disabled` (the deployment is
+        retrieval-only: gap intake, feedback, experience events, reviewer
+        decisions and webhooks need the full factory) and
+        `experience_disabled`, which fail the same way until the deployment
+        changes.
       headers:
         Retry-After: { schema: { type: integer } }
       content:

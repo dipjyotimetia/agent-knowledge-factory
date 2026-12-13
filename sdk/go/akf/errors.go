@@ -68,14 +68,15 @@ func (e *Error) Is(target error) bool {
 var unavailableCodes = map[string]bool{
 	"unavailable": true, "retrieval_unavailable": true, "store_unavailable": true, "authorization_unavailable": true,
 	"vector_unavailable": true, "experience_disabled": true, "feedback_unavailable": true,
-	"investigation_unavailable": true, "timeout": true,
+	"investigation_unavailable": true, "timeout": true, "profile_disabled": true,
 }
 
 // Retryable reports whether repeating the same request may succeed.
-// experience_disabled and daily_limit are not transient: a retry fails the
-// same way until an operator changes configuration or the day ends.
+// experience_disabled, profile_disabled and daily_limit are not transient: a
+// retry fails the same way until an operator changes configuration or the day
+// ends.
 func (e *Error) Retryable() bool {
-	if e.Code == "experience_disabled" || e.Code == "daily_limit" {
+	if e.Code == "experience_disabled" || e.Code == "profile_disabled" || e.Code == "daily_limit" {
 		return false
 	}
 	switch e.Status {
@@ -100,6 +101,10 @@ var (
 	// It is not retried. WithRun drops the run's events and returns fn's
 	// error instead; see Run.ExperienceDisabled.
 	ErrExperienceDisabled = &Error{Code: "experience_disabled"}
+	// ErrProfileDisabled means the deployment is retrieval-only: gap reports,
+	// feedback and other writes that need the full factory are refused. It is
+	// not retried. errors.Is(err, ErrUnavailable) also matches it.
+	ErrProfileDisabled = &Error{Code: "profile_disabled"}
 	// ErrActorRequired means the credential has no stable actor identity,
 	// which gap reports and gap reads need. errors.Is(err, ErrForbidden) also
 	// matches it.
@@ -215,7 +220,8 @@ func parseToolError(op, text string) *Error {
 var toolStatus = map[string]int{
 	"store_unavailable": 503, "investigation_unavailable": 503, "request_cancelled": 503, "unavailable": 503,
 	"retrieval_unavailable": 503, "vector_unavailable": 503, "feedback_unavailable": 503, "experience_disabled": 503,
-	"not_found": 404, "trace_not_found": 404,
+	"profile_disabled": 503,
+	"not_found":        404, "trace_not_found": 404,
 	"actor_required": 403, "forbidden": 403, "insufficient_scope": 403,
 	"daily_limit": 429, "rate_limited": 429,
 	"secret_detected": 400, "payload_too_large": 413, "idempotency_conflict": 409, "revision_changed": 409,

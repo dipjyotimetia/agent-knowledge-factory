@@ -119,6 +119,7 @@ func (s *Server) enforce(pattern string, next http.Handler) http.Handler {
 			writeCoded(w, http.StatusForbidden, "forbidden", "this route has no access policy")
 		})
 	}
+	refused := s.profile == profileRetrieval && factoryOnlyRoutes[pattern]
 	deny := policy.deny
 	if deny == nil {
 		deny = coded("this credential may not use this route")
@@ -131,6 +132,10 @@ func (s *Server) enforce(pattern string, next http.Handler) http.Handler {
 		}
 		if !slices.Contains(policy.roles, principal.Role) {
 			deny(w, r)
+			return
+		}
+		if refused {
+			refuseInProfile(w, pattern)
 			return
 		}
 		next.ServeHTTP(w, r)

@@ -42,6 +42,18 @@ func TestRunRefusesBadProcessSettings(t *testing.T) {
 			map[string]string{"TEMPORAL_TLS_CERT": "/tls/cert.pem"},
 			"TEMPORAL_TLS_CERT and TEMPORAL_TLS_KEY must be set together",
 		},
+		"retrieval profile with a github credential": {
+			map[string]string{"AKF_DEV": "1", "AKF_PROFILE": "retrieval", "GITHUB_APP_ID": "123"},
+			"holds no GitHub credential",
+		},
+		"retrieval profile with temporal": {
+			map[string]string{"AKF_DEV": "1", "AKF_PROFILE": "retrieval", "TEMPORAL_ADDRESS": "127.0.0.1:1"},
+			"TEMPORAL_ADDRESS is set",
+		},
+		"factory profile without temporal": {
+			map[string]string{"AKF_DEV": "1", "AKF_PROFILE": "factory"},
+			"needs TEMPORAL_ADDRESS",
+		},
 	} {
 		var stderr bytes.Buffer
 		err := run(t.Context(), nil, envOf(tc.env), &stderr)

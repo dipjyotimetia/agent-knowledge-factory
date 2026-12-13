@@ -53,6 +53,7 @@ func TestToolErrorsMatchRESTCodes(t *testing.T) {
 		{"actor_required: a stable actor identity is required", "actor_required", 403, false},
 		{"gap rejected: daily_limit", "daily_limit", 429, false},
 		{"experience rejected: experience_disabled", "experience_disabled", 503, false},
+		{"profile_disabled: this deployment is retrieval-only; gap reports and feedback need the full factory", "profile_disabled", 503, false},
 		{"internal_error: retrieval failed", "internal_error", 500, false},
 		{"internal_error: gap could not be recorded", "internal_error", 500, false},
 		{"internal_error: the request could not be processed", "internal_error", 500, false},
@@ -91,5 +92,20 @@ func TestToolErrorsMatchRESTCodes(t *testing.T) {
 	}
 	if disabled := failureFrom(503, http.Header{}, []byte(`{"code":"experience_disabled","message":"m","request_id":"r"}`)); disabled.Retryable() || !errors.Is(disabled, ErrExperienceDisabled) {
 		t.Fatalf("experience_disabled is not retryable: %+v", disabled)
+	}
+}
+
+// profile_disabled is final on both transports: a retrieval-only deployment
+// refuses the same way until it runs the full factory.
+func TestProfileDisabledIsFinalOnBothTransports(t *testing.T) {
+	rest := failureFrom(503, http.Header{}, []byte(`{"code":"profile_disabled","message":"m","request_id":"r"}`))
+	tool := parseToolError("report", "profile_disabled: this deployment is retrieval-only; gap reports and feedback need the full factory")
+	for name, e := range map[string]*Error{"rest": rest, "tool": tool} {
+		if e.Code != "profile_disabled" || e.Status != 503 || e.Retryable() {
+			t.Errorf("%s: code=%q status=%d retryable=%v", name, e.Code, e.Status, e.Retryable())
+		}
+		if !errors.Is(e, ErrProfileDisabled) || !errors.Is(e, ErrUnavailable) {
+			t.Errorf("%s: errors.Is profile/unavailable = %v/%v", name, errors.Is(e, ErrProfileDisabled), errors.Is(e, ErrUnavailable))
+		}
 	}
 }
