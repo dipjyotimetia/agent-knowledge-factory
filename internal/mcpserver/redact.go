@@ -43,7 +43,7 @@ const resourceNotFoundText = "Resource not found"
 // sdk/go/akf maps each to a REST status.
 var serverCodes = map[string]bool{
 	"store_unavailable": true, "investigation_unavailable": true, "request_cancelled": true, "unavailable": true,
-	"retrieval_unavailable": true, "vector_unavailable": true, "feedback_unavailable": true,
+	"retrieval_unavailable": true, "vector_unavailable": true, "feedback_unavailable": true, "profile_disabled": true,
 	"not_found": true, "actor_required": true, "forbidden": true, "insufficient_scope": true, "unauthenticated": true,
 	"rate_limited": true, "invalid_request": true, "revision_changed": true, "internal_error": true,
 }

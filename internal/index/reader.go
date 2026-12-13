@@ -227,3 +227,23 @@ func lockStage(ctx context.Context, tx pgx.Tx, workspace, sha string) error {
 	_, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended('akf.stage:' || $1 || ':' || $2, 0))`, workspace, sha)
 	return err
 }
+
+// Servable reports whether the workspace has a release that search, context
+// and get would serve now: a published pointer with its release row, not
+// quarantined and not marked retrieval-unavailable. It is the same predicate
+// those reads use, so readiness and serving cannot disagree. A workspace that
+// does not exist is not servable.
+func (r PublishedReader) Servable(ctx context.Context, workspace string) (bool, error) {
+	scope := readScope{workspace: workspace, kind: "published", fixture: r.service.fixture}
+	var sha *string
+	err := r.service.DB.WithWorkspace(ctx, workspace, func(ctx context.Context, tx pgx.Tx) error {
+		return tx.QueryRow(ctx, readScopeSQL+`SELECT sha FROM scope`, scope.args()...).Scan(&sha)
+	})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	return sha != nil, nil
+}

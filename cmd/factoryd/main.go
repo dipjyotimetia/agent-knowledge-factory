@@ -274,6 +274,9 @@ func serve(parent context.Context, log *slog.Logger, getenv func(string) string,
 	if err := checkProduction(cfg); err != nil {
 		return fail("config", err)
 	}
+	if err := cfg.ValidateProfile(getenv); err != nil {
+		return fail("config", err)
+	}
 	for _, warning := range cfg.Warnings {
 		log.Warn(warning)
 	}
@@ -356,6 +359,7 @@ func serve(parent context.Context, log *slog.Logger, getenv func(string) string,
 		Authn:          authn,
 		BoundWorkspace: cfg.Workspace.ID,
 		RequestTimeout: cfg.HTTP.RequestTimeout,
+		Profile:        cfg.Profile,
 	}
 	// Webhook senders are keyed by the forwarded client address only when the
 	// connection comes from a proxy listed in mcp.http.tls.trusted_proxies.
@@ -370,13 +374,19 @@ func serve(parent context.Context, log *slog.Logger, getenv func(string) string,
 	if knowledge != nil {
 		deps.Knowledge = knowledge.Published()
 		deps.Retrieval = timed
+		deps.Release = knowledge.Published()
 	}
 	deps.WebhookSecret = cfg.Process.WebhookSecret.Reveal()
 	deps.ReviewWorkspace = cfg.Workspace.ID
-	if appDB != nil {
+	if appDB != nil && !cfg.RetrievalOnly() {
 		deps.SourceEvents = &sources.WebhookIngest{DB: appDB, Lookup: getenv}
 	}
+	if appDB != nil && cfg.Profile == config.ProfileFactory {
+		deps.Backlog = appDB
+	}
 	if appDB != nil && cfg.Workspace.ID != "" {
+		// The retrieval profile was refused a GitHub credential at load, so
+		// publication is disabled there.
 		pub, disabled, err := wirePublication(cfg, appDB, knowledge, getenv)
 		if err != nil {
 			return fail("publication wiring failed", err)
@@ -408,7 +418,8 @@ func serve(parent context.Context, log *slog.Logger, getenv func(string) string,
 			return fail("investigation store", err)
 		}
 	}
-	if appDB != nil && !cfg.Switches.PauseIntake {
+	// The retrieval profile starts no investigation: intake is refused.
+	if appDB != nil && !cfg.Switches.PauseIntake && !cfg.RetrievalOnly() {
 		starter := workflows.AttemptStarter{Store: attempts}
 		startFn = starter.StartInvestigation
 	}
@@ -441,7 +452,7 @@ func serve(parent context.Context, log *slog.Logger, getenv func(string) string,
 		if appDB != nil {
 			in.Gaps = gaps.NewService(appDB)
 		}
-		if deps.Experience.Enabled() {
+		if deps.Experience.Enabled() && !cfg.RetrievalOnly() {
 			in.Experience = deps.Experience
 		}
 		var buildErr error
@@ -467,14 +478,15 @@ func serve(parent context.Context, log *slog.Logger, getenv func(string) string,
 			return fail("mcp requires the database: set AKF_DATABASE_URL", nil)
 		}
 		mcpServer := mcpserver.New(mcpserver.Deps{
-			WorkspaceID: cfg.Workspace.ID,
-			AgentID:     "stdio",
-			ActorID:     cfg.Stdio.ActorID,
-			Reader:      knowledge.Published(),
-			Retrieval:   timed,
-			Gaps:        gaps.NewService(appDB),
-			Start:       startFn,
-			Logger:      log,
+			WorkspaceID:   cfg.Workspace.ID,
+			AgentID:       "stdio",
+			ActorID:       cfg.Stdio.ActorID,
+			Reader:        knowledge.Published(),
+			Retrieval:     timed,
+			Gaps:          gaps.NewService(appDB),
+			Start:         startFn,
+			RetrievalOnly: cfg.RetrievalOnly(),
+			Logger:        log,
 		})
 		// The HTTP server stops when stdio ends or the process is signalled, and
 		// run waits for its graceful shutdown before the deferred closes run.

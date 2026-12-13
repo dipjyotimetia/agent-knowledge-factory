@@ -787,7 +787,8 @@ type Database struct {
 	// (PostgreSQL 19, pgvector 0.8.7 or later, pg_trgm, the text-search
 	// configuration, the runtime role and row-level security) and refuse to
 	// start on a failure, and kfactory init checks it before and after it
-	// migrates. Hosted profiles turn it on.
+	// migrates. A deployment profile (AKF_PROFILE) turns it on unless it is
+	// set explicitly.
 	Preflight bool `yaml:"preflight"`
 }
 
@@ -906,6 +907,9 @@ func resolveSwitches(lookup Lookup) (Switches, error) {
 
 // Config is the resolved process configuration.
 type Config struct {
+	// Profile is the deployment profile (AKF_PROFILE): empty, retrieval or
+	// factory. See profile.go.
+	Profile              string
 	HTTPAddr             string
 	DatabaseURL          string
 	InstallerDatabaseURL string
@@ -949,6 +953,7 @@ type Config struct {
 }
 
 type fileConfig struct {
+	Profile              string          `yaml:"profile"`
 	HTTPAddr             string          `yaml:"http_addr"`
 	DatabaseURL          string          `yaml:"database_url"`
 	InstallerDatabaseURL string          `yaml:"installer_database_url"`
@@ -991,7 +996,7 @@ func portAddr(port string) string {
 // Lookup reads an environment variable. Tests replace it.
 type Lookup func(string) string
 
-func resolveDatabase(file fileDatabase, lookup Lookup) (Database, error) {
+func resolveDatabase(file fileDatabase, lookup Lookup, preflightDefault bool) (Database, error) {
 	out := Database{MaxConns: 8}
 	raw := lookup("AKF_DB_MAX_CONNS")
 	if raw == "" && file.MaxConns != 0 {
@@ -1016,7 +1021,7 @@ func resolveDatabase(file fileDatabase, lookup Lookup) (Database, error) {
 		out.StatementTimeout = d
 		out.StatementTimeoutSet = true
 	}
-	preflight, err := ParseSwitch("AKF_DB_PREFLIGHT", firstNonEmpty(lookup("AKF_DB_PREFLIGHT"), file.Preflight), false)
+	preflight, err := ParseSwitch("AKF_DB_PREFLIGHT", firstNonEmpty(lookup("AKF_DB_PREFLIGHT"), file.Preflight), preflightDefault)
 	if err != nil {
 		return Database{}, err
 	}
@@ -1111,7 +1116,13 @@ func Load(path string, lookup Lookup) (Config, error) {
 	if err != nil {
 		return Config{}, err
 	}
-	database, err := resolveDatabase(file.Database, lookup)
+	profile, err := resolveProfile(file.Profile, lookup)
+	if err != nil {
+		return Config{}, err
+	}
+	// A hosted profile turns the database preflight on unless it is set
+	// explicitly.
+	database, err := resolveDatabase(file.Database, lookup, profile != "")
 	if err != nil {
 		return Config{}, err
 	}
@@ -1148,6 +1159,7 @@ func Load(path string, lookup Lookup) (Config, error) {
 		return Config{}, err
 	}
 	cfg := Config{
+		Profile:              profile,
 		Switches:             switches,
 		Process:              process,
 		Temporal:             temporal,

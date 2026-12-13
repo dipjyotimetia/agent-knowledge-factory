@@ -17,6 +17,29 @@ CI checks the container contract below on every pull request
 | `factory-worker` | Only always-on | It polls Temporal and runs background loops, so it needs CPU between requests and at least one instance. Suitable: an ECS/Fargate service, Container Apps with `minReplicas: 1`, Cloud Run with CPU always allocated, `min-instances: 1` and no request-based scale-down. Not suitable: App Runner, scale to zero. |
 | PostgreSQL 19 with pgvector, Temporal | Managed services | Cloud SQL / RDS / Azure Database for PostgreSQL; Temporal Cloud or your own cluster. |
 
+## Deployment profiles
+
+Name the deployment with `AKF_PROFILE` (file: `profile`). Without it every
+process behaves as before, which is what Compose and the Helm chart use. A
+profile also turns on the [database preflight](#database-preflight) unless
+`AKF_DB_PREFLIGHT` is set explicitly.
+
+| | `retrieval` | `factory` |
+|---|---|---|
+| Serves | search, context, get and every read route, over HTTP and MCP | everything |
+| Worker | none: `factory-worker` refuses to start | exactly one live worker; it refuses to start without `TEMPORAL_ADDRESS` instead of idling |
+| Temporal, GitHub App | refused: factoryd stops if `TEMPORAL_ADDRESS`, `GITHUB_APP_ID`, `GITHUB_APP_TOKEN`, `GITHUB_APP_INSTALLATION_ID` or the App private key is set | `TEMPORAL_ADDRESS` required |
+| Writes that need a worker | refused with `503 profile_disabled` (not retryable): `POST /v1/gaps`, `POST /v1/feedback`, reviewer approval, feedback classification and dismissal, both webhooks, and the MCP tools `knowledge.report_gap` and `knowledge.submit_feedback`. `POST /v1/experience/events` answers `503 experience_disabled` and the experience MCP tools are not offered | accepted; intake persists in PostgreSQL while Temporal or the worker is away and is drained when they return |
+| `/readyz` | 503 until the workspace has a release that reads would serve (same predicate as search: published, not quarantined, not marked unavailable). Body adds `profile`, `release: active`, `intake: disabled` | ready on the database alone. Body adds `profile`, `intake: enabled`, `review: disabled` when no Temporal client is wired, and `processing`: `idle` or `queued` with queued investigations, pending publication operations and pending source syncs and the age of the oldest of each (counts stop at `count_cap`), or `unknown` when the backlog cannot be read |
+
+A retrieval-only deployment serves the releases a full factory published to
+the same database. It needs no Temporal namespace, no GitHub App and no worker,
+and an agent that reports a gap there gets a clear, final refusal rather than a
+202 for work that never runs. Alert on `processing.oldest_*_seconds` in the
+factory profile: readiness stays green while the worker is down, by design,
+so the backlog age is the signal that it is not draining. `/readyz` is
+unauthenticated; it carries counts and ages, never content.
+
 ## The container contract
 
 The image is `ghcr.io/dipjyotimetia/agent-knowledge-factory` (distroless, runs
@@ -136,7 +159,8 @@ Put the non-secret settings, including the inline config, in an env file:
 # env.yaml (no secrets)
 AKF_WORKSPACE_ID: acme
 AKF_MIGRATE_ON_START: "0"
-AKF_DB_PREFLIGHT: "1"
+AKF_PROFILE: retrieval   # or factory, with TEMPORAL_ADDRESS and a worker
+AKF_DB_PREFLIGHT: "1"    # the default under a profile; shown for clarity
 AKF_LOG_FORMAT: json
 AKF_DB_MAX_CONNS: "3"
 AKF_HTTP_REQUEST_TIMEOUT: 5s
