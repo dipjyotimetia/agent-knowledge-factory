@@ -1,7 +1,9 @@
 PATH := /usr/local/go/bin:$(PATH)
 export PATH
 
-.PHONY: test lint vet check dev-up dev-down db-init build tidy demo-v2 chart-rules helm-check site site-serve
+.PHONY: test lint vet check dev-up dev-down db-init build tidy demo demo-v2 demo-postgres demo-down chart-rules helm-check site site-serve
+
+COMPOSE := docker compose -f deployments/compose.yaml
 
 test: vet
 	go test -race -count=1 -p 1 ./...
@@ -14,7 +16,10 @@ lint:
 
 check: lint test
 
-VERSION ?= dev
+# Stamp binaries from the nearest tag when present (for example v0.1.0), else
+# the short commit from git describe. Override with VERSION=... make build.
+# An unstamped `go build` without these ldflags still reports "dev".
+VERSION ?= $(shell git describe --tags --always --dirty 2>/dev/null || echo dev)
 LDFLAGS := -X github.com/dipjyotimetia/agent-knowledge-factory/internal/buildinfo.Version=$(VERSION)
 
 build:
@@ -43,13 +48,33 @@ demo-v2:
 	  go test -race -count=1 -p 1 -json -run '^Test38ADemoV2SixScenarios$$' ./internal/demo > $(DEMO_OUT)/go-test.json || rc=$$?; \
 	  go run ./internal/demo/cmd/democheck -dir $(DEMO_OUT) -test-exit $$rc $(if $(TEMPORAL_ADDRESS),-require-live,)
 
+# Start only the factory Postgres 19 + pgvector service from Compose (roles
+# are created by deployments/postgres-init on first boot). For newcomers who
+# do not already have a local database.
+demo-postgres:
+	$(COMPOSE) up -d postgres
+	@echo "waiting for postgres to accept connections"
+	@for i in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 25 26 27 28 29 30; do \
+	  $(COMPOSE) exec -T postgres pg_isready -h 127.0.0.1 -U akf -d akf >/dev/null 2>&1 && exit 0; \
+	  sleep 1; \
+	done; \
+	echo "postgres did not become ready; try: $(COMPOSE) logs postgres" >&2; exit 1
+
+demo-down:
+	$(COMPOSE) stop postgres
+
+# One-command path from a fresh clone: Compose Postgres, then the showcase.
+# Uses the Compose TCP DSNs so a host without a Unix-socket Postgres works.
+demo: demo-postgres
+	AKF_TEST_ADMIN_DSN='postgres://akf:akf@127.0.0.1:5432/akf?sslmode=disable' \
+	AKF_TEST_APP_DSN='postgres://akf_app:akf@127.0.0.1:5432/akf?sslmode=disable' \
+	$(MAKE) demo-v2
+
+# Create database akf (if needed) and the akf_app / akf_operator roles.
+# Respects AKF_TEST_ADMIN_DSN, AKF_INSTALLER_DATABASE_URL, DATABASE_URL and PG*.
+# Requires psql. Prefer `make demo` / `make demo-postgres` when using Compose.
 db-init:
-	psql -d akf -v ON_ERROR_STOP=1 -c "DO \$$\$$ BEGIN CREATE ROLE akf_app LOGIN PASSWORD 'akf' NOSUPERUSER NOBYPASSRLS; EXCEPTION WHEN duplicate_object THEN NULL; END \$$\$$;"
-	psql -d akf -v ON_ERROR_STOP=1 -c "GRANT CONNECT ON DATABASE akf TO akf_app"
-	psql -d akf -v ON_ERROR_STOP=1 -c "GRANT USAGE ON SCHEMA public TO akf_app"
-	psql -d akf -v ON_ERROR_STOP=1 -c "DO \$$\$$ BEGIN CREATE ROLE akf_operator LOGIN PASSWORD 'akf' NOSUPERUSER NOBYPASSRLS; EXCEPTION WHEN duplicate_object THEN NULL; END \$$\$$;"
-	psql -d akf -v ON_ERROR_STOP=1 -c "GRANT CONNECT ON DATABASE akf TO akf_operator"
-	psql -d akf -v ON_ERROR_STOP=1 -c "GRANT USAGE ON SCHEMA public TO akf_operator"
+	./scripts/db-init.sh
 
 # The chart carries a copy of the alert rules so a packaged chart does not
 # depend on a symlink. Edit deployments/monitoring/prometheus-rules.yaml, then
@@ -66,10 +91,10 @@ helm-check:
 	helm template akf $(CHART) -f $(CHART)/ci/full-values.yaml > /dev/null
 
 dev-up:
-	docker compose -f deployments/compose.yaml up -d postgres temporal-postgres temporal temporal-ui factoryd factory-worker
+	$(COMPOSE) up -d postgres temporal-postgres temporal temporal-ui factoryd factory-worker
 
 dev-down:
-	docker compose -f deployments/compose.yaml down
+	$(COMPOSE) down
 
 # Render the documentation site (GitHub Pages) into site/out.
 site:

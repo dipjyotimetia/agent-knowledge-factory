@@ -51,9 +51,10 @@ the end.
   (for example `internal/policy`, `internal/domain`, `internal/knowledge/...`,
   `internal/curator`). These take seconds.
 - Packages that import `internal/testutil` need PostgreSQL. Without it they
-  **fail**, they do not skip. Set up the database as in
+  **fail**, they do not skip. Shortest path: `make demo-postgres` (or
+  `make demo` for the showcase). Otherwise set up the database as in
   `docs/runbooks/local-development.md` (`make db-init`, `AKF_TEST_ADMIN_DSN`,
-  `AKF_TEST_APP_DSN`) before you run them. To list them:
+  `AKF_TEST_APP_DSN`). To list them:
   `grep -rl 'testutil\.' --include=*_test.go . | xargs -n1 dirname | sort -u`.
 - Live Temporal tests skip unless `TEMPORAL_ADDRESS` is set.
 - Documentation changes: `make site` renders the Pages site from the Markdown and

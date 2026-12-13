@@ -8,6 +8,9 @@ Read **Changed** before upgrading a pre-release installation: several changes re
 
 ### Added
 
+- `make demo` / `make demo-postgres`: one-command path from a fresh clone to the banking showcase (Compose PostgreSQL 19 + pgvector, then `make demo-v2`). README places the showcase near the top with a terminal recording (`docs/assets/demo.gif`).
+- `make db-init` creates the `akf` database when missing and respects `AKF_TEST_ADMIN_DSN`, `AKF_INSTALLER_DATABASE_URL`, `DATABASE_URL` and `PG*` (`scripts/db-init.sh`).
+- Compose: factory Postgres volume mounts at `/var/lib/postgresql` so PostgreSQL 19 images start (the previous `/var/lib/postgresql/data` mount failed on 18+ images).
 - Database preflight for hosted deployments (#112): `AKF_DB_PREFLIGHT=1` (`database.preflight`) makes factoryd and the worker refuse to start, and `kfactory init` refuse to migrate, unless the database is PostgreSQL 19 with pgvector 0.8.7 or later and `pg_trgm`, has the configured text-search configuration, has every shipped migration applied unchanged, and the serving role is unprivileged, not the operator and confined by forced row-level security on every workspace table. `kfactory preflight` runs the same read-only checks on demand. Off by default: local and Helm installs are unchanged, and support for other PostgreSQL versions does not change. See [database preflight](docs/runbooks/install-serverless.md#database-preflight).
 - Flag (Andon) signal (ADR 0025): experience event `human.flagged` with an enumerated `flag_reason` (`frustration`, `re_ask`, `knowledge_wrong`, `knowledge_missing`) and no text or knowledge references, accepted on `POST /v1/experience/events`, the remote MCP tool `knowledge.flag` (scope `experience:write`, registered only with experience ingestion on; stdio gains nothing) and `sdk/go/akf` `Run.Flag`. Discovery's `FlagDetector` turns flagged runs into `human-flag` candidates with a fixed threshold of 3 runs and a floor of 2 distinct actors; they reach gap intake only through the discovery outbox. Counter `akf_experience_flags_total{reason,status}`; the human correction rate gains `runs_with_flag` and `flag_catch_recall` details.
 - Database: `010_human_flag.sql` widens the `experience_events.event_type` and `learning_candidates.kind` CHECKs and adds the nullable `experience_events.flag_reason` (additive).
@@ -27,6 +30,8 @@ Read **Changed** before upgrading a pre-release installation: several changes re
 
 ### Changed
 
+- `make build` stamps `internal/buildinfo.Version` from `git describe --tags --always --dirty` by default (override with `VERSION=…`). A `v*` tag on `main` still drives `.github/workflows/release.yml`.
+- Hosted database preflight names Compose (`make demo-postgres`) when the PostgreSQL major version is not 19.
 - Dependencies: `golang.org/x/net` v0.64.0, and CI and the documented toolchain move to Go 1.27.5, both for GO-2026-7052 (HTTP/2).
 - A whole-source operator revocation is no longer lifted by the next sync; syncs of that source stop with `operator-revoked` until `kfactory sources restore`. The reasons `provider-denied`, `attestation-expired`, `shareability-withdrawn`, `source-removed` and `identity-changed` are reserved for automatic revocations.
 - Curator grounding is stricter: a suggested edit must be whole evidence sentences that keep their negations; fence lines with more than a language tag and headings that are neither grounded, unchanged nor a short section label need grounding; source sentences are read across hard-wrapped lines; a `data_access` block inside a hunk that does not start the file is grounded as prose.

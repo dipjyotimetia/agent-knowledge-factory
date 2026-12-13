@@ -19,7 +19,9 @@ services:
     ports:
       - "127.0.0.1:5432:5432"
     volumes:
-      - pgdata:/var/lib/postgresql/data
+      # PostgreSQL 18+ images store data under /var/lib/postgresql/<version>/;
+      # mounting .../data breaks the container (see docker-library/postgres#1259).
+      - pgdata:/var/lib/postgresql
       - ./postgres-init:/docker-entrypoint-initdb.d:ro
     # Over TCP: during first start the image runs postgres-init on a
     # socket-only server, which a socket check would already call ready.

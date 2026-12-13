@@ -33,6 +33,8 @@ for actor setup and live demo verification.
 `examples/banking/showcase/` and `make demo-v2` run the whole loop on synthetic banking material and report what they measured. **It is a synthetic fixture run, not a live LLM benchmark.** The "agent" is a deterministic policy on in-process fake tools, no model is called, and every contract, message, page and case here is invented. Nothing is applied to `distributed-systems`, and no real customer or payment data exists.
 
 ```bash
+make demo                        # Compose Postgres, then the showcase
+# Or, with a database you already run:
 export AKF_TEST_ADMIN_DSN='postgres://akf:akf@127.0.0.1:5432/akf?sslmode=disable'
 export AKF_TEST_APP_DSN='postgres://akf_app:akf@127.0.0.1:5432/akf?sslmode=disable'
 make demo-v2                     # writes demo-out/demo-report.json and demo-out/demo-report.md

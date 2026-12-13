@@ -3,13 +3,25 @@
 ## Dependencies
 
 - Go 1.27.5 (the module language version is 1.26.0, which is the Temporal SDK floor).
-- PostgreSQL 19 with pgvector for `make test`.
-- Docker, only for `make dev-up`.
+- Make (every `make …` target).
+- PostgreSQL 19 with pgvector for `make test` when you are not using Compose.
+- Docker with Compose v2 for `make demo`, `make demo-postgres` and `make dev-up`.
+- `psql` for `make db-init` against a Postgres you already run.
 - golangci-lint v2.15.0 for `make lint`.
 
 ## Database for tests
 
 `make test` applies migrations as a superuser and then connects as `akf_app`, which is not a superuser and does not bypass row-level security.
+
+From a fresh clone the shortest path is Compose Postgres plus the showcase:
+
+```bash
+make demo
+```
+
+That starts `pgvector/pgvector:pg19` from `deployments/compose.yaml` (roles come from `deployments/postgres-init`) and runs `make demo-v2` with TCP DSNs on `127.0.0.1:5432`.
+
+Against a Postgres you already run:
 
 ```bash
 make db-init
@@ -19,11 +31,15 @@ export AKF_TEST_APP_DSN="postgres://akf_app:akf@127.0.0.1:5432/akf?sslmode=disab
 make test
 ```
 
-`AKF_TEST_OPERATOR_DSN` overrides the operator role in the same way. GitHub Actions sets `AKF_TEST_ADMIN_DSN` to the Postgres 19 service started by the workflow. No Temporal server is required for `make test`.
+`make db-init` creates the `akf` database when it is missing, then the `akf_app` and `akf_operator` roles. It uses, in order, `AKF_TEST_ADMIN_DSN`, `AKF_INSTALLER_DATABASE_URL`, `DATABASE_URL`, or libpq `PG*` defaults (override the database name with `AKF_DB_NAME` or `PGDATABASE`). `AKF_TEST_OPERATOR_DSN` overrides the operator role for tests. GitHub Actions sets `AKF_TEST_ADMIN_DSN` to the Postgres 19 service started by the workflow. No Temporal server is required for `make test`.
+
+If a process refuses the server with `AKF_DB_PREFLIGHT=1` because the major version is not 19, start the Compose database instead: `make demo-postgres` (or `docker compose -f deployments/compose.yaml up -d postgres`). PostgreSQL 19 is required for hosted preflight and is what CI tests ([ADR 0022](../adr/0022-postgresql-19-and-ann-recall.md)).
 
 ## Compose
 
 ```bash
+make demo-postgres   # Postgres 19 + pgvector only (for make demo / make test)
+make demo            # demo-postgres, then make demo-v2
 make dev-up
 curl -s localhost:8080/healthz
 make dev-down
