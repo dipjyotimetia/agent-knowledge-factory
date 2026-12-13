@@ -6,7 +6,10 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
 	"net"
+	"slices"
+	"strings"
 	"time"
 
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/policy"
@@ -285,26 +288,56 @@ func (r *run) finish(d ProposalDecision) ProposalDecision {
 
 // ---- model loop ----
 
+// loop runs model steps until a terminal action or a stop. A reply of n
+// actions occupies steps step..step+n-1: each action is dispatched, budgeted
+// and recorded under its own step, so a batch replays exactly like the same
+// actions sent one per reply, and the next model step is step+n.
 func (r *run) loop(ctx context.Context) (ProposalDecision, error) {
-	for step := 0; ; step++ {
-		act, stopped, err := r.modelStep(ctx, step)
+	for step := 0; ; {
+		acts, stopped, err := r.modelStep(ctx, step)
 		if err != nil {
 			return ProposalDecision{}, err
 		}
 		if stopped != nil {
 			return *stopped, nil
 		}
-		dec, done, err := r.dispatch(ctx, step, act)
-		if err != nil {
-			return ProposalDecision{}, err
+		if len(acts) > 1 && r.batchHasTerminal(acts) {
+			r.strikes++
+			r.tr.add(step, "actions (rejected)", `{"error":"terminal-action-in-batch","detail":"send propose_patch or abstain alone"}`)
+			if err := r.record(ctx, Action{Step: step, Kind: KindValidate, Name: "batch", Outcome: OutcomeInvalid, Reason: "terminal-in-batch"}); err != nil {
+				return ProposalDecision{}, err
+			}
+			if r.strikes >= maxStrikes {
+				return r.stop(ReasonValidation, "too many rejected actions"), nil
+			}
+			step++
+			continue
 		}
-		if done {
-			return dec, nil
+		for i, act := range acts {
+			dec, done, err := r.dispatch(ctx, step+i, act)
+			if err != nil {
+				return ProposalDecision{}, err
+			}
+			if done {
+				return dec, nil
+			}
+			if r.strikes >= maxStrikes {
+				return r.stop(ReasonValidation, "too many rejected actions"), nil
+			}
 		}
-		if r.strikes >= maxStrikes {
-			return r.stop(ReasonValidation, "too many rejected actions"), nil
+		step += len(acts)
+	}
+}
+
+// batchHasTerminal reports a terminal action in a batch. Terminal actions end
+// the attempt, so they are accepted only on their own.
+func (r *run) batchHasTerminal(acts []modelAction) bool {
+	for _, a := range acts {
+		if t, ok := r.reg.Lookup(a.Action); ok && t.Terminal {
+			return true
 		}
 	}
+	return false
 }
 
 type providerClass int
@@ -353,18 +386,19 @@ type modelTally struct {
 // recorded row ends the step: a stored action is returned as is, and a stored
 // denial or an unreadable action stops the run. Otherwise the tally says how
 // many tries were invalid or transient, so the step resumes where it was.
-func (r *run) replayModelStep(step int) (act modelAction, d *ProposalDecision, done bool, tally modelTally) {
+func (r *run) replayModelStep(step int) (acts []modelAction, d *ProposalDecision, done bool, tally modelTally) {
 	for _, row := range r.rows[step] {
 		if row.Kind != KindModel {
 			continue
 		}
 		switch row.Outcome {
 		case OutcomeOK:
-			if err := json.Unmarshal(row.Payload, &act); err != nil || act.Action == "" {
+			acts, err := decodeReply(row.Payload)
+			if err != nil {
 				stop := r.stop(ReasonReplay, "stored action cannot be replayed")
-				return modelAction{}, &stop, true, tally
+				return nil, &stop, true, tally
 			}
-			return act, nil, true, tally
+			return acts, nil, true, tally
 		case OutcomeDenied:
 			// A recorded terminal denial ends the step the same way on replay. It
 			// is never retried with a fresh provider call.
@@ -372,7 +406,7 @@ func (r *run) replayModelStep(step int) (act modelAction, d *ProposalDecision, d
 			if row.Reason == ReasonUnsafeOutput {
 				stop = r.stop(ReasonUnsafeOutput, "the reply matched a secret pattern")
 			}
-			return modelAction{}, &stop, true, tally
+			return nil, &stop, true, tally
 		case OutcomeInvalid:
 			tally.invalid++
 		case OutcomeRateLimited, OutcomeUnavailable:
@@ -384,7 +418,7 @@ func (r *run) replayModelStep(step int) (act modelAction, d *ProposalDecision, d
 			tally.tries++
 		}
 	}
-	return modelAction{}, nil, false, tally
+	return nil, nil, false, tally
 }
 
 // providerFailed releases the reservation of a failed provider call and
@@ -414,9 +448,9 @@ func (r *run) providerFailed(ctx context.Context, row Action, key string, est in
 	return nil, nil
 }
 
-// modelStep returns the next validated action. A completed step in the ledger
-// is replayed without a provider call and without a new reservation.
-func (r *run) modelStep(ctx context.Context, step int) (modelAction, *ProposalDecision, error) {
+// modelStep returns the next validated actions. A completed step in the
+// ledger is replayed without a provider call and without a new reservation.
+func (r *run) modelStep(ctx context.Context, step int) ([]modelAction, *ProposalDecision, error) {
 	replayed, stop, done, tally := r.replayModelStep(step)
 	if done {
 		return replayed, stop, nil
@@ -425,44 +459,45 @@ func (r *run) modelStep(ctx context.Context, step int) (modelAction, *ProposalDe
 	for try := tally.tries; ; try++ {
 		if invalid > 1 {
 			d := r.stop(ReasonInvalidOutput, "the provider did not return a valid action")
-			return modelAction{}, &d, nil
+			return nil, &d, nil
 		}
 		if transient > r.maxRetries() {
 			d := r.stop(ReasonModelUnavailable, DetailProviderUnavailable)
-			return modelAction{}, &d, nil
+			return nil, &d, nil
 		}
-		pc := promptContext{r: r.reg, s: r.sess, t: &r.tr, state: r.state, seed: r.seed}
-		sys, usr := pc.system(), pc.user()
+		pc := promptContext{r: r.reg, s: r.sess, t: &r.tr, state: r.state, seed: r.seed, now: r.c.now()}
+		blocks := pc.user()
+		sys, usr := pc.system(), strings.Join(blocks, "")
 		est := EstimateTokens(sys) + EstimateTokens(usr)
 		remaining := r.state.RemainingTokens() - est
 		maxOut := int(min(int64(r.ic.Budget.MaxOutputTokens), remaining))
 		if maxOut < MinOutputTokens {
 			d := r.stop(ReasonBudget, ExhaustedTokens)
-			return modelAction{}, &d, nil
+			return nil, &d, nil
 		}
 		key := fmt.Sprintf("model:%d", r.state.Used.ModelCalls+1)
 		d, err := r.reserve(ctx, Reservation{Key: key, ModelCalls: 1, Tokens: est + int64(maxOut)})
 		if err != nil {
-			return modelAction{}, nil, err
+			return nil, nil, err
 		}
 		if d != nil {
-			return modelAction{}, d, nil
+			return nil, d, nil
 		}
 		started := r.c.now()
 		// The deadline is a duration on the curator clock, so a test clock and
 		// the real one bound the call the same way.
 		callCtx, cancel := context.WithTimeout(ctx, max(time.Millisecond, r.state.DeadlineAt.Sub(started)))
-		resp, err := r.c.Provider.Complete(callCtx, CompletionRequest{System: sys, User: usr, MaxTokens: maxOut})
+		resp, err := r.c.Provider.Complete(callCtx, CompletionRequest{System: sys, User: usr, UserBlocks: blocks, MaxTokens: maxOut})
 		cancel()
 		elapsed := max(r.c.now().Sub(started).Milliseconds(), 0)
 		inDigest := DigestOf(sys + usr)
 		if ctx.Err() != nil {
-			return modelAction{}, nil, ctx.Err()
+			return nil, nil, ctx.Err()
 		}
 		row := Action{Step: step, Try: try, Kind: KindModel, Name: r.c.Provider.Name(), InputDigest: inDigest, DurationMS: elapsed}
 		if err != nil {
 			if d, ferr := r.providerFailed(ctx, row, key, est, maxOut, err); ferr != nil || d != nil {
-				return modelAction{}, d, ferr
+				return nil, d, ferr
 			}
 			transient++
 			if transient > r.maxRetries() {
@@ -477,10 +512,10 @@ func (r *run) modelStep(ctx context.Context, step int) (modelAction, *ProposalDe
 			}
 			if wait >= r.state.DeadlineAt.Sub(r.c.now()) {
 				d := r.stop(ReasonModelUnavailable, DetailProviderUnavailable)
-				return modelAction{}, &d, nil
+				return nil, &d, nil
 			}
 			if serr := r.c.sleep(ctx, wait); serr != nil {
-				return modelAction{}, nil, serr
+				return nil, nil, serr
 			}
 			continue
 		}
@@ -492,38 +527,56 @@ func (r *run) modelStep(ctx context.Context, step int) (modelAction, *ProposalDe
 		overage := actual > reserved
 		state, serr := r.c.Ledger.Settle(ctx, r.ic, Settlement{Key: key, TokenDelta: actual - reserved, Overage: overage})
 		if serr != nil {
-			return modelAction{}, nil, serr
+			return nil, nil, serr
 		}
 		r.state = state
 		row.InputTokens, row.OutputTokens, row.OutputDigest = resp.InputTokens, resp.OutputTokens, DigestOf(resp.Text)
 		if len(policy.ScanSecrets("model", resp.Text)) > 0 {
 			row.Outcome, row.Reason = OutcomeDenied, ReasonUnsafeOutput
 			if rerr := r.record(ctx, row); rerr != nil {
-				return modelAction{}, nil, rerr
+				return nil, nil, rerr
 			}
 			d := r.stop(ReasonUnsafeOutput, "the reply matched a secret pattern")
-			return modelAction{}, &d, nil
+			return nil, &d, nil
 		}
-		act, perr := parseAction(resp.Text)
+		acts, perr := parseAction(resp.Text)
 		if perr != nil {
 			row.Outcome, row.Reason = OutcomeInvalid, "malformed-reply"
 			if rerr := r.record(ctx, row); rerr != nil {
-				return modelAction{}, nil, rerr
+				return nil, nil, rerr
 			}
 			invalid++
-			r.tr.note("your previous reply was not a single valid JSON action. Reply with one JSON object only.")
+			r.tr.note(replyProblem(perr) + ". Reply with one JSON object only, in the REPLY FORMAT.")
 			continue
 		}
-		payload, _ := json.Marshal(act)
-		row.Outcome, row.Payload, row.Reason = OutcomeOK, payload, act.Action
+		row.Outcome, row.Payload, row.Reason = OutcomeOK, encodeReply(acts), replyReason(acts)
 		if overage {
 			row.Reason = OutcomeOverage
 		}
 		if rerr := r.record(ctx, row); rerr != nil {
-			return modelAction{}, nil, rerr
+			return nil, nil, rerr
 		}
-		return act, nil, nil
+		return acts, nil, nil
 	}
+}
+
+// replyReason is the ledger reason of an accepted reply: the action name, or
+// the names of a batch, bounded to the column width.
+func replyReason(acts []modelAction) string {
+	names := make([]string, len(acts))
+	for i, a := range acts {
+		names[i] = a.Action
+	}
+	return clip(strings.Join(names, ","), 80)
+}
+
+// replyProblem is the note shown after an unreadable reply. It is a fixed
+// string, never reply text.
+func replyProblem(err error) string {
+	if re, ok := errors.AsType[replyError](err); ok {
+		return "your previous reply was rejected: " + string(re)
+	}
+	return "your previous reply was not a single valid JSON object"
 }
 
 // backoff is the wait before retry attempt (1-based): 2s, 4s, 8s, then 16s
@@ -549,7 +602,7 @@ func (r *run) dispatch(ctx context.Context, step int, act modelAction) (Proposal
 	c, err := tool.bind(act.Args)
 	if err != nil {
 		r.strikes++
-		r.tr.add(step, act.Action+" (arguments rejected)", `{"error":"invalid-arguments"}`)
+		r.tr.add(step, act.Action+" (arguments rejected)", toolError("invalid-arguments", argProblem(err), tool.ArgsHelp))
 		return ProposalDecision{}, false, r.record(ctx, Action{Step: step, Kind: KindTool, Name: tool.Name,
 			InputDigest: DigestOf(string(act.Args)), Outcome: OutcomeInvalid, Reason: "invalid-arguments"})
 	}
@@ -604,10 +657,15 @@ func (r *run) runTool(ctx context.Context, step int, tool Tool, c call, raw json
 			return ProposalDecision{}, false, rerr
 		}
 		return r.stop(ReasonScope, "the request reached outside the attempt scope"), true, nil
-	case errors.Is(err, ErrNotFound), errors.Is(err, ErrInvalidArgs):
+	case errors.Is(err, ErrNotFound):
 		r.strikes++
-		row.Outcome, row.Reason = OutcomeInvalid, "not-found-or-invalid"
-		r.tr.add(step, tool.Name, `{"error":"not-found-or-invalid"}`)
+		row.Outcome, row.Reason = OutcomeInvalid, "not-found"
+		r.tr.add(step, tool.Name, toolError("not-found", notFoundHint(tool.Name), ""))
+		return ProposalDecision{}, false, r.record(ctx, row)
+	case errors.Is(err, ErrInvalidArgs):
+		r.strikes++
+		row.Outcome, row.Reason = OutcomeInvalid, "invalid-arguments"
+		r.tr.add(step, tool.Name, toolError("invalid-arguments", "a value is outside what this action accepts", tool.ArgsHelp))
 		return ProposalDecision{}, false, r.record(ctx, row)
 	case err != nil:
 		return ProposalDecision{}, false, err
@@ -622,7 +680,8 @@ func (r *run) runTool(ctx context.Context, step int, tool Tool, c call, raw json
 		// tool-level error, and count a strike so it cannot loop on it.
 		r.strikes++
 		row.Outcome, row.Reason = OutcomeInvalid, "result-too-large"
-		r.tr.add(step, tool.Name, `{"error":"result-too-large"}`)
+		r.tr.add(step, tool.Name, toolError("result-too-large",
+			fmt.Sprintf("the result is %d bytes and the limit is %d; ask for a shorter length or a lower limit", len(body), maxToolResultBytes), ""))
 		return ProposalDecision{}, false, r.record(ctx, row)
 	}
 	if res.Bytes > 0 {
@@ -649,14 +708,18 @@ var abstainReasons = map[string]string{
 	"conflicting-sources":   DecisionEscalate,
 	"no-change-needed":      DecisionNoChange,
 	"out-of-scope":          DecisionInsufficient,
+	ReasonEnvironment:       DecisionInsufficient,
 }
 
 func (r *run) terminalAbstain(ctx context.Context, step int, a abstainArgs) (ProposalDecision, bool, error) {
 	decision, ok := abstainReasons[a.Reason]
 	if !ok {
 		r.strikes++
-		r.tr.add(step, ToolAbstain, `{"error":"unknown-abstain-reason"}`)
+		r.tr.add(step, ToolAbstain, toolError("unknown-abstain-reason", "use one of: "+strings.Join(slices.Sorted(maps.Keys(abstainReasons)), ", "), ""))
 		return ProposalDecision{}, false, r.record(ctx, Action{Step: step, Kind: KindValidate, Name: ToolAbstain, Outcome: OutcomeInvalid, Reason: "unknown-abstain-reason"})
+	}
+	if a.Reason == ReasonEnvironment {
+		return r.environmentAbstain(ctx, step, a)
 	}
 	if err := r.record(ctx, Action{Step: step, Kind: KindDecide, Name: ToolAbstain, InputDigest: DigestOf(a.Reason), Outcome: OutcomeOK, Reason: a.Reason}); err != nil {
 		return ProposalDecision{}, false, err
@@ -667,6 +730,26 @@ func (r *run) terminalAbstain(ctx context.Context, step int, a abstainArgs) (Pro
 	if decision == DecisionEscalate {
 		d.AbstainReason = ReasonConflict
 	}
+	return d, true, nil
+}
+
+// environmentAbstain ends the attempt on the model's report that the
+// environment is broken. The problem is a fixed code, so it can be logged and
+// shown to an operator without carrying model text.
+func (r *run) environmentAbstain(ctx context.Context, step int, a abstainArgs) (ProposalDecision, bool, error) {
+	if !slices.Contains(environmentProblems, a.Problem) {
+		r.strikes++
+		r.tr.add(step, ToolAbstain, toolError("unknown-problem", "use one of: "+strings.Join(environmentProblems, ", "), ""))
+		return ProposalDecision{}, false, r.record(ctx, Action{Step: step, Kind: KindValidate, Name: ToolAbstain, Outcome: OutcomeInvalid, Reason: "unknown-problem"})
+	}
+	if err := r.record(ctx, Action{Step: step, Kind: KindDecide, Name: ToolAbstain, InputDigest: DigestOf(a.Reason + ":" + a.Problem), Outcome: OutcomeOK,
+		Reason: ReasonEnvironment + ":" + a.Problem}); err != nil {
+		return ProposalDecision{}, false, err
+	}
+	slog.WarnContext(ctx, "curator reported an environment problem", "attempt", r.ic.AttemptID, "gap", r.ic.GapID, "problem", a.Problem)
+	d := r.none(DecisionInsufficient, ReasonEnvironment, "The model reported an environment problem: "+a.Problem)
+	d.ReasonDetail = a.Problem
+	d.Method, d.Model = "model", r.c.Provider.Name()
 	return d, true, nil
 }
 
@@ -703,4 +786,71 @@ func (r *run) terminalPropose(ctx context.Context, step int, draft Draft) (Propo
 		return r.stop(ReasonValidation, v.Code), true, nil
 	}
 	return ProposalDecision{}, false, nil
+}
+
+// toolError renders a tool-level error for the transcript. Every value is a
+// fixed string or a number the curator computed, never model or source text,
+// so the result cannot echo injected content.
+func toolError(code, detail, expected string) string {
+	body := map[string]string{"error": code}
+	if detail != "" {
+		body["detail"] = detail
+	}
+	if expected != "" {
+		body["expected_args"] = expected
+	}
+	raw, _ := json.Marshal(body)
+	return string(raw)
+}
+
+// argProblem describes why arguments did not decode. A field name is shown
+// only when it is a plain identifier, so model text cannot pass through.
+func argProblem(err error) string {
+	var typeErr *json.UnmarshalTypeError
+	var syntaxErr *json.SyntaxError
+	msg := err.Error()
+	switch {
+	case errors.As(err, &typeErr):
+		if safeFieldName(typeErr.Field) {
+			return "field " + typeErr.Field + " has the wrong type"
+		}
+		return "a field has the wrong type"
+	case errors.As(err, &syntaxErr):
+		return "the arguments are not valid JSON"
+	case strings.Contains(msg, "unknown field"):
+		if _, rest, ok := strings.Cut(msg, `unknown field "`); ok {
+			if name, _, ok := strings.Cut(rest, `"`); ok && safeFieldName(name) {
+				return "unknown field " + name
+			}
+		}
+		return "unknown field"
+	case strings.Contains(msg, "trailing data"):
+		return "the arguments have data after the JSON object"
+	}
+	return "the arguments do not match this action"
+}
+
+func safeFieldName(s string) bool {
+	if s == "" || len(s) > 64 {
+		return false
+	}
+	for _, c := range s {
+		if (c < 'a' || c > 'z') && (c < '0' || c > '9') && c != '_' && c != '.' {
+			return false
+		}
+	}
+	return true
+}
+
+// notFoundHint says where a valid identifier for the action comes from.
+func notFoundHint(tool string) string {
+	switch tool {
+	case ToolReadKnowledge:
+		return "use a uri from search_knowledge or the knowledge excerpts"
+	case ToolReadEvidence:
+		return "use an id from list_allowed_sources"
+	case ToolReadExperience, ToolReadFeedback:
+		return "use an id listed under OBSERVATIONS"
+	}
+	return "nothing matched the request"
 }

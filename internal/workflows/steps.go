@@ -246,10 +246,12 @@ func (t *attempt) finishPrepare(ctx context.Context, gapID, base string, files m
 }
 
 // transientAbstain reports whether the curator stopped for a reason that says
-// nothing about the evidence: the model was unavailable or a budget ran out.
+// nothing about the evidence: the model was unavailable, a budget ran out, or
+// the model reported that the environment is broken. An environment problem
+// repeats until an operator fixes it, so retryableAbstain leaves it out.
 func transientAbstain(conflicts []string) bool {
 	for _, c := range conflicts {
-		for _, reason := range []string{curator.ReasonModelUnavailable, curator.ReasonBudget} {
+		for _, reason := range []string{curator.ReasonModelUnavailable, curator.ReasonBudget, curator.ReasonEnvironment} {
 			if c == reason || strings.HasPrefix(c, reason+":") {
 				return true
 			}

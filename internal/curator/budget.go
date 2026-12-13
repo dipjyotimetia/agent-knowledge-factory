@@ -21,15 +21,23 @@ type Budget struct {
 	MaxOutputTokens int `json:"max_output_tokens"`
 }
 
-// Budget defaults and hard maxima (KF-28 section 2).
+// Budget defaults and hard maxima (KF-28 section 2, recalibrated in ADR 0026).
+//
+// The defaults are sized so that a typical investigation (list sources, read
+// two or three evidence windows, read the target document, propose) finishes
+// with room to correct one rejected draft. Every call resends the whole
+// transcript and thinking models spend part of the output allowance on
+// reasoning, so the earlier 8000-token, four-call default stopped most real
+// investigations before they could propose. The hard maxima are the
+// backstop; the database enforces the same ceilings.
 const (
-	DefaultModelCalls    = 4
+	DefaultModelCalls    = 10
 	DefaultSourceFetches = 20
-	DefaultTokens        = 8000
-	DefaultToolSteps     = 10
-	DefaultWall          = 2 * time.Minute
-	DefaultEvidenceBytes = 64 << 10
-	DefaultOutputTokens  = 1500
+	DefaultTokens        = 60_000
+	DefaultToolSteps     = 24
+	DefaultWall          = 5 * time.Minute
+	DefaultEvidenceBytes = 128 << 10
+	DefaultOutputTokens  = 8000
 
 	HardMaxModelCalls    = 16
 	HardMaxSourceFetches = 100

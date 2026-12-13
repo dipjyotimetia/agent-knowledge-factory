@@ -117,8 +117,7 @@ func Test28DBudgetFromConfigIsClamped(t *testing.T) {
 		t.Fatalf("configuration lifted a hard maximum: %+v", b)
 	}
 	def, err := workflows.BudgetFromConfig(config.Config{})
-	if err != nil || def.MaxModelCalls != 4 || def.MaxSourceFetches != 20 || def.MaxTokens != 8000 || def.MaxToolSteps != 10 ||
-		def.MaxWall.Minutes() != 2 || def.MaxEvidenceBytes != 64<<10 {
+	if err != nil || def != curator.DefaultBudget() {
 		t.Fatalf("defaults: %+v %v", def, err)
 	}
 	if _, err = workflows.BudgetFromConfig(config.Config{Curation: config.Curation{MaxWallTime: "forever"}}); err == nil {

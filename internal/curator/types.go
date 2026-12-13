@@ -27,7 +27,7 @@ const SchemaVersion = 2
 
 // PromptVersion names the prompt and output contract. It changes whenever the
 // prompt text or the strict action schema changes.
-const PromptVersion = "akf-curator/2"
+const PromptVersion = "akf-curator/3"
 
 // Details of a model-unavailable stop. An outage may clear on its own; a
 // refusal is the provider's answer to this request and repeats.
@@ -58,6 +58,11 @@ const (
 	ReasonNoChange         = "already-correct"
 	ReasonDuplicate        = "already-represented"
 	ReasonLowValue         = "below-value-threshold"
+	// ReasonEnvironment is the model's report that the attempt itself is
+	// broken: evidence it cannot read, a missing source, a failing tool. The
+	// detail is one of environmentProblems. It says nothing about the
+	// evidence, and it repeats until an operator fixes the cause.
+	ReasonEnvironment = "environment-problem"
 )
 
 // InvestigationContext carries identifiers only. Everything else is read
@@ -309,6 +314,12 @@ type CompletionRequest struct {
 	System    string
 	User      string
 	MaxTokens int
+	// UserBlocks, when set, is User split at boundaries that do not change
+	// between calls of one attempt; joined, the blocks equal User. Only the
+	// last block changes from call to call, so a provider that supports
+	// prompt caching may cache everything before it. A provider may ignore
+	// it and send User.
+	UserBlocks []string
 }
 
 // CompletionResponse is model output with the provider's token counts.

@@ -10,13 +10,20 @@ import (
 // AKF_MODEL_BASE_URL nor curation.model.base_url is set.
 const DefaultModelBaseURL = "https://api.openai.com/v1"
 
+// DefaultAnthropicBaseURL is the default endpoint of the anthropic provider.
+const DefaultAnthropicBaseURL = "https://api.anthropic.com"
+
 // ModelBaseURL is the endpoint the worker will call: AKF_MODEL_BASE_URL, then
-// curation.model.base_url, then DefaultModelBaseURL.
+// curation.model.base_url, then the provider's default.
 func (m ModelConfig) ModelBaseURL(lookup Lookup) string {
 	if lookup == nil {
 		lookup = func(string) string { return "" }
 	}
-	return firstNonEmpty(strings.TrimSpace(lookup("AKF_MODEL_BASE_URL")), m.BaseURL, DefaultModelBaseURL)
+	def := DefaultModelBaseURL
+	if m.ModelProviderName() == ModelProviderAnthropic {
+		def = DefaultAnthropicBaseURL
+	}
+	return firstNonEmpty(strings.TrimSpace(lookup("AKF_MODEL_BASE_URL")), m.BaseURL, def)
 }
 
 // ValidHostPattern reports an allowed_hosts entry: a lowercase DNS name, or

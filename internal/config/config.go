@@ -339,6 +339,63 @@ type ModelConfig struct {
 	// AllowedHosts pins the provider host. When set, a base URL whose host is
 	// not listed stops the process at startup and is refused per request.
 	AllowedHosts []string `yaml:"allowed_hosts" json:",omitempty"`
+	// Provider selects the wire protocol: ModelProviderOpenAI (any Chat
+	// Completions endpoint, the default) or ModelProviderAnthropic (the Claude
+	// Messages API, with effort and prompt caching).
+	Provider string `yaml:"provider" json:",omitempty"`
+	// Effort is the Claude effort level (low, medium, high, xhigh, max). It
+	// controls how deeply the model works, in place of prompt wording. Empty
+	// means DefaultModelEffort. Only the anthropic provider accepts it.
+	Effort string `yaml:"effort" json:",omitempty"`
+}
+
+// Model providers.
+const (
+	ModelProviderOpenAI    = "openai"
+	ModelProviderAnthropic = "anthropic"
+)
+
+// DefaultModelEffort is the effort the curator asks for when none is set.
+// Curation decides what becomes knowledge, so it is intelligence-sensitive
+// work; a lower level is an operator's cost choice.
+const DefaultModelEffort = "high"
+
+// ModelProviderName returns the configured provider, ModelProviderOpenAI when
+// unset.
+func (m *ModelConfig) ModelProviderName() string {
+	if m == nil || m.Provider == "" {
+		return ModelProviderOpenAI
+	}
+	return m.Provider
+}
+
+// ModelEffort returns the effort level the anthropic provider sends.
+func (m *ModelConfig) ModelEffort() string {
+	if m == nil || m.Effort == "" {
+		return DefaultModelEffort
+	}
+	return m.Effort
+}
+
+func (m *ModelConfig) validate() error {
+	if m == nil {
+		return nil
+	}
+	switch m.Provider {
+	case "", ModelProviderOpenAI:
+		if m.Effort != "" {
+			return errors.New("curation.model.effort applies only to provider anthropic")
+		}
+	case ModelProviderAnthropic:
+		switch m.Effort {
+		case "", "low", "medium", "high", "xhigh", "max":
+		default:
+			return errors.New("curation.model.effort must be one of low, medium, high, xhigh, max")
+		}
+	default:
+		return errors.New("curation.model.provider must be openai or anthropic")
+	}
+	return nil
 }
 
 // DefaultModelKeyRef is the model API key reference when
@@ -394,17 +451,14 @@ type Curation struct {
 	Model            *ModelConfig `yaml:"model" json:",omitempty"`
 }
 
-// Limits returns the budgets, using the banking defaults when a value is unset.
+// Limits returns the configured budgets. An unset call or token limit is
+// returned as zero, so the curator's own default applies (curator.Budget
+// Normalize); config is a leaf package and does not repeat those numbers. The
+// fetch limit also bounds a source sync, so it keeps its default of 20 here.
 func (c Curation) Limits() (calls, fetches, tokens int) {
-	calls, fetches, tokens = c.MaxModelCalls, c.MaxSourceFetches, c.MaxTokens
-	if calls <= 0 {
-		calls = 4
-	}
+	calls, fetches, tokens = max(c.MaxModelCalls, 0), c.MaxSourceFetches, max(c.MaxTokens, 0)
 	if fetches <= 0 {
 		fetches = 20
-	}
-	if tokens <= 0 {
-		tokens = 8000
 	}
 	return calls, fetches, tokens
 }
@@ -431,6 +485,9 @@ func (c Curation) Validate() error {
 		if v < 0 {
 			return errors.New("curation limits must not be negative")
 		}
+	}
+	if err := c.Model.validate(); err != nil {
+		return err
 	}
 	if c.Model != nil && c.Model.CredentialRef != "" {
 		if secretref.Validate(c.Model.CredentialRef, modelKeySchemes()...) != nil {

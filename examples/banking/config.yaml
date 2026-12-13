@@ -178,12 +178,14 @@ curation:
   # model:
   #   enabled: true
   #   allow_data_transfer: true
-  #   name: your-model-id
-  #   allowed_hosts: [api.openai.com]   # pin the provider host
+  #   provider: anthropic               # or openai (any Chat Completions endpoint)
+  #   name: claude-opus-5-5
+  #   effort: high                      # anthropic only; low, medium, high, xhigh, max
+  #   allowed_hosts: [api.anthropic.com]  # pin the provider host
   #   allow_personal_data: false        # personal data is masked (default)
   max_source_fetches: 20
-  max_model_calls: 4
-  max_tokens: 8000
+  # max_model_calls and max_tokens are unset, so the curator defaults apply
+  # (10 calls, 60000 tokens). See docs/runbooks/agentic-curator.md#budgets.
   cases: examples/banking/tests/cases.json
   # Non-critical golden cases that may regress in one release (default 0).
   # non_critical_regression_budget: 0

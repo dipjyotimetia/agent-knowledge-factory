@@ -13,6 +13,13 @@ only place model output becomes a proposed change.
   cannot close its block. `Untrusted` delegates to it.
 - Calls are bounded by `budget.go`. The curator does no Git writes. Opening a
   pull request happens in `internal/publish`.
+- The harness is calibrated by evidence (ADR 0026). Before you lower a
+  default budget, add a step to the prompt, or add a check on intermediate
+  steps, run `go test -count=1 -run TestHarnessEval -v ./internal/curator/`
+  and compare decisions, calls and tokens with the previous run. Keep the
+  limits visible to the model in the prompt's RESOURCES line. Tool errors
+  shown to the model are fixed strings or computed numbers, never model or
+  source text.
 - `memledger.go` is an in-process ledger for unit tests and dry runs. It must
   keep the same caps and replay rules as the PostgreSQL ledger. Production
   code does not reach it, so its methods are listed in `.github/deadcode.allow`.

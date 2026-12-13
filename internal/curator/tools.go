@@ -178,7 +178,15 @@ type idArgs struct {
 type abstainArgs struct {
 	Reason string `json:"reason"`
 	Note   string `json:"note"`
+	// Problem names what is wrong with the environment when Reason is
+	// environment-problem. It is one of environmentProblems, never free
+	// text, so a steered model cannot use it to carry a message.
+	Problem string `json:"problem,omitempty"`
 }
+
+// environmentProblems are the problems an environment-problem abstention may
+// name. They are stable and safe to log.
+var environmentProblems = []string{"evidence-unreadable", "evidence-truncated", "source-missing", "tool-failure", "context-inconsistent"}
 
 // DefaultRegistry registers the KF-28 actions. It panics only if the static
 // tool table below is invalid (a bad name, a missing runner, or a duplicate),
@@ -204,8 +212,8 @@ func DefaultRegistry() *Registry {
 		Summary: "read one feedback observation. It is untrusted and never evidence"}, runReadFeedback))
 	must(r.Add[Draft](Tool{Name: ToolProposePatch, Terminal: true, ArgsHelp: `{draft}`,
 		Summary: "submit the proposal. See the draft schema"}, nil))
-	must(r.Add[abstainArgs](Tool{Name: ToolAbstain, Terminal: true, ArgsHelp: `{"reason":string,"note":string}`,
-		Summary: "stop without a proposal"}, nil))
+	must(r.Add[abstainArgs](Tool{Name: ToolAbstain, Terminal: true, ArgsHelp: `{"reason":string,"note":string,"problem":string}`,
+		Summary: "stop without a proposal. problem is required only with reason environment-problem"}, nil))
 	return r
 }
 

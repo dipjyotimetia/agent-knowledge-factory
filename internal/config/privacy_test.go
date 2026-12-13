@@ -90,3 +90,36 @@ func TestEmbeddingAllowedHostsRefuseStartup(t *testing.T) {
 		t.Fatal("an overridden embedding base url escaped the allowlist")
 	}
 }
+
+func TestModelProviderAndEffort(t *testing.T) {
+	head := "curation:\n  model:\n    enabled: true\n    allow_data_transfer: true\n"
+	cfg, err := loadPrivacyYAML(t, head+"    provider: anthropic\n    allowed_hosts: [api.anthropic.com]\n", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	mc := cfg.Curation.Model
+	if mc.ModelProviderName() != ModelProviderAnthropic || mc.ModelEffort() != DefaultModelEffort || mc.ModelBaseURL(nil) != DefaultAnthropicBaseURL {
+		t.Fatalf("provider=%s effort=%s base=%s", mc.ModelProviderName(), mc.ModelEffort(), mc.ModelBaseURL(nil))
+	}
+	cfg, err = loadPrivacyYAML(t, head+"    provider: anthropic\n    effort: xhigh\n", nil)
+	if err != nil || cfg.Curation.Model.ModelEffort() != "xhigh" {
+		t.Fatalf("effort: %v", err)
+	}
+	// The anthropic default host is checked against the allowlist too.
+	if _, err := loadPrivacyYAML(t, head+"    provider: anthropic\n    allowed_hosts: [api.openai.com]\n", nil); err == nil {
+		t.Fatal("the anthropic default endpoint escaped the allowlist")
+	}
+	for name, body := range map[string]string{
+		"unknown-provider":      "    provider: gemini\n",
+		"unknown-effort":        "    provider: anthropic\n    effort: extreme\n",
+		"effort-without-claude": "    effort: high\n",
+	} {
+		if _, err := loadPrivacyYAML(t, head+body, nil); err == nil {
+			t.Errorf("%s: accepted", name)
+		}
+	}
+	var unset *ModelConfig
+	if unset.ModelProviderName() != ModelProviderOpenAI || (ModelConfig{}).ModelBaseURL(nil) != DefaultModelBaseURL {
+		t.Fatal("the default provider changed")
+	}
+}

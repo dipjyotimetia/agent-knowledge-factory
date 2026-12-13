@@ -412,17 +412,19 @@ File: path in `AKF_CONFIG`. Sample: `examples/banking/config.yaml`.
 | `learning.drift_creates_gap` | Send eligible source-drift candidates through the candidate-to-gap outbox. Needs `learning.discovery_enabled` | `false` |
 | `curation.rules` | Named deterministic extractors. Only `movement-dedupe-key` exists. No rule is enabled by default (changed in KF-28) | none |
 | `curation.extractors[]` | Inline extractor: `id`, `evidence_pattern`, `knowledge_pattern` (each needs one capture group), optional `evidence_path_suffix`, `schema_path_suffix`, `skill_slug`, `skill_description` | none |
-| `curation.max_model_calls` | Model calls per attempt, retries included. Hard maximum 16 | 4 when unset or not positive |
+| `curation.max_model_calls` | Model calls per attempt, retries included. Hard maximum 16 | 10 when unset or not positive |
 | `curation.max_source_fetches` | Source fetches per attempt, also checked before any request leaves the process. Hard maximum 100 | 20 |
-| `curation.max_tokens` | Total input and output tokens per attempt. Hard maximum 100000 | 8000 |
-| `curation.max_tool_steps` | Tool steps per attempt. Hard maximum 40 | 10 |
-| `curation.max_wall_time` | Wall time per attempt, `1s` to `10m` | `2m` |
-| `curation.max_evidence_bytes` | Evidence and context bytes shown to the model. Hard maximum 256 KiB | 64 KiB |
-| `curation.max_output_tokens` | Largest single completion. Hard maximum 8000 | 1500 |
+| `curation.max_tokens` | Total input and output tokens per attempt, cached input included. Hard maximum 100000 | 60000 |
+| `curation.max_tool_steps` | Tool steps per attempt. Hard maximum 40 | 24 |
+| `curation.max_wall_time` | Wall time per attempt, `1s` to `10m` | `5m` |
+| `curation.max_evidence_bytes` | Evidence and context bytes shown to the model. Hard maximum 256 KiB | 128 KiB |
+| `curation.max_output_tokens` | Largest single completion, thinking included. Hard maximum 8000 | 8000 |
 | `curation.allowed_paths` | Optional prefixes a proposal may edit, matched on whole path segments (`runbooks/` allows `runbooks/x.md`, not `runbooks-old/x.md`). Applies to every edit, whether from the model, a rule or an extractor. Empty allows any visible markdown path | empty |
 | `curation.model.enabled` | Allow a model provider | `false` |
 | `curation.model.allow_data_transfer` | Workspace data policy. Both flags must be true before content is sent | `false` |
-| `curation.model.base_url`, `curation.model.name` | Provider endpoint and model id | OpenAI URL, empty |
+| `curation.model.base_url`, `curation.model.name` | Provider endpoint and model id | the provider's URL, empty |
+| `curation.model.provider` | `openai` (any Chat Completions endpoint) or `anthropic` (Claude Messages API with effort and prompt caching) | `openai` |
+| `curation.model.effort` | Claude effort level: `low`, `medium`, `high`, `xhigh`, `max`. Only with provider `anthropic`. See [the curator runbook](runbooks/agentic-curator.md#model-configuration) | `high` |
 | `curation.model.allowed_hosts` | Hosts the model base URL may name (`host` or `*.domain`). When set, another host stops startup. Recommended in production | empty (warning outside dev) |
 | `curation.model.allow_personal_data` | Send personal data to the model. Off masks it in prompts and the client refuses a prompt that still holds it. See [security](security.md#personal-data-and-provider-egress) | `false` |
 | `embeddings.allowed_hosts` | Hosts the embedding base URL may name. Same rules as the model list | empty (warning outside dev) |
