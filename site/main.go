@@ -89,7 +89,10 @@ var titles = map[string]string{
 }
 
 // copied lists non-Markdown files served as they are, so links to them work.
-var copied = []string{"docs/diagrams/architecture.html"}
+var copied = []string{
+	"docs/diagrams/architecture.html",
+	"docs/assets/demo.gif",
+}
 
 type heading struct {
 	Level int

@@ -4,23 +4,24 @@ Thank you for helping. This file covers how to build, test and send a change. Th
 
 ## Set up
 
-- Go 1.27.5 (CI's version), golangci-lint v2.15.0, and PostgreSQL 19 with pgvector for the tests. Docker only for the Compose stack. Helm 3 only for chart changes.
+- Go 1.27.5 (CI's version), Make, golangci-lint v2.15.0, and PostgreSQL 19 with pgvector for the tests (or Docker Compose via `make demo-postgres`). `psql` for `make db-init`. Helm 3 only for chart changes.
 - [docs/codebase-map.md](docs/codebase-map.md) gives one line per package. Directories with local rules have their own `CLAUDE.md`; read the one for the directory you change.
 
 ## Build and test
 
 | Command | What it does |
 |---|---|
-| `make build` | Builds `factoryd`, `factory-worker` and `kfactory` into `bin/` |
+| `make build` | Builds `factoryd`, `factory-worker` and `kfactory` into `bin/`, stamped with `git describe` (override with `VERSION=…`) |
 | `go test -count=1 ./internal/<pkg>/...` | Tests one package while you work |
 | `make test` | `go vet`, then the race-enabled suite with `-p 1` (the packages share one database) |
 | `make lint` | golangci-lint |
 | `make check` | Lint and the full suite. Run it before you open a pull request |
 | `make helm-check` | Lints and renders the chart with `ci/minimal-values.yaml` and `ci/full-values.yaml` |
-| `make demo-v2` | The banking showcase ([runbook](docs/runbooks/banking-showcase.md)) |
+| `make demo` | Compose Postgres 19 + pgvector, then the banking showcase |
+| `make demo-v2` | The banking showcase against an already configured test database ([runbook](docs/runbooks/banking-showcase.md)) |
 | `make site` | Tests the docs site generator and renders the site into `site/out`; it fails on a link to a missing file ([site/README.md](site/README.md)) |
 
-Packages that import `internal/testutil` need PostgreSQL and fail without it. Set it up once as in the [local development runbook](docs/runbooks/local-development.md#database-for-tests):
+Packages that import `internal/testutil` need PostgreSQL and fail without it. Shortest path: `make demo-postgres` (or `make demo`). Against a Postgres you already run, set it up once as in the [local development runbook](docs/runbooks/local-development.md#database-for-tests):
 
 ```bash
 make db-init

@@ -166,7 +166,9 @@ func checkServerVersion(ctx context.Context, tx pgx.Tx, r *PreflightReport) erro
 	}
 	major := num / 10000
 	if major != SupportedPostgresMajor {
-		r.add("postgres version", false, fmt.Sprintf("server is PostgreSQL %s; the factory supports only PostgreSQL %d", version, SupportedPostgresMajor))
+		r.add("postgres version", false, fmt.Sprintf(
+			"server is PostgreSQL %s; the factory supports only PostgreSQL %d (ADR 0022). For a local database that matches CI, run: docker compose -f deployments/compose.yaml up -d postgres (or make demo-postgres)",
+			version, SupportedPostgresMajor))
 		return nil
 	}
 	r.add("postgres version", true, "PostgreSQL "+version)
