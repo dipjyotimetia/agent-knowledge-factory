@@ -131,6 +131,18 @@ type Deps struct {
 	// Metrics is the KF-36 learning effectiveness report. It is read-only and
 	// bound to one workspace. Nil answers 503 metrics_unavailable.
 	Metrics *learningmetrics.Service
+	// Profile is the deployment profile: "", "retrieval" or "factory". The
+	// retrieval profile refuses every write only a worker drains (both
+	// webhooks and the routes in factoryOnlyRoutes) with 503
+	// profile_disabled, and /readyz requires an active release. The factory
+	// profile reports the backlog in /readyz. Empty changes nothing.
+	Profile string
+	// Backlog reads the queued work /readyz reports in the factory profile.
+	// Nil reports "unknown".
+	Backlog BacklogReader
+	// Release reports whether the bound workspace has a servable release; the
+	// retrieval profile is not ready without one. Nil is not ready there.
+	Release ReleaseChecker
 }
 
 // Server is the control API. It does not hold an installer connection. Its
@@ -161,6 +173,9 @@ type Server struct {
 	requestTimeout      time.Duration
 	metrics             *learningmetrics.Service
 	boundWorkspace      string
+	profile             string
+	backlog             BacklogReader
+	release             ReleaseChecker
 
 	// bearer verifies OIDC access tokens next to the static tokens.
 	bearer    auth.BearerVerifier
@@ -204,6 +219,9 @@ func New(deps Deps) *Server {
 		feedback:            deps.Feedback,
 		replay:              deps.Replay,
 		metrics:             deps.Metrics,
+		profile:             deps.Profile,
+		backlog:             deps.Backlog,
+		release:             deps.Release,
 		now:                 time.Now,
 	}
 }
@@ -219,8 +237,19 @@ func (s *Server) Handler() http.Handler {
 	// database work, and each checks its signature itself. The GitHub route
 	// has no per-peer in-flight cap: deliveries arrive in bursts from a few
 	// GitHub addresses and are verified before they hold a shared slot.
-	mux.Handle("POST /v1/github/webhook", s.throttleWebhook("github", githubPeerInFlight, s.githubWebhook))
-	mux.Handle("POST /v1/sources/{id}/events", s.throttleWebhook("source", webhookPeerInFlight, s.sourceWebhook))
+	if s.profile == profileRetrieval {
+		// Retrieval-only drains no publication queue and runs no source sync:
+		// refuse deliveries before any body is read, so a sender sees a clear
+		// failure instead of a 202 for work that never happens.
+		refused := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			writeCoded(w, http.StatusServiceUnavailable, ProfileDisabledCode, "this deployment is retrieval-only; webhooks need the full factory")
+		})
+		mux.Handle("POST /v1/github/webhook", refused)
+		mux.Handle("POST /v1/sources/{id}/events", refused)
+	} else {
+		mux.Handle("POST /v1/github/webhook", s.throttleWebhook("github", githubPeerInFlight, s.githubWebhook))
+		mux.Handle("POST /v1/sources/{id}/events", s.throttleWebhook("source", webhookPeerInFlight, s.sourceWebhook))
+	}
 	protected := http.NewServeMux()
 	// Every protected route is registered from one list, each behind its
 	// role policy (routes.go). Add a route there, never here.
@@ -344,7 +373,11 @@ func (s *Server) readyz(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusServiceUnavailable, "database is not ready")
 		return
 	}
-	body := map[string]string{"status": "ready"}
+	body := map[string]any{"status": "ready"}
+	if ok, reason := s.profileReady(ctx, body); !ok {
+		writeError(w, http.StatusServiceUnavailable, reason)
+		return
+	}
 	if s.publicationDisabled {
 		body["publication"] = "disabled"
 	}

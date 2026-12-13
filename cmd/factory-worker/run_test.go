@@ -45,6 +45,15 @@ func TestRunRefusesBadProcessSettings(t *testing.T) {
 			map[string]string{"AKF_RETENTION_BATCH": "ten"},
 			"AKF_RETENTION_BATCH must be a positive integer",
 		},
+		"retrieval profile runs no worker": {
+			map[string]string{"AKF_PROFILE": "retrieval"},
+			"the retrieval profile runs no worker",
+		},
+		// The factory profile needs Temporal: its worker must not idle.
+		"factory profile without temporal": {
+			map[string]string{"AKF_PROFILE": "factory"},
+			"needs TEMPORAL_ADDRESS",
+		},
 	} {
 		var stderr bytes.Buffer
 		err := run(t.Context(), nil, envOf(tc.env), &stderr)

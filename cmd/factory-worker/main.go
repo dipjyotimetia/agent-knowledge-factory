@@ -128,6 +128,16 @@ func work(parent context.Context, log *slog.Logger, getenv func(string) string) 
 	if err != nil {
 		return fail("config", err)
 	}
+	if cfg.RetrievalOnly() {
+		// Nothing in a retrieval-only deployment is queued for a worker; a
+		// worker here would only hold credentials the profile refuses.
+		return fail("config", errors.New("the retrieval profile runs no worker; unset AKF_PROFILE or use the factory profile"))
+	}
+	// Before the idle branch: the factory profile needs Temporal, so its
+	// worker must not idle without it.
+	if err := cfg.ValidateProfile(getenv); err != nil {
+		return fail("config", err)
+	}
 	if cfg.Temporal.Address == "" {
 		log.Info("TEMPORAL_ADDRESS is unset; worker is idle")
 		proc := cliutil.Start(parent)

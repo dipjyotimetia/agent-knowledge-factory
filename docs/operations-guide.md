@@ -328,7 +328,8 @@ Process environment overrides the YAML file passed with `-config`, `--config`, o
 | `AKF_TEST_APP_DSN` | API-role DSN for tests | `postgres://akf_app:akf@127.0.0.1:5432/akf?sslmode=disable` | set only if the test role differs |
 | `AKF_TEST_OPERATOR_DSN` | Operator-role DSN for tests | the app DSN with user `akf_operator`, password `akf` | set only if the test role differs |
 | `AKF_DB_MAX_CONNS` | Postgres pool size for factoryd and the worker | `8`, range 2 to 200 | `8` |
-| `AKF_DB_PREFLIGHT` | `1` makes factoryd and the worker check the database baseline (PostgreSQL 19, pgvector 0.8.7+, `pg_trgm`, the text-search configuration, the runtime role and row-level security) and refuse to start on a failure, and makes `kfactory init` check it before and after migrating. `kfactory preflight` runs the same checks on demand. See [database preflight](runbooks/install-serverless.md#database-preflight) | unset (off) | `1` on hosted deployments |
+| `AKF_PROFILE` | Deployment profile of factoryd and the worker: `retrieval` (approved releases only; refuses Temporal, the GitHub App and the worker, and answers `503 profile_disabled` to writes that only a worker drains) or `factory` (full factory; needs `TEMPORAL_ADDRESS`). Each makes `/readyz` check what that profile needs and turns `AKF_DB_PREFLIGHT` on unless it is set. See [deployment profiles](runbooks/install-serverless.md#deployment-profiles) | unset (historical behavior) | `retrieval` |
+| `AKF_DB_PREFLIGHT` | `1` makes factoryd and the worker check the database baseline (PostgreSQL 19, pgvector 0.8.7+, `pg_trgm`, the text-search configuration, the runtime role and row-level security) and refuse to start on a failure, and makes `kfactory init` check it before and after migrating. `kfactory preflight` runs the same checks on demand. See [database preflight](runbooks/install-serverless.md#database-preflight) | unset (off); on under `AKF_PROFILE` | `1` on hosted deployments |
 | `AKF_DB_STATEMENT_TIMEOUT` | Statement timeout per statement. `0` disables it. Candidate staging, the one bulk path, always runs without a timeout | `15s` for factoryd, `5m` for the worker | `15s` |
 | `AKF_HEALTH_ADDR` | Worker only. Address of a listener that serves `/healthz` and `/readyz` and nothing else, for Kubernetes probes. It exposes no counters, so it needs no token. `/readyz` is 503 until the worker has reached Postgres, the branch ruleset check and Temporal | unset | `:8081` |
 | `AKF_STARTUP_RETRY_TIMEOUT` | Worker only. Total time to keep retrying an unreachable Postgres, GitHub or Temporal at startup (backoff 1s doubling to 1m) before exiting. Empty or `0` retries until the process is stopped. Invalid configuration still exits at once | unset | `30m` |
@@ -482,6 +483,7 @@ File: path in `AKF_CONFIG`. Sample: `examples/banking/config.yaml`.
 | `review.reviewers`, `review.team_reviewers` | GitHub logins and team slugs requested at escalation (15 in total). Need `escalate_after`. | none |
 | `notifications.webhooks[]` | `name` (lowercase id), `url` (https), `secret` (`env:NAME`). Signed release notifications. See [Release notifications](runbooks/release-notifications.md). | off |
 | `notifications.interval`, `notifications.max_attempts` | Delivery poll interval (`1s` to `1h`) and failed attempts before a delivery is marked failed (1 to 50). Backoff doubles from 30 s to 1 h. | `15s`, `10` |
+| `profile` | File equivalent of `AKF_PROFILE`. The environment wins | unset |
 | `database.max_conns`, `database.statement_timeout`, `database.preflight`, `http.read_timeout`, `http.request_timeout` | File equivalents of `AKF_DB_MAX_CONNS`, `AKF_DB_STATEMENT_TIMEOUT`, `AKF_DB_PREFLIGHT`, `AKF_HTTP_READ_TIMEOUT` and `AKF_HTTP_REQUEST_TIMEOUT`. The environment wins | as the variables |
 | `tokens[].authz_tags`, `expires_at`, `not_before` | Source ACL tags of the token's caller, and its validity window | none |
 | `identity.oidc.*` | `enabled`, `issuer`, `audience`, `jwks_url`, `algorithms`, `clock_skew`, `group_claims`, `principals[]`, `group_roles[]`, `group_tags[]`. OIDC bearer tokens on `/v1`. See [Control API identity](runbooks/control-api-identity.md) | off |
@@ -696,7 +698,7 @@ Every error has one shape, including the 503 `timeout` from the `/v1` handler de
 | Route | Auth | Behavior |
 |---|---|---|
 | `GET /healthz` | no | Process is up. |
-| `GET /readyz` | no | Database ping. Also `mcp`: `disabled`, `enabled` or `degraded` (KF-37). A server built without an authenticator serves no `/v1` route (401). |
+| `GET /readyz` | no | Database ping. Also `mcp`: `disabled`, `enabled` or `degraded` (KF-37). Under `AKF_PROFILE`, the profile's own checks and fields ([deployment profiles](runbooks/install-serverless.md#deployment-profiles)). A server built without an authenticator serves no `/v1` route (401). |
 | `POST /v1/github/webhook` | HMAC, not bearer | See section 4. Throttled per peer address (300 a minute) and in flight (8); a refusal is 429 with `Retry-After`. |
 | `GET /v1/workspace` | bearer | Workspace row, including `knowledge_repo` and `published_sha`. |
 | `GET /v1/search?q=&type=&limit=` | bearer | Published search. `q` is required, at most 200 characters. A secret-shaped query is stored as `[redacted]` and returns no hits. |
