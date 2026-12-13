@@ -2,6 +2,7 @@
 
 Start with the [architecture guide](architecture.md) and [security](security.md).
 The [codebase map](codebase-map.md) gives one line per package.
+Operators: start with the [operator runbook](runbooks/README.md) (entry point to install, day-2, incidents, backup and release).
 
 The same pages are published as a typeset reading site on GitHub Pages: <https://dipjyotimetia.github.io/agent-knowledge-factory/>. It is rendered from this directory by [`site/`](../site/README.md) on every change to `main`; Git stays the source.
 
@@ -9,6 +10,7 @@ The same pages are published as a typeset reading site on GitHub Pages: <https:/
 
 - [Architecture](architecture.md): the knowledge lifecycle, publication gates and the interactive diagram.
 - [Security](security.md): trust boundaries, untrusted content, secrets and the gates that must not be weakened.
+- [Operator runbook](runbooks/README.md): entry point for install, day-2 ops, incident playbooks, backup, release and routine checks.
 - [Operations guide](operations-guide.md): environment variables, workspace configuration, CLI commands, HTTP endpoints and CI jobs.
 - [Evaluation](evaluation.md): what the tests, benchmarks and the showcase measure.
 - [Release checklist](release-checklist.md): the gates a release tag must pass.
@@ -17,6 +19,8 @@ The same pages are published as a typeset reading site on GitHub Pages: <https:/
 - [Architecture decision records](adr/README.md).
 
 ## Runbooks
+
+[Operator runbook](runbooks/README.md) is the index and incident entry point. Topic runbooks:
 
 Setting up and running a workspace:
 

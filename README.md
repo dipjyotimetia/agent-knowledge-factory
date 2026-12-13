@@ -124,6 +124,7 @@ Two agents report stale movement-event deduplication guidance, and the second re
 
 The [documentation index](docs/README.md) lists every guide and runbook by area. The same documentation is published as a reading site at <https://dipjyotimetia.github.io/agent-knowledge-factory/>.
 
+- [Operator runbook](docs/runbooks/README.md) for install, day-2 ops, incidents, backup and release (links the topic runbooks).
 - [Codebase map](docs/codebase-map.md) for one line per package, and [AGENTS.md](AGENTS.md) for contributor and agent rules.
 - [Operations guide](docs/operations-guide.md) for environment variables, workspace setup, CLI commands, and HTTP endpoints.
 - [Install on Kubernetes](docs/runbooks/install-kubernetes.md) and [upgrade](docs/runbooks/upgrade.md) for the Helm chart in `deployments/helm/akf`; [serverless platforms](docs/runbooks/install-serverless.md) (Cloud Run, Fargate, Container Apps) for factoryd.

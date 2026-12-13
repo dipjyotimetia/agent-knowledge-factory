@@ -84,6 +84,7 @@ var sources = []struct {
 var titles = map[string]string{
 	"README.md":                  "Overview",
 	"docs/README.md":             "Documentation index",
+	"docs/runbooks/README.md":    "Operator runbook",
 	"docs/adr/README.md":         "Decision records index",
 	"examples/banking/README.md": "Banking fixture",
 }
