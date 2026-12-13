@@ -6,7 +6,7 @@ The curator turns a gap and pinned evidence into a reviewable, claim-level propo
 
 1. **Gather.** The activity loads the gap (observed, expected, suggested edit), the pinned release tree, the attempt's evidence descriptors and the observation ids (feedback reserved for the attempt, experience events linked to the gap).
 2. **Extract (optional, deterministic).** Configured extractors (`curation.rules`, `curation.extractors`) run first. They need no model. An extractor result is validated by the existing legacy validator and is final when it proposes or escalates.
-3. **Investigate (optional, model).** If extractors abstain and the model is enabled, a loop of at most `max_model_calls` provider calls chooses typed actions. Each reply must be one JSON object `{"action": name, "args": {...}}`. Unknown fields, prose, code fences and trailing data are rejected.
+3. **Investigate (optional, model).** If extractors abstain and the model is enabled, a loop of at most `max_model_calls` provider calls chooses typed actions. Each reply must be one JSON object: one action `{"action": name, "args": {...}}`, or up to four non-terminal actions `{"actions": [{"action": name, "args": {...}}, ...]}`. A batch saves model calls on independent reads; each of its actions is still dispatched, charged and recorded as its own step, and `propose_patch` and `abstain` must be sent alone. Unknown fields, prose, code fences and trailing data are rejected. The prompt states the goal and what counts as done, and ends every message with the remaining budget and the elapsed and remaining wall time, so the model can pace itself.
 4. **Validate.** `propose_patch` is rebuilt by the server. Every quote is located in the stored snapshot, hashed and checked against the snapshot digest. Every added sentence must be tied to a verified authoritative quote, a proven token swap or an explicit reviewer acknowledgement. Failures are named codes. A repairable failure gives the model one of three strikes. An unsafe one ends the attempt.
 5. **Decide.** The result is `update`, `create-skill`, `retire`, `no-change`, `insufficient-evidence` or `escalate`. Only the first three carry edits (`retire` writes a tombstone and deletes nothing). The proposal then takes the unchanged path: candidate evaluation, OKF and skill validation, PR, human merge, publication, which re-verifies the spans.
 
@@ -21,9 +21,20 @@ The curator turns a gap and pinned evidence into a reviewable, claim-level propo
 | `read_experience(id)` | Sanitised event summary. Correction text is never returned | tool step |
 | `read_feedback(id)` | One feedback observation with its KF-29 classification (kind, scope, authority, status), redacted and bounded. Only durable workspace-scope corrections are linked to an attempt. It is labelled `observation-not-evidence`: a claim that quotes it is rejected | tool step |
 | `propose_patch(draft)` | Terminal. Rebuilt and validated server-side | tool step |
-| `abstain(reason,note)` | Terminal | tool step |
+| `abstain(reason,note,problem)` | Terminal. `reason` is `insufficient-evidence`, `conflicting-sources`, `no-change-needed`, `out-of-scope` or `environment-problem` | tool step |
 
-A reply that names any other action ends the attempt with `forbidden-tool`. A request outside the attempt's scope (another source id, an experience or feedback id that is not linked, another release) ends it with `scope-violation`.
+A reply that names any other action ends the attempt with `forbidden-tool`.
+
+A tool-level error tells the model what to fix: the field that did not decode (named only when it is a plain identifier), the arguments the action expects, where a valid id comes from, or the size limit a result passed. These texts are fixed strings and numbers the curator computes, never model or source text.
+
+### Environment problems
+
+An unattended model can report that the attempt itself is broken instead of guessing: `abstain` with `reason: environment-problem` and `problem` one of `evidence-unreadable`, `evidence-truncated`, `source-missing`, `tool-failure`, `context-inconsistent`. Any other value is refused as a strike, so the field cannot carry a message. The decision is `insufficient-evidence` with abstain reason `environment-problem` and the problem as `reason_detail`; the worker logs `curator reported an environment problem` with the attempt, gap and problem. Like a budget stop it says nothing about the evidence, so the gap returns to `triaged`. It would repeat until the cause is fixed, so the drain does not retry it: fix the source, connector or snapshot, then run `kfactory curate --gap`. To list them:
+
+```sql
+SELECT attempt_id, gap_id, reason_detail, created_at FROM curator_decisions
+WHERE abstain_reason = 'environment-problem' ORDER BY created_at DESC;
+``` A request outside the attempt's scope (another source id, an experience or feedback id that is not linked, another release) ends it with `scope-violation`.
 
 ## Budgets
 
@@ -31,13 +42,15 @@ Defaults and hard maxima. Configuration can lower a limit and cannot raise it pa
 
 | Limit | Default | Hard maximum | Config |
 |---|---|---|---|
-| Model calls (retries included) | 4 | 16 | `max_model_calls` |
+| Model calls (retries included) | 10 | 16 | `max_model_calls` |
 | Source fetches | 20 | 100 | `max_source_fetches` |
-| Tokens, input and output together | 8000 | 100000 | `max_tokens` |
-| Tool steps | 10 | 40 | `max_tool_steps` |
-| Wall time | 2m | 10m | `max_wall_time` |
-| Evidence and context bytes | 64 KiB | 256 KiB | `max_evidence_bytes` |
-| One completion | 1500 tokens | 8000 | `max_output_tokens` |
+| Tokens, input and output together | 60000 | 100000 | `max_tokens` |
+| Tool steps | 24 | 40 | `max_tool_steps` |
+| Wall time | 5m | 10m | `max_wall_time` |
+| Evidence and context bytes | 128 KiB | 256 KiB | `max_evidence_bytes` |
+| One completion | 8000 tokens | 8000 | `max_output_tokens` |
+
+The defaults were raised in [ADR 0026](../adr/0026-harness-calibration.md). Every call resends the transcript, and a thinking model spends part of each completion on reasoning, so the earlier 8000-token, four-call default stopped a careful investigation after two calls, before it could propose. The harness eval shows this on every release (`go test -count=1 -run TestHarnessEval -v ./internal/curator/`). The hard maxima are unchanged and remain the backstop. Lower a limit for cost; do not lower it below what the eval needs.
 
 Every dimension is reserved in `curator_budgets` before the work starts. The database also holds the call, fetch, step and byte caps with CHECK constraints, fixes the limits and the deadline for the attempt, and makes counters monotonic. A restart cannot reset them. A reservation has a key, so a retried reservation after a crash is charged once. A new call, including a retry of a failed call, takes a new key.
 
@@ -58,11 +71,14 @@ curation:
   model:
     enabled: true
     allow_data_transfer: true    # the workspace data policy
-    base_url: https://api.openai.com/v1
-    name: your-model-id
-    allowed_hosts: [api.openai.com]   # recommended: pin the provider host
+    provider: anthropic          # or openai (default): any Chat Completions endpoint
+    name: claude-opus-5-5
+    effort: high                 # anthropic only: low, medium, high (default), xhigh, max
+    allowed_hosts: [api.anthropic.com]   # recommended: pin the provider host
     allow_personal_data: false        # default: personal data is masked
 ```
+
+`provider: openai` keeps the Chat Completions adapter and its default base URL `https://api.openai.com/v1`. `provider: anthropic` uses the Claude Messages API through the official SDK, default base URL `https://api.anthropic.com`. Depth of work is set with `effort`, not with prompt wording; lower it to cut cost, and check the harness eval before you do. Thinking stays at the model's default (always on for Claude Opus 5.5), so a completion's output tokens include reasoning: keep `max_output_tokens` at its default unless the eval shows room.
 
 The API key is read from `curation.model.credential_ref`, default `env:AKF_MODEL_API_KEY`; `file:/absolute/path` reads a mounted key (see [secret references](../security.md#secret-references)). The worker's curator and the live replay runner read it through the same helper. The key alone enables nothing. Both `enabled` and `allow_data_transfer` must be true before any content leaves the process. With the data policy off the attempt abstains with `data-policy` and sends nothing. The base URL must be HTTPS (loopback may use HTTP), redirects are not followed, and a prompt that matches a secret pattern is refused before it is sent.
 
@@ -70,7 +86,7 @@ The API key is read from `curation.model.credential_ref`, default `env:AKF_MODEL
 
 Personal data (email, phone, payment card, IBAN, US SSN, UK NINO, Canadian SIN, Spanish DNI/NIE, Aadhaar; see [security](../security.md#personal-data-and-provider-egress)) is masked byte for byte with `*` in every prompt unless `allow_personal_data` is true. Masking keeps lengths and byte offsets, so the model can still read and cite the rest of a source. Quotes are verified against the stored snapshot, so a quote of masked text fails grounding and the attempt abstains rather than proposing an unverified sentence. A `read_evidence` result that was masked has `personal_data_masked: true`. The client refuses any prompt that still holds personal data, so a caller that skipped masking fails closed. Turn `allow_personal_data` on only when the provider's data terms cover personal data.
 
-Only authoritative sources (`contract`, `policy`) and the workspace's own pinned knowledge are sent. Secondary evidence, anything that matches a secret pattern, raw traces and evaluation golden answers are not sent. All outside text is wrapped in a block whose delimiter carries the SHA-256 of its content, so it cannot close its own block. Prompt version: `akf-curator/2` (`curator.PromptVersion`). Any change to the system prompt or the action schema changes it, and it is stored on the decision. `retire` is a decision in this version. It tombstones a file. It does not delete it.
+Only authoritative sources (`contract`, `policy`) and the workspace's own pinned knowledge are sent. Secondary evidence, anything that matches a secret pattern, raw traces and evaluation golden answers are not sent. All outside text is wrapped in a block whose delimiter carries the SHA-256 of its content, so it cannot close its own block. Prompt version: `akf-curator/3` (`curator.PromptVersion`). Any change to the system prompt or the action schema changes it, and it is stored on the decision. `retire` is a decision in this version. It tombstones a file. It does not delete it.
 
 ### Supported provider interface
 
@@ -81,15 +97,26 @@ type Completer interface {
 }
 ```
 
-`model.OpenAI` implements it for an OpenAI-compatible `/chat/completions` endpoint, with a 2 minute request timeout by default. An error that implements `ProviderStatus() int` is classified: 429 is rate limited, 408 and 5xx, network timeouts and a 200 whose body cannot be read (malformed JSON, no choices) are unavailable, and all of them are retried up to three times, each retry a counted call. The wait is 2, 4 then 8 seconds, or the provider's `Retry-After` when that is longer (capped at 10 minutes); a wait that would pass the attempt's wall deadline ends the step at once as unavailable. Any other status, an unknown error or the adapter's own refusal to send a prompt that matches a secret or personal-data pattern abstains with `model-unavailable` (`provider-refused`) and is not retried automatically. A provider cannot choose a tool, host or credential. Tests use deterministic fakes and make no network call. A live provider run is opt-in and off by default.
+`model.OpenAI` implements it for an OpenAI-compatible `/chat/completions` endpoint, with a 2 minute request timeout by default. `model.Anthropic` implements it for the Claude Messages API, with a 5 minute timeout. It is built without the SDK's environment defaults (no `ANTHROPIC_*` variable can change its host, credential or headers) and with SDK retries off, so every call is one the curator reserved. The system prompt and the stable part of the user message are prompt-cache breakpoints, so the calls of one attempt reread the transcript from cache; cached input still counts against `max_tokens`. A reply with stop reason `refusal` is a provider refusal. Both adapters apply the same checks before a prompt leaves the process. An error that implements `ProviderStatus() int` is classified: 429 is rate limited, 408 and 5xx, network timeouts and a 200 whose body cannot be read (malformed JSON, no choices) are unavailable, and all of them are retried up to three times, each retry a counted call. The wait is 2, 4 then 8 seconds, or the provider's `Retry-After` when that is longer (capped at 10 minutes); a wait that would pass the attempt's wall deadline ends the step at once as unavailable. Any other status, an unknown error or the adapter's own refusal to send a prompt that matches a secret or personal-data pattern abstains with `model-unavailable` (`provider-refused`) and is not retried automatically. A provider cannot choose a tool, host or credential. Tests use deterministic fakes and make no network call. A live provider run is opt-in and off by default.
 
 ### Cost
 
-Cost is bounded by `max_tokens` per attempt, `max_model_calls` per attempt and `curation.max_investigations` concurrent attempts. With the defaults an attempt spends at most about 8000 tokens. The drain starts another attempt on its own only when infrastructure cut the last one short: the provider stayed unavailable or rate limited, or the wall time ran out (attempt result `no-proposal-transient`). The same applies when a database, forge or source outage outlasts a step's retries (attempt `failed`, result `activity-failed-transient`; the gap goes back to `triaged`). That happens at most three times per gap, each at least an hour after the previous attempt ended and only when the drain next runs (`CURATION_INTERVAL`, 24 hours by default, so in practice the next drain, not the next hour), so a gap costs at most three attempt budgets without an operator. An exhausted token or call budget, or a provider refusal, would repeat, so it returns the gap to `triaged` but is not retried automatically: `kfactory curate --gap` starts another attempt. Each attempt records its counts in `curator_budgets`, so cost per decision can be read from SQL:
+Cost is bounded by `max_tokens` per attempt, `max_model_calls` per attempt and `curation.max_investigations` concurrent attempts. With the defaults an attempt spends at most 60000 tokens; the careful investigations in the harness eval use about 9000 with batched reads and 22000 without. The drain starts another attempt on its own only when infrastructure cut the last one short: the provider stayed unavailable or rate limited, or the wall time ran out (attempt result `no-proposal-transient`). The same applies when a database, forge or source outage outlasts a step's retries (attempt `failed`, result `activity-failed-transient`; the gap goes back to `triaged`). That happens at most three times per gap, each at least an hour after the previous attempt ended and only when the drain next runs (`CURATION_INTERVAL`, 24 hours by default, so in practice the next drain, not the next hour), so a gap costs at most three attempt budgets without an operator. An exhausted token or call budget, or a provider refusal, would repeat, so it returns the gap to `triaged` but is not retried automatically: `kfactory curate --gap` starts another attempt. Each attempt records its counts in `curator_budgets`, so cost per decision can be read from SQL:
 
 ```sql
 SELECT d.decision, d.method, d.abstain_reason, b.model_calls, b.tokens_committed
 FROM curator_decisions d JOIN curator_budgets b USING (workspace_id, attempt_id);
+```
+
+Before you change a budget, read how attempts end. If many end on a cap, the cap is cutting work short; if few use most of it, it can come down:
+
+```sql
+SELECT d.abstain_reason, d.reason_detail, count(*) AS attempts,
+       round(avg(b.model_calls), 1) AS avg_calls, round(avg(b.tokens_committed)) AS avg_tokens,
+       round(avg(b.tokens_committed::numeric / b.max_tokens), 2) AS avg_token_share
+FROM curator_decisions d JOIN curator_budgets b USING (workspace_id, attempt_id)
+WHERE d.method = 'model'
+GROUP BY 1, 2 ORDER BY attempts DESC;
 ```
 
 ## What is stored

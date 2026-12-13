@@ -102,6 +102,34 @@ func retryAfter(header string, now time.Time) time.Duration {
 // ErrRefused means the adapter would not send the request.
 var ErrRefused = errors.New("model request refused before sending")
 
+// preflight is every check an adapter makes before a prompt leaves the
+// process: a TLS endpoint, the egress allowlist, no secret and, unless the
+// workspace allows it, no personal data. Each adapter calls it first.
+func preflight(base string, allowedHosts []string, allowPersonalData bool, req Request) error {
+	if err := checkEndpoint(base); err != nil {
+		return err
+	}
+	if err := config.CheckEgress("model", base, allowedHosts); err != nil {
+		return fmt.Errorf("%w: %w", ErrRefused, err)
+	}
+	prompt := req.System + "\n" + req.User
+	if len(policy.ScanSecrets("prompt", prompt)) > 0 {
+		return fmt.Errorf("%w: prompt matches a secret pattern", ErrRefused)
+	}
+	if !allowPersonalData && policy.ContainsPII(prompt) {
+		return fmt.Errorf("%w: prompt contains personal data", ErrRefused)
+	}
+	return nil
+}
+
+// noRedirect returns a copy of client that never follows a redirect, so a
+// credential cannot follow one to another host.
+func noRedirect(client *http.Client) *http.Client {
+	c := *client
+	c.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+	return &c
+}
+
 // OpenAI talks to a Chat Completions compatible endpoint.
 type OpenAI struct {
 	BaseURL string
@@ -145,18 +173,8 @@ func (o *OpenAI) Complete(ctx context.Context, req Request) (Response, error) {
 		req.MaxTokens = 800
 	}
 	req.MaxTokens = min(req.MaxTokens, curator.HardMaxOutputTokens)
-	if err := checkEndpoint(o.BaseURL); err != nil {
+	if err := preflight(o.BaseURL, o.AllowedHosts, o.AllowPersonalData, req); err != nil {
 		return Response{}, err
-	}
-	if err := config.CheckEgress("model", o.BaseURL, o.AllowedHosts); err != nil {
-		return Response{}, fmt.Errorf("%w: %w", ErrRefused, err)
-	}
-	prompt := req.System + "\n" + req.User
-	if len(policy.ScanSecrets("prompt", prompt)) > 0 {
-		return Response{}, fmt.Errorf("%w: prompt matches a secret pattern", ErrRefused)
-	}
-	if !o.AllowPersonalData && policy.ContainsPII(prompt) {
-		return Response{}, fmt.Errorf("%w: prompt contains personal data", ErrRefused)
 	}
 	payload := map[string]any{
 		"model": o.Name(),
@@ -177,11 +195,8 @@ func (o *OpenAI) Complete(ctx context.Context, req Request) (Response, error) {
 	}
 	httpReq.Header.Set("Authorization", "Bearer "+o.APIKey)
 	httpReq.Header.Set("Content-Type", "application/json")
-	client := o.httpClient()
 	// The credential must never follow a redirect to another host.
-	noRedirect := *client
-	noRedirect.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
-	resp, err := noRedirect.Do(httpReq)
+	resp, err := noRedirect(o.httpClient()).Do(httpReq)
 	if err != nil {
 		return Response{}, err
 	}
@@ -235,14 +250,19 @@ var tokenUsage = sync.OnceValue(func() metric.Int64Histogram {
 })
 
 func (o *OpenAI) recordUsage(ctx context.Context, input, output int) {
+	recordUsage(ctx, o.Name(), map[string]int{"input": input, "output": output})
+}
+
+// recordUsage records token counts by type for one model id.
+func recordUsage(ctx context.Context, model string, counts map[string]int) {
 	usage := tokenUsage()
-	for kind, n := range map[string]int{"input": input, "output": output} {
+	for kind, n := range counts {
 		if n <= 0 {
 			continue
 		}
 		usage.Record(ctx, int64(n), metric.WithAttributes(
 			attribute.String("gen_ai.token.type", kind),
-			attribute.String("gen_ai.request.model", o.Name()),
+			attribute.String("gen_ai.request.model", model),
 		))
 	}
 }

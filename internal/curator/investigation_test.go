@@ -328,6 +328,8 @@ func Test28DBudgetIsEnforcedBeforeEachCall(t *testing.T) {
 	t.Run("provider-overage-stops-later-calls", func(t *testing.T) {
 		r := newRig(t)
 		r.ic.Budget.MaxModelCalls = 6
+		// The output reservation is what an overage is measured against.
+		r.ic.Budget.MaxOutputTokens = 1500
 		r.provider.dynamic = func(i int, _ curator.CompletionRequest) step {
 			s := read
 			s.in, s.out = 6000, 3000
@@ -778,7 +780,7 @@ func Test28DKnowledgeToolsReadThePinnedTree(t *testing.T) {
 		t.Fatalf("decision %+v", dec)
 	}
 	p := r.provider.prompts()
-	for _, want := range []string{"kb://ops/runbooks/dock-safety", `"base_sha":"base-sha-1"`, `"truncated":true`, "not-found-or-invalid", `"trust":"authoritative"`} {
+	for _, want := range []string{"kb://ops/runbooks/dock-safety", `"base_sha":"base-sha-1"`, `"truncated":true`, `"error":"not-found"`, "use a uri from search_knowledge", `"trust":"authoritative"`} {
 		if !strings.Contains(p, want) {
 			t.Errorf("prompt lacks %s", want)
 		}
@@ -869,7 +871,8 @@ func Test28DBudgetNormalizeClampsBothWays(t *testing.T) {
 		t.Fatalf("a value below the floor reached the ledger: %+v", lo)
 	}
 	def := curator.DefaultBudget()
-	if def.MaxModelCalls != 4 || def.MaxSourceFetches != 20 || def.MaxTokens != 8000 || def.MaxToolSteps != 10 || def.MaxWall != 2*time.Minute || def.MaxEvidenceBytes != 64<<10 {
+	if def.MaxModelCalls != 10 || def.MaxSourceFetches != 20 || def.MaxTokens != 60_000 || def.MaxToolSteps != 24 || def.MaxWall != 5*time.Minute ||
+		def.MaxEvidenceBytes != 128<<10 || def.MaxOutputTokens != 8000 {
 		t.Fatalf("defaults drifted from the spec: %+v", def)
 	}
 }

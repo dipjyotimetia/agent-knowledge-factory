@@ -8,6 +8,9 @@ Read **Changed** before upgrading a pre-release installation: several changes re
 
 ### Added
 
+- Claude provider for the curator (ADR 0026): `curation.model.provider: anthropic` uses the Claude Messages API through the official Go SDK, with `curation.model.effort` (`low` to `max`, default `high`) and prompt caching of the system prompt and the stable transcript. Same egress, secret and personal-data checks as the Chat Completions adapter; the SDK's environment defaults and retries are off. `provider` defaults to `openai`, so existing configurations are unchanged.
+- Curator batched reads and environment problems (ADR 0026): a model reply may carry up to four non-terminal actions under `actions`, each run, charged and recorded as its own step. `abstain` accepts `environment-problem` with a fixed `problem` (`evidence-unreadable`, `evidence-truncated`, `source-missing`, `tool-failure`, `context-inconsistent`); the gap returns to `triaged` and is not retried automatically.
+- Curator harness eval: `go test -count=1 -run TestHarnessEval -v ./internal/curator/` compares decisions, calls and tokens under the old and new budgets; `AKF_CURATOR_EVAL_LIVE=1` runs it against a real provider.
 - Operator runbook entry point at [docs/runbooks/README.md](docs/runbooks/README.md): system overview, deploy and day-2 pointers, consolidated incident playbooks, backup/release/security checklists, and documented gaps (links existing runbooks; does not duplicate them).
 - `make demo` / `make demo-postgres`: one-command path from a fresh clone to the banking showcase (Compose PostgreSQL 19 + pgvector, then `make demo-v2`). README places the showcase near the top with a terminal recording (`docs/assets/demo.gif`).
 - `make db-init` creates the `akf` database when missing and respects `AKF_TEST_ADMIN_DSN`, `AKF_INSTALLER_DATABASE_URL`, `DATABASE_URL` and `PG*` (`scripts/db-init.sh`).
@@ -32,6 +35,8 @@ Read **Changed** before upgrading a pre-release installation: several changes re
 
 ### Changed
 
+- Curator default budgets raised (ADR 0026): 10 model calls (was 4), 60000 tokens (was 8000), 24 tool steps (was 10), 5m wall time (was 2m), 128 KiB evidence (was 64 KiB), 8000 output tokens (was 1500). Hard maxima are unchanged. An attempt can now cost up to 60000 tokens; set the `curation.max_*` keys to keep a lower ceiling. Started attempts keep their stored limits.
+- Curator prompt `akf-curator/3`: states the goal and completion criteria, shows every remaining limit and the wall clock at the end of each message, and returns specific tool errors (fixed strings only) instead of `not-found-or-invalid`.
 - `make build` stamps `internal/buildinfo.Version` from `git describe --tags --always --dirty` by default (override with `VERSION=…`). A `v*` tag on `main` still drives `.github/workflows/release.yml`.
 - Hosted database preflight names Compose (`make demo-postgres`) when the PostgreSQL major version is not 19.
 - Dependencies: `golang.org/x/net` v0.64.0, and CI and the documented toolchain move to Go 1.27.5, both for GO-2026-7052 (HTTP/2).

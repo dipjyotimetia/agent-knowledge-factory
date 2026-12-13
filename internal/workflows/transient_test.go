@@ -6,8 +6,9 @@ import (
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/curator"
 )
 
-func TestTransientAbstainOnlyForProviderAndBudgetStops(t *testing.T) {
+func TestTransientAbstainOnlyForProviderBudgetAndEnvironmentStops(t *testing.T) {
 	for conflicts, want := range map[string]bool{
+		"environment-problem:evidence-truncated":            true,
 		"model-unavailable:the provider stayed unavailable": true,
 		"budget-exhausted:model-calls":                      true,
 		"budget-exhausted":                                  true,
@@ -34,6 +35,7 @@ func TestRetryableAbstainOnlyForOutagesAndWallTime(t *testing.T) {
 		"budget-exhausted:tokens":                                false,
 		"budget-exhausted:model-calls":                           false,
 		"budget-exhausted":                                       false,
+		"environment-problem:tool-failure":                       false,
 		"no-evidence":                                            false,
 	} {
 		if got := retryableAbstain([]string{conflicts}); got != want {

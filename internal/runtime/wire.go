@@ -276,19 +276,18 @@ func ModelRunner(cfg config.Config, lookup func(string) string) (replay.ModelRun
 }
 
 // ModelProvider is the curator model client for mc: AKF_MODEL_BASE_URL and
-// AKF_MODEL_NAME override the configured endpoint and model. The caller has
-// checked that the model is enabled and resolved apiKey from its reference.
-func ModelProvider(mc *config.ModelConfig, apiKey string, lookup func(string) string) *model.OpenAI {
-	base := lookup("AKF_MODEL_BASE_URL")
-	if base == "" {
-		base = mc.BaseURL
-	}
-	if base == "" {
-		base = "https://api.openai.com/v1"
-	}
+// AKF_MODEL_NAME override the configured endpoint and model, and
+// curation.model.provider picks the wire protocol. The caller has checked
+// that the model is enabled and resolved apiKey from its reference.
+func ModelProvider(mc *config.ModelConfig, apiKey string, lookup func(string) string) model.Provider {
+	base := mc.ModelBaseURL(lookup)
 	name := lookup("AKF_MODEL_NAME")
 	if name == "" {
 		name = mc.Name
+	}
+	if mc.ModelProviderName() == config.ModelProviderAnthropic {
+		return &model.Anthropic{BaseURL: base, APIKey: apiKey, Model: name, Effort: mc.ModelEffort(),
+			AllowPersonalData: mc.AllowPersonalData, AllowedHosts: mc.AllowedHosts}
 	}
 	return &model.OpenAI{BaseURL: base, APIKey: apiKey, Model: name,
 		AllowPersonalData: mc.AllowPersonalData, AllowedHosts: mc.AllowedHosts}
