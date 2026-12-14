@@ -239,3 +239,17 @@ func TestNilInstrumentsAreSafe(t *testing.T) {
 		t.Fatal("a nil instrument reported a value")
 	}
 }
+
+func TestPublicationReadinessDoesNotRequireTemporal(t *testing.T) {
+	h := telemetry.HealthHandler(telemetry.Health{
+		Ready:            func(context.Context) error { return errors.New("temporal unavailable") },
+		PublicationReady: func(context.Context) error { return nil },
+	})
+	for path, want := range map[string]int{"/readyz": 503, "/readyz/publication": 200} {
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, path, nil))
+		if rec.Code != want || strings.Contains(rec.Body.String(), "temporal") {
+			t.Fatalf("%s: %d %s", path, rec.Code, rec.Body)
+		}
+	}
+}

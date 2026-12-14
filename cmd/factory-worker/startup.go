@@ -103,6 +103,8 @@ func (r *readiness) Ready(ctx context.Context) error {
 }
 
 func (r *readiness) set(fn func(context.Context) error) {
-	r.check.Store(&fn)
+	r.setCheck(fn)
 	telemetry.ProcessReady.Set(1)
 }
+
+func (r *readiness) setCheck(fn func(context.Context) error) { r.check.Store(&fn) }

@@ -14,6 +14,7 @@ metadata:
   name: akf-serverless
   labels: {app: akf-serverless}
 spec:
+  terminationGracePeriodSeconds: 10
   automountServiceAccountToken: false
   enableServiceLinks: false
   securityContext:
@@ -32,6 +33,7 @@ spec:
         - {name: AKF_LOG_FORMAT, value: json}
         - {name: AKF_MIGRATE_ON_START, value: "0"}
         - {name: AKF_DB_MAX_CONNS, value: "2"}
+        - {name: AKF_HTTP_SHUTDOWN_BUDGET, value: "8s"}
         - name: AKF_DATABASE_URL
           valueFrom:
             secretKeyRef: {name: akf-database, key: url}

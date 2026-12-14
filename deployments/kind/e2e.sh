@@ -219,6 +219,29 @@ graceful "$(k get pod -l app.kubernetes.io/component=factoryd -o name | head -n1
 k rollout status deploy/akf-worker --timeout=300s
 k rollout status deploy/akf-factoryd --timeout=300s
 
+# Restart the actual worker while Temporal has no endpoints. Kubernetes
+# readiness must stay false for curation, but publication must reach ready.
+log "cold-start publication without Temporal"
+k scale deployment temporal --replicas=0
+k wait --for=delete pod -l app=temporal --timeout=90s
+old_worker="$(k get pod -l app.kubernetes.io/component=worker -o name)"
+k rollout restart deployment akf-worker
+k wait --for=delete "$old_worker" --timeout=120s
+for i in $(seq 1 60); do
+  worker_ip="$(k get pods -l app.kubernetes.io/component=worker     --field-selector=status.phase=Running -o jsonpath='{.items[*].status.podIP}')"
+  if [ -n "$worker_ip" ] && [[ "$worker_ip" != *" "* ]]; then
+    status="$(http GET "http://$worker_ip:8081/readyz/publication" 2>/dev/null | head -n1 || true)"
+    [ "$status" != 200 ] || break
+  fi
+  sleep 2
+done
+[ "${status:-}" = 200 ] || fail "publication never became ready during Temporal outage"
+expect 503 GET "http://$worker_ip:8081/readyz" >/dev/null
+expect 200 GET "$API/readyz" >/dev/null
+k scale deployment temporal --replicas=1
+k rollout status deployment temporal --timeout=300s
+k rollout status deployment akf-worker --timeout=300s
+
 # --- serverless contract -----------------------------------------------------
 log "serverless contract: PORT, AKF_CONFIG_YAML, -healthcheck"
 k delete pod akf-serverless --ignore-not-found --wait
@@ -230,6 +253,6 @@ expect 200 GET "$SVL/healthz" >/dev/null
 expect 200 GET "$SVL/readyz" >/dev/null
 expect 401 GET "$SVL/v1/workspace" >/dev/null
 expect 200 GET "$SVL/v1/workspace" "$AGENT_TOKEN" >/dev/null
-graceful pod/akf-serverless 30
+graceful pod/akf-serverless 10
 
 log "PASS"

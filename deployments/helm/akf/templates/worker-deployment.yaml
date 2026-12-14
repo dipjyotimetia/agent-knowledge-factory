@@ -8,13 +8,18 @@ metadata:
     {{- include "akf.labels" . | nindent 4 }}
     app.kubernetes.io/component: worker
 spec:
-  # Multi-replica is safe; see worker.replicaCount in values.yaml.
   replicas: {{ .Values.worker.replicaCount }}
   strategy:
+    {{- if .Values.worker.allowRollingUpgrade }}
     type: RollingUpdate
     rollingUpdate:
       maxUnavailable: 0
       maxSurge: 1
+    {{- else }}
+    # No old/new workers on the same task queue by default. The database
+    # queues persist while the old worker drains and the replacement starts.
+    type: Recreate
+    {{- end }}
   selector:
     matchLabels:
       {{- include "akf.selectorLabels" $component | nindent 6 }}

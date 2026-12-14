@@ -853,6 +853,7 @@ type Database struct {
 type HTTP struct {
 	ReadTimeout    time.Duration `yaml:"read_timeout"`
 	RequestTimeout time.Duration `yaml:"request_timeout"`
+	ShutdownBudget time.Duration `yaml:"shutdown_budget"`
 }
 
 type fileDatabase struct {
@@ -864,6 +865,7 @@ type fileDatabase struct {
 type fileHTTP struct {
 	ReadTimeout    string `yaml:"read_timeout"`
 	RequestTimeout string `yaml:"request_timeout"`
+	ShutdownBudget string `yaml:"shutdown_budget"`
 }
 
 // Publication is the workspace publication policy. Non-skill auto-merge is
@@ -1095,7 +1097,14 @@ func resolveHTTP(file fileHTTP, lookup Lookup) (HTTP, error) {
 	if err != nil {
 		return HTTP{}, err
 	}
-	return HTTP{ReadTimeout: read, RequestTimeout: request}, nil
+	shutdown, err := resolveDuration("http shutdown_budget", firstNonEmpty(lookup("AKF_HTTP_SHUTDOWN_BUDGET"), file.ShutdownBudget), 0)
+	if err != nil {
+		return HTTP{}, err
+	}
+	if shutdown != 0 && shutdown < 3*time.Second {
+		return HTTP{}, errors.New("http shutdown_budget must be zero (default) or at least 3s")
+	}
+	return HTTP{ReadTimeout: read, RequestTimeout: request, ShutdownBudget: shutdown}, nil
 }
 
 func resolveDuration(name, raw string, fallback time.Duration) (time.Duration, error) {

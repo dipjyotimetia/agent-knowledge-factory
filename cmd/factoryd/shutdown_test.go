@@ -78,3 +78,57 @@ func TestServeHTTPWaitsForInFlightRequests(t *testing.T) {
 		t.Fatalf("in-flight request was cut: %q", got)
 	}
 }
+
+func TestServeHTTPAbortsLongMCPRequestAtDrainDeadline(t *testing.T) {
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	addr := l.Addr().String()
+	_ = l.Close()
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	started, aborted := make(chan struct{}), make(chan struct{})
+	done := make(chan error, 1)
+	go func() {
+		done <- serveHTTP(ctx, slog.New(slog.DiscardHandler), addr, http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+			close(started)
+			<-r.Context().Done()
+			close(aborted)
+		}), "", "", httpTimeouts{Drain: 50 * time.Millisecond})
+	}()
+	go func() {
+		client := &http.Client{Timeout: 3 * time.Second}
+		for range 100 {
+			resp, err := client.Get("http://" + addr + "/mcp")
+			if err == nil {
+				_ = resp.Body.Close()
+				return
+			}
+			select {
+			case <-started: // forced shutdown closed the connection
+				return
+			case <-time.After(20 * time.Millisecond):
+			}
+		}
+	}()
+	select {
+	case <-started:
+	case <-time.After(3 * time.Second):
+		t.Fatal("request did not start")
+	}
+	cancel()
+	select {
+	case <-aborted:
+	case <-time.After(2 * time.Second):
+		t.Fatal("expired MCP request context was not canceled")
+	}
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("server did not return after the drain deadline")
+	}
+}
