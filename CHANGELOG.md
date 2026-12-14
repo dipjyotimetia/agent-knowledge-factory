@@ -33,7 +33,15 @@ Read **Changed** before upgrading a pre-release installation: several changes re
 - `sdk/go/akfsource`: optional `PinnedFetcher` capability and `ErrNoPinnedFetch`. Pinned evidence for an investigation is read through the source registry, so a registered connector that implements `PinnedFetcher` supports pinned sources with no other change. A provider without it (SharePoint) fails with `ErrNoPinnedFetch`, which configuration validation already reports as "sharepoint has no pinned fetch, set mode: tracked".
 - Database: `009_held_pointer_guard.sql` refuses, for any role but the operator, moving the active release or re-enabling retrieval while a workspace is held.
 
+### Fixed
+
+- The worker starts PostgreSQL publication before connecting to Temporal. The new `/readyz/publication` probe is independent of curation readiness, and the full factory retries Temporal startup without interrupting publication.
+- Short-grace hosting can bound HTTP and remote MCP shutdown with `AKF_HTTP_SHUTDOWN_BUDGET`. Restore procedures keep serving binaries offline with `AKF_RESTORE_MODE=1` until post-backup safety actions are replayed.
+
 ### Changed
+
+- Helm worker updates avoid overlapping versions by default; workloads that qualified the exact version pair can opt back into a rolling upgrade.
+- Advisory `kfactory eval replay --held-out-only` pins the selected cases to a distinct dataset digest. Live held-out runs require a worst-case model-call cap. The deterministic release gate is unchanged.
 
 - Curator default budgets raised (ADR 0026): 10 model calls (was 4), 60000 tokens (was 8000), 24 tool steps (was 10), 5m wall time (was 2m), 128 KiB evidence (was 64 KiB), 8000 output tokens (was 1500). Hard maxima are unchanged. An attempt can now cost up to 60000 tokens; set the `curation.max_*` keys to keep a lower ceiling. Started attempts keep their stored limits.
 - Curator prompt `akf-curator/3`: states the goal and completion criteria, shows every remaining limit and the wall clock at the end of each message, and returns specific tool errors (fixed strings only) instead of `not-found-or-invalid`.

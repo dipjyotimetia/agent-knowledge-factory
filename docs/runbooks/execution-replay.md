@@ -144,3 +144,37 @@ To turn it off, remove the section. Execution proof already recorded stays recor
 - A live run depends on the model and the day, and no provider adapter supports a seed.
 - Withdrawal, source revocation and lifecycle are applied by the same read statement as search, so replay honours them, and `Test35CWithdrawnKnowledgeIsExcludedFromReplayOfAPinnedRelease` shows it for a withdrawal. The source revocation path is the KF-31 one and is covered there.
 - A comparison with no receipt (a crash before the finish) stays in the tables, unfinished and unused.
+
+
+## Advisory held-out pilot: frozen knowledge versus reviewed updates
+
+Start with a synthetic sandbox and two pinned, readable releases. Freeze the
+baseline before collecting corrections, then let the usual human-reviewed
+pipeline produce the second release. Before either arm runs, freeze a
+separate dataset of previously unseen task variants with independent
+positive and negative state checks. `held-out` is a label; the built-in
+banking cases are public and do not prove model generalization. Keep provider,
+model, tools, ranking, limits and checks fixed across arms. Do not tune on
+pilot results and then reuse those cases as held-out evidence.
+
+First run the fixture mode with `--held-out-only`; review the dataset digest,
+invalid trials, critical and negative checks. For an approved live trial use
+the same comparison with `--runner model --live --repetitions 3
+--pass-threshold 0.67 --held-out-only --max-model-calls N`, a fresh
+`--evaluation-id`, and an output file. Set N from the approved spend and the
+worst case (cases × repetitions × two arms × two reservations per trial, also
+covering resumed attempts). The CLI rejects a run that cannot fit that
+bound before contacting the provider. This is call admission, not a dollar
+or workspace-wide cap. Keep a dedicated capped provider project, inspect
+reported tokens by arm and compare to the provider invoice. The curator's
+OpenTelemetry `gen_ai.client.token.usage` can be grouped by the one-workspace
+worker deployment; use the provider bill for actual spend, including errors
+and cache pricing. Do not enable broader automatic model use until that spend
+is acceptable. No live model or billing step runs in CI.
+
+Report paired task-pass rate, critical regressions, forbidden actions, invalid
+trials, abstentions, reported tokens and billed cost (or unavailable).
+Abstentions are recorded in trial outcomes and must not be counted as
+success without an independent passing check. Report the sample size and
+uncertainty, and keep this proof advisory. The held-out selection has its own
+dataset digest and is not the full release-gate receipt.

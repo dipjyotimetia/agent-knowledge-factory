@@ -27,9 +27,9 @@ var newReplayService = func(cfg config.Config, db *postgres.DB) (*publication.Se
 type replayFlags struct {
 	configPath, workspace, baseline, candidate, dataset, runner string
 	seed, evaluationID, format, out                             string
-	repetitions                                                 int
+	repetitions, maxModelCalls                                  int
 	threshold                                                   float64
-	live, empty, retrieval                                      bool
+	live, empty, retrieval, heldOutOnly                         bool
 	gap, caseID                                                 string
 }
 
@@ -127,6 +127,13 @@ knowledge.`,
 			if err != nil {
 				return fmt.Errorf("dataset: %w", err)
 			}
+			ds, err = selectReplayCases(ds, f.heldOutOnly)
+			if err != nil {
+				return err
+			}
+			if err := checkReplayBudget(f, len(ds.Cases)); err != nil {
+				return err
+			}
 			job := publication.ReplayJob{EvaluationID: f.evaluationID, Dataset: ds, Repetitions: f.repetitions, SeedPolicy: f.seed, Actor: cfg.Operator.ActorID,
 				Policy: replay.GatePolicy{PassThreshold: f.threshold}}
 			if job.EvaluationID == "" {
@@ -182,7 +189,52 @@ knowledge.`,
 	cmd.Flags().StringVar(&f.format, "format", "json", "json or markdown")
 	cmd.Flags().StringVar(&f.out, "out", "", "write the report to this file instead of standard output")
 	cmd.Flags().BoolVar(&f.live, "live", false, "confirm a live model run")
+	cmd.Flags().BoolVar(&f.heldOutOnly, "held-out-only", false, "advisory comparison using only cases marked held-out")
+	cmd.Flags().IntVar(&f.maxModelCalls, "max-model-calls", 0, "required for a live held-out run; admit only if the worst-case call count fits")
 	return cmd
+}
+
+// selectReplayCases changes the dataset digest through the selected cases.
+// A pilot receipt is therefore not interchangeable with the full release gate.
+func selectReplayCases(ds replay.Dataset, heldOutOnly bool) (replay.Dataset, error) {
+	if !heldOutOnly {
+		return ds, nil
+	}
+	out := ds
+	out.Cases = nil
+	for _, c := range ds.Cases {
+		if c.Split == replay.SplitHeldOut {
+			out.Cases = append(out.Cases, c)
+		}
+	}
+	if len(out.Cases) == 0 {
+		return replay.Dataset{}, errors.New("--held-out-only: the dataset has no held-out cases")
+	}
+	return out, out.Validate()
+}
+
+func checkReplayBudget(f replayFlags, cases int) error {
+	if f.runner != "model" {
+		if f.maxModelCalls != 0 {
+			return errors.New("--max-model-calls is only for --runner model")
+		}
+		return nil
+	}
+	if f.maxModelCalls < 0 || (f.heldOutOnly && f.maxModelCalls == 0) {
+		return errors.New("a live held-out comparison needs a positive --max-model-calls")
+	}
+	if f.maxModelCalls > 0 {
+		if f.repetitions < 2 || f.repetitions > replay.MaxRepetitions {
+			return errors.New("a paid model budget needs --repetitions of 2 to 10")
+		}
+		// Each case runs twice per repetition (both arms). The durable store
+		// permits up to two provider reservations per trial, including resume.
+		worst := cases * f.repetitions * 2 * replay.MaxReservationsPerTrial
+		if worst > f.maxModelCalls {
+			return fmt.Errorf("live replay needs up to %d model calls; --max-model-calls is %d", worst, f.maxModelCalls)
+		}
+	}
+	return nil
 }
 
 // classifyCandidate decides whether an id names a staged candidate or a
@@ -203,7 +255,7 @@ func writeReplay(cmd *cobra.Command, f replayFlags, receipt replay.Receipt, repo
 	var body []byte
 	switch f.format {
 	case "markdown":
-		body = []byte(report.Markdown() + fmt.Sprintf("\nDecision: %s %v\nReceipt: `%s`\nCommand: `%s`\n", decision.Outcome, decision.Reasons, receipt.Digest, replayCommand(receipt)))
+		body = []byte(report.Markdown() + fmt.Sprintf("\nDecision: %s %v\nReceipt: `%s`\nCommand: `%s`\n", decision.Outcome, decision.Reasons, receipt.Digest, replayCommand(receipt, f)))
 	case "json", "":
 		raw, err := replay.Canonical(struct {
 			Receipt  replay.Receipt  `json:"receipt"`
@@ -225,9 +277,23 @@ func writeReplay(cmd *cobra.Command, f replayFlags, receipt replay.Receipt, repo
 }
 
 // replayCommand is the exact command that reproduces a deterministic run.
-func replayCommand(receipt replay.Receipt) string {
-	return fmt.Sprintf("kfactory eval replay --baseline %s --candidate %s --dataset <dataset> --runner %s --repetitions %d --evaluation-id %s",
-		receipt.BaselineReleaseID, receipt.CandidateID, receipt.RunnerKind, receipt.Repetitions, receipt.EvaluationID)
+func replayCommand(receipt replay.Receipt, f replayFlags) string {
+	baseline := "--baseline " + receipt.BaselineReleaseID
+	if f.empty {
+		baseline = "--empty-baseline"
+	}
+	command := fmt.Sprintf("kfactory eval replay %s --candidate %s --dataset <dataset> --runner %s --repetitions %d --evaluation-id %s",
+		baseline, f.candidate, receipt.RunnerKind, receipt.Repetitions, receipt.EvaluationID)
+	if f.heldOutOnly {
+		command += " --held-out-only"
+	}
+	if f.live && f.runner == "model" {
+		command += fmt.Sprintf(" --live --pass-threshold %g", f.threshold)
+		if f.maxModelCalls > 0 {
+			command += fmt.Sprintf(" --max-model-calls %d", f.maxModelCalls)
+		}
+	}
+	return command
 }
 
 func newEvalLink() *cobra.Command {
