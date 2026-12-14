@@ -5,25 +5,26 @@
 
   <section class="hero" aria-labelledby="hero-title">
     <p class="kicker hero-kicker"><span>A closed-loop knowledge maintenance service</span><span aria-hidden="true">·</span><span>for coding and testing agents</span></p>
-    <h1 id="hero-title" class="hero-title">Every answer an agent reads was <em>reviewed</em>, cited and merged.</h1>
+    <h1 id="hero-title" class="hero-title">Agents retrieve <em>approved</em> knowledge, not draft pull requests.</h1>
 
-    <figure class="proof" aria-label="An example correction, proposed by the curator">
-      <figcaption class="proof-file"><span>events/movement-lifecycle.md</span><span>proposed edit · awaiting human merge</span></figcaption>
+    <figure class="proof" aria-label="Example correction from the synthetic banking showcase">
+      <figcaption class="proof-file"><span>events/movement-lifecycle.md</span><span>synthetic fixture · proposed edit</span></figcaption>
       <p class="proof-line">There is no in-repo consumer. External consumers must deduplicate by
         <span class="proof-change"><del><code>movementId</code></del><ins><code>eventId</code></ins></span>.</p>
       <aside class="proof-note">
         <span class="proof-mark" aria-hidden="true">⁂</span>
-        <p><strong>Evidence.</strong> <code>contracts/avro/README.md</code> at a pinned commit says consumers of <code>movement-lifecycle-v1</code> deduplicate by <code>eventId</code>. Span located and hashed. Two agents reported the stale guidance.</p>
+        <p><strong>Evidence.</strong> <code>contracts/avro/README.md</code> at a pinned commit says consumers of <code>movement-lifecycle-v1</code> deduplicate by <code>eventId</code>. Span located and hashed. Two fixture agents reported the stale guidance. <a href="{{rel .Page.Out "docs/evaluation.html"}}#kf-38-banking-showcase">See the evidence and its limits</a>.</p>
       </aside>
     </figure>
 
     <div class="hero-deck">
       <p>Agents retrieve approved knowledge and report what is missing or wrong. A bounded curator turns the report into the smallest edit it can ground in pinned evidence — or abstains. A person reviews and merges the pull request in GitHub, and only then does the factory publish the revision to search.</p>
       <p class="hero-actions">
-        <a class="btn" href="{{rel .Page.Out "README.html"}}">Read the overview</a>
+        <a class="btn" href="{{rel .Page.Out "README.html"}}#try-the-banking-showcase">Run the banking showcase</a>
+        <a class="btn btn-quiet" href="{{rel .Page.Out "docs/evaluation.html"}}#kf-38-banking-showcase">Read the results</a>
         <a class="btn btn-quiet" href="{{rel .Page.Out "docs/architecture.html"}}">Architecture</a>
-        <a class="btn btn-quiet" href="{{rel .Page.Out "docs/runbooks/local-development.html"}}">Run it locally</a>
       </p>
+      <p class="hero-setup"><code>make demo</code> needs Go, Make and Docker Compose v2. It pulls PostgreSQL 19 with pgvector on the first run and writes JSON and Markdown reports. No credentials, live model or real GitHub merge. <a href="{{rel .Page.Out "docs/runbooks/local-development.html"}}">Set up a development stack instead</a>.</p>
     </div>
   </section>
 
@@ -68,14 +69,15 @@
 <pre class="mermaid">
 flowchart LR
     Agent["Coding or testing agent"] -->|"search, gap reports"| API["factoryd<br/>HTTP API and MCP"]
-    API --> DB[("PostgreSQL<br/>state and index")]
-    API -->|"start"| Temporal["Temporal"]
-    Temporal --> Worker["factory-worker<br/>investigate, gate, publish"]
+    API --> DB[("PostgreSQL<br/>state, publication queue and index")]
+    Worker["factory-worker"] -->|"dispatch and run investigations"| Temporal["Temporal"]
+    DB -->|"poll publication queue independently of Temporal"| Worker
     Worker -->|"read allowlisted"| Sources["Evidence sources"]
     Worker -->|"open pull request"| Git["GitHub knowledge repo"]
     Reviewer["Human reviewer"] -->|"merge"| Git
-    Git -->|"signed webhook"| API
-    Worker -->|"promote release"| DB
+    Git -->|"signed merge webhook"| API
+    API -->|"enqueue publication"| DB
+    Worker -->|"revalidate and promote merged revision"| DB
     Operator["Operator"] --> CLI["kfactory"]
     CLI -->|"hold, rollback, resume"| DB
 </pre>
@@ -93,21 +95,21 @@ flowchart LR
       <ul>
         <li><strong>Merge a skill.</strong> Non-skill auto-merge is opt-in and off by default.</li>
         <li><strong>Run a script</strong> found in a skill or a fetched document. They are indexed as untrusted bytes.</li>
-        <li><strong>Move the published pointer</strong> from anywhere but an operator's local CLI.</li>
+        <li><strong>Expose publication controls</strong> to agents. Hold, rollback, resume and quarantine are operator-only commands; the worker still promotes validated merges under those controls.</li>
         <li><strong>Store a secret.</strong> Configuration holds a reference such as <code>env:NAME</code>.</li>
         <li><strong>Give agents Git write.</strong> Task agents and MCP read; only the curator opens a pull request.</li>
       </ul>
     </div>
   </section>
 
-  <section class="contents" aria-labelledby="contents-title">
+  <section class="contents" id="docs" aria-labelledby="contents-title">
     <header class="band-head band-head-row">
       <div>
         <p class="kicker">Contents</p>
         <h2 id="contents-title">The whole manual, in one place.</h2>
       </div>
       <label class="filter">
-        <span>Find a page</span>
+        <span>Filter page titles and summaries</span>
         <input type="search" id="filter" placeholder="publication, rollback, MCP…" autocomplete="off">
       </label>
     </header>
@@ -123,7 +125,7 @@ flowchart LR
       </ol>
     </div>
     {{end}}{{end}}
-    <p class="filter-empty" hidden>No page matches. Try a shorter word.</p>
+    <p class="filter-empty" role="status"></p>
   </section>
 
   <section class="specimen" aria-labelledby="specimen-title">

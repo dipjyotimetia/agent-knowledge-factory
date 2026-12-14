@@ -20,7 +20,7 @@
   }
 
   // Highlight the section being read in the margin table of contents.
-  var tocLinks = Array.prototype.slice.call(document.querySelectorAll(".toc a"));
+  var tocLinks = Array.prototype.slice.call(document.querySelectorAll(".margin .toc a"));
   if (tocLinks.length && "IntersectionObserver" in window) {
     var byId = {};
     tocLinks.forEach(function (a) { byId[decodeURIComponent(a.hash.slice(1))] = a; });
@@ -55,7 +55,7 @@
         g.hidden = !visible;
         any = any || visible;
       });
-      if (empty) empty.hidden = any;
+      if (empty) empty.textContent = any ? "" : "No page matches. Try a shorter word.";
     });
   }
 })();

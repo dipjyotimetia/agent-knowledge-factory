@@ -24,7 +24,7 @@ make site-serve   # then serve it on http://localhost:8000
 
 To add a page, put the Markdown under one of the globs in `sources`, or add an
 entry. The build fails if a document links to a file that is not in the
-repository.
+repository. The Pages CI build also checks internal paths and fragments in every generated HTML page, including the landing page and shared templates.
 
 ## Enabling Pages
 

@@ -426,7 +426,7 @@ File: path in `AKF_CONFIG`. Sample: `examples/banking/config.yaml`.
 | `curation.model.allow_data_transfer` | Workspace data policy. Both flags must be true before content is sent | `false` |
 | `curation.model.base_url`, `curation.model.name` | Provider endpoint and model id | the provider's URL, empty |
 | `curation.model.provider` | `openai` (any Chat Completions endpoint) or `anthropic` (Claude Messages API with effort and prompt caching) | `openai` |
-| `curation.model.effort` | Claude effort level: `low`, `medium`, `high`, `xhigh`, `max`. Only with provider `anthropic`. See [the curator runbook](runbooks/agentic-curator.md#model-configuration) | `high` |
+| `curation.model.effort` | Claude effort level: `low`, `medium`, `high`, `xhigh`, `max`. Only with provider `anthropic`. See [the curator runbook](runbooks/agentic-curator.md#supported-provider-interface) | `high` |
 | `curation.model.allowed_hosts` | Hosts the model base URL may name (`host` or `*.domain`). When set, another host stops startup. Recommended in production | empty (warning outside dev) |
 | `curation.model.allow_personal_data` | Send personal data to the model. Off masks it in prompts and the client refuses a prompt that still holds it. See [security](security.md#personal-data-and-provider-egress) | `false` |
 | `embeddings.allowed_hosts` | Hosts the embedding base URL may name. Same rules as the model list | empty (warning outside dev) |
