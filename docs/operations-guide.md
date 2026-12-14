@@ -335,6 +335,8 @@ Process environment overrides the YAML file passed with `-config`, `--config`, o
 | `AKF_STARTUP_RETRY_TIMEOUT` | Worker only. Total time to keep retrying an unreachable Postgres, GitHub or Temporal at startup (backoff 1s doubling to 1m) before exiting. Empty or `0` retries until the process is stopped. Invalid configuration still exits at once | unset | `30m` |
 | `AKF_HTTP_READ_TIMEOUT` | HTTP server read timeout | `30s` | `30s` |
 | `AKF_HTTP_REQUEST_TIMEOUT` | Handler deadline for protected `/v1` routes (503 `timeout`). The server's write timeout is the longest of this and `mcp.http.request_timeout` plus 10s (off when this is 0), and shutdown drains in-flight requests for that longest timeout plus 5s: set the pod's termination grace period above it | `30s` | `30s` |
+| `AKF_HTTP_SHUTDOWN_BUDGET` | Optional cap shared by HTTP/MCP drain and shutdown cleanup; set `8s` on a host with 10s SIGTERM grace | `0` (derived drain) | `0` |
+| `AKF_RESTORE_MODE` | Startup interlock for factoryd and factory-worker during an isolated restore; operator CLI stays available | `0` | `0` |
 | `AKF_GITHUB_TIMEOUT` | HTTP timeout for GitHub App and API calls. A value that is not a positive duration stops the process at start | `30s` | `30s` |
 | `AKF_GITHUB_MAX_RETRIES` | Retries of an idempotent GitHub GET after a network error, a 5xx or a rate limit, 0 to 10. `0` disables. Writes are never retried | `3` | `3` |
 | `AKF_GITHUB_MAX_RETRY_WAIT` | Longest single wait for `Retry-After` or `x-ratelimit-reset`. A longer wait is not taken: the call fails and the durable operation retries later | `1m` | `1m` |
