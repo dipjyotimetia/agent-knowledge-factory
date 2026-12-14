@@ -83,6 +83,7 @@ code, pre, kbd { font-family: var(--mono); font-size: 0.84em; }
 .wordmark { display: flex; align-items: baseline; gap: 0.5rem; text-decoration: none; margin-right: auto; }
 .wordmark-mark { font-family: var(--text); font-weight: 600; color: var(--proof); font-size: 1.4rem; line-height: 1; }
 .wordmark-text { font-family: var(--mono); font-size: 0.78rem; letter-spacing: 0.14em; text-transform: uppercase; font-weight: 500; }
+.docs-link { flex: 0 0 auto; font: 500 0.75rem/1 var(--mono); padding: 0.55rem 0.25rem; }
 .mast-nav { display: flex; gap: 1.25rem; flex-wrap: wrap; }
 .mast-nav a { font-family: var(--mono); font-size: 0.74rem; letter-spacing: 0.08em; text-transform: uppercase; text-decoration: none; color: var(--ink-2); padding: 0.2rem 0; border-bottom: 1px solid transparent; }
 .mast-nav a[aria-current] { color: var(--ink); border-bottom-color: var(--proof); }
@@ -132,6 +133,7 @@ code, pre, kbd { font-family: var(--mono); font-size: 0.84em; }
   letter-spacing: -0.03em;
 }
 .hero-deck { grid-area: deck; align-self: end; }
+.hero-deck .hero-setup { font-size: 0.92rem; color: var(--muted); max-width: 52ch; }
 .hero-deck p { font-size: 1.22em; line-height: 1.5; color: var(--ink-2); margin: 0 0 1.5rem; max-width: 34ch; font-variation-settings: "opsz" 24; }
 .hero-actions { display: flex; flex-wrap: wrap; gap: 0.75rem; }
 .btn {
@@ -272,6 +274,9 @@ pre.has-expand { position: relative; padding-top: 3rem !important; }
 .rail-pages a, .toc a { display: block; text-decoration: none; font-size: 0.9rem; line-height: 1.35; padding: 0.32rem 0 0.32rem 0.75rem; color: var(--ink-2); border-left: 1px solid var(--rule); font-variation-settings: "opsz" 12; }
 .rail-pages a[aria-current="page"] { color: var(--ink); border-left: 2px solid var(--proof); padding-left: calc(0.75rem - 1px); font-weight: 600; }
 .toc a.is-active { color: var(--proof); border-left-color: var(--proof); }
+.inline-toc { display: none; }
+.toc-subheading { padding-inline-start: 0.75rem; }
+#docs, .prose [id], #main { scroll-margin-top: 5rem; }
 .margin-note { font-size: 0.85rem; color: var(--muted); font-style: italic; line-height: 1.45; }
 
 .article { padding: 3.5rem 0 4rem; min-width: 0; }
@@ -336,6 +341,9 @@ pre.has-expand { position: relative; padding-top: 3rem !important; }
 @media (max-width: 1180px) {
   .doc-grid { grid-template-columns: minmax(11rem, 14rem) minmax(0, var(--measure)); }
   .margin { display: none; }
+  .inline-toc { display: block; margin-bottom: 1.5rem; border-bottom: 1px solid var(--rule); }
+  .inline-toc summary { cursor: pointer; padding: 0.6rem 0; }
+  .inline-toc .toc { margin: 0.4rem 0 0.8rem; }
 }
 @media (max-width: 960px) {
   .hero { grid-template-columns: 1fr; grid-template-areas: "kicker" "title" "deck" "proof"; }
@@ -346,6 +354,7 @@ pre.has-expand { position: relative; padding-top: 3rem !important; }
   .specimen-grid { grid-template-columns: 1fr; }
   .specimen-card { border-right: 0; margin-right: 0; border-bottom: 1px solid var(--rule); }
   .mast-nav { display: none; }
+  .masthead { gap: 0.7rem; }
 }
 @media (max-width: 820px) {
   .doc-grid { grid-template-columns: minmax(0, 1fr); }
@@ -362,7 +371,7 @@ pre.has-expand { position: relative; padding-top: 3rem !important; }
 }
 
 @media print {
-  .masthead, .rail, .margin, .turn, .colophon-foot { display: none; }
+  .masthead, .rail, .margin, .inline-toc, .turn, .colophon-foot { display: none; }
   body { background: #fff; color: #000; font-size: 11pt; }
   .doc-grid { display: block; padding: 0; }
   .prose a { text-decoration: none; }

@@ -19,6 +19,12 @@
         <h1>{{.Page.Title}}</h1>
         <p class="byline"><a href="{{.RepoURL}}/blob/{{.Branch}}/{{.Page.Src}}">{{.Page.Src}}</a></p>
       </header>
+      {{if .Page.TOC}}
+      <details class="inline-toc">
+        <summary>On this page</summary>
+        <nav aria-label="On this page">{{template "contents-links" .}}</nav>
+      </details>
+      {{end}}
       <div class="prose" data-body></div>
       <nav class="turn" aria-label="Previous and next">
         {{with .Page.Prev}}<a class="turn-prev" href="{{rel $.Page.Out .Out}}"><span>Previous</span>{{.Title}}</a>{{else}}<span></span>{{end}}
@@ -28,13 +34,9 @@
   </main>
 
   <aside class="margin" aria-label="On this page">
-    {{$n := 0}}{{range .Page.TOC}}{{if eq .Level 2}}{{$n = 1}}{{end}}{{end}}
-    {{if $n}}
+    {{if .Page.TOC}}
     <p class="rail-label">On this page</p>
-    <ol class="toc">
-      {{range .Page.TOC}}{{if eq .Level 2}}<li><a href="#{{.ID}}">{{.Text}}</a></li>
-      {{end}}{{end}}
-    </ol>
+    {{template "contents-links" .}}
     {{end}}
     <p class="margin-note"><a href="{{.RepoURL}}/edit/{{.Branch}}/{{.Page.Src}}">Suggest an edit</a> — changes land through a reviewed pull request, like everything else here.</p>
   </aside>
@@ -43,3 +45,9 @@
 {{if .Page.HasMermaid}}{{template "mermaid" .}}{{end}}
 </body>
 </html>
+
+{{define "contents-links"}}
+<ol class="toc">
+  {{range .Page.TOC}}<li{{if eq .Level 3}} class="toc-subheading"{{end}}><a href="#{{.ID}}">{{.Text}}</a></li>{{end}}
+</ol>
+{{end}}

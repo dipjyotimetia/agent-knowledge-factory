@@ -30,6 +30,7 @@
     <span class="wordmark-mark" aria-hidden="true">¶</span>
     <span class="wordmark-text">Agent Knowledge Factory</span>
   </a>
+  <a class="docs-link" href="{{rel .Page.Out "index.html"}}#docs">Docs</a>
   <nav class="mast-nav" aria-label="Sections">
     {{range .Nav}}{{if .Pages}}<a href="{{rel $.Page.Out (index .Pages 0).Out}}"{{if eq .Key $.Page.Section}} aria-current="true"{{end}}>{{.Title}}</a>{{end}}{{end}}
     <a href="{{.RepoURL}}" rel="noopener">GitHub ↗</a>
