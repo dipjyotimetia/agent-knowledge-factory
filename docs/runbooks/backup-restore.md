@@ -51,26 +51,19 @@ The three stores are not backed up atomically. The factory is built so that the 
 - **Postgres may name a commit Git no longer has** (force-push or a restored mirror that is behind). Publication refuses a pointer move to a commit that is not an ancestor of the head; use `kfactory publication status` and, if needed, the operator `rollback` or `quarantine` commands. Do not edit pointer columns.
 - **Temporal may be ahead of or behind Postgres.** A workflow that refers to an attempt the restored database does not have fails its activity and ends; one the database expects but Temporal lacks is dispatched again, because dispatch is keyed on the attempt id. Restoring Postgres without Temporal is supported. Restoring Temporal to a point newer than Postgres is not useful; prefer an empty Temporal namespace over a mismatched one.
 
-Restore order: **secrets, then PostgreSQL, then Temporal (or a fresh namespace), then factoryd, then the worker.** Start the worker last and with `AKF_PAUSE_INTAKE=1` so no new investigation starts until the checks in the procedure pass.
+Restore order: **secrets, PostgreSQL, operator verification, private API and worker, then ingress**. Temporal can use a fresh namespace; do not attach a restored workspace to a live primary's namespace and task queue.
 
 ## Restore procedure (also the quarterly drill)
 
-Run this against a scratch database at least once per quarter, and time it against the RTO.
+Use a scratch database and synthetic data for the first drill. Keep the restore DB on private networking. Keep old and restored API ingress closed to workspace traffic and the restored worker scaled to zero. Set `AKF_RESTORE_MODE=1` on the restored API and worker deployments as a startup interlock; it blocks both binaries (including stdio), not the operator CLI. Changing an environment variable does not stop an already-running instance. Neither `AKF_PAUSE_INTAKE` nor a publication hold hides existing knowledge from readers.
 
-1. Create an empty database with pgvector available, then restore: `pg_restore --no-owner --dbname "$SCRATCH_URL" akf.dump`. For PITR, restore the base backup and replay WAL to the chosen time. Record the restore point; it decides which actions step 6 must re-apply.
-2. Create the `akf_app` role as in the [operations guide](../operations-guide.md#5-postgres) and run `kfactory init --workspace <id>` with `AKF_INSTALLER_DATABASE_URL` set to the scratch database. It applies any missing migrations and re-grants the runtime role.
-3. Start `factoryd` against the scratch database with `AKF_MIGRATE_ON_START=0` and check `/readyz`.
-4. Verify the audit chain: `kfactory audit verify --workspace <id>`. It must print `audit chain ok`. A failure means rows were lost or altered; stop and restore an earlier backup.
-5. Compare the published release with Git: check `kfactory publication status` reports the expected head, or run `kfactory index --bootstrap` and confirm the operation reaches a held receipt, then resume it as the operator.
-6. **Re-apply privacy and safety actions taken after the restore point.** A restore brings back rows that were erased, revoked or withdrawn after the backup was taken. Before serving traffic, replay every such action from the log kept outside the database, oldest first:
-   - Erasure requests: `kfactory erasure apply --file <latest erasure-ledger.jsonl> --yes`. Export the ledger with `kfactory erasure export` after every erasure and store it with the backups; see [erasure](erasure.md). Re-run each erasure recorded since the restore point, even if you believe it was already applied, so the restored database matches the request. It is designed to be repeatable.
-   - Source revocations: `kfactory sources revoke --source <id> [--location <loc>] --reason <code> --yes`. Sources removed from the configuration are revoked again by the worker's registry reconciliation at start; operator revocations are not and must be replayed.
-   - Knowledge withdrawals: `kfactory knowledge withdraw --uri <kb://...> --reason <code> --yes`.
-   - Publication quarantines and holds: `kfactory publication quarantine` / `hold` with the current `--expected-generation`.
-   - Then let retention run (it runs daily; or wait for the next pass) so rows past their expiry at the restore point are deleted.
-   Record each replayed action in the restore record. Do not serve the restored workspace before this step is complete.
-7. Start the worker with `AKF_PAUSE_INTAKE=1`. Check its `/readyz` turns 200 (it retries Postgres, GitHub and Temporal at start), `akf_publication_queue_oldest_seconds` drops back to 0 after reconciliation, and `kfactory publication status` shows the expected head. Then clear `AKF_PAUSE_INTAKE`.
-8. Record the date, the backup used, the restore point, the actions replayed in step 6, the measured RTO and the result.
+1. Restore into the isolated database (`pg_restore --no-owner --dbname "$SCRATCH_URL" akf.dump`, or PITR). Record the restore point. Fence the old writer if this is a failover, including already-running processes and access to the primary.
+2. Provision the roles and extensions, then run `kfactory init --workspace <id>` with the scratch installer DSN. Run `kfactory preflight` with the installer and runtime DSNs. Keep the serving credentials out of the installer job.
+3. Run `kfactory audit verify --workspace <id>` and inspect `kfactory publication status` using the operator DSN. Verify the expected release and apply a publication hold with the currently observed generation if not already held. An audit error or an unexplained release stops the restore.
+4. **Replay every post-restore-point safety action before starting either serving process.** Use the ledger kept outside the database. Re-apply erasures with `kfactory erasure apply --file <latest erasure-ledger.jsonl> --yes`, source revocations with `kfactory sources revoke`, knowledge withdrawals with `kfactory knowledge withdraw`, and missing quarantine/hold actions with `kfactory publication`. Read the new generation after each control action. Record each replay and verify the audit chain again. If the external log is missing or incomplete, keep the workspace isolated.
+5. With ingress still private, remove `AKF_RESTORE_MODE` from the API only. Verify health and run authenticated search, context and direct-get checks using the same role and scopes that could previously read the withdrawn, erased or revoked items. The old results must be gone and a known-good control item must still be visible. A staging ingress must not share a CDN cache or route with production. Recheck any applicable retention deadlines before exposing restored data.
+6. Attach the replacement worker to its verified Temporal namespace. Remove its interlock and keep `AKF_PAUSE_INTAKE=1`. Publication remains held until the operator verifies reconciliation and explicitly resumes with the current generation. If a replayed incident hold should remain in force, do not resume it. Observe publication queue age and both worker readiness probes. Only then switch ingress/webhooks over and, if appropriate, clear the curation pause.
+7. Record the restore point, replayed actions, RPO, RTO, and the positive and negative read checks. In a drill, never switch public DNS or use production credentials.
 
 Publication control (hold, rollback, resume, quarantine) stays an operator-only CLI capability after a restore. Read the persisted hold and generation before moving the pointer; do not edit pointer columns by hand.
 
@@ -89,9 +82,7 @@ Prepare in advance:
 Failover:
 
 1. Declare the primary lost. Make sure the primary factoryd and worker are stopped or cannot reach the database, so two regions never publish at once. Publication is fenced by lease tokens and generations within one database, not across two.
-2. Promote the replica, or restore the latest backup in the standby region (procedure steps 1 to 4).
-3. Do step 6 for actions after the replica's last replayed transaction or the backup's restore point.
-4. Deploy factoryd, then the worker with `AKF_PAUSE_INTAKE=1` (step 7). Move the DNS name for the API and the GitHub webhook. Missed webhooks are covered by the reconcile loop.
-5. Clear `AKF_PAUSE_INTAKE` once publication status matches Git.
+2. Apply the isolated restore procedure above, replaying actions after the replica's last replayed transaction or the selected restore point.
+3. Move the API and GitHub webhook DNS only after the private verification gates pass. Missed merge events are covered by reconciliation.
 
 Failback is the same procedure in the other direction, from a fresh backup of the now-primary standby.

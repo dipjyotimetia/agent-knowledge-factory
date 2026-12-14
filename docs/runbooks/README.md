@@ -238,7 +238,7 @@ Restore path if a non-additive migration broke the previous binary: [upgrade §R
 | Process | Without Temporal |
 |---|---|
 | factoryd | Search, intake, merge-driven publication keep working; reviewer reject needs Temporal |
-| factory-worker | Not ready for Temporal work; publication loop still needs only Postgres + GitHub once the process was already past start |
+| factory-worker | Not ready for Temporal work; publication starts independently after Postgres, forge and source registry checks. See `/readyz/publication`. |
 | `kfactory curate` | Dial fails |
 
 Fix address / TLS / namespace / network policy (port 7233). Do not restart workers to clear an outage. After recovery, workflows resume; queued attempts dispatch from Postgres. Lost Temporal DB: point at a fresh namespace; schedules recreate; attempts redispatched ([temporal](temporal.md), [backup-restore](backup-restore.md)).
@@ -290,7 +290,7 @@ No Prometheus alert for MCP connect failures; stdio has no server-side metrics (
 | Bad published release (hold → rollback → quarantine → resume) | [rollback](rollback.md) |
 | Binary / schema on upgrade | [upgrade](upgrade.md) |
 
-Restore order: **secrets → PostgreSQL → Temporal (or empty namespace) → factoryd → worker with `AKF_PAUSE_INTAKE=1`**, then re-apply post-backup erasures / revocations / withdrawals / quarantines, verify audit and publication status, then clear the pause.
+Restore in isolation. Replay post-backup erasures, revocations, withdrawals and quarantines and verify the audit chain **before** starting the private API. Follow the [restore procedure](backup-restore.md#restore-procedure-also-the-quarterly-drill) before connecting the worker or enabling public ingress.
 
 Do not edit `published_sha` or pointer columns by hand.
 

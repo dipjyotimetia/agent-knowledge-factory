@@ -46,6 +46,13 @@ func (c Config) ValidateProfile(lookup Lookup) error {
 	if lookup == nil {
 		lookup = func(string) string { return "" }
 	}
+	restoring, err := ParseSwitch("AKF_RESTORE_MODE", lookup("AKF_RESTORE_MODE"), false)
+	if err != nil {
+		return err
+	}
+	if restoring {
+		return errors.New("AKF_RESTORE_MODE: API and worker must stay offline until the restored workspace is verified; use kfactory for operator actions")
+	}
 	switch c.Profile {
 	case ProfileRetrieval:
 		var problems []string

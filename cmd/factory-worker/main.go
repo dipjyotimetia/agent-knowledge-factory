@@ -32,6 +32,7 @@ import (
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/publish"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/retrieval"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/runtime"
+	"github.com/dipjyotimetia/agent-knowledge-factory/internal/sources"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/storage/postgres"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/workflows"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -121,6 +122,14 @@ const otelFlushTimeout = 5 * time.Second
 // work wires the worker and polls until parent ends or the process is
 // signalled. Every return runs the deferred cleanup.
 func work(parent context.Context, log *slog.Logger, getenv func(string) string) error {
+	return workWithPublication(parent, log, getenv, runtime.NewPublication)
+}
+
+// The builder lets the startup integration test use a synthetic forge while
+// exercising the real process, database, HTTP ingress and publication loop.
+func workWithPublication(parent context.Context, log *slog.Logger, getenv func(string) string,
+	buildPublication func(config.Config, *postgres.DB, *index.Service, func(string) string) (*publication.Service, error),
+) error {
 	// Load validates every setting, AKF_WORKER_STOP_TIMEOUT,
 	// AKF_STARTUP_RETRY_TIMEOUT, the listeners and TEMPORAL_* included, so
 	// even an idle worker refuses a malformed value.
@@ -203,7 +212,8 @@ func work(parent context.Context, log *slog.Logger, getenv func(string) string) 
 	}
 	gate := &readiness{}
 	telemetry.ProcessReady.Set(0)
-	health := telemetry.Health{Ready: gate.Ready}
+	publicationGate := &readiness{}
+	health := telemetry.Health{Ready: gate.Ready, PublicationReady: publicationGate.Ready}
 	// AKF_HEALTH_ADDR serves /healthz and /readyz only, for probes. The scrape
 	// endpoint also answers both and keeps its token rule.
 	if err := telemetry.ServeHealth(workerCtx, loops, proc.Fail, log, cfg.Process.HealthAddr, health); err != nil {
@@ -245,7 +255,7 @@ func work(parent context.Context, log *slog.Logger, getenv func(string) string) 
 	if err != nil {
 		return fail("embeddings", err)
 	}
-	releases, err := runtime.NewPublication(cfg, db, knowledge, getenv)
+	releases, err := buildPublication(cfg, db, knowledge, getenv)
 	if err != nil {
 		return fail("github app", err)
 	}
@@ -260,22 +270,52 @@ func work(parent context.Context, log *slog.Logger, getenv func(string) string) 
 		return fail("branch ruleset", err)
 	}
 	telemetry.BranchRulesetProtected.Set(1)
+	// Apply source registration changes before any candidate can be promoted.
+	// Registry reconciliation uses PostgreSQL only; Temporal is needed to sync
+	// source contents, not to withdraw the authority of a retired source.
+	syncer := runtime.NewSyncer(cfg, db, getenv)
+	reg, err := syncer.Reconcile(ctx, cfg.Sources)
+	if err != nil {
+		return fail("reconcile sources", err)
+	}
+	log.Info("sources", "registered", reg.Registered, "updated", reg.Updated, "retired", reg.Retired, "revoked", reg.Revoked)
+	if err := startNotifications(workerCtx, log, cfg, db, loops, getenv); err != nil {
+		return fail("notifications", err)
+	}
+	loops.Go(func() { pollPublications(workerCtx, log, releases) })
+	loops.Go(func() { samplePublicationQueue(workerCtx, log, db, cfg.Workspace.ID, 30*time.Second) })
+	loops.Go(func() { enqueueReconciliation(workerCtx, log, releases, rulesetPolicyOf(cfg)) })
+	publicationGate.setCheck(db.Ping)
+
+	// Publication is already running. Retry Temporal until shutdown, even
+	// when the database/forge startup retry budget is finite. Otherwise a
+	// curation outage could repeatedly kill a healthy publication processor.
+	temporalRetry := newStartupRetry(0)
 	var temporalClient client.Client
-	if err := retry.do(ctx, log, "temporal", func(context.Context) error {
+	if err := temporalRetry.do(ctx, log, "temporal", func(ctx context.Context) error {
+		dialCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
+		defer cancel()
 		var err error
-		temporalClient, err = client.Dial(temporalOptions)
+		temporalClient, err = client.DialContext(dialCtx, temporalOptions)
 		return err
 	}, nil); err != nil {
+		if stopped := proc.Err(); stopped != nil {
+			return fail("worker stopped", stopped)
+		}
+		if ctx.Err() != nil {
+			return nil
+		}
 		return fail("temporal", err)
 	}
 	defer temporalClient.Close()
 	defer join()
-	// A schedule that cannot be reconciled is retried like the Temporal dial
-	// and stops the process when the retry gives up: the worker never reports
-	// ready while a schedule (retention clears expired source bodies) is
-	// missing.
+	// A missing schedule holds back curation readiness, not publication.
 	reconcile := func(what string, fn func(context.Context) error) error {
-		if err := retry.do(ctx, log, "temporal", fn, nil); err != nil {
+		if err := temporalRetry.do(ctx, log, "temporal", func(ctx context.Context) error {
+			attempt, cancel := context.WithTimeout(ctx, 30*time.Second)
+			defer cancel()
+			return fn(attempt)
+		}, nil); err != nil {
 			return fail(what, err)
 		}
 		return nil
@@ -376,10 +416,7 @@ func work(parent context.Context, log *slog.Logger, getenv func(string) string) 
 			}
 		}
 	}
-	sourcesSchedule, err := registerSources(ctx, log, w, queue, cfg, db, driftScanner, getenv)
-	if err != nil {
-		return fail("sources", err)
-	}
+	sourcesSchedule := registerSources(w, queue, cfg, syncer, driftScanner)
 	if sourcesSchedule != nil && !pauseIntake {
 		if err := reconcile("sources schedule", func(ctx context.Context) error {
 			return reconcileSchedule(ctx, temporalClient.ScheduleClient(), *sourcesSchedule, false)
@@ -388,16 +425,10 @@ func work(parent context.Context, log *slog.Logger, getenv func(string) string) 
 		}
 	}
 	w.RegisterActivity(&workflows.InvestigationActivities{Store: attempts, Steps: steps, Starter: starter, Reminder: reminder, ParkAfter: park, PauseIntake: pauseIntake, Agentic: agentic, BoundWorkspace: cfg.Workspace.ID, Escalation: reviewEscalation(cfg), RetentionBatch: cfg.Process.RetentionBatch})
-	loops.Go(func() { pollPublications(workerCtx, log, releases) })
-	loops.Go(func() { samplePublicationQueue(workerCtx, log, db, cfg.Workspace.ID, 30*time.Second) })
-	if err := startNotifications(workerCtx, log, cfg, db, loops, getenv); err != nil {
-		return fail("notifications", err)
-	}
 	if !pauseIntake {
 		loops.Go(func() { pollInvestigations(workerCtx, log, starter) })
 	}
 	log.Info("polling", "queue", queue, "rules", len(rules))
-	loops.Go(func() { enqueueReconciliation(workerCtx, log, releases, rulesetPolicyOf(cfg)) })
 
 	// From here /readyz pings the database and Temporal and returns no detail.
 	gate.set(workerReady(db, temporalClient))
@@ -415,21 +446,11 @@ func work(parent context.Context, log *slog.Logger, getenv func(string) string) 
 	return nil
 }
 
-// registerSources reconciles the source registry with the configuration,
-// registers the sync workflow and returns the incremental sync schedule for
-// the caller to reconcile. It returns no schedule when no source has an id:
-// such a source cannot be registered and is never authority.
-func registerSources(ctx context.Context, log *slog.Logger, w worker.Worker, queue string, cfg config.Config, db *postgres.DB, drift *discovery.Service, getenv func(string) string) (*client.ScheduleOptions, error) {
-	syncer := runtime.NewSyncer(cfg, db, getenv)
-	ids := syncer.SourceIDs()
-	if len(ids) == 0 {
-		return nil, nil
+// registerSources registers Temporal work for the reconciled source registry.
+func registerSources(w worker.Worker, queue string, cfg config.Config, syncer *sources.Syncer, drift *discovery.Service) *client.ScheduleOptions {
+	if len(syncer.SourceIDs()) == 0 {
+		return nil
 	}
-	reg, err := syncer.Reconcile(ctx, cfg.Sources)
-	if err != nil {
-		return nil, fmt.Errorf("reconcile sources: %w", err)
-	}
-	log.Info("sources", "registered", reg.Registered, "updated", reg.Updated, "retired", reg.Retired, "revoked", reg.Revoked)
 	w.RegisterWorkflow(workflows.SyncSourcesWorkflow)
 	w.RegisterActivity(&workflows.SourceActivities{Syncer: syncer, Drift: drift})
 	every := config.SourceDefaultPoll
@@ -439,7 +460,7 @@ func registerSources(ctx context.Context, log *slog.Logger, w worker.Worker, que
 		}
 	}
 	opts := workflows.SourcesSchedule(cfg.Workspace.ID, queue, every)
-	return &opts, nil
+	return &opts
 }
 
 // agenticFromConfig builds the bounded curator settings. A model provider is

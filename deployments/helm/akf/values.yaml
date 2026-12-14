@@ -251,6 +251,9 @@ worker:
   # schedules are created idempotently. Each replica adds maxConns database
   # connections and its own GitHub ruleset checks.
   replicaCount: 1
+  # Only opt in after replaying in-flight histories across the exact versions
+  # and checking policy/queue compatibility. The default prevents overlap.
+  allowRollingUpgrade: false
   # A release can hold three knowledge trees in memory (head, active base and
   # pull-request base), each up to AKF_FORGE_MAX_TREE_BYTES (512 MiB by
   # default), plus the search index build. The limit follows that

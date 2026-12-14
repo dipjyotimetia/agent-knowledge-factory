@@ -32,6 +32,8 @@ func CheckAddress(addr, token string) error {
 // process has nothing to check. The response never includes the error.
 type Health struct {
 	Ready func(ctx context.Context) error
+	// PublicationReady is optional. Only the worker exposes this probe.
+	PublicationReady func(ctx context.Context) error
 }
 
 // Handler serves /healthz, /readyz and the registry at /metrics. The token
@@ -67,20 +69,23 @@ func healthMux(health Health) *http.ServeMux {
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) {
 		writeStatus(w, http.StatusOK, map[string]string{"status": "ok", "version": buildinfo.Version})
 	})
-	mux.HandleFunc("GET /readyz", func(w http.ResponseWriter, req *http.Request) {
-		if health.Ready == nil {
-			writeStatus(w, http.StatusServiceUnavailable, map[string]string{"status": "not_ready"})
-			return
-		}
+	mux.HandleFunc("GET /readyz", readinessHandler(health.Ready))
+	if health.PublicationReady != nil {
+		mux.HandleFunc("GET /readyz/publication", readinessHandler(health.PublicationReady))
+	}
+	return mux
+}
+
+func readinessHandler(check func(context.Context) error) http.HandlerFunc {
+	return func(w http.ResponseWriter, req *http.Request) {
 		ctx, cancel := context.WithTimeout(req.Context(), 2*time.Second)
 		defer cancel()
-		if err := health.Ready(ctx); err != nil {
+		if check == nil || check(ctx) != nil {
 			writeStatus(w, http.StatusServiceUnavailable, map[string]string{"status": "not_ready"})
 			return
 		}
 		writeStatus(w, http.StatusOK, map[string]string{"status": "ready"})
-	})
-	return mux
+	}
 }
 
 func writeStatus(w http.ResponseWriter, status int, body map[string]string) {

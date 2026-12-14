@@ -14,6 +14,7 @@ import (
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/feedback"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/investigation"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/publication"
+	"github.com/dipjyotimetia/agent-knowledge-factory/internal/sources"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/workflows"
 	"github.com/stretchr/testify/mock"
 	"go.temporal.io/sdk/client"
@@ -79,8 +80,8 @@ func TestWorkerHelpers(t *testing.T) {
 	}
 	t.Cleanup(lazy.Close)
 	w := buildWorker(lazy, "q", config.DefaultWorkerStopTimeout)
-	if opts, err := registerSources(context.Background(), log, w, "q", config.Config{}, nil, nil, envOf(nil)); err != nil || opts != nil {
-		t.Fatal(opts, err)
+	if opts := registerSources(w, "q", config.Config{}, &sources.Syncer{}, nil); opts != nil {
+		t.Fatal(opts)
 	}
 
 	ready := workerReady(pingFunc(func(context.Context) error { return errors.New("down") }), c)

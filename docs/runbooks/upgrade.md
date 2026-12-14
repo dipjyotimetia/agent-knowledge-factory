@@ -62,3 +62,21 @@ These errors stop `kfactory init`, the migration Job and factoryd when it migrat
 - `workspace <id> already exists with knowledge repository "<owner/repo>" and root "<root>"; the configuration names ...`: only `kfactory init` (the upgrade Job) reports this, after the migrations and grants have run. `init` is idempotent: it creates the workspace row once and afterwards checks that `workspace.knowledge_owner`/`knowledge_repo` and `workspace.knowledge_root` in the config still match the stored row. They differ, so the config points this workspace at another knowledge repository or root. That is refused on purpose: published releases, pointers and receipts of the workspace belong to the stored repository. If the config change was a mistake, put the values back and upgrade again. If you really are moving to a different repository, treat it as a new workspace (a new `workspace_id`, a new deployment and a bootstrap from that repository) rather than editing the row.
 
 On an existing workspace `init` applies a changed `workspace.display_name`, and a changed `workspace.retention_days` when the config sets a non-zero value, and prints what it changed (for example `workspace <id> already initialized; updated retention_days 30 -> 90`). It never changes the knowledge repository, the root, the published pointer or the hold. A config without `display_name` resets the stored name to the workspace id.
+
+
+## Worker rollout with waiting reviews
+
+The Helm worker Deployment defaults to `Recreate`. The HTTP/MCP deployment
+still rolls normally. This avoids new/old pollers and background loops
+overlapping on a planned upgrade, at the cost of a short processing pause.
+Work remains in PostgreSQL and Temporal. It does **not** make incompatible
+Temporal workflow changes safe: replay histories from waiting and in-flight
+reviews on the next build first, and retain the old build for rollback.
+
+Before opting into `worker.allowRollingUpgrade=true`, qualify the exact old
+and new image/config pair on the same primary and workspace. With a review in
+flight, overlap both builds, redeliver a synthetic merge, and verify one
+publication receipt, no duplicate PR and continued hold/rollback/withdrawal
+enforcement. Re-run after any change to workflow commands or workspace
+policy. Otherwise keep the default; for non-Helm fleets, drain and confirm the
+old worker exited before starting its replacement.

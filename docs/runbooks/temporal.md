@@ -179,9 +179,10 @@ a pull request or wrote rows would run again.
 
 ### Deploy a new worker version
 
-- A rolling update is safe: Temporal moves tasks to the new pods. A stopping
-  worker finishes in-flight activities for `AKF_WORKER_STOP_TIMEOUT` (100s)
-  and is killed only after the grace period (chart: 150s).
+- Helm defaults to replacing the old worker before starting the new one.
+  Opt in to overlapping versions only after the [upgrade checks](upgrade.md#worker-rollout-with-waiting-reviews).
+  A stopping worker drains activities for `AKF_WORKER_STOP_TIMEOUT` (100s);
+  the chart gives it a 150s grace period.
 - Workflow code changes must stay replay-compatible with running executions:
   any changed step is guarded with `workflow.GetVersion`
   (`internal/workflows/CLAUDE.md`). Two version markers exist today:
@@ -196,10 +197,12 @@ a pull request or wrote rows would run again.
 
 - factoryd keeps serving; reviewer rejects fail until Temporal answers.
   Merges still queue releases.
-- A running worker turns not ready, and `AKFWorkerNotReady` fires after 15
-  minutes. Its publication loop keeps running, since it needs only
-  PostgreSQL and GitHub. A worker that starts during the outage runs no loop
-  until Temporal answers, so do not restart workers to "fix" an outage.
+- Worker `/readyz` fails and `AKFWorkerNotReady` fires after 15 minutes.
+  Publication starts on a cold worker once Postgres, branch rules and source
+  registry checks pass, and continues during an outage; check
+  `/readyz/publication` and the queue age independently. Temporal dial and
+  schedule setup retry until recovery or shutdown. Do not restart a worker
+  to clear a Temporal outage.
 - Once Temporal is back, running workflows continue where they were,
   schedules resume, and queued attempts are dispatched.
 
@@ -209,9 +212,8 @@ Point the worker at the new namespace and restart it. It recreates every
 schedule, and attempt dispatch starts queued attempts again from PostgreSQL.
 Attempts that were running in the lost namespace are ended by reconciliation
 and retried by the drain. Follow the order in
-[backup and restore](backup-restore.md): PostgreSQL first, then Temporal (or a
-fresh namespace), then factoryd, then the worker with `AKF_PAUSE_INTAKE=1`
-until checks pass.
+[backup and restore](backup-restore.md), including the isolated restore and
+safety checks before accepting traffic.
 
 ## Troubleshooting
 

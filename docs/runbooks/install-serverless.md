@@ -1,7 +1,7 @@
 # Run on a serverless container platform
 
 factoryd, the HTTP API and remote MCP, runs on serverless container platforms
-such as Google Cloud Run, Knative, AWS App Runner, Amazon ECS on Fargate and
+such as Google Cloud Run, Knative, Amazon ECS on Fargate and
 Azure Container Apps. The worker is a long-lived Temporal poller and does not
 fit request-driven scaling; run it where it stays up. Kubernetes with the Helm
 chart remains the reference install ([install on Kubernetes](install-kubernetes.md)).
@@ -15,7 +15,7 @@ CI checks the container contract below on every pull request
 | `factoryd` | Yes | Stateless. Scales on requests, including to zero if cold starts are acceptable. |
 | `kfactory init` | As a one-off job | Cloud Run Job, ECS run-task, Container Apps job. Run it before each new image version, as the chart's migration job does. |
 | `factory-worker` | Only always-on | It polls Temporal and runs background loops, so it needs CPU between requests and at least one instance. Suitable: an ECS/Fargate service, Container Apps with `minReplicas: 1`, Cloud Run with CPU always allocated, `min-instances: 1` and no request-based scale-down. Not suitable: App Runner, scale to zero. |
-| PostgreSQL 19 with pgvector, Temporal | Managed services | Cloud SQL / RDS / Azure Database for PostgreSQL; Temporal Cloud or your own cluster. |
+| PostgreSQL 19 with pgvector, Temporal | External dependencies | Qualify PostgreSQL 19/pgvector on the actual service and region; see below. Use Temporal Cloud or your own cluster. |
 
 ## Deployment profiles
 
@@ -77,11 +77,14 @@ are `/factory-worker` and `/kfactory` in the same image.
   the memory limit.
 - **Logs.** `AKF_LOG_FORMAT=json` writes one JSON object per line to stderr,
   which every platform collects.
-- **Shutdown.** On SIGTERM factoryd stops accepting connections and drains for
-  up to the longer of `AKF_HTTP_REQUEST_TIMEOUT` and the MCP request timeout,
-  plus 5s. Cloud Run allows 10s after SIGTERM: set
-  `AKF_HTTP_REQUEST_TIMEOUT=5s` there, or accept that a long request can be
-  cut. The worker drains for `AKF_WORKER_STOP_TIMEOUT` (100s) plus up to 20s;
+- **Shutdown.** For a host with a 10s SIGTERM grace period, set
+  `AKF_HTTP_SHUTDOWN_BUDGET=8s` (YAML: `http.shutdown_budget`). This caps the
+  combined HTTP/MCP drain at 6s, with up to 1s each for background joins and
+  telemetry flush. Requests exceeding the drain are canceled and connections
+  closed. Normal request deadlines are separate; use 5s HTTP and remote MCP
+  timeouts for the Cloud Run example so ordinary requests can finish during
+  most drains. Without the budget, the previous timeout-based drain is used.
+  The worker drains for `AKF_WORKER_STOP_TIMEOUT` (100s) plus up to 20s;
   lower it to fit the platform's stop timeout (ECS `stopTimeout` is at most
   120s).
 - **Temporal.** factoryd connects on first use and needs Temporal only for
@@ -164,6 +167,7 @@ AKF_DB_PREFLIGHT: "1"    # the default under a profile; shown for clarity
 AKF_LOG_FORMAT: json
 AKF_DB_MAX_CONNS: "3"
 AKF_HTTP_REQUEST_TIMEOUT: 5s
+AKF_HTTP_SHUTDOWN_BUDGET: 8s
 AKF_CONFIG_YAML: |
   workspace:
     workspace_id: acme
@@ -189,3 +193,46 @@ gcloud run deploy akf --image "$IMAGE" --port 8080 --max-instances 20 \
 
 `--port` sets `PORT`; Cloud Run's HTTP probes can target `/healthz` and
 `/readyz` directly.
+
+
+## Provider qualification
+
+Keep PostgreSQL 19, pgvector >= 0.8.7 and pg_trgm. This is a compute deployment
+map, not a claim that each provider's managed database meets that baseline.
+
+| Target | API | Worker, when enabled | Installer |
+| --- | --- | --- | --- |
+| Google Cloud | Cloud Run service | Cloud Run worker pool or always-on container | Cloud Run Job |
+| AWS | ECS/Fargate service (or ECS Express Mode) | Private ECS/Fargate service | One-off Fargate task |
+| Azure | Container Apps with HTTPS ingress | Private Container App, min replicas 1 | Manual Container Apps Job |
+
+Use a private approved database, separate secret-manager credentials for
+installer, runtime and operator, and verify the database's CA (for libpq TLS
+use `sslmode=verify-full` with the correct trust bundle). Qualify one provider
+at a time against a disposable workspace and pin the same image digest for
+all three commands. Record the following in [#112](https://github.com/dipjyotimetia/agent-knowledge-factory/issues/112)
+or the deployment's evidence record. Mark unrun cases **not tested**:
+
+1. Provider/region, image digest, engine and extension versions, network/TLS
+   and pooler mode, effective workload/DB roles. Run installer job twice,
+   verify runtime preflight, and prove the runtime role cannot migrate, use
+   operator controls or read a second workspace. Test real transaction pooling
+   when configured. Distinguish supplied DB from provider-managed DB.
+2. With a published synthetic release, record cold and warm HTTPS times.
+   From the actual client network, perform OAuth discovery, initialize remote
+   MCP and call a read tool. Verify issuer/audience rejection and token
+   rotation across replicas. Repeat with no Temporal and verify writes refuse
+   in the retrieval profile. A 200 from `/readyz` is not MCP evidence.
+3. While an MCP call is in flight, replace a revision on the provider.
+   Record whether the call finished or was intentionally cut at the drain,
+   request retries, and time from SIGTERM to container exit. Exercise max
+   replicas and verify the connection budget from actual DB metrics.
+4. In factory mode, cold-start a worker with Temporal unreachable, deliver a
+   signed synthetic merge twice, and verify one release becomes active.
+   Worker `/readyz/publication` should pass while `/readyz` fails. Restore
+   Temporal and verify one unfinished review resumes. Use liveness for
+   restarts; do not restart a healthy publishing worker based on the full
+   readiness probe alone.
+5. Run the [isolated restore drill](backup-restore.md#restore-procedure-also-the-quarterly-drill)
+   before qualifying a production workspace. A preview or unsupported hosted
+   database is not production-qualified even if ingress checks pass.

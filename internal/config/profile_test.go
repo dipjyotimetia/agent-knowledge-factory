@@ -77,3 +77,20 @@ func TestValidateProfile(t *testing.T) {
 		t.Fatalf("no profile: %v", err)
 	}
 }
+
+func TestRestoreInterlockBlocksAllServingProfiles(t *testing.T) {
+	for _, profile := range []string{"", ProfileRetrieval, ProfileFactory} {
+		for _, val := range []string{"1", "invalid"} {
+			cfg := Config{Profile: profile, Dev: true}
+			err := cfg.ValidateProfile(func(k string) string {
+				if k == "AKF_RESTORE_MODE" {
+					return val
+				}
+				return ""
+			})
+			if err == nil || !strings.Contains(err.Error(), "AKF_RESTORE_MODE") {
+				t.Fatalf("profile %q setting %q must refuse startup: %v", profile, val, err)
+			}
+		}
+	}
+}

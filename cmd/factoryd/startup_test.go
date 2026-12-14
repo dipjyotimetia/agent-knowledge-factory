@@ -49,3 +49,13 @@ func TestTimeoutsCoverTheLongestRequest(t *testing.T) {
 		t.Fatalf("no request timeout keeps WriteTimeout off: %+v", got)
 	}
 }
+
+func TestHostedShutdownBudgetIncludesRemoteMCPAndCleanup(t *testing.T) {
+	cfg := config.Config{HTTP: config.HTTP{RequestTimeout: 5 * time.Second, ShutdownBudget: 8 * time.Second}}
+	cfg.MCP.HTTP.Enabled = true // default MCP request timeout is 30 seconds
+	got := timeoutsFor(cfg)
+	join, flush := shutdownCleanup(cfg)
+	if got.Drain != 6*time.Second || got.Drain+join+flush != 8*time.Second || got.Write != 40*time.Second {
+		t.Fatalf("timeouts=%+v join=%v flush=%v", got, join, flush)
+	}
+}

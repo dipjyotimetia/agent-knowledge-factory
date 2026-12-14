@@ -13,6 +13,7 @@ import (
 	"net/http"
 	"os"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/api"
@@ -290,7 +291,8 @@ func serve(parent context.Context, log *slog.Logger, getenv func(string) string,
 	proc := cliutil.Start(parent)
 	defer proc.Stop()
 	ctx := proc.Context()
-	join := func() { proc.Join(log, loopStopTimeout) }
+	cleanupWait, flushWait := shutdownCleanup(cfg)
+	join := sync.OnceFunc(func() { proc.Join(log, cleanupWait) })
 	defer join()
 	stopOTEL, err := otelx.Start(ctx, "factoryd", getenv)
 	if err != nil {
@@ -298,7 +300,7 @@ func serve(parent context.Context, log *slog.Logger, getenv func(string) string,
 	}
 	defer func() {
 		// ctx is cancelled by now; the flush needs its own bounded deadline.
-		flushCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), otelFlushTimeout)
+		flushCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), flushWait)
 		defer cancel()
 		if err := stopOTEL(flushCtx); err != nil {
 			log.Warn("opentelemetry shutdown", "err", err)
@@ -574,10 +576,22 @@ func timeoutsFor(cfg config.Config) httpTimeouts {
 		longest = max(longest, cfg.MCP.HTTP.Timeout())
 	}
 	t := httpTimeouts{Read: cfg.HTTP.ReadTimeout, Drain: longest + drainSlack}
+	if cfg.HTTP.ShutdownBudget > 0 {
+		join, flush := shutdownCleanup(cfg)
+		t.Drain = min(t.Drain, cfg.HTTP.ShutdownBudget-join-flush)
+	}
 	if cfg.HTTP.RequestTimeout > 0 {
 		t.Write = longest + writeSlack
 	}
 	return t
+}
+
+// Short-grace hosts reserve time for background shutdown and telemetry.
+func shutdownCleanup(cfg config.Config) (join, flush time.Duration) {
+	if cfg.HTTP.ShutdownBudget > 0 {
+		return time.Second, time.Second
+	}
+	return loopStopTimeout, otelFlushTimeout
 }
 
 func newHTTPServer(addr string, handler http.Handler, t httpTimeouts) *http.Server {
@@ -600,6 +614,11 @@ func newHTTPServer(addr string, handler http.Handler, t httpTimeouts) *http.Serv
 // listener's error; a shutdown that misses its deadline is logged.
 func serveHTTP(ctx context.Context, log *slog.Logger, addr string, handler http.Handler, tlsCert, tlsKey string, t httpTimeouts) error {
 	server := newHTTPServer(addr, handler, t)
+	// Preserve request contexts during graceful drain. When the deadline
+	// expires, cancel and close them, including long-running MCP requests.
+	requests, abortRequests := context.WithCancel(context.WithoutCancel(ctx))
+	defer abortRequests()
+	server.BaseContext = func(net.Listener) context.Context { return requests }
 	shutdownDone := make(chan struct{})
 	stopWatch := make(chan struct{})
 	defer close(stopWatch)
@@ -616,6 +635,8 @@ func serveHTTP(ctx context.Context, log *slog.Logger, addr string, handler http.
 		defer cancel()
 		if err := server.Shutdown(shutdownCtx); err != nil {
 			log.Warn("http shutdown", "err", err)
+			abortRequests()
+			_ = server.Close()
 		}
 	}()
 	log.Info("listening", "addr", addr, "tls", tlsCert != "")

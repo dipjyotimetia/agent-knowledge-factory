@@ -507,10 +507,10 @@ func (r storeRecorder) Save(ctx context.Context, res ReplayResult) (ReplayResult
 	return stored, nil
 }
 
-// maxReservations bounds the model calls of one trial.
-const maxReservations = 2
+// MaxReservationsPerTrial bounds the model calls of one trial.
+const MaxReservationsPerTrial = 2
 
-// Reserve records one model call of a trial, within maxReservations.
+// Reserve records one model call of a trial, within MaxReservationsPerTrial.
 func (r storeRecorder) Reserve(ctx context.Context, k TrialKey, digest string) error {
 	return r.s.DB.WithWorkspace(ctx, r.s.Workspace, func(ctx context.Context, tx pgx.Tx) error {
 		if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended($1, 0))`, r.id+"/"+k.CaseID+"/"+k.Arm+"/"+strconv.Itoa(k.Trial)); err != nil {
@@ -521,7 +521,7 @@ func (r storeRecorder) Reserve(ctx context.Context, k TrialKey, digest string) e
 			r.s.Workspace, r.id, k.CaseID, k.Arm, k.Trial).Scan(&n); err != nil {
 			return err
 		}
-		if n >= maxReservations {
+		if n >= MaxReservationsPerTrial {
 			return errors.New("replay: the reservation budget of the trial is spent")
 		}
 		_, err := tx.Exec(ctx, `INSERT INTO execution_reservations(workspace_id,comparison_id,case_id,arm,trial,attempt,request_digest) VALUES($1,$2::uuid,$3,$4,$5,$6,$7)`,
