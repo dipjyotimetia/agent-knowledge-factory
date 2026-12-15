@@ -59,7 +59,13 @@ func (e Engine) spec() (index.EmbeddingSpec, string) {
 // an error instead. release is the release the lexical pool was read from: a
 // vector pool read from any other release is refused, so one answer never
 // mixes sections of two releases.
-func (e Engine) fuse(ctx context.Context, src Source, sq index.SectionQuery, query, session string, release index.ReleaseInfo, lexical []section) ([]section, []string, error) {
+// vectorTrace receives the vector pool of a traced rank: the sections kept
+// for fusion and those cut by VectorMinCosine.
+type vectorTrace struct {
+	kept, cut []section
+}
+
+func (e Engine) fuse(ctx context.Context, src Source, sq index.SectionQuery, query, session string, release index.ReleaseInfo, lexical []section, trace *vectorTrace) ([]section, []string, error) {
 	cfg := e.config()
 	unavailable := func(reason string) ([]section, []string, error) {
 		if cfg.VectorStrict {
@@ -114,6 +120,9 @@ func (e Engine) fuse(ctx context.Context, src Source, sq index.SectionQuery, que
 		// of a section that already passed the visibility statement.
 		cos := h.Cosine
 		if cos < cfg.VectorMinCosine {
+			if trace != nil {
+				trace.cut = append(trace.cut, section{hit: h.SectionHit, vec: cos})
+			}
 			continue
 		}
 		vector = append(vector, section{hit: h.SectionHit, score: round6(cos), vec: cos})
@@ -121,6 +130,9 @@ func (e Engine) fuse(ctx context.Context, src Source, sq index.SectionQuery, que
 	slices.SortStableFunc(vector, compareSections)
 	if len(vector) > cfg.Pool {
 		vector = vector[:cfg.Pool]
+	}
+	if trace != nil {
+		trace.kept = vector
 	}
 	fused := map[key]*section{}
 	add := func(list []section) {

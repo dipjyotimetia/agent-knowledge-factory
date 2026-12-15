@@ -55,6 +55,12 @@ type ranking struct {
 	conflicts []index.Conflict
 	saturated bool
 	query     index.SectionQuery
+	// The fields below are filled only for a traced rank (Explain): the
+	// whole pool as read, and the vector pool before and after its cut.
+	pool      []index.SectionHit
+	vectorRan bool
+	vector    []section
+	vectorCut []section
 }
 
 func round6(v float64) float64 { return math.Round(v*1e6) / 1e6 }
@@ -62,10 +68,7 @@ func round6(v float64) float64 { return math.Round(v*1e6) / 1e6 }
 // lexicalScore combines a section's features. Raw database ranks are inputs to
 // this sum and are never returned to a caller.
 func (c Config) lexicalScore(h index.SectionHit, syms []string, task string, now func() time.Time) (score float64, eligible bool) {
-	coverage := 0.0
-	if h.TermsTotal > 0 {
-		coverage = float64(h.TermsMatched) / float64(h.TermsTotal)
-	}
+	coverage := c.coverage(h)
 	exact := symbolMatches(h.Text+" "+h.HeadingPath+" "+h.Title, syms)
 	switch {
 	case exact > 0:
@@ -93,6 +96,14 @@ func (c Config) lexicalScore(h index.SectionHit, syms []string, task string, now
 		score += w.Authority * authority(h.TrustTier)
 	}
 	return round6(score), true
+}
+
+// coverage is the share of the query's terms the section's item holds.
+func (c Config) coverage(h index.SectionHit) float64 {
+	if h.TermsTotal == 0 {
+		return 0
+	}
+	return float64(h.TermsMatched) / float64(h.TermsTotal)
 }
 
 // freshness is 1/(1+days/90) since the newest human review, and 0 when no
@@ -155,6 +166,8 @@ type rankRequest struct {
 	Domain  string
 	Task    string
 	Session string
+	// trace keeps the pool and the vector lists on the ranking, for Explain.
+	trace bool
 }
 
 // rank is the shared ranking of Search and Context. The same code runs for a
@@ -175,6 +188,9 @@ func (e Engine) rank(ctx context.Context, src Source, req rankRequest) (ranking,
 		return ranking{}, err
 	}
 	out := ranking{release: pool.Release, mode: ModeSections, conflicts: pool.Conflicts, saturated: pool.Saturated, query: sq}
+	if req.trace {
+		out.pool = pool.Hits
+	}
 	lexical := make([]section, 0, len(pool.Hits))
 	for _, h := range pool.Hits {
 		if score, ok := cfg.lexicalScore(h, syms, task, e.Now); ok {
@@ -193,9 +209,16 @@ func (e Engine) rank(ctx context.Context, src Source, req rankRequest) (ranking,
 	if cfg.Mode != ModeVector && cfg.Mode != ModeHybridRRF {
 		return out, nil
 	}
-	fused, warnings, err := e.fuse(ctx, src, sq, query, session, pool.Release, lexical)
+	var vt *vectorTrace
+	if req.trace {
+		vt = &vectorTrace{}
+	}
+	fused, warnings, err := e.fuse(ctx, src, sq, query, session, pool.Release, lexical, vt)
 	if err != nil {
 		return ranking{}, err
+	}
+	if vt != nil {
+		out.vectorRan, out.vector, out.vectorCut = fused != nil, vt.kept, vt.cut
 	}
 	out.warnings = append(out.warnings, warnings...)
 	if fused != nil {
