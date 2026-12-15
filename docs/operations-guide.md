@@ -323,6 +323,7 @@ Process environment overrides the YAML file passed with `-config`, `--config`, o
 | `SEARCH_MIN_COVERAGE` | Share of a query's words a section must match to be returned (0 to 1) | `0.5` | `0.6` |
 | `SEARCH_TEXT_SEARCH_CONFIG` | PostgreSQL text-search configuration (`retrieval.text_search_config`). Must be a `pg_catalog` configuration on the allowlist | `english` | `simple` |
 | `SEARCH_FRESHNESS_WEIGHT`, `SEARCH_AUTHORITY_WEIGHT` | Section-ranking weights, 0 to 10. See [Retrieval](runbooks/retrieval.md) | `0` | `0.5` |
+| `SEARCH_COVERAGE_WEIGHTING` | `rarity` weighs query terms by inverse section frequency. See [Retrieval](runbooks/retrieval.md#rarity-weighted-coverage) | empty (uniform) | `rarity` |
 | `SEARCH_VECTOR_STRICT` | `1` makes an unavailable vector path a 503 `vector_unavailable` instead of a labelled fallback | unset | `1` |
 | `AKF_TEST_ADMIN_DSN` | Installer DSN for `make test` only | local socket `postgres:///akf?host=/var/run/postgresql&sslmode=disable` | the CI Postgres 19 URL |
 | `AKF_TEST_APP_DSN` | API-role DSN for tests | `postgres://akf_app:akf@127.0.0.1:5432/akf?sslmode=disable` | set only if the test role differs |
@@ -412,6 +413,7 @@ File: path in `AKF_CONFIG`. Sample: `examples/banking/config.yaml`.
 | `sources[].max_requests`, `max_bytes`, `max_changes` | Per-run request budget (ceiling 2000), per-body cap (ceiling 2 MiB) and changes per run (ceiling 5000) | 200, 1 MiB, 500 |
 | `sources[].overlap_seconds` | Slack re-read window before the high-water mark | 300 |
 | `learning.drift_creates_gap` | Send eligible source-drift candidates through the candidate-to-gap outbox. Needs `learning.discovery_enabled` | `false` |
+| `learning.drift_relevance` | Compare a source change with each citing item; a format-only or unrelated change makes no drift candidate for it. See [Sources](runbooks/sources.md#drift) | `false` |
 | `curation.rules` | Named deterministic extractors. Only `movement-dedupe-key` exists. No rule is enabled by default (changed in KF-28) | none |
 | `curation.extractors[]` | Inline extractor: `id`, `evidence_pattern`, `knowledge_pattern` (each needs one capture group), optional `evidence_path_suffix`, `schema_path_suffix`, `skill_slug`, `skill_description` | none |
 | `curation.max_model_calls` | Model calls per attempt, retries included. Hard maximum 16 | 10 when unset or not positive |
