@@ -35,6 +35,7 @@ Read **Changed** before upgrading a pre-release installation: several changes re
 
 ### Fixed
 
+- Worker schedules: the worker now updates an existing Temporal schedule when its workflow arguments or overlap policy differ from the configuration, not only its interval or task queue. Before, a changed `embeddings.batch_size` never reached the re-embed schedule, whose arguments carry it.
 - The worker starts PostgreSQL publication before connecting to Temporal. The new `/readyz/publication` probe is independent of curation readiness, and the full factory retries Temporal startup without interrupting publication.
 - Short-grace hosting can bound HTTP and remote MCP shutdown with `AKF_HTTP_SHUTDOWN_BUDGET`. Restore procedures keep serving binaries offline with `AKF_RESTORE_MODE=1` until post-backup safety actions are replayed.
 
