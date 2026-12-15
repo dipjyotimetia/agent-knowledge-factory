@@ -38,6 +38,12 @@ func (s *recordingStarter) StartInvestigation(_ context.Context, gapID string) e
 // owns them.
 func (r *rig) release(items map[string][]string) string {
 	r.t.Helper()
+	return r.releaseWithBodies(items, nil)
+}
+
+// releaseWithBodies is release with an item body per URI ("b" when absent).
+func (r *rig) releaseWithBodies(items map[string][]string, bodies map[string]string) string {
+	r.t.Helper()
 	ctx := context.Background()
 	release, receipt, key := uuid.NewString(), uuid.NewString(), sha(0x5e1)
 	if err := r.admin.WithWorkspace(ctx, r.ws, func(ctx context.Context, tx pgx.Tx) error {
@@ -61,8 +67,12 @@ func (r *rig) release(items map[string][]string) string {
 				return err
 			}
 			meta := string(raw)
+			body := "b"
+			if b, ok := bodies[uri]; ok {
+				body = b
+			}
 			if _, err := tx.Exec(ctx, `INSERT INTO knowledge_items(id,workspace_id,uri,item_type,title,body,git_sha,path,status,trust_tier,metadata,approved)
-				VALUES($1,$2,$3,'concept','t','b',$4,$6,'stable','verified',$5::jsonb,true)`, uuid.NewString(), r.ws, uri, key, meta, path.Base(uri)+".md"); err != nil {
+				VALUES($1,$2,$3,'concept','t',$7,$4,$6,'stable','verified',$5::jsonb,true)`, uuid.NewString(), r.ws, uri, key, meta, path.Base(uri)+".md", body); err != nil {
 				return err
 			}
 		}
@@ -289,5 +299,98 @@ func Test31EWithdrawnItemsAreHiddenFromTheCurator(t *testing.T) {
 	got, err := store.WithdrawnPaths(t.Context(), release)
 	if err != nil || len(got) != 1 || got[0] != "a.md" {
 		t.Fatalf("after the object was revoked: %v %v", got, err)
+	}
+}
+
+// With learning.drift_relevance on, a change of a cited file makes a drift
+// candidate only for the items its changed lines bear on. An unrelated edit
+// and a format-only edit are counted and make none. With it off, every item
+// that cites the file is a candidate, as before.
+func TestDriftRelevanceSkipsUnrelatedEdits(t *testing.T) {
+	a, b := sha(0xa1), sha(0xb2)
+	v1 := "retention_days: 14\nfooter_note: maintained by the platform guild\n"
+	v2 := "retention_days: 14\nfooter_note: maintained by the reliability guild\n"
+	v3 := "retention_days: 30\nfooter_note: maintained by the reliability guild\n"
+	run := func(t *testing.T, relevance bool) (first, second discovery.DriftResult) {
+		r := newRig(t)
+		f := newFakeGitHub(t)
+		c := sha(0xc3)
+		f.commit(a, map[string]string{"docs/cfg.yaml": v1})
+		f.commit(b, map[string]string{"docs/cfg.yaml": v2})
+		f.commit(c, map[string]string{"docs/cfg.yaml": v3})
+		f.point("main", a)
+		s := r.syncer([]config.Source{trackedGitHub(f, "kb")})
+		mustSync(t, s, "kb")
+		res := "https://github.com/acme/docs/blob/" + a + "/docs/cfg.yaml"
+		r.releaseWithBodies(map[string][]string{"kb://synthetic/retention": {res}, "kb://synthetic/owners": {res}},
+			map[string]string{
+				"kb://synthetic/retention": "Outbox rows are kept for retention_days days.",
+				"kb://synthetic/owners":    "The guild that maintains the reliability tooling owns this file.",
+			})
+		svc := discovery.New(r.app, r.ws, config.Learning{DiscoveryEnabled: true, DriftRelevance: relevance})
+		svc.Clock = r.clock
+		if _, err := svc.ScanDrift(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		// Change 1: only the footer, which the owners page is about.
+		f.point("main", b)
+		mustSync(t, s, "kb")
+		first, err := svc.ScanDrift(t.Context())
+		if err != nil {
+			t.Fatal(err)
+		}
+		// Change 2: the retention value, which the retention page names.
+		f.point("main", c)
+		mustSync(t, s, "kb")
+		second, err = svc.ScanDrift(t.Context())
+		if err != nil {
+			t.Fatal(err)
+		}
+		return first, second
+	}
+	t.Run("on", func(t *testing.T) {
+		first, second := run(t, true)
+		if first.CandidatesCreated != 1 || first.Unrelated != 1 {
+			t.Fatalf("footer change: %+v", first)
+		}
+		if second.CandidatesCreated != 1 || second.Unrelated != 1 {
+			t.Fatalf("retention change: %+v", second)
+		}
+	})
+	t.Run("off", func(t *testing.T) {
+		first, second := run(t, false)
+		if first.CandidatesCreated != 2 || first.Unrelated != 0 || second.Unrelated != 0 {
+			t.Fatalf("object-level drift changed: %+v %+v", first, second)
+		}
+	})
+}
+
+// A change whose previous content is no longer held is relevant to every item
+// that cites the object: the check never rules out what it cannot read.
+func TestDriftRelevanceWithoutThePreviousContentIsRelevant(t *testing.T) {
+	r := newRig(t)
+	f := newFakeGitHub(t)
+	a, b := sha(0xa1), sha(0xb2)
+	f.commit(a, map[string]string{"docs/cfg.yaml": "footer_note: v1\n"})
+	f.commit(b, map[string]string{"docs/cfg.yaml": "footer_note: v2\n"})
+	f.point("main", a)
+	s := r.syncer([]config.Source{trackedGitHub(f, "kb")})
+	mustSync(t, s, "kb")
+	r.releaseWithBodies(map[string][]string{"kb://synthetic/x": {"https://github.com/acme/docs/blob/" + a + "/docs/cfg.yaml"}},
+		map[string]string{"kb://synthetic/x": "Nothing in common."})
+	svc := discovery.New(r.app, r.ws, config.Learning{DiscoveryEnabled: true, DriftRelevance: true})
+	svc.Clock = r.clock
+	if _, err := svc.ScanDrift(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	f.point("main", b)
+	mustSync(t, s, "kb")
+	r.tx(func(ctx context.Context, tx pgx.Tx) error {
+		_, err := tx.Exec(ctx, `DELETE FROM source_snapshots WHERE workspace_id=$1 AND content LIKE '%v1%'`, r.ws)
+		return err
+	})
+	res, err := svc.ScanDrift(t.Context())
+	if err != nil || res.CandidatesCreated != 1 || res.Unrelated != 0 {
+		t.Fatalf("unreadable previous content: %+v %v", res, err)
 	}
 }

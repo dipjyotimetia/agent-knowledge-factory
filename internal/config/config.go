@@ -757,6 +757,11 @@ type Learning struct {
 	// drift candidate is then a visible hypothesis that no one acts on
 	// automatically.
 	DriftCreatesGap bool `yaml:"drift_creates_gap"`
+	// DriftRelevance compares a source change with each item that cites the
+	// object: a change that only reformats it, or whose changed lines share
+	// no distinctive token with the item, makes no drift candidate for that
+	// item. Off by default. Anything the check cannot read stays relevant.
+	DriftRelevance bool `yaml:"drift_relevance"`
 }
 
 // Learning defaults and hard ceilings.

@@ -30,9 +30,14 @@ const (
 
 // DriftResult reports one ScanDrift call. It carries counts only.
 type DriftResult struct {
-	ChangesRead       int
-	Skipped           int
-	Unlinked          int
+	ChangesRead int
+	Skipped     int
+	Unlinked    int
+	// Unrelated counts the (change, item) pairs the relevance check
+	// (learning.drift_relevance) found could not bear on the item: a
+	// format-only change or one whose changed lines share no distinctive
+	// token with it. They make no candidate.
+	Unrelated         int
 	CandidatesTouched int
 	CandidatesCreated int
 	BecameEligible    int
@@ -123,7 +128,24 @@ func (s *Service) ScanDrift(ctx context.Context) (DriftResult, error) {
 				res.Unlinked++
 				continue
 			}
+			var prev, cur string
+			var readable bool
+			if s.Settings.DriftRelevance && c.kind == "upsert" {
+				if prev, cur, readable, err = changeTexts(ctx, tx, s.WorkspaceID, c); err != nil {
+					return err
+				}
+			}
 			for _, uri := range uris {
+				if readable {
+					text, ok, err := itemText(ctx, tx, s.WorkspaceID, sha, uri)
+					if err != nil {
+						return err
+					}
+					if ok && ChangeRelevance(prev, cur, text) != RelevanceTouches {
+						res.Unrelated++
+						continue
+					}
+				}
 				sig := driftSignal(c, uri, sha, now)
 				g := learning.GroupBySignature([]learning.Signal{sig})[0]
 				out, err := s.applyGroup(ctx, tx, g, now)
@@ -161,6 +183,54 @@ func (s *Service) ScanDrift(ctx context.Context) (DriftResult, error) {
 		return DriftResult{}, fmt.Errorf("scan drift: %w", err) // rolled back: nothing changed
 	}
 	return res, nil
+}
+
+// changeTexts reads the previous and the current content of a changed object
+// from its snapshots, by digest. ok is false when either is not held (expired,
+// purged by a revocation, never fetched) or is past MaxRelevanceBytes: the
+// change is then relevant to every item that cites the object.
+func changeTexts(ctx context.Context, tx pgx.Tx, workspace string, c driftChange) (previous, current string, ok bool, err error) {
+	read := func(digest string) (string, bool, error) {
+		if digest == "" {
+			return "", false, nil
+		}
+		var text string
+		var size int
+		err := tx.QueryRow(ctx, `SELECT octet_length(content), CASE WHEN octet_length(content) <= $5 THEN content ELSE '' END
+			FROM source_snapshots WHERE workspace_id=$1 AND source_id=$2 AND location=$3 AND digest=$4 AND content <> ''
+			ORDER BY observed_at DESC LIMIT 1`, workspace, c.source, c.location, digest, MaxRelevanceBytes).Scan(&size, &text)
+		switch {
+		case errors.Is(err, pgx.ErrNoRows):
+			return "", false, nil
+		case err != nil:
+			return "", false, fmt.Errorf("read snapshot for drift relevance: %w", err)
+		}
+		return text, size <= MaxRelevanceBytes, nil
+	}
+	previous, okPrev, err := read(c.prevDigest)
+	if err != nil || !okPrev {
+		return "", "", false, err
+	}
+	current, okCur, err := read(c.digest)
+	if err != nil || !okCur {
+		return "", "", false, err
+	}
+	return previous, current, true, nil
+}
+
+// itemText is the title, description, aliases and body of an item of the
+// active release, the text a change is compared with.
+func itemText(ctx context.Context, tx pgx.Tx, workspace, sha, uri string) (string, bool, error) {
+	var text string
+	err := tx.QueryRow(ctx, `SELECT title || E'\n' || description || E'\n' || coalesce(metadata->>'aliases','') || E'\n' || body
+		FROM knowledge_items WHERE workspace_id=$1 AND git_sha=$2 AND uri=$3 AND octet_length(body) <= $4`, workspace, sha, uri, MaxRelevanceBytes).Scan(&text)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return "", false, nil
+	}
+	if err != nil {
+		return "", false, fmt.Errorf("read item for drift relevance: %w", err)
+	}
+	return text, true, nil
 }
 
 func affectedItems(ctx context.Context, tx pgx.Tx, workspace, releaseID, source, location string) ([]string, error) {
