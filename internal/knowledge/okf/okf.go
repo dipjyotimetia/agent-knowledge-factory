@@ -13,6 +13,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
 
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/knowledge/frontmatter"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/knowledge/sections"
@@ -108,16 +109,21 @@ type Concept struct {
 	StaleAfter     time.Time
 	StaleMalformed bool
 	Tags           []string
-	Resource       string
-	Sources        []Source
-	Headings       []string
-	Links          []Link
-	Extensions     map[string]any
-	Generated      *ActorEvent
-	Verified       []ActorEvent
-	Runtime        string
-	Attestable     bool
-	AttesterPath   string
+	// Aliases are other names of the concept (x-akf-aliases): acronyms,
+	// codenames and former names a reader may search for. They are indexed
+	// with the title, so a query that names the concept by an alias finds it
+	// without a word in common with the title.
+	Aliases      []string
+	Resource     string
+	Sources      []Source
+	Headings     []string
+	Links        []Link
+	Extensions   map[string]any
+	Generated    *ActorEvent
+	Verified     []ActorEvent
+	Runtime      string
+	Attestable   bool
+	AttesterPath string
 }
 
 // Link is a Markdown link resolved against the bundle.
@@ -356,6 +362,7 @@ func (b *Bundle) readConcept(rel, path string, raw []byte, now time.Time) {
 	applyLifecycle(&concept, meta, rel, &b.Diagnostics)
 	applyTrust(&concept, meta, rel, &b.Diagnostics)
 	applySources(&concept, meta, rel, &b.Diagnostics)
+	applyAliases(&concept, meta, rel, &b.Diagnostics)
 	applyStale(&concept, meta, rel, now, &b.Diagnostics)
 	if concept.Type == "Attested Computation" {
 		applyAttestation(&concept, meta, rel, &b.Diagnostics)
@@ -455,6 +462,53 @@ func trustTier(generated *ActorEvent, verified []ActorEvent) string {
 	default:
 		return "unverified"
 	}
+}
+
+// AliasesKey is the frontmatter key of a concept's aliases.
+const AliasesKey = "x-akf-aliases"
+
+// Alias bounds. They keep one concept from claiming an unbounded share of
+// the title weight of the index.
+const (
+	MaxAliases     = 16
+	MaxAliasLength = 80
+)
+
+// applyAliases reads x-akf-aliases: a list of short names. A value that is
+// not a list of plain strings within the bounds is an error, so an alias is
+// never indexed half-read. Duplicates (case-insensitive) and an alias equal
+// to the title are dropped.
+func applyAliases(c *Concept, meta map[string]any, rel string, diags *[]Diagnostic) {
+	raw, ok := meta[AliasesKey]
+	if !ok || isEmpty(raw) {
+		return
+	}
+	list, ok := raw.([]any)
+	if !ok {
+		*diags = append(*diags, Diagnostic{Path: rel, Severity: SeverityError, Message: AliasesKey + " must be a list of strings"})
+		return
+	}
+	if len(list) > MaxAliases {
+		*diags = append(*diags, Diagnostic{Path: rel, Severity: SeverityError, Message: fmt.Sprintf("%s has more than %d entries", AliasesKey, MaxAliases)})
+		return
+	}
+	seen := map[string]bool{strings.ToLower(strings.TrimSpace(c.Title)): true}
+	var out []string
+	for _, item := range list {
+		alias, ok := item.(string)
+		alias = strings.TrimSpace(alias)
+		if !ok || alias == "" || len(alias) > MaxAliasLength || strings.ContainsFunc(alias, unicode.IsControl) {
+			*diags = append(*diags, Diagnostic{Path: rel, Severity: SeverityError, Message: fmt.Sprintf("%s entries must be non-empty single-line strings of at most %d bytes", AliasesKey, MaxAliasLength)})
+			return
+		}
+		key := strings.ToLower(alias)
+		if seen[key] {
+			continue
+		}
+		seen[key] = true
+		out = append(out, alias)
+	}
+	c.Aliases = out
 }
 
 func applySources(c *Concept, meta map[string]any, rel string, diags *[]Diagnostic) {

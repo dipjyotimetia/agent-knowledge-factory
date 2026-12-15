@@ -113,7 +113,10 @@ type Document struct {
 	Stale       bool
 	Warnings    []string
 	Headings    string
-	Metadata    map[string]any
+	// Aliases are the item's other names (okf.Concept.Aliases). They are
+	// indexed with the title's weight and stored in metadata.aliases.
+	Aliases  []string
+	Metadata map[string]any
 	// LastReviewed is the newest human verification. Nil when none is recorded;
 	// it is never the indexing time.
 	LastReviewed *time.Time
@@ -151,6 +154,9 @@ type Hit struct {
 	// (KF-32). It is absent for every other item. It describes access: it holds no rows and
 	// grants no permission.
 	DataAccess *dataaccess.View `json:"data_access,omitempty"`
+	// Aliases are the item's other names, used by the ranker for exact name
+	// matches. They are not part of the result shape.
+	Aliases []string `json:"-"`
 }
 
 // Item is a full published document.
@@ -411,12 +417,13 @@ func (s *Service) insertDocs(ctx context.Context, tx pgx.Tx, workspaceID, sha st
 				)
 				SELECT id, workspace_id,
 				       setweight(to_tsvector($2::regconfig, coalesce(title, '')), 'A')
+				       || setweight(to_tsvector($2::regconfig, $3::text), 'A')
 				       || setweight(to_tsvector($2::regconfig, coalesce(description, '')), 'B')
 				       || setweight(to_tsvector($2::regconfig, coalesce(headings, '')), 'B')
 				       || setweight(to_tsvector($2::regconfig, coalesce(body, '')), 'D'),
 				       approved, git_sha, status, superseded_by
 				FROM knowledge_items WHERE id = $1
-			`, id, s.tsConfig()); err != nil {
+			`, id, s.tsConfig(), aliasText(doc.Aliases)); err != nil {
 			return fmt.Errorf("search index %s: %w", doc.URI, err)
 		}
 		if err := insertSections(ctx, tx, workspaceID, id, doc, s.SectionBytes, s.tsConfig()); err != nil {
@@ -721,6 +728,9 @@ func documents(bundle *okf.Bundle, loaded []*skills.Skill, now time.Time, pol da
 			sources = append(sources, src.Resource)
 		}
 		meta["sources"] = sources
+		if len(concept.Aliases) > 0 {
+			meta["aliases"] = concept.Aliases
+		}
 		if !concept.StaleAfter.IsZero() {
 			meta["stale_after"] = concept.StaleAfter.UTC().Format(time.RFC3339Nano)
 		}
@@ -773,6 +783,7 @@ func documents(bundle *okf.Bundle, loaded []*skills.Skill, now time.Time, pol da
 			Stale:        concept.StaleMalformed,
 			Warnings:     warnings,
 			Headings:     headings,
+			Aliases:      concept.Aliases,
 			Metadata:     meta,
 			LastReviewed: lifecycle.LastHumanReview(concept),
 		})
@@ -808,12 +819,18 @@ func documents(bundle *okf.Bundle, loaded []*skills.Skill, now time.Time, pol da
 	return docs
 }
 
-func sourceRefs(meta []byte) []string {
+func sourceRefs(meta []byte) []string { return metaStrings(meta, "sources") }
+
+// metaAliases is the stored aliases of an item.
+func metaAliases(meta []byte) []string { return metaStrings(meta, "aliases") }
+
+// metaStrings reads a list of strings from stored metadata.
+func metaStrings(meta []byte, key string) []string {
 	var decoded map[string]any
 	if err := json.Unmarshal(meta, &decoded); err != nil {
 		return nil
 	}
-	raw, _ := decoded["sources"].([]any)
+	raw, _ := decoded[key].([]any)
 	var out []string
 	for _, item := range raw {
 		if s, ok := item.(string); ok {
@@ -934,3 +951,7 @@ func removeString(list []string, drop string) []string {
 	}
 	return out
 }
+
+// aliasText is the text an item's aliases are indexed as: one line each, so
+// no alias runs into the next as a phrase.
+func aliasText(aliases []string) string { return strings.Join(aliases, "\n") }

@@ -90,7 +90,7 @@ func (e Engine) expand(ctx context.Context, src Source, a *assembler, r ranking,
 		if best <= 0 {
 			continue
 		}
-		lex, _ := cfg.lexicalScore(h, syms, req.TaskKind, e.Now)
+		lex, _ := cfg.lexicalScore(h, syms, req.TaskKind, e.Now, nil)
 		list = append(list, related{hit: h, score: round6(g.Weight*best + lex), via: path})
 	}
 	slices.SortStableFunc(list, func(x, y related) int {

@@ -71,6 +71,9 @@ type Settings struct {
 	// ActorFloor is a per-kind minimum of distinct actors that applies even
 	// when MinActors is lower (ADR 0025: human-flag needs two).
 	ActorFloor map[learning.Kind]int
+	// DriftRelevance checks a source change against each item that cites the
+	// object before it makes that item a drift candidate (relevance.go).
+	DriftRelevance bool
 }
 
 // SettingsFrom applies configuration over the documented defaults. Quotas can
@@ -81,6 +84,7 @@ func SettingsFrom(cfg config.Learning, kinds map[learning.Kind]learning.KindSpec
 		Enabled: cfg.DiscoveryEnabled, Interval: interval, Window: window, Grace: grace,
 		Thresholds: map[learning.Kind]int{}, MinActors: max(cfg.MinDistinctActors, 1),
 		MaxCandidates: config.LearningMaxCandidatesPerScan, MaxNewGaps: config.LearningMaxNewGapsPerDay,
+		DriftRelevance: cfg.DriftRelevance,
 	}
 	st.KindWindows, st.KindPerDay, st.ActorsOptional = map[learning.Kind]time.Duration{}, map[learning.Kind]int{}, map[learning.Kind]bool{}
 	st.ActorFloor = map[learning.Kind]int{}

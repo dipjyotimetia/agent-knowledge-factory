@@ -8,6 +8,12 @@ Read **Changed** before upgrading a pre-release installation: several changes re
 
 ### Added
 
+- `kfactory explain QUERY --target URI` says why one item does or does not come back for a query (`returned`, `below-limit`, `not-eligible`, `not-in-pool`, `not-visible`), with the section coverage, matched terms, vector rank and cosine, and the items just above it. Read-only; it records nothing in the query log. See [retrieval](docs/runbooks/retrieval.md).
+- `SEARCH_COVERAGE_WEIGHTING=rarity` (default off) weighs section coverage by term rarity in the visible corpus. An item eligible under uniform coverage stays eligible. No held-out gain on the banking set, so it stays off; it is in the ranking digest only when set.
+- `x-akf-aliases` frontmatter (at most 16, 80 characters each): other names for a concept, indexed with the title's weight and matched as a name. Invalid aliases fail the release gate.
+- `learning.drift_relevance` (default off): a source change whose changed lines share no distinctive term with a citing item, or that only reformats, raises no drift candidate for it. When either text cannot be read, the change still counts.
+- `kfactory eval harvest`: candidate benchmark cases from the workspace's redacted query log and its `knowledge.used` links, with redacted queries withheld and misses listed for labelling. It writes a file for review and changes nothing.
+- `kfactory knowledge probe-contradictions`: an advisory model check of item pairs that come back together, with cached verdicts (`011_contradiction_verdicts.sql`, additive, RLS) and Wilson intervals. It needs the curator model enabled with data transfer allowed, and it gates nothing.
 - Temporal SDK metrics and tracing: factoryd and the worker send the Temporal SDK's `temporal_*` metrics (task-queue latency, workflow task failures, activity outcomes) and workflow/activity spans to the OTLP export, when `OTEL_EXPORTER_OTLP_ENDPOINT` is set. Only the W3C trace context is propagated in Temporal headers.
 - Claude provider for the curator (ADR 0026): `curation.model.provider: anthropic` uses the Claude Messages API through the official Go SDK, with `curation.model.effort` (`low` to `max`, default `high`) and prompt caching of the system prompt and the stable transcript. Same egress, secret and personal-data checks as the Chat Completions adapter; the SDK's environment defaults and retries are off. `provider` defaults to `openai`, so existing configurations are unchanged.
 - Curator batched reads and environment problems (ADR 0026): a model reply may carry up to four non-terminal actions under `actions`, each run, charged and recorded as its own step. `abstain` accepts `environment-problem` with a fixed `problem` (`evidence-unreadable`, `evidence-truncated`, `source-missing`, `tool-failure`, `context-inconsistent`); the gap returns to `triaged` and is not retried automatically.
@@ -42,6 +48,7 @@ Read **Changed** before upgrading a pre-release installation: several changes re
 
 ### Changed
 
+- `RankingVersion` is `kf34-sections-v2` (was `-v1`) because aliases and rarity weighting can change ranking. With neither in use every context bundle is byte-identical apart from `ranking_version`; receipts and cached comparisons bound to the old version see a new one.
 - Helm worker updates avoid overlapping versions by default; workloads that qualified the exact version pair can opt back into a rolling upgrade.
 - Advisory `kfactory eval replay --held-out-only` pins the selected cases to a distinct dataset digest. Live held-out runs require a worst-case model-call cap. The deterministic release gate is unchanged.
 

@@ -73,6 +73,10 @@ type SectionQuery struct {
 	// QueryVector is set by the vector fusion path. When its length is
 	// ANNDimension the nearest neighbours are read from the pgvector index.
 	QueryVector []float32
+	// TermStats asks a match read for the section frequency of each of Terms
+	// over every section the read may see (SectionPool.TermSections). It
+	// costs one more read of the release's sections.
+	TermStats bool
 }
 
 // SectionHit is one section of one served item, with the lexical features the
@@ -100,6 +104,10 @@ type SectionHit struct {
 	// SectionMatched counts query terms found in the section itself, not only
 	// in the item's title.
 	SectionMatched int
+	// MatchedTerms are the 0-based indexes into SectionQuery.Terms of the
+	// terms the section's match document holds, in order. Their count is
+	// TermsMatched.
+	MatchedTerms []int
 	// Via lists the edge paths a neighbours read reached this item by. It is
 	// empty for every other mode.
 	Via []Via
@@ -134,7 +142,17 @@ type SectionPool struct {
 	// one knowledge edge. A revision indexed before edges existed has none,
 	// and expansion then reports graph-index-incomplete.
 	EdgesIndexed bool
+	// TermSections is set by a match read that asked for TermStats: for each
+	// of SectionQuery.Terms, the number of visible sections whose match
+	// document holds it, or -1 for a term the text-search configuration drops
+	// (a stop word). VisibleSections is the number of visible sections.
+	TermSections    []int
+	VisibleSections int
 }
+
+// aliasTextSQL is the item's aliases (metadata.aliases) as one string, one
+// alias per line, or empty.
+const aliasTextSQL = `coalesce((SELECT string_agg(a, E'\n') FROM jsonb_array_elements_text(CASE WHEN jsonb_typeof(ki.metadata->'aliases') = 'array' THEN ki.metadata->'aliases' ELSE '[]'::jsonb END) AS a), '')`
 
 const caveatHeadings = `(caveat|limitation|warning|exception|known issue|do not|must not|deprecat)`
 
@@ -179,7 +197,7 @@ func sectionFrom(filter string) string {
 	CROSS JOIN LATERAL (
 		SELECT (SELECT to_tsquery(get_current_ts_config(), $8)) AS tsq,
 		       (SELECT count(*) FROM unnest($10::text[]) AS ident
-		         WHERE ident <> '' AND position(lower(ident) in lower(sec.body || ' ' || sec.heading_path || ' ' || ki.title)) > 0) AS idents
+		         WHERE ident <> '' AND position(lower(ident) in lower(sec.body || ' ' || sec.heading_path || ' ' || ki.title || ' ' || ` + aliasTextSQL + `)) > 0) AS idents
 	) m
 	WHERE si.workspace_id = $1 AND ki.workspace_id = $1
 	  AND si.approved = true AND ki.approved = true
@@ -193,7 +211,7 @@ func sectionFrom(filter string) string {
 	        WHEN 'match' THEN (sec.mdoc @@ m.tsq OR ki.title % $15 OR EXISTS (
 	          SELECT 1 FROM unnest($10::text[]) AS ident,
 	            LATERAL (SELECT '%' || replace(replace(replace(ident, '\', '\\'), '%', '\%'), '_', '\_') || '%' AS pat) lp
-	          WHERE ident <> '' AND (sec.body ILIKE lp.pat OR sec.heading_path ILIKE lp.pat OR ki.title ILIKE lp.pat)))
+	          WHERE ident <> '' AND (sec.body ILIKE lp.pat OR sec.heading_path ILIKE lp.pat OR ki.title ILIKE lp.pat OR ` + aliasTextSQL + ` ILIKE lp.pat)))
 	        WHEN 'all' THEN true
 	        WHEN 'refs' THEN sec.ordinal < 3
 	        ELSE sec.heading_path ~* '` + caveatHeadings + `' END)`
@@ -204,7 +222,9 @@ var sectionPoolSQL = `
 	       p.ordinal, p.section_id, p.heading_path, p.body, p.body_digest, p.byte_start, p.byte_end, p.legacy, p.fence, p.lex, p.tsim, p.idents,
 	       (SELECT count(*) FROM unnest($13::text[]) AS t WHERE numnode(to_tsquery(get_current_ts_config(), t)) > 0)::int,
 	       (SELECT count(*) FROM unnest($13::text[]) AS t WHERE numnode(to_tsquery(get_current_ts_config(), t)) > 0 AND p.mdoc @@ to_tsquery(get_current_ts_config(), t))::int,
-	       (SELECT count(*) FROM unnest($13::text[]) AS t WHERE numnode(to_tsquery(get_current_ts_config(), t)) > 0 AND p.sdoc @@ to_tsquery(get_current_ts_config(), t))::int
+	       (SELECT count(*) FROM unnest($13::text[]) AS t WHERE numnode(to_tsquery(get_current_ts_config(), t)) > 0 AND p.sdoc @@ to_tsquery(get_current_ts_config(), t))::int,
+	       ARRAY(SELECT (t.i - 1)::int FROM unnest($13::text[]) WITH ORDINALITY AS t(term, i)
+	             WHERE numnode(to_tsquery(get_current_ts_config(), t.term)) > 0 AND p.mdoc @@ to_tsquery(get_current_ts_config(), t.term) ORDER BY t.i)
 	FROM (
 		SELECT ki.uri, ki.title, ki.description, ki.git_sha, ki.path, ki.item_type, ki.trust_tier, ki.stale, ki.warnings, ki.metadata, ki.last_reviewed_at,
 		       sec.ordinal, sec.section_id, sec.heading_path, sec.body, sec.body_digest, sec.byte_start, sec.byte_end, sec.legacy, sec.fence,
@@ -217,6 +237,19 @@ var sectionPoolSQL = `
 		LIMIT $9
 	) p
 	ORDER BY p.idents DESC, p.lex DESC, p.tsim DESC, p.uri, p.ordinal`
+
+// sectionTermStatsSQL counts, for each query term, the visible sections whose
+// match document holds it, over the same visibility statement as a match read
+// (run with mode "all"), and the number of visible sections. A term the
+// configuration drops is -1.
+var sectionTermStatsSQL = `,
+	vis AS MATERIALIZED (SELECT sec.mdoc` + sectionFromSQL + `
+	  AND $9::int > 0)
+	SELECT (SELECT count(*) FROM vis)::int,
+	       coalesce((SELECT array_agg(d.n ORDER BY d.i) FROM (
+	         SELECT t.i, CASE WHEN numnode(to_tsquery(get_current_ts_config(), t.term)) = 0 THEN -1
+	                     ELSE (SELECT count(*) FROM vis WHERE vis.mdoc @@ to_tsquery(get_current_ts_config(), t.term)) END::int AS n
+	         FROM unnest($13::text[]) WITH ORDINALITY AS t(term, i)) d), '{}')::int[]`
 
 const sectionConflictSQL = `
 	SELECT c.id::text, c.reason_code, c.knowledge_uris
@@ -320,6 +353,8 @@ var sectionNeighbourSQL = neighbourWalkSQL + `
 	       (SELECT count(*) FROM unnest($13::text[]) AS t WHERE numnode(to_tsquery(get_current_ts_config(), t)) > 0)::int,
 	       (SELECT count(*) FROM unnest($13::text[]) AS t WHERE numnode(to_tsquery(get_current_ts_config(), t)) > 0 AND p.mdoc @@ to_tsquery(get_current_ts_config(), t))::int,
 	       (SELECT count(*) FROM unnest($13::text[]) AS t WHERE numnode(to_tsquery(get_current_ts_config(), t)) > 0 AND p.sdoc @@ to_tsquery(get_current_ts_config(), t))::int,
+	       ARRAY(SELECT (t.i - 1)::int FROM unnest($13::text[]) WITH ORDINALITY AS t(term, i)
+	             WHERE numnode(to_tsquery(get_current_ts_config(), t.term)) > 0 AND p.mdoc @@ to_tsquery(get_current_ts_config(), t.term) ORDER BY t.i),
 	       nb.seeds, nb.seed_sections, nb.kinds
 	FROM (
 		SELECT ki.uri, ki.title, ki.description, ki.git_sha, ki.path, ki.item_type, ki.trust_tier, ki.stale, ki.warnings, ki.metadata, ki.last_reviewed_at,
@@ -417,7 +452,7 @@ func (s *Service) sectionPool(ctx context.Context, scope readScope, q SectionQue
 			var reviewed *time.Time
 			dest := []any{&h.URI, &h.Title, &h.Description, &h.Revision, &h.Path, &h.ItemType, &h.TrustTier, &h.Stale, &warnings, &meta, &reviewed,
 				&h.Ordinal, &h.SectionID, &h.HeadingPath, &h.Text, &h.BodyDigest, &h.ByteStart, &h.ByteEnd, &h.Legacy, &h.Fence,
-				&h.Lex, &h.TitleSim, &h.Idents, &h.TermsTotal, &h.TermsMatched, &h.SectionMatched}
+				&h.Lex, &h.TitleSim, &h.Idents, &h.TermsTotal, &h.TermsMatched, &h.SectionMatched, &h.MatchedTerms}
 			var seeds, seedSections, hops []string
 			if neighbours {
 				dest = append(dest, &seeds, &seedSections, &hops)
@@ -442,6 +477,12 @@ func (s *Service) sectionPool(ctx context.Context, scope readScope, q SectionQue
 			return err
 		}
 		pool.Saturated = len(pool.Hits) >= q.Pool
+		if q.TermStats && q.Mode == "match" && len(terms) > 0 {
+			sa.mode = "all"
+			if err := tx.QueryRow(ctx, readScopeSQL+sectionTermStatsSQL, sa.list(scope)...).Scan(&pool.VisibleSections, &pool.TermSections); err != nil {
+				return err
+			}
+		}
 		if len(urisSeen) == 0 {
 			return nil
 		}
@@ -463,6 +504,7 @@ func (s *Service) fillHit(h *SectionHit, warnings, meta []byte, reviewed *time.T
 		return false
 	}
 	h.Sources = sourceRefs(meta)
+	h.Aliases = metaAliases(meta)
 	if h.Stale {
 		h.Warnings = appendUnique(h.Warnings, "stale")
 	}
@@ -641,7 +683,7 @@ func (r PublishedReader) LogQuery(ctx context.Context, workspace string, rl Read
 // body that was just written, so a rebuild reproduces them. The stored match
 // vectors are built here with the workspace's text-search configuration: the
 // section vector (heading A, body C) and the match vector, which adds the
-// item title (A) and description (B), as section search reads them.
+// item title and aliases (A) and description (B), as section search reads them.
 func insertSections(ctx context.Context, tx pgx.Tx, workspace string, itemID any, doc Document, maxBytes int, tsConfig string) error {
 	secs := sections.Split(doc.Body, maxBytes)
 	if len(secs) == 0 {
@@ -652,9 +694,10 @@ func insertSections(ctx context.Context, tx pgx.Tx, workspace string, itemID any
 		batch.Queue(`INSERT INTO knowledge_sections (workspace_id, knowledge_item_id, ordinal, section_id, heading_path, body, body_digest, byte_start, byte_end,
 				search_config, search_section, search_document, fence)
 			SELECT $1,$2,$3,$4,$5,$6,$7,$8,$9, $10, v.sdoc,
-			       v.sdoc || setweight(to_tsvector($10::regconfig, $11::text), 'A') || setweight(to_tsvector($10::regconfig, $12::text), 'B'), $13
+			       v.sdoc || setweight(to_tsvector($10::regconfig, $11::text), 'A') || setweight(to_tsvector($10::regconfig, $14::text), 'A')
+			         || setweight(to_tsvector($10::regconfig, $12::text), 'B'), $13
 			FROM (SELECT setweight(to_tsvector($10::regconfig, $5::text), 'A') || setweight(to_tsvector($10::regconfig, $6::text), 'C') AS sdoc) v`,
-			workspace, itemID, sec.Ordinal, sec.ID, sec.HeadingPath, sec.Text, sec.Digest, sec.Start, sec.End, tsConfig, doc.Title, doc.Description, sec.Fence)
+			workspace, itemID, sec.Ordinal, sec.ID, sec.HeadingPath, sec.Text, sec.Digest, sec.Start, sec.End, tsConfig, doc.Title, doc.Description, sec.Fence, aliasText(doc.Aliases))
 	}
 	results := tx.SendBatch(ctx, batch)
 	for range secs {

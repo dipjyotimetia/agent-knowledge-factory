@@ -296,3 +296,52 @@ func TestOversizedFileIsAnErrorNotATruncatedRead(t *testing.T) {
 		t.Fatalf("diagnostics = %v", bundle.Diagnostics)
 	}
 }
+
+// x-akf-aliases is a bounded list of single-line names. Duplicates and the
+// title are dropped; anything else is an error, so an alias is never indexed
+// half-read.
+func TestAliases(t *testing.T) {
+	root := t.TempDir()
+	mustWrite(t, filepath.Join(root, "index.md"), "---\nokf_version: \"0.3\"\n---\n\n# Index\n")
+	mustWrite(t, filepath.Join(root, "npp.md"), `---
+type: Note
+title: New Payments Platform
+x-akf-aliases: [NPP, " npp ", "Osko rail", "New Payments Platform"]
+---
+
+Body.
+`)
+	mustWrite(t, filepath.Join(root, "plain.md"), "---\ntype: Note\ntitle: Plain\n---\n\nBody.\n")
+	bundle, err := okf.Load(root, okf.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bundle.Conformant() {
+		t.Fatalf("unexpected errors: %+v", bundle.Diagnostics)
+	}
+	if got := strings.Join(concept(t, bundle, "npp").Aliases, "|"); got != "NPP|Osko rail" {
+		t.Fatalf("aliases %q", got)
+	}
+	if concept(t, bundle, "plain").Aliases != nil {
+		t.Fatal("aliases without the key")
+	}
+	long := strings.Repeat("x", okf.MaxAliasLength+1)
+	many := "[" + strings.Repeat("a, ", okf.MaxAliases) + "b]"
+	for name, value := range map[string]string{
+		"scalar": "NPP", "mapping": "{a: b}", "number": "[1]", "empty": `[""]`, "long": "[" + long + "]",
+		"many": many, "control": `["a\tb"]`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			dir := t.TempDir()
+			mustWrite(t, filepath.Join(dir, "index.md"), "---\nokf_version: \"0.3\"\n---\n\n# Index\n")
+			mustWrite(t, filepath.Join(dir, "bad.md"), "---\ntype: Note\ntitle: Bad\nx-akf-aliases: "+value+"\n---\n\nBody.\n")
+			b, err := okf.Load(dir, okf.Options{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if b.Conformant() || concept(t, b, "bad").Aliases != nil {
+				t.Fatalf("%s accepted: %+v", value, b.Diagnostics)
+			}
+		})
+	}
+}

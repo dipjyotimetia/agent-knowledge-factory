@@ -89,6 +89,12 @@ Remediation is a reviewed removal PR for the item, or an authorised source that 
 
 When a recorded change supersedes a version that an approved item of the active release cites, the drift scan writes a `drift` candidate through the shared KF-27 machinery, with the old and new versions and digests in `learning_candidate_drift`. A deletion, a rename's old path and a permission change are high severity. It is eligible at once because a digest change is deterministic. By default it only waits for an operator, because changes never rewrite knowledge. Set `learning.drift_creates_gap: true` to send eligible drift candidates through the same candidate-to-gap outbox, where the normal evidence, validation and human review apply. First sight of an object, and a version whose content digest did not change, are not drift. Drift scanning needs `learning.discovery_enabled`.
 
+### Drift relevance (`learning.drift_relevance`)
+
+Drift is recorded per cited object, so an edit anywhere in a large page, thread or schema file makes every item that cites it a candidate. With `learning.drift_relevance: true` the scan compares an updated object's previous and current snapshot with each citing item first. It takes the lines one version has more often than the other (whitespace collapsed, order ignored) and their distinctive tokens: identifiers (a digit, `_`, `.`, `-`, an inner capital or all capitals), numbers of two or more digits, and words of five or more letters that are not common documentation words. Parts of a compound identifier count too, so `money.amount` in a schema ties to "amount" in a page. A change that only reformats or reorders the object, or whose changed lines share no distinctive token with the item, is counted as `Unrelated` in the scan result and makes no candidate for that item.
+
+The check only ever removes noise: deletions and permission changes, a previous or current body that is no longer held (expired, purged by a revocation), text past 2 MiB, and a changed line with nothing distinctive are always drift, as before. It is off by default.
+
 ## Retention and deletion
 
 `kfactory retain` and the daily retention workflow empty snapshot bodies past `retention_days` and keep the row with its digests as a receipt. A revocation purge is final: a purged body is never restored, not even by refetching the same version. Deleting a provider object at the provider and syncing purges its bodies the same way for Notion and Slack. Receipts hold digests, not content. A digest is not anonymous.

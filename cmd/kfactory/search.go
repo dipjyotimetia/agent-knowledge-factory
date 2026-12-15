@@ -2,14 +2,17 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
 
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/audit"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/domain"
+	"github.com/dipjyotimetia/agent-knowledge-factory/internal/embeddings"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/index"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/publication"
+	"github.com/dipjyotimetia/agent-knowledge-factory/internal/retrieval"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/runtime"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/storage/postgres"
 	"github.com/spf13/cobra"
@@ -43,6 +46,59 @@ func newSearch() *cobra.Command {
 	cmd.Flags().StringVar(&revision, "revision", "", "active Git SHA")
 	cmd.Flags().StringVar(&itemType, "type", "", "concept or skill")
 	cmd.Flags().IntVar(&limit, "limit", 10, "maximum results")
+	return cmd
+}
+
+// newExplain traces one query against the active release and reports the
+// first ranking stage that lost the target item, or its rank. It is an
+// operator diagnostic: it prints the ranker's raw features, which no agent
+// surface returns, and records nothing in the query log.
+func newExplain() *cobra.Command {
+	var configPath, workspace, target, itemType, domainName, task string
+	var limit int
+	cmd := &cobra.Command{
+		Use:   "explain [query]",
+		Short: "Explain why a knowledge item does or does not come back for a query",
+		Args:  cobra.ExactArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			if configPath == "" {
+				configPath = os.Getenv("AKF_CONFIG")
+			}
+			cfg, err := runtime.LoadConfig(configPath, os.Getenv)
+			if err != nil {
+				return fmt.Errorf("load config: %w", err)
+			}
+			svc, id, err := openIndex(cmd.Context(), configPath, workspace)
+			if err != nil {
+				return err
+			}
+			defer svc.DB.Close()
+			ranking, err := retrieval.FromEnv(os.Getenv)
+			if err != nil {
+				return fmt.Errorf("search configuration: %w", err)
+			}
+			engine, err := embeddings.Build(cfg.Embeddings, ranking, os.Getenv)
+			if err != nil {
+				return fmt.Errorf("embeddings: %w", err)
+			}
+			x, err := engine.Explain(cmd.Context(), retrieval.PublishedSource(svc, id), retrieval.ExplainRequest{
+				Query: args[0], Target: target, Type: itemType, Domain: domainName, TaskKind: task, Limit: limit})
+			if err != nil {
+				return err
+			}
+			enc := json.NewEncoder(cmd.OutOrStdout())
+			enc.SetIndent("", "  ")
+			return enc.Encode(x)
+		},
+	}
+	cmd.Flags().StringVar(&configPath, "config", "", "config file")
+	cmd.Flags().StringVar(&workspace, "workspace", "", "workspace id")
+	cmd.Flags().StringVar(&target, "target", "", "kb:// URI of the item expected in the results")
+	cmd.Flags().StringVar(&itemType, "type", "", "concept, skill or data-access")
+	cmd.Flags().StringVar(&domainName, "domain", "", "knowledge domain")
+	cmd.Flags().StringVar(&task, "task-kind", "", "answer, procedure or data-access")
+	cmd.Flags().IntVar(&limit, "limit", retrieval.DefaultLimit, "result limit the query is judged against")
+	_ = cmd.MarkFlagRequired("target")
 	return cmd
 }
 
