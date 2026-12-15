@@ -162,6 +162,7 @@ More: [kubernetes-operations](kubernetes-operations.md).
 ### Telemetry — what to watch
 
 - **OTLP:** set `OTEL_EXPORTER_OTLP_ENDPOINT` (and standard `OTEL_*`). Spans carry route / status / request id only — not queries or knowledge text.
+- **Temporal SDK telemetry** rides the same OTLP export: `temporal_*` metrics from the `temporal-sdk-go` meter (watch `temporal_workflow_task_schedule_to_start_latency` and `temporal_activity_schedule_to_start_latency` for a worker backlog, `temporal_workflow_task_execution_failed` for nondeterminism) and `StartWorkflow` / `RunWorkflow` / `RunActivity` spans. Only the W3C trace context crosses into workflow and activity headers; no baggage.
 - **Prometheus scrape:** `AKF_METRICS_ADDR` + `AKF_METRICS_TOKEN` (chart: `metrics.enabled`). Rules: `deployments/monitoring/prometheus-rules.yaml` (Helm PrometheusRule when enabled).
 - **SLOs and alert responses:** [slo](slo.md).
 

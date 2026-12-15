@@ -8,6 +8,7 @@ Read **Changed** before upgrading a pre-release installation: several changes re
 
 ### Added
 
+- Temporal SDK metrics and tracing: factoryd and the worker send the Temporal SDK's `temporal_*` metrics (task-queue latency, workflow task failures, activity outcomes) and workflow/activity spans to the OTLP export, when `OTEL_EXPORTER_OTLP_ENDPOINT` is set. Only the W3C trace context is propagated in Temporal headers.
 - Claude provider for the curator (ADR 0026): `curation.model.provider: anthropic` uses the Claude Messages API through the official Go SDK, with `curation.model.effort` (`low` to `max`, default `high`) and prompt caching of the system prompt and the stable transcript. Same egress, secret and personal-data checks as the Chat Completions adapter; the SDK's environment defaults and retries are off. `provider` defaults to `openai`, so existing configurations are unchanged.
 - Curator batched reads and environment problems (ADR 0026): a model reply may carry up to four non-terminal actions under `actions`, each run, charged and recorded as its own step. `abstain` accepts `environment-problem` with a fixed `problem` (`evidence-unreadable`, `evidence-truncated`, `source-missing`, `tool-failure`, `context-inconsistent`); the gap returns to `triaged` and is not retried automatically.
 - Curator harness eval: `go test -count=1 -run TestHarnessEval -v ./internal/curator/` compares decisions, calls and tokens under the old and new budgets; `AKF_CURATOR_EVAL_LIVE=1` runs it against a real provider.

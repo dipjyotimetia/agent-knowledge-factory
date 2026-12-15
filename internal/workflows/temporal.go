@@ -9,7 +9,10 @@ import (
 	"os"
 
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/config"
+	"go.opentelemetry.io/otel/propagation"
 	"go.temporal.io/sdk/client"
+	temporalotel "go.temporal.io/sdk/contrib/opentelemetry"
+	"go.temporal.io/sdk/interceptor"
 	tlog "go.temporal.io/sdk/log"
 )
 
@@ -52,6 +55,22 @@ func (c TemporalConfig) Options() (client.Options, error) {
 	// The SDK logs through the process's slog default, so its lines follow
 	// AKF_LOG_FORMAT and AKF_LOG_LEVEL instead of the SDK's own text logger.
 	opts := client.Options{HostPort: c.Address, Namespace: namespace, Logger: tlog.NewStructuredLogger(slog.Default())}
+	tracing, err := temporalotel.NewTracingInterceptor(temporalTracerOptions())
+	if err != nil {
+		return client.Options{}, fmt.Errorf("temporal tracing: %w", err)
+	}
+	// SDK metrics (task-queue latency, workflow task failures, activity
+	// outcomes) and spans go to the process's OpenTelemetry providers, which
+	// otelx.Start installs when an OTLP endpoint is configured; otherwise the
+	// global providers are no-ops and nothing is exported. A worker built
+	// from this client inherits both.
+	opts.MetricsHandler = temporalotel.NewMetricsHandler(temporalotel.MetricsHandlerOptions{
+		UseMonotonicCounters: true,
+		OnError: func(err error) {
+			slog.Warn("temporal metric not recorded", "error", err)
+		},
+	})
+	opts.Interceptors = []interceptor.ClientInterceptor{tracing}
 	if c.APIKey != "" {
 		opts.Credentials = client.NewAPIKeyStaticCredentials(c.APIKey)
 	}
@@ -63,6 +82,12 @@ func (c TemporalConfig) Options() (client.Options, error) {
 		opts.ConnectionOptions.TLS = tlsConfig
 	}
 	return opts, nil
+}
+
+// temporalTracerOptions propagate only the W3C trace context, as otelx
+// does for HTTP: no baggage crosses into workflow or activity headers.
+func temporalTracerOptions() temporalotel.TracerOptions {
+	return temporalotel.TracerOptions{DisableBaggage: true, TextMapPropagator: propagation.TraceContext{}}
 }
 
 // Dial connects to the Temporal frontend. The caller closes the client.
