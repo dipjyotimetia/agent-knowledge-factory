@@ -6,8 +6,10 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/mock"
+	"go.temporal.io/api/enums/v1"
 	"go.temporal.io/api/serviceerror"
 	"go.temporal.io/sdk/client"
+	"go.temporal.io/sdk/converter"
 	"go.temporal.io/sdk/mocks"
 )
 
@@ -176,4 +178,44 @@ func runDoUpdate(t *testing.T, args mock.Arguments, described client.ScheduleDes
 		t.Fatal(err)
 	}
 	return update
+}
+
+// A change of the workflow arguments or of the overlap policy updates the
+// schedule; the same arguments, encoded as Describe returns them, do not.
+func TestScheduleChangedArgsAndOverlap(t *testing.T) {
+	type input struct {
+		WorkspaceID string
+		BatchSize   int
+	}
+	want := client.ScheduleOptions{
+		ID: "reembed", Overlap: enums.SCHEDULE_OVERLAP_POLICY_SKIP,
+		Spec:   client.ScheduleSpec{Intervals: []client.ScheduleIntervalSpec{{Every: time.Hour}}},
+		Action: &client.ScheduleWorkflowAction{Workflow: "Reembed", TaskQueue: "q", Args: []any{input{WorkspaceID: "ws", BatchSize: 64}}},
+	}
+	described := func(arg any, overlap enums.ScheduleOverlapPolicy) *client.ScheduleDescription {
+		payload, err := converter.GetDefaultDataConverter().ToPayload(arg)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return &client.ScheduleDescription{Schedule: client.Schedule{
+			Spec:   &client.ScheduleSpec{Intervals: []client.ScheduleIntervalSpec{{Every: time.Hour}}},
+			Action: &client.ScheduleWorkflowAction{Workflow: "Reembed", TaskQueue: "q", Args: []any{payload}},
+			Policy: &client.SchedulePolicies{Overlap: overlap},
+		}}
+	}
+	skip := enums.SCHEDULE_OVERLAP_POLICY_SKIP
+	if scheduleChanged(described(input{WorkspaceID: "ws", BatchSize: 64}, skip), want) {
+		t.Fatal("identical schedule reported as changed")
+	}
+	if !scheduleChanged(described(input{WorkspaceID: "ws", BatchSize: 32}, skip), want) {
+		t.Fatal("changed batch size not detected")
+	}
+	if !scheduleChanged(described(input{WorkspaceID: "ws", BatchSize: 64}, enums.SCHEDULE_OVERLAP_POLICY_ALLOW_ALL), want) {
+		t.Fatal("changed overlap policy not detected")
+	}
+	noArgs := described(input{}, skip)
+	noArgs.Schedule.Action.(*client.ScheduleWorkflowAction).Args = nil
+	if !scheduleChanged(noArgs, want) {
+		t.Fatal("missing arguments not detected")
+	}
 }
