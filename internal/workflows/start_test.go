@@ -35,6 +35,10 @@ func TestTemporalOptions(t *testing.T) {
 	if opts.HostPort != "example.invalid:7233" || opts.Namespace != "akf" || opts.Credentials == nil {
 		t.Fatalf("options = %+v", opts)
 	}
+	// SDK metrics and spans flow into the process's OpenTelemetry providers.
+	if opts.MetricsHandler == nil || len(opts.Interceptors) != 1 {
+		t.Fatalf("metrics handler = %v, interceptors = %d", opts.MetricsHandler, len(opts.Interceptors))
+	}
 	if _, err := (TemporalConfig{Address: "example.invalid:7233", TLSCert: "cert.pem"}).Options(); err == nil {
 		t.Fatal("expected a cert without a key to fail")
 	}
