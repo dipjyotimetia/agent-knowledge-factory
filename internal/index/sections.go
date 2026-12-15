@@ -150,6 +150,10 @@ type SectionPool struct {
 	VisibleSections int
 }
 
+// aliasTextSQL is the item's aliases (metadata.aliases) as one string, one
+// alias per line, or empty.
+const aliasTextSQL = `coalesce((SELECT string_agg(a, E'\n') FROM jsonb_array_elements_text(CASE WHEN jsonb_typeof(ki.metadata->'aliases') = 'array' THEN ki.metadata->'aliases' ELSE '[]'::jsonb END) AS a), '')`
+
 const caveatHeadings = `(caveat|limitation|warning|exception|known issue|do not|must not|deprecat)`
 
 // sectionFromSQL is the one visibility statement every section read shares:
@@ -193,7 +197,7 @@ func sectionFrom(filter string) string {
 	CROSS JOIN LATERAL (
 		SELECT (SELECT to_tsquery(get_current_ts_config(), $8)) AS tsq,
 		       (SELECT count(*) FROM unnest($10::text[]) AS ident
-		         WHERE ident <> '' AND position(lower(ident) in lower(sec.body || ' ' || sec.heading_path || ' ' || ki.title)) > 0) AS idents
+		         WHERE ident <> '' AND position(lower(ident) in lower(sec.body || ' ' || sec.heading_path || ' ' || ki.title || ' ' || ` + aliasTextSQL + `)) > 0) AS idents
 	) m
 	WHERE si.workspace_id = $1 AND ki.workspace_id = $1
 	  AND si.approved = true AND ki.approved = true
@@ -207,7 +211,7 @@ func sectionFrom(filter string) string {
 	        WHEN 'match' THEN (sec.mdoc @@ m.tsq OR ki.title % $15 OR EXISTS (
 	          SELECT 1 FROM unnest($10::text[]) AS ident,
 	            LATERAL (SELECT '%' || replace(replace(replace(ident, '\', '\\'), '%', '\%'), '_', '\_') || '%' AS pat) lp
-	          WHERE ident <> '' AND (sec.body ILIKE lp.pat OR sec.heading_path ILIKE lp.pat OR ki.title ILIKE lp.pat)))
+	          WHERE ident <> '' AND (sec.body ILIKE lp.pat OR sec.heading_path ILIKE lp.pat OR ki.title ILIKE lp.pat OR ` + aliasTextSQL + ` ILIKE lp.pat)))
 	        WHEN 'all' THEN true
 	        WHEN 'refs' THEN sec.ordinal < 3
 	        ELSE sec.heading_path ~* '` + caveatHeadings + `' END)`
@@ -500,6 +504,7 @@ func (s *Service) fillHit(h *SectionHit, warnings, meta []byte, reviewed *time.T
 		return false
 	}
 	h.Sources = sourceRefs(meta)
+	h.Aliases = metaAliases(meta)
 	if h.Stale {
 		h.Warnings = appendUnique(h.Warnings, "stale")
 	}
@@ -678,7 +683,7 @@ func (r PublishedReader) LogQuery(ctx context.Context, workspace string, rl Read
 // body that was just written, so a rebuild reproduces them. The stored match
 // vectors are built here with the workspace's text-search configuration: the
 // section vector (heading A, body C) and the match vector, which adds the
-// item title (A) and description (B), as section search reads them.
+// item title and aliases (A) and description (B), as section search reads them.
 func insertSections(ctx context.Context, tx pgx.Tx, workspace string, itemID any, doc Document, maxBytes int, tsConfig string) error {
 	secs := sections.Split(doc.Body, maxBytes)
 	if len(secs) == 0 {
@@ -689,9 +694,10 @@ func insertSections(ctx context.Context, tx pgx.Tx, workspace string, itemID any
 		batch.Queue(`INSERT INTO knowledge_sections (workspace_id, knowledge_item_id, ordinal, section_id, heading_path, body, body_digest, byte_start, byte_end,
 				search_config, search_section, search_document, fence)
 			SELECT $1,$2,$3,$4,$5,$6,$7,$8,$9, $10, v.sdoc,
-			       v.sdoc || setweight(to_tsvector($10::regconfig, $11::text), 'A') || setweight(to_tsvector($10::regconfig, $12::text), 'B'), $13
+			       v.sdoc || setweight(to_tsvector($10::regconfig, $11::text), 'A') || setweight(to_tsvector($10::regconfig, $14::text), 'A')
+			         || setweight(to_tsvector($10::regconfig, $12::text), 'B'), $13
 			FROM (SELECT setweight(to_tsvector($10::regconfig, $5::text), 'A') || setweight(to_tsvector($10::regconfig, $6::text), 'C') AS sdoc) v`,
-			workspace, itemID, sec.Ordinal, sec.ID, sec.HeadingPath, sec.Text, sec.Digest, sec.Start, sec.End, tsConfig, doc.Title, doc.Description, sec.Fence)
+			workspace, itemID, sec.Ordinal, sec.ID, sec.HeadingPath, sec.Text, sec.Digest, sec.Start, sec.End, tsConfig, doc.Title, doc.Description, sec.Fence, aliasText(doc.Aliases))
 	}
 	results := tx.SendBatch(ctx, batch)
 	for range secs {

@@ -32,7 +32,10 @@ import (
 // RankingVersion names the section ranking algorithm. It changes whenever the
 // SQL features or the scoring in this package change, so a receipt that bound
 // an evaluation to a ranking can tell when it no longer applies.
-const RankingVersion = "kf34-sections-v1"
+//
+// v2: an item's aliases (x-akf-aliases) are matched with its title, and a
+// query that is a whole alias is an exact symbol.
+const RankingVersion = "kf34-sections-v2"
 
 // Mode is how a query is ranked.
 type Mode string

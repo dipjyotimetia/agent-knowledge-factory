@@ -131,7 +131,7 @@ func (e Engine) Explain(ctx context.Context, src Source, req ExplainRequest) (Ex
 	}
 	out.ReleaseSHA, out.Mode, out.Warnings = r.release.SHA, string(r.mode), r.warnings
 	out.PoolSize, out.PoolSaturated = len(r.pool), r.saturated
-	syms := symbols(sreq.Query)
+	syms := r.syms
 	for _, h := range r.pool {
 		if h.URI != target || len(out.Sections) == maxTraceSections {
 			continue
@@ -232,7 +232,7 @@ func (e Engine) visible(ctx context.Context, src Source, query string, types []s
 func (c Config) traceSection(h index.SectionHit, syms []string, task string, e Engine, tw termWeights) SectionTrace {
 	t := SectionTrace{SectionID: h.SectionID, HeadingPath: h.HeadingPath, TermsTotal: h.TermsTotal, TermsMatched: h.TermsMatched,
 		SectionMatched: h.SectionMatched, Lexical: round6(h.Lex), TitleSim: round6(h.TitleSim),
-		ExactSymbols: symbolMatches(h.Text+" "+h.HeadingPath+" "+h.Title, syms)}
+		ExactSymbols: symbolMatches(nameText(h), syms)}
 	if h.TermsTotal > 0 {
 		t.Coverage = round6(tw.coverage(h))
 	}

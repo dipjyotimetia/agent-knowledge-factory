@@ -157,7 +157,7 @@ func TestGraphConfigEnvironmentValidationAndDigest(t *testing.T) {
 	if cfg.Digest() == off.Digest() {
 		t.Fatal("an expansion setting did not change the digest")
 	}
-	if !strings.Contains(cfg.ID(), RankingVersion) || RankingVersion != "kf34-sections-v1" {
+	if !strings.Contains(cfg.ID(), RankingVersion) || RankingVersion != "kf34-sections-v2" {
 		t.Fatal("RankingVersion was bumped")
 	}
 	// A zero block is the configuration without one.

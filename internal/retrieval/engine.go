@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"math"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/index"
@@ -58,6 +59,8 @@ type ranking struct {
 	// weights are the coverage weights of the query's terms, nil when
 	// coverage is uniform.
 	weights termWeights
+	// syms are the exact symbols the sections were scored with.
+	syms []string
 	// The fields below are filled only for a traced rank (Explain): the
 	// whole pool as read, and the vector pool before and after its cut.
 	pool      []index.SectionHit
@@ -77,7 +80,7 @@ func (c Config) lexicalScore(h index.SectionHit, syms []string, task string, now
 	// coverage admits.
 	coverage := tw.coverage(h)
 	enough := max(coverage, termWeights(nil).coverage(h)) >= c.MinCoverage
-	exact := symbolMatches(h.Text+" "+h.HeadingPath+" "+h.Title, syms)
+	exact := symbolMatches(nameText(h), syms)
 	switch {
 	case exact > 0:
 		eligible = true
@@ -104,6 +107,26 @@ func (c Config) lexicalScore(h index.SectionHit, syms []string, task string, now
 		score += w.Authority * authority(h.TrustTier)
 	}
 	return round6(score), true
+}
+
+// nameText is the text exact symbols are matched in: the section, its
+// heading path, the item's title and its aliases, one per line.
+func nameText(h index.SectionHit) string {
+	return h.Text + " " + h.HeadingPath + " " + h.Title + "\n" + strings.Join(h.Aliases, "\n")
+}
+
+// aliasQuery reports whether the whole query is an alias of an item in the
+// pool. Such a query is a name, and is matched as one exact symbol.
+func aliasQuery(query string, hits []index.SectionHit) bool {
+	q := strings.Join(strings.Fields(query), " ")
+	for _, h := range hits {
+		for _, a := range h.Aliases {
+			if strings.EqualFold(strings.Join(strings.Fields(a), " "), q) {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // termWeights weighs the terms of one query for coverage. A nil value is
@@ -242,6 +265,10 @@ func (e Engine) rank(ctx context.Context, src Source, req rankRequest) (ranking,
 	if req.trace {
 		out.pool = pool.Hits
 	}
+	if aliasQuery(query, pool.Hits) && !slices.Contains(syms, query) {
+		syms = append(syms, strings.Join(strings.Fields(query), " "))
+	}
+	out.syms = syms
 	var tw termWeights
 	if cfg.CoverageWeighting == CoverageRarity {
 		tw = rarityWeights(pool, len(ts))
