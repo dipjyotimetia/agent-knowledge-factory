@@ -480,6 +480,8 @@ func grantLifecycle(ctx context.Context, q execer) error {
 	for _, statement := range []string{
 		"GRANT SELECT, INSERT, UPDATE, DELETE ON knowledge_claims TO akf_app",
 		"GRANT SELECT, INSERT, UPDATE ON claim_conflicts, review_tasks TO akf_app",
+		// The contradiction probe's verdict cache: insert and read only.
+		"GRANT SELECT, INSERT ON contradiction_verdicts TO akf_app",
 		"GRANT SELECT, INSERT ON knowledge_lifecycle_events TO akf_app",
 		"GRANT SELECT ON knowledge_withdrawals TO akf_app",
 		"GRANT UPDATE (active, lifted_at, lifted_release_id, lift_reason) ON knowledge_withdrawals TO akf_app",

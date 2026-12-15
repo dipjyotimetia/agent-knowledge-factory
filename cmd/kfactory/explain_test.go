@@ -2,6 +2,8 @@ package main
 
 import (
 	"bytes"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -43,5 +45,20 @@ func TestEvalHarvestCommand(t *testing.T) {
 	root.SetArgs([]string{"eval", "--help"})
 	if err := root.Execute(); err != nil || !strings.Contains(out.String(), "harvest") {
 		t.Fatalf("eval help: %s %v", out.String(), err)
+	}
+}
+
+// The contradiction probe needs one query source and the model opt-in.
+func TestKnowledgeProbeNeedsQueriesAndTheModelOptIn(t *testing.T) {
+	cfg := "workspace: {workspace_id: demo}\n"
+	if _, err := runKnowledge(t, cfg, "probe-contradictions"); err == nil || !strings.Contains(err.Error(), "--queries or --from-log") {
+		t.Fatalf("no query source: %v", err)
+	}
+	queries := filepath.Join(t.TempDir(), "q.txt")
+	if err := os.WriteFile(queries, []byte("outbox retention\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := runKnowledge(t, cfg, "probe-contradictions", "--queries", queries); err == nil || !strings.Contains(err.Error(), "allow_data_transfer") {
+		t.Fatalf("without the model opt-in: %v", err)
 	}
 }
