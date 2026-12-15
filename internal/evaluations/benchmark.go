@@ -76,13 +76,17 @@ const (
 	// (ADR 0024). It is optional, so a workspace dataset written before graph
 	// expansion stays valid.
 	KindRelational = "relational"
+	// KindObserved is a case harvested from the workspace's own query log:
+	// a query an agent asked and the item it then reported using
+	// (internal/evaluations/harvest). It is optional.
+	KindObserved = "observed"
 )
 
 // benchmarkKinds are the kinds every dataset must contain.
 var benchmarkKinds = map[string]bool{KindIdentifier: true, KindParaphrase: true, KindAmbiguous: true, KindNoAnswer: true, KindStale: true, KindMultiDomain: true}
 
 // optionalKinds are accepted and not required.
-var optionalKinds = map[string]bool{KindRelational: true}
+var optionalKinds = map[string]bool{KindRelational: true, KindObserved: true}
 
 // LoadBenchmark reads and validates a dataset.
 func LoadBenchmark(path string) (Benchmark, error) {

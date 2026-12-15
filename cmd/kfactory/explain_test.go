@@ -25,3 +25,23 @@ func TestExplainCommandNeedsATarget(t *testing.T) {
 		t.Fatalf("explain help: %s %v", out.String(), err)
 	}
 }
+
+// kfactory eval harvest needs an output file and a database; it is listed
+// under eval.
+func TestEvalHarvestCommand(t *testing.T) {
+	root := newRoot()
+	var out bytes.Buffer
+	root.SetOut(&out)
+	root.SetErr(&out)
+	root.SetArgs([]string{"eval", "harvest"})
+	if err := root.Execute(); err == nil || !strings.Contains(err.Error(), "--out") {
+		t.Fatalf("harvest without --out: %v", err)
+	}
+	root = newRoot()
+	out.Reset()
+	root.SetOut(&out)
+	root.SetArgs([]string{"eval", "--help"})
+	if err := root.Execute(); err != nil || !strings.Contains(out.String(), "harvest") {
+		t.Fatalf("eval help: %s %v", out.String(), err)
+	}
+}
