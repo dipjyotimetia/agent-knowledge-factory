@@ -18,11 +18,13 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 	"time"
 
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/evaluations"
+	"github.com/dipjyotimetia/agent-knowledge-factory/internal/experience"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/policy"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/storage/postgres"
 	"github.com/jackc/pgx/v5"
@@ -65,15 +67,18 @@ type Unlabelled struct {
 // format, and the unlabelled misses. It is a draft for review, not a
 // benchmark: it names no corpus.
 type File struct {
-	Version     int                         `json:"version"`
-	Workspace   string                      `json:"workspace"`
-	Since       string                      `json:"since"`
-	Until       string                      `json:"until"`
-	Read        int                         `json:"read"`
-	Withheld    int                         `json:"withheld"`
-	Unsupported int                         `json:"unsupported"`
-	Cases       []evaluations.BenchmarkCase `json:"cases"`
-	Unlabelled  []Unlabelled                `json:"unlabelled"`
+	Version     int    `json:"version"`
+	Workspace   string `json:"workspace"`
+	Since       string `json:"since"`
+	Until       string `json:"until"`
+	Read        int    `json:"read"`
+	Withheld    int    `json:"withheld"`
+	Unsupported int    `json:"unsupported"`
+	// UsesTruncated reports that more knowledge.used links matched than one
+	// harvest reads: some queries may be missing labels.
+	UsesTruncated bool                        `json:"uses_truncated,omitempty"`
+	Cases         []evaluations.BenchmarkCase `json:"cases"`
+	Unlabelled    []Unlabelled                `json:"unlabelled"`
 }
 
 // ErrInvalid is returned for options that could not bound a harvest.
@@ -125,22 +130,59 @@ type row struct {
 	logged time.Time
 }
 
-// harvestSQL reads search and context queries in the range, each with the
-// returned items its own actor reported using within the window. Only a
+// harvestSQL reads search and context queries in the range with the items
+// each returned. The items its own actor then reported using come from
+// internal/experience (ADR 0023 §4) and are matched in attach: only a
 // returned item counts, so a case never labels an item the query did not
 // find.
 const harvestSQL = `
-	SELECT q.query_redacted, q.result_count, q.actor, q.created_at,
-	       ARRAY(SELECT DISTINCT l.knowledge_uri FROM experience_knowledge_links l
-	             WHERE l.workspace_id = q.workspace_id AND l.actor_id = q.actor AND l.link_kind = 'used'
-	               AND l.knowledge_uri = ANY(q.item_uris)
-	               AND l.observed_at >= q.created_at AND l.observed_at < q.created_at + $4::interval
-	             ORDER BY 1)
+	SELECT q.query_redacted, q.result_count, q.actor, q.created_at, q.item_uris
 	FROM query_logs q
 	WHERE q.workspace_id = $1 AND q.operation IN ('search', 'context') AND q.actor <> ''
 	  AND q.created_at >= $2 AND q.created_at < $3
 	ORDER BY q.created_at, q.id
-	LIMIT $5`
+	LIMIT $4`
+
+// maxUses bounds the knowledge.used links read for one harvest. Past it the
+// file says so, and later queries may go unlabelled rather than mislabelled.
+const maxUses = 200000
+
+// logged is one query log row before its uses are attached.
+type logged struct {
+	row
+	returned []string
+}
+
+// attach sets each row's used items: the distinct returned items its own
+// actor reported using in [logged, logged+window), sorted.
+func attach(rows []logged, uses []experience.KnowledgeUse, window time.Duration) []row {
+	byKey := map[[2]string][]time.Time{}
+	for _, u := range uses {
+		k := [2]string{u.Actor, u.URI}
+		byKey[k] = append(byKey[k], u.At)
+	}
+	out := make([]row, 0, len(rows))
+	for _, r := range rows {
+		x := r.row
+		x.used = nil
+		seen := map[string]bool{}
+		for _, uri := range r.returned {
+			if seen[uri] {
+				continue
+			}
+			seen[uri] = true
+			for _, at := range byKey[[2]string{r.actor, uri}] {
+				if !at.Before(r.logged) && at.Before(r.logged.Add(window)) {
+					x.used = append(x.used, uri)
+					break
+				}
+			}
+		}
+		slices.Sort(x.used)
+		out = append(out, x)
+	}
+	return out
+}
 
 // Harvest reads the query log of one workspace in one REPEATABLE READ
 // transaction and returns the candidate cases. It writes nothing.
@@ -150,25 +192,42 @@ func Harvest(ctx context.Context, db *postgres.DB, workspace string, opt Options
 		return File{}, err
 	}
 	var rows []row
+	truncated := false
 	err = db.WithWorkspaceRead(ctx, workspace, func(ctx context.Context, tx pgx.Tx) error {
-		r, err := tx.Query(ctx, harvestSQL, workspace, opt.Since, opt.Until, fmt.Sprintf("%d seconds", int(opt.Window.Seconds())), opt.Limit)
+		r, err := tx.Query(ctx, harvestSQL, workspace, opt.Since, opt.Until, opt.Limit)
 		if err != nil {
 			return err
 		}
-		defer r.Close()
+		var logs []logged
+		uris := map[string]bool{}
 		for r.Next() {
-			var x row
-			if err := r.Scan(&x.query, &x.count, &x.actor, &x.logged, &x.used); err != nil {
+			var x logged
+			if err := r.Scan(&x.query, &x.count, &x.actor, &x.logged, &x.returned); err != nil {
+				r.Close()
 				return err
 			}
-			rows = append(rows, x)
+			for _, u := range x.returned {
+				uris[u] = true
+			}
+			logs = append(logs, x)
 		}
-		return r.Err()
+		r.Close()
+		if err := r.Err(); err != nil {
+			return err
+		}
+		uses, cut, err := experience.KnowledgeUses(ctx, tx, workspace, slices.Sorted(maps.Keys(uris)), opt.Since, opt.Until.Add(opt.Window), maxUses)
+		if err != nil {
+			return err
+		}
+		truncated = cut
+		rows = attach(logs, uses, opt.Window)
+		return nil
 	})
 	if err != nil {
 		return File{}, fmt.Errorf("harvest query log: %w", err)
 	}
 	f := Build(rows, opt)
+	f.UsesTruncated = truncated
 	f.Workspace = workspace
 	f.Since, f.Until = opt.Since.UTC().Format(time.RFC3339), opt.Until.UTC().Format(time.RFC3339)
 	return f, nil

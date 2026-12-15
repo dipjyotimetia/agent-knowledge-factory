@@ -3,6 +3,7 @@ package experience
 import (
 	"context"
 	"fmt"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 )
@@ -104,6 +105,44 @@ func EventKnowledgeURIs(ctx context.Context, tx pgx.Tx, workspace, eventID strin
 		out = append(out, uri)
 	}
 	return out, rows.Err()
+}
+
+// KnowledgeUse is one knowledge.used link: the actor that reported using the
+// item and when it was observed.
+type KnowledgeUse struct {
+	Actor string
+	URI   string
+	At    time.Time
+}
+
+// KnowledgeUses returns the knowledge.used links to any of uris observed in
+// [from, to), oldest first, at most limit. truncated reports that more links
+// matched than limit.
+func KnowledgeUses(ctx context.Context, tx pgx.Tx, workspace string, uris []string, from, to time.Time, limit int) (uses []KnowledgeUse, truncated bool, err error) {
+	if len(uris) == 0 || limit <= 0 {
+		return nil, false, nil
+	}
+	rows, err := tx.Query(ctx, `SELECT actor_id, knowledge_uri, observed_at FROM experience_knowledge_links
+		WHERE workspace_id=$1 AND link_kind='used' AND knowledge_uri = ANY($2::text[]) AND observed_at >= $3 AND observed_at < $4
+		ORDER BY observed_at, event_id, ordinal LIMIT $5`, workspace, uris, from, to, limit+1)
+	if err != nil {
+		return nil, false, fmt.Errorf("list knowledge uses: %w", err)
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var u KnowledgeUse
+		if err := rows.Scan(&u.Actor, &u.URI, &u.At); err != nil {
+			return nil, false, err
+		}
+		uses = append(uses, u)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, false, err
+	}
+	if len(uses) > limit {
+		return uses[:limit], true, nil
+	}
+	return uses, false, nil
 }
 
 func deref(s *string) string {

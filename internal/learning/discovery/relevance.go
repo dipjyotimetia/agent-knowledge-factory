@@ -90,12 +90,12 @@ func ChangeRelevance(previous, current, item string) string {
 // A change that only moves or reindents lines has none.
 func changedLines(previous, current string) []string {
 	count := map[string]int{}
-	for _, l := range strings.Split(previous, "\n") {
+	for l := range strings.SplitSeq(previous, "\n") {
 		if l = normalizeLine(l); l != "" {
 			count[l]++
 		}
 	}
-	for _, l := range strings.Split(current, "\n") {
+	for l := range strings.SplitSeq(current, "\n") {
 		if l = normalizeLine(l); l != "" {
 			count[l]--
 		}

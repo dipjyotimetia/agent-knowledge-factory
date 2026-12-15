@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/dipjyotimetia/agent-knowledge-factory/internal/index"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/learning"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
@@ -137,7 +138,7 @@ func (s *Service) ScanDrift(ctx context.Context) (DriftResult, error) {
 			}
 			for _, uri := range uris {
 				if readable {
-					text, ok, err := itemText(ctx, tx, s.WorkspaceID, sha, uri)
+					text, ok, err := index.ServedItemText(ctx, tx, s.WorkspaceID, releaseID, uri, now, MaxRelevanceBytes)
 					if err != nil {
 						return err
 					}
@@ -216,21 +217,6 @@ func changeTexts(ctx context.Context, tx pgx.Tx, workspace string, c driftChange
 		return "", "", false, err
 	}
 	return previous, current, true, nil
-}
-
-// itemText is the title, description, aliases and body of an item of the
-// active release, the text a change is compared with.
-func itemText(ctx context.Context, tx pgx.Tx, workspace, sha, uri string) (string, bool, error) {
-	var text string
-	err := tx.QueryRow(ctx, `SELECT title || E'\n' || description || E'\n' || coalesce(metadata->>'aliases','') || E'\n' || body
-		FROM knowledge_items WHERE workspace_id=$1 AND git_sha=$2 AND uri=$3 AND octet_length(body) <= $4`, workspace, sha, uri, MaxRelevanceBytes).Scan(&text)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return "", false, nil
-	}
-	if err != nil {
-		return "", false, fmt.Errorf("read item for drift relevance: %w", err)
-	}
-	return text, true, nil
 }
 
 func affectedItems(ctx context.Context, tx pgx.Tx, workspace, releaseID, source, location string) ([]string, error) {

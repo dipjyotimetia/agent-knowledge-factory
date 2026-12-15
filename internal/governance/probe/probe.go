@@ -204,8 +204,7 @@ func (p Probe) Run(ctx context.Context, queries []string) (Report, error) {
 		rep.Queries++
 		b, err := p.Engine.Context(ctx, src, retrieval.ContextRequest{Query: q, TokenBudget: budget})
 		if err != nil {
-			var invalid *retrieval.InvalidError
-			if errors.As(err, &invalid) {
+			if _, ok := errors.AsType[*retrieval.InvalidError](err); ok {
 				continue
 			}
 			return Report{}, fmt.Errorf("probe context: %w", err)

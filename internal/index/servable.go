@@ -123,6 +123,36 @@ func ServedItems(ctx context.Context, tx pgx.Tx, workspace, releaseID string, no
 	return out, rows.Err()
 }
 
+// ServedItemText returns the title, description, aliases and body of one item
+// of a release, joined by newlines, when a published read of the release
+// would serve it at now and its body is at most maxBody bytes. ok is false
+// otherwise. It is for in-process comparison, such as the drift relevance
+// check; an item that is withdrawn or out of its window is never returned.
+func ServedItemText(ctx context.Context, tx pgx.Tx, workspace, releaseID, uri string, now time.Time, maxBody int) (string, bool, error) {
+	if releaseID == "" {
+		return "", false, nil
+	}
+	var text string
+	err := tx.QueryRow(ctx, `
+		WITH scope AS (
+			SELECT r.id AS release_id, r.git_sha AS sha FROM knowledge_releases r
+			WHERE r.workspace_id=$1 AND r.id=$3::uuid
+		)
+		SELECT ki.title || E'\n' || ki.description || E'\n' || coalesce(ki.metadata->>'aliases', '') || E'\n' || ki.body
+		FROM knowledge_items ki
+		JOIN scope ON scope.sha = ki.git_sha
+		WHERE ki.workspace_id = $1 AND ki.uri = $5 AND octet_length(ki.body) <= $6
+		  AND ki.approved AND ki.status = 'stable' AND coalesce(ki.superseded_by, '') = ''`+itemServedSQL(4)+`
+		LIMIT 1`, workspace, "published", releaseID, now, uri, maxBody).Scan(&text)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return "", false, nil
+	}
+	if err != nil {
+		return "", false, err
+	}
+	return text, true, nil
+}
+
 // PublishedReadable returns the published revision and up to limit of its
 // approved, current items of one type that the curator may read, ordered by
 // URI, with the body cut to bodyBytes. It applies the same release check as

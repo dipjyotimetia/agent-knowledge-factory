@@ -3,10 +3,12 @@ package harvest
 import (
 	"context"
 	"errors"
+	"slices"
 	"testing"
 	"time"
 
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/evaluations"
+	"github.com/dipjyotimetia/agent-knowledge-factory/internal/experience"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/storage/postgres"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/testutil"
 	"github.com/google/uuid"
@@ -159,4 +161,25 @@ func countRows(t *testing.T, db *postgres.DB, ws string) int {
 		t.Fatal(err)
 	}
 	return n
+}
+
+// attach labels a row with each returned item its own actor used inside
+// [logged, logged+window) once, and never with an item it did not return.
+func TestAttachMatchesActorItemAndWindow(t *testing.T) {
+	at := func(d time.Duration) time.Time { return t0.Add(d) }
+	logs := []logged{
+		{query: "q1", actor: "a", logged: t0, returned: []string{"kb://x", "kb://y", "kb://x"}},
+		{query: "q2", actor: "b", logged: t0, returned: []string{"kb://x"}},
+	}
+	uses := []experience.KnowledgeUse{
+		{Actor: "a", URI: "kb://x", At: at(0)},            // at the start: counts
+		{Actor: "a", URI: "kb://x", At: at(time.Minute)},  // duplicate use: once
+		{Actor: "a", URI: "kb://y", At: at(time.Hour)},    // at the end: excluded
+		{Actor: "a", URI: "kb://z", At: at(time.Minute)},  // not returned
+		{Actor: "b", URI: "kb://x", At: at(-time.Minute)}, // before the query
+	}
+	got := attach(logs, uses, time.Hour)
+	if len(got) != 2 || !slices.Equal(got[0].used, []string{"kb://x"}) || len(got[1].used) != 0 {
+		t.Fatalf("attach: %+v", got)
+	}
 }
