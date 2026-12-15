@@ -113,17 +113,17 @@ type Concept struct {
 	// codenames and former names a reader may search for. They are indexed
 	// with the title, so a query that names the concept by an alias finds it
 	// without a word in common with the title.
-	Aliases        []string
-	Resource       string
-	Sources        []Source
-	Headings       []string
-	Links          []Link
-	Extensions     map[string]any
-	Generated      *ActorEvent
-	Verified       []ActorEvent
-	Runtime        string
-	Attestable     bool
-	AttesterPath   string
+	Aliases      []string
+	Resource     string
+	Sources      []Source
+	Headings     []string
+	Links        []Link
+	Extensions   map[string]any
+	Generated    *ActorEvent
+	Verified     []ActorEvent
+	Runtime      string
+	Attestable   bool
+	AttesterPath string
 }
 
 // Link is a Markdown link resolved against the bundle.
