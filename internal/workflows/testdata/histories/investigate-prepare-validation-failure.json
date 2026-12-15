@@ -1,0 +1,352 @@
+{
+  "events": [
+    {
+      "eventId": "1",
+      "eventTime": "2026-12-15T09:15:19.409013131Z",
+      "eventType": "EVENT_TYPE_WORKFLOW_EXECUTION_STARTED",
+      "taskId": "1053376",
+      "workflowExecutionStartedEventAttributes": {
+        "workflowType": {
+          "name": "InvestigateGapWorkflow"
+        },
+        "taskQueue": {
+          "name": "akf-replay-1797326118566957522",
+          "kind": "TASK_QUEUE_KIND_NORMAL"
+        },
+        "input": {
+          "payloads": [
+            {
+              "metadata": {
+                "encoding": "anNvbi9wbGFpbg=="
+              },
+              "data": "eyJJbnB1dCI6eyJXb3Jrc3BhY2VJRCI6IndzLXJlcGxheSIsIkdhcElEIjoiZ2FwLWludmFsaWQiLCJBdHRlbXB0SUQiOiJpbnZhbGlkLWRubDZ4bzkydW45ZSIsIkJhc2VSZWxlYXNlSUQiOiJyZWxlYXNlLTEiLCJQb2xpY3lWZXJzaW9uIjoicG9saWN5LTEifSwiUmV2aWV3T25seSI6ZmFsc2UsIlJlamVjdFJlcXVlc3RlZCI6ZmFsc2UsIkVzY2FsYXRlZEF0IjoiMDAwMS0wMS0wMVQwMDowMDowMFoifQ=="
+            }
+          ]
+        },
+        "workflowExecutionTimeout": "0s",
+        "workflowRunTimeout": "0s",
+        "workflowTaskTimeout": "10s",
+        "originalExecutionRunId": "01a278fc-21f1-7030-a7e5-1f1e5160db01",
+        "identity": "akf-history-recorder",
+        "firstExecutionRunId": "01a278fc-21f1-7030-a7e5-1f1e5160db01",
+        "attempt": 1,
+        "firstWorkflowTaskBackoff": "0s",
+        "header": {},
+        "workflowId": "replay-investigate-invalid-dnl6xo92un9e"
+      }
+    },
+    {
+      "eventId": "2",
+      "eventTime": "2026-12-15T09:15:19.409095696Z",
+      "eventType": "EVENT_TYPE_WORKFLOW_TASK_SCHEDULED",
+      "taskId": "1053377",
+      "workflowTaskScheduledEventAttributes": {
+        "taskQueue": {
+          "name": "akf-replay-1797326118566957522",
+          "kind": "TASK_QUEUE_KIND_NORMAL"
+        },
+        "startToCloseTimeout": "10s",
+        "attempt": 1
+      }
+    },
+    {
+      "eventId": "3",
+      "eventTime": "2026-12-15T09:15:19.412071903Z",
+      "eventType": "EVENT_TYPE_WORKFLOW_TASK_STARTED",
+      "taskId": "1053382",
+      "workflowTaskStartedEventAttributes": {
+        "scheduledEventId": "2",
+        "identity": "akf-history-recorder",
+        "requestId": "e0377ced-e394-408e-bd5f-7bde981709a9",
+        "historySizeBytes": "578",
+        "workerVersion": {
+          "buildId": "82040da6a447733c93b12460e0f2815e"
+        }
+      }
+    },
+    {
+      "eventId": "4",
+      "eventTime": "2026-12-15T09:15:19.415213318Z",
+      "eventType": "EVENT_TYPE_WORKFLOW_TASK_COMPLETED",
+      "taskId": "1053387",
+      "workflowTaskCompletedEventAttributes": {
+        "scheduledEventId": "2",
+        "startedEventId": "3",
+        "identity": "akf-history-recorder",
+        "workerVersion": {
+          "buildId": "82040da6a447733c93b12460e0f2815e"
+        },
+        "sdkMetadata": {
+          "langUsedFlags": [
+            3
+          ],
+          "sdkName": "temporal-go",
+          "sdkVersion": "1.53.0"
+        },
+        "meteringMetadata": {}
+      }
+    },
+    {
+      "eventId": "5",
+      "eventTime": "2026-12-15T09:15:19.415279876Z",
+      "eventType": "EVENT_TYPE_ACTIVITY_TASK_SCHEDULED",
+      "taskId": "1053388",
+      "activityTaskScheduledEventAttributes": {
+        "activityId": "5",
+        "activityType": {
+          "name": "PrepareInvestigation"
+        },
+        "taskQueue": {
+          "name": "akf-replay-1797326118566957522",
+          "kind": "TASK_QUEUE_KIND_NORMAL"
+        },
+        "header": {},
+        "input": {
+          "payloads": [
+            {
+              "metadata": {
+                "encoding": "anNvbi9wbGFpbg=="
+              },
+              "data": "eyJXb3Jrc3BhY2VJRCI6IndzLXJlcGxheSIsIkdhcElEIjoiZ2FwLWludmFsaWQiLCJBdHRlbXB0SUQiOiJpbnZhbGlkLWRubDZ4bzkydW45ZSIsIkJhc2VSZWxlYXNlSUQiOiJyZWxlYXNlLTEiLCJQb2xpY3lWZXJzaW9uIjoicG9saWN5LTEifQ=="
+            }
+          ]
+        },
+        "scheduleToCloseTimeout": "0s",
+        "scheduleToStartTimeout": "0s",
+        "startToCloseTimeout": "900s",
+        "heartbeatTimeout": "35s",
+        "workflowTaskCompletedEventId": "4",
+        "retryPolicy": {
+          "initialInterval": "1s",
+          "backoffCoefficient": 2,
+          "maximumInterval": "30s",
+          "maximumAttempts": 8
+        },
+        "useWorkflowBuildId": true
+      }
+    },
+    {
+      "eventId": "6",
+      "eventTime": "2026-12-15T09:15:19.415313821Z",
+      "eventType": "EVENT_TYPE_ACTIVITY_TASK_STARTED",
+      "taskId": "1053392",
+      "activityTaskStartedEventAttributes": {
+        "scheduledEventId": "5",
+        "identity": "akf-history-recorder",
+        "requestId": "4d4ad587-a32b-4413-a769-98154f4a7eea",
+        "attempt": 1,
+        "workerVersion": {
+          "buildId": "82040da6a447733c93b12460e0f2815e"
+        }
+      }
+    },
+    {
+      "eventId": "7",
+      "eventTime": "2026-12-15T09:15:19.418016387Z",
+      "eventType": "EVENT_TYPE_ACTIVITY_TASK_FAILED",
+      "taskId": "1053393",
+      "activityTaskFailedEventAttributes": {
+        "failure": {
+          "message": "proposal rejected",
+          "source": "GoSDK",
+          "applicationFailureInfo": {
+            "type": "validation",
+            "nonRetryable": true
+          }
+        },
+        "scheduledEventId": "5",
+        "startedEventId": "6",
+        "identity": "akf-history-recorder",
+        "retryState": "RETRY_STATE_NON_RETRYABLE_FAILURE"
+      }
+    },
+    {
+      "eventId": "8",
+      "eventTime": "2026-12-15T09:15:19.418031570Z",
+      "eventType": "EVENT_TYPE_WORKFLOW_TASK_SCHEDULED",
+      "taskId": "1053394",
+      "workflowTaskScheduledEventAttributes": {
+        "taskQueue": {
+          "name": "akf-history-recorder-sticky",
+          "kind": "TASK_QUEUE_KIND_STICKY",
+          "normalName": "akf-replay-1797326118566957522"
+        },
+        "startToCloseTimeout": "10s",
+        "attempt": 1
+      }
+    },
+    {
+      "eventId": "9",
+      "eventTime": "2026-12-15T09:15:19.420426640Z",
+      "eventType": "EVENT_TYPE_WORKFLOW_TASK_STARTED",
+      "taskId": "1053398",
+      "workflowTaskStartedEventAttributes": {
+        "scheduledEventId": "8",
+        "identity": "akf-history-recorder",
+        "requestId": "719b8850-14a9-43f2-b0f9-04950c7620d6",
+        "historySizeBytes": "1459",
+        "workerVersion": {
+          "buildId": "82040da6a447733c93b12460e0f2815e"
+        }
+      }
+    },
+    {
+      "eventId": "10",
+      "eventTime": "2026-12-15T09:15:19.425270654Z",
+      "eventType": "EVENT_TYPE_WORKFLOW_TASK_COMPLETED",
+      "taskId": "1053403",
+      "workflowTaskCompletedEventAttributes": {
+        "scheduledEventId": "8",
+        "startedEventId": "9",
+        "identity": "akf-history-recorder",
+        "workerVersion": {
+          "buildId": "82040da6a447733c93b12460e0f2815e"
+        },
+        "sdkMetadata": {},
+        "meteringMetadata": {}
+      }
+    },
+    {
+      "eventId": "11",
+      "eventTime": "2026-12-15T09:15:19.425326408Z",
+      "eventType": "EVENT_TYPE_ACTIVITY_TASK_SCHEDULED",
+      "taskId": "1053404",
+      "activityTaskScheduledEventAttributes": {
+        "activityId": "11",
+        "activityType": {
+          "name": "FailInvestigation"
+        },
+        "taskQueue": {
+          "name": "akf-replay-1797326118566957522",
+          "kind": "TASK_QUEUE_KIND_NORMAL"
+        },
+        "header": {},
+        "input": {
+          "payloads": [
+            {
+              "metadata": {
+                "encoding": "anNvbi9wbGFpbg=="
+              },
+              "data": "eyJXb3Jrc3BhY2VJRCI6IndzLXJlcGxheSIsIkdhcElEIjoiZ2FwLWludmFsaWQiLCJBdHRlbXB0SUQiOiJpbnZhbGlkLWRubDZ4bzkydW45ZSIsIkJhc2VSZWxlYXNlSUQiOiJyZWxlYXNlLTEiLCJQb2xpY3lWZXJzaW9uIjoicG9saWN5LTEifQ=="
+            }
+          ]
+        },
+        "scheduleToCloseTimeout": "86400s",
+        "scheduleToStartTimeout": "86400s",
+        "startToCloseTimeout": "60s",
+        "heartbeatTimeout": "0s",
+        "workflowTaskCompletedEventId": "10",
+        "retryPolicy": {
+          "initialInterval": "1s",
+          "backoffCoefficient": 2,
+          "maximumInterval": "300s"
+        },
+        "useWorkflowBuildId": true
+      }
+    },
+    {
+      "eventId": "12",
+      "eventTime": "2026-12-15T09:15:19.425374678Z",
+      "eventType": "EVENT_TYPE_ACTIVITY_TASK_STARTED",
+      "taskId": "1053407",
+      "activityTaskStartedEventAttributes": {
+        "scheduledEventId": "11",
+        "identity": "akf-history-recorder",
+        "requestId": "c2089f65-da03-4384-b1ed-8c4c8260fa70",
+        "attempt": 1,
+        "workerVersion": {
+          "buildId": "82040da6a447733c93b12460e0f2815e"
+        }
+      }
+    },
+    {
+      "eventId": "13",
+      "eventTime": "2026-12-15T09:15:19.427421218Z",
+      "eventType": "EVENT_TYPE_ACTIVITY_TASK_COMPLETED",
+      "taskId": "1053408",
+      "activityTaskCompletedEventAttributes": {
+        "scheduledEventId": "11",
+        "startedEventId": "12",
+        "identity": "akf-history-recorder"
+      }
+    },
+    {
+      "eventId": "14",
+      "eventTime": "2026-12-15T09:15:19.427435033Z",
+      "eventType": "EVENT_TYPE_WORKFLOW_TASK_SCHEDULED",
+      "taskId": "1053409",
+      "workflowTaskScheduledEventAttributes": {
+        "taskQueue": {
+          "name": "akf-history-recorder-sticky",
+          "kind": "TASK_QUEUE_KIND_STICKY",
+          "normalName": "akf-replay-1797326118566957522"
+        },
+        "startToCloseTimeout": "10s",
+        "attempt": 1
+      }
+    },
+    {
+      "eventId": "15",
+      "eventTime": "2026-12-15T09:15:19.429296442Z",
+      "eventType": "EVENT_TYPE_WORKFLOW_TASK_STARTED",
+      "taskId": "1053413",
+      "workflowTaskStartedEventAttributes": {
+        "scheduledEventId": "14",
+        "identity": "akf-history-recorder",
+        "requestId": "e66fc05d-fe0d-417b-95ee-19808e15d9b2",
+        "historySizeBytes": "2272",
+        "workerVersion": {
+          "buildId": "82040da6a447733c93b12460e0f2815e"
+        }
+      }
+    },
+    {
+      "eventId": "16",
+      "eventTime": "2026-12-15T09:15:19.432522239Z",
+      "eventType": "EVENT_TYPE_WORKFLOW_TASK_COMPLETED",
+      "taskId": "1053417",
+      "workflowTaskCompletedEventAttributes": {
+        "scheduledEventId": "14",
+        "startedEventId": "15",
+        "identity": "akf-history-recorder",
+        "workerVersion": {
+          "buildId": "82040da6a447733c93b12460e0f2815e"
+        },
+        "sdkMetadata": {},
+        "meteringMetadata": {}
+      }
+    },
+    {
+      "eventId": "17",
+      "eventTime": "2026-12-15T09:15:19.432568406Z",
+      "eventType": "EVENT_TYPE_WORKFLOW_EXECUTION_FAILED",
+      "taskId": "1053418",
+      "workflowExecutionFailedEventAttributes": {
+        "failure": {
+          "message": "activity error",
+          "source": "GoSDK",
+          "cause": {
+            "message": "proposal rejected",
+            "source": "GoSDK",
+            "applicationFailureInfo": {
+              "type": "validation",
+              "nonRetryable": true
+            }
+          },
+          "activityFailureInfo": {
+            "scheduledEventId": "5",
+            "startedEventId": "6",
+            "identity": "akf-history-recorder",
+            "activityType": {
+              "name": "PrepareInvestigation"
+            },
+            "activityId": "5",
+            "retryState": "RETRY_STATE_NON_RETRYABLE_FAILURE"
+          }
+        },
+        "retryState": "RETRY_STATE_RETRY_POLICY_NOT_SET",
+        "workflowTaskCompletedEventId": "16"
+      }
+    }
+  ]
+}
