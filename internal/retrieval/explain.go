@@ -136,7 +136,7 @@ func (e Engine) Explain(ctx context.Context, src Source, req ExplainRequest) (Ex
 		if h.URI != target || len(out.Sections) == maxTraceSections {
 			continue
 		}
-		out.Sections = append(out.Sections, cfg.traceSection(h, syms, sreq.TaskKind, e))
+		out.Sections = append(out.Sections, cfg.traceSection(h, syms, sreq.TaskKind, e, r.weights))
 	}
 	if cfg.Mode == ModeVector || cfg.Mode == ModeHybridRRF {
 		vt := &VectorTrace{Ran: r.vectorRan}
@@ -229,14 +229,14 @@ func (e Engine) visible(ctx context.Context, src Source, query string, types []s
 }
 
 // traceSection reports the features lexicalScore combined for h.
-func (c Config) traceSection(h index.SectionHit, syms []string, task string, e Engine) SectionTrace {
+func (c Config) traceSection(h index.SectionHit, syms []string, task string, e Engine, tw termWeights) SectionTrace {
 	t := SectionTrace{SectionID: h.SectionID, HeadingPath: h.HeadingPath, TermsTotal: h.TermsTotal, TermsMatched: h.TermsMatched,
 		SectionMatched: h.SectionMatched, Lexical: round6(h.Lex), TitleSim: round6(h.TitleSim),
 		ExactSymbols: symbolMatches(h.Text+" "+h.HeadingPath+" "+h.Title, syms)}
 	if h.TermsTotal > 0 {
-		t.Coverage = round6(c.coverage(h))
+		t.Coverage = round6(tw.coverage(h))
 	}
-	t.Score, t.Eligible = c.lexicalScore(h, syms, task, e.Now)
+	t.Score, t.Eligible = c.lexicalScore(h, syms, task, e.Now, tw)
 	if !t.Eligible {
 		switch {
 		case h.TermsTotal == 0:

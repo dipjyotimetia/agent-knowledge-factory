@@ -73,6 +73,10 @@ type SectionQuery struct {
 	// QueryVector is set by the vector fusion path. When its length is
 	// ANNDimension the nearest neighbours are read from the pgvector index.
 	QueryVector []float32
+	// TermStats asks a match read for the section frequency of each of Terms
+	// over every section the read may see (SectionPool.TermSections). It
+	// costs one more read of the release's sections.
+	TermStats bool
 }
 
 // SectionHit is one section of one served item, with the lexical features the
@@ -100,6 +104,10 @@ type SectionHit struct {
 	// SectionMatched counts query terms found in the section itself, not only
 	// in the item's title.
 	SectionMatched int
+	// MatchedTerms are the 0-based indexes into SectionQuery.Terms of the
+	// terms the section's match document holds, in order. Their count is
+	// TermsMatched.
+	MatchedTerms []int
 	// Via lists the edge paths a neighbours read reached this item by. It is
 	// empty for every other mode.
 	Via []Via
@@ -134,6 +142,12 @@ type SectionPool struct {
 	// one knowledge edge. A revision indexed before edges existed has none,
 	// and expansion then reports graph-index-incomplete.
 	EdgesIndexed bool
+	// TermSections is set by a match read that asked for TermStats: for each
+	// of SectionQuery.Terms, the number of visible sections whose match
+	// document holds it, or -1 for a term the text-search configuration drops
+	// (a stop word). VisibleSections is the number of visible sections.
+	TermSections    []int
+	VisibleSections int
 }
 
 const caveatHeadings = `(caveat|limitation|warning|exception|known issue|do not|must not|deprecat)`
@@ -204,7 +218,9 @@ var sectionPoolSQL = `
 	       p.ordinal, p.section_id, p.heading_path, p.body, p.body_digest, p.byte_start, p.byte_end, p.legacy, p.fence, p.lex, p.tsim, p.idents,
 	       (SELECT count(*) FROM unnest($13::text[]) AS t WHERE numnode(to_tsquery(get_current_ts_config(), t)) > 0)::int,
 	       (SELECT count(*) FROM unnest($13::text[]) AS t WHERE numnode(to_tsquery(get_current_ts_config(), t)) > 0 AND p.mdoc @@ to_tsquery(get_current_ts_config(), t))::int,
-	       (SELECT count(*) FROM unnest($13::text[]) AS t WHERE numnode(to_tsquery(get_current_ts_config(), t)) > 0 AND p.sdoc @@ to_tsquery(get_current_ts_config(), t))::int
+	       (SELECT count(*) FROM unnest($13::text[]) AS t WHERE numnode(to_tsquery(get_current_ts_config(), t)) > 0 AND p.sdoc @@ to_tsquery(get_current_ts_config(), t))::int,
+	       ARRAY(SELECT (t.i - 1)::int FROM unnest($13::text[]) WITH ORDINALITY AS t(term, i)
+	             WHERE numnode(to_tsquery(get_current_ts_config(), t.term)) > 0 AND p.mdoc @@ to_tsquery(get_current_ts_config(), t.term) ORDER BY t.i)
 	FROM (
 		SELECT ki.uri, ki.title, ki.description, ki.git_sha, ki.path, ki.item_type, ki.trust_tier, ki.stale, ki.warnings, ki.metadata, ki.last_reviewed_at,
 		       sec.ordinal, sec.section_id, sec.heading_path, sec.body, sec.body_digest, sec.byte_start, sec.byte_end, sec.legacy, sec.fence,
@@ -217,6 +233,19 @@ var sectionPoolSQL = `
 		LIMIT $9
 	) p
 	ORDER BY p.idents DESC, p.lex DESC, p.tsim DESC, p.uri, p.ordinal`
+
+// sectionTermStatsSQL counts, for each query term, the visible sections whose
+// match document holds it, over the same visibility statement as a match read
+// (run with mode "all"), and the number of visible sections. A term the
+// configuration drops is -1.
+var sectionTermStatsSQL = `,
+	vis AS MATERIALIZED (SELECT sec.mdoc` + sectionFromSQL + `
+	  AND $9::int > 0)
+	SELECT (SELECT count(*) FROM vis)::int,
+	       coalesce((SELECT array_agg(d.n ORDER BY d.i) FROM (
+	         SELECT t.i, CASE WHEN numnode(to_tsquery(get_current_ts_config(), t.term)) = 0 THEN -1
+	                     ELSE (SELECT count(*) FROM vis WHERE vis.mdoc @@ to_tsquery(get_current_ts_config(), t.term)) END::int AS n
+	         FROM unnest($13::text[]) WITH ORDINALITY AS t(term, i)) d), '{}')::int[]`
 
 const sectionConflictSQL = `
 	SELECT c.id::text, c.reason_code, c.knowledge_uris
@@ -320,6 +349,8 @@ var sectionNeighbourSQL = neighbourWalkSQL + `
 	       (SELECT count(*) FROM unnest($13::text[]) AS t WHERE numnode(to_tsquery(get_current_ts_config(), t)) > 0)::int,
 	       (SELECT count(*) FROM unnest($13::text[]) AS t WHERE numnode(to_tsquery(get_current_ts_config(), t)) > 0 AND p.mdoc @@ to_tsquery(get_current_ts_config(), t))::int,
 	       (SELECT count(*) FROM unnest($13::text[]) AS t WHERE numnode(to_tsquery(get_current_ts_config(), t)) > 0 AND p.sdoc @@ to_tsquery(get_current_ts_config(), t))::int,
+	       ARRAY(SELECT (t.i - 1)::int FROM unnest($13::text[]) WITH ORDINALITY AS t(term, i)
+	             WHERE numnode(to_tsquery(get_current_ts_config(), t.term)) > 0 AND p.mdoc @@ to_tsquery(get_current_ts_config(), t.term) ORDER BY t.i),
 	       nb.seeds, nb.seed_sections, nb.kinds
 	FROM (
 		SELECT ki.uri, ki.title, ki.description, ki.git_sha, ki.path, ki.item_type, ki.trust_tier, ki.stale, ki.warnings, ki.metadata, ki.last_reviewed_at,
@@ -417,7 +448,7 @@ func (s *Service) sectionPool(ctx context.Context, scope readScope, q SectionQue
 			var reviewed *time.Time
 			dest := []any{&h.URI, &h.Title, &h.Description, &h.Revision, &h.Path, &h.ItemType, &h.TrustTier, &h.Stale, &warnings, &meta, &reviewed,
 				&h.Ordinal, &h.SectionID, &h.HeadingPath, &h.Text, &h.BodyDigest, &h.ByteStart, &h.ByteEnd, &h.Legacy, &h.Fence,
-				&h.Lex, &h.TitleSim, &h.Idents, &h.TermsTotal, &h.TermsMatched, &h.SectionMatched}
+				&h.Lex, &h.TitleSim, &h.Idents, &h.TermsTotal, &h.TermsMatched, &h.SectionMatched, &h.MatchedTerms}
 			var seeds, seedSections, hops []string
 			if neighbours {
 				dest = append(dest, &seeds, &seedSections, &hops)
@@ -442,6 +473,12 @@ func (s *Service) sectionPool(ctx context.Context, scope readScope, q SectionQue
 			return err
 		}
 		pool.Saturated = len(pool.Hits) >= q.Pool
+		if q.TermStats && q.Mode == "match" && len(terms) > 0 {
+			sa.mode = "all"
+			if err := tx.QueryRow(ctx, readScopeSQL+sectionTermStatsSQL, sa.list(scope)...).Scan(&pool.VisibleSections, &pool.TermSections); err != nil {
+				return err
+			}
+		}
 		if len(urisSeen) == 0 {
 			return nil
 		}

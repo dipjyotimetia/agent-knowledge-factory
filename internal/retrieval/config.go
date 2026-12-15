@@ -54,6 +54,9 @@ const (
 	ModeHybridRRF Mode = "hybrid-rrf"
 )
 
+// CoverageRarity is the CoverageWeighting that weighs a term by its rarity.
+const CoverageRarity = "rarity"
+
 // Weights combine the features of a section. They are part of the ranking
 // identity: changing one changes Config.Digest.
 type Weights struct {
@@ -99,6 +102,16 @@ type Config struct {
 	// VectorDataPolicy is the operator's approval to send section text and
 	// queries to the configured provider. Empty means not approved.
 	VectorDataPolicy string `json:"vector_data_policy"`
+	// CoverageWeighting is how coverage counts the query's terms. Empty is
+	// uniform: every term counts once, as every earlier release ranked.
+	// CoverageRarity weighs each term by its inverse section frequency over
+	// the sections the read may see, so a section holding the one rare word
+	// of a query is not outranked by sections that repeat its common words.
+	// A section is eligible when either share reaches MinCoverage, so it
+	// never drops a section that uniform coverage admits.
+	// It is off by default and left out of Config.Digest when off; turn it on
+	// only after a held-out gain (docs/runbooks/retrieval.md).
+	CoverageWeighting string `json:"coverage_weighting,omitempty"`
 	// TextSearchConfig is the workspace's PostgreSQL text-search
 	// configuration (retrieval.text_search_config), one of the configurations
 	// PostgreSQL installs. Empty means "english", the configuration every
@@ -256,6 +269,9 @@ func (c Config) Validate() error {
 			return errors.New("weights must be 0..10")
 		}
 	}
+	if c.CoverageWeighting != "" && c.CoverageWeighting != CoverageRarity {
+		return fmt.Errorf("unknown coverage weighting %q", c.CoverageWeighting)
+	}
 	if c.TextSearchConfig == index.DefaultTextSearchConfig {
 		return fmt.Errorf("text search config %q must be written as empty", c.TextSearchConfig)
 	}
@@ -307,6 +323,7 @@ func (c Config) ID() string {
 //	SEARCH_TEXT_SEARCH_CONFIG  retrieval.text_search_config (default english)
 //	SEARCH_FRESHNESS_WEIGHT    0..10, default 0
 //	SEARCH_AUTHORITY_WEIGHT    0..10, default 0
+//	SEARCH_COVERAGE_WEIGHTING  empty (uniform, default) or rarity
 //	SEARCH_GRAPH_WEIGHT        0..10, default 0 (graph expansion off)
 //	SEARCH_GRAPH_DEPTH         1 (default) or 2
 //	SEARCH_GRAPH_KINDS         kind=weight list, e.g. "links-to=1,reads=0.5"
@@ -359,6 +376,7 @@ func FromEnv(getenv func(string) string) (Config, error) {
 		return Config{}, err
 	}
 	cfg.StandardWork.URI = strings.TrimSpace(getenv("SEARCH_STANDARD_WORK_URI"))
+	cfg.CoverageWeighting = strings.ToLower(strings.TrimSpace(getenv("SEARCH_COVERAGE_WEIGHTING")))
 	if err := cfg.Validate(); err != nil {
 		return Config{}, err
 	}
