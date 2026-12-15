@@ -36,11 +36,14 @@ import (
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/storage/postgres"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/workflows"
 	"github.com/jackc/pgx/v5/pgxpool"
+	commonpb "go.temporal.io/api/common/v1"
 	"go.temporal.io/api/enums/v1"
 	"go.temporal.io/api/serviceerror"
 	"go.temporal.io/sdk/client"
+	"go.temporal.io/sdk/converter"
 	"go.temporal.io/sdk/temporal"
 	"go.temporal.io/sdk/worker"
+	"google.golang.org/protobuf/proto"
 )
 
 func main() {
@@ -647,11 +650,43 @@ func scheduleChanged(desc *client.ScheduleDescription, opts client.ScheduleOptio
 	if got.TaskQueue != want.TaskQueue {
 		return true
 	}
+	if opts.Overlap != enums.SCHEDULE_OVERLAP_POLICY_UNSPECIFIED &&
+		(desc.Schedule.Policy == nil || desc.Schedule.Policy.Overlap != opts.Overlap) {
+		return true
+	}
+	if argsChanged(got.Args, want.Args) {
+		return true
+	}
 	// Workflow is a function on the client and a name after Describe. Compare
 	// only when both sides are strings so a function value is never compared.
 	named, namedOK := got.Workflow.(string)
 	wantName, wantOK := want.Workflow.(string)
 	return namedOK && wantOK && named != wantName
+}
+
+// argsChanged reports whether the arguments a described schedule starts its
+// workflow with differ from the wanted ones. After Describe the arguments are
+// the encoded payloads, so the wanted values are encoded with the same
+// default data converter the client uses and compared as payloads. Without
+// this, a configuration value carried in the arguments (such as the re-embed
+// batch size) would stay at the value of the first worker that created the
+// schedule.
+func argsChanged(got, want []any) bool {
+	if len(got) != len(want) {
+		return true
+	}
+	dc := converter.GetDefaultDataConverter()
+	for i := range want {
+		have, ok := got[i].(*commonpb.Payload)
+		if !ok {
+			return true
+		}
+		encoded, err := dc.ToPayload(want[i])
+		if err != nil || !proto.Equal(have, encoded) {
+			return true
+		}
+	}
+	return false
 }
 
 // reconcileEvery is how often the worker looks for attempts whose workflow
