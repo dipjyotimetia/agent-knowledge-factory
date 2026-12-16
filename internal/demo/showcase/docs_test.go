@@ -32,9 +32,9 @@ func Test38HDocumentationNamesTheImplementedCommand(t *testing.T) {
 		"examples/banking/README.md":        {"make demo-v2", "mermaid", "sequenceDiagram", "not a live LLM benchmark", "demo-report.json"},
 		"README.md":                         {"make demo-v2", "not a live LLM benchmark"},
 		"docs/operations-guide.md":          {"make demo-v2", "AKF_DEMO_KEEP", "no `kfactory demo` command"},
-		"docs/architecture.md":              {"the banking showcase", "HumanMerge", "adr/0008"},
-		"docs/security.md":                  {"the banking showcase", "showcase.Guard", "demo-v2-"},
-		"docs/evaluation.md":                {"the banking showcase", "not a live LLM benchmark", "separate"},
+		"docs/architecture.md":              {"Banking showcase", "HumanMerge", "adr/0008"},
+		"docs/security.md":                  {"Banking showcase", "showcase.Guard", "demo-v2-"},
+		"docs/evaluation.md":                {"Banking showcase", "not a live LLM benchmark", "separate"},
 		"docs/adr/0008-banking-showcase.md": {"make demo-v2", "HumanMerge", "no `kfactory demo` subcommand"},
 		"docs/release-checklist.md":         {"[ ]", "make demo-v2", "No alternative publication pointer writes", "No candidate reads from public routes", "No scripts executed", "Fresh install", "Test38HDocumentationNamesTheImplementedCommand", "What this release does not verify"},
 	}

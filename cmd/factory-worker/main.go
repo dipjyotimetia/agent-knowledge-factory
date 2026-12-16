@@ -140,6 +140,11 @@ func workWithPublication(parent context.Context, log *slog.Logger, getenv func(s
 		// worker here would only hold credentials the profile refuses.
 		return fail("config", errors.New("the retrieval profile runs no worker; unset AKF_PROFILE or use the factory profile"))
 	}
+	if cfg.Workspace.Local() {
+		// Local mode has no review host: the curator cannot open a pull
+		// request and no branch ruleset protects the folder (ADR 0027).
+		return fail("config", errors.New("local mode (workspace.knowledge_dir) runs no worker; publish with kfactory index --bootstrap --run"))
+	}
 	// Before the idle branch: the factory profile needs Temporal, so its
 	// worker must not idle without it.
 	if err := cfg.ValidateProfile(getenv); err != nil {

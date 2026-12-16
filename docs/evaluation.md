@@ -40,7 +40,7 @@ ADR 0025 adds an advisory keep decision over a paired replay report: an exact on
 
 The tests that pin these numbers are `Test36AFixtureMatchesTheHandCalculatedMetrics` and the 36-B to 36-F tests in `internal/metrics/learning`. See [Learning effectiveness metrics](runbooks/learning-metrics.md).
 
-## the banking showcase
+## Banking showcase
 
 `make demo-v2` is part of the [release checklist](release-checklist.md). It is a synthetic fixture run and not a live LLM benchmark: no model is called, the agent is the deterministic fixture runner of execution replay, and the pass criteria are checks the world enforces itself. Its report is a separate document from any benchmark result and must not be merged with a live one. See the [runbook](runbooks/banking-showcase.md).
 

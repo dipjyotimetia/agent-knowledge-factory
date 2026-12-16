@@ -110,13 +110,26 @@ func NewIndex(cfg config.Config, db *postgres.DB, lookup func(string) string) (*
 // to knowledge, so the release gate validates with them even for an index
 // built elsewhere; for an index from NewIndex this changes nothing.
 func NewPublication(cfg config.Config, db *postgres.DB, knowledge *index.Service, lookup func(string) string) (*publication.Service, error) {
-	forge, err := publish.GitHubFromConfig(cfg, lookup)
-	if err != nil {
-		return nil, fmt.Errorf("forge: %w", err)
-	}
 	branch := cfg.Workspace.DefaultBranch
 	if branch == "" {
 		branch = "main"
+	}
+	var forge publish.Forge
+	var identity publish.Identity
+	if cfg.Workspace.Local() {
+		local, err := publish.LocalFromConfig(cfg)
+		if err != nil {
+			return nil, fmt.Errorf("forge: %w", err)
+		}
+		forge = local
+		identity = publish.Identity{Repository: publish.LocalRepository, Installation: publish.LocalRepository, Branch: branch}
+	} else {
+		github, err := publish.GitHubFromConfig(cfg, lookup)
+		if err != nil {
+			return nil, fmt.Errorf("forge: %w", err)
+		}
+		forge = github
+		identity = publish.Identity{Repository: strings.ToLower(github.Owner + "/" + github.Repo), Installation: github.Installation, Branch: branch}
 	}
 	policyDigest, err := releasePolicyDigest(cfg)
 	if err != nil {
@@ -160,7 +173,7 @@ func NewPublication(cfg config.Config, db *postgres.DB, knowledge *index.Service
 	return &publication.Service{
 		MaxAttempts: maxAttempts, AllowURIPrefixChange: allowPrefixChange,
 		DB: db, Index: knowledge, Forge: forge, Workspace: cfg.Workspace.ID, DataAccess: contracts, Lifecycle: life, Execution: execution,
-		Identity:  publish.Identity{Repository: strings.ToLower(forge.Owner + "/" + forge.Repo), Installation: forge.Installation, Branch: branch},
+		Identity:  identity,
 		CasesPath: cfg.Curation.CasesPath, PolicyDigest: policyDigest, EnforceSources: true,
 		Retrieval: engine, RetrievalCasesPath: cfg.Curation.RetrievalCasesPath,
 		NonCriticalRegressionBudget: cfg.Curation.NonCriticalRegressionBudget,

@@ -49,12 +49,18 @@ type Token struct {
 // KnowledgeOwner and KnowledgeRepo are the publisher's repository.
 // A knowledge_repo value of "owner/repo" fills both when knowledge_owner is empty.
 // DefaultBranch is the protected branch the publisher and the webhook observe.
+//
+// KnowledgeDir selects local mode instead (ADR 0027): the approved knowledge
+// is a folder on disk, no GitHub App is needed and the curator opens no pull
+// request. It cannot be combined with knowledge_owner or knowledge_repo; in
+// local mode KnowledgeRepo reads "local".
 type Workspace struct {
 	ID             string `yaml:"workspace_id"`
 	DisplayName    string `yaml:"display_name"`
 	KnowledgeOwner string `yaml:"knowledge_owner"`
 	KnowledgeRepo  string `yaml:"knowledge_repo"`
 	KnowledgeRoot  string `yaml:"knowledge_root"`
+	KnowledgeDir   string `yaml:"knowledge_dir,omitempty"`
 	DefaultBranch  string `yaml:"default_branch"`
 	RetentionDays  int    `yaml:"retention_days"`
 }
@@ -1458,6 +1464,15 @@ func resolveWorkspace(ws Workspace, lookup Lookup) (Workspace, error) {
 	if branch := lookup("AKF_DEFAULT_BRANCH"); branch != "" {
 		ws.DefaultBranch = branch
 	}
+	if dir := lookup("AKF_KNOWLEDGE_DIR"); dir != "" {
+		ws.KnowledgeDir = dir
+	}
+	if ws.KnowledgeDir != "" {
+		if ws.KnowledgeOwner != "" || (ws.KnowledgeRepo != "" && ws.KnowledgeRepo != LocalKnowledgeRepo) {
+			return Workspace{}, errors.New("set workspace.knowledge_dir or workspace.knowledge_owner and knowledge_repo, not both")
+		}
+		ws.KnowledgeRepo = LocalKnowledgeRepo
+	}
 	if ws.KnowledgeOwner == "" {
 		if owner, repo, ok := strings.Cut(ws.KnowledgeRepo, "/"); ok && owner != "" && repo != "" && !strings.Contains(repo, "/") {
 			ws.KnowledgeOwner = owner
@@ -1472,6 +1487,12 @@ func resolveWorkspace(ws Workspace, lookup Lookup) (Workspace, error) {
 	}
 	return ws, nil
 }
+
+// LocalKnowledgeRepo is the knowledge_repo a workspace in local mode records.
+const LocalKnowledgeRepo = "local"
+
+// Local reports whether the workspace publishes from a folder on disk.
+func (w Workspace) Local() bool { return w.KnowledgeDir != "" }
 
 func validBranch(branch string) error {
 	if branch == "" || strings.Contains(branch, "..") || strings.ContainsAny(branch, " \t\\") || strings.HasPrefix(branch, "/") {
