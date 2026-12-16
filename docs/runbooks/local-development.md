@@ -2,7 +2,7 @@
 
 ## Dependencies
 
-- Go 1.27.5 (the module language version is 1.26.0, which is the Temporal SDK floor).
+- Go 1.27.5 (CI's version). `go.mod` requires Go 1.27.
 - Make (every `make …` target).
 - PostgreSQL 19 with pgvector for `make test` when you are not using Compose.
 - Docker with Compose v2 for `make demo`, `make demo-postgres` and `make dev-up`.

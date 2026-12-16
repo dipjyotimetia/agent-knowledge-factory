@@ -1,4 +1,4 @@
-# ADR 0025: Adopt selected gaps from the Sangshetti knowledge-factory design
+# ADR 0025: Adopt selected gaps from an external knowledge-factory design
 
 **Status:** Accepted for items 1, 2 and 4 and the statistics slice of item 3; the judged-replay wiring of item 3 remains Proposed (see Update)  
 **Date:** 2026-12-09  

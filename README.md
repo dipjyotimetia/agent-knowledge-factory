@@ -28,7 +28,7 @@ See the [showcase runbook](docs/runbooks/banking-showcase.md) and the [banking R
 
 | Tool | Needed for |
 |---|---|
-| [Go](https://go.dev/dl/) 1.27.5 (CI's version; module language is 1.26.0) | `make demo`, `make build`, `make test` |
+| [Go](https://go.dev/dl/) 1.27.5 or later (`go.mod` requires Go 1.27) | `make demo`, `make build`, `make test` |
 | [Make](https://www.gnu.org/software/make/) | Every `make …` target in this repository |
 | [Docker](https://docs.docker.com/get-docker/) with Compose v2 | `make demo`, `make demo-postgres`, `make dev-up` |
 | [psql](https://www.postgresql.org/download/) (PostgreSQL client) | `make db-init` against a Postgres you already run |
@@ -138,6 +138,6 @@ The [documentation index](docs/README.md) lists every guide and runbook by area.
 
 ## Credits
 
-Inspired by Harrison Chase's "How to build a knowledge factory" post (TODO: confirm and add the canonical URL).
+Inspired by Harrison Chase's post [How to build a knowledge factory for AI agents](https://langchain.com/blog/knowledge-factory) (LangChain, 21 November 2026).
 
 Licensed under [Apache-2.0](LICENSE).

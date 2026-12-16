@@ -367,11 +367,10 @@ Grounded in the repo; not invented product plans.
 2. **No dedicated LLM-provider alert** — only investigation error rate / logs; embedding has `AKFEmbeddingErrors`.
 3. **No MCP connect alert** — remote MCP failures are logs + `/readyz` `mcp=degraded`; stdio has no server metrics.
 4. **No named `AKFTemporalDown` alert** — Temporal loss surfaces as worker not-ready / unavailable.
-5. **`.env.example` comments `AKF_ALLOW_OUT_OF_ORDER_MIGRATIONS=1`** — not implemented; out-of-order migrations always fail in code.
-6. **First tagged release status** — [release-checklist](../release-checklist.md) still says pending the first tagged release; chart default image tag / GHCR path assumptions depend on that pipeline having run.
-7. **Compose Temporal image** uses `temporalio/auto-setup` — documented as not for production ([temporal](temporal.md)).
-8. **Proposed SLOs** in [slo](slo.md) are starting targets until a month of traffic is measured.
-9. **Kind e2e / full `make demo`** need Docker; nested sandboxes may not run them (CI does).
+5. **First tagged release status** — [release-checklist](../release-checklist.md) still says pending the first tagged release; chart default image tag / GHCR path assumptions depend on that pipeline having run.
+6. **Compose Temporal image** uses `temporalio/auto-setup` — documented as not for production ([temporal](temporal.md)).
+7. **Proposed SLOs** in [slo](slo.md) are starting targets until a month of traffic is measured.
+8. **Kind e2e / full `make demo`** need Docker; nested sandboxes may not run them (CI does).
 
 ### Notable operational risks
 

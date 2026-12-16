@@ -29,7 +29,7 @@ step: migrations 001 to 038 were squashed into the eight baseline files under
 | [0022](0022-postgresql-19-and-ann-recall.md) | PostgreSQL 19, the short-pool fallback and the ANN cut | |
 | [0023](0023-simplification-within-the-hard-rules.md) | Simplification within the hard rules instead of the five deferred redesigns (Temporal part still proposed) | |
 | [0024](0024-graph-expansion-retrieval.md) | Graph expansion over the approved release for context assembly (accepted; off by default) | |
-| [0025](0025-sangshetti-knowledge-factory-gaps.md) | Adopt selected Sangshetti knowledge-factory gaps; reject LangSmith, full-chat reader, personal dreaming, Yokoten (accepted for flag, finding kinds, standard work and keep statistics; judged-replay wiring proposed) | |
+| [0025](0025-external-knowledge-factory-design-gaps.md) | Adopt selected gaps from an external knowledge-factory design (credited inside); reject LangSmith, full-chat reader, personal dreaming, Yokoten (accepted for flag, finding kinds, standard work and keep statistics; judged-replay wiring proposed) | |
 | [0026](0026-harness-calibration.md) | Calibrate the curator harness to current models: budgets, resource signal, batched reads, specific errors, environment problems, Claude provider, harness eval | |
 
 To add a record, take the next free number, copy the headings of a recent

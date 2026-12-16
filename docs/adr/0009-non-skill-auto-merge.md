@@ -6,7 +6,7 @@
 
 ## Context
 
-The curator could add or update knowledge, and it could let lifecycle expiry and source withdrawal hide an item, but it could not retire an item on purpose. Harrison Chase said the factory loop should retire stale knowledge, that a good curator does not hoard low-value items, and that skills often want a human sign-off while other memory may merge.
+The curator could add or update knowledge, and it could let lifecycle expiry and source withdrawal hide an item, but it could not retire an item on purpose. Harrison Chase ([How to build a knowledge factory for AI agents](https://langchain.com/blog/knowledge-factory)) said the factory loop should retire stale knowledge, that a good curator does not hoard low-value items, and that skills often want a human sign-off while other memory may merge.
 
 The owner decided that split on 2 Dec 2026:
 
