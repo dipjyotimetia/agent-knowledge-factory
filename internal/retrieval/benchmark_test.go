@@ -250,32 +250,3 @@ func TestPhase6HeldOutHybridRRFStaysOffByDefault(t *testing.T) {
 		t.Fatal("a held-out comparison must not change the default by itself")
 	}
 }
-
-// Rarity-weighted coverage is compared with uniform coverage on the held-out
-// split, both in the sections mode. It never exposes a forbidden item and it
-// stays off by default: turning it on is an operator setting after a gain on
-// the workspace's own labels.
-func TestHeldOutRarityCoverageStaysOffByDefault(t *testing.T) {
-	if retrieval.DefaultConfig().CoverageWeighting != "" {
-		t.Fatal("uniform coverage is the default")
-	}
-	b, corpus := benchDataset(t)
-	r, _, _ := benchRig(t, b, corpus)
-	base := runMode(t, r, b, retrieval.ModeSections)
-	cfg := retrieval.DefaultConfig()
-	cfg.Mode = retrieval.ModeSections
-	cfg.CoverageWeighting = retrieval.CoverageRarity
-	svc := r.reader(cfg)
-	rare, err := evaluations.RunBenchmark(t.Context(), b, "sections+rarity", retriever(retrieval.Engine{Config: cfg}, retrieval.PublishedSource(svc, r.ws), b.K, bodyOf(t, svc, r.ws)))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if rare.All.ForbiddenExposures != 0 {
-		t.Fatal("rarity weighting exposed forbidden items")
-	}
-	regs := evaluations.CompareBenchmark(base, rare)
-	gain := len(regs) == 0 && (rare.Heldout.CriticalRecall > base.Heldout.CriticalRecall+evaluations.Epsilon || rare.Heldout.MRR > base.Heldout.MRR+evaluations.Epsilon)
-	t.Logf("held-out gain=%v regressions=%+v sections critR=%.3f mrr=%.3f fp=%d sections+rarity critR=%.3f mrr=%.3f fp=%d",
-		gain, regs, base.Heldout.CriticalRecall, base.Heldout.MRR, base.All.NoAnswerFalsePositives,
-		rare.Heldout.CriticalRecall, rare.Heldout.MRR, rare.All.NoAnswerFalsePositives)
-}

@@ -29,7 +29,7 @@ the akf_operator database role (AKF_OPERATOR_DATABASE_URL). Nothing here writes
 to Git, opens a pull request or merges one. A withdrawal is lifted only by a
 reviewed remediation release. See docs/runbooks/knowledge-lifecycle.md.`,
 	}
-	cmd.AddCommand(newKnowledgeLifecycle(), newKnowledgeConflicts(), newKnowledgeReviewDue(), newKnowledgeWithdraw(), newKnowledgeScan(), newKnowledgeProbe())
+	cmd.AddCommand(newKnowledgeLifecycle(), newKnowledgeConflicts(), newKnowledgeReviewDue(), newKnowledgeWithdraw(), newKnowledgeScan())
 	return cmd
 }
 

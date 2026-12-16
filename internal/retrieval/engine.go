@@ -56,9 +56,6 @@ type ranking struct {
 	conflicts []index.Conflict
 	saturated bool
 	query     index.SectionQuery
-	// weights are the coverage weights of the query's terms, nil when
-	// coverage is uniform.
-	weights termWeights
 	// syms are the exact symbols the sections were scored with.
 	syms []string
 	// The fields below are filled only for a traced rank (Explain): the
@@ -73,13 +70,9 @@ func round6(v float64) float64 { return math.Round(v*1e6) / 1e6 }
 
 // lexicalScore combines a section's features. Raw database ranks are inputs to
 // this sum and are never returned to a caller.
-func (c Config) lexicalScore(h index.SectionHit, syms []string, task string, now func() time.Time, tw termWeights) (score float64, eligible bool) {
-	// Weighted coverage orders sections. Eligibility takes the larger of the
-	// weighted and the uniform share, so rarity weighting can admit a section
-	// that holds the rare words of a query and never drops one that uniform
-	// coverage admits.
-	coverage := tw.coverage(h)
-	enough := max(coverage, termWeights(nil).coverage(h)) >= c.MinCoverage
+func (c Config) lexicalScore(h index.SectionHit, syms []string, task string, now func() time.Time) (score float64, eligible bool) {
+	coverage := termCoverage(h)
+	enough := coverage >= c.MinCoverage
 	exact := symbolMatches(nameText(h), syms)
 	switch {
 	case exact > 0:
@@ -129,54 +122,12 @@ func aliasQuery(query string, hits []index.SectionHit) bool {
 	return false
 }
 
-// termWeights weighs the terms of one query for coverage. A nil value is
-// uniform weighting: coverage is the share of the query's terms the section's
-// item holds.
-type termWeights []float64
-
-// coverage is the weighted share of the query's terms that h holds.
-func (tw termWeights) coverage(h index.SectionHit) float64 {
+// termCoverage is the share of the query's terms the section's item holds.
+func termCoverage(h index.SectionHit) float64 {
 	if h.TermsTotal == 0 {
 		return 0
 	}
-	if tw == nil {
-		return float64(h.TermsMatched) / float64(h.TermsTotal)
-	}
-	var total, held float64
-	for _, w := range tw {
-		total += w
-	}
-	for _, i := range h.MatchedTerms {
-		if i >= 0 && i < len(tw) {
-			held += tw[i]
-		}
-	}
-	if total == 0 {
-		return 0
-	}
-	return min(held/total, 1)
-}
-
-// rarityWeights is the inverse section frequency of each term, in the BM25
-// form ln(1 + (n - df + 0.5)/(df + 0.5)) over the n sections the read may
-// see, or nil when the pool carries no term statistics. A term the text-search
-// configuration drops weighs 0, as uniform coverage does not count it. A term
-// no section holds weighs most, so a query about something the corpus lacks
-// still finds nothing.
-func rarityWeights(pool index.SectionPool, terms int) termWeights {
-	if len(pool.TermSections) != terms || terms == 0 {
-		return nil
-	}
-	n := float64(pool.VisibleSections)
-	tw := make(termWeights, terms)
-	for i, df := range pool.TermSections {
-		if df < 0 {
-			continue
-		}
-		d := min(float64(df), n)
-		tw[i] = math.Log(1 + (n-d+0.5)/(d+0.5))
-	}
-	return tw
+	return float64(h.TermsMatched) / float64(h.TermsTotal)
 }
 
 // freshness is 1/(1+days/90) since the newest human review, and 0 when no
@@ -254,8 +205,7 @@ func (e Engine) rank(ctx context.Context, src Source, req rankRequest) (ranking,
 		Text: query, Tsquery: tsquery(ts), Terms: ts, Idents: syms, Types: types, Domain: domain, Pool: cfg.Pool,
 		// A query that holds a secret is never executed or sent anywhere. The
 		// availability and session rules still apply to it.
-		Probe:     policy.Redact(query) == "[redacted]",
-		TermStats: cfg.CoverageWeighting == CoverageRarity,
+		Probe: policy.Redact(query) == "[redacted]",
 	}
 	pool, err := src.Sections(ctx, sq, session)
 	if err != nil {
@@ -269,14 +219,9 @@ func (e Engine) rank(ctx context.Context, src Source, req rankRequest) (ranking,
 		syms = append(syms, strings.Join(strings.Fields(query), " "))
 	}
 	out.syms = syms
-	var tw termWeights
-	if cfg.CoverageWeighting == CoverageRarity {
-		tw = rarityWeights(pool, len(ts))
-	}
-	out.weights = tw
 	lexical := make([]section, 0, len(pool.Hits))
 	for _, h := range pool.Hits {
-		if score, ok := cfg.lexicalScore(h, syms, task, e.Now, tw); ok {
+		if score, ok := cfg.lexicalScore(h, syms, task, e.Now); ok {
 			lexical = append(lexical, section{hit: h, score: score})
 		}
 	}

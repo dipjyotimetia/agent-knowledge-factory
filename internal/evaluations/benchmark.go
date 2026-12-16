@@ -76,9 +76,9 @@ const (
 	// (ADR 0024). It is optional, so a workspace dataset written before graph
 	// expansion stays valid.
 	KindRelational = "relational"
-	// KindObserved is a case harvested from the workspace's own query log:
-	// a query an agent asked and the item it then reported using
-	// (internal/evaluations/harvest). It is optional.
+	// KindObserved is a case taken from the workspace's own query log: a
+	// query an agent asked and the item it then reported using. It is
+	// optional.
 	KindObserved = "observed"
 )
 
