@@ -5,14 +5,15 @@ import (
 	"testing"
 	"time"
 
+	"github.com/google/uuid"
+	"go.temporal.io/sdk/client"
+	"go.temporal.io/sdk/worker"
+
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/demo/showcase"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/investigation"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/storage/postgres"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/testutil"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/workflows"
-	"github.com/google/uuid"
-	"go.temporal.io/sdk/client"
-	"go.temporal.io/sdk/worker"
 )
 
 // liveScenarios are the scenarios re-run on a live Temporal server when

@@ -13,6 +13,7 @@ import (
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/curator"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/demo/showcase"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/evaluations/replay"
+	"github.com/dipjyotimetia/agent-knowledge-factory/internal/jobs"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/learning/discovery"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/learning/learningtest"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/publication"
@@ -21,7 +22,6 @@ import (
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/testutil"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/workflows"
 	"github.com/dipjyotimetia/agent-knowledge-factory/sdk/go/akf"
-	"go.temporal.io/sdk/testsuite"
 )
 
 var errTaskCheck = errors.New("the independent task check failed")
@@ -31,9 +31,9 @@ const (
 	dedupeSkill  = "kb://exec/skills/movement-event-dedupe"
 )
 
-// runDiscovery runs the discovery schedule body on the Temporal test environment
-// and returns its result. The clock is fixed so candidate windows repeat.
-func (r *showRig) runDiscovery(cfg config.Learning, hooks ...func(*discovery.Service)) workflows.DiscoverResult {
+// runDiscovery runs one pass of the discovery job and returns its result.
+// The clock is fixed so candidate windows repeat.
+func (r *showRig) runDiscovery(cfg config.Learning, hooks ...func(*discovery.Service)) jobs.DiscoveryResult {
 	r.t.Helper()
 	svc := discovery.New(r.app, r.ws, cfg)
 	svc.Gaps, svc.Starter = r.gapStore, enqueueStarter{r.store}
@@ -41,17 +41,9 @@ func (r *showRig) runDiscovery(cfg config.Learning, hooks ...func(*discovery.Ser
 	for _, h := range hooks {
 		h(svc)
 	}
-	var suite testsuite.WorkflowTestSuite
-	env := suite.NewTestWorkflowEnvironment()
-	env.SetTestTimeout(workflowTestTimeout)
-	env.RegisterActivity(&workflows.DiscoveryActivities{Service: svc})
-	env.ExecuteWorkflow(workflows.DiscoverLearningWorkflow, workflows.DiscoverInput{WorkspaceID: r.ws})
-	if err := env.GetWorkflowError(); err != nil {
-		r.t.Fatalf("discovery workflow: %v", err)
-	}
-	var res workflows.DiscoverResult
-	if err := env.GetWorkflowResult(&res); err != nil {
-		r.t.Fatal(err)
+	res, err := jobs.Discovery{Service: svc}.Pass(r.ctx)
+	if err != nil {
+		r.t.Fatalf("discovery job: %v", err)
 	}
 	return res
 }

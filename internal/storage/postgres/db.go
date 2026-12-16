@@ -345,6 +345,9 @@ func (db *DB) GrantAppRole(ctx context.Context, role string) error {
 		"GRANT SELECT, INSERT, DELETE ON publication_candidates TO akf_app",
 		"GRANT SELECT, INSERT ON publication_receipts, knowledge_releases, proposal_merge_links, gap_retrieval_cases TO akf_app",
 		"GRANT SELECT, INSERT, UPDATE ON investigation_attempts, operation_ledger TO akf_app",
+		// Lease-fenced batch jobs (ADR 0027): rows are registered, claimed and
+		// finished by the worker, never deleted by it.
+		"GRANT SELECT, INSERT, UPDATE ON scheduled_jobs TO akf_app",
 		"GRANT SELECT, INSERT ON attempt_evidence, attempt_feedback TO akf_app",
 		// The runtime role reads control state, may record a hold and may record
 		// proof. Quarantine rows and every other control event need the

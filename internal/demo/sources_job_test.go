@@ -10,24 +10,21 @@ import (
 	"testing"
 	"time"
 
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
+
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/config"
+	"github.com/dipjyotimetia/agent-knowledge-factory/internal/jobs"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/sources"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/storage/postgres"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/testutil"
-	"github.com/dipjyotimetia/agent-knowledge-factory/internal/workflows"
-	"github.com/google/uuid"
-	"github.com/jackc/pgx/v5"
-	"go.temporal.io/sdk/client"
-	"go.temporal.io/sdk/worker"
 )
 
-// Test31LiveSyncSourcesRestartAndReplay runs SyncSourcesWorkflow on a real
-// Temporal server against PostgreSQL and a local Slack fake. A worker restart
-// between runs adds no change or snapshot, the checkpoint survives, and the
-// workflow history replays deterministically without a token, a cursor or
-// message text. It is skipped unless TEMPORAL_ADDRESS is set.
-func Test31LiveSyncSourcesRestartAndReplay(t *testing.T) {
-	address := testutil.TemporalAddress(t)
+// Test31SourcesJobRestartKeepsTheCheckpoint runs the source sync job against
+// PostgreSQL and a local Slack fake twice, each time with a new syncer as after
+// a worker restart. The second pass adds no change or snapshot: the
+// checkpoint survived.
+func Test31SourcesJobRestartKeepsTheCheckpoint(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer cancel()
 	admin, app := testutil.OpenMigrated(t)
@@ -65,36 +62,11 @@ func Test31LiveSyncSourcesRestartAndReplay(t *testing.T) {
 		return &sources.Syncer{DB: app, Workspace: ws, Sources: []config.Source{src}, AllowLoopback: true,
 			Lookup: func(string) string { return "live-token-sentinel" }}
 	}
-	var c client.Client
-	var err error
-	for deadline := time.Now().Add(90 * time.Second); ; time.Sleep(2 * time.Second) {
-		if c, err = client.Dial(client.Options{HostPort: address}); err == nil {
-			break
-		}
-		if time.Now().After(deadline) {
-			t.Fatal(err)
-		}
-	}
-	defer c.Close()
-	queue := "sources-test-" + uuid.NewString()
-	runOnce := func(id string) workflows.SyncSourcesResult {
-		w := worker.New(c, queue, worker.Options{})
-		w.RegisterWorkflow(workflows.SyncSourcesWorkflow)
-		w.RegisterActivity(&workflows.SourceActivities{Syncer: newSyncer()})
-		if err := w.Start(); err != nil {
-			t.Fatal(err)
-		}
-		defer w.Stop()
-		run, err := c.ExecuteWorkflow(ctx, client.StartWorkflowOptions{ID: id, TaskQueue: queue},
-			workflows.SyncSourcesWorkflow, workflows.SyncSourcesInput{WorkspaceID: ws, Force: true})
+	runOnce := func(string) jobs.SourcesResult {
+		res, err := jobs.Sources{Syncer: newSyncer(), Force: true}.Pass(ctx)
 		if err != nil {
 			t.Fatal(err)
 		}
-		var res workflows.SyncSourcesResult
-		if err := run.Get(ctx, &res); err != nil {
-			t.Fatal(err)
-		}
-		replay23(ctx, t, c, id, workflows.SyncSourcesWorkflow, "live-token-sentinel", "live sentinel message text", "older message")
 		return res
 	}
 	first := runOnce("sources-1-" + ws)

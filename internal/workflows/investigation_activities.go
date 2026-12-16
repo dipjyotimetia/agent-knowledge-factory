@@ -23,7 +23,6 @@ import (
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/metrics/telemetry"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/publication"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/publish"
-	"github.com/dipjyotimetia/agent-knowledge-factory/internal/storage/postgres"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/traces"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/workspace"
 	"github.com/jackc/pgx/v5"
@@ -54,10 +53,6 @@ type InvestigationActivities struct {
 	// Escalation is the review SLA (review.escalate_after). The zero value is
 	// off and leaves the review wait unchanged.
 	Escalation ReviewEscalation
-	// RetentionBatch is how many rows one retention statement deletes. Zero
-	// is the default, 1000. Production wiring sets it from AKF_RETENTION_BATCH
-	// (config.Process.RetentionBatch).
-	RetentionBatch int
 }
 
 // PrepareInvestigation runs the curator for the attempt and records its
@@ -682,78 +677,6 @@ func (a *InvestigationActivities) checkInvestigationReview(ctx context.Context, 
 		return out, safeActivityError(ctx, a.Store.Remind(ctx, in))
 	}
 	return out, nil
-}
-
-// DrainInvestigationPage enqueues one page of open gaps, dispatches the
-// queue and returns the cursor of the next page, or "" when done.
-func (a *InvestigationActivities) DrainInvestigationPage(ctx context.Context, in DrainInvestigationsInput) (string, error) {
-	if err := a.allow(in.WorkspaceID); err != nil {
-		return "", err
-	}
-	var next string
-	err := heartbeatWhile(ctx, func(ctx context.Context) error {
-		var callErr error
-		next, callErr = a.drainInvestigationPage(ctx, in)
-		return callErr
-	})
-	return next, err
-}
-
-func (a *InvestigationActivities) drainInvestigationPage(ctx context.Context, in DrainInvestigationsInput) (string, error) {
-	if in.WorkspaceID != a.Store.Workspace {
-		return "", safeActivityError(ctx, investigation.ErrMismatch)
-	}
-	if a.PauseIntake {
-		return "", nil
-	}
-	if in.After == "" {
-		if _, _, err := a.Steps.Publication.ProposalBase(ctx); err != nil && !errors.Is(err, publication.ErrHeld) {
-			return "", safeActivityError(ctx, err)
-		}
-		if err := a.Steps.RaiseContradictions(ctx); err != nil {
-			return "", safeActivityError(ctx, err)
-		}
-	}
-	ids, err := a.Store.Page(ctx, in.After)
-	if err != nil {
-		return "", safeActivityError(ctx, err)
-	}
-	for _, id := range ids {
-		if _, err = a.Store.Enqueue(ctx, id); err != nil && !errors.Is(err, investigation.ErrTerminal) {
-			return "", safeActivityError(ctx, err)
-		}
-		activity.RecordHeartbeat(ctx, id)
-	}
-	if err = a.Starter.Dispatch(ctx); err != nil {
-		return "", safeActivityError(ctx, err)
-	}
-	if len(ids) < 50 {
-		return "", nil
-	}
-	return ids[len(ids)-1], nil
-}
-
-// RetainWorkspace enforces the workspace's data retention.
-func (a *InvestigationActivities) RetainWorkspace(ctx context.Context, ws string) error {
-	if err := a.allow(ws); err != nil {
-		return err
-	}
-	return heartbeatWhile(ctx, func(ctx context.Context) error {
-		if ws != a.Store.Workspace {
-			return safeActivityError(ctx, investigation.ErrMismatch)
-		}
-		if err := a.Store.DB.EnforceRetention(ctx, ws, postgres.RetentionOptions{BatchSize: a.retentionBatch(), Heartbeat: func() { activity.RecordHeartbeat(ctx) }}); err != nil {
-			return safeActivityError(ctx, fmt.Errorf("retention: %w", err))
-		}
-		return nil
-	})
-}
-
-func (a *InvestigationActivities) retentionBatch() int {
-	if a.RetentionBatch > 0 {
-		return a.RetentionBatch
-	}
-	return 1000
 }
 
 // heartbeatEvery is how often a long activity heartbeats. Every activity

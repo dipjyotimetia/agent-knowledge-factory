@@ -13,11 +13,8 @@ import (
 	"time"
 
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/investigation"
-	"github.com/dipjyotimetia/agent-knowledge-factory/internal/learning/discovery"
-	"github.com/dipjyotimetia/agent-knowledge-factory/internal/sources"
 	"go.temporal.io/api/enums/v1"
 	historypb "go.temporal.io/api/history/v1"
-	"go.temporal.io/sdk/activity"
 	"go.temporal.io/sdk/client"
 	"go.temporal.io/sdk/temporal"
 	"go.temporal.io/sdk/worker"
@@ -59,9 +56,6 @@ func TestRecordReplayHistories(t *testing.T) {
 		w.RegisterWorkflow(fn)
 	}
 	w.RegisterActivity(&recordInvestigationActivities{stubs})
-	w.RegisterActivity(&recordReembedActivities{})
-	w.RegisterActivity(&recordDiscoveryActivities{})
-	w.RegisterActivity(&recordSourceActivities{stubs})
 	if err := w.Start(); err != nil {
 		t.Fatal(err)
 	}
@@ -151,27 +145,6 @@ func TestRecordReplayHistories(t *testing.T) {
 		}
 		save("investigate-review-continue-as-new", run)
 	}
-
-	save("drain-pages", start("drain", DrainInvestigationsWorkflow, DrainInvestigationsInput{WorkspaceID: "ws-replay", After: "8"}))
-	save("drain-continue-as-new", start("drain-can", DrainInvestigationsWorkflow, DrainInvestigationsInput{WorkspaceID: "ws-replay"}))
-	save("retain-workspace", start("retain", RetainWorkspaceWorkflow, "ws-replay"))
-	save("reembed-batches", start("reembed", ReembedWorkspaceWorkflow, ReembedInput{WorkspaceID: "ws-replay", BatchSize: 2}))
-	save("discover-learning", start("discover", DiscoverLearningWorkflow, DiscoverInput{WorkspaceID: "ws-replay", Scans: 47}))
-	save("discover-learning-continue-as-new", start("discover-can", DiscoverLearningWorkflow, DiscoverInput{WorkspaceID: "ws-replay", Scans: 40}))
-	save("sync-sources-one-failed", start("sync", SyncSourcesWorkflow, SyncSourcesInput{WorkspaceID: "ws-replay"}))
-	{
-		run := start("sync-cancel", SyncSourcesWorkflow, SyncSourcesInput{WorkspaceID: "ws-replay-slow"})
-		for stubs.syncStarted() == 0 {
-			if ctx.Err() != nil {
-				t.Fatal(ctx.Err())
-			}
-			time.Sleep(50 * time.Millisecond)
-		}
-		if err := c.CancelWorkflow(ctx, run.GetID(), run.GetRunID()); err != nil {
-			t.Fatal(err)
-		}
-		save("sync-sources-cancelled", run)
-	}
 }
 
 func writeHistory(ctx context.Context, t *testing.T, c client.Client, id, runID, path string) {
@@ -207,11 +180,10 @@ func writeHistory(ctx context.Context, t *testing.T, c client.Client, id, runID,
 }
 
 // recordStubs is the shared state of the stub activities: how many review
-// checks each attempt has made and whether the slow sync has started.
+// checks each attempt has made.
 type recordStubs struct {
-	mu      sync.Mutex
-	review  map[string]int
-	syncing int
+	mu     sync.Mutex
+	review map[string]int
 }
 
 func newRecordStubs() *recordStubs { return &recordStubs{review: map[string]int{}} }
@@ -220,12 +192,6 @@ func (s *recordStubs) checks(attempt string) int {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return s.review[attempt]
-}
-
-func (s *recordStubs) syncStarted() int {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return s.syncing
 }
 
 // attemptKind is the scenario prefix of a recorded attempt ID.
@@ -297,76 +263,4 @@ func (a *recordInvestigationActivities) FailInvestigation(context.Context, inves
 
 func (a *recordInvestigationActivities) FailInvestigationTransient(context.Context, investigation.Input) error {
 	return nil
-}
-
-// DrainInvestigationPage pages through numbered cursors and ends after 12.
-func (a *recordInvestigationActivities) DrainInvestigationPage(_ context.Context, in DrainInvestigationsInput) (string, error) {
-	n, _ := strconv.Atoi(in.After)
-	if n >= 12 {
-		return "", nil
-	}
-	return strconv.Itoa(n + 1), nil
-}
-
-func (a *recordInvestigationActivities) RetainWorkspace(context.Context, string) error { return nil }
-
-type recordReembedActivities struct{}
-
-func (recordReembedActivities) EmbedBatch(_ context.Context, in ReembedInput) (ReembedProgress, error) {
-	p := ReembedProgress{Model: "fixture-model", Version: "1", Dimension: 8}
-	if in.Cursor == "" {
-		p.Stored, p.Cursor = 2, "section-2"
-		return p, nil
-	}
-	p.Stored, p.Withheld, p.Done = 1, 1, true
-	return p, nil
-}
-
-type recordDiscoveryActivities struct{}
-
-func (recordDiscoveryActivities) ScanExperience(context.Context, string) (discovery.ScanResult, error) {
-	return discovery.ScanResult{EventsRead: 3, CandidatesCreated: 1, More: true}, nil
-}
-
-func (recordDiscoveryActivities) DispatchLearning(context.Context, string) (discovery.DispatchResult, error) {
-	return discovery.DispatchResult{Claimed: 1, Created: 1, Started: 1}, nil
-}
-
-func (recordDiscoveryActivities) ExpireLearning(context.Context, string) (discovery.ExpireResult, error) {
-	return discovery.ExpireResult{Expired: 1}, nil
-}
-
-func (recordDiscoveryActivities) MineHumanSteering(context.Context, string) (int, error) {
-	return 0, nil
-}
-
-type recordSourceActivities struct{ s *recordStubs }
-
-func (a *recordSourceActivities) ReconcileSources(context.Context, string) (sources.RegisterResult, error) {
-	return sources.RegisterResult{Registered: 2}, nil
-}
-
-func (a *recordSourceActivities) ListSources(context.Context, string) ([]string, error) {
-	return []string{"source-a", "source-b"}, nil
-}
-
-func (a *recordSourceActivities) SyncSource(ctx context.Context, workspace, id string, _ bool) (sources.Result, error) {
-	if workspace == "ws-replay-slow" {
-		a.s.mu.Lock()
-		a.s.syncing++
-		a.s.mu.Unlock()
-		for ctx.Err() == nil {
-			activity.RecordHeartbeat(ctx)
-			time.Sleep(200 * time.Millisecond)
-		}
-		return sources.Result{}, ctx.Err()
-	}
-	if id == "source-b" {
-		return sources.Result{}, temporal.NewNonRetryableApplicationError("source sync is not configured", "sources-config", nil)
-	}
-	return sources.Result{SourceID: id, Outcome: "complete", Pages: 1, Changes: 2}, nil
-}
-
-func (a *recordSourceActivities) ScanSourceDrift(context.Context, string) (discovery.DriftResult, error) {
-	return discovery.DriftResult{ChangesRead: 2}, nil
 }

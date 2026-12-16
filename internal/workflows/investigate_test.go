@@ -3,7 +3,6 @@ package workflows
 import (
 	"context"
 	"errors"
-	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -18,28 +17,6 @@ import (
 	"go.temporal.io/sdk/testsuite"
 	"go.temporal.io/sdk/workflow"
 )
-
-func Test23DrainContinuesAfterBoundedPages(t *testing.T) {
-	var suite testsuite.WorkflowTestSuite
-	env := suite.NewTestWorkflowEnvironment()
-	activities := &InvestigationActivities{}
-	calls := 0
-	env.OnActivity(activities.DrainInvestigationPage, mock.Anything, mock.Anything).
-		Return(func(_ context.Context, in DrainInvestigationsInput) (string, error) {
-			if in.WorkspaceID != "fixture" {
-				t.Errorf("workspace=%q", in.WorkspaceID)
-			}
-			calls++
-			return fmt.Sprintf("page-%d", calls), nil
-		})
-	env.ExecuteWorkflow(DrainInvestigationsWorkflow, DrainInvestigationsInput{WorkspaceID: "fixture"})
-	if err := env.GetWorkflowError(); !workflow.IsContinueAsNewError(err) {
-		t.Fatalf("expected continue as new, got %v", err)
-	}
-	if calls != 10 {
-		t.Fatalf("drained %d pages in one history", calls)
-	}
-}
 
 func TestContinueAsNewCarriesBufferedRejection(t *testing.T) {
 	var suite testsuite.WorkflowTestSuite
@@ -63,46 +40,6 @@ func TestContinueAsNewCarriesBufferedRejection(t *testing.T) {
 	}
 	if !next.RejectRequested {
 		t.Fatal("buffered rejection lost on continuation")
-	}
-}
-
-func TestRetainWorkspaceHeartbeatTimeout(t *testing.T) {
-	var suite testsuite.WorkflowTestSuite
-	env := suite.NewTestWorkflowEnvironment()
-	env.SetTestTimeout(2 * time.Minute)
-	activities := &InvestigationActivities{}
-	env.OnActivity(activities.RetainWorkspace, mock.Anything, mock.Anything).Return(func(ctx context.Context, _ string) error {
-		return heartbeatWhile(ctx, func(ctx context.Context) error {
-			deadline := time.NewTimer(40 * time.Second)
-			defer deadline.Stop()
-			select {
-			case <-ctx.Done():
-				return ctx.Err()
-			case <-deadline.C:
-				return nil
-			}
-		})
-	})
-	env.ExecuteWorkflow(RetainWorkspaceWorkflow, "fixture")
-	if err := env.GetWorkflowError(); err != nil {
-		t.Fatal(err)
-	}
-
-	env = suite.NewTestWorkflowEnvironment()
-	env.SetTestTimeout(2 * time.Minute)
-	env.OnActivity(activities.RetainWorkspace, mock.Anything, mock.Anything).Return(func(ctx context.Context, _ string) error {
-		deadline := time.NewTimer(40 * time.Second)
-		defer deadline.Stop()
-		select {
-		case <-ctx.Done():
-			return ctx.Err()
-		case <-deadline.C:
-			return nil
-		}
-	})
-	env.ExecuteWorkflow(RetainWorkspaceWorkflow, "fixture")
-	if err := env.GetWorkflowError(); err == nil {
-		t.Fatal("a non-heartbeating activity survived the heartbeat timeout")
 	}
 }
 
