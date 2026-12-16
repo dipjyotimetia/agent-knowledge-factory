@@ -27,10 +27,11 @@ step: migrations 001 to 038 were squashed into the eight baseline files under
 | [0018](0018-snapshot-reads-and-stored-match-vectors.md) | Snapshot reads, stored match vectors and the text-search configuration | 0022 |
 | [0021](0021-bulk-import.md) | Bulk import is an offline operator converter that writes drafts | |
 | [0022](0022-postgresql-19-and-ann-recall.md) | PostgreSQL 19, the short-pool fallback and the ANN cut | |
-| [0023](0023-simplification-within-the-hard-rules.md) | Simplification within the hard rules instead of the five deferred redesigns (Temporal part still proposed) | |
+| [0023](0023-simplification-within-the-hard-rules.md) | Simplification within the hard rules instead of the five deferred redesigns (Temporal part implemented by 0027) | |
 | [0024](0024-graph-expansion-retrieval.md) | Graph expansion over the approved release for context assembly (accepted; off by default) | |
 | [0025](0025-external-knowledge-factory-design-gaps.md) | Adopt selected gaps from an external knowledge-factory design (credited inside); reject LangSmith, full-chat reader, personal dreaming, Yokoten (accepted for flag, finding kinds, standard work and keep statistics; judged-replay wiring proposed) | |
 | [0026](0026-harness-calibration.md) | Calibrate the curator harness to current models: budgets, resource signal, batched reads, specific errors, environment problems, Claude provider, harness eval | |
+| [0027](0027-simpler-runtime-for-v0.1.md) | A simpler runtime for v0.1: batch jobs on a lease-fenced table instead of Temporal schedules, local mode with no GitHub App, PostgreSQL 17 to 19, advisory features removed | |
 
 To add a record, take the next free number, copy the headings of a recent
 record (Status, Date, Context, Decision, Consequences) and add a row here.

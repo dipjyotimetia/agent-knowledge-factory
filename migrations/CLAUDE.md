@@ -16,7 +16,7 @@ transaction.
   a tagged release: each applied file is checksummed, and a changed file
   fails startup with "changed after it was applied".
 - A schema change is a new file with the next number (`009_held_pointer_guard.sql`
-  set the precedent before `v0.1.0`; the next file is `010_<name>.sql`). A name lower than the
+  set the precedent before `v0.1.0`; `011` was retired with the contradiction probe, so the next file is `013_<name>.sql`). A name lower than the
   highest applied one fails as out of order. The pre-upgrade job applies it
   while the previous release still serves, so it must be additive (expand,
   then contract in a later release). See `docs/runbooks/upgrade.md`.

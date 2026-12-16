@@ -17,7 +17,7 @@ MCP, `POST /v1/gaps` and `kfactory gaps report` store gaps and enqueue canonical
 ## 2. Prerequisites
 
 - Go 1.27.5. The module language version is 1.26.0.
-- PostgreSQL 19 with the `vector` (pgvector) and `pg_trgm` extensions for the factory database. `make test` and Compose use Postgres 19. Temporal's own database in Compose is also Postgres 19 ([ADR 0022](adr/0022-postgresql-19-and-ann-recall.md)). Older versions are untested ([PostgreSQL version](#postgresql-version)).
+- PostgreSQL 17, 18 or 19 with the `vector` (pgvector) and `pg_trgm` extensions for the factory database. CI tests all three; Compose uses Postgres 19, and so does Temporal's own database in Compose ([ADR 0027](adr/0027-simpler-runtime-for-v0.1.md)). Older versions are refused by the preflight ([PostgreSQL version](#postgresql-version)).
 - Docker, only for `make dev-up`.
 - golangci-lint v2.15.0 for `make lint`.
 - A separate GitHub repository for approved knowledge. The banking repository `dipjyotimetia/distributed-systems` is read-only evidence. The factory does not write to it.
@@ -35,6 +35,8 @@ make build
 ## 3. Knowledge repository setup
 
 The publisher reads one repository: `workspace.knowledge_owner` and `workspace.knowledge_repo` in the YAML config (`examples/banking/config.yaml` is the sample). A `knowledge_repo` value of `owner/name` fills both fields when `knowledge_owner` is empty. `GITHUB_KNOWLEDGE_OWNER` and `GITHUB_KNOWLEDGE_REPO` override those fields at process start. They are not a second source the publisher consults on its own (`internal/publish/from_config.go`).
+
+Local mode replaces the repository with a folder: set `workspace.knowledge_dir` (or `AKF_KNOWLEDGE_DIR`) and leave `knowledge_owner` and `knowledge_repo` empty. No GitHub App is needed, no worker runs, and the curator opens no pull request. Publish with `kfactory index --bootstrap --run`, then `kfactory publication resume`. The release gate and its evidence rules are unchanged. See [Getting started](getting-started.md) and [ADR 0027](adr/0027-simpler-runtime-for-v0.1.md).
 
 ### Layout
 
@@ -144,7 +146,7 @@ go run ./cmd/kfactory init --workspace banking-demo
 
 ### PostgreSQL version
 
-The factory runs on PostgreSQL 19 with pgvector 0.8.7 or later ([ADR 0022](adr/0022-postgresql-19-and-ann-recall.md)). PostgreSQL 19 is the only version CI and the release gate test. Older major versions are untested: the schema uses no SQL that only PostgreSQL 19 has, and the full suite has been observed to pass on PostgreSQL 16 with pgvector outside CI, but that is not part of CI and is not a support statement. On an older server the text-search configurations added in 19 (`esperanto`, `estonian`, `polish`) are refused. With `AKF_DB_PREFLIGHT=1` (hosted deployments) every process refuses any major version other than 19 and a pgvector older than 0.8.7 before it migrates or serves; the refusal names Compose (`make demo-postgres` or `docker compose -f deployments/compose.yaml up -d postgres`) as the local path that matches CI. `kfactory preflight` reports the same checks without changing anything ([database preflight](runbooks/install-serverless.md#database-preflight)). The switch is off by default, so local and Helm installs behave as before.
+The factory runs on PostgreSQL 17, 18 or 19 with pgvector 0.8.7 or later ([ADR 0027](adr/0027-simpler-runtime-for-v0.1.md), which widened [ADR 0022](adr/0022-postgresql-19-and-ann-recall.md)). CI runs the full suite on all three; the release job and Compose use 19. On 17 and 18 the text-search configurations added in 19 (`esperanto`, `estonian`, `polish`) are refused. With `AKF_DB_PREFLIGHT=1` (hosted deployments) every process refuses a major version outside 17 to 19 and a pgvector older than 0.8.7 before it migrates or serves; the refusal names Compose (`make demo-postgres` or `docker compose -f deployments/compose.yaml up -d postgres`) as the local path that matches CI. `kfactory preflight` reports the same checks without changing anything ([database preflight](runbooks/install-serverless.md#database-preflight)). The switch is off by default, so local and Helm installs behave as before.
 
 The database needs the extensions `vector` (pgvector) and `pg_trgm`. `migrations/001_foundation.sql` runs `CREATE EXTENSION IF NOT EXISTS` for both, so the installer role must be allowed to create them, or an administrator creates them first; `vector` is not a trusted extension. The installer role also creates `akf_operator` without a login when it is missing, and grants `akf_app` to it. `akf_app` must exist before the first migration. The [install runbook](runbooks/install-kubernetes.md#1-postgresql) has the SQL.
 
@@ -216,7 +218,7 @@ When `TEMPORAL_ADDRESS` is unset, the worker stays idle. The API can still accep
 
 ### Production
 
-The [Temporal runbook](runbooks/temporal.md) covers running Temporal, the schedules and workflows the worker creates, inspecting them with the `temporal` CLI, and outages.
+The [Temporal runbook](runbooks/temporal.md) covers running Temporal, the investigation workflow and the batch jobs, inspecting them with the `temporal` CLI, and outages.
 
 Point `TEMPORAL_ADDRESS` at the frontend. Set `TEMPORAL_NAMESPACE` to the namespace you created.
 
@@ -243,7 +245,7 @@ export TEMPORAL_TLS_SERVER_NAME=<frontend-name>
 
 Outside `AKF_DEV`, factoryd refuses to start when `AKF_DATABASE_URL` is empty, `workspace.workspace_id` is empty, or a token's `token_env` is unset. The worker and `kfactory`, which load the same file, only warn about an unset `token_env`.
 
-Run one `factory-worker` (or more) against the same task queue, with `AKF_DATABASE_URL`, `AKF_CONFIG`, and the GitHub App environment set. The worker exits if `workspace.knowledge_owner` or `workspace.knowledge_repo` is empty.
+Run one `factory-worker` (or more) against the same task queue, with `AKF_DATABASE_URL`, `AKF_CONFIG`, and the GitHub App environment set. The worker exits if `workspace.knowledge_owner` or `workspace.knowledge_repo` is empty, and in local mode.
 
 #### Worker startup and replicas
 
@@ -257,7 +259,7 @@ More than one worker replica per workspace is safe. Each loop was checked for it
 | Reconcile enqueue (`enqueueReconciliation`) | Locks the workspace row and reuses a pending `reconcile` operation; a partial unique index allows only one |
 | Attempt dispatch (`pollInvestigations`) | Temporal accepts each attempt's workflow id once (`REJECT_DUPLICATE`); a duplicate start is ignored |
 | Source registry (`Reconcile` at start) | Runs under a transaction advisory lock per workspace |
-| Schedules | Create is idempotent (`AlreadyExists` is treated as success, then reconciled) |
+| Batch jobs (`jobs.Runner`) | One row per job in `scheduled_jobs`; a claim takes a lease token only when the job is due and unleased, every renewal and the finish check the token, and a lost lease cancels the run |
 | Activities and workflows | Distributed by Temporal |
 
 Replicas still multiply database connections (each opens up to `AKF_DB_MAX_CONNS`) and GitHub ruleset checks (one per replica every 6 hours), and two replicas may validate two queued operations at once; the generation check lets only one promote. During a rolling update that changes `sources:`, the last worker to start wins the source registry, so roll workers to completion.
@@ -279,7 +281,7 @@ Process environment overrides the YAML file passed with `-config`, `--config`, o
 | `AKF_LOG_FORMAT` | `json` writes JSON logs to stderr from factoryd and factory-worker. Anything else is text | `text` | `json` |
 | `AKF_LOG_LEVEL` | Lowest level factoryd and factory-worker log: `debug`, `info`, `warn` or `error`. Any other value logs at `info` and the process logs a warning | `info` | `warn` |
 | `OTEL_EXPORTER_OTLP_ENDPOINT` | OTLP/HTTP collector for traces and metrics. Empty disables export. Standard `OTEL_*` variables apply | unset | `http://otel-collector:4318` |
-| `CURATION_INTERVAL` | Go duration of the worker's curation drain schedule | `24h` | `6h` |
+| `CURATION_INTERVAL` | Go duration of the worker's `curation` batch job | `24h` | `6h` |
 | `AKF_EMBEDDINGS_PROVIDER` | Embeddings provider, `hash` (deterministic, local) or `openai` (OpenAI-compatible). Overrides `embeddings.provider`. Empty disables embeddings | empty | `openai` |
 | `AKF_EMBEDDINGS_BASE_URL`, `AKF_EMBEDDINGS_MODEL`, `AKF_EMBEDDINGS_MODEL_VERSION` | Endpoint, model id and the version that keys cached vectors. Override the `embeddings.*` fields of the same name | model version `v1` | `text-embedding-3-small` |
 | `AKF_EMBEDDINGS_DIMENSIONS`, `AKF_EMBEDDINGS_BATCH_SIZE` | Vector size (1 to 4096; `hash` defaults to 64) and texts per request (1 to 64) | batch `16` | `1536` |
@@ -297,6 +299,7 @@ Process environment overrides the YAML file passed with `-config`, `--config`, o
 | `AKF_DEFAULT_BRANCH` | Overrides `workspace.default_branch` | `main` | `main` |
 | `GITHUB_KNOWLEDGE_OWNER` | Overrides `workspace.knowledge_owner` | parsed from `owner/repo` or the YAML owner | `dipjyotimetia` |
 | `GITHUB_KNOWLEDGE_REPO` | Overrides `workspace.knowledge_repo` | the YAML repo name | `knowledge-factory-demo-knowledge` |
+| `AKF_KNOWLEDGE_DIR` | Overrides `workspace.knowledge_dir` and selects local mode | unset | `./knowledge` |
 | `GITHUB_API_URL` | GitHub API base URL | `https://api.github.com` | `https://api.github.com` |
 | `GITHUB_APP_ID` | GitHub App id. When set, the app mints installation tokens | empty | `123456` |
 | `GITHUB_APP_INSTALLATION_ID` | Installation id for the knowledge repository | empty | `12345678` |
@@ -310,7 +313,7 @@ Process environment overrides the YAML file passed with `-config`, `--config`, o
 | `TEMPORAL_ADDRESS` | Frontend host:port | empty, and curation is not started | `localhost:7233` |
 | `TEMPORAL_NAMESPACE` | Temporal namespace | `default` | `default` |
 | `TEMPORAL_TASK_QUEUE` | Prefix for the workspace queue | `knowledge-curator` | `knowledge-curator` |
-| `AKF_PAUSE_INTAKE` | Pause new investigation enqueue and dispatch during migration. The worker pauses the curation drain schedule with the note `AKF_PAUSE_INTAKE` and unpauses it when the flag is cleared. Retention and re-embedding schedules keep running. Accepts `1`/`true`/`yes`/`on` and `0`/`false`/`no`/`off`; any other value stops the process at start | unset | `1` during import |
+| `AKF_PAUSE_INTAKE` | Pause new investigation enqueue and dispatch during migration. The worker pauses the `curation`, `sources` and `discovery` batch jobs while it is set. Retention and re-embedding keep running. Accepts `1`/`true`/`yes`/`on` and `0`/`false`/`no`/`off`; any other value stops the process at start | unset | `1` during import |
 | `AKF_METRICS_ADDR` | Address of the optional scrape endpoint of `factoryd` and `factory-worker` (`GET /metrics`, process counters, learning metrics). Off when empty. A non-loopback address needs `AKF_METRICS_TOKEN` | unset | `127.0.0.1:9100` |
 | `AKF_METRICS_TOKEN` | Bearer token the scrape endpoint requires. Required for a non-loopback `AKF_METRICS_ADDR` | unset | a random secret |
 | `TEMPORAL_API_KEY` | Temporal Cloud API key | empty | a Cloud API key |
@@ -323,14 +326,13 @@ Process environment overrides the YAML file passed with `-config`, `--config`, o
 | `SEARCH_MIN_COVERAGE` | Share of a query's words a section must match to be returned (0 to 1) | `0.5` | `0.6` |
 | `SEARCH_TEXT_SEARCH_CONFIG` | PostgreSQL text-search configuration (`retrieval.text_search_config`). Must be a `pg_catalog` configuration on the allowlist | `english` | `simple` |
 | `SEARCH_FRESHNESS_WEIGHT`, `SEARCH_AUTHORITY_WEIGHT` | Section-ranking weights, 0 to 10. See [Retrieval](runbooks/retrieval.md) | `0` | `0.5` |
-| `SEARCH_COVERAGE_WEIGHTING` | `rarity` weighs query terms by inverse section frequency. See [Retrieval](runbooks/retrieval.md#rarity-weighted-coverage) | empty (uniform) | `rarity` |
 | `SEARCH_VECTOR_STRICT` | `1` makes an unavailable vector path a 503 `vector_unavailable` instead of a labelled fallback | unset | `1` |
 | `AKF_TEST_ADMIN_DSN` | Installer DSN for `make test` only | local socket `postgres:///akf?host=/var/run/postgresql&sslmode=disable` | the CI Postgres 19 URL |
 | `AKF_TEST_APP_DSN` | API-role DSN for tests | `postgres://akf_app:akf@127.0.0.1:5432/akf?sslmode=disable` | set only if the test role differs |
 | `AKF_TEST_OPERATOR_DSN` | Operator-role DSN for tests | the app DSN with user `akf_operator`, password `akf` | set only if the test role differs |
 | `AKF_DB_MAX_CONNS` | Postgres pool size for factoryd and the worker | `8`, range 2 to 200 | `8` |
 | `AKF_PROFILE` | Deployment profile of factoryd and the worker: `retrieval` (approved releases only; refuses Temporal, the GitHub App and the worker, and answers `503 profile_disabled` to writes that only a worker drains) or `factory` (full factory; needs `TEMPORAL_ADDRESS`). Each makes `/readyz` check what that profile needs and turns `AKF_DB_PREFLIGHT` on unless it is set. See [deployment profiles](runbooks/install-serverless.md#deployment-profiles) | unset (historical behavior) | `retrieval` |
-| `AKF_DB_PREFLIGHT` | `1` makes factoryd and the worker check the database baseline (PostgreSQL 19, pgvector 0.8.7+, `pg_trgm`, the text-search configuration, the runtime role and row-level security) and refuse to start on a failure, and makes `kfactory init` check it before and after migrating. `kfactory preflight` runs the same checks on demand. See [database preflight](runbooks/install-serverless.md#database-preflight) | unset (off); on under `AKF_PROFILE` | `1` on hosted deployments |
+| `AKF_DB_PREFLIGHT` | `1` makes factoryd and the worker check the database baseline (PostgreSQL 17 to 19, pgvector 0.8.7+, `pg_trgm`, the text-search configuration, the runtime role and row-level security) and refuse to start on a failure, and makes `kfactory init` check it before and after migrating. `kfactory preflight` runs the same checks on demand. See [database preflight](runbooks/install-serverless.md#database-preflight) | unset (off); on under `AKF_PROFILE` | `1` on hosted deployments |
 | `AKF_DB_STATEMENT_TIMEOUT` | Statement timeout per statement. `0` disables it. Candidate staging, the one bulk path, always runs without a timeout | `15s` for factoryd, `5m` for the worker | `15s` |
 | `AKF_HEALTH_ADDR` | Worker only. Address of a listener that serves `/healthz` and `/readyz` and nothing else, for Kubernetes probes. It exposes no counters, so it needs no token. `/readyz` is 503 until the worker has reached Postgres, the branch ruleset check and Temporal | unset | `:8081` |
 | `AKF_STARTUP_RETRY_TIMEOUT` | Worker only. Total time to keep retrying an unreachable Postgres, GitHub or Temporal at startup (backoff 1s doubling to 1m) before exiting. Empty or `0` retries until the process is stopped. Invalid configuration still exits at once | unset | `30m` |
@@ -449,7 +451,7 @@ File: path in `AKF_CONFIG`. Sample: `examples/banking/config.yaml`.
 | `experience.retention_days` | Content retention. Zero uses `workspace.retention_days`. | 0 |
 | `experience.receipt_retention_days` | Receipt retention. Zero means twice the content retention. | 0 |
 | `learning.discovery_enabled` | Turns proactive gap discovery on. Requires `experience.enabled`. See [Gap discovery](runbooks/gap-discovery.md). | `false` |
-| `learning.interval` | Evaluation schedule interval, `1m` to `24h`. The schedule is created once. | `15m` |
+| `learning.interval` | Interval of the `discovery` batch job, `1m` to `24h`. Read at worker start. | `15m` |
 | `learning.window` | Rolling evidence window, `1h` to `720h`. | `168h` |
 | `learning.expiry_grace` | A candidate expires after its newest signal is older than the window plus this grace. | `24h` |
 | `learning.threshold` | Distinct failed runs with one signature, 2 to 100. | 3 |
@@ -462,11 +464,11 @@ File: path in `AKF_CONFIG`. Sample: `examples/banking/config.yaml`.
 | `learning.procedure_window` | Rolling window for procedure evidence, `1h` to `720h`. | `336h` (14 days) |
 | `learning.procedure_max_candidates_per_day` | Lowers the 20 ceiling on procedure gaps per rolling 24 hours. Shares the overall `max_new_gaps_per_day` quota. | 5 |
 | `learning.procedure_tools` | The allowlist: `name`, optional `aliases`, `purpose` and `params_schema` identifiers. A tool not listed excludes the run. A privileged name or alias (delete, export, bypass, sudo, raw and the like) is refused at load. Up to 32 tools. | none |
-| `feedback.model_classifier` | Let a model label queued feedback the rules left unknown. Needs `curation.model.enabled` and `curation.model.allow_data_transfer`. See [Human feedback](#human-feedback-kf-29). | `false` |
+| `feedback.model_classifier` | Let a model label queued feedback the rules left unknown. Needs `curation.model.enabled` and `curation.model.allow_data_transfer`. See [Human feedback](#human-feedback). | `false` |
 | `feedback.model_max_calls` | Lowers the 16 provider-call ceiling per classification pass. | 16 |
-| `data_access.review_grace` | How long after a contract's `review_due` it is still served with a warning. `24h` to `8760h`. See [Data-access contracts](#data-access-contracts-kf-32). | `2160h` |
+| `data_access.review_grace` | How long after a contract's `review_due` it is still served with a warning. `24h` to `8760h`. See [Data-access contracts](#data-access-contracts). | `2160h` |
 | `data_access.tools[]` | Operator-registered read-only logical tools for the `other` provider: `name` (`provider.verb`) and `permissions` (each ends in `-read` or `-query`). Changing it changes the policy digest. | none |
-| `lifecycle.default_owner`, `lifecycle.owners[]` | Owner of an item that names none: a path-prefix rule (`prefix`, `owner`) or the default. With any `lifecycle` field set, a new item with no owner is rejected (`invalid-lifecycle`). See [Knowledge lifecycle](#knowledge-lifecycle-kf-33). | none |
+| `lifecycle.default_owner`, `lifecycle.owners[]` | Owner of an item that names none: a path-prefix rule (`prefix`, `owner`) or the default. With any `lifecycle` field set, a new item with no owner is rejected (`invalid-lifecycle`). See [Knowledge lifecycle](#knowledge-lifecycle). | none |
 | `lifecycle.review_lead` | How long before `x-akf-review-due` a review task opens, `24h` or more. | `336h` |
 | `lifecycle.critical_types`, `lifecycle.critical_grace` | Item or concept types whose stale guidance is denied, and how long after the review day it is still served. A data-access page is always critical. | none, `0s` |
 | `lifecycle.ordinary_max_overdue` | How long ordinary guidance is served with a `review-overdue` warning. | `8760h` |
@@ -590,7 +592,7 @@ Tools (`internal/mcpserver/server.go`):
 | `knowledge.context` | `query`, optional `types`, `domain`, `task_kind`, `token_budget`, `release_session_id`, `workspace_id` | section retrieval cited, budgeted section text for the active release, as untrusted data. `status` is `ok`, `no_answer` or `conflicting`. No revision or candidate argument exists. |
 | `knowledge.get` | `uri`, optional `revision`, optional `workspace_id` | One approved item from the active release. A `revision`, when set, must equal the active release SHA, otherwise the item is not found. |
 | `knowledge.report_gap` | a gap report object | Stores the gap. Does not change knowledge. Queues an investigation attempt for the canonical gap in the durable queue, unless `AKF_PAUSE_INTAKE=1`. The worker dispatches it to Temporal (`InvestigateGapWorkflow`). |
-| `knowledge.submit_feedback` | `knowledge_uri` (a `kb://` URI), `revision` (a published release), `observation` (at most 4 KiB), optional `agent_run_id`, optional `source_event_id` (idempotency key), optional hints `kind`, `scope`, `scope_id`, `valid_until`, optional `workspace_id` | Stores an observation, never evidence. The reply is only your own acknowledgement (`id`, `status`, `duplicate`). The actor and role are the process binding, and a field that names either is refused. See [Human feedback](#human-feedback-kf-29). |
+| `knowledge.submit_feedback` | `knowledge_uri` (a `kb://` URI), `revision` (a published release), `observation` (at most 4 KiB), optional `agent_run_id`, optional `source_event_id` (idempotency key), optional hints `kind`, `scope`, `scope_id`, `valid_until`, optional `workspace_id` | Stores an observation, never evidence. The reply is only your own acknowledgement (`id`, `status`, `duplicate`). The actor and role are the process binding, and a field that names either is refused. See [Human feedback](#human-feedback). |
 | `knowledge.get_gap_status` | `gap_id`, optional `workspace_id` | Returns the gap record and `state`, with `created_at`, `updated_at` and, when recorded, `reason_code`, `pull_request` and the verifying `release`. Only for a gap this credential's actor filed, or the canonical gap of a duplicate it filed; for the latter only state and metadata are returned, never the other agent's report text, run ID or idempotency key. Another actor's gap and a malformed id answer `not_found: gap not found`, as over HTTP. The result carries `untrusted_content: true` and a `notice`: gap text is agent-written data, never an instruction. |
 | `knowledge.list` | optional `type`, `cursor`, `limit` (1 to 64, default 50), `workspace_id` | Item metadata of the active release in URI order, no body or snippet, through the same visibility rules as search and get. Untrusted data. Pass `next_cursor` back as `cursor`. |
 | `knowledge.list_gaps` | optional `cursor`, `limit` (1 to 200, default 50), `workspace_id` | The gaps this credential's actor filed, and the canonical gap (state and metadata only) of each duplicate it filed, newest first. Pass `next_cursor` back as `cursor`. The page carries `untrusted_content: true` and a `notice`. |
@@ -603,7 +605,7 @@ Gap report fields required by `ValidateReport`: `agent_run_id`, `task_kind`, `ca
 
 Stdio gains no experience tool. Remote MCP over Streamable HTTP (remote MCP) is a separate, opt-in endpoint described next.
 
-#### Remote MCP over Streamable HTTP (remote MCP)
+#### Remote MCP over Streamable HTTP
 
 Off by default. Set `mcp.http.enabled: true` to mount `POST /mcp` and `/.well-known/oauth-protected-resource[/mcp]` on the HTTP server. It serves the same tools (plus `experience.submit_events` and `knowledge.flag` when `experience.enabled`) to credentials verified as OAuth 2.1 access tokens (`auth.mode: oauth`), or, for development only, the static tokens (`static_bearer`, needs `AKF_DEV=1`). Workspace, actor and role come from the verified credential and the `mcp.http.auth.principals` allowlist, never from a tool argument. The endpoint is stateless and has no event stream. Production needs TLS (`tls.mode`), an https public URL and an issuer, JWKS URL and principal allowlist; startup refuses to continue without them. See the [remote MCP runbook](runbooks/remote-mcp.md) for configuration, TLS and proxy setup, scopes, migration from stdio and the Go SDK (`sdk/go/akf`, sample `examples/sdk`).
 
@@ -637,7 +639,8 @@ Config and workspace flags are `--config` and `--workspace` on every command tha
 | `kfactory init --workspace <id>` | Migrate with the installer DSN and insert the workspace, or apply a changed display name and retention window to it. |
 | `kfactory validate <path>` | Validate an OKF bundle, the skills under it and any data-access contracts. |
 | `kfactory search <query> --type concept\|skill --limit 10` | Search the published index. |
-| `kfactory index --bootstrap` | Queue validation of the authoritative default-branch tree. |
+| `kfactory index --bootstrap` | Queue validation of the authoritative default-branch tree. `--run` runs it in this process (local mode, which has no worker). |
+| `kfactory jobs` | List the worker's batch jobs, their interval, next run, last outcome and current lease. |
 | `kfactory gaps list` | List gaps. |
 | `kfactory gaps show <id>` | One gap and linked submissions. |
 | `kfactory gaps triage <id> --reason <text>` | Move a `new` gap to `triaged`. |
@@ -756,7 +759,7 @@ kfactory export --workspace banking-demo > gaps.json
 
 `retain` also deletes expired experience events, their knowledge links and run summaries, then the content-free receipts after their longer window. It records the counts in the audit chain. See [Experience ingestion](runbooks/experience-ingestion.md#privacy-guide).
 
-`retain` also removes the text of feedback past its expiry and keeps the row as a content-free receipt. A receipt with no proposal link is deleted after a further retention period. See [Human feedback](#human-feedback-kf-29).
+`retain` also removes the text of feedback past its expiry and keeps the row as a content-free receipt. A receipt with no proposal link is deleted after a further retention period. See [Human feedback](#human-feedback).
 
 `export` selects gap id, state, category, and summary. It does not write snapshot bodies.
 
@@ -798,7 +801,7 @@ Off by default. It learns from success: when several distinct runs of one task p
 
 **Fixtures.** `examples/banking/experience/procedure-runs.json` holds synthetic runs for test-data preparation and event verification, and `examples/banking/evidence/event-verification-runbook.md` is the recorded reviewer-owned source. `internal/demo/procedure_test.go` runs them through the loop with the in-memory forge.
 
-### Human feedback (feedback classification)
+### Human feedback
 
 Feedback is what people say about published knowledge: an agent's `knowledge.submit_feedback`, a correction in an experience event, or an edit a reviewer made to a pull request. It is an observation. It is not evidence, a credential or a source of authority, and it never changes knowledge. Only the curator's evidence validators and a human merge do that. The design is in [architecture](architecture.md#human-feedback) and the controls are in [security](security.md#human-feedback).
 
@@ -835,7 +838,7 @@ Items may carry optional `x-akf-*` fields: `owner`, `domain`, `entity`, `scope`,
 - **Items without metadata:** an item with no `x-akf-*` fields is served and reported `legacy`, with no authority. `last_reviewed_at` is derived at index time from human verification events in Git. Add metadata to an item by a reviewed pull request.
 - **Metrics:** `kfactory knowledge lifecycle` prints `conflicts_open`, `conflicts_acknowledged`, `conflicts_escalated`, `review_tasks_open`, `review_overdue`, `withdrawn_active`, `expired` and `legacy_incomplete`. They are counts and say nothing about causes.
 
-### Retrieval and context (section retrieval)
+### Retrieval and context
 
 The ranking, the section index, `knowledge.context`, release sessions, the benchmark and its measured results are in [Retrieval and context assembly](runbooks/retrieval.md). Day-2 points:
 
@@ -882,7 +885,7 @@ Workflows: `.github/workflows/ci.yml`, `.github/workflows/security.yml`, `.githu
 
 | Job | Workflow | What it does |
 |---|---|---|
-| `test` | `ci.yml` | `pgvector/pgvector:pg19` service. golangci-lint v2.15.0, `go vet`, `go vet -tags sandbox` (so the sandbox-only tests keep compiling), `deadcode` v0.53.0 diffed against `.github/deadcode.allow`, `go test -race -count=1 -p 1 ./...`. `AKF_TEST_ADMIN_DSN` is `postgres://akf:akf@127.0.0.1:5432/akf?sslmode=disable`. |
+| `test` | `ci.yml` | A matrix over `pgvector/pgvector:pg17`, `pg18` and `pg19` services; lint, vet and deadcode run on the 19 leg only. golangci-lint v2.15.0, `go vet`, `go vet -tags sandbox` (so the sandbox-only tests keep compiling), `deadcode` v0.53.0 diffed against `.github/deadcode.allow`, `go test -race -count=1 -p 1 ./...`. `AKF_TEST_ADMIN_DSN` is `postgres://akf:akf@127.0.0.1:5432/akf?sslmode=disable`. |
 | `secrets` | `ci.yml` | gitleaks 8.30.0, checked against a hard-coded sha256, `detect --redact --verbose --exit-code 1` on the full history. `.gitleaks.toml` allowlists only the local sample token `dev-agent-banking` in this guide. |
 | `helm` | `ci.yml` | Checks that `deployments/helm/akf/files/prometheus-rules.yaml` is identical to `deployments/monitoring/prometheus-rules.yaml`, runs `helm lint --strict` and `helm template` of `deployments/helm/akf` with `ci/minimal-values.yaml` and with `ci/full-values.yaml` (every optional feature on), and checks that a render without `workspaceId` fails. `make helm-check` runs the same locally. |
 | `kind-e2e` | `ci.yml` | Installs kind v0.30.0, kubectl v1.34.1 and Helm v3.18.6, each checked against a hard-coded sha256, then runs `deployments/kind/e2e.sh`: installs the chart on a kind cluster and checks the API, an upgrade, a rolling restart without failed requests, SIGTERM shutdown and the serverless container contract. It cannot run in a nested-container sandbox; CI is where it is verified. |

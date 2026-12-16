@@ -1,8 +1,12 @@
 # internal/workflows
 
-Temporal workflows and their activity structs. Workers register them in
-`cmd/factory-worker/main.go`. A new workflow or activity is not live until it
-is registered there.
+The Temporal workflow (`InvestigateGapWorkflow`) and its activity structs.
+Workers register them in `cmd/factory-worker/main.go`. A new workflow or
+activity is not live until it is registered there.
+
+- Periodic batch work is not a workflow. It is a job in `internal/jobs`, run
+  by the worker from the lease-fenced `scheduled_jobs` table (ADR 0027). Add a
+  Temporal workflow only for work that must wait durably, such as a review.
 
 - Workflow functions (`func XWorkflow(ctx workflow.Context, ...)`) must be
   deterministic. Do not use `time.Now`, `rand`, goroutines, maps iterated for

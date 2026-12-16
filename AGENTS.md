@@ -25,7 +25,8 @@ changing behavior.
   operator-only capability on the local CLI. Do not expose it through the HTTP
   API, MCP, workflows or the worker, and do not add a path that moves the
   published pointer without reading the persisted hold and generation.
-- Keep model calls and HTTP I/O in Temporal activities, not workflow code.
+- Keep model calls and HTTP I/O in Temporal activities or in a lease-fenced
+  batch job (`internal/jobs`), never in workflow code.
 - Git is the source of truth for approved knowledge. PostgreSQL is operational
   state and a rebuildable search index. Do not treat an open pull request as
   published knowledge.

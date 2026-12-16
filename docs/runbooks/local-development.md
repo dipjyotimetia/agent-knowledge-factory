@@ -4,7 +4,7 @@
 
 - Go 1.27.5 (CI's version). `go.mod` requires Go 1.27.
 - Make (every `make …` target).
-- PostgreSQL 19 with pgvector for `make test` when you are not using Compose.
+- PostgreSQL 17, 18 or 19 with pgvector for `make test` when you are not using Compose.
 - Docker with Compose v2 for `make demo`, `make demo-postgres` and `make dev-up`.
 - `psql` for `make db-init` against a Postgres you already run.
 - golangci-lint v2.15.0 for `make lint`.
@@ -33,7 +33,7 @@ make test
 
 `make db-init` creates the `akf` database when it is missing, then the `akf_app` and `akf_operator` roles. It uses, in order, `AKF_TEST_ADMIN_DSN`, `AKF_INSTALLER_DATABASE_URL`, `DATABASE_URL`, or libpq `PG*` defaults (override the database name with `AKF_DB_NAME` or `PGDATABASE`). `AKF_TEST_OPERATOR_DSN` overrides the operator role for tests. GitHub Actions sets `AKF_TEST_ADMIN_DSN` to the Postgres 19 service started by the workflow. No Temporal server is required for `make test`.
 
-If a process refuses the server with `AKF_DB_PREFLIGHT=1` because the major version is not 19, start the Compose database instead: `make demo-postgres` (or `docker compose -f deployments/compose.yaml up -d postgres`). PostgreSQL 19 is required for hosted preflight and is what CI tests ([ADR 0022](../adr/0022-postgresql-19-and-ann-recall.md)).
+If a process refuses the server with `AKF_DB_PREFLIGHT=1` because the major version is outside 17 to 19, start the Compose database instead: `make demo-postgres` (or `docker compose -f deployments/compose.yaml up -d postgres`). CI tests 17, 18 and 19 ([ADR 0027](../adr/0027-simpler-runtime-for-v0.1.md)).
 
 ## Compose
 

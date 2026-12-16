@@ -160,7 +160,7 @@ func processReleases(cmd *cobra.Command, releases *publication.Service) error {
 	for range 20 {
 		did, err := releases.Process(cmd.Context())
 		if errors.Is(err, publication.ErrHeld) {
-			fmt.Fprintln(out, "validated; the workspace is held. Publish it with: kfactory publication resume")
+			fmt.Fprintln(out, "validated; the workspace is held. Publish with kfactory publication resume, then kfactory index --run")
 			continue
 		}
 		if err != nil {

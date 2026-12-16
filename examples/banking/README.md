@@ -24,7 +24,7 @@ kfactory traces import --config examples/banking/config.yaml \
 See the [trace import runbook](../../docs/runbooks/traces.md)
 for actor setup and live demo verification.
 
-## Procedure mining fixtures (procedure mining)
+## Procedure mining fixtures
 
 `experience/procedure-runs.json` holds three synthetic runs of an `event-verification` task for test-data preparation and event verification. Each reports two allowed tools and an independent check reference, and one reports a tool by its alias. `evidence/event-verification-runbook.md` is the recorded, reviewer-owned authoritative source that states both steps. Nothing here is applied to `distributed-systems`. `go test ./internal/demo -run Test30` runs them through discovery, the bounded curator, the in-memory forge and publication. See [Procedure mining](../../docs/runbooks/procedure-mining.md).
 

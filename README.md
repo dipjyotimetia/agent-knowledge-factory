@@ -2,7 +2,13 @@
 
 Agent Knowledge Factory helps coding and testing agents retrieve approved knowledge and report gaps. A curator turns evidence-backed findings into proposed changes. A human reviews and merges the pull request in GitHub, and the factory indexes the approved revision for future retrieval.
 
+> **Status: alpha.** The first tagged release is `v0.1.0`. The database schema, configuration keys and HTTP API may still change between minor versions; the [changelog](CHANGELOG.md) lists each change, and the [upgrade runbook](docs/runbooks/upgrade.md) how to move between them.
+
 ![Terminal recording of make demo-v2: six banking showcase scenarios running against local PostgreSQL and writing demo-out/demo-report.md](docs/assets/demo.gif)
+
+## Publish your own knowledge
+
+To publish a folder of Markdown and search it from an agent over MCP, with no GitHub App and no Temporal, follow [Getting started](docs/getting-started.md). The [glossary](docs/glossary.md) explains the terms.
 
 ## Try the banking showcase
 
@@ -14,7 +20,7 @@ make demo
 
 That starts PostgreSQL 19 with pgvector from `deployments/compose.yaml`, then runs `make demo-v2`. The showcase needs no API key and no network beyond the local database. It writes `demo-out/demo-report.json` and `demo-out/demo-report.md`. It is a synthetic fixture run, not a live LLM benchmark.
 
-If you already have a local PostgreSQL 19 with pgvector and the `akf_app` / `akf_operator` roles:
+If you already have a local PostgreSQL 17, 18 or 19 with pgvector and the `akf_app` / `akf_operator` roles:
 
 ```bash
 export AKF_TEST_ADMIN_DSN='postgres://akf:akf@127.0.0.1:5432/akf?sslmode=disable'
@@ -43,7 +49,7 @@ See the [showcase runbook](docs/runbooks/banking-showcase.md) and the [banking R
 flowchart LR
     Agent["Coding or testing agent<br/>(MCP client or Go SDK)"] -->|"stdio MCP, Streamable HTTP MCP (OAuth 2.1), HTTP API"| API["factoryd<br/>HTTP API, stdio and HTTP MCP"]
     Operator["Operator"] --> CLI["kfactory CLI"]
-    CLI -->|"Operator role: hold, rollback, resume, quarantine"| DB[("PostgreSQL 19 with RLS<br/>Workspace state and published index")]
+    CLI -->|"Operator role: hold, rollback, resume, quarantine"| DB[("PostgreSQL 17–19 with RLS<br/>Workspace state and published index")]
     CLI -->|Start curation| Temporal["Temporal<br/>Workflows and schedules"]
     API -->|"App role: gaps, retrieval, experience, feedback"| DB
     API -->|Start or signal| Temporal
@@ -104,7 +110,7 @@ Search returns only a published release, and every new workspace starts held. Th
 6. An operator inspects the receipt and runs `kfactory publication resume` from a workstation ([publication runbook](docs/runbooks/publication.md)).
 7. An agent searches with its bearer token: `GET /v1/search?q=...`, or `knowledge.search` over MCP.
 
-For local builds and tests, the repository uses Go 1.27.5 in CI, PostgreSQL 19 with pgvector for integration tests, and golangci-lint v2.15.0 for linting. After configuring the test database as described in the runbook, run `make test`. Use `make build` to build the three binaries into `bin/`, and `make site` to render the documentation site into `site/out`.
+For local builds and tests, the repository uses Go 1.27.5 in CI, PostgreSQL 17 to 19 with pgvector for integration tests (CI runs all three), and golangci-lint v2.15.0 for linting. After configuring the test database as described in the runbook, run `make test`. Use `make build` to build the three binaries into `bin/`, and `make site` to render the documentation site into `site/out`.
 
 ## Banking demo
 

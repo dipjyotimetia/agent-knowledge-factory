@@ -1,6 +1,6 @@
 # Source connectors, drift and revocation
 
-Source connectors turns the pinned evidence fetch into incremental, bounded, immutable and permission-aware source discovery. This runbook is the operator contract. The security properties are in [security](../security.md#source-connectors-and-revocation-kf-31).
+Source connectors turns the pinned evidence fetch into incremental, bounded, immutable and permission-aware source discovery. This runbook is the operator contract. The security properties are in [security](../security.md#source-connectors-and-revocation).
 
 ## What a source is
 
@@ -29,7 +29,7 @@ A tracked GitHub source resolves `tracked_ref` once per scan to a commit SHA, di
 
 ## Running it
 
-The worker reconciles the registry at start and schedules `SyncSourcesWorkflow` (`akf-sources-<workspace>`) at the shortest `poll_interval` of the shareable sources. The workflow reconciles, syncs each source in turn, then scans for drift. A source that fails never stops the next, and each source has its own checkpoint.
+The worker reconciles the registry at start and runs the `sources` batch job (`kfactory jobs`) at the shortest `poll_interval` of the shareable sources. The job reconciles, syncs each source in turn, then scans for drift. A source that fails never stops the next, and each source has its own checkpoint.
 
 ```bash
 kfactory sources sync [--source <id>] [--force]   # run now, print counts and codes
@@ -43,7 +43,7 @@ kfactory sources restore --source <id> [--reason <code>] --yes                  
 
 ## Signed source webhooks
 
-`POST /v1/sources/{id}/events` wakes one source. It is not a bearer route. The source's `webhook_secret_ref` (`env:NAME` or `oauth:NAME`) is the HMAC key. Send `X-AKF-Workspace`, `X-AKF-Timestamp` (unix seconds, within five minutes) and `X-AKF-Signature-256` (`sha256=` HMAC-SHA256 of `timestamp + "." + body`). The body is `{"kind":"upsert","locations":["..."]}` with kind `upsert`, `delete` or `permission-change`. Locations are optional and must sit inside the source allowlist. A replay of the same signed delivery (same timestamp and body) is one sync request. The same body under a new timestamp is a new request. The handler enqueues the sync. It does not fetch the provider. `kind` and `locations` are validated and recorded but do not change what the sync does: every kind runs an ordinary scan of the source, and an object is withdrawn only by what that scan observes (an archived or absent page, a provider tombstone or a failed permission check). To withdraw one location at once, use `kfactory sources revoke --location`. The next source schedule runs a source that has a pending request even when its poll interval has not elapsed. The secret is not stored.
+`POST /v1/sources/{id}/events` wakes one source. It is not a bearer route. The source's `webhook_secret_ref` (`env:NAME` or `oauth:NAME`) is the HMAC key. Send `X-AKF-Workspace`, `X-AKF-Timestamp` (unix seconds, within five minutes) and `X-AKF-Signature-256` (`sha256=` HMAC-SHA256 of `timestamp + "." + body`). The body is `{"kind":"upsert","locations":["..."]}` with kind `upsert`, `delete` or `permission-change`. Locations are optional and must sit inside the source allowlist. A replay of the same signed delivery (same timestamp and body) is one sync request. The same body under a new timestamp is a new request. The handler enqueues the sync. It does not fetch the provider. `kind` and `locations` are validated and recorded but do not change what the sync does: every kind runs an ordinary scan of the source, and an object is withdrawn only by what that scan observes (an archived or absent page, a provider tombstone or a failed permission check). To withdraw one location at once, use `kfactory sources revoke --location`. The next `sources` job run runs a source that has a pending request even when its poll interval has not elapsed. The secret is not stored.
 
 ## SharePoint
 
@@ -71,7 +71,7 @@ One database function, `source_access_allowed(workspace, source, location)`, ans
 
 Item tags (`source_objects.authz_tags`) narrow that decision. An object with no tags is unchanged. A tagged object is visible only to a caller whose token `authz_tags` overlap, whatever the `acl` mode. The release gate, promotion, baseline evaluation, rollback and governance scans run without tags, so a tagged object fails them with `source-revoked`. GitHub, Notion and Slack objects are untagged unless `default_authz_tags` is set, so their decision does not change. The connector SDK is [`sdk/go/akfsource`](../../sdk/go/akfsource). The three connectors implement that interface and are registered with it. A sync cursor moves only after the page commits (`Checkpoint`).
 
-Changing `default_authz_tags` or `acl` takes effect at the next reconcile (`kfactory sources sync` or the worker schedule).
+Changing `default_authz_tags` or `acl` takes effect at the next reconcile (`kfactory sources sync` or the worker's `sources` job).
 
 A failed check records the failure and keeps the previous check's own expiry. A transient failure is therefore never a deletion and never an immediate denial, and a source that cannot be checked stops being served when its last proof expires.
 

@@ -1,6 +1,6 @@
 # ADR 0023: Simplification within the hard rules
 
-**Status:** Accepted for sections 2 to 5; section 1 (Temporal) is still proposed  
+**Status:** Accepted for sections 2 to 5; section 1 (Temporal) implemented by [ADR 0027](0027-simpler-runtime-for-v0.1.md)  
 **Date:** 2026-12-08
 
 ## Context

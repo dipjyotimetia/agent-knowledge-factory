@@ -1,6 +1,6 @@
 # Structured data-access contracts
 
-Data-access contracts gives a data-access page a validated, versioned shape. A contract says how an agent obtains current data from a system of record: which logical tool, which read-only operation, which permission policy and which parameters. It never stores rows, never carries a credential or a URL, and never grants access. The security properties are in [security](../security.md#data-access-contracts-kf-32). The package is [`internal/knowledge/dataaccess`](../../internal/knowledge/dataaccess/doc.go) and the JSON schema is [`schemas/data-access.schema.json`](../../schemas/data-access.schema.json).
+Data-access contracts gives a data-access page a validated, versioned shape. A contract says how an agent obtains current data from a system of record: which logical tool, which read-only operation, which permission policy and which parameters. It never stores rows, never carries a credential or a URL, and never grants access. The security properties are in [security](../security.md#data-access-contracts). The package is [`internal/knowledge/dataaccess`](../../internal/knowledge/dataaccess/doc.go) and the JSON schema is [`schemas/data-access.schema.json`](../../schemas/data-access.schema.json).
 
 ## Format and the OKF mapping
 

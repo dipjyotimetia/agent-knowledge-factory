@@ -15,7 +15,7 @@ CI checks the container contract below on every pull request
 | `factoryd` | Yes | Stateless. Scales on requests, including to zero if cold starts are acceptable. |
 | `kfactory init` | As a one-off job | Cloud Run Job, ECS run-task, Container Apps job. Run it before each new image version, as the chart's migration job does. |
 | `factory-worker` | Only always-on | It polls Temporal and runs background loops, so it needs CPU between requests and at least one instance. Suitable: an ECS/Fargate service, Container Apps with `minReplicas: 1`, Cloud Run with CPU always allocated, `min-instances: 1` and no request-based scale-down. Not suitable: App Runner, scale to zero. |
-| PostgreSQL 19 with pgvector, Temporal | External dependencies | Qualify PostgreSQL 19/pgvector on the actual service and region; see below. Use Temporal Cloud or your own cluster. |
+| PostgreSQL 17 to 19 with pgvector, Temporal | External dependencies | Qualify PostgreSQL/pgvector on the actual service and region; see below. Use Temporal Cloud or your own cluster. |
 
 ## Deployment profiles
 
@@ -107,9 +107,9 @@ with `max_prepared_statements`) in front, as in
 
 ## Database preflight
 
-The supported baseline is PostgreSQL 19 with pgvector 0.8.7 or later and
-`pg_trgm` ([ADR 0022](../adr/0022-postgresql-19-and-ann-recall.md)). A managed
-service that offers PostgreSQL 19 only in preview, or not at all, is not a
+The supported baseline is PostgreSQL 17, 18 or 19 with pgvector 0.8.7 or later
+and `pg_trgm` ([ADR 0027](../adr/0027-simpler-runtime-for-v0.1.md)). A managed
+service that offers none of those majors with that pgvector is not a
 supported target until the preflight and the acceptance suite pass on it; the
 preflight does not relax the baseline to fit one.
 
@@ -197,7 +197,7 @@ gcloud run deploy akf --image "$IMAGE" --port 8080 --max-instances 20 \
 
 ## Provider qualification
 
-Keep PostgreSQL 19, pgvector >= 0.8.7 and pg_trgm. This is a compute deployment
+Keep PostgreSQL 17 to 19, pgvector >= 0.8.7 and pg_trgm. This is a compute deployment
 map, not a claim that each provider's managed database meets that baseline.
 
 | Target | API | Worker, when enabled | Installer |

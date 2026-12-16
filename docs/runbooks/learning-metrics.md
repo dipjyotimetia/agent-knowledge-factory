@@ -1,4 +1,4 @@
-# Learning effectiveness metrics (learning metrics)
+# Learning effectiveness metrics
 
 The learning metrics report says how the factory's loop and the agents that use it are doing, measured from stored events and receipts. It is not a count of documents or pull requests. It is read-only, computed on demand, and has no table of its own.
 

@@ -127,13 +127,13 @@ pull request is not published knowledge: only a release publishes.
 - Investigation activity writes carry a workspace and lease fence. Attempt histories carry IDs and safe results.
 - Trace payloads are sanitized before storage and expire under workspace retention. Gap links bind the workspace, run and authenticated actor. The worker rechecks the link through the persisted attempt.
 - Experience events are append-only, sanitised and typed. Ingestion is off by default, needs an agent credential with a stable actor ID, and never opens a gap or proposal. Rejected input is never stored.
-- A source reaches the curator, the model or the published index only when an operator marked it `workspace_shareable` and the shared permission decision allows it now. Unknown, expired and absent permission deny. See [Source connectors and revocation](#source-connectors-and-revocation-kf-31).
+- A source reaches the curator, the model or the published index only when an operator marked it `workspace_shareable` and the shared permission decision allows it now. Unknown, expired and absent permission deny. See [Source connectors and revocation](#source-connectors-and-revocation).
 - The worker refuses to start unless a ruleset on the knowledge repository's default branch requires a pull request, blocks force pushes, and reports that the App can never bypass it. `AKF_REQUIRE_BRANCH_RULESET=0` is accepted only when `AKF_DEV` is on. When `publication.auto_merge_non_skill` is set, the same check also requires code-owner review, zero blanket approvals, at least one required status check, and a `CODEOWNERS` file that covers `skills/` and `scripts/` and does not cover a plain knowledge page. The App is still not allowed to bypass. See [ADR 0009](adr/0009-non-skill-auto-merge.md).
 - Installation tokens are minted for the knowledge repository only, with Contents write, Pull requests write and Metadata read. The GitHub client allows reads of that repository, and writes only for a tree, a commit, a pull request, or a `curator/<uuid>` ref. PUT, PATCH and DELETE are refused. REST merge paths are refused. The only merge-related calls are the two fixed GraphQL mutations in `internal/publish/automerge.go`, and only for a non-skill pull request that has passed every gate. A pull request without a pinned base SHA is refused. `AKF_AUTO_MERGE_KILL=1` disables that path.
 - Provider tokens are secrets. The scanner matches GitHub App and OAuth tokens (`ghs_`, `gho_`, `ghu_`, `ghr_`), Slack tokens and incoming webhooks, OpenAI, Anthropic, Google and Stripe keys, `Authorization: Bearer` headers, and Notion tokens, in addition to the original cloud and personal-access patterns. There is no generic high-entropy rule, because knowledge text and queries contain 40-hex commit SHAs and `sha256:` digests. A query that matches is fully redacted. Before a pull request is opened, the title, body and every file value are scanned. A match returns `publication.ErrRejected` with the rule name only, and the forge is not called.
 - Every pointer change honors the persisted publication control state. Promotion, rollback, resume and quarantine failover all read the workspace row under its lock, and a hold, rollback or quarantine that committed first wins. A worker restart, a Git push, reconciliation or `kfactory index` cannot reverse a rollback.
 
-## Publication control, rollback and quarantine (publication control)
+## Publication control, rollback and quarantine
 
 Trust model. Publication control is a local operator capability. It is not reachable through the HTTP API, the MCP server, reviewer approval, the curator or the worker, and `publication.Control` is constructed only by `kfactory`. Three independent boundaries enforce this:
 
@@ -162,7 +162,7 @@ Rules.
 
 A new workspace starts held. Nothing is served until an operator resumes it with a verified release.
 
-## Source connectors and revocation (source connectors)
+## Source connectors and revocation
 
 Source connectors reads sources incrementally and withdraws knowledge when a source stops being shareable. The operator guide is [Source connectors, drift and revocation](runbooks/sources.md). The security properties are:
 
@@ -197,7 +197,7 @@ Data-access contracts gives a data-access page a validated structure. The contra
 - **Isolation.** There is no new table. Contract metadata lives in `knowledge_items.metadata` under row-level security, in the workspace's own rows. The registry snapshot is read under the caller's workspace setting.
 - **Known limits.** `kfactory validate` does not consult the registry. The registry decision is source-level: a human pull request is not checked for path classification (`contract` or `policy`), only machine proposals are. The review grace period is policy, not a guarantee that the contract is still correct. A model curator is not taught the format and is refused with a code when it gets it wrong.
 
-## Knowledge lifecycle, authority and withdrawal (knowledge lifecycle)
+## Knowledge lifecycle, authority and withdrawal
 
 Knowledge lifecycle adds lifecycle metadata, claim authority, conflict handling and an operator withdrawal overlay. The format and procedures are in [Knowledge lifecycle](runbooks/knowledge-lifecycle.md). The security properties are:
 
@@ -213,7 +213,7 @@ Knowledge lifecycle adds lifecycle metadata, claim authority, conflict handling 
 - **Isolation.** The five new tables carry `workspace_id` with forced row-level security. A conflict or task id of another workspace is indistinguishable from a missing one.
 - **Known limits.** Claim extraction is exact for configured patterns, declared claims and data-access contracts, and does not find contradictions in prose. A withdrawal is by URI, so a renamed item needs its own. A reappearing conflict reopens its row and does not open a second gap. Review tasks are not closed by an acknowledgement, only by a release that shows the review.
 
-## Retrieval and context (section retrieval)
+## Retrieval and context
 
 Section retrieval adds section-level ranking, `knowledge.context` and an optional vector path. The format and procedures are in [Retrieval and context assembly](runbooks/retrieval.md). The security properties are:
 
@@ -347,7 +347,7 @@ The decision and the threat model are in [ADR 0009](adr/0009-non-skill-auto-merg
 
 ## Human feedback
 
-Feedback classification stores what people say about published knowledge and classifies it. The operator guide is [Human feedback](operations-guide.md#human-feedback-kf-29). There is no workspace-wide unread queue. The security properties are:
+Feedback classification stores what people say about published knowledge and classifies it. The operator guide is [Human feedback](operations-guide.md#human-feedback). There is no workspace-wide unread queue. The security properties are:
 
 - **An observation, never authority.** Feedback is not evidence, not a credential and not a source of authority. It has no write path to evidence snapshots, proposals, publication or sources. A curator may read the feedback linked to its attempt as a lead. Every normative claim still needs an exact quote from an authoritative source, and a claim that quotes feedback is rejected (`span-unresolved` or `span-quote-mismatch`). Reviewer attestation is a lead as well. Role does not raise the authority of other feedback.
 - **Identity from the credential.** Workspace, actor and role come from the authenticated principal or the process binding of stdio MCP. A body that names an actor, a role, a workspace, a channel or an authority is refused with 400 on the HTTP route, and the MCP schema has no such field. A credential with no actor stores the observation as owned by `unknown` and reads nothing back. Review routes need a `reviewer` token with its own `actor_id`. The local CLI needs `operator.actor_id` and records the role `operator`. There is no default reviewer, and the platform identities (`detector` and others) cannot act.
@@ -402,7 +402,7 @@ Off unless `notifications.webhooks` lists a subscriber. See [the runbook](runboo
 
 Stdio MCP is a trusted local process bound to the workspace and `stdio.actor_id` in its config. `knowledge.context` and `knowledge.search` take no revision or candidate: they read the active release. Stdio gains no experience tool. The control API uses bearer tokens on `/v1/*` and, since remote MCP, serves no protected route at all when it is built without an authenticator (deny by default, 401 `unauthenticated`).
 
-### Remote MCP over Streamable HTTP (remote MCP)
+### Remote MCP over Streamable HTTP
 
 Remote MCP is off by default (`mcp.http.enabled: false`). Enabled, it is a network-facing resource server at `POST /mcp` on the existing HTTP server. The decisions and threat model are in [ADR 0007](adr/0007-streamable-http-mcp.md).
 

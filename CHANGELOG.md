@@ -8,12 +8,12 @@ Read **Changed** before upgrading a pre-release installation: several changes re
 
 ### Added
 
+- Local mode: `workspace.knowledge_dir` (or `AKF_KNOWLEDGE_DIR`) publishes a folder of Markdown with no GitHub App, no pull requests and no worker. `kfactory index --bootstrap --run` validates it in-process; the release gate, evidence rules and hold are unchanged. See [getting started](docs/getting-started.md) and [ADR 0027](docs/adr/0027-simpler-runtime-for-v0.1.md).
+- `kfactory jobs` lists the worker's batch jobs, their interval, next run, last outcome and current lease.
+- [Getting started](docs/getting-started.md), a [glossary](docs/glossary.md) and a [code of conduct](CODE_OF_CONDUCT.md).
 - `kfactory explain QUERY --target URI` says why one item does or does not come back for a query (`returned`, `below-limit`, `not-eligible`, `not-in-pool`, `not-visible`), with the section coverage, matched terms, vector rank and cosine, and the items just above it. Read-only; it records nothing in the query log. See [retrieval](docs/runbooks/retrieval.md).
-- `SEARCH_COVERAGE_WEIGHTING=rarity` (default off) weighs section coverage by term rarity in the visible corpus. An item eligible under uniform coverage stays eligible. No held-out gain on the banking set, so it stays off; it is in the ranking digest only when set.
 - `x-akf-aliases` frontmatter (at most 16, 80 characters each): other names for a concept, indexed with the title's weight and matched as a name. Invalid aliases fail the release gate.
 - `learning.drift_relevance` (default off): a source change whose changed lines share no distinctive term with a citing item, or that only reformats, raises no drift candidate for it. When either text cannot be read, the change still counts.
-- `kfactory eval harvest`: candidate benchmark cases from the workspace's redacted query log and its `knowledge.used` links, with redacted queries withheld and misses listed for labelling. It writes a file for review and changes nothing.
-- `kfactory knowledge probe-contradictions`: an advisory model check of item pairs that come back together, with cached verdicts (`011_contradiction_verdicts.sql`, additive, RLS) and Wilson intervals. It needs the curator model enabled with data transfer allowed, and it gates nothing.
 - Temporal SDK metrics and tracing: factoryd and the worker send the Temporal SDK's `temporal_*` metrics (task-queue latency, workflow task failures, activity outcomes) and workflow/activity spans to the OTLP export, when `OTEL_EXPORTER_OTLP_ENDPOINT` is set. Only the W3C trace context is propagated in Temporal headers.
 - Claude provider for the curator (ADR 0026): `curation.model.provider: anthropic` uses the Claude Messages API through the official Go SDK, with `curation.model.effort` (`low` to `max`, default `high`) and prompt caching of the system prompt and the stable transcript. Same egress, secret and personal-data checks as the Chat Completions adapter; the SDK's environment defaults and retries are off. `provider` defaults to `openai`, so existing configurations are unchanged.
 - Curator batched reads and environment problems (ADR 0026): a model reply may carry up to four non-terminal actions under `actions`, each run, charged and recorded as its own step. `abstain` accepts `environment-problem` with a fixed `problem` (`evidence-unreadable`, `evidence-truncated`, `source-missing`, `tool-failure`, `context-inconsistent`); the gap returns to `triaged` and is not retried automatically.
@@ -39,19 +39,37 @@ Read **Changed** before upgrading a pre-release installation: several changes re
 - `kfactory sources restore --source <id> --yes` clears a whole-source operator revocation; the source is shared again after its next successful permission check.
 - `sdk/go/akfsource`: optional `PinnedFetcher` capability and `ErrNoPinnedFetch`. Pinned evidence for an investigation is read through the source registry, so a registered connector that implements `PinnedFetcher` supports pinned sources with no other change. A provider without it (SharePoint) fails with `ErrNoPinnedFetch`, which configuration validation already reports as "sharepoint has no pinned fetch, set mode: tracked".
 - Database: `009_held_pointer_guard.sql` refuses, for any role but the operator, moving the active release or re-enabling retrieval while a workspace is held.
-
-### Fixed
-
-- Worker schedules: the worker now updates an existing Temporal schedule when its workflow arguments or overlap policy differ from the configuration, not only its interval or task queue. Before, a changed `embeddings.batch_size` never reached the re-embed schedule, whose arguments carry it.
-- The worker starts PostgreSQL publication before connecting to Temporal. The new `/readyz/publication` probe is independent of curation readiness, and the full factory retries Temporal startup without interrupting publication.
-- Short-grace hosting can bound HTTP and remote MCP shutdown with `AKF_HTTP_SHUTDOWN_BUDGET`. Restore procedures keep serving binaries offline with `AKF_RESTORE_MODE=1` until post-backup safety actions are replayed.
+- Investigation queue circuit breaker: after three consecutive attempts ended by infrastructure within 15 minutes, no queued attempt is promoted until the window passes.
+- Audit action `evidence-skipped` for a pinned source or fetched document an attempt did not use (source, location and reason; never content).
+- `kfactory audit verify --allow-unsigned` accepts checkpoints taken before an audit key was configured; the summary reports how many matched checkpoints were unsigned.
+- API-level OIDC test for `/v1` through `Server.SetBearerVerifier` (role gate, workspace binding, wrong audience, unmapped subject, per-actor quota).
+- Source sync metrics: `akf_source_sync_runs_total{provider,outcome,code}`, `akf_source_objects_rejected_total{provider}`, and the gauges `akf_sources_denied`, `akf_source_max_consecutive_failures` and `akf_source_access_expires_timestamp_seconds`, sampled by the worker after every source sync.
+- Alert rules `AKFSourceSyncFailing`, `AKFSourceAccessExpiringSoon`, `AKFSourceDenied`, `AKFSourceObjectsRejected`, `AKFInvestigationErrors` and `AKFReplayUnavailable` (plain rule file and Helm chart copy), with responses in the SLO runbook. A test checks that every `akf_*` name in the rules is an exported instrument.
+- Helm: optional `networkPolicy` (off by default): default-deny with DNS and configurable egress, plus ingress to factoryd's API and the metrics ports.
+- Helm: per-workload `factoryd.extraSecret`, `worker.extraSecret` and `migrate.extraSecret`, next to the shared `env.extraSecret`.
+- CI vets the `sandbox`-tagged tests, the security workflow (govulncheck) also runs daily, and the release signs the pushed Helm chart with cosign.
+- `kfactory publication status` lists rollback targets: retained releases of the configured repository that passed the gate, are not pruned and are not quarantined, newest first, with the active and last-safe ones marked.
+- Golden cases may set `expected_uri` (only that page may carry the answer) and `must_not_contain` (no returned page may hold the text); each result names the URI that satisfied it.
+- `curation.non_critical_regression_budget` (default 0) bounds how many non-critical golden cases may move from pass to fail in one release.
+- Retrieval: graph expansion for `knowledge.context` and `POST /v1/context` ([ADR 0024](docs/adr/0024-graph-expansion-retrieval.md)). The index derives edges from the approved tree, and context assembly can add `related` sections whose citation carries `edge_kind` and `seed_uri`. It is off by default; `SEARCH_GRAPH_WEIGHT`, `SEARCH_GRAPH_DEPTH`, `SEARCH_GRAPH_KINDS` and `SEARCH_GRAPH_MAX_RELATED` turn it on, and lexical mode refuses it. The held-out benchmark did not meet the adoption rule, so turn it on only after the same comparison passes on your own labelled cases. New warnings: `graph-index-incomplete`, `graph-pool-capped`. New lifecycle policy field `graph_stop_entities`.
+- `GET /v1/knowledge` without `uri` lists item metadata of the active release (paged, no body). MCP tools `knowledge.list` and `knowledge.list_gaps` match the REST lists. `GET /v1/gaps` pages with `limit` and `next_cursor`.
+- Gap validation errors name the field and reason (`400 invalid_report` with `field` and `reason` on HTTP; `gap rejected: invalid_report field=... reason=...` on MCP), never the value. MCP tool errors start with a stable code, and `sdk/go/akf` maps each to the REST status.
+- `AKF_LOG_LEVEL` (debug, info, warn, error) for factoryd and factory-worker. The worker and `kfactory` also warn when `AKF_DEV` is on.
+- Helm chart: `knowledge.*`, `temporal.*` (also on factoryd, for reviewer actions), `extraVolumes`, `extraVolumeMounts`, `imagePullSecrets`, `serviceAccount`, `podAnnotations`, `podLabels`, `ingress`, `factoryd.probeScheme`, `factoryd.preStopSleepSeconds`, `logLevel`, `image.digest`, and `NOTES.txt`.
+- Compose: a one-shot `factory-init` service runs `kfactory init` before factoryd and the worker start.
+- Release workflow: a GitHub Release with signed binaries, checksums and an SBOM; a linux/amd64 and linux/arm64 image; the chart as an OCI artifact. The tag must be `vMAJOR.MINOR.PATCH[-PRERELEASE]`, and a re-run replaces the release files.
+- Install, upgrade and contribution guides, and a security policy.
+- `file:/absolute/path` secret references for mounted secrets, accepted by `embeddings.credential_ref`, `notifications.webhooks[].secret`, `audit.hmac_key_ref` and `audit.verify_key_refs`. Source credentials stay `env:` or `oauth:`.
+- `curation.model.credential_ref` (default `env:AKF_MODEL_API_KEY`) and `publication.github.private_key_ref` (default `env:GITHUB_APP_PRIVATE_KEY`), both `env:` or `file:`. The worker's curator and the live replay runner read the model key through the same helper. Existing variables keep working unchanged.
 
 ### Changed
 
-- `RankingVersion` is `kf34-sections-v2` (was `-v1`) because aliases and rarity weighting can change ranking. With neither in use every context bundle is byte-identical apart from `ranking_version`; receipts and cached comparisons bound to the old version see a new one.
+- The curation drain, retention, source sync, learning discovery and re-embedding run in the worker from a lease-fenced `scheduled_jobs` table (`migrations/012_scheduled_jobs.sql`), not as Temporal schedules. Only `InvestigateGapWorkflow` stays on Temporal. After upgrading, delete the old `akf-*-<workspace>` schedules with `temporal schedule delete` ([ADR 0027](docs/adr/0027-simpler-runtime-for-v0.1.md)).
+- PostgreSQL 17, 18 and 19 are supported and tested in CI; the preflight refuses other majors. The 19-only text-search configurations (`esperanto`, `estonian`, `polish`) are refused on 17 and 18.
+- Documentation names subsystems instead of internal ticket ids. Learning metric owners and handoffs are slugs (`curator`, `sources`, ...); `schemas/learning-metrics.schema.json` now requires that form.
+- `RankingVersion` is `kf34-sections-v2` (was `-v1`) because aliases can change ranking. Without them every context bundle is byte-identical apart from `ranking_version`; receipts and cached comparisons bound to the old version see a new one.
 - Helm worker updates avoid overlapping versions by default; workloads that qualified the exact version pair can opt back into a rolling upgrade.
 - Advisory `kfactory eval replay --held-out-only` pins the selected cases to a distinct dataset digest. Live held-out runs require a worst-case model-call cap. The deterministic release gate is unchanged.
-
 - Curator default budgets raised (ADR 0026): 10 model calls (was 4), 60000 tokens (was 8000), 24 tool steps (was 10), 5m wall time (was 2m), 128 KiB evidence (was 64 KiB), 8000 output tokens (was 1500). Hard maxima are unchanged. An attempt can now cost up to 60000 tokens; set the `curation.max_*` keys to keep a lower ceiling. Started attempts keep their stored limits.
 - Curator prompt `akf-curator/3`: states the goal and completion criteria, shows every remaining limit and the wall clock at the end of each message, and returns specific tool errors (fixed strings only) instead of `not-found-or-invalid`.
 - `make build` stamps `internal/buildinfo.Version` from `git describe --tags --always --dirty` by default (override with `VERSION=…`). A `v*` tag on `main` still drives `.github/workflows/release.yml`.
@@ -79,7 +97,6 @@ Read **Changed** before upgrading a pre-release installation: several changes re
 - A request cancelled by the client or its deadline answers 503 `request_cancelled` on every `/v1` route, and is no longer logged as an error or counted as a store failure.
 - JWKS: a cached key within `max_stale` is served while one background refresh runs, instead of every request waiting on the fetch after the cache TTL. A removed key therefore verifies for at most one fetch (5s) past the TTL.
 - `sdk/go/akf`: `Flush` sends every batch and reports all rejections at the end; a batch refused as non-retryable is dropped instead of being resent forever.
-
 - Database: the baseline migrations `001` (`query_logs_guard`), `004` (`gap_reports.suggested_edit`), `006` (operation ledger kind `escalation`) and `007` (withdrawal denial by content digest at any URI) were edited in place. Recreate a database created from `main` before this change.
 - Release gate: the evaluator digest moves to `retrieval-v4`, so receipts scored under the earlier golden-case rules are not reused and the next release is evaluated again.
 - An investigation step that exhausts its retries on a database, forge, source or provider failure, a timeout, an exhausted step budget or a permission/credential problem now ends the attempt `failed` with result `activity-failed-transient` and returns the gap to `triaged`, so the drain's bounded retry offers it again. Only deterministic verdicts (validation, identity, workspace, a forge refusal of the request) fail the gap. Reconciliation of a workflow that closed without recording its end, and stranded attempts under an older policy, end the same way. A forge 401 is treated as a permission problem.
@@ -145,33 +162,19 @@ Read **Changed** before upgrading a pre-release installation: several changes re
 - With `GITHUB_APP_ID` set, factoryd and the worker refuse to start when the GitHub App private key does not resolve, instead of failing at the first token request.
 - Notion: a block whose `archived`, `in_trash`, `id`, `type` or `has_children` field has the wrong JSON type now fails the page fetch as unavailable instead of being read as live content (fail closed). A missing or null flag is still false.
 
-### Added
+### Removed
 
-- Investigation queue circuit breaker: after three consecutive attempts ended by infrastructure within 15 minutes, no queued attempt is promoted until the window passes.
-- Audit action `evidence-skipped` for a pinned source or fetched document an attempt did not use (source, location and reason; never content).
-- `kfactory audit verify --allow-unsigned` accepts checkpoints taken before an audit key was configured; the summary reports how many matched checkpoints were unsigned.
-- API-level OIDC test for `/v1` through `Server.SetBearerVerifier` (role gate, workspace binding, wrong audience, unmapped subject, per-actor quota).
-- Source sync metrics: `akf_source_sync_runs_total{provider,outcome,code}`, `akf_source_objects_rejected_total{provider}`, and the gauges `akf_sources_denied`, `akf_source_max_consecutive_failures` and `akf_source_access_expires_timestamp_seconds`, sampled by the worker after every source sync.
-- Alert rules `AKFSourceSyncFailing`, `AKFSourceAccessExpiringSoon`, `AKFSourceDenied`, `AKFSourceObjectsRejected`, `AKFInvestigationErrors` and `AKFReplayUnavailable` (plain rule file and Helm chart copy), with responses in the SLO runbook. A test checks that every `akf_*` name in the rules is an exported instrument.
-- Helm: optional `networkPolicy` (off by default): default-deny with DNS and configurable egress, plus ingress to factoryd's API and the metrics ports.
-- Helm: per-workload `factoryd.extraSecret`, `worker.extraSecret` and `migrate.extraSecret`, next to the shared `env.extraSecret`.
-- CI vets the `sandbox`-tagged tests, the security workflow (govulncheck) also runs daily, and the release signs the pushed Helm chart with cosign.
-- `kfactory publication status` lists rollback targets: retained releases of the configured repository that passed the gate, are not pruned and are not quarantined, newest first, with the active and last-safe ones marked.
-- Golden cases may set `expected_uri` (only that page may carry the answer) and `must_not_contain` (no returned page may hold the text); each result names the URI that satisfied it.
-- `curation.non_critical_regression_budget` (default 0) bounds how many non-critical golden cases may move from pass to fail in one release.
-- Retrieval: graph expansion for `knowledge.context` and `POST /v1/context` ([ADR 0024](docs/adr/0024-graph-expansion-retrieval.md)). The index derives edges from the approved tree, and context assembly can add `related` sections whose citation carries `edge_kind` and `seed_uri`. It is off by default; `SEARCH_GRAPH_WEIGHT`, `SEARCH_GRAPH_DEPTH`, `SEARCH_GRAPH_KINDS` and `SEARCH_GRAPH_MAX_RELATED` turn it on, and lexical mode refuses it. The held-out benchmark did not meet the adoption rule, so turn it on only after the same comparison passes on your own labelled cases. New warnings: `graph-index-incomplete`, `graph-pool-capped`. New lifecycle policy field `graph_stop_entities`.
-- `GET /v1/knowledge` without `uri` lists item metadata of the active release (paged, no body). MCP tools `knowledge.list` and `knowledge.list_gaps` match the REST lists. `GET /v1/gaps` pages with `limit` and `next_cursor`.
-- Gap validation errors name the field and reason (`400 invalid_report` with `field` and `reason` on HTTP; `gap rejected: invalid_report field=... reason=...` on MCP), never the value. MCP tool errors start with a stable code, and `sdk/go/akf` maps each to the REST status.
-- `AKF_LOG_LEVEL` (debug, info, warn, error) for factoryd and factory-worker. The worker and `kfactory` also warn when `AKF_DEV` is on.
-- Helm chart: `knowledge.*`, `temporal.*` (also on factoryd, for reviewer actions), `extraVolumes`, `extraVolumeMounts`, `imagePullSecrets`, `serviceAccount`, `podAnnotations`, `podLabels`, `ingress`, `factoryd.probeScheme`, `factoryd.preStopSleepSeconds`, `logLevel`, `image.digest`, and `NOTES.txt`.
-- Compose: a one-shot `factory-init` service runs `kfactory init` before factoryd and the worker start.
-- Release workflow: a GitHub Release with signed binaries, checksums and an SBOM; a linux/amd64 and linux/arm64 image; the chart as an OCI artifact. The tag must be `vMAJOR.MINOR.PATCH[-PRERELEASE]`, and a re-run replaces the release files.
-- Install, upgrade and contribution guides, and a security policy.
-- `file:/absolute/path` secret references for mounted secrets, accepted by `embeddings.credential_ref`, `notifications.webhooks[].secret`, `audit.hmac_key_ref` and `audit.verify_key_refs`. Source credentials stay `env:` or `oauth:`.
-- `curation.model.credential_ref` (default `env:AKF_MODEL_API_KEY`) and `publication.github.private_key_ref` (default `env:GITHUB_APP_PRIVATE_KEY`), both `env:` or `file:`. The worker's curator and the live replay runner read the model key through the same helper. Existing variables keep working unchanged.
+- The advisory contradiction probe (`kfactory knowledge probe-contradictions`, `internal/governance/probe` and its `contradiction_verdicts` table; migration 011 is retired). Typed claim conflicts are still detected and reviewed.
+- `kfactory eval harvest` and `internal/evaluations/harvest`.
+- `SEARCH_COVERAGE_WEIGHTING=rarity`. An unknown value of the variable is now ignored like any unset variable.
+- The unused replay keep statistics (`internal/evaluations/replay/keep.go`).
+- `DrainInvestigationsWorkflow`, `RetainWorkspaceWorkflow`, `SyncSourcesWorkflow`, `DiscoverLearningWorkflow` and `ReembedWorkspaceWorkflow`, and the `sync-cancel-stops` version marker.
 
 ### Fixed
 
+- Worker schedules: the worker now updates an existing Temporal schedule when its workflow arguments or overlap policy differ from the configuration, not only its interval or task queue. Before, a changed `embeddings.batch_size` never reached the re-embed schedule, whose arguments carry it.
+- The worker starts PostgreSQL publication before connecting to Temporal. The new `/readyz/publication` probe is independent of curation readiness, and the full factory retries Temporal startup without interrupting publication.
+- Short-grace hosting can bound HTTP and remote MCP shutdown with `AKF_HTTP_SHUTDOWN_BUDGET`. Restore procedures keep serving binaries offline with `AKF_RESTORE_MODE=1` until post-backup safety actions are replayed.
 - `GET /v1/proposals` and the proposals section of `GET /v1/review` send the pull request URL as `git_pr_url`, as `schemas/proposal.schema.json` names it. They sent it as `coalesce`. The review summaries are now scanned into typed rows.
 - factoryd and factory-worker exit with status 1 when the metrics or health listener stops serving after startup, instead of logging it and running on without the endpoint that probes use. Both binaries wait for the listener and the pool sampler to stop before closing the database, so `/readyz` no longer pings a closed pool during shutdown, and the worker's Temporal worker stops whenever the process context ends.
 - `EscalateInvestigationReview` heartbeats and claims each escalation in the operation ledger before the forge call, so a retried execution no longer requests reviewers, audits or counts twice.

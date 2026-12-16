@@ -1,9 +1,9 @@
 # Retention
 
 Retention deletes operational rows past their window. It runs in the worker's
-retention workflow (`RetainWorkspace`) and on demand with `kfactory retain`. Every
-delete is batched (`AKF_RETENTION_BATCH`, default 1000) in its own transaction with
-an activity heartbeat after each batch. Counts, never content, go to the audit
+daily `retention` batch job (`kfactory jobs`) and on demand with `kfactory retain`.
+Every delete is batched (`AKF_RETENTION_BATCH`, default 1000) in its own
+transaction, and the job renews its lease while it runs. Counts, never content, go to the audit
 chain and to the `akf_retention_rows_deleted_total` counter.
 
 Git is the source of truth for approved knowledge and is never touched.

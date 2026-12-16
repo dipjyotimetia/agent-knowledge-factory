@@ -147,7 +147,7 @@ A later spec adds a typed tool or a new proposal builder to this module and reus
 4. Persist through `curator.Ledger`. `Investigation context` ids are the only workflow payload.
 5. Test with `curator.NewMemoryLedger` and a scripted `Completer`, and add a PostgreSQL case under the app role.
 
-## Mined procedures (procedure mining)
+## Mined procedures
 
 For a gap that came from a procedure candidate the registry adds one typed read, `read_procedure`, which returns the abstract steps, support, counterexamples and overlapping skills, labelled `observation-not-evidence`. The curator also tries deterministic synthesis (`Curator.Procedures`, method `procedure`) before the model loop. It reads each allowed source once under one source-fetch reservation, builds a draft whose steps are verbatim authoritative quotes, and passes it through the same `BuildDecision` and `GroundEdits` as a model draft. If synthesis abstains, the abstention is the fallback decision, and a configured model may still try. See [Procedure mining](procedure-mining.md).
 

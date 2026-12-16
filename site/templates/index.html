@@ -13,7 +13,7 @@
         <span class="proof-change"><del><code>movementId</code></del><ins><code>eventId</code></ins></span>.</p>
       <aside class="proof-note">
         <span class="proof-mark" aria-hidden="true">⁂</span>
-        <p><strong>Evidence.</strong> <code>contracts/avro/README.md</code> at a pinned commit says consumers of <code>movement-lifecycle-v1</code> deduplicate by <code>eventId</code>. Span located and hashed. Two fixture agents reported the stale guidance. <a href="{{rel .Page.Out "docs/evaluation.html"}}#kf-38-banking-showcase">See the evidence and its limits</a>.</p>
+        <p><strong>Evidence.</strong> <code>contracts/avro/README.md</code> at a pinned commit says consumers of <code>movement-lifecycle-v1</code> deduplicate by <code>eventId</code>. Span located and hashed. Two fixture agents reported the stale guidance. <a href="{{rel .Page.Out "docs/evaluation.html"}}#banking-showcase">See the evidence and its limits</a>.</p>
       </aside>
     </figure>
 
@@ -21,7 +21,7 @@
       <p>Agents retrieve approved knowledge and report what is missing or wrong. A bounded curator turns the report into the smallest edit it can ground in pinned evidence — or abstains. A person reviews and merges the pull request in GitHub, and only then does the factory publish the revision to search.</p>
       <p class="hero-actions">
         <a class="btn" href="{{rel .Page.Out "README.html"}}#try-the-banking-showcase">Run the banking showcase</a>
-        <a class="btn btn-quiet" href="{{rel .Page.Out "docs/evaluation.html"}}#kf-38-banking-showcase">Read the results</a>
+        <a class="btn btn-quiet" href="{{rel .Page.Out "docs/evaluation.html"}}#banking-showcase">Read the results</a>
         <a class="btn btn-quiet" href="{{rel .Page.Out "docs/architecture.html"}}">Architecture</a>
       </p>
       <p class="hero-setup"><code>make demo</code> needs Go, Make and Docker Compose v2. It pulls PostgreSQL 19 with pgvector on the first run and writes JSON and Markdown reports. No credentials, live model or real GitHub merge. <a href="{{rel .Page.Out "docs/runbooks/local-development.html"}}">Set up a development stack instead</a>.</p>
