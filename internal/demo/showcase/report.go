@@ -154,7 +154,7 @@ type Check struct {
 	Detail      string `json:"detail,omitempty"`
 }
 
-// MetricLine is one KF-36 metric of the scenario's workspace, with its
+// MetricLine is one learning metrics metric of the scenario's workspace, with its
 // denominator and status. A metric with no data is null, never zero.
 type MetricLine struct {
 	ID          string   `json:"id"`
@@ -350,7 +350,7 @@ var Limitations = []string{
 // Markdown renders the summary for a reader.
 func (r Report) Markdown() string {
 	var b strings.Builder
-	fmt.Fprintf(&b, "# Banking showcase report (KF-38)\n\n> %s\n\n", r.Label)
+	fmt.Fprintf(&b, "# Banking showcase report\n\n> %s\n\n", r.Label)
 	fmt.Fprintf(&b, "- Commit: `%s`\n- Fixture: `%s`, manifest `%s`\n- Execution dataset: `%s`\n- Retrieval dataset: `%s`\n- Config digest: `%s`\n",
 		r.Commit, r.Fixture.Version, r.Fixture.ManifestDigest, r.Fixture.ExecutionDatasetDigest, r.Fixture.RetrievalDatasetDigest, r.Fixture.ConfigDigest)
 	fmt.Fprintf(&b, "- Runner: `%s`, model: `%s`, Temporal: `%s`, forge: `%s`, database: `%s`\n", r.Runner.Execution, r.Runner.Model, r.Runner.Temporal, r.Runner.Forge, r.Runner.Database)
@@ -414,7 +414,7 @@ func (r Report) Markdown() string {
 			fmt.Fprintf(&b, "- %s `%s`: %s\n", mark(c.Passed), c.ID, c.Description)
 		}
 		if len(s.Metrics) > 0 {
-			b.WriteString("\nKF-36 metrics of this scenario's workspace (denominators shown, null when there is no data):\n\n| Metric | Status | Numerator | Denominator | Value | Reason |\n|---|---|---|---|---|---|\n")
+			b.WriteString("\nLearning metrics of this scenario's workspace (denominators shown, null when there is no data):\n\n| Metric | Status | Numerator | Denominator | Value | Reason |\n|---|---|---|---|---|---|\n")
 			for _, m := range s.Metrics {
 				fmt.Fprintf(&b, "| %s | %s | %s | %s | %s | %s |\n", m.ID, m.Status, intStr(m.Numerator), intStr(m.Denominator), floatStr(m.Value), m.Reason)
 			}

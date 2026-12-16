@@ -14,11 +14,6 @@ import (
 func replayWorkflows() []any {
 	return []any{
 		InvestigateGapWorkflow,
-		DrainInvestigationsWorkflow,
-		RetainWorkspaceWorkflow,
-		ReembedWorkspaceWorkflow,
-		DiscoverLearningWorkflow,
-		SyncSourcesWorkflow,
 	}
 }
 

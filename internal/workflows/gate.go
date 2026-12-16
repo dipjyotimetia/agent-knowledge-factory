@@ -14,12 +14,12 @@ import (
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/publish"
 )
 
-// errInvalidProcedureSkill marks a proposal whose skill breaks the KF-30 rules.
+// errInvalidProcedureSkill marks a proposal whose skill breaks the procedure mining rules.
 // Only this error turns a proposal into insufficient evidence; a database or
 // filesystem error is returned as is so the activity retries.
 var errInvalidProcedureSkill = errors.New("invalid procedure skill")
 
-// vetProcedureSkills applies the mined-skill rules (KF-30) to every skill that
+// vetProcedureSkills applies the mined-skill rules (procedure mining) to every skill that
 // declares itself mined, and to every skill a procedure gap creates. A skill an
 // existing procedure gap only extends keeps the structure it already had: the
 // added text still had to ground against an authoritative quote. Nothing here
@@ -61,7 +61,7 @@ func (s *Steps) vetProcedureSkills(ctx context.Context, prepared Prepared, loade
 // vetProposedSkills rebuilds every skill directory the proposal touches from
 // the proposed file map and applies vetProcedureSkills to it. It runs in the
 // Prepare activity, before a proposal is stored or a pull request is opened, so
-// a mined skill that breaks the KF-30 rules never reaches a reviewer. The
+// a mined skill that breaks the procedure mining rules never reaches a reviewer. The
 // publication gate repeats the tag-based half of this check on every release.
 func (s *Steps) vetProposedSkills(ctx context.Context, prepared Prepared) error {
 	dirs := map[string]bool{}

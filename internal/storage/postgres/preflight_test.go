@@ -72,7 +72,7 @@ func TestPreflightPassesOnMigratedBaseline(t *testing.T) {
 		t.Fatalf("default text search config = %q", c.Detail)
 	}
 
-	report, err = installer.Preflight(ctx, postgres.PreflightOptions{Migrations: migrations.Files, TextSearchConfig: "polish"})
+	report, err = installer.Preflight(ctx, postgres.PreflightOptions{Migrations: migrations.Files, TextSearchConfig: "german"})
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -1,4 +1,4 @@
-# ADR 0025: Adopt selected gaps from the Sangshetti knowledge-factory design
+# ADR 0025: Adopt selected gaps from an external knowledge-factory design
 
 **Status:** Accepted for items 1, 2 and 4 and the statistics slice of item 3; the judged-replay wiring of item 3 remains Proposed (see Update)  
 **Date:** 2026-12-09  
@@ -28,12 +28,12 @@ showed that Agent Knowledge Factory already covers the durable factory loop:
 | Fast / slow loops | MCP/HTTP intake; Temporal schedules and workflows (`docs/runbooks/temporal.md`) |
 | Agents do not edit knowledge | MCP has no Git write; curator opens PRs; skills stay human-signed (ADR 0009) |
 | Curator investigates evidence + connectors | `internal/curator`, `InvestigateGapWorkflow`, GitHub/Notion/Slack/SharePoint |
-| Prove before publish | Retrieval gate, optional KF-35 execution replay, publication receipts |
+| Prove before publish | Retrieval gate, optional execution replay, publication receipts |
 | Knowledge as reviewed Markdown / skills | Git SoT, OKF + Agent Skills (ADR 0001, 0002) |
 | Connectors | SharePoint first wiki (ADR 0010); hardened transport and ACL tags (ADR 0014) |
 | Flag / human correction signal | `human.corrected` experience event, `knowledge.submit_feedback`, steering mining (ADR 0009 §6); `human-correction` candidates at 2 distinct runs |
 | Finding kinds and recurrence | `feedback.Kind` (durable vs preference/context/exception), `learning.Kind`, `learning.Evaluate` (distinct runs, distinct actors, score), gap outbox quota |
-| Paired old/new replay | KF-35: baseline vs candidate, balanced arm order, repetitions, live model runner, case-resampled bootstrap interval, unavailable when not judgeable |
+| Paired old/new replay | execution replay: baseline vs candidate, balanced arm order, repetitions, live model runner, case-resampled bootstrap interval, unavailable when not judgeable |
 
 Decisions of 2 Dec 2026 still constrain the stack: SharePoint as the first wiki
 connector; non-skill auto-merge opt-in with skills always human-signed; embeddings
@@ -53,16 +53,16 @@ Add a thin chat-time signal for frustration, re-ask, or "knowledge wrong", that
 feeds the existing experience path without requiring a full
 `knowledge.report_gap` payload.
 
-- Fit: KF-37 agent surface. A new experience event type `human.flagged` with an
+- Fit: Remote MCP agent surface. A new experience event type `human.flagged` with an
   enumerated reason (`frustration`, `re_ask`, `knowledge_wrong`,
   `knowledge_missing`) and no free text, a thin `knowledge.flag` MCP tool on the
   remote transport, the same event on `POST /v1/experience/events`, and an SDK
   helper. A flag carries no knowledge references of its own: the detector
   attributes it to the knowledge the run cited, as for a correction. It
-  becomes a gap only through KF-27 discovery (own kind `human-flag`, threshold
+  becomes a gap only through learning discovery (own kind `human-flag`, threshold
   3, at least 2 distinct actors whatever the workspace default, counted once
   per run, existing outbox quota). It never calls gap intake directly. Stdio
-  gains no tool, as for experience (KF-26).
+  gains no tool, as for experience ingestion.
 - Abuse floor: a flag is the agent's own inference about a person, weaker
   than `human.corrected`, so its kind has its own actor floor and threshold.
   Rate limits are the existing ones: per-actor per-minute experience quota,
@@ -81,7 +81,7 @@ Preference, or Dropped. Score support the way the reference `checks.py` does
 (multiple people, flag, shared-visible source) before shared knowledge is
 proposed; keep writing only when a pattern recurs.
 
-- Fit: extends learning discovery (KF-27 / KF-30) and curator quality gates
+- Fit: extends learning discovery and procedure mining and curator quality gates
   (`internal/learning`, `internal/curator`).
 - Kinds and support are derived, read-only labels on learning candidates in
   the first change. They do not change eligibility until a separate
@@ -93,7 +93,7 @@ proposed; keep writing only when a pattern recurs.
 
 #### 3. Paired old / new LLM-judge replay — size L
 
-Add an advisory judged comparison beside KF-35. First slice: the pure
+Add an advisory judged comparison beside execution replay. First slice: the pure
 decision function only. Each case is collapsed to improved, regressed or tied
 (majority over repetitions), and the decision is an exact one-sided sign test
 (McNemar's exact form) on the discordant cases at α = 0.05: with b improved and
@@ -122,7 +122,7 @@ and digests only.
 - Fit: beside fixture/model execution replay (`internal/evaluations/replay`).
   Off by default; spend approval is an operator CLI action
   (`kfactory replay ... --live`), never an MCP or HTTP tool.
-- Model calls run where KF-35 live replay runs today: the operator CLI and the
+- Model calls run where live execution replay runs today: the operator CLI and the
   publication gate loop, never in workflow code (ADR 0005), each call reserved
   against a budget before it is made.
 
@@ -219,9 +219,9 @@ calibrated, operator-curated dataset.
 
 A review of this record against the code found that it understated what AKF
 already had (the three rows added to the "Already in AKF" table), cited the
-wrong ticket for the agent surface (KF-38 is the banking showcase; the agent
-surface is KF-37, ADR 0007), and misplaced live replay: ADR 0005 says
-publication is not an activity, and KF-35 live replay runs in the lease-fenced
+wrong ticket for the agent surface (the banking showcase is a test harness; the agent
+surface is remote MCP, ADR 0007), and misplaced live replay: ADR 0005 says
+publication is not an activity, and live execution replay runs in the lease-fenced
 publication loop and the operator CLI. The record was amended as above and
 accepted for items 1, 2 and 4 and for the statistics slice of item 3. The
 judged-replay wiring (judge, dataset, persisted verdicts) remains Proposed and

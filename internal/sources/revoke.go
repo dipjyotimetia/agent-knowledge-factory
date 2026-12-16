@@ -161,7 +161,7 @@ func revokeTx(ctx context.Context, tx pgx.Tx, workspace string, req RevokeReques
 			}
 		}
 		if complete {
-			// KF-33 keeps the history of every withdrawal. The permission
+			// knowledge lifecycle keeps the history of every withdrawal. The permission
 			// decision stays here and in source_access_allowed: this only
 			// records which items it took out of service, with the reason
 			// code and never any text.

@@ -42,7 +42,7 @@ func newRoot() *cobra.Command {
 			}
 		},
 	}
-	root.AddCommand(newVersion(), newInit(), newPreflight(), newValidate(), newSearch(), newExplain(), newIndexCmd(), newGaps(), newTraces(), newExperience(), newLearning(), newFeedback(), newSources(), newCurate(), newEval(), newRetain(), newExport(), newAudit(), newPublication(), newKnowledge(), newMetrics(), newImport(), newErasure(), newLegalHold())
+	root.AddCommand(newVersion(), newInit(), newPreflight(), newValidate(), newSearch(), newExplain(), newIndexCmd(), newGaps(), newTraces(), newExperience(), newLearning(), newFeedback(), newSources(), newCurate(), newEval(), newRetain(), newExport(), newAudit(), newPublication(), newKnowledge(), newMetrics(), newImport(), newErasure(), newLegalHold(), newJobs())
 	return root
 }
 

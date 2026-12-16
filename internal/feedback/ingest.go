@@ -115,7 +115,7 @@ func (s Store) IngestCorrections(ctx context.Context, workspace string, events [
 	return res, nil
 }
 
-// runRefs returns the knowledge a run cited, as KF-27 reads it: the used
+// runRefs returns the knowledge a run cited, as learning discovery reads it: the used
 // references when there are any, otherwise the retrieved ones, one per URI at
 // its latest release, sorted, at most MaxRefsPerEvent. A correction event does
 // not carry references itself.

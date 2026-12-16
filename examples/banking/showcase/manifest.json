@@ -2,7 +2,7 @@
  "schema_version": 1,
  "fixture_version": "banking-showcase-v1",
  "synthetic": true,
- "description": "Versioned scenario manifest of the V2 banking showcase (KF-38). Everything is synthetic: recorded Avro responses, fake Slack and Notion servers, a fixture forge and fixture-world task checks. It is not a live LLM benchmark.",
+ "description": "Versioned scenario manifest of the V2 banking showcase. Everything is synthetic: recorded Avro responses, fake Slack and Notion servers, a fixture forge and fixture-world task checks. It is not a live LLM benchmark.",
  "scenarios": [
   {
    "scenario_id": "A",

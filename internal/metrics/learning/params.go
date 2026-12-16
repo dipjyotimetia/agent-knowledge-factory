@@ -21,7 +21,7 @@ type Params struct {
 	Breakdown string
 	// AsOf is the received-time cutoff and the report time. Zero means now. The
 	// HTTP route and the CLI never set it: it exists so a caller that holds a
-	// clock (tests, KF-38) recomputes a report exactly.
+	// clock (tests, the banking showcase) recomputes a report exactly.
 	AsOf time.Time
 }
 

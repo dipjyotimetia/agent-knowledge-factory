@@ -12,7 +12,7 @@ import (
 	"time"
 )
 
-// Benchmark is a labelled retrieval dataset (KF-34). It measures ranking: which
+// Benchmark is a labelled retrieval dataset (section retrieval). It measures ranking: which
 // URIs come back, in what order, and what must never come back. It does not
 // measure whether an agent answers correctly. Labels and expected text live
 // only here. They are never passed to the curator or a model.
@@ -76,9 +76,9 @@ const (
 	// (ADR 0024). It is optional, so a workspace dataset written before graph
 	// expansion stays valid.
 	KindRelational = "relational"
-	// KindObserved is a case harvested from the workspace's own query log:
-	// a query an agent asked and the item it then reported using
-	// (internal/evaluations/harvest). It is optional.
+	// KindObserved is a case taken from the workspace's own query log: a
+	// query an agent asked and the item it then reported using. It is
+	// optional.
 	KindObserved = "observed"
 )
 

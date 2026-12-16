@@ -7,7 +7,7 @@ import (
 	"time"
 )
 
-// Metrics configures the KF-36 learning effectiveness report. The report is
+// Metrics configures the learning metrics learning effectiveness report. The report is
 // read-only and computed on demand, so nothing here turns a feature on: every
 // value only tightens or labels what the report says. Zero values select the
 // documented defaults.

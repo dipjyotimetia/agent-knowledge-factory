@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://akf.invalid/schemas/learning-metrics.schema.json",
-  "title": "GET /v1/metrics/learning response (KF-36)",
+  "title": "GET /v1/metrics/learning response (learning metrics)",
   "description": "The learning effectiveness report: observational production measures, controlled replay results and operational records, computed from stored events and receipts for the half-open UTC window [from, to). A value is null when its denominator is zero or the measure is unavailable, never zero. A metric is not proof of causality.",
   "type": "object",
   "required": ["schema_version", "registry_version", "workspace", "range", "as_of", "filters", "versions", "data_completeness", "metrics", "definitions", "query_budget", "notes"],
@@ -189,7 +189,7 @@
         "cohort": { "type": "string" },
         "sources": { "type": "array", "items": { "type": "string" } },
         "filters": { "type": "array", "items": { "enum": ["task_kind", "release"] } },
-        "owner": { "type": "string", "pattern": "^KF-[0-9]+$" },
+        "owner": { "type": "string", "pattern": "^[a-z][a-z0-9-]*$" },
         "version": { "type": "integer", "minimum": 1 },
         "caveats": { "type": "array", "items": { "type": "string" } }
       }

@@ -1,8 +1,8 @@
-# Proactive gap discovery (KF-27)
+# Proactive gap discovery
 
 Discovery turns repeated, knowledge-related failures in experience events into ordinary gaps, without waiting for an agent to report one. It is a hypothesis generator. A candidate is never evidence, never approved knowledge and cannot publish, call a source or open a proposal. Every gap it files goes through the same intake, investigation queue, evidence gates and human review as any other gap. A critical gap that an agent reports explicitly keeps its immediate intake path.
 
-Discovery is **off by default** and requires experience ingestion (KF-26).
+Discovery is **off by default** and requires experience ingestion.
 
 ## Enable and disable
 
@@ -21,8 +21,8 @@ learning:
   max_new_gaps_per_day: 20      # lowers the 20 ceiling, never raises it
 ```
 
-- The worker registers `DiscoverLearningWorkflow` and creates the schedule `akf-discovery-<workspace>` (skip overlap) only when `discovery_enabled` is true and `AKF_PAUSE_INTAKE` is off. While `AKF_PAUSE_INTAKE` is on (`1`, `true`, `yes` or `on`) a scan still records candidates but dispatch creates no gap.
-- To stop discovery, set `discovery_enabled: false` and restart the worker. Delete the schedule with `temporal schedule delete --schedule-id akf-discovery-<workspace>`. A schedule is created once, so changing `interval` also means deleting it first. Stored candidates and links stay until retention.
+- The worker registers the `discovery` batch job (`kfactory jobs`) only when `discovery_enabled` is true; `AKF_PAUSE_INTAKE` pauses it. While `AKF_PAUSE_INTAKE` is on (`1`, `true`, `yes` or `on`) a scan still records candidates but dispatch creates no gap.
+- To stop discovery, set `discovery_enabled: false` and restart the worker. A changed `interval` takes effect at the next worker start. Stored candidates and links stay until retention.
 - `factoryd` serves `GET /v1/learning-candidates` only while discovery is enabled. `kfactory learning list|show|status` read stored data whatever the flag says.
 
 ## What counts
@@ -33,8 +33,8 @@ A run is the unit. Retries, repeated tool failures and multiple spans of one run
 |---|---|---|
 | `retrieval_empty` | `retrieval-miss` | A failed run with a tool or run error code classed as an empty retrieval (`no_results`, `empty_result`, `zero_results`, `retrieval_miss`, ...). The entity is `none`, so misses aggregate per task kind. |
 | `stale_ref` | `recurring-knowledge-failure` | A failed run that cited knowledge (`knowledge.used`, else `knowledge.retrieved`) and hit a stale or wrong guidance error code (`stale`, `outdated`, `obsolete`, `deprecated`, `superseded`, or `wrong`/`incorrect`/`bad`/`invalid`/`mismatch` with `guidance`/`procedure`/`policy`/...). One signal per cited entity, at most 3. |
-| `check_failed` | `recurring-knowledge-failure` | A failed run whose outcome came from an independent check (KF-26 `outcome_source=independent_check`) that failed while the run cited knowledge. |
-| `human_correction` | `human-correction` | A run with a `human.corrected` event, whatever its outcome. The scoped type is task kind plus the cited entity. The detector never reads the correction text. With KF-29 on (the worker wires it whenever discovery is on), a correction whose stored text classified as anything other than a durable workspace correction (a preference, a task note, a temporary exception, unknown or queued) does not count, and a correction with no stored text counts as before. Durable feedback from other channels, and any feedback a reviewer attested, reaches the same candidates through the `feedback-correction` detector (task scope `feedback`). See [Human feedback](../operations-guide.md#human-feedback-kf-29). |
+| `check_failed` | `recurring-knowledge-failure` | A failed run whose outcome came from an independent check (experience ingestion `outcome_source=independent_check`) that failed while the run cited knowledge. |
+| `human_correction` | `human-correction` | A run with a `human.corrected` event, whatever its outcome. The scoped type is task kind plus the cited entity. The detector never reads the correction text. With feedback classification on (the worker wires it whenever discovery is on), a correction whose stored text classified as anything other than a durable workspace correction (a preference, a task note, a temporary exception, unknown or queued) does not count, and a correction with no stored text counts as before. Durable feedback from other channels, and any feedback a reviewer attested, reaches the same candidates through the `feedback-correction` detector (task scope `feedback`). See [Human feedback](../operations-guide.md#human-feedback). |
 | `human_flag` | `human-flag` | A run with a `human.flagged` event (ADR 0025), whatever its outcome: the agent saw the person re-ask, show frustration or report knowledge wrong or missing. The scoped type is task kind plus the cited entity (`none` if the run cited nothing); the flag itself names no knowledge. Many flags in one run count once. A flag in a run with an infrastructure error is recorded and not counted. Its policy is fixed: threshold 3 distinct runs and at least 2 distinct actors, even when `min_distinct_actors` is 1 (a higher workspace value still applies), and no `threshold` or `correction_threshold` setting changes it. It reaches gap intake only through this outbox and its daily quota. |
 | `tool_infra` | none | Timeout, network, authentication, rate limit, environment outage. Never evidence about knowledge. |
 | `outcome_unknown` | none | A failed, cancelled or unknown run with no recognised signal. A failure after retrieval alone is correlation, not causation. |
@@ -60,13 +60,13 @@ Signals older than the rolling window are ignored (counted as `signals_out_of_wi
 
 ## Scan, checkpoint and dispatch
 
-`DiscoverLearningWorkflow(workspace)` runs on the schedule. It makes at most 5 scan calls, then dispatches, then expires, and continues as new while unread events remain (at most 50 scan calls per chain). All I/O is in activities.
+The `discovery` job makes at most 50 scan calls per run, then dispatches, expires and mines procedures. Unread events left over are read on the next run. It runs in the worker under the job lease, not in Temporal.
 
 - **Scan.** Pages `experience.Store.ListEvents` by `(received_at, id)`, at most 10 pages per call. Each page is one transaction that writes candidates, signals, audit records and the checkpoint together. A crash repeats at most one page. Replaying a page changes nothing, because an event attaches to a signature once. Two scanners race on an advisory lock and the loser retries. At most `max_candidates_per_scan` candidates are touched per call. The checkpoint then stops before the first unevaluated run.
 - **Outbox.** Dispatch claims eligible candidates of gap-creating kinds, highest score first and then by signature, up to the remaining daily quota. The claim, the candidate's `linked` status and the quota slot commit in one transaction. The gap is then created through `gaps.Service` with `client_event_id=candidate:<id>` and the synthetic actor `detector`, so a retry returns the same gap. The investigation starts through the canonical queue (`AttemptStarter`). A crash at any step is recovered by the next dispatch. Five failed attempts, or a permanent rejection, park the link as `failed` for an operator.
 - **Quota.** At most `max_new_gaps_per_day` links per rolling 24 hours. Excess stays `eligible`: it is the backlog, visible in `kfactory learning status` and `list --status eligible`, never dropped.
 - **Gap content.** Fixed text plus typed values: task kind, the knowledge URI, release and run count. It is labelled "Automated detector hypothesis, not a confirmed cause." It never contains correction text, tool arguments, run IDs or actors. A candidate whose family has an earlier gap in state `verified` sets `gap_reports.recurrence_of` to that gap and records the `GapEffective` reason. The earlier gap is never reset.
-- **Other kinds.** `repeated-tool-misuse` never creates a gap here: it reaches `eligible` and waits for KF-36. `drift` does the same unless `learning.drift_creates_gap` is on. `procedure-opportunity` creates gaps only when `learning.procedure_mining_enabled` is on (see [Procedure mining](procedure-mining.md)).
+- **Other kinds.** `repeated-tool-misuse` never creates a gap here: it reaches `eligible` and waits for learning metrics. `drift` does the same unless `learning.drift_creates_gap` is on. `procedure-opportunity` creates gaps only when `learning.procedure_mining_enabled` is on (see [Procedure mining](procedure-mining.md)).
 
 ## Dismissal and expiry
 
@@ -106,12 +106,12 @@ The tables `detector_checkpoints`, `learning_candidates`, `candidate_signals` an
 
 ## For downstream stages
 
-`internal/learning` and `internal/learning/discovery` are the single candidate-to-gap mechanism. To add a detector kind (KF-30, 31, 33, 36):
+`internal/learning` and `internal/learning/discovery` are the single candidate-to-gap mechanism. To add a detector kind (procedure mining, source drift, knowledge conflicts, learning metrics):
 
 1. Implement `learning.Detector` (`Name`, pure `Detect(learning.Run) []learning.Signal`). A signal carries a `Kind`, `Reason`, task, entity, release, run, actor, the evidencing event ID and `Counted`. Use `learning.SafeTask`, `SafeEntity` and `SafeRelease`.
 2. Declare a `learning.KindSpec` (`CreatesGap`, `Handoff`, `Threshold`). A kind that does not create a gap stays `eligible` for its owner, who reads `learning_candidates`.
 3. Append the detector to `discovery.Service.Detectors` and adjust `Kinds`. The scanner, checkpoint, quota, outbox, dismissal and expiry are shared. A new detector version needs a new `learning.DetectorVersion`, which starts its own checkpoint and candidate namespace.
-4. New signal sources that are not experience events need their own loader that feeds `learning.Run`. Keep correction text and any free text out of `Signal`. KF-29 is the worked example: `discovery.FeedbackSource` (implemented by `feedback.Discovery`) supplies typed `learning.FeedbackFact` values, `learning.FeedbackRun` wraps one in a pseudo-run, `learning.FeedbackDetector` emits `human-correction` signals, and the stream keeps its own checkpoint (`detector_checkpoints`, detector `feedback`) inside the same scan transaction rules.
-5. A kind that needs its own durable records or its own eligibility rule (KF-30 is the worked example) implements `discovery.Hook` and sets `discovery.Service.Hooks[kind]`. `Observe` is pure. `Persist` and `Gate` run inside the scan transaction, so observations, candidates and the checkpoint commit together. `Persist` may name signatures to re-evaluate, so evidence with no signal of its own (a counterexample) can still take eligibility back before a candidate is linked. `Settings.KindWindows`, `KindPerDay` and `ActorsOptional` give a kind its own window, daily quota and actor rule, and `Service.Reports[kind]` builds its gap. `procedure.Enable` shows the wiring. The procedure kind is described in [Procedure mining](procedure-mining.md).
+4. New signal sources that are not experience events need their own loader that feeds `learning.Run`. Keep correction text and any free text out of `Signal`. Feedback classification is the worked example: `discovery.FeedbackSource` (implemented by `feedback.Discovery`) supplies typed `learning.FeedbackFact` values, `learning.FeedbackRun` wraps one in a pseudo-run, `learning.FeedbackDetector` emits `human-correction` signals, and the stream keeps its own checkpoint (`detector_checkpoints`, detector `feedback`) inside the same scan transaction rules.
+5. A kind that needs its own durable records or its own eligibility rule (procedure mining is the worked example) implements `discovery.Hook` and sets `discovery.Service.Hooks[kind]`. `Observe` is pure. `Persist` and `Gate` run inside the scan transaction, so observations, candidates and the checkpoint commit together. `Persist` may name signatures to re-evaluate, so evidence with no signal of its own (a counterexample) can still take eligibility back before a candidate is linked. `Settings.KindWindows`, `KindPerDay` and `ActorsOptional` give a kind its own window, daily quota and actor rule, and `Service.Reports[kind]` builds its gap. `procedure.Enable` shows the wiring. The procedure kind is described in [Procedure mining](procedure-mining.md).
 
-KF-33 adds the `knowledge-conflict` kind: one candidate and one gap per distinct unresolved claim conflict, scanned with the experience scan. See [Knowledge lifecycle](knowledge-lifecycle.md).
+Knowledge lifecycle adds the `knowledge-conflict` kind: one candidate and one gap per distinct unresolved claim conflict, scanned with the experience scan. See [Knowledge lifecycle](knowledge-lifecycle.md).

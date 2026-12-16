@@ -42,7 +42,7 @@ type ExplainRequest struct {
 
 // SectionTrace is what the ranker saw of one section of the target. The raw
 // features are exposed here, and only here: Explain is an operator tool, and
-// Search never returns them (KF-34).
+// Search never returns them (section retrieval).
 type SectionTrace struct {
 	SectionID      string  `json:"section_id"`
 	HeadingPath    string  `json:"heading_path,omitempty"`
@@ -136,7 +136,7 @@ func (e Engine) Explain(ctx context.Context, src Source, req ExplainRequest) (Ex
 		if h.URI != target || len(out.Sections) == maxTraceSections {
 			continue
 		}
-		out.Sections = append(out.Sections, cfg.traceSection(h, syms, sreq.TaskKind, e, r.weights))
+		out.Sections = append(out.Sections, cfg.traceSection(h, syms, sreq.TaskKind, e))
 	}
 	if cfg.Mode == ModeVector || cfg.Mode == ModeHybridRRF {
 		vt := &VectorTrace{Ran: r.vectorRan}
@@ -229,14 +229,14 @@ func (e Engine) visible(ctx context.Context, src Source, query string, types []s
 }
 
 // traceSection reports the features lexicalScore combined for h.
-func (c Config) traceSection(h index.SectionHit, syms []string, task string, e Engine, tw termWeights) SectionTrace {
+func (c Config) traceSection(h index.SectionHit, syms []string, task string, e Engine) SectionTrace {
 	t := SectionTrace{SectionID: h.SectionID, HeadingPath: h.HeadingPath, TermsTotal: h.TermsTotal, TermsMatched: h.TermsMatched,
 		SectionMatched: h.SectionMatched, Lexical: round6(h.Lex), TitleSim: round6(h.TitleSim),
 		ExactSymbols: symbolMatches(nameText(h), syms)}
 	if h.TermsTotal > 0 {
-		t.Coverage = round6(tw.coverage(h))
+		t.Coverage = round6(termCoverage(h))
 	}
-	t.Score, t.Eligible = c.lexicalScore(h, syms, task, e.Now, tw)
+	t.Score, t.Eligible = c.lexicalScore(h, syms, task, e.Now)
 	if !t.Eligible {
 		switch {
 		case h.TermsTotal == 0:

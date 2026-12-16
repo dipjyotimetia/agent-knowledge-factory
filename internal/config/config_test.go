@@ -793,3 +793,22 @@ func TestDatabasePreflightSwitch(t *testing.T) {
 		t.Fatalf("invalid preflight err = %v", err)
 	}
 }
+
+func TestKnowledgeDirSelectsLocalModeAlone(t *testing.T) {
+	ws, err := resolveWorkspace(Workspace{ID: "w", KnowledgeDir: "kb"}, func(string) string { return "" })
+	if err != nil || !ws.Local() || ws.KnowledgeRepo != LocalKnowledgeRepo {
+		t.Fatalf("local mode: %+v %v", ws, err)
+	}
+	if _, err := resolveWorkspace(Workspace{ID: "w", KnowledgeDir: "kb", KnowledgeRepo: "acme/kb"}, func(string) string { return "" }); err == nil {
+		t.Fatal("knowledge_dir with a knowledge repository must be refused")
+	}
+	lookup := func(name string) string {
+		if name == "AKF_KNOWLEDGE_DIR" {
+			return "kb"
+		}
+		return ""
+	}
+	if _, err := resolveWorkspace(Workspace{ID: "w", KnowledgeOwner: "acme", KnowledgeRepo: "kb"}, lookup); err == nil {
+		t.Fatal("AKF_KNOWLEDGE_DIR with a knowledge repository must be refused")
+	}
+}

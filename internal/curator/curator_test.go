@@ -173,7 +173,7 @@ func bankingRequest(t *testing.T) curator.Request {
 	}
 }
 
-// KF-32 replaced the fixed events/data-access.md and its generic "authoritative
+// data-access contracts replaced the fixed events/data-access.md and its generic "authoritative
 // sentence". The banking evidence has no data-access descriptor, so the
 // curator now abstains and says why instead of inventing a query guide.
 func TestBadDataAccessAbstainsWithoutADescriptor(t *testing.T) {

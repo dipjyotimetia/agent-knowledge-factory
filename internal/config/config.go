@@ -49,12 +49,18 @@ type Token struct {
 // KnowledgeOwner and KnowledgeRepo are the publisher's repository.
 // A knowledge_repo value of "owner/repo" fills both when knowledge_owner is empty.
 // DefaultBranch is the protected branch the publisher and the webhook observe.
+//
+// KnowledgeDir selects local mode instead (ADR 0027): the approved knowledge
+// is a folder on disk, no GitHub App is needed and the curator opens no pull
+// request. It cannot be combined with knowledge_owner or knowledge_repo; in
+// local mode KnowledgeRepo reads "local".
 type Workspace struct {
 	ID             string `yaml:"workspace_id"`
 	DisplayName    string `yaml:"display_name"`
 	KnowledgeOwner string `yaml:"knowledge_owner"`
 	KnowledgeRepo  string `yaml:"knowledge_repo"`
 	KnowledgeRoot  string `yaml:"knowledge_root"`
+	KnowledgeDir   string `yaml:"knowledge_dir,omitempty"`
 	DefaultBranch  string `yaml:"default_branch"`
 	RetentionDays  int    `yaml:"retention_days"`
 }
@@ -62,7 +68,7 @@ type Workspace struct {
 // Source is a read-only evidence source. CredentialRef is an env reference,
 // never the secret itself.
 //
-// KF-31 fields: Mode is "pinned" (default) or "tracked". A GitHub source sets
+// source connectors fields: Mode is "pinned" (default) or "tracked". A GitHub source sets
 // exactly one of PinSHA (pinned) and TrackedRef (tracked). Classification is
 // operator configuration and is never inferred from content.
 // WorkspaceShareable defaults to false: a source is searchable by agents only
@@ -206,8 +212,8 @@ func clampDefault(v, def, hard int) int {
 	return v
 }
 
-// Validate checks the KF-31 source fields. It is lenient about pinned sources
-// that predate KF-31 so an existing configuration keeps loading.
+// Validate checks the source connectors source fields. It is lenient about pinned sources
+// that predate source connectors so an existing configuration keeps loading.
 func (s Source) Validate() error {
 	if s.ID != "" && !sourceIDPattern.MatchString(s.ID) {
 		return fmt.Errorf("source id %q is not a stable lowercase identifier", s.ID)
@@ -422,7 +428,7 @@ func (m *ModelConfig) ModelAPIKey(lookup Lookup) (secretref.Secret, error) {
 }
 
 // Curation names the deterministic rules and the budgets the worker enforces.
-// The KF-28 fields are omitted from the policy digest while unset, so an
+// the agentic curator fields are omitted from the policy digest while unset, so an
 // upgrade does not orphan queued attempts.
 type Curation struct {
 	Rules             []string `yaml:"rules"`
@@ -435,7 +441,7 @@ type Curation struct {
 	ReviewExpiry      string   `yaml:"review_expiry"`
 
 	// RetrievalCasesPath is the labelled retrieval benchmark the release gate
-	// runs on the candidate and the baseline (KF-34). Optional.
+	// runs on the candidate and the baseline (section retrieval). Optional.
 	RetrievalCasesPath string `yaml:"retrieval_cases" json:",omitempty"`
 	// NonCriticalRegressionBudget is how many non-critical golden cases
 	// (cases) may move from pass to fail in one release before the gate
@@ -475,7 +481,7 @@ func (c Curation) WallTime() (time.Duration, error) {
 	return d, nil
 }
 
-// Validate checks the KF-28 settings. It does not compile extractor patterns.
+// Validate checks the agentic curator settings. It does not compile extractor patterns.
 // The curator does that when the worker starts.
 func (c Curation) Validate() error {
 	if _, err := c.WallTime(); err != nil {
@@ -535,7 +541,7 @@ type Traces struct {
 	RunOwners       map[string]string `yaml:"run_owners"`
 }
 
-// Experience configures KF-26 experience ingestion. Ingestion is off unless
+// Experience configures experience ingestion. Ingestion is off unless
 // Enabled is set. Zero values select the documented defaults.
 type Experience struct {
 	Enabled             bool   `yaml:"enabled"`
@@ -568,7 +574,7 @@ func (e Experience) Validate() error {
 	return nil
 }
 
-// DataAccess configures KF-32 data-access contract policy. Every field is
+// DataAccess configures data-access contracts data-access contract policy. Every field is
 // optional. A built-in provider's tools and permissions cannot be changed
 // here: only the "other" provider takes operator-defined, read-only tools.
 type DataAccess struct {
@@ -600,7 +606,7 @@ func (d DataAccess) Grace() (time.Duration, error) {
 	return grace, nil
 }
 
-// Lifecycle configures KF-33 knowledge lifecycle, authority and conflict
+// Lifecycle configures knowledge lifecycle, authority and conflict
 // resolution. Every field is optional. Without this section completeness
 // findings for new items are warnings, no source carries authority and every
 // conflict is escalated to its owner. Authority is configured here and in the
@@ -704,7 +710,7 @@ func (l Lifecycle) Windows() (LifecycleWindows, error) {
 	return w, nil
 }
 
-// Feedback configures KF-29 feedback classification. The deterministic rules
+// Feedback configures feedback classification. The deterministic rules
 // always run. The optional model classifier is off unless ModelClassifier is
 // set, and it also needs curation.model to be enabled with allow_data_transfer,
 // because it sends sanitised feedback text to the configured provider.
@@ -725,7 +731,7 @@ func (f Feedback) Validate() error {
 	return nil
 }
 
-// Learning configures KF-27 proactive gap discovery. Discovery is off unless
+// Learning configures learning discovery proactive gap discovery. Discovery is off unless
 // DiscoveryEnabled is set and requires experience ingestion. Zero values select
 // the documented defaults. Quotas can be lowered, never raised past the ceiling.
 type Learning struct {
@@ -746,13 +752,13 @@ type Learning struct {
 	MaxCandidatesPerScan int `yaml:"max_candidates_per_scan"`
 	MaxNewGapsPerDay     int `yaml:"max_new_gaps_per_day"`
 
-	// Procedure mining (KF-30) is off by default. See procedure.go.
+	// Procedure mining is off by default. See procedure.go.
 	ProcedureMiningEnabled bool            `yaml:"procedure_mining_enabled"`
 	ProcedureMinRuns       int             `yaml:"procedure_min_runs"`
 	ProcedureWindow        string          `yaml:"procedure_window"`
 	ProcedureMaxPerDay     int             `yaml:"procedure_max_candidates_per_day"`
 	ProcedureTools         []ProcedureTool `yaml:"procedure_tools"`
-	// DriftCreatesGap sends eligible source-drift candidates (KF-31) through
+	// DriftCreatesGap sends eligible source-drift candidates (source connectors) through
 	// the same candidate-to-gap outbox as the other kinds. Off by default: a
 	// drift candidate is then a visible hypothesis that no one acts on
 	// automatically.
@@ -846,7 +852,7 @@ type Database struct {
 	StatementTimeoutSet bool          `yaml:"-"`
 	// Preflight is AKF_DB_PREFLIGHT (file: database.preflight), off unless
 	// set. When on, factoryd and factory-worker check the database baseline
-	// (PostgreSQL 19, pgvector 0.8.7 or later, pg_trgm, the text-search
+	// (PostgreSQL 17 to 19, pgvector 0.8.7 or later, pg_trgm, the text-search
 	// configuration, the runtime role and row-level security) and refuse to
 	// start on a failure, and kfactory init checks it before and after it
 	// migrates. A deployment profile (AKF_PROFILE) turns it on unless it is
@@ -1458,6 +1464,15 @@ func resolveWorkspace(ws Workspace, lookup Lookup) (Workspace, error) {
 	if branch := lookup("AKF_DEFAULT_BRANCH"); branch != "" {
 		ws.DefaultBranch = branch
 	}
+	if dir := lookup("AKF_KNOWLEDGE_DIR"); dir != "" {
+		ws.KnowledgeDir = dir
+	}
+	if ws.KnowledgeDir != "" {
+		if ws.KnowledgeOwner != "" || (ws.KnowledgeRepo != "" && ws.KnowledgeRepo != LocalKnowledgeRepo) {
+			return Workspace{}, errors.New("set workspace.knowledge_dir or workspace.knowledge_owner and knowledge_repo, not both")
+		}
+		ws.KnowledgeRepo = LocalKnowledgeRepo
+	}
 	if ws.KnowledgeOwner == "" {
 		if owner, repo, ok := strings.Cut(ws.KnowledgeRepo, "/"); ok && owner != "" && repo != "" && !strings.Contains(repo, "/") {
 			ws.KnowledgeOwner = owner
@@ -1472,6 +1487,12 @@ func resolveWorkspace(ws Workspace, lookup Lookup) (Workspace, error) {
 	}
 	return ws, nil
 }
+
+// LocalKnowledgeRepo is the knowledge_repo a workspace in local mode records.
+const LocalKnowledgeRepo = "local"
+
+// Local reports whether the workspace publishes from a folder on disk.
+func (w Workspace) Local() bool { return w.KnowledgeDir != "" }
 
 func validBranch(branch string) error {
 	if branch == "" || strings.Contains(branch, "..") || strings.ContainsAny(branch, " \t\\") || strings.HasPrefix(branch, "/") {

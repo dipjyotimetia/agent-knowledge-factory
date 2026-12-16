@@ -42,7 +42,7 @@ func (s *Service) Expire(ctx context.Context) (ExpireResult, error) {
 	now := s.now()
 	cutoff := now.Add(-s.Settings.Window - s.Settings.Grace)
 	err := s.DB.WithWorkspace(ctx, s.WorkspaceID, func(ctx context.Context, tx pgx.Tx) error {
-		// A kind with its own window (KF-30) expires on its own cutoff.
+		// A kind with its own window (procedure mining) expires on its own cutoff.
 		var overrideKinds []string
 		var overrideCutoffs []time.Time
 		for kind := range s.Settings.KindWindows {

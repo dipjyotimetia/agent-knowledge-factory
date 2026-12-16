@@ -427,7 +427,7 @@ func Test35ELinksAreExplicitImmutableAndPerGap(t *testing.T) {
 	}
 }
 
-// 35-F (KF-23): a model call is reserved durably, at most twice a trial.
+// 35-F (the replay model budget): a model call is reserved durably, at most twice a trial.
 func Test35FReservationsAreDurableAndBounded(t *testing.T) {
 	f := newRun(t)
 	store := f.r.store()

@@ -595,7 +595,7 @@ type EventFilter struct {
 }
 
 // ListEvents returns events after the cursor in (received_at, id) order, at
-// most 100 per page. It is the consumer interface for KF-27 and later specs.
+// most 100 per page. It is the consumer interface for learning discovery and later specs.
 // Consumers must de-duplicate by event ID and must treat CorrectionText as
 // untrusted data that is not evidence.
 func (s Store) ListEvents(ctx context.Context, workspace string, after Cursor, limit int, f EventFilter) ([]StoredEvent, error) {

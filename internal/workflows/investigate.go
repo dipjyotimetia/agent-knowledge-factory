@@ -237,37 +237,3 @@ func activityErrorType(err error) string {
 	}
 	return "unknown"
 }
-
-// DrainInvestigationsInput is the input of DrainInvestigationsWorkflow:
-// the workspace and the gap cursor to continue after.
-type DrainInvestigationsInput struct {
-	WorkspaceID string
-	After       string
-}
-
-// DrainInvestigationsWorkflow pages canonical gaps into the same queue as intake.
-func DrainInvestigationsWorkflow(ctx workflow.Context, in DrainInvestigationsInput) error {
-	ctx = longActivityOptions(ctx)
-	var activities *InvestigationActivities
-	for range 10 {
-		var next string
-		if err := workflow.ExecuteActivity(ctx, activities.DrainInvestigationPage, in).Get(ctx, &next); err != nil {
-			return err
-		}
-		if next == "" {
-			return nil
-		}
-		in.After = next
-		if workflow.GetInfo(ctx).GetContinueAsNewSuggested() {
-			break
-		}
-	}
-	return workflow.NewContinueAsNewError(ctx, DrainInvestigationsWorkflow, in)
-}
-
-// RetainWorkspaceWorkflow has its own idempotent activity and schedule.
-func RetainWorkspaceWorkflow(ctx workflow.Context, workspace string) error {
-	ctx = longActivityOptions(ctx)
-	var activities *InvestigationActivities
-	return workflow.ExecuteActivity(ctx, activities.RetainWorkspace, workspace).Get(ctx, nil)
-}

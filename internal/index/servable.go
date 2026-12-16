@@ -26,8 +26,8 @@ const releaseServableSQL = `NOT w.retrieval_unavailable
 
 // itemWithdrawnSQL is true when an item, ki, of the release in scope has been
 // taken out of circulation, as opposed to having merely aged: a source it
-// cites is not shareable now (KF-31), an operator withdrew it, or its scope is
-// narrower than the workspace (KF-33). $2 is the read kind; only a private
+// cites is not shareable now (source connectors), an operator withdrew it, or its scope is
+// narrower than the workspace (knowledge lifecycle). $2 is the read kind; only a private
 // candidate read relaxes the withdrawal to the unchanged text, so that a
 // remediation can be evaluated before it is promoted.
 const itemWithdrawnSQL = `(EXISTS (

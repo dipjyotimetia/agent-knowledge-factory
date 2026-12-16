@@ -735,7 +735,7 @@ func execResult(spec showcase.ScenarioSpec, ds replay.Dataset, rep replay.Report
 	return out
 }
 
-// metricLines is the KF-36 report of the scenario's workspace over the rows the
+// metricLines is the learning metrics report of the scenario's workspace over the rows the
 // scenario left, as report lines with their denominators.
 func (r *showRig) metricLines() []showcase.MetricLine {
 	r.t.Helper()
@@ -798,7 +798,7 @@ func metricLine(lines []showcase.MetricLine, id string) showcase.MetricLine {
 	return showcase.MetricLine{ID: id, Status: "absent"}
 }
 
-// assertMetricsExact records that the KF-36 report of the scenario's workspace
+// assertMetricsExact records that the learning metrics report of the scenario's workspace
 // has exactly the denominators the stored rows have, counted here in SQL, and
 // that a metric with nothing to divide is null, never zero.
 func (r *showRig) assertMetricsExact(id string) {
@@ -829,6 +829,6 @@ func (r *showRig) assertMetricsExact(id string) {
 			problems = append(problems, fmt.Sprintf("published %d effective %d, report %d/%d", published, effective, *m.Numerator, *m.Denominator))
 		}
 	}
-	r.rec.Assert(id, "the KF-36 report's denominators equal the stored rows counted independently in SQL, and an empty denominator is null, not zero",
+	r.rec.Assert(id, "the learning metrics report's denominators equal the stored rows counted independently in SQL, and an empty denominator is null, not zero",
 		len(problems) == 0, strings.Join(problems, "; "))
 }

@@ -126,7 +126,7 @@ func TestSearchCompletesWhileCandidateStages(t *testing.T) {
 // A pinned read is answered from one snapshot. A promotion that commits while
 // the read is running neither waits for it nor shows up in it: the read
 // returns the release it checked, with that release's rows only, and the next
-// read with the old session fails with revision_changed (KF-34).
+// read with the old session fails with revision_changed (section retrieval).
 func TestPinnedReadIsOneSnapshotWhilePointerMoves(t *testing.T) {
 	_, app, ws := snapWorkspace(t)
 	ctx := context.Background()

@@ -187,7 +187,7 @@ func (s Store) writeEvidence(ctx context.Context, in Input, evidence []curator.E
 }
 
 // Feedback selects and returns the observations this attempt may use as leads.
-// The selection is KF-29's ListRelevantFeedback: exact knowledge refs of the
+// The selection is feedback classification's ListRelevantFeedback: exact knowledge refs of the
 // gap at the base release, the gap's explicit candidate links and runs its own
 // actors own, durable workspace-scope corrections only, at most 20, in stable
 // order. It is recorded once per attempt, so a retry sees the same set. Nothing

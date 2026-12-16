@@ -41,7 +41,7 @@ type Run struct {
 	Check string `json:"check"`
 	// CheckRef overrides the independent check reference ("check-" + ID).
 	CheckRef string `json:"check_ref"`
-	// Steps are ordered tool calls of a procedure (KF-30). Each is one
+	// Steps are ordered tool calls of a procedure (procedure mining). Each is one
 	// tool.completed event.
 	Steps          []Step `json:"steps"`
 	Corrections    int    `json:"corrections"`

@@ -6,7 +6,7 @@
 
 ## Context
 
-Full-text search over whole items returns a page, not the passage that answers. The 64-bucket hashed-token reranker reorders those hits by token overlap and cannot recall by meaning. KF-35 (replay evaluation) and KF-37 (remote conformance) need a retrieval whose candidate and baseline are ranked by the same code, and agents need bounded, cited text rather than whole documents. V2 forbids a mandatory extension, a paid model or a remote service.
+Full-text search over whole items returns a page, not the passage that answers. The 64-bucket hashed-token reranker reorders those hits by token overlap and cannot recall by meaning. Execution replay and remote MCP (remote conformance) need a retrieval whose candidate and baseline are ranked by the same code, and agents need bounded, cited text rather than whole documents. V2 forbids a mandatory extension, a paid model or a remote service.
 
 ## Decision
 

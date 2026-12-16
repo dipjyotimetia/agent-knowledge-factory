@@ -104,7 +104,7 @@ func newExplain() *cobra.Command {
 
 func newIndexCmd() *cobra.Command {
 	var configPath, workspace, sha string
-	var bootstrap bool
+	var bootstrap, run bool
 	cmd := &cobra.Command{
 		Use: "index", Short: "Queue validation of the authoritative Git tree",
 		RunE: func(cmd *cobra.Command, _ []string) error {
@@ -137,14 +137,49 @@ func newIndexCmd() *cobra.Command {
 				return err
 			}
 			fmt.Fprintf(cmd.OutOrStdout(), "pending %s\n", op)
-			return nil
+			if !run {
+				return nil
+			}
+			return processReleases(cmd, releases)
 		},
 	}
 	cmd.Flags().StringVar(&configPath, "config", "", "config file")
 	cmd.Flags().StringVar(&workspace, "workspace", "", "workspace id")
 	cmd.Flags().StringVar(&sha, "sha", "", "observed Git SHA")
 	cmd.Flags().BoolVar(&bootstrap, "bootstrap", false, "queue held bootstrap")
+	cmd.Flags().BoolVar(&run, "run", false, "run the queued validation here instead of waiting for factory-worker (local mode)")
 	return cmd
+}
+
+// processReleases runs queued publication operations in this process until
+// none is left. It is what factory-worker does, for local mode, which runs
+// no worker (ADR 0027). The release gate and the hold apply unchanged: a held
+// workspace stops at a validated candidate, and the operator resumes it.
+func processReleases(cmd *cobra.Command, releases *publication.Service) error {
+	out := cmd.OutOrStdout()
+	for range 20 {
+		did, err := releases.Process(cmd.Context())
+		if errors.Is(err, publication.ErrHeld) {
+			fmt.Fprintln(out, "validated; the workspace is held. Publish with kfactory publication resume, then kfactory index --run")
+			continue
+		}
+		if err != nil {
+			return err
+		}
+		if !did {
+			break
+		}
+	}
+	st, err := releases.Status(cmd.Context())
+	if err != nil {
+		return err
+	}
+	published := st.ActiveSHA
+	if published == "" {
+		published = "nothing yet"
+	}
+	fmt.Fprintf(out, "mode %s, generation %d, published %s\n", st.Mode, st.Generation, published)
+	return nil
 }
 
 func openIndex(ctx context.Context, configPath, workspace string) (*index.Service, string, error) {

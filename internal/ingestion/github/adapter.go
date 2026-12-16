@@ -83,7 +83,7 @@ type Adapter struct {
 	MaxRetries int
 	// Reserve, when set, is called before every HTTP request attempt,
 	// including retries and the repository visibility check. An error from it
-	// prevents the request (KF-31).
+	// prevents the request (source connectors).
 	Reserve func(context.Context) error
 	// MaxBytes caps one response body. Zero means the default.
 	MaxBytes int

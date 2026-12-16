@@ -6,7 +6,6 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
-	"strings"
 	"testing"
 	"time"
 
@@ -61,27 +60,14 @@ func TestWorkerHelpers(t *testing.T) {
 	}
 
 	c := &mocks.Client{}
-	sc := &mocks.ScheduleClient{}
-	handle := &mocks.ScheduleHandle{}
-	c.On("ScheduleClient").Return(sc)
-	sc.On("Create", mock.Anything, mock.Anything).Return(handle, nil)
-	sc.On("GetHandle", mock.Anything, mock.Anything).Return(handle)
-	if err := ensureCurationSchedule(context.Background(), c, "q", "banking-demo", time.Minute, false); err != nil {
-		t.Fatal(err)
-	}
-	handle.On("Pause", mock.Anything, mock.Anything).Return(nil)
-	if err := ensureCurationSchedule(context.Background(), c, "q", "banking-demo", time.Minute, true); err != nil {
-		t.Fatal(err)
-	}
-
 	lazy, err := client.NewLazyClient(client.Options{HostPort: "127.0.0.1:1"})
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(lazy.Close)
-	w := buildWorker(lazy, "q", config.DefaultWorkerStopTimeout)
-	if opts := registerSources(w, "q", config.Config{}, &sources.Syncer{}, nil); opts != nil {
-		t.Fatal(opts)
+	_ = buildWorker(lazy, "q", config.DefaultWorkerStopTimeout)
+	if every, ok := sourcesInterval(config.Config{}, &sources.Syncer{}); ok {
+		t.Fatalf("a sources job every %s with no source configured", every)
 	}
 
 	ready := workerReady(pingFunc(func(context.Context) error { return errors.New("down") }), c)
@@ -107,32 +93,6 @@ func TestPublicationLogSkipsHeldAndCanceled(t *testing.T) {
 	notePublication(log, publication.ErrHeld)
 	notePublication(log, context.Canceled)
 	notePublication(log, errors.New("boom"))
-}
-
-func TestCurationScheduleReportsACreateError(t *testing.T) {
-	c := &mocks.Client{}
-	sc := &mocks.ScheduleClient{}
-	c.On("ScheduleClient").Return(sc)
-	sc.On("Create", mock.Anything, mock.Anything).Return(nil, errors.New("temporal down"))
-	if err := ensureCurationSchedule(context.Background(), c, "q", "banking-demo", time.Minute, false); err == nil {
-		t.Fatal("create error was ignored")
-	}
-}
-
-// A failed curation schedule does not skip the retention schedule, which
-// clears expired source bodies; the error names the one that failed.
-func TestCurationScheduleFailureStillReconcilesRetention(t *testing.T) {
-	c, sc := &mocks.Client{}, &mocks.ScheduleClient{}
-	retention := &mocks.ScheduleHandle{}
-	c.On("ScheduleClient").Return(sc)
-	sc.On("Create", mock.Anything, mock.MatchedBy(func(o client.ScheduleOptions) bool { return o.ID == "akf-curation-ws" })).Return(nil, errors.New("temporal down"))
-	sc.On("Create", mock.Anything, mock.MatchedBy(func(o client.ScheduleOptions) bool { return o.ID == "akf-retention-ws" })).Return(retention, nil)
-	sc.On("GetHandle", mock.Anything, "akf-retention-ws").Return(retention)
-	err := ensureCurationSchedule(context.Background(), c, "q", "ws", time.Minute, false)
-	if err == nil || !strings.Contains(err.Error(), "curation schedule") || strings.Contains(err.Error(), "retention schedule") {
-		t.Fatalf("err = %v", err)
-	}
-	sc.AssertCalled(t, "Create", mock.Anything, mock.MatchedBy(func(o client.ScheduleOptions) bool { return o.ID == "akf-retention-ws" }))
 }
 
 type pingFunc func(context.Context) error

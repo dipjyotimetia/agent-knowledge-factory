@@ -12,7 +12,7 @@ import (
 	"github.com/jackc/pgx/v5"
 )
 
-// ExecutionGate configures the KF-35 execution replay gate. The zero value is
+// ExecutionGate configures the execution replay gate. The zero value is
 // off, and a service with it off behaves exactly as before: retrieval proof
 // stays retrieval proof and no replay runs. When Enabled, a candidate is
 // replayed against the pinned baseline with the same runner, configuration and

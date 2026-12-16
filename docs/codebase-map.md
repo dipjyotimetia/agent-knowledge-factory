@@ -32,11 +32,12 @@ remove a package, update this file. A `*` marks a directory with its own
 
 | Path | Role |
 |---|---|
-| `internal/workflows` * | Temporal workflows: gap to investigation to PR, source sync, discovery, re-embed. |
+| `internal/workflows` * | The Temporal workflow and its activities: gap to investigation to PR. |
+| `internal/jobs` | The worker's batch jobs (curation drain, retention, source sync, discovery, re-embed) on a lease-fenced `scheduled_jobs` table (`kfactory jobs`). |
 | `internal/investigation` | Durable investigation queue and operation leases. |
 | `internal/curator` * | Turns pinned evidence into a minimal, grounded knowledge edit, or abstains. |
 | `internal/model` | Optional chat-completions adapter. |
-| `internal/publish` | Opens a pull request. Never merges. |
+| `internal/publish` | The forge: the GitHub App client, which opens a pull request and never merges, and `Local`, the read-only folder forge of local mode. |
 | `internal/notify` | Signed release notification webhooks from the promotion outbox. Off unless configured. |
 | `internal/runtime` | Connects the control API to Temporal and the publisher. Loads configuration (`LoadConfig`) and builds the data-access, lifecycle and retention policies from it. |
 
@@ -49,7 +50,6 @@ remove a package, update this file. A `*` marks a directory with its own
 | `internal/retrieval` | The one retrieval engine behind search, context and evaluation gates. |
 | `internal/embeddings` | Pluggable embedding provider. |
 | `internal/governance` | Lifecycle on the database side: claim and conflict scan, review and expiry, withdrawal. |
-| `internal/governance/probe` | Advisory contradiction probe: a model judges pairs of sections retrieval serves together; verdicts cached by content digest (`kfactory knowledge probe-contradictions`). Resolves nothing. |
 | `internal/erasure` | Operator-only erasure of a source object or term, its salted-digest ledger and re-apply after restore. |
 | `internal/knowledge/okf` | Reads and validates an OKF v0.3 bundle. |
 | `internal/knowledge/skills` | Reads Agent Skills directories (scripts are data, never run) and checks the standard work skill. |
@@ -85,7 +85,6 @@ remove a package, update this file. A `*` marks a directory with its own
 | `internal/learning/{discovery,procedure,steering}` | Candidate detector, procedure mining, steering mining. |
 | `internal/learning/learningtest` | Deterministic experience fixtures for the learning detectors (tests only). |
 | `internal/evaluations` | Scores knowledge against golden cases. |
-| `internal/evaluations/harvest` | Candidate retrieval benchmark cases from the query log and observed `knowledge.used` links (`kfactory eval harvest`). Writes a file for review; gates nothing. |
 | `internal/evaluations/replay` | Execution replay and comparative evaluation; advisory keep decision (sign test). |
 | `internal/metrics/learning` | Learning effectiveness report. |
 | `internal/metrics/learning/metricstest` | Loads the synthetic learning-metrics fixture into a workspace (tests only). |

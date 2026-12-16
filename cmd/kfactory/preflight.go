@@ -21,9 +21,9 @@ func newPreflight() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:          "preflight",
 		SilenceUsage: true,
-		Short:        "Check the database baseline (PostgreSQL 19, extensions, schema, roles, row-level security) without changing it",
+		Short:        "Check the database baseline (PostgreSQL 17 to 19, extensions, schema, roles, row-level security) without changing it",
 		Long: `Checks the installer connection (AKF_INSTALLER_DATABASE_URL), when set,
-for PostgreSQL 19, pgvector 0.8.7 or later, pg_trgm, the text-search
+for PostgreSQL 17 to 19, pgvector 0.8.7 or later, pg_trgm, the text-search
 configuration and every migration this build ships. Checks the runtime
 connection (AKF_DATABASE_URL), when set, for the same server baseline, a role
 that is not a superuser, does not bypass row-level security and is not the

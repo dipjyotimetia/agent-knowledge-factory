@@ -24,6 +24,7 @@ import (
 	gov "github.com/dipjyotimetia/agent-knowledge-factory/internal/governance"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/index"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/investigation"
+	"github.com/dipjyotimetia/agent-knowledge-factory/internal/jobs"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/learning/discovery"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/learning/procedure"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/metrics/telemetry"
@@ -36,14 +37,8 @@ import (
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/storage/postgres"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/workflows"
 	"github.com/jackc/pgx/v5/pgxpool"
-	commonpb "go.temporal.io/api/common/v1"
-	"go.temporal.io/api/enums/v1"
-	"go.temporal.io/api/serviceerror"
 	"go.temporal.io/sdk/client"
-	"go.temporal.io/sdk/converter"
-	"go.temporal.io/sdk/temporal"
 	"go.temporal.io/sdk/worker"
-	"google.golang.org/protobuf/proto"
 )
 
 func main() {
@@ -144,6 +139,11 @@ func workWithPublication(parent context.Context, log *slog.Logger, getenv func(s
 		// Nothing in a retrieval-only deployment is queued for a worker; a
 		// worker here would only hold credentials the profile refuses.
 		return fail("config", errors.New("the retrieval profile runs no worker; unset AKF_PROFILE or use the factory profile"))
+	}
+	if cfg.Workspace.Local() {
+		// Local mode has no review host: the curator cannot open a pull
+		// request and no branch ruleset protects the folder (ADR 0027).
+		return fail("config", errors.New("local mode (workspace.knowledge_dir) runs no worker; publish with kfactory index --bootstrap --run"))
 	}
 	// Before the idle branch: the factory profile needs Temporal, so its
 	// worker must not idle without it.
@@ -326,26 +326,21 @@ func workWithPublication(parent context.Context, log *slog.Logger, getenv func(s
 	pauseIntake := cfg.Switches.PauseIntake
 	queue := workflows.AttemptQueue(cfg.Temporal.TaskQueue, cfg.Workspace.ID)
 	w := buildWorker(temporalClient, queue, cfg.Process.WorkerStopTimeout)
+	// Batch work runs from the lease-fenced scheduled_jobs table (ADR 0027),
+	// not from Temporal schedules. Only the investigation, with its review
+	// wait, is a Temporal workflow.
+	batch := &jobs.Runner{Store: jobs.Store{DB: db, Workspace: cfg.Workspace.ID}, Log: log}
 	if cfg.Embeddings.Provider != "" {
-		w.RegisterWorkflow(workflows.ReembedWorkspaceWorkflow)
-		w.RegisterActivity(&workflows.ReembedActivities{Index: knowledge, Engine: engine, BoundWorkspace: cfg.Workspace.ID, Batch: cfg.Embeddings.BatchSize})
-		if err := reconcile("reembed schedule", func(ctx context.Context) error {
-			return ensureSchedule(ctx, temporalClient, queue, "akf-reembed-"+cfg.Workspace.ID, workflows.ReembedWorkspaceWorkflow, cfg.Embeddings.Interval,
-				workflows.ReembedInput{WorkspaceID: cfg.Workspace.ID, BatchSize: cfg.Embeddings.BatchSize}, false)
-		}); err != nil {
-			return err
-		}
+		batch.Jobs = append(batch.Jobs, jobs.Job{Kind: jobs.KindReembed, Every: cfg.Embeddings.Interval,
+			Run: jobs.Reembed{Index: knowledge, Engine: engine, Workspace: cfg.Workspace.ID, Batch: cfg.Embeddings.BatchSize}.Run})
 	}
+	batch.Jobs = append(batch.Jobs, jobs.Job{Kind: jobs.KindRetention, Every: 24 * time.Hour,
+		Run: jobs.Retention{DB: db, Workspace: cfg.Workspace.ID, Batch: cfg.Process.RetentionBatch}.Run})
 	attempts, err := runtime.InvestigationStore(cfg, db)
 	if err != nil {
 		return fail("investigation store", err)
 	}
 	starter := workflows.AttemptStarter{Client: temporalClient, Queue: queue, Store: attempts}
-	if err := reconcile("curation schedule", func(ctx context.Context) error {
-		return ensureCurationSchedule(ctx, temporalClient, queue, cfg.Workspace.ID, cfg.Switches.CurationInterval, pauseIntake)
-	}); err != nil {
-		return err
-	}
 
 	_, fetches, _ := cfg.Curation.Limits()
 	contractPolicy, err := runtime.DataAccessPolicy(cfg.DataAccess)
@@ -377,7 +372,7 @@ func workWithPublication(parent context.Context, log *slog.Logger, getenv func(s
 		return fail("curator", err)
 	}
 	if opts := cfg.Learning.Procedure(); opts.Enabled {
-		// Procedure mining (KF-30). The synthesis is deterministic and reads
+		// Procedure mining. The synthesis is deterministic and reads
 		// only the pinned tree and the allowed sources.
 		store := &procedure.Store{DB: db, Workspace: cfg.Workspace.ID}
 		agentic.Procedures = procedure.Synth{Policy: procedure.NewPolicy(opts.Tools), Owner: cfg.Workspace.KnowledgeOwner}
@@ -409,25 +404,23 @@ func workWithPublication(parent context.Context, log *slog.Logger, getenv func(s
 		discoverer.Gaps, discoverer.Starter, discoverer.Effects, discoverer.Paused = gaps.NewService(db), starter, releases, pauseIntake
 		discoverer.Feedback = feedbackDiscovery(db, cfg, agentic)
 		procedure.Enable(discoverer, cfg.Learning)
-		w.RegisterWorkflow(workflows.DiscoverLearningWorkflow)
-		w.RegisterActivity(&workflows.DiscoveryActivities{Service: discoverer})
-		if !pauseIntake {
-			if err := reconcile("discovery schedule", func(ctx context.Context) error {
-				return reconcileSchedule(ctx, temporalClient.ScheduleClient(), workflows.DiscoverySchedule(cfg.Workspace.ID, queue, discoverer.Settings.Interval), false)
-			}); err != nil {
-				return err
-			}
-		}
+		batch.Jobs = append(batch.Jobs, jobs.Job{Kind: jobs.KindDiscovery, Every: discoverer.Settings.Interval, Paused: pauseIntake,
+			Run: jobs.Discovery{Service: discoverer}.Run})
 	}
-	sourcesSchedule := registerSources(w, queue, cfg, syncer, driftScanner)
-	if sourcesSchedule != nil && !pauseIntake {
-		if err := reconcile("sources schedule", func(ctx context.Context) error {
-			return reconcileSchedule(ctx, temporalClient.ScheduleClient(), *sourcesSchedule, false)
-		}); err != nil {
-			return err
-		}
+	if every, ok := sourcesInterval(cfg, syncer); ok {
+		batch.Jobs = append(batch.Jobs, jobs.Job{Kind: jobs.KindSources, Every: every, Paused: pauseIntake,
+			Run: jobs.Sources{Syncer: syncer, Drift: driftScanner}.Run})
 	}
-	w.RegisterActivity(&workflows.InvestigationActivities{Store: attempts, Steps: steps, Starter: starter, Reminder: reminder, ParkAfter: park, PauseIntake: pauseIntake, Agentic: agentic, BoundWorkspace: cfg.Workspace.ID, Escalation: reviewEscalation(cfg), RetentionBatch: cfg.Process.RetentionBatch})
+	// The curation drain pages open gaps into the investigation queue.
+	// AKF_PAUSE_INTAKE pauses it with the other intake jobs.
+	batch.Jobs = append(batch.Jobs, jobs.Job{Kind: jobs.KindCuration, Every: cfg.Switches.CurationInterval, Paused: pauseIntake,
+		Run: jobs.Drain{Store: attempts, Starter: starter, Scan: steps.RaiseContradictions,
+			Base: func(ctx context.Context) error { _, _, err := releases.ProposalBase(ctx); return err }}.Run})
+	if err := reconcile("scheduled jobs", batch.Register); err != nil {
+		return err
+	}
+	loops.Go(func() { batch.Run(workerCtx) })
+	w.RegisterActivity(&workflows.InvestigationActivities{Store: attempts, Steps: steps, Starter: starter, Reminder: reminder, ParkAfter: park, PauseIntake: pauseIntake, Agentic: agentic, BoundWorkspace: cfg.Workspace.ID, Escalation: reviewEscalation(cfg)})
 	if !pauseIntake {
 		loops.Go(func() { pollInvestigations(workerCtx, log, starter) })
 	}
@@ -449,21 +442,20 @@ func workWithPublication(parent context.Context, log *slog.Logger, getenv func(s
 	return nil
 }
 
-// registerSources registers Temporal work for the reconciled source registry.
-func registerSources(w worker.Worker, queue string, cfg config.Config, syncer *sources.Syncer, drift *discovery.Service) *client.ScheduleOptions {
+// sourcesInterval is how often the source sync job runs: the shortest poll
+// interval of the workspace's shareable sources. ok is false when no source
+// is configured.
+func sourcesInterval(cfg config.Config, syncer *sources.Syncer) (time.Duration, bool) {
 	if len(syncer.SourceIDs()) == 0 {
-		return nil
+		return 0, false
 	}
-	w.RegisterWorkflow(workflows.SyncSourcesWorkflow)
-	w.RegisterActivity(&workflows.SourceActivities{Syncer: syncer, Drift: drift})
 	every := config.SourceDefaultPoll
 	for _, src := range cfg.Sources {
 		if src.ID != "" && src.WorkspaceShareable && src.Poll() < every {
 			every = src.Poll()
 		}
 	}
-	opts := workflows.SourcesSchedule(cfg.Workspace.ID, queue, every)
-	return &opts
+	return every, true
 }
 
 // agenticFromConfig builds the bounded curator settings. A model provider is
@@ -519,8 +511,6 @@ func workerOptions(stop time.Duration) worker.Options {
 func buildWorker(c client.Client, queue string, stop time.Duration) worker.Worker {
 	w := worker.New(c, queue, workerOptions(stop))
 	w.RegisterWorkflow(workflows.InvestigateGapWorkflow)
-	w.RegisterWorkflow(workflows.DrainInvestigationsWorkflow)
-	w.RegisterWorkflow(workflows.RetainWorkspaceWorkflow)
 	return w
 }
 
@@ -545,148 +535,6 @@ func workerReady(db pinger, temporal client.Client) func(context.Context) error 
 // release gate use.
 func rankedIndex(cfg config.Config, db *postgres.DB, getenv func(string) string) (*index.Service, retrieval.Config, error) {
 	return runtime.NewIndex(cfg, db, getenv)
-}
-
-// ensureCurationSchedule reconciles the curation drain (every, from
-// CURATION_INTERVAL) and the retention schedule. paused is AKF_PAUSE_INTAKE:
-// it pauses the curation schedule, so an existing one stops draining
-// investigations. Retention and re-embedding are not intake: they keep
-// running, and a pause the intake flag left on them is lifted. Both schedules
-// are attempted even when the first fails, so a curation failure never skips
-// retention.
-func ensureCurationSchedule(ctx context.Context, c client.Client, queue, workspace string, every time.Duration, paused bool) error {
-	curation := ensureSchedule(ctx, c, queue, "akf-curation-"+workspace, workflows.DrainInvestigationsWorkflow, every,
-		workflows.DrainInvestigationsInput{WorkspaceID: workspace}, paused)
-	if curation != nil {
-		curation = fmt.Errorf("curation schedule: %w", curation)
-	}
-	retention := ensureSchedule(ctx, c, queue, "akf-retention-"+workspace, workflows.RetainWorkspaceWorkflow, 24*time.Hour, workspace, false)
-	if retention != nil {
-		retention = fmt.Errorf("retention schedule: %w", retention)
-	}
-	return errors.Join(curation, retention)
-}
-
-// ensureSchedule reconciles a schedule with the current spec. paused pauses
-// it with the intake note. An operator pause with a different note is left
-// paused.
-func ensureSchedule(ctx context.Context, c client.Client, queue, id string, fn any, every time.Duration, arg any, paused bool) error {
-	return reconcileSchedule(ctx, c.ScheduleClient(), client.ScheduleOptions{
-		ID: id, Overlap: enums.SCHEDULE_OVERLAP_POLICY_SKIP,
-		Spec:   client.ScheduleSpec{Intervals: []client.ScheduleIntervalSpec{{Every: every}}},
-		Action: &client.ScheduleWorkflowAction{ID: id, Workflow: fn, TaskQueue: queue, Args: []any{arg}},
-	}, paused)
-}
-
-const pauseNote = "AKF_PAUSE_INTAKE"
-
-func reconcileSchedule(ctx context.Context, sc client.ScheduleClient, opts client.ScheduleOptions, paused bool) error {
-	_, err := sc.Create(ctx, opts)
-	var existing *serviceerror.AlreadyExists
-	if err != nil && !errors.As(err, &existing) && !errors.Is(err, temporal.ErrScheduleAlreadyRunning) {
-		return fmt.Errorf("create schedule: %w", err)
-	}
-	handle := sc.GetHandle(ctx, opts.ID)
-	if err == nil {
-		if paused {
-			return handle.Pause(ctx, client.SchedulePauseOptions{Note: pauseNote})
-		}
-		return nil
-	}
-	desc, err := handle.Describe(ctx)
-	if err != nil {
-		return fmt.Errorf("describe schedule: %w", err)
-	}
-	if scheduleChanged(desc, opts) {
-		if err := handle.Update(ctx, client.ScheduleUpdateOptions{DoUpdate: func(in client.ScheduleUpdateInput) (*client.ScheduleUpdate, error) {
-			return &client.ScheduleUpdate{Schedule: updatedSchedule(in.Description.Schedule, opts)}, nil
-		}}); err != nil {
-			return fmt.Errorf("update schedule: %w", err)
-		}
-	}
-	state := desc.Schedule.State
-	if paused {
-		return handle.Pause(ctx, client.SchedulePauseOptions{Note: pauseNote})
-	}
-	if state != nil && state.Paused && state.Note == pauseNote {
-		return handle.Unpause(ctx, client.ScheduleUnpauseOptions{Note: pauseNote})
-	}
-	return nil
-}
-
-// updatedSchedule edits the described schedule to the wanted action, spec and
-// overlap policy. It keeps everything else, in particular State: the SDK
-// dereferences State when it sends the update, and an operator's pause and
-// note must survive a change of interval or task queue.
-func updatedSchedule(current client.Schedule, opts client.ScheduleOptions) *client.Schedule {
-	s := current
-	s.Action = opts.Action
-	spec := opts.Spec
-	s.Spec = &spec
-	policy := client.SchedulePolicies{}
-	if current.Policy != nil {
-		policy = *current.Policy
-	}
-	policy.Overlap = opts.Overlap
-	s.Policy = &policy
-	if s.State == nil {
-		s.State = &client.ScheduleState{}
-	}
-	return &s
-}
-
-func scheduleChanged(desc *client.ScheduleDescription, opts client.ScheduleOptions) bool {
-	if desc == nil || desc.Schedule.Spec == nil || len(desc.Schedule.Spec.Intervals) == 0 || len(opts.Spec.Intervals) == 0 {
-		return true
-	}
-	if desc.Schedule.Spec.Intervals[0].Every != opts.Spec.Intervals[0].Every {
-		return true
-	}
-	got, ok := desc.Schedule.Action.(*client.ScheduleWorkflowAction)
-	want, okWant := opts.Action.(*client.ScheduleWorkflowAction)
-	if !ok || !okWant {
-		return true
-	}
-	if got.TaskQueue != want.TaskQueue {
-		return true
-	}
-	if opts.Overlap != enums.SCHEDULE_OVERLAP_POLICY_UNSPECIFIED &&
-		(desc.Schedule.Policy == nil || desc.Schedule.Policy.Overlap != opts.Overlap) {
-		return true
-	}
-	if argsChanged(got.Args, want.Args) {
-		return true
-	}
-	// Workflow is a function on the client and a name after Describe. Compare
-	// only when both sides are strings so a function value is never compared.
-	named, namedOK := got.Workflow.(string)
-	wantName, wantOK := want.Workflow.(string)
-	return namedOK && wantOK && named != wantName
-}
-
-// argsChanged reports whether the arguments a described schedule starts its
-// workflow with differ from the wanted ones. After Describe the arguments are
-// the encoded payloads, so the wanted values are encoded with the same
-// default data converter the client uses and compared as payloads. Without
-// this, a configuration value carried in the arguments (such as the re-embed
-// batch size) would stay at the value of the first worker that created the
-// schedule.
-func argsChanged(got, want []any) bool {
-	if len(got) != len(want) {
-		return true
-	}
-	dc := converter.GetDefaultDataConverter()
-	for i := range want {
-		have, ok := got[i].(*commonpb.Payload)
-		if !ok {
-			return true
-		}
-		encoded, err := dc.ToPayload(want[i])
-		if err != nil || !proto.Equal(have, encoded) {
-			return true
-		}
-	}
-	return false
 }
 
 // reconcileEvery is how often the worker looks for attempts whose workflow

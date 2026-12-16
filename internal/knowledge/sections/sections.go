@@ -1,5 +1,5 @@
 // Package sections splits an approved Markdown body into stable, citable
-// sections (KF-34). The split is a pure function of the text and the size
+// sections (section retrieval). The split is a pure function of the text and the size
 // bound: the same body always yields the same sections, in the same order,
 // with the same identifiers, so a citation stays valid for as long as the
 // revision does. Nothing here reads a file, calls a service or executes

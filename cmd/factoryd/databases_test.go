@@ -84,13 +84,13 @@ func TestOpenDatabasesModes(t *testing.T) {
 	t.Run("preflight refuses an unknown text search config", func(t *testing.T) {
 		env := func(key string) string {
 			if key == "SEARCH_TEXT_SEARCH_CONFIG" {
-				return "polish"
+				return "german"
 			}
 			return ""
 		}
 		db, err := openDatabases(ctx, config.Config{DatabaseURL: app, Database: preflight}, log, env)
 		if err != nil {
-			t.Fatalf("polish: %v", err)
+			t.Fatalf("german: %v", err)
 		}
 		db.Close()
 		env = func(key string) string {

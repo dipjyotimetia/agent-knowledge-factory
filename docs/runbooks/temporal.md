@@ -7,10 +7,16 @@ in [local development](local-development.md).
 
 ## What Temporal does here, and what it does not
 
-Temporal runs the curation loop's durable steps: investigating a gap,
-draining the investigation queue, retention, source sync, learning discovery
-and re-embedding. Every model call, HTTP call and SQL statement runs in an
-activity; workflow code only orders them (`internal/workflows/CLAUDE.md`).
+Temporal runs one workflow: `InvestigateGapWorkflow`, the investigation of a
+gap, which can wait days for a reviewer. Every model call, HTTP call and SQL
+statement runs in an activity; workflow code only orders them
+(`internal/workflows/CLAUDE.md`).
+
+The periodic batch jobs (the curation drain, retention, source sync, learning
+discovery and re-embedding) do not use Temporal. They run in the worker from
+the `scheduled_jobs` table under a lease, so two replicas never run the same
+job at once ([ADR 0027](../adr/0027-simpler-runtime-for-v0.1.md)). List them
+with `kfactory jobs`.
 
 Temporal is **not** a source of truth:
 
@@ -87,35 +93,29 @@ Task queue: `<TEMPORAL_TASK_QUEUE or knowledge-curator>-<workspace>`, for
 example `knowledge-curator-acme`. Every workflow and activity of a workspace
 runs on it.
 
-### Schedules
+### Batch jobs (not Temporal)
 
-The worker creates or updates these at start (idempotently; an operator's
-pause and note are kept). Each skips a tick while the previous run is still
-going (`SCHEDULE_OVERLAP_POLICY_SKIP`).
+The worker registers these in `scheduled_jobs` at start and runs each when it
+is due. A job holds a two-minute lease that it renews while it runs; a worker
+that loses the lease stops the run, and a crashed worker's lease expires and
+another replica takes the job. A failed run is retried after five minutes.
 
-| Schedule ID | Workflow | Interval | When |
-|---|---|---|---|
-| `akf-curation-<ws>` | `DrainInvestigationsWorkflow` | `CURATION_INTERVAL` (24h) | Always |
-| `akf-retention-<ws>` | `RetainWorkspaceWorkflow` | 24h | Always |
-| `akf-sources-<ws>` | `SyncSourcesWorkflow` | Shortest `poll_interval` of the shareable sources (15m default) | Tracked sources configured |
-| `akf-discovery-<ws>` | `DiscoverLearningWorkflow` | `learning.interval` (15m) | Learning discovery on |
-| `akf-reembed-<ws>` | `ReembedWorkspaceWorkflow` | `AKF_EMBEDDINGS_INTERVAL` (1h) | An embeddings provider configured |
+| Job | Interval | When |
+|---|---|---|
+| `curation` | `CURATION_INTERVAL` (24h) | Always; paused by `AKF_PAUSE_INTAKE` |
+| `retention` | 24h | Always |
+| `sources` | Shortest `poll_interval` of the shareable sources (15m default) | Tracked sources configured; paused by `AKF_PAUSE_INTAKE` |
+| `discovery` | `learning.interval` (15m) | Learning discovery on; paused by `AKF_PAUSE_INTAKE` |
+| `reembed` | `AKF_EMBEDDINGS_INTERVAL` (1h) | An embeddings provider configured |
 
-`AKF_PAUSE_INTAKE=1` pauses `akf-curation-<ws>` with the note
-`AKF_PAUSE_INTAKE` and stops attempt dispatch; retention and re-embedding keep
-running. Clearing it unpauses only a schedule carrying that note, so a pause
-you set by hand, with another note, survives a worker restart.
+`kfactory jobs --workspace <ws>` lists each job's interval, next run, last
+outcome and whether a worker holds it now.
 
 ### Workflows
 
 | Workflow | ID | Started by |
 |---|---|---|
-| `InvestigateGapWorkflow` | `curate-<ws>-<gap>-<attempt>` | The worker's attempt dispatch (from the PostgreSQL queue) and `kfactory curate` |
-| `DrainInvestigationsWorkflow` | `akf-curation-<ws>` (scheduled) | Schedule; pages 50 gaps and continues as new after 10 pages |
-| `RetainWorkspaceWorkflow` | `akf-retention-<ws>` | Schedule |
-| `SyncSourcesWorkflow` | `akf-sources-<ws>` | Schedule |
-| `DiscoverLearningWorkflow` | `akf-discovery-<ws>` | Schedule |
-| `ReembedWorkspaceWorkflow` | `akf-reembed-<ws>` | Schedule |
+| `InvestigateGapWorkflow` | `curate-<ws>-<gap>-<attempt>` | The worker's attempt dispatch (from the PostgreSQL queue), the curation job and `kfactory curate` |
 
 Signals on `InvestigateGapWorkflow`: `investigation-review` (a reviewer's
 decision) and `resume-investigation`. Do not send them by hand: use the API
@@ -134,10 +134,6 @@ Q=knowledge-curator-$WS
 # Is a worker polling? Expect at least one poller per replica.
 temporal task-queue describe --task-queue "$Q"
 
-# Schedules, their next run and whether they are paused.
-temporal schedule list
-temporal schedule describe --schedule-id "akf-curation-$WS"
-
 # Running and recent investigations of the workspace.
 temporal workflow list --query "WorkflowId STARTS_WITH 'curate-$WS-' AND ExecutionStatus='Running'"
 temporal workflow list --query "WorkflowId STARTS_WITH 'curate-$WS-' AND ExecutionStatus='Failed'"
@@ -152,16 +148,12 @@ Prefer the factory's own view for decisions: `GET /v1/gaps/{id}`,
 
 ## Operate
 
-### Run a schedule now, or pause one
+### Run a batch job now, or stop new investigations
 
-```bash
-temporal schedule trigger --schedule-id "akf-sources-$WS"
-temporal schedule toggle --schedule-id "akf-discovery-$WS" --pause --reason "source outage"
-temporal schedule toggle --schedule-id "akf-discovery-$WS" --unpause --reason "resolved"
-```
-
-To stop all new investigations, set `AKF_PAUSE_INTAKE=1` on the worker
-(`worker.extraEnv` in the chart) instead of pausing schedules one by one.
+Run a source sync at once with `kfactory sources sync`, and discovery with
+`kfactory learning scan`. To stop all new investigations, set
+`AKF_PAUSE_INTAKE=1` on the worker (`worker.extraEnv` in the chart): it pauses
+the curation, sources and discovery jobs and attempt dispatch.
 
 ### A stuck or failed investigation
 
@@ -185,8 +177,8 @@ a pull request or wrote rows would run again.
   the chart gives it a 150s grace period.
 - Workflow code changes must stay replay-compatible with running executions:
   any changed step is guarded with `workflow.GetVersion`
-  (`internal/workflows/CLAUDE.md`). Two version markers exist today:
-  `review-check-refused-fails-at-once` and `sync-cancel-stops`. Do not remove a marker
+  (`internal/workflows/CLAUDE.md`). One version marker exists today:
+  `review-check-refused-fails-at-once`. Do not remove a marker
   while executions that recorded it may still be open (longer than the
   namespace retention and the longest review window).
 - A non-determinism error after a deploy (`[TMPRL1100]` in worker logs, a
@@ -200,16 +192,20 @@ a pull request or wrote rows would run again.
 - Worker `/readyz` fails and `AKFWorkerNotReady` fires after 15 minutes.
   Publication starts on a cold worker once Postgres, branch rules and source
   registry checks pass, and continues during an outage; check
-  `/readyz/publication` and the queue age independently. Temporal dial and
-  schedule setup retry until recovery or shutdown. Do not restart a worker
+  `/readyz/publication` and the queue age independently. On a worker that was
+  already running, the batch jobs keep running, though the curation job
+  cannot start investigations; a worker that starts during the outage waits
+  for Temporal before it runs them. The Temporal
+  dial retries until recovery or shutdown. Do not restart a worker
   to clear a Temporal outage.
-- Once Temporal is back, running workflows continue where they were,
-  schedules resume, and queued attempts are dispatched.
+- Once Temporal is back, running workflows continue where they were and
+  queued attempts are dispatched.
 
 ### Lost Temporal data or a new namespace
 
-Point the worker at the new namespace and restart it. It recreates every
-schedule, and attempt dispatch starts queued attempts again from PostgreSQL.
+Point the worker at the new namespace and restart it. Attempt dispatch starts
+queued attempts again from PostgreSQL; the batch jobs are not in Temporal and
+are unaffected.
 Attempts that were running in the lost namespace are ended by reconciliation
 and retried by the drain. Follow the order in
 [backup and restore](backup-restore.md), including the isolated restore and
@@ -224,6 +220,6 @@ safety checks before accepting traffic.
 | `x509: certificate signed by unknown authority` | Set `TEMPORAL_TLS_CA` to the CA that signed the frontend certificate, and `TEMPORAL_TLS_SERVER_NAME` if you dial by IP or a different name |
 | `TEMPORAL_TLS_CERT and TEMPORAL_TLS_KEY must be set together` at start | Set both or neither |
 | `task-queue describe` shows no pollers | No worker is running for that workspace, it is not ready, or it uses another `TEMPORAL_TASK_QUEUE` or namespace |
-| Schedules missing | The worker has not reached ready, or the feature that owns the schedule is off (see the schedule table) |
+| A batch job never runs | `kfactory jobs` shows it: it is paused (`AKF_PAUSE_INTAKE`), its feature is off (see the job table), or no worker is ready |
 | Reviewer reject answers an error | factoryd cannot reach Temporal; check its logs. Retry once Temporal answers |
 | Temporal container exits at start (Compose, kind) | `DB` must be `postgres12` or `postgres12_pgx`; do not point `DYNAMIC_CONFIG_FILE_PATH` at a file the image lacks |

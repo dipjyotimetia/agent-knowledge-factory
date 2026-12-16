@@ -1,6 +1,6 @@
-# Retrieval and context assembly (KF-34)
+# Retrieval and context assembly
 
-This runbook covers ranking modes, the section index, `knowledge.context`, release sessions, the benchmark and the optional vector path. The security properties are in [Security](../security.md#retrieval-and-context-kf-34). The decision records are [ADR 0006](../adr/0006-retrieval-sections-and-vector.md) and [ADR 0018](../adr/0018-snapshot-reads-and-stored-match-vectors.md) (snapshot reads, stored match vectors, text-search configuration).
+This runbook covers ranking modes, the section index, `knowledge.context`, release sessions, the benchmark and the optional vector path. The security properties are in [Security](../security.md#retrieval-and-context). The decision records are [ADR 0006](../adr/0006-retrieval-sections-and-vector.md) and [ADR 0018](../adr/0018-snapshot-reads-and-stored-match-vectors.md) (snapshot reads, stored match vectors, text-search configuration).
 
 ## What is served
 
@@ -23,7 +23,7 @@ Set `SEARCH_MODE` on every process. An unknown value stops the process with `unk
 | `sections` | Section ranking: heading and title weighting, exact symbol matches, a coverage threshold that lets a query find nothing, `task_kind` as a ranking hint. `knowledge.context` always uses section ranking whatever the mode. |
 | `vector`, `hybrid-rrf` | Section ranking fused with cosine over cached embeddings by reciprocal rank fusion (k = 60). Opt-in. Lexical stays the default until a held-out gain. |
 
-Other variables: `SEARCH_SECTION_BYTES` (index-time section size, 256 to 16384, default 2048), `SEARCH_MIN_COVERAGE` (0 to 1, default 0.5), `SEARCH_VECTOR_STRICT=1`, `SEARCH_TEXT_SEARCH_CONFIG` (see below), `SEARCH_FRESHNESS_WEIGHT` and `SEARCH_AUTHORITY_WEIGHT` (0 to 10, default 0), `SEARCH_COVERAGE_WEIGHTING` (empty or `rarity`, see below), and the graph expansion variables below.
+Other variables: `SEARCH_SECTION_BYTES` (index-time section size, 256 to 16384, default 2048), `SEARCH_MIN_COVERAGE` (0 to 1, default 0.5), `SEARCH_VECTOR_STRICT=1`, `SEARCH_TEXT_SEARCH_CONFIG` (see below), `SEARCH_FRESHNESS_WEIGHT` and `SEARCH_AUTHORITY_WEIGHT` (0 to 10, default 0), and the graph expansion variables below.
 
 ### Text-search configuration (`retrieval.text_search_config`)
 
@@ -42,10 +42,6 @@ A non-default configuration is part of `Config.Digest()` and of the release-gate
 `SEARCH_FRESHNESS_WEIGHT` adds `weight * 1/(1+days/90)` since the item's newest human review (0 when none is recorded). `SEARCH_AUTHORITY_WEIGHT` adds `weight * tier`, where human-reviewed is 1, machine-confirmed is 0.5 and anything else is 0. They apply to section ranking (`sections`, `vector`, `hybrid-rrf` and `knowledge.context`), not to the whole-item `lexical` mode. They only reorder sections that are already eligible. At the default of 0 they are left out of the configuration digest. Measure on your own benchmark before you raise them.
 
 `retrieval.Config.ID()` is a log-safe identifier of the ranking (`kf34-sections-v2/<mode>/<digest12>`). The whole configuration, including weights, is in `Config.Digest()`. The release gate binds it into the evaluator digest of a receipt (`retrieval-v4/...`) for every mode, `lexical` included.
-
-### Rarity-weighted coverage
-
-`SEARCH_COVERAGE_WEIGHTING=rarity` weighs each query term by its inverse section frequency, `ln(1 + (n - df + 0.5)/(df + 0.5))` over the `n` sections the read may see, instead of counting every term once. One more read of the release's sections, through the same visibility statement, counts `df` per term. A section that holds the one rare word of a query ("idempotency") is then not below `SEARCH_MIN_COVERAGE` because the query also has common words ("payment", "key"), and it ranks above sections that only repeat the common ones. A section is eligible when either the weighted or the uniform share reaches the threshold, so turning it on never drops a section that uniform coverage admits. A term no visible section holds weighs most, so a query about something the corpus lacks still finds nothing. It applies to section ranking, not to the whole-item `lexical` mode. It is off by default and outside the configuration digest when off. `TestHeldOutRarityCoverageStaysOffByDefault` reports the held-out comparison; on the banking benchmark it shows no gain and no regression. Measure on your own labels (`kfactory eval harvest`, below) before you turn it on.
 
 ### Aliases (`x-akf-aliases`)
 
@@ -127,7 +123,7 @@ runs the same ranking as `knowledge.search` on the active release, with the conf
 |---|---|---|
 | `returned` | The target is within the limit; `rank` is its position. | None. |
 | `below-limit` | Eligible but ranked past the limit; `above` names the items just ahead. | A clearer title or heading, an alias, or a narrower query. |
-| `not-eligible` | Read, but no section holds an exact symbol or `min_coverage` of the query's words. `sections` lists each section's coverage, matched terms and `reason` (`below-coverage`, `no-section-match`). | An alias, the missing words in a heading, or rarity weighting. |
+| `not-eligible` | Read, but no section holds an exact symbol or `min_coverage` of the query's words. `sections` lists each section's coverage, matched terms and `reason` (`below-coverage`, `no-section-match`). | An alias, or the missing words in a heading. |
 | `not-in-pool` | Served, but no section matched the query, or the pool was full first (`pool_saturated`). | The words the agent uses are not in the item: add them or an alias. |
 | `not-visible` | Not served at this release, or filtered out by type or domain: unknown, withdrawn, superseded, expired, quarantined or citing a revoked source. | Check `kfactory knowledge lifecycle` and the publication state. |
 
@@ -173,14 +169,6 @@ Expansion raises recall and critical recall and leaves MRR unchanged, as it must
 
 Limits of these numbers: the corpus and the labels were written by the same hand, and the corpus descriptions paraphrase the page text, which helps any method that reads descriptions. 49 queries over 21 pages say which mode is better on this fixture, not how a mode performs on your knowledge. Replace the dataset with labelled queries from your own workspace before drawing a conclusion. The vector row of the test double (`Test34DBenchmarkIncludesTheTestOnlyVectorMode`) uses a fixed-vocabulary embedder written for the test. It checks fusion, filtering and fallback and says nothing about any real model: with it the no-answer false positives rise to 4 of 8, which is why the vector similarity floor (`vector_min_cosine`, fixed at 0.2 in `retrieval.DefaultConfig`) would need calibrating per model on the no-answer cases. It is not operator-configurable today.
 
-### Labels from the workspace's own queries (`kfactory eval harvest`)
-
-```sh
-kfactory eval harvest --since 720h --out observed-cases.json
-```
-
-reads the redacted query log (`query_logs`) in one read-only transaction and labels each `search` or `context` query with the items it returned that the same actor reported using (`knowledge.used`) within `--window` (default 30 minutes). Queries are grouped by their text, split into `dev` and `heldout` by a digest of the query (`--held-out-every`, default one in three), and written as `observed` benchmark cases. A query that returned nothing is listed under `unlabelled` for a person to label. A query the log redacted, or one that still matches a secret or personal-data rule, is withheld. The file is a draft: review it, add a corpus and the required kinds, and use it with `evaluations.RunBenchmark` before a ranking change. Nothing is added to a release gate, and nothing is written to the database.
-
 ### The release gate
 
 Set `curation.retrieval_cases` to a dataset in the same format. The gate then stages the candidate as a private index, scores it and the pinned baseline with the same engine and configuration, and rejects the candidate with reason `critical-retrieval` if held-out critical recall@k or MRR is lower than the baseline, if any forbidden URI is returned for any query, or if no-answer false positives grow. With no baseline (bootstrap) only the forbidden rule applies. The dataset joins the dataset digest and the ranking configuration joins the evaluator digest, so a receipt is not reused after either changes. This is in addition to `curation.cases`, which stays required.
@@ -206,11 +194,11 @@ Egress and personal data:
 
 Do not enable it until a benchmark built from your own queries shows a held-out gain with no-answer and forbidden rates held.
 
-## KF-35 replay on this engine
+## execution replay on this engine
 
-Execution replay (KF-35) reads through exactly this path: `replay.RetrievalReader{Engine, Source: retrieval.EvaluationSource(reader)}` calls `Engine.Context` for the task prompt, once on the pinned baseline and once on the candidate, with the engine the gate uses. It measures whether an agent completes a task with what came back. The ranking benchmark above measures which pages come back, and the two are separate gates. See [Execution replay](execution-replay.md).
+Execution replay reads through exactly this path: `replay.RetrievalReader{Engine, Source: retrieval.EvaluationSource(reader)}` calls `Engine.Context` for the task prompt, once on the pinned baseline and once on the candidate, with the engine the gate uses. It measures whether an agent completes a task with what came back. The ranking benchmark above measures which pages come back, and the two are separate gates. See [Execution replay](execution-replay.md).
 
-## For KF-35 and KF-37
+## For execution replay and remote MCP
 
 - Candidate and baseline reads: `index.Service.StageCandidate` and `index.Service.BaselineForEvaluation` return an `index.EvaluationReader`. Wrap it with `retrieval.EvaluationSource` and call `retrieval.Engine.Search` or `Context` with the engine the gate uses (`publication.Service.Retrieval`, built from `retrieval.FromEnv`). Do not build a second ranking.
 - Identifiers a receipt can bind: `retrieval.RankingVersion`, `retrieval.Config.Digest()` and `ID()`, and the benchmark file digest (already in the publication dataset digest).

@@ -161,7 +161,7 @@ func (s *Service) evaluator() string {
 		return base
 	}
 	// The replay gate joins the identifier only while it is on, so enabling it
-	// invalidates earlier receipts and leaving it off keeps them valid (KF-35).
+	// invalidates earlier receipts and leaving it off keeps them valid (execution replay).
 	identity, err := s.executionIdentity()
 	if err != nil {
 		identity = "invalid"
@@ -876,7 +876,7 @@ func (s *Service) currentInputs(ctx context.Context, base Baseline, dataset stri
 
 // checkContracts validates every structured data-access contract of the
 // candidate tree against the workspace's registered sources and the one
-// permission decision (KF-32). It returns a stable rejection reason, or "" when
+// permission decision (data-access contracts). It returns a stable rejection reason, or "" when
 // the tree has no contract or all are valid. It is pure metadata: nothing is
 // queried or called. A contract is refused when its source_ref is unregistered
 // or not shareable now, when a cited source is not, and when its review has
@@ -910,7 +910,7 @@ func (s *Service) checkContracts(ctx context.Context, bundle *okf.Bundle) (strin
 	return "", nil
 }
 
-// checkLifecycle applies the KF-33 metadata rules to the candidate tree. A
+// checkLifecycle applies the knowledge lifecycle metadata rules to the candidate tree. A
 // malformed validity interval, a dangling or cyclic supersedes reference, a
 // duplicate stable URI or id and a declared claim whose quote is not in the item
 // always reject. With a configured lifecycle policy a NEW item (a path the
@@ -926,7 +926,7 @@ func (s *Service) checkLifecycle(ctx context.Context, bundle *okf.Bundle, loaded
 		}
 		existing = tree
 	}
-	// A skill that declares itself mined (KF-30) must also pass the procedure
+	// A skill that declares itself mined (procedure mining) must also pass the procedure
 	// rules, whoever proposed it: no scripts or tool grants, use conditions,
 	// owner, review date, sources and the required sections. This is the one
 	// gate every candidate release passes, curator pull request or human merge.

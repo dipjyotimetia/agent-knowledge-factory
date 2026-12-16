@@ -75,7 +75,7 @@ type BuildEnv struct {
 	Paths   PathPolicy
 	Limits  Limits
 	Model   string
-	// DataAccess configures contract validation (KF-32). Nil is the default.
+	// DataAccess configures contract validation (data-access contracts). Nil is the default.
 	DataAccess *DataAccessGate
 	// Clock stamps a retire decision. Nil uses the current UTC time.
 	Clock func() time.Time

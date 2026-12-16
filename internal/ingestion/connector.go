@@ -1,5 +1,5 @@
 // Package ingestion defines the provider-neutral source connector contract
-// (KF-31). The contract types live in sdk/go/akfsource so a connector author
+// (source connectors). The contract types live in sdk/go/akfsource so a connector author
 // can implement them without importing this module's internals. The aliases
 // below are the same types: GitHub, Notion and Slack already implement the
 // SDK interface.

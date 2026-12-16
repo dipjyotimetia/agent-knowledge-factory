@@ -34,7 +34,7 @@ When a step has a dedicated runbook, follow that runbook.
 | Worker | `factory-worker` | Temporal worker + publication / attempt dispatch loops |
 | Operator CLI | `kfactory` | Init, preflight, index, curate, audit, publication control, erasure, … |
 
-Supporting stores: **PostgreSQL 19** (RLS via `akf.workspace_id`), **Temporal** (durable workflows; not a source of truth), **GitHub knowledge repo** (approved tree), optional model / embedding providers.
+Supporting stores: **PostgreSQL 17 to 19** (RLS via `akf.workspace_id`), **Temporal** (durable workflows; not a source of truth), **GitHub knowledge repo** (approved tree), optional model / embedding providers.
 
 Detail: [architecture](../architecture.md). Package map: [codebase map](../codebase-map.md).
 
@@ -51,16 +51,15 @@ Publication itself is a **PostgreSQL queue**, not a Temporal workflow ([temporal
 
 Task queue: `<TEMPORAL_TASK_QUEUE or knowledge-curator>-<workspace_id>`.
 
-| Workflow | Typical ID / schedule |
+| Workflow | Typical ID |
 |---|---|
 | `InvestigateGapWorkflow` | `curate-<ws>-<gap>-<attempt>` |
-| `DrainInvestigationsWorkflow` | schedule `akf-curation-<ws>` |
-| `RetainWorkspaceWorkflow` | schedule `akf-retention-<ws>` |
-| `SyncSourcesWorkflow` | schedule `akf-sources-<ws>` (when sources configured) |
-| `DiscoverLearningWorkflow` | schedule `akf-discovery-<ws>` (when discovery on) |
-| `ReembedWorkspaceWorkflow` | schedule `akf-reembed-<ws>` (when embeddings configured) |
 
-Model and HTTP I/O run only in activities. See [temporal](temporal.md) and [investigation recovery](investigation-recovery.md).
+The batch jobs (curation drain, retention, source sync, learning discovery,
+re-embedding) are not Temporal workflows: the worker runs them from the
+`scheduled_jobs` table under a lease. `kfactory jobs` lists them.
+
+Model and HTTP I/O run only in activities or in the lease-fenced job loop. See [temporal](temporal.md) and [investigation recovery](investigation-recovery.md).
 
 ### Workspace isolation
 
@@ -234,7 +233,7 @@ Restore path if a non-additive migration broke the previous binary: [upgrade §R
 
 ### C. Temporal unavailable
 
-**Symptoms:** worker not ready / `dependency=temporal`; reviewer reject errors on factoryd; schedules idle.
+**Symptoms:** worker not ready / `dependency=temporal`; reviewer reject errors on factoryd; no investigations start.
 
 | Process | Without Temporal |
 |---|---|
@@ -242,7 +241,7 @@ Restore path if a non-additive migration broke the previous binary: [upgrade §R
 | factory-worker | Not ready for Temporal work; publication starts independently after Postgres, forge and source registry checks. See `/readyz/publication`. |
 | `kfactory curate` | Dial fails |
 
-Fix address / TLS / namespace / network policy (port 7233). Do not restart workers to clear an outage. After recovery, workflows resume; queued attempts dispatch from Postgres. Lost Temporal DB: point at a fresh namespace; schedules recreate; attempts redispatched ([temporal](temporal.md), [backup-restore](backup-restore.md)).
+Fix address / TLS / namespace / network policy (port 7233). Do not restart workers to clear an outage. After recovery, workflows resume; queued attempts dispatch from Postgres. Lost Temporal DB: point at a fresh namespace; attempts redispatched ([temporal](temporal.md), [backup-restore](backup-restore.md)).
 
 ### D. Embedding or LLM provider errors
 
@@ -367,11 +366,10 @@ Grounded in the repo; not invented product plans.
 2. **No dedicated LLM-provider alert** — only investigation error rate / logs; embedding has `AKFEmbeddingErrors`.
 3. **No MCP connect alert** — remote MCP failures are logs + `/readyz` `mcp=degraded`; stdio has no server metrics.
 4. **No named `AKFTemporalDown` alert** — Temporal loss surfaces as worker not-ready / unavailable.
-5. **`.env.example` comments `AKF_ALLOW_OUT_OF_ORDER_MIGRATIONS=1`** — not implemented; out-of-order migrations always fail in code.
-6. **First tagged release status** — [release-checklist](../release-checklist.md) still says pending the first tagged release; chart default image tag / GHCR path assumptions depend on that pipeline having run.
-7. **Compose Temporal image** uses `temporalio/auto-setup` — documented as not for production ([temporal](temporal.md)).
-8. **Proposed SLOs** in [slo](slo.md) are starting targets until a month of traffic is measured.
-9. **Kind e2e / full `make demo`** need Docker; nested sandboxes may not run them (CI does).
+5. **First tagged release status** — [release-checklist](../release-checklist.md) still says pending the first tagged release; chart default image tag / GHCR path assumptions depend on that pipeline having run.
+6. **Compose Temporal image** uses `temporalio/auto-setup` — documented as not for production ([temporal](temporal.md)).
+7. **Proposed SLOs** in [slo](slo.md) are starting targets until a month of traffic is measured.
+8. **Kind e2e / full `make demo`** need Docker; nested sandboxes may not run them (CI does).
 
 ### Notable operational risks
 

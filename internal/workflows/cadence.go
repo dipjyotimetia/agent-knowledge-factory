@@ -11,7 +11,7 @@ import (
 // contacts a source and reports what it skipped.
 type EvidenceLoader = investigation.EvidenceLoad
 
-// RaiseContradictions runs the KF-33 knowledge scan: it extracts the claims of
+// RaiseContradictions runs the knowledge lifecycle knowledge scan: it extracts the claims of
 // the active release, records the distinct conflicts and runs the review
 // scheduler. Each distinct unresolved conflict becomes one learning candidate
 // and, through the shared outbox, one gap, so repeating the scan files nothing

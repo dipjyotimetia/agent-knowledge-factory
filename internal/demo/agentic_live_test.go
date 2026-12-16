@@ -6,13 +6,14 @@ import (
 	"testing"
 	"time"
 
+	"go.temporal.io/sdk/client"
+	"go.temporal.io/sdk/worker"
+
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/curator"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/domain"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/investigation"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/testutil"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/workflows"
-	"go.temporal.io/sdk/client"
-	"go.temporal.io/sdk/worker"
 )
 
 // 28-D live: a worker dies after the provider answered. Temporal retries the
@@ -38,7 +39,6 @@ func Test28DLiveAgenticAttemptSurvivesACrashAndReplays(t *testing.T) {
 	starter := workflows.AttemptStarter{Client: c, Store: f.store, Queue: workflows.AttemptQueue("kf28-live", f.ws)}
 	w := worker.New(c, starter.Queue, worker.Options{})
 	w.RegisterWorkflow(workflows.InvestigateGapWorkflow)
-	w.RegisterWorkflow(workflows.DrainInvestigationsWorkflow)
 	w.RegisterActivity(f.activities)
 	if err = w.Start(); err != nil {
 		t.Fatal(err)

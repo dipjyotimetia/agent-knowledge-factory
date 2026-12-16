@@ -9,7 +9,7 @@ import (
 )
 
 // linkRetrievalCase records the explicit link between a gap and the case that
-// proves it (KF-35). A gap is verified only through such a link: the words of
+// proves it (execution replay). A gap is verified only through such a link: the words of
 // the gap are never matched against the answer of a case.
 func linkRetrievalCase(t *testing.T, app *postgres.DB, workspace, gapID, caseID string) {
 	t.Helper()

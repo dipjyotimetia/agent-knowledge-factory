@@ -14,19 +14,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/dipjyotimetia/agent-knowledge-factory/internal/auth"
-	"github.com/dipjyotimetia/agent-knowledge-factory/internal/curator"
-	"github.com/dipjyotimetia/agent-knowledge-factory/internal/domain"
-	"github.com/dipjyotimetia/agent-knowledge-factory/internal/evaluations"
-	"github.com/dipjyotimetia/agent-knowledge-factory/internal/gaps"
-	"github.com/dipjyotimetia/agent-knowledge-factory/internal/index"
-	"github.com/dipjyotimetia/agent-knowledge-factory/internal/investigation"
-	"github.com/dipjyotimetia/agent-knowledge-factory/internal/publication"
-	"github.com/dipjyotimetia/agent-knowledge-factory/internal/publish"
-	"github.com/dipjyotimetia/agent-knowledge-factory/internal/storage/postgres"
-	"github.com/dipjyotimetia/agent-knowledge-factory/internal/testutil"
-	"github.com/dipjyotimetia/agent-knowledge-factory/internal/traces"
-	"github.com/dipjyotimetia/agent-knowledge-factory/internal/workflows"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	historypb "go.temporal.io/api/history/v1"
@@ -34,6 +21,21 @@ import (
 	"go.temporal.io/sdk/log"
 	"go.temporal.io/sdk/worker"
 	"google.golang.org/protobuf/proto"
+
+	"github.com/dipjyotimetia/agent-knowledge-factory/internal/auth"
+	"github.com/dipjyotimetia/agent-knowledge-factory/internal/curator"
+	"github.com/dipjyotimetia/agent-knowledge-factory/internal/domain"
+	"github.com/dipjyotimetia/agent-knowledge-factory/internal/evaluations"
+	"github.com/dipjyotimetia/agent-knowledge-factory/internal/gaps"
+	"github.com/dipjyotimetia/agent-knowledge-factory/internal/index"
+	"github.com/dipjyotimetia/agent-knowledge-factory/internal/investigation"
+	"github.com/dipjyotimetia/agent-knowledge-factory/internal/jobs"
+	"github.com/dipjyotimetia/agent-knowledge-factory/internal/publication"
+	"github.com/dipjyotimetia/agent-knowledge-factory/internal/publish"
+	"github.com/dipjyotimetia/agent-knowledge-factory/internal/storage/postgres"
+	"github.com/dipjyotimetia/agent-knowledge-factory/internal/testutil"
+	"github.com/dipjyotimetia/agent-knowledge-factory/internal/traces"
+	"github.com/dipjyotimetia/agent-knowledge-factory/internal/workflows"
 )
 
 // A forge that accepts the first PR and drops the response.
@@ -202,7 +204,6 @@ func Test23RestartDuringBankingReviewAndReplay(t *testing.T) {
 	newWorker := func() worker.Worker {
 		w := worker.New(c, starter.Queue, worker.Options{})
 		w.RegisterWorkflow(workflows.InvestigateGapWorkflow)
-		w.RegisterWorkflow(workflows.DrainInvestigationsWorkflow)
 		w.RegisterActivity(activities)
 		if err := w.Start(); err != nil {
 			t.Fatal(err)
@@ -215,12 +216,7 @@ func Test23RestartDuringBankingReviewAndReplay(t *testing.T) {
 			first.Stop()
 		}
 	})
-	drain, err := c.ExecuteWorkflow(ctx, client.StartWorkflowOptions{TaskQueue: starter.Queue}, workflows.DrainInvestigationsWorkflow,
-		workflows.DrainInvestigationsInput{WorkspaceID: ws})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err = drain.Get(ctx, nil); err != nil {
+	if err = (jobs.Drain{Store: store, Starter: starter}).Run(ctx); err != nil {
 		t.Fatal(err)
 	}
 	var in investigation.Input

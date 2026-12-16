@@ -29,7 +29,7 @@ const (
 // grounded edit installed with enforcement on, so it has its links.
 func sourceFixture(t *testing.T) *controlFixture { return sourceFixtureWith(t, nil) }
 
-// sourceFixtureWith adds files to the bootstrap tree. KF-32 uses it to start
+// sourceFixtureWith adds files to the bootstrap tree. data-access contracts uses it to start
 // with a data-access page, which can only enter a release through a bootstrap
 // or a mapped proposal.
 func sourceFixtureWith(t *testing.T, extra map[string]string) *controlFixture {

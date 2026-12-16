@@ -524,7 +524,7 @@ func TestWithdrawalDeniesTheTextAfterARename(t *testing.T) {
 	}
 }
 
-// 33-D: a source revocation (KF-31) remains the single source decision. This
+// 33-D: a source revocation (source connectors) remains the single source decision. This
 // only records the transition in the lifecycle history, with no text.
 func Test33DSourceRevocationIsRecordedInTheLifecycleHistory(t *testing.T) {
 	r := newRig(t, testPolicy(t))

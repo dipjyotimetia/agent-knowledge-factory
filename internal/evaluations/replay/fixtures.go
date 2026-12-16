@@ -683,7 +683,7 @@ func dormantDebit() Fixture {
 		}}
 }
 
-// ---- event verification: a procedure a skill states (KF-38) ----------------
+// ---- event verification: a procedure a skill states (the banking showcase) ----------------
 
 var verifyStepRE = regexp.MustCompile("(?i)run `([a-z_]+)`")
 

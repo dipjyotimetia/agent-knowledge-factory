@@ -10,6 +10,12 @@ import (
 	"testing"
 	"time"
 
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
+	"go.temporal.io/api/serviceerror"
+	"go.temporal.io/sdk/client"
+	"go.temporal.io/sdk/worker"
+
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/audit"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/curator"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/domain"
@@ -17,16 +23,12 @@ import (
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/gaps"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/index"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/investigation"
+	"github.com/dipjyotimetia/agent-knowledge-factory/internal/jobs"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/publication"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/publish"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/storage/postgres"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/testutil"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/workflows"
-	"github.com/google/uuid"
-	"github.com/jackc/pgx/v5"
-	"go.temporal.io/api/serviceerror"
-	"go.temporal.io/sdk/client"
-	"go.temporal.io/sdk/worker"
 )
 
 // 25-A and 25-F against a live Temporal server and PostgreSQL: a rollback and
@@ -149,7 +151,6 @@ func Test25LiveRollbackSurvivesWorkerRestartAndResume(t *testing.T) {
 			Rules: []curator.Rule{curator.BankingDedupeRule()}, Evidence: []curator.Evidence(evidence)}}
 		w := worker.New(c, starter.Queue, worker.Options{})
 		w.RegisterWorkflow(workflows.InvestigateGapWorkflow)
-		w.RegisterWorkflow(workflows.DrainInvestigationsWorkflow)
 		w.RegisterActivity(activities)
 		if err := w.Start(); err != nil {
 			t.Fatal(err)
@@ -158,12 +159,7 @@ func Test25LiveRollbackSurvivesWorkerRestartAndResume(t *testing.T) {
 	}
 	drain := func() {
 		t.Helper()
-		run, err := c.ExecuteWorkflow(ctx, client.StartWorkflowOptions{TaskQueue: starter.Queue}, workflows.DrainInvestigationsWorkflow,
-			workflows.DrainInvestigationsInput{WorkspaceID: ws})
-		if err != nil {
-			t.Fatal(err)
-		}
-		if err = run.Get(ctx, nil); err != nil {
+		if err := (jobs.Drain{Store: store, Starter: starter}).Run(ctx); err != nil {
 			t.Fatal(err)
 		}
 	}

@@ -1,4 +1,4 @@
-// Package learning computes the KF-36 learning effectiveness report.
+// Package learning computes the learning metrics learning effectiveness report.
 //
 // The report answers one question: how are the factory's loop and the agents
 // that use it doing, measured from stored events and receipts? It combines

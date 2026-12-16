@@ -63,6 +63,8 @@ var sources = []struct {
 }{
 	{"guides", "README.md"},
 	{"guides", "docs/README.md"},
+	{"guides", "docs/getting-started.md"},
+	{"guides", "docs/glossary.md"},
 	{"guides", "docs/architecture.md"},
 	{"guides", "docs/security.md"},
 	{"guides", "docs/codebase-map.md"},
@@ -75,6 +77,7 @@ var sources = []struct {
 	{"showcase", "examples/banking/README.md"},
 	{"project", "CONTRIBUTING.md"},
 	{"project", "SECURITY.md"},
+	{"project", "CODE_OF_CONDUCT.md"},
 	{"project", "AGENTS.md"},
 	{"project", "CHANGELOG.md"},
 }

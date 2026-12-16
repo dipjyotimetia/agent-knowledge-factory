@@ -37,7 +37,7 @@ type Reader interface {
 	Get(ctx context.Context, workspaceID, uri, revision string) (index.Item, error)
 }
 
-// Retrieval is the KF-34 retrieval surface. The only implementation a server is
+// Retrieval is the section retrieval surface. The only implementation a server is
 // given is retrieval.Public: it reads the active release of the configured
 // workspace, takes no revision or candidate and has no way to obtain one.
 type Retrieval interface {
@@ -55,9 +55,9 @@ type Reporter interface {
 	FeedbackAs(ctx context.Context, fb domain.Feedback, principal auth.Principal) (feedback.Ack, error)
 }
 
-// Experience is the KF-26 ingestion service. It accepts only the calling
+// Experience is the experience ingestion service. It accepts only the calling
 // agent's own runs: the owner is the principal's actor, never a field. Only the
-// remote server offers it as a tool. Stdio gains none (KF-26).
+// remote server offers it as a tool. Stdio gains none (experience ingestion).
 type Experience interface {
 	IngestNative(ctx context.Context, principal auth.Principal, raw []byte) (experience.Result, error)
 }

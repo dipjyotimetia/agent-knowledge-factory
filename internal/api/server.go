@@ -47,7 +47,7 @@ type Knowledge interface {
 	Get(ctx context.Context, workspaceID, uri, revision string) (index.Item, error)
 }
 
-// Retrieval is the KF-34 retrieval surface: ranked search with release fields
+// Retrieval is the section retrieval surface: ranked search with release fields
 // and bounded context assembly. The only implementation an HTTP server is
 // given is retrieval.Public, which reads the active release of the caller's
 // workspace and nothing else.
@@ -118,17 +118,17 @@ type Deps struct {
 	StartGap func(context.Context, string) error
 	// DB backs the reviewer views. Nil answers 503.
 	DB Querier
-	// Experience is the KF-26 ingestion service. Nil or disabled answers 503.
+	// Experience is the experience ingestion service. Nil or disabled answers 503.
 	Experience *experience.Service
-	// Learning is the KF-27 candidate reader. Nil or disabled answers 503.
+	// Learning is the learning discovery candidate reader. Nil or disabled answers 503.
 	Learning *discovery.Service
-	// Feedback is the KF-29 store. Nil answers 503 feedback_unavailable.
+	// Feedback is the feedback classification store. Nil answers 503 feedback_unavailable.
 	Feedback *feedback.Store
-	// Replay is the KF-35 read side of execution replay: receipts and summaries
+	// Replay is the execution replay read side of execution replay: receipts and summaries
 	// of recorded comparisons. It holds no reader and cannot read knowledge.
 	// Nil answers 503 execution_replay_unavailable.
 	Replay *replay.Store
-	// Metrics is the KF-36 learning effectiveness report. It is read-only and
+	// Metrics is the learning metrics learning effectiveness report. It is read-only and
 	// bound to one workspace. Nil answers 503 metrics_unavailable.
 	Metrics *learningmetrics.Service
 	// Profile is the deployment profile: "", "retrieval" or "factory". The

@@ -58,7 +58,7 @@ func texts(k Knowledge) string {
 	return strings.Join(all, ",")
 }
 
-// 35-C and KF-33: a withdrawn item is excluded from replay. A pinned baseline
+// 35-C and knowledge lifecycle: a withdrawn item is excluded from replay. A pinned baseline
 // that is no longer the active release is read through the same statement, so
 // withdrawn text is not served to an evaluation either. The case that the
 // withdrawn rule used to fail now passes on the baseline, because the agent

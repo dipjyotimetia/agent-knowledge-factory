@@ -15,12 +15,13 @@ import (
 	"github.com/jackc/pgx/v5"
 )
 
-// The supported database baseline (ADR 0022). The preflight refuses anything
-// else; it does not widen support to another major version.
+// The supported database baseline (ADR 0027). The preflight refuses anything
+// else.
 const (
-	// SupportedPostgresMajor is the only PostgreSQL major version the
-	// preflight accepts.
-	SupportedPostgresMajor = 19
+	// MinPostgresMajor and MaxPostgresMajor bound the PostgreSQL major
+	// versions CI tests and the preflight accepts.
+	MinPostgresMajor = 17
+	MaxPostgresMajor = 19
 	// MinPgvectorVersion is the oldest pgvector the preflight accepts.
 	MinPgvectorVersion = "0.8.7"
 )
@@ -99,7 +100,7 @@ func (r *PreflightReport) add(name string, ok bool, detail string) {
 }
 
 // Preflight checks that the database is the supported baseline before a
-// hosted process serves or a migration job runs: PostgreSQL 19, pgvector
+// hosted process serves or a migration job runs: PostgreSQL 17 to 19, pgvector
 // 0.8.7 or later and pg_trgm, the configured text-search configuration, and
 // then by pool kind:
 //
@@ -165,10 +166,10 @@ func checkServerVersion(ctx context.Context, tx pgx.Tx, r *PreflightReport) erro
 		return fmt.Errorf("server version: %w", err)
 	}
 	major := num / 10000
-	if major != SupportedPostgresMajor {
+	if major < MinPostgresMajor || major > MaxPostgresMajor {
 		r.add("postgres version", false, fmt.Sprintf(
-			"server is PostgreSQL %s; the factory supports only PostgreSQL %d (ADR 0022). For a local database that matches CI, run: docker compose -f deployments/compose.yaml up -d postgres (or make demo-postgres)",
-			version, SupportedPostgresMajor))
+			"server is PostgreSQL %s; the factory supports PostgreSQL %d to %d (ADR 0027). For a local database that matches CI, run: docker compose -f deployments/compose.yaml up -d postgres (or make demo-postgres)",
+			version, MinPostgresMajor, MaxPostgresMajor))
 		return nil
 	}
 	r.add("postgres version", true, "PostgreSQL "+version)

@@ -1,5 +1,5 @@
 // Package safehttp is the only outbound HTTP path of the source connectors
-// (KF-31). It enforces, in one place:
+// (source connectors). It enforces, in one place:
 //
 //   - https to an allowlisted host and port, with an optional path scope, no
 //     credentials in the URL, and no redirect to another origin;

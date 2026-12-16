@@ -188,7 +188,7 @@ type abstainArgs struct {
 // name. They are stable and safe to log.
 var environmentProblems = []string{"evidence-unreadable", "evidence-truncated", "source-missing", "tool-failure", "context-inconsistent"}
 
-// DefaultRegistry registers the KF-28 actions. It panics only if the static
+// DefaultRegistry registers the agentic curator actions. It panics only if the static
 // tool table below is invalid (a bad name, a missing runner, or a duplicate),
 // which the package tests catch, so it cannot panic at run time.
 func DefaultRegistry() *Registry {

@@ -421,7 +421,7 @@ func (s *Service) advanceGap(ctx context.Context, tx pgx.Tx, id, release, head s
 		if next == domain.StateVerified {
 			// A gap is verified by the proof its claim needs: a gap with an
 			// explicit execution link only by execution proof, never by
-			// retrieval alone (KF-35). Without proof it stays published.
+			// retrieval alone (execution replay). Without proof it stays published.
 			var err error
 			proof, comparison, err = s.proofFor(ctx, tx, release, id, reports, targets)
 			if err != nil {

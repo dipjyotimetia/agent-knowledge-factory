@@ -345,6 +345,9 @@ func (db *DB) GrantAppRole(ctx context.Context, role string) error {
 		"GRANT SELECT, INSERT, DELETE ON publication_candidates TO akf_app",
 		"GRANT SELECT, INSERT ON publication_receipts, knowledge_releases, proposal_merge_links, gap_retrieval_cases TO akf_app",
 		"GRANT SELECT, INSERT, UPDATE ON investigation_attempts, operation_ledger TO akf_app",
+		// Lease-fenced batch jobs (ADR 0027): rows are registered, claimed and
+		// finished by the worker, never deleted by it.
+		"GRANT SELECT, INSERT, UPDATE ON scheduled_jobs TO akf_app",
 		"GRANT SELECT, INSERT ON attempt_evidence, attempt_feedback TO akf_app",
 		// The runtime role reads control state, may record a hold and may record
 		// proof. Quarantine rows and every other control event need the
@@ -352,23 +355,23 @@ func (db *DB) GrantAppRole(ctx context.Context, role string) error {
 		"GRANT SELECT ON release_quarantines TO akf_app",
 		"GRANT SELECT, INSERT ON publication_control_events, gap_release_effects TO akf_app",
 		"GRANT DELETE ON attempt_feedback TO akf_app",
-		// KF-26 experience events are append-only for the app role: no UPDATE.
+		// experience ingestion experience events are append-only for the app role: no UPDATE.
 		"GRANT SELECT, INSERT, DELETE ON experience_events, experience_knowledge_links, ingestion_receipts TO akf_app",
 		"GRANT SELECT, INSERT, UPDATE, DELETE ON experience_run_summaries TO akf_app",
-		// KF-27 learning candidates. Candidates and links are never deleted by
+		// learning discovery learning candidates. Candidates and links are never deleted by
 		// the application except by retention, and a linked candidate cannot be
 		// deleted because the link references it.
 		"GRANT SELECT, INSERT, UPDATE, DELETE ON learning_candidates, detector_checkpoints TO akf_app",
 		"GRANT SELECT, INSERT, UPDATE, DELETE ON candidate_signals TO akf_app",
 		"GRANT SELECT, INSERT, UPDATE ON candidate_gap_links TO akf_app",
-		// KF-28 curator ledger. Actions and decisions are append-only for the
+		// the agentic curator ledger. Actions and decisions are append-only for the
 		// app role. Budgets move forward by UPDATE under a guard trigger.
 		// Replay payloads expire by DELETE under retention.
 		"GRANT SELECT, INSERT, UPDATE ON curator_budgets TO akf_app",
 		"GRANT SELECT, INSERT ON curator_actions, curator_decisions TO akf_app",
 		"GRANT SELECT, INSERT, DELETE ON curator_payloads TO akf_app",
 		"GRANT SELECT, INSERT, DELETE ON trace_records TO akf_app",
-		// KF-31 source connectors and the source access state. Changes, the
+		// source connectors and the source access state. Changes, the
 		// manifest, revocation events and drift details are append-only for
 		// the app role. Links are updated only to record a revocation.
 		"GRANT SELECT, INSERT, UPDATE ON source_checkpoints, source_objects, source_sync_runs, source_access_state TO akf_app",
@@ -436,7 +439,7 @@ type execer interface {
 	Exec(ctx context.Context, sql string, args ...any) (pgconn.CommandTag, error)
 }
 
-// grantFeedback is the KF-29 block. It is kept apart from the main statement
+// grantFeedback is the feedback classification block. It is kept apart from the main statement
 // list so the grants of other specs merge independently. Feedback text may only
 // be removed by retention, so the runtime role loses table-wide UPDATE and keeps
 // two columns. Classifications are append-only: no UPDATE and no DELETE.
@@ -456,7 +459,7 @@ func grantFeedback(ctx context.Context, q execer) error {
 	return nil
 }
 
-// grantProcedures is the KF-30 block. Run links are deleted by retention. The
+// grantProcedures is the procedure mining block. Run links are deleted by retention. The
 // runtime role cannot resolve a counterexample: the guard trigger needs the
 // operator role. Receipts are never deleted by the application.
 func grantProcedures(ctx context.Context, q execer) error {
@@ -471,7 +474,7 @@ func grantProcedures(ctx context.Context, q execer) error {
 	return nil
 }
 
-// grantLifecycle is the KF-33 block. Claims and review tasks are derived state
+// grantLifecycle is the knowledge lifecycle block. Claims and review tasks are derived state
 // the runtime role maintains. Conflicts are upserted by scans and moved by
 // reviewers. Lifecycle events are append-only. A withdrawal is inserted only by
 // the operator role (see grantOperator) and the runtime role may only lift one
@@ -480,8 +483,6 @@ func grantLifecycle(ctx context.Context, q execer) error {
 	for _, statement := range []string{
 		"GRANT SELECT, INSERT, UPDATE, DELETE ON knowledge_claims TO akf_app",
 		"GRANT SELECT, INSERT, UPDATE ON claim_conflicts, review_tasks TO akf_app",
-		// The contradiction probe's verdict cache: insert and read only.
-		"GRANT SELECT, INSERT ON contradiction_verdicts TO akf_app",
 		"GRANT SELECT, INSERT ON knowledge_lifecycle_events TO akf_app",
 		"GRANT SELECT ON knowledge_withdrawals TO akf_app",
 		"GRANT UPDATE (active, lifted_at, lifted_release_id, lift_reason) ON knowledge_withdrawals TO akf_app",
@@ -494,7 +495,7 @@ func grantLifecycle(ctx context.Context, q execer) error {
 	return nil
 }
 
-// grantRetrieval is the KF-34 block. Sections and knowledge edges (ADR 0024)
+// grantRetrieval is the section retrieval block. Sections and knowledge edges (ADR 0024)
 // are derived from an indexed item and are written and removed with it.
 // Embeddings are a cache the runtime role may fill and prune. No table is ever
 // updated in place.
@@ -509,7 +510,7 @@ func grantRetrieval(ctx context.Context, q execer) error {
 	return nil
 }
 
-// grantExecutionReplay is the KF-35 block. Every replay table is append-only
+// grantExecutionReplay is the execution replay block. Every replay table is append-only
 // for the runtime role: it can read and insert and can neither update nor
 // delete a dataset, a case, a link, a comparison, a trial, a check, a
 // reservation or a receipt.

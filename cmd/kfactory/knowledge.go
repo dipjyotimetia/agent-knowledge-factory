@@ -21,7 +21,7 @@ func newKnowledge() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "knowledge",
 		Short: "Operate knowledge lifecycle: item states, conflicts, review tasks and withdrawal",
-		Long: `Knowledge lifecycle (KF-33) commands print metadata only: URIs, states, reason codes,
+		Long: `Knowledge lifecycle commands print metadata only: URIs, states, reason codes,
 owners and counts, never item text or source content. scan reads the active
 release, records claims and conflicts and runs the review scheduler. withdraw,
 and the acknowledge actions, are operator actions: they use operator.actor_id and
@@ -29,7 +29,7 @@ the akf_operator database role (AKF_OPERATOR_DATABASE_URL). Nothing here writes
 to Git, opens a pull request or merges one. A withdrawal is lifted only by a
 reviewed remediation release. See docs/runbooks/knowledge-lifecycle.md.`,
 	}
-	cmd.AddCommand(newKnowledgeLifecycle(), newKnowledgeConflicts(), newKnowledgeReviewDue(), newKnowledgeWithdraw(), newKnowledgeScan(), newKnowledgeProbe())
+	cmd.AddCommand(newKnowledgeLifecycle(), newKnowledgeConflicts(), newKnowledgeReviewDue(), newKnowledgeWithdraw(), newKnowledgeScan())
 	return cmd
 }
 

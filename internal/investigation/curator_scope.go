@@ -136,9 +136,9 @@ func (s Store) ReadFeedback(ctx context.Context, in Input, id string) (curator.F
 }
 
 // WithdrawnPaths lists the files of a release that must not reach a model:
-// items that cite a source which is not shareable now (KF-31), items an
+// items that cite a source which is not shareable now (source connectors), items an
 // operator withdrew and items whose scope is narrower than the workspace
-// (KF-33). The definition is index.WithdrawnPaths, the same one every read
+// (knowledge lifecycle). The definition is index.WithdrawnPaths, the same one every read
 // path uses. An item that is merely expired or stale stays readable, because
 // the correction of it is the work a curator is asked to do. A release without
 // links has no revoked source to list.

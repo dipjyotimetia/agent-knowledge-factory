@@ -8,7 +8,7 @@ import (
 	"time"
 )
 
-// Procedure mining (KF-30) defaults and hard ceilings.
+// Procedure mining defaults and hard ceilings.
 const (
 	ProcedureDefaultMinRuns = 3
 	ProcedureMaxMinRuns     = 100

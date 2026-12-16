@@ -15,7 +15,7 @@ func ContractLocation(resourceID string) string { return "contract://" + resourc
 
 // DataAccessRegistry snapshots the registry for validating data-access
 // contracts. resources are the OKF source resources the contracts cite. The
-// snapshot answers from stored state with the one KF-31 permission decision
+// snapshot answers from stored state with the one source connectors permission decision
 // (source_access_allowed) and never contacts a provider.
 func (s Store) DataAccessRegistry(ctx context.Context, resources []string) (dataaccess.Registry, error) {
 	var reg dataaccess.Registry

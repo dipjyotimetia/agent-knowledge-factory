@@ -54,10 +54,10 @@ type Service struct {
 	PolicyDigest string
 	// Retrieval ranks both sides of the retrieval evaluation: the pinned
 	// baseline and the private candidate. One value serves both, so a
-	// candidate is never scored by an algorithm that will not serve it (KF-34).
+	// candidate is never scored by an algorithm that will not serve it (section retrieval).
 	// The zero value is the default full-text ranking.
 	Retrieval retrieval.Engine
-	// RetrievalCasesPath is the optional labelled benchmark (KF-34). When set,
+	// RetrievalCasesPath is the optional labelled benchmark (section retrieval). When set,
 	// the candidate must not lower held-out critical recall or MRR against the
 	// baseline and must expose no forbidden item. It joins the dataset digest.
 	RetrievalCasesPath string
@@ -67,18 +67,18 @@ type Service struct {
 	NonCriticalRegressionBudget int
 	Sources                     func(context.Context) (EvidenceSet, error)
 	// EnforceSources makes the shared source permission decision part of the
-	// release gate (KF-31): every source a tree cites must be registered and
+	// release gate (source connectors): every source a tree cites must be registered and
 	// shareable at evaluation, at promotion and at rollback, and the release's
 	// reverse links are written with the release. Production wiring sets it.
 	// A nil-registry fixture leaves it off.
 	EnforceSources bool
-	// DataAccess is the contract policy (KF-32). The zero value is the default.
+	// DataAccess is the contract policy (data-access contracts). The zero value is the default.
 	DataAccess dataaccess.Policy
-	// Lifecycle is the lifecycle and authority policy (KF-33). The zero value is
+	// Lifecycle is the lifecycle and authority policy (knowledge lifecycle). The zero value is
 	// the unconfigured policy: completeness is advisory and structure is still
 	// checked.
 	Lifecycle lifecycle.Policy
-	// Execution is the agent execution replay gate (KF-35). The zero value is
+	// Execution is the agent execution replay gate (execution replay). The zero value is
 	// off, and a service with it off is unchanged.
 	Execution ExecutionGate
 	// MaxAttempts is how many transient failures finish an operation as

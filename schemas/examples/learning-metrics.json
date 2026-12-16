@@ -969,13 +969,13 @@
       "formula": "runs with outcome success and an independent check / runs with a known independent outcome (success or failure)",
       "cohort": "distinct completed runs whose run.completed event time falls in [from, to) and whose last event was received at or before as_of; runs with a completion conflict, an unknown or cancelled outcome, or an outcome that was only agent reported are excluded and counted",
       "sources": [
-        "experience_run_summaries (KF-26 reduction of experience_events)"
+        "experience_run_summaries (experience ingestion reduction of experience_events)"
       ],
       "filters": [
         "task_kind",
         "release"
       ],
-      "owner": "KF-26",
+      "owner": "experience",
       "version": 1,
       "caveats": [
         "An independent check is a check reference and result supplied by the client. The factory stores it and does not verify it.",
@@ -993,13 +993,13 @@
       "sources": [
         "execution_comparisons",
         "execution_trials",
-        "execution_receipts (KF-35)"
+        "execution_receipts (execution replay)"
       ],
       "filters": [
         "task_kind",
         "release"
       ],
-      "owner": "KF-35",
+      "owner": "execution-replay",
       "version": 1,
       "caveats": [
         "Cohorts with different datasets, configurations or models are never pooled. Rows of different cohorts are not comparable.",
@@ -1017,13 +1017,13 @@
       "sources": [
         "execution_comparisons",
         "execution_trials",
-        "execution_receipts (KF-35)"
+        "execution_receipts (execution replay)"
       ],
       "filters": [
         "task_kind",
         "release"
       ],
-      "owner": "KF-35",
+      "owner": "execution-replay",
       "version": 1,
       "caveats": [
         "Only matching pairs enter the delta. Invalid trials are reported apart and never counted as a failure or a pass.",
@@ -1040,13 +1040,13 @@
       "sources": [
         "experience_run_summaries",
         "candidate_signals",
-        "learning_candidates (KF-27)"
+        "learning_candidates (learning discovery)"
       ],
       "filters": [
         "task_kind",
         "release"
       ],
-      "owner": "KF-27",
+      "owner": "learning-discovery",
       "version": 1,
       "caveats": [
         "A link is a suspicion produced by a detector. It does not show that knowledge was the reason a run failed.",
@@ -1063,13 +1063,13 @@
       "sources": [
         "experience_run_summaries",
         "feedback",
-        "feedback_classifications (KF-29)"
+        "feedback_classifications (feedback classification)"
       ],
       "filters": [
         "task_kind",
         "release"
       ],
-      "owner": "KF-29",
+      "owner": "feedback",
       "version": 1,
       "caveats": [
         "A correction is only classified when its text was stored (an opt-in) and a classification exists. Corrections without either are counted as correction events and not in the numerator.",
@@ -1087,7 +1087,7 @@
         "query_logs (redacted query and result count only)"
       ],
       "filters": [],
-      "owner": "KF-34",
+      "owner": "retrieval",
       "version": 1,
       "caveats": [
         "Retrieval logs carry no task kind or release, so neither filter applies and the metric is unavailable when one is set.",
@@ -1109,7 +1109,7 @@
       "filters": [
         "task_kind"
       ],
-      "owner": "KF-22",
+      "owner": "release-gate",
       "version": 1,
       "caveats": [
         "A proposal counts once however many gaps it covers or times it was retried.",
@@ -1130,7 +1130,7 @@
       "filters": [
         "task_kind"
       ],
-      "owner": "KF-25",
+      "owner": "publication-control",
       "version": 1,
       "caveats": [
         "Percentiles describe completed gaps only. Read them with the open backlog, which holds the gaps that have not finished.",
@@ -1147,12 +1147,12 @@
       "sources": [
         "gap_reports",
         "gap_events",
-        "gap_release_effects (KF-25, KF-35)"
+        "gap_release_effects (publication control, execution replay)"
       ],
       "filters": [
         "task_kind"
       ],
-      "owner": "KF-25",
+      "owner": "publication-control",
       "version": 1,
       "caveats": [
         "Verification is proof at one release. A rollback or quarantine invalidates current proof without erasing the historical verification: both counts are shown.",
@@ -1173,7 +1173,7 @@
       "filters": [
         "task_kind"
       ],
-      "owner": "KF-25",
+      "owner": "publication-control",
       "version": 1,
       "caveats": [
         "A recurrence is a gap explicitly linked to a verified gap. A repeat that nobody linked is not seen.",
@@ -1193,7 +1193,7 @@
         "execution_receipts"
       ],
       "filters": [],
-      "owner": "KF-22",
+      "owner": "release-gate",
       "version": 2,
       "caveats": [
         "A count of recorded findings, not a rate. Zero over a non-empty set of receipts means none was recorded in them.",
@@ -1214,7 +1214,7 @@
         "revocation_events"
       ],
       "filters": [],
-      "owner": "KF-25",
+      "owner": "publication-control",
       "version": 1,
       "caveats": [
         "These are records of tests and incidents, not a measurement of exposure. Zero observed is not proof of zero risk.",
@@ -1238,7 +1238,7 @@
       "filters": [
         "task_kind"
       ],
-      "owner": "KF-28",
+      "owner": "curator",
       "version": 1,
       "caveats": [
         "Cost is null unless an operator-stated tariff is configured and usage is known for every merged proposal. The tariff version and currency are reported with it.",

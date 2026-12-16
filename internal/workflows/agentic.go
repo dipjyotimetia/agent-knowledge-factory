@@ -12,7 +12,7 @@ import (
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/publish"
 )
 
-// Agentic wires the bounded curator (KF-28) into one investigation attempt.
+// Agentic wires the bounded curator (the agentic curator) into one investigation attempt.
 // It is used only from activities. Provider may be nil, which leaves the
 // configured deterministic extractors as the only proposal source.
 type Agentic struct {
@@ -23,7 +23,7 @@ type Agentic struct {
 	Paths    curator.PathPolicy
 	Registry *curator.Registry
 	// Procedures is the deterministic synthesis of skills from mined procedures
-	// (KF-30) and ProcedureSource supplies the view of the candidate behind a
+	// (procedure mining) and ProcedureSource supplies the view of the candidate behind a
 	// gap. Both nil leaves procedure gaps to the model alone.
 	Procedures      curator.ProcedureSynth
 	ProcedureSource ProcedureSource

@@ -161,7 +161,7 @@ func Test30BUnprovenRunsNeverBecomeEligible(t *testing.T) {
 	}
 	failedCheck := func(id string, minute int) learningtest.Run {
 		run := verified(id, "qe-"+id, minute)
-		// No cited knowledge, so the KF-27 detectors have nothing to say either.
+		// No cited knowledge, so the learning discovery detectors have nothing to say either.
 		run.Outcome, run.Check, run.Used = "failure", "failure", nil
 		return run
 	}

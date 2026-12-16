@@ -28,7 +28,7 @@ func (r PublishedReader) SearchRevision(ctx context.Context, workspace, query, i
 }
 
 // SearchFiltered is the item-level search with the release it was answered
-// from and the KF-34 filters. A non-empty session pins the read to the release
+// from and the section retrieval filters. A non-empty session pins the read to the release
 // that issued it and fails with ErrRevisionChanged once the active release
 // moves.
 func (r PublishedReader) SearchFiltered(ctx context.Context, workspace, query string, filter Filter, limit int, session string) ([]Hit, ReleaseInfo, error) {
@@ -71,7 +71,7 @@ func (r EvaluationReader) Search(ctx context.Context, query string, limit int) (
 	return hits, err
 }
 
-// SearchFiltered is the item-level search with its release and the KF-34 filters.
+// SearchFiltered is the item-level search with its release and the section retrieval filters.
 func (r EvaluationReader) SearchFiltered(ctx context.Context, query string, filter Filter, limit int) ([]Hit, ReleaseInfo, error) {
 	return r.service.queryHits(ctx, r.scope, query, filter, limit, false)
 }
@@ -87,7 +87,7 @@ func (s *Service) BaselineForEvaluation(workspace, releaseID, sha string) Evalua
 }
 
 // CandidateForEvaluation binds a reader to one already staged private
-// candidate, for the evaluation that owns it (KF-35 replay). It is a trusted
+// candidate, for the evaluation that owns it (execution replay). It is a trusted
 // constructor like BaselineForEvaluation: no HTTP route, MCP tool or public
 // reader can call it, and the read it returns still goes through the scope
 // statement, which resolves only an unexpired candidate of the workspace named
@@ -98,7 +98,7 @@ func (s *Service) CandidateForEvaluation(workspace, id, operation string) Evalua
 
 type readScope struct {
 	workspace, kind, revision, id, operation string
-	// session pins a published read to the release that issued it (KF-34).
+	// session pins a published read to the release that issued it (section retrieval).
 	session string
 	fixture bool
 }

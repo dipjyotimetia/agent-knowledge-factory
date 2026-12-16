@@ -12,7 +12,7 @@ import (
 	"github.com/jackc/pgx/v5"
 )
 
-// Claim conflicts (KF-33) are one more detector kind on the shared candidate
+// Claim conflicts (knowledge lifecycle) are one more detector kind on the shared candidate
 // machinery, like source drift. The conflict itself, its identity and its
 // authority resolution are decided and stored by internal/governance. This
 // file only turns each distinct unresolved conflict into one learning

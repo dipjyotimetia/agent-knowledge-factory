@@ -9,12 +9,15 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5"
+
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/config"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/curator"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/demo/showcase"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/evaluations/replay"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/experience"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/index"
+	"github.com/dipjyotimetia/agent-knowledge-factory/internal/jobs"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/knowledge/dataaccess"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/learning/discovery"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/learning/learningtest"
@@ -22,8 +25,6 @@ import (
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/sources"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/workflows"
 	"github.com/dipjyotimetia/agent-knowledge-factory/sdk/go/akf"
-	"github.com/jackc/pgx/v5"
-	"go.temporal.io/sdk/testsuite"
 )
 
 const (
@@ -33,21 +34,13 @@ const (
 	obsLocation  = "github://acme/contracts/contracts/settlement-observability.yaml"
 )
 
-// syncSources runs the source sync workflow on the Temporal test environment and
-// returns its result: the sync of every registered source, then the drift scan.
-func (r *showRig) syncSources(syncer *sources.Syncer, drift *discovery.Service) workflows.SyncSourcesResult {
+// syncSources runs one forced pass of the source sync job and returns its
+// result: the sync of every registered source, then the drift scan.
+func (r *showRig) syncSources(syncer *sources.Syncer, drift *discovery.Service) jobs.SourcesResult {
 	r.t.Helper()
-	var suite testsuite.WorkflowTestSuite
-	env := suite.NewTestWorkflowEnvironment()
-	env.SetTestTimeout(workflowTestTimeout)
-	env.RegisterActivity(&workflows.SourceActivities{Syncer: syncer, Drift: drift})
-	env.ExecuteWorkflow(workflows.SyncSourcesWorkflow, workflows.SyncSourcesInput{WorkspaceID: r.ws, Force: true})
-	if err := env.GetWorkflowError(); err != nil {
-		r.t.Fatalf("source sync workflow: %v", err)
-	}
-	var res workflows.SyncSourcesResult
-	if err := env.GetWorkflowResult(&res); err != nil {
-		r.t.Fatal(err)
+	res, err := jobs.Sources{Syncer: syncer, Drift: drift, Force: true}.Pass(r.ctx)
+	if err != nil {
+		r.t.Fatalf("source sync job: %v", err)
 	}
 	return res
 }

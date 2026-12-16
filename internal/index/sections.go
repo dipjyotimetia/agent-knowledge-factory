@@ -18,7 +18,7 @@ import (
 // ErrRevisionChanged means a read pinned to a release session found that the
 // workspace's active release is no longer that release, or that a row it read
 // does not belong to the release the read was checked against. The caller must
-// restart its session. It is never answered from another release (KF-34).
+// restart its session. It is never answered from another release (section retrieval).
 var ErrRevisionChanged = errors.New("the active release changed")
 
 // ReleaseInfo identifies the release a read was answered from. SessionID is
@@ -73,10 +73,6 @@ type SectionQuery struct {
 	// QueryVector is set by the vector fusion path. When its length is
 	// ANNDimension the nearest neighbours are read from the pgvector index.
 	QueryVector []float32
-	// TermStats asks a match read for the section frequency of each of Terms
-	// over every section the read may see (SectionPool.TermSections). It
-	// costs one more read of the release's sections.
-	TermStats bool
 }
 
 // SectionHit is one section of one served item, with the lexical features the
@@ -142,12 +138,6 @@ type SectionPool struct {
 	// one knowledge edge. A revision indexed before edges existed has none,
 	// and expansion then reports graph-index-incomplete.
 	EdgesIndexed bool
-	// TermSections is set by a match read that asked for TermStats: for each
-	// of SectionQuery.Terms, the number of visible sections whose match
-	// document holds it, or -1 for a term the text-search configuration drops
-	// (a stop word). VisibleSections is the number of visible sections.
-	TermSections    []int
-	VisibleSections int
 }
 
 // aliasTextSQL is the item's aliases (metadata.aliases) as one string, one
@@ -237,19 +227,6 @@ var sectionPoolSQL = `
 		LIMIT $9
 	) p
 	ORDER BY p.idents DESC, p.lex DESC, p.tsim DESC, p.uri, p.ordinal`
-
-// sectionTermStatsSQL counts, for each query term, the visible sections whose
-// match document holds it, over the same visibility statement as a match read
-// (run with mode "all"), and the number of visible sections. A term the
-// configuration drops is -1.
-var sectionTermStatsSQL = `,
-	vis AS MATERIALIZED (SELECT sec.mdoc` + sectionFromSQL + `
-	  AND $9::int > 0)
-	SELECT (SELECT count(*) FROM vis)::int,
-	       coalesce((SELECT array_agg(d.n ORDER BY d.i) FROM (
-	         SELECT t.i, CASE WHEN numnode(to_tsquery(get_current_ts_config(), t.term)) = 0 THEN -1
-	                     ELSE (SELECT count(*) FROM vis WHERE vis.mdoc @@ to_tsquery(get_current_ts_config(), t.term)) END::int AS n
-	         FROM unnest($13::text[]) WITH ORDINALITY AS t(term, i)) d), '{}')::int[]`
 
 const sectionConflictSQL = `
 	SELECT c.id::text, c.reason_code, c.knowledge_uris
@@ -477,12 +454,6 @@ func (s *Service) sectionPool(ctx context.Context, scope readScope, q SectionQue
 			return err
 		}
 		pool.Saturated = len(pool.Hits) >= q.Pool
-		if q.TermStats && q.Mode == "match" && len(terms) > 0 {
-			sa.mode = "all"
-			if err := tx.QueryRow(ctx, readScopeSQL+sectionTermStatsSQL, sa.list(scope)...).Scan(&pool.VisibleSections, &pool.TermSections); err != nil {
-				return err
-			}
-		}
 		if len(urisSeen) == 0 {
 			return nil
 		}
@@ -554,7 +525,7 @@ func (s *Service) enter(ctx context.Context, tx pgx.Tx, scope readScope) (Releas
 		// the rows of that pointer. A promote, switch or rollback that commits
 		// during the read is not seen by it, and the read answers wholly from
 		// the release it checked. No lock is taken, so a read never waits for
-		// a writer and a writer never waits for reads (KF-34; ADR 0018).
+		// a writer and a writer never waits for reads (section retrieval; ADR 0018).
 		var current string
 		if err := tx.QueryRow(ctx, `SELECT published_sha FROM workspaces WHERE id=$1`, scope.workspace).Scan(&current); err != nil {
 			if errors.Is(err, pgx.ErrNoRows) {

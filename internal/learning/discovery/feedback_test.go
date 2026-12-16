@@ -74,7 +74,7 @@ func Test29BDiscoveryCountsOnlyDurableCorrections(t *testing.T) {
 	}
 }
 
-// Without the feedback source the KF-27 behaviour is unchanged: every
+// Without the feedback source the learning discovery behaviour is unchanged: every
 // correction counts. This pins the intentional difference.
 func Test29BWithoutClassificationEveryCorrectionStillCounts(t *testing.T) {
 	r := newRig(t)

@@ -110,13 +110,26 @@ func NewIndex(cfg config.Config, db *postgres.DB, lookup func(string) string) (*
 // to knowledge, so the release gate validates with them even for an index
 // built elsewhere; for an index from NewIndex this changes nothing.
 func NewPublication(cfg config.Config, db *postgres.DB, knowledge *index.Service, lookup func(string) string) (*publication.Service, error) {
-	forge, err := publish.GitHubFromConfig(cfg, lookup)
-	if err != nil {
-		return nil, fmt.Errorf("forge: %w", err)
-	}
 	branch := cfg.Workspace.DefaultBranch
 	if branch == "" {
 		branch = "main"
+	}
+	var forge publish.Forge
+	var identity publish.Identity
+	if cfg.Workspace.Local() {
+		local, err := publish.LocalFromConfig(cfg)
+		if err != nil {
+			return nil, fmt.Errorf("forge: %w", err)
+		}
+		forge = local
+		identity = publish.Identity{Repository: publish.LocalRepository, Installation: publish.LocalRepository, Branch: branch}
+	} else {
+		github, err := publish.GitHubFromConfig(cfg, lookup)
+		if err != nil {
+			return nil, fmt.Errorf("forge: %w", err)
+		}
+		forge = github
+		identity = publish.Identity{Repository: strings.ToLower(github.Owner + "/" + github.Repo), Installation: github.Installation, Branch: branch}
 	}
 	policyDigest, err := releasePolicyDigest(cfg)
 	if err != nil {
@@ -160,7 +173,7 @@ func NewPublication(cfg config.Config, db *postgres.DB, knowledge *index.Service
 	return &publication.Service{
 		MaxAttempts: maxAttempts, AllowURIPrefixChange: allowPrefixChange,
 		DB: db, Index: knowledge, Forge: forge, Workspace: cfg.Workspace.ID, DataAccess: contracts, Lifecycle: life, Execution: execution,
-		Identity:  publish.Identity{Repository: strings.ToLower(forge.Owner + "/" + forge.Repo), Installation: forge.Installation, Branch: branch},
+		Identity:  identity,
 		CasesPath: cfg.Curation.CasesPath, PolicyDigest: policyDigest, EnforceSources: true,
 		Retrieval: engine, RetrievalCasesPath: cfg.Curation.RetrievalCasesPath,
 		NonCriticalRegressionBudget: cfg.Curation.NonCriticalRegressionBudget,
@@ -223,7 +236,7 @@ func NewSyncer(cfg config.Config, db *postgres.DB, lookup func(string) string) *
 	}
 }
 
-// NewGovernance builds the KF-33 lifecycle store of a workspace from its
+// NewGovernance builds the knowledge lifecycle store of a workspace from its
 // configured lifecycle policy. The policy is validated again here: a policy
 // that does not validate is an error, never a silent default.
 func NewGovernance(cfg config.Config, db *postgres.DB) (governance.Store, error) {
@@ -234,7 +247,7 @@ func NewGovernance(cfg config.Config, db *postgres.DB) (governance.Store, error)
 	return governance.Store{DB: db, Workspace: cfg.Workspace.ID, Policy: life}, nil
 }
 
-// ExecutionGate is the KF-35 replay gate of a workspace, from its
+// ExecutionGate is the execution replay gate of a workspace, from its
 // configuration. It is the zero (off) gate unless execution_replay.enabled is
 // set. A model runner exists only when execution_replay.runner is model, the
 // curator's model is enabled with data transfer allowed and an API key is set
@@ -315,7 +328,7 @@ func NewReplay(cfg config.Config, db *postgres.DB, lookup func(string) string) (
 // releasePolicyDigest identifies the release policy of a workspace. The
 // data-access policy joins it only when it is set, so a workspace that does not
 // use it keeps its existing digest and receipts. The lifecycle policy joins it
-// on the same terms (KF-33). The gate and an operator replay use one digest.
+// on the same terms (knowledge lifecycle). The gate and an operator replay use one digest.
 func releasePolicyDigest(cfg config.Config) (string, error) {
 	var dataPolicy *config.DataAccess
 	if cfg.DataAccess.ReviewGrace != "" || len(cfg.DataAccess.Tools) > 0 {

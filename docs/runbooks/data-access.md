@@ -1,6 +1,6 @@
 # Structured data-access contracts
 
-KF-32 gives a data-access page a validated, versioned shape. A contract says how an agent obtains current data from a system of record: which logical tool, which read-only operation, which permission policy and which parameters. It never stores rows, never carries a credential or a URL, and never grants access. The security properties are in [security](../security.md#data-access-contracts-kf-32). The package is [`internal/knowledge/dataaccess`](../../internal/knowledge/dataaccess/doc.go) and the JSON schema is [`schemas/data-access.schema.json`](../../schemas/data-access.schema.json).
+Data-access contracts gives a data-access page a validated, versioned shape. A contract says how an agent obtains current data from a system of record: which logical tool, which read-only operation, which permission policy and which parameters. It never stores rows, never carries a credential or a URL, and never grants access. The security properties are in [security](../security.md#data-access-contracts). The package is [`internal/knowledge/dataaccess`](../../internal/knowledge/dataaccess/doc.go) and the JSON schema is [`schemas/data-access.schema.json`](../../schemas/data-access.schema.json).
 
 ## Format and the OKF mapping
 
@@ -120,7 +120,7 @@ A data-access gap (`bad-data-access`) is handled by the deterministic synthesize
 
 It abstains, with the reason in `reason_detail`, when evidence is missing: `no-descriptor`, `no-matching-descriptor`, `descriptor-incomplete` (no tool, auth reference, parameter schema, operation or required check), `descriptor-invalid` (write mode, unknown tool or permission, credential, unknown field), `conflicting-descriptors`, `source-unregistered`, `source-mismatch`, `source-unpinned`, `descriptor-too-large`, `path-collision`, `existing-layout`. It never invents a tool, a policy reference, a permission or a parameter. The model path is the same: a proposed page is accepted only when every normative value is inside a verified authoritative quote of a cited claim, whatever the model says.
 
-## For KF-33 and KF-34
+## For knowledge lifecycle and section retrieval
 
 - `dataaccess.Contract`, `View`, `Report`, `Finding`, `Policy`, `Registry` and `Validator` are the typed surface. `dataaccess.FromConcept(okf.Concept)` and `CheckBundle(bundle, registry, policy)` read and validate a bundle. `CheckConcept` does one concept.
 - `index.Hit.DataAccess` and `index.Item.DataAccess` (`*dataaccess.View`) are the retrieval surface. The raw form is `knowledge_items.metadata->'data_access'`, with `data_access_expires_at` beside it.
@@ -131,14 +131,14 @@ It abstains, with the reason in `reason_detail`, when evidence is missing: `no-d
 ## Limits
 
 - `kfactory validate` does not consult the registry. Source checks run at publication (`publication.Service`) only.
-- The registry decision is the source-level KF-31 decision. A contract is "approved" when its sources are shareable now and a human merged it. Classification by path (`contract` or `policy`) is checked for machine proposals by the evidence gate, not for a human pull request.
+- The registry decision is the source-level source connectors decision. A contract is "approved" when its sources are shareable now and a human merged it. Classification by path (`contract` or `policy`) is checked for machine proposals by the evidence gate, not for a human pull request.
 - A contract describes one operation. Parameter schemas are a subset. Pagination, streaming and result shape are described by `validation.checks` names only.
 - A page holds exactly one contract.
-- The synthesizer runs only when no configured extractor already proposed an edit for the gap, and only when at least one extractor is configured (`curation.rules` or `curation.extractors`), as before KF-32.
+- The synthesizer runs only when no configured extractor already proposed an edit for the gap, and only when at least one extractor is configured (`curation.rules` or `curation.extractors`), as before data-access contracts.
 - Evidence read back for an attempt now carries its `source_id` (`internal/investigation/evidence.go`): the synthesizer needs it to tie a descriptor to a registered source.
 - The prompt of the model curator does not teach the contract format. A model proposal that does not fit is refused with the violation code.
 - Updating an existing page keeps each source entry's `id`, `resource` and `title` only.
 
-KF-33: a data-access page is critical guidance. Its review date is also the review date the scheduler reads, and the page may carry the `x-akf-*` lifecycle fields. See [Knowledge lifecycle](knowledge-lifecycle.md).
+Knowledge lifecycle: a data-access page is critical guidance. Its review date is also the review date the scheduler reads, and the page may carry the `x-akf-*` lifecycle fields. See [Knowledge lifecycle](knowledge-lifecycle.md).
 
-KF-34: a contract is also returned by `knowledge.context` as a section item with its typed `data_access` field and `limitations`, under the same read-time checks and the same "describes access, grants none" notice. The limitations are priced into the context budget with the item, so a contract is never returned without them. See [Retrieval](retrieval.md).
+Section retrieval: a contract is also returned by `knowledge.context` as a section item with its typed `data_access` field and `limitations`, under the same read-time checks and the same "describes access, grants none" notice. The limitations are priced into the context budget with the item, so a contract is never returned without them. See [Retrieval](retrieval.md).

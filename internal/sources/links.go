@@ -45,7 +45,7 @@ func BuildLinksTx(ctx context.Context, tx pgx.Tx, workspace, releaseID, itemSHA,
 	type item struct {
 		uri       string
 		resources []string
-		// A data-access contract also names a registered connection (KF-32).
+		// A data-access contract also names a registered connection (data-access contracts).
 		connection, resource string
 	}
 	var items []item

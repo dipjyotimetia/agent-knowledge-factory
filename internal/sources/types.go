@@ -1,5 +1,5 @@
 // Package sources is the source registry and the single permission state that
-// indexing, serving, evaluation and rollback consult (KF-31). It stores
+// indexing, serving, evaluation and rollback consult (source connectors). It stores
 // provider-neutral snapshots, changes and checkpoints, keeps reverse links
 // from published knowledge to the exact sources behind it, and withdraws
 // knowledge when a source stops being shareable.

@@ -6,7 +6,7 @@ import (
 	"regexp"
 )
 
-// ExecutionReplay configures agent execution replay (KF-35). It is off unless
+// ExecutionReplay configures agent execution replay. It is off unless
 // enabled. When enabled it is part of the release gate: a candidate is replayed
 // against the pinned baseline with the dataset and runner named here, and a
 // regression, a forbidden action or a trial that could not be judged rejects
