@@ -123,6 +123,23 @@ func (db *DB) CheckUnprivileged(ctx context.Context) error {
 	return nil
 }
 
+// ErrSchemaMissing means the factory schema has not been installed in this
+// database: kfactory init (or an installer-role migration) has not run.
+var ErrSchemaMissing = errors.New("the factory schema is not installed; run kfactory init with AKF_INSTALLER_DATABASE_URL first")
+
+// RequireSchema fails with ErrSchemaMissing when the factory tables do not
+// exist. It needs no privilege on them, so the app role can call it.
+func (db *DB) RequireSchema(ctx context.Context) error {
+	var present bool
+	if err := db.pool.QueryRow(ctx, `SELECT to_regclass('public.workspaces') IS NOT NULL`).Scan(&present); err != nil {
+		return fmt.Errorf("schema check: %w", err)
+	}
+	if !present {
+		return ErrSchemaMissing
+	}
+	return nil
+}
+
 type transactionFenceKey struct{}
 
 type authzTagsKey struct{}

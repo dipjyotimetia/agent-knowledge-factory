@@ -22,6 +22,7 @@
     "category": {
       "type": "string",
       "enum": [
+        "missing-knowledge",
         "missing-procedure",
         "stale-instruction",
         "bad-data-access",

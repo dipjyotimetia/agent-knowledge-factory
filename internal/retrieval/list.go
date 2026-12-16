@@ -8,7 +8,7 @@ import (
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/index"
 )
 
-// ListRequest is the knowledge.list input. It names what kind of item to list
+// ListRequest is the knowledge_list input. It names what kind of item to list
 // and where a page starts, never a workspace, release, revision or candidate:
 // a list reads the active release of the caller's workspace only.
 type ListRequest struct {
@@ -28,9 +28,11 @@ type ListResponse struct {
 	ReleaseSessionID string      `json:"release_session_id"`
 	Items            []index.Hit `json:"items"`
 	NextCursor       string      `json:"next_cursor,omitempty"`
+	// Warnings carries no-active-release when nothing is published yet.
+	Warnings []string `json:"warnings,omitempty"`
 }
 
-// List is knowledge.list: metadata of the approved items of the active
+// List is knowledge_list: metadata of the approved items of the active
 // release, through the same visibility statement as every other public read.
 func (p *Public) List(ctx context.Context, workspace string, req ListRequest) (ListResponse, error) {
 	page, err := p.svc.Published().List(ctx, workspace, req.Type, req.Cursor, req.Limit)
@@ -40,6 +42,10 @@ func (p *Public) List(ctx context.Context, workspace string, req ListRequest) (L
 	if err != nil {
 		return ListResponse{}, fmt.Errorf("list knowledge: %w", err)
 	}
-	return ListResponse{ReleaseSHA: page.Release.SHA, ReleaseID: page.Release.ID, ReleaseSessionID: page.Release.SessionID,
-		Items: page.Items, NextCursor: page.NextCursor}, nil
+	resp := ListResponse{ReleaseSHA: page.Release.SHA, ReleaseID: page.Release.ID, ReleaseSessionID: page.Release.SessionID,
+		Items: page.Items, NextCursor: page.NextCursor}
+	if resp.ReleaseSHA == "" {
+		resp.Warnings = []string{WarningNoRelease}
+	}
+	return resp, nil
 }

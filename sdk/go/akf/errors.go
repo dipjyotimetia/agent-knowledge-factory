@@ -198,6 +198,19 @@ func parseToolError(op, text string) *Error {
 	default:
 		if code, rest, ok := strings.Cut(text, ": "); ok && isCode(code) {
 			e.Code, e.Message = code, rest
+			if code == "invalid_request" {
+				// "...: field=<name> reason=<reason>", built from the tool's
+				// input schema; the server never puts a sent value there.
+				for kv := range strings.FieldsSeq(rest) {
+					k, v, _ := strings.Cut(kv, "=")
+					switch {
+					case k == "field" && isField(v):
+						e.Field = v
+					case k == "reason" && isCode(v):
+						e.Reason = v
+					}
+				}
+			}
 			if code == "investigation_unavailable" {
 				// "gap <id> was recorded ..."
 				if id, _, ok := strings.Cut(strings.TrimPrefix(rest, "gap "), " "); ok && strings.HasPrefix(rest, "gap ") && isField(id) {

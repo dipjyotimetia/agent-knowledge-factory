@@ -126,7 +126,7 @@ func tree() map[string]string {
 func Test34FMCPSearchShape(t *testing.T) {
 	r := newRetrievalRig(t, retrieval.ModeLexical)
 	r.reindex("a1", tree())
-	got, _, err := r.call("knowledge.search", map[string]any{"query": "retail daily limit", "type": "concept", "limit": 5})
+	got, _, err := r.call("knowledge_search", map[string]any{"query": "retail daily limit", "type": "concept", "limit": 5})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -149,7 +149,7 @@ func Test34FMCPSearchShape(t *testing.T) {
 		t.Fatalf("lexical mode invented a section: %v", first)
 	}
 	for _, rev := range []string{"a1", "not-active"} {
-		if _, res, err := r.call("knowledge.search", map[string]any{"query": "retail", "revision": rev}); err == nil && !res.IsError {
+		if _, res, err := r.call("knowledge_search", map[string]any{"query": "retail", "revision": rev}); err == nil && !res.IsError {
 			t.Fatalf("search accepted revision %q", rev)
 		}
 	}
@@ -162,14 +162,14 @@ func Test34FMCPFiltersAndContext(t *testing.T) {
 	files := tree()
 	files["query.md"] = "---\ntype: DataAccess\ntitle: Query payments\ndescription: How to read payment rows.\nstatus: stable\nsources:\n  - id: s\n    resource: https://github.com/acme/c/blob/8e6680d683ac728f0f089bd60e4a96576ab4ed45/c.avsc\ndata_access:\n  schema_version: 1\n  id: payment-rows\n  domain: payments\n  owner: payments-platform\n  provider: kafka\n  source_ref: {connection_id: c, resource_id: payments}\n  access:\n    tool: kafka.consume\n    mode: read-only\n    auth_ref: payments-read\n    required_permissions: [topic-read]\n    parameter_schema: {type: object, properties: {id: {type: string}}, required: [id], additionalProperties: false}\n  freshness: {strategy: query-at-runtime}\n  validation: {contract_ref: c.avsc, revision: 8e6680d683ac728f0f089bd60e4a96576ab4ed45, checks: [schema-match]}\n  scope: workspace\n  classification: workspace-shareable\n  sources: [s]\n  last_reviewed: 2026-11-24\n  review_due: 2036-11-24\n---\n\n# Query\n\nQuery the pinned payment source for rows.\n"
 	r.reindex("b1", files)
-	out, _, err := r.call("knowledge.search", map[string]any{"query": "payment rows query", "type": "data-access"})
+	out, _, err := r.call("knowledge_search", map[string]any{"query": "payment rows query", "type": "data-access"})
 	if err != nil || len(resultURIs(out)) != 1 || resultURIs(out)[0] != "kb://r/query" {
 		t.Fatalf("data-access filter: %v %v", out, err)
 	}
 	if hit := out["results"].([]any)[0].(map[string]any); hit["data_access"] == nil || hit["section_id"] == nil {
 		t.Fatalf("typed contract or section missing: %v", hit)
 	}
-	out, _, err = r.call("knowledge.search", map[string]any{"query": "daily limit retry amount", "domain": "payments"})
+	out, _, err = r.call("knowledge_search", map[string]any{"query": "daily limit retry amount", "domain": "payments"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -178,7 +178,7 @@ func Test34FMCPFiltersAndContext(t *testing.T) {
 			t.Fatalf("the events item answered a payments query: %v", resultURIs(out))
 		}
 	}
-	bundle, _, err := r.call("knowledge.context", map[string]any{"query": "money.amount", "token_budget": 1000})
+	bundle, _, err := r.call("knowledge_context", map[string]any{"query": "money.amount", "token_budget": 1000})
 	if err != nil || bundle["status"] != "ok" || bundle["untrusted_content"] != true {
 		t.Fatalf("context: %v %v", bundle, err)
 	}
@@ -197,7 +197,7 @@ func Test34FMCPFiltersAndContext(t *testing.T) {
 	if used := bundle["budget_used"].(float64); used > 1000 {
 		t.Fatalf("budget %v", used)
 	}
-	none, _, err := r.call("knowledge.context", map[string]any{"query": "kubernetes pod autoscaling"})
+	none, _, err := r.call("knowledge_context", map[string]any{"query": "kubernetes pod autoscaling"})
 	if err != nil || none["status"] != "no_answer" || len(none["items"].([]any)) != 0 {
 		t.Fatalf("no-answer: %v %v", none, err)
 	}
@@ -206,7 +206,7 @@ func Test34FMCPFiltersAndContext(t *testing.T) {
 		{"query": "x1", "type": "script"}, {"query": "x1", "domain": "No Way"}, {"query": "x1", "task_kind": "run"},
 		{"query": "x1", "release_session_id": "'; drop"}, {"query": "x1", "token_budget": 5},
 	} {
-		_, res, err := r.call("knowledge.context", args)
+		_, res, err := r.call("knowledge_context", args)
 		if err == nil && (res == nil || !res.IsError) {
 			t.Fatalf("accepted %v", args)
 		}
@@ -222,18 +222,18 @@ func Test34FMCPFiltersAndContext(t *testing.T) {
 func Test34BMCPStaleSessionFailsWithRevisionChanged(t *testing.T) {
 	r := newRetrievalRig(t, retrieval.ModeSections)
 	r.reindex("c1", tree())
-	first, _, err := r.call("knowledge.context", map[string]any{"query": "money.amount"})
+	first, _, err := r.call("knowledge_context", map[string]any{"query": "money.amount"})
 	if err != nil {
 		t.Fatal(err)
 	}
 	session := first["release_session_id"].(string)
-	if _, _, err := r.call("knowledge.search", map[string]any{"query": "money.amount", "release_session_id": session}); err != nil {
+	if _, _, err := r.call("knowledge_search", map[string]any{"query": "money.amount", "release_session_id": session}); err != nil {
 		t.Fatalf("a current session was refused: %v", err)
 	}
 	changed := tree()
 	changed["fields.md"] = strings.ReplaceAll(changed["fields.md"], "decimal text", "a string")
 	r.reindex("c2", changed)
-	for _, tool := range []string{"knowledge.search", "knowledge.context"} {
+	for _, tool := range []string{"knowledge_search", "knowledge_context"} {
 		_, res, err := r.call(tool, map[string]any{"query": "money.amount", "release_session_id": session})
 		if err == nil && (res == nil || !res.IsError) {
 			t.Fatalf("%s answered a session of an earlier release", tool)
@@ -242,7 +242,7 @@ func Test34BMCPStaleSessionFailsWithRevisionChanged(t *testing.T) {
 			t.Fatalf("%s: %s", tool, contentText(t, res))
 		}
 	}
-	fresh, _, err := r.call("knowledge.context", map[string]any{"query": "money.amount"})
+	fresh, _, err := r.call("knowledge_context", map[string]any{"query": "money.amount"})
 	if err != nil || fresh["release_sha"] != "c2" || !strings.Contains(jsonOf(fresh), "a string") {
 		t.Fatalf("restart: %v %v", fresh, err)
 	}
@@ -261,8 +261,8 @@ func Test34BMCPContextTakesNoRevisionOrCandidate(t *testing.T) {
 	for _, extra := range []map[string]any{{"revision": "d1"}, {"candidate_id": uuid.NewString()}, {"release_id": uuid.NewString()}, {"workspace_id": "other-workspace"}} {
 		args := map[string]any{"query": "money.amount"}
 		maps.Copy(args, extra)
-		if _, res, err := r.call("knowledge.context", args); err == nil && (res == nil || !res.IsError) {
-			t.Fatalf("knowledge.context accepted %v", extra)
+		if _, res, err := r.call("knowledge_context", args); err == nil && (res == nil || !res.IsError) {
+			t.Fatalf("knowledge_context accepted %v", extra)
 		}
 	}
 	listed, err := r.session.ListTools(context.Background(), nil)
@@ -270,7 +270,7 @@ func Test34BMCPContextTakesNoRevisionOrCandidate(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, tool := range listed.Tools {
-		if tool.Name != "knowledge.context" {
+		if tool.Name != "knowledge_context" {
 			continue
 		}
 		var schema struct {
@@ -289,7 +289,7 @@ func Test34BMCPContextTakesNoRevisionOrCandidate(t *testing.T) {
 	}
 }
 
-// ADR 0025: knowledge.context sends the standard work skill first only when
+// ADR 0025: knowledge_context sends the standard work skill first only when
 // asked, with reason standard and the same untrusted marker as every item.
 func TestMCPContextIncludesStandardWorkOnRequest(t *testing.T) {
 	cfg := retrieval.DefaultConfig()
@@ -299,7 +299,7 @@ func TestMCPContextIncludesStandardWorkOnRequest(t *testing.T) {
 	files := tree()
 	files["skills/standard-work/SKILL.md"] = "---\nname: standard-work\ndescription: Rules every agent follows.\nlicense: Apache-2.0\n---\n\n# Rules\n\n- Cite the release of every answer.\n- Never print a credential.\n"
 	r.reindex("s1", files)
-	plain, _, err := r.call("knowledge.context", map[string]any{"query": "money.amount"})
+	plain, _, err := r.call("knowledge_context", map[string]any{"query": "money.amount"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -308,7 +308,7 @@ func TestMCPContextIncludesStandardWorkOnRequest(t *testing.T) {
 			t.Fatal("standard work sent without being asked for")
 		}
 	}
-	got, _, err := r.call("knowledge.context", map[string]any{"query": "money.amount", "include_standard_work": true})
+	got, _, err := r.call("knowledge_context", map[string]any{"query": "money.amount", "include_standard_work": true})
 	if err != nil || got["untrusted_content"] != true || got["notice"] != retrieval.ContextNotice {
 		t.Fatalf("context: %v %v", got, err)
 	}

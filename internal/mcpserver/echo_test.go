@@ -66,7 +66,7 @@ func exchange(t *testing.T, conn mcp.Connection, id int64, method, params string
 // stdio transport rewrites the library's answer.
 func TestUndecodableParamsAreNeverEchoed(t *testing.T) {
 	bodies := map[string]string{
-		"tools/call":     `{"name":"knowledge.list","_meta":"` + echoSecret + `"}`,
+		"tools/call":     `{"name":"knowledge_list","_meta":"` + echoSecret + `"}`,
 		"resources/read": `{"uri":["` + echoSecret + `"]}`,
 	}
 	conn := rawStdio(t)
@@ -88,7 +88,7 @@ func TestUndecodableParamsAreNeverEchoed(t *testing.T) {
 		}
 	}
 	// A well-formed call still goes through the pre-check.
-	if resp, raw := r.do(r.req(http.MethodPost, good, rpc(2, "tools/call", `{"name":"knowledge.list","arguments":{},"_meta":{"k":"v"}}`))); resp.StatusCode != http.StatusOK {
+	if resp, raw := r.do(r.req(http.MethodPost, good, rpc(2, "tools/call", `{"name":"knowledge_list","arguments":{},"_meta":{"k":"v"}}`))); resp.StatusCode != http.StatusOK {
 		t.Fatalf("remote well-formed call: %d %s", resp.StatusCode, raw)
 	}
 }
@@ -99,16 +99,16 @@ func TestTypedDecodeFailuresAreNeverEchoed(t *testing.T) {
 	r := newRig(t, nil)
 	sessions := map[string]*mcp.ClientSession{"stdio": stdioSession(t, nil), "remote": r.connect(r.token("agent-a"))}
 	for name, s := range sessions {
-		for tool, field := range map[string]string{"knowledge.list": "limit", "knowledge.search": "limit", "knowledge.context": "token_budget", "knowledge.list_gaps": "limit"} {
+		for tool, field := range map[string]string{"knowledge_list": "limit", "knowledge_search": "limit", "knowledge_context": "token_budget", "knowledge_list_gaps": "limit"} {
 			args := map[string]any{field: json.Number("99999999999999999999123456")}
-			if tool != "knowledge.list" && tool != "knowledge.list_gaps" {
+			if tool != "knowledge_list" && tool != "knowledge_list_gaps" {
 				args["query"] = "q"
 			}
 			res, err := callTool(t, s, tool, args)
 			if err != nil || !res.IsError {
 				t.Fatalf("%s %s: %v %+v", name, tool, err, res)
 			}
-			if text := toolText(t, res); text != "invalid_request: the arguments do not match the tool's input schema" {
+			if text := toolText(t, res); text != "invalid_request: the arguments do not match the tool's input schema: field="+field+" reason=wrong_type want=integer" {
 				t.Fatalf("%s %s: %q", name, tool, text)
 			}
 		}
@@ -148,9 +148,11 @@ func TestUnknownToolAndResourceAreNeverEchoed(t *testing.T) {
 				t.Fatalf("%s read %.40s: %v", name, uri, err)
 			}
 		}
-		_, err = s.CallTool(context.Background(), &mcp.CallToolParams{Name: "knowledge.get", Arguments: map[string]any{"uri": "kb://bank/" + echoSecret}})
-		if !errors.As(err, &rpc) || len(rpc.Data) != 0 || strings.Contains(rpc.Message, "AKIA") {
-			t.Fatalf("%s knowledge.get: %v", name, err)
+		// knowledge_get answers a missing item as a coded tool error, like every
+		// other tool, without the URI.
+		res, err := s.CallTool(context.Background(), &mcp.CallToolParams{Name: "knowledge_get", Arguments: map[string]any{"uri": "kb://bank/" + echoSecret}})
+		if err != nil || !res.IsError || strings.Contains(toolText(t, res), "AKIA") || !strings.HasPrefix(toolText(t, res), "not_found: ") {
+			t.Fatalf("%s knowledge_get: %v %+v", name, err, res)
 		}
 	}
 }
@@ -203,7 +205,7 @@ func TestTransportProbesAreNeverEchoed(t *testing.T) {
 	probe("standard headers", req, http.StatusOK)
 	for _, key := range []string{"io.modelcontextprotocol/protocolVersion", "io.modelcontextprotocol/PROTOCOLVERSION", "io.modelcontextprotocol/clientInfo"} {
 		for _, method := range []string{"tools/call", "notifications/initialized", "ping"} {
-			params := `{"name":"knowledge.search","arguments":{"query":"alpha"},"_meta":{"` + key + `":"` + echoSecret + `"}}`
+			params := `{"name":"knowledge_search","arguments":{"query":"alpha"},"_meta":{"` + key + `":"` + echoSecret + `"}}`
 			if method != "tools/call" {
 				params = `{"_meta":{"` + key + `":"` + echoSecret + `"}}`
 			}

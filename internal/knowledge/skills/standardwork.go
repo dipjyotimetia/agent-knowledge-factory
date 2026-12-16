@@ -10,7 +10,7 @@ import (
 
 // StandardWorkName is the name, and directory, of the workspace's standard
 // work skill (ADR 0025): skills/standard-work/SKILL.md, a short list of rules
-// every agent of the workspace may load with knowledge.context. It is still a
+// every agent of the workspace may load with knowledge_context. It is still a
 // skill: human-signed, never auto-merged (ADR 0009), and served as untrusted
 // reference data like any other item.
 const StandardWorkName = "standard-work"

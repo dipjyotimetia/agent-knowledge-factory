@@ -60,6 +60,7 @@ func buildRemoteMCP(ctx context.Context, log *slog.Logger, cfg config.Config, in
 			Issuer: h.Auth.Issuer, Audience: h.AudienceValue(), JWKSURL: h.Auth.JWKSURL, Algorithms: h.Auth.OAuthAlgorithms(),
 			ClockSkew: h.Auth.Skew(), Principals: h.Auth.Principals, AllowInsecureHTTP: cfg.Dev,
 			GroupClaims: h.Auth.Claims(), GroupTags: config.TagMap(h.Auth.GroupTags),
+			GroupRoles: h.Auth.AgentRoleMap(), GroupWorkspace: cfg.Workspace.ID,
 		})
 		if err != nil {
 			return nil, err
@@ -81,7 +82,7 @@ func buildRemoteMCP(ctx context.Context, log *slog.Logger, cfg config.Config, in
 	}
 	server := mcpserver.NewRemote(mcpserver.RemoteDeps{
 		Reader: in.Reader, Retrieval: in.Retrieval, Gaps: in.Gaps, Experience: in.Experience,
-		Start: in.Start, StartWorkspace: cfg.Workspace.ID, RetrievalOnly: cfg.RetrievalOnly(), Logger: log,
+		Start: in.Start, StartWorkspace: cfg.Workspace.ID, RetrievalOnly: cfg.RetrievalOnly(), NoCurator: cfg.Workspace.Local(), Logger: log,
 	})
 	remote, err := mcpserver.NewRemoteHandler(mcpserver.RemoteOptions{
 		Server: server, Config: h, Dev: cfg.Dev, Verifier: verifier, Ready: ready, Logger: log,

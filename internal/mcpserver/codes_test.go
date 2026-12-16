@@ -52,7 +52,7 @@ func TestToolErrorsCarryStableCodes(t *testing.T) {
 
 	long := validReport("long")
 	long["summary"] = strings.Repeat("Z", 501)
-	res, err := callTool(t, s, "knowledge.report_gap", long)
+	res, err := callTool(t, s, "knowledge_report_gap", long)
 	if err != nil || !res.IsError {
 		t.Fatalf("too long: %v %v", err, res)
 	}
@@ -62,11 +62,11 @@ func TestToolErrorsCarryStableCodes(t *testing.T) {
 
 	bad := validReport("bad-cat")
 	bad["category"] = "no-such-category"
-	if res, err := callTool(t, s, "knowledge.report_gap", bad); err == nil && !res.IsError {
+	if res, err := callTool(t, s, "knowledge_report_gap", bad); err == nil && !res.IsError {
 		t.Fatal("an unknown category was accepted")
 	}
 
-	res, err = callTool(t, s, "knowledge.report_gap", validReport("stored"))
+	res, err = callTool(t, s, "knowledge_report_gap", validReport("stored"))
 	if err != nil || !res.IsError {
 		t.Fatalf("start failure: %v %v", err, res)
 	}
@@ -75,7 +75,7 @@ func TestToolErrorsCarryStableCodes(t *testing.T) {
 	if !strings.HasPrefix(text, "investigation_unavailable: gap ") || uuid.Validate(id) != nil || strings.Contains(text, "temporal") {
 		t.Fatalf("start failure text = %q", text)
 	}
-	status, err := callTool(t, s, "knowledge.get_gap_status", map[string]any{"gap_id": id})
+	status, err := callTool(t, s, "knowledge_get_gap_status", map[string]any{"gap_id": id})
 	if err != nil || status.IsError {
 		t.Fatalf("the named gap is not readable: %v %v", err, status)
 	}
@@ -85,7 +85,7 @@ func TestToolErrorsCarryStableCodes(t *testing.T) {
 	}
 
 	for _, gid := range []string{"not-a-uuid", "1", uuid.NewString() + "x"} {
-		res, err := callTool(t, s, "knowledge.get_gap_status", map[string]any{"gap_id": gid})
+		res, err := callTool(t, s, "knowledge_get_gap_status", map[string]any{"gap_id": gid})
 		if err != nil || !res.IsError || toolText(t, res) != "not_found: gap not found" {
 			t.Fatalf("malformed %q: %v %v", gid, err, res)
 		}
@@ -102,7 +102,7 @@ func TestReportGapSchemaNamesTheEnums(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, tool := range listed.Tools {
-		if tool.Name != "knowledge.report_gap" {
+		if tool.Name != "knowledge_report_gap" {
 			continue
 		}
 		props := tool.InputSchema.(map[string]any)["properties"].(map[string]any)
@@ -132,14 +132,15 @@ func TestSchemaRejectionsNeverEchoInput(t *testing.T) {
 		} {
 			rep := validReport(name + "-" + field)
 			rep[field] = secret
-			res, err := callTool(t, s, "knowledge.report_gap", rep)
-			if err != nil || !res.IsError || toolText(t, res) != want {
+			res, err := callTool(t, s, "knowledge_report_gap", rep)
+			// The allowed values follow: constants, never the sent value.
+			if text := toolText(t, res); err != nil || !res.IsError || !strings.HasPrefix(text, want+" allowed=") || strings.Contains(text, "AKIA") {
 				t.Fatalf("%s %s: %v %q", name, field, err, toolText(t, res))
 			}
 		}
 		empty := validReport(name + "-empty-severity")
 		empty["severity"] = ""
-		if res, err := callTool(t, s, "knowledge.report_gap", empty); err != nil || res.IsError {
+		if res, err := callTool(t, s, "knowledge_report_gap", empty); err != nil || res.IsError {
 			t.Fatalf("%s: an empty severity was refused: %v %v", name, err, res)
 		}
 		wrongType := validReport(name + "-type")
@@ -147,11 +148,12 @@ func TestSchemaRejectionsNeverEchoInput(t *testing.T) {
 		extra := validReport(name + "-extra")
 		extra[secret] = secret
 		for _, args := range []map[string]any{wrongType, extra} {
-			res, err := callTool(t, s, "knowledge.report_gap", args)
+			res, err := callTool(t, s, "knowledge_report_gap", args)
 			if err != nil || !res.IsError {
 				t.Fatalf("%s: a schema violation was accepted: %v", name, err)
 			}
-			if text := toolText(t, res); strings.Contains(text, "AKIA") || text != "invalid_request: the arguments do not match the tool's input schema" {
+			// The hint names a declared field or none, never a sent name or value.
+			if text := toolText(t, res); strings.Contains(text, "AKIA") || !strings.HasPrefix(text, "invalid_request: the arguments do not match the tool's input schema") {
 				t.Fatalf("%s: schema error text = %q", name, text)
 			}
 		}
@@ -159,7 +161,7 @@ func TestSchemaRejectionsNeverEchoInput(t *testing.T) {
 }
 
 // A resource read is knowledge text: it carries the same untrusted marker as
-// knowledge.get, in the content's _meta.
+// knowledge_get, in the content's _meta.
 func TestResourceReadIsMarkedUntrusted(t *testing.T) {
 	s := stdioSession(t, nil)
 	res, err := s.ReadResource(context.Background(), &mcp.ReadResourceParams{URI: "kb://banking/events/movement-lifecycle"})
@@ -172,14 +174,14 @@ func TestResourceReadIsMarkedUntrusted(t *testing.T) {
 	}
 }
 
-// knowledge.list and knowledge.list_gaps page over the real services; the
+// knowledge_list and knowledge_list_gaps page over the real services; the
 // list carries the untrusted marker and an agent lists only its own gaps.
 func TestListToolsOverRealDatabase(t *testing.T) {
 	d := newDBRig(t)
 	d.reindex(d.wsA, "a1b2c3d", dbTree())
 	a, a2 := d.connect(d.token("agent-a")), d.connect(d.token("agent-a2"))
 
-	res, err := callTool(t, a, "knowledge.list", map[string]any{"limit": 1})
+	res, err := callTool(t, a, "knowledge_list", map[string]any{"limit": 1})
 	if err != nil || res.IsError {
 		t.Fatalf("list: %v %v", err, res)
 	}
@@ -191,7 +193,7 @@ func TestListToolsOverRealDatabase(t *testing.T) {
 	if cursor == "" {
 		t.Fatalf("a full page has no cursor: %s", text)
 	}
-	next, err := callTool(t, a, "knowledge.list", map[string]any{"limit": 1, "cursor": cursor})
+	next, err := callTool(t, a, "knowledge_list", map[string]any{"limit": 1, "cursor": cursor})
 	if err != nil || next.IsError || toolText(t, next) == text {
 		t.Fatalf("second page: %v %v", err, next)
 	}
@@ -199,20 +201,20 @@ func TestListToolsOverRealDatabase(t *testing.T) {
 	for _, e := range []string{"g1", "g2"} {
 		rep := validReport("list-" + e)
 		rep["summary"] = "summary " + e
-		if res, err := callTool(t, a, "knowledge.report_gap", rep); err != nil || res.IsError {
+		if res, err := callTool(t, a, "knowledge_report_gap", rep); err != nil || res.IsError {
 			t.Fatalf("report: %v %v", err, res)
 		}
 	}
-	mine, err := callTool(t, a, "knowledge.list_gaps", map[string]any{"limit": 1})
+	mine, err := callTool(t, a, "knowledge_list_gaps", map[string]any{"limit": 1})
 	if err != nil || mine.IsError || structuredString(t, mine, "next_cursor") == "" ||
 		structuredString(t, mine, "notice") != domain.GapNotice {
 		t.Fatalf("list gaps: %v %v", err, mine)
 	}
-	others, err := callTool(t, a2, "knowledge.list_gaps", map[string]any{})
+	others, err := callTool(t, a2, "knowledge_list_gaps", map[string]any{})
 	if err != nil || others.IsError || !strings.Contains(toolText(t, others), `"gaps":[]`) {
 		t.Fatalf("another actor listed gaps: %v %s", err, toolText(t, others))
 	}
-	bad, err := callTool(t, a, "knowledge.list_gaps", map[string]any{"cursor": "junk"})
+	bad, err := callTool(t, a, "knowledge_list_gaps", map[string]any{"cursor": "junk"})
 	if err != nil || !bad.IsError || !strings.HasPrefix(toolText(t, bad), "invalid_request:") {
 		t.Fatalf("bad cursor: %v %v", err, bad)
 	}
@@ -224,10 +226,10 @@ func TestToolCallsSpendTheSharedActorBudget(t *testing.T) {
 	shared := ratelimit.NewLimiter(1, nil)
 	r := newRig(t, func(_ *config.MCPHTTP, o *mcpserver.RemoteOptions) { o.SharedLimit = shared })
 	s := r.connect(r.token("agent-a"))
-	if res, err := callTool(t, s, "knowledge.search", map[string]any{"query": "alpha"}); err != nil || res.IsError {
+	if res, err := callTool(t, s, "knowledge_search", map[string]any{"query": "alpha"}); err != nil || res.IsError {
 		t.Fatalf("first call: %v %v", err, res)
 	}
-	if res, err := callTool(t, s, "knowledge.search", map[string]any{"query": "alpha"}); err == nil && !res.IsError {
+	if res, err := callTool(t, s, "knowledge_search", map[string]any{"query": "alpha"}); err == nil && !res.IsError {
 		t.Fatal("the shared budget was not spent")
 	}
 	// The same key the control API uses: workspace/actor.

@@ -191,9 +191,9 @@ func Test24HTTPAndMCPUseTheActiveRelease(t *testing.T) {
 	}
 	defer session.Close()
 	for _, revision := range []string{legacy, staged, "candidate:" + candidate} {
-		got, err := session.CallTool(ctx, &mcp.CallToolParams{Name: "knowledge.get", Arguments: map[string]any{"uri": uri, "revision": revision}})
+		got, err := session.CallTool(ctx, &mcp.CallToolParams{Name: "knowledge_get", Arguments: map[string]any{"uri": uri, "revision": revision}})
 		if err == nil && (got == nil || !got.IsError) {
-			t.Error("MCP knowledge.get read an inactive revision")
+			t.Error("MCP knowledge_get read an inactive revision")
 		}
 	}
 	for _, resource := range []string{"kb://scope/hidden", uri + "?revision=" + staged} {
@@ -211,7 +211,7 @@ func Test24HTTPAndMCPUseTheActiveRelease(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, ref := range []string{link, "../../hidden.md", "file:///private/trace.json", "https://example.test/trace", "trace:%2e%2e"} {
-		got, err := session.CallTool(ctx, &mcp.CallToolParams{Name: "knowledge.report_gap", Arguments: map[string]any{
+		got, err := session.CallTool(ctx, &mcp.CallToolParams{Name: "knowledge_report_gap", Arguments: map[string]any{
 			"workspace_id": workspace, "agent_run_id": "run", "task_kind": "test", "category": "missing-procedure",
 			"summary": "missing", "observed": "a", "expected": "b", "client_event_id": "path", "trace_ref": ref,
 		}})

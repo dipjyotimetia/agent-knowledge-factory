@@ -14,6 +14,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
 	"regexp"
 	"strconv"
 	"strings"
@@ -1269,6 +1270,7 @@ func Load(path string, lookup Lookup) (Config, error) {
 		Review:               file.Review,
 		Notifications:        file.Notifications,
 	}
+	cfg.resolveFilePaths(path)
 	if err := cfg.MCP.HTTP.Validate(cfg.Dev, cfg.Workspace.ID); err != nil {
 		return Config{}, err
 	}
@@ -1365,7 +1367,11 @@ func Load(path string, lookup Lookup) (Config, error) {
 	if err := sameWorkspace(workspace.ID, tokens); err != nil {
 		return Config{}, err
 	}
-	if err := cfg.Identity.checkGroupActorNamespace(tokens, cfg.MCP.HTTP.Auth.Principals, cfg.Stdio.ActorID, cfg.Traces.OperatorActorID); err != nil {
+	var groupAgents []string
+	if cfg.MCP.HTTP.Enabled {
+		groupAgents = cfg.MCP.HTTP.Auth.GroupAgents
+	}
+	if err := cfg.Identity.checkGroupActorNamespace(tokens, cfg.MCP.HTTP.Auth.Principals, cfg.Stdio.ActorID, cfg.Traces.OperatorActorID, groupAgents...); err != nil {
 		return Config{}, err
 	}
 	cfg.Tokens = tokens
@@ -1563,4 +1569,33 @@ func (c Config) validateOperator() error {
 		}
 	}
 	return c.Identity.checkOperator(id)
+}
+
+// resolveFilePaths makes the relative file paths of a config file work from
+// any working directory. A path that exists as written (relative to the
+// working directory, as before) is kept; otherwise a relative path that
+// exists next to the config file is used. A path found in neither place is
+// left unchanged, so the error that follows names what was written.
+func (c *Config) resolveFilePaths(configPath string) {
+	if configPath == "" {
+		return
+	}
+	dir := filepath.Dir(configPath)
+	for _, p := range []*string{&c.Curation.CasesPath, &c.Curation.RetrievalCasesPath, &c.ExecutionReplay.Dataset, &c.Workspace.KnowledgeDir} {
+		*p = besideConfig(*p, dir)
+	}
+}
+
+func besideConfig(path, dir string) string {
+	if path == "" || filepath.IsAbs(path) {
+		return path
+	}
+	if _, err := os.Stat(path); err == nil {
+		return path
+	}
+	candidate := filepath.Join(dir, path)
+	if _, err := os.Stat(candidate); err == nil {
+		return candidate
+	}
+	return path
 }

@@ -8,6 +8,13 @@ Read **Changed** before upgrading a pre-release installation: several changes re
 
 ### Added
 
+- Agent and newcomer experience ([ADR 0028](docs/adr/0028-agent-and-newcomer-experience.md)): the MCP server sends usage instructions on initialize, annotates read tools as read-only and the gap and feedback tools as recording only, and returns read results as compact text with the full JSON in `structuredContent`. Snippets in the text sit in a hash-delimited untrusted block.
+- `examples/local/config.yaml`: a minimal local-mode configuration that the [getting started](docs/getting-started.md) guide copies. The guide now explains why each stable page must cite a pinned `contract` or `policy` source.
+- Gap category `missing-knowledge` for a question the knowledge base has nothing on. Gap receipts (HTTP and MCP) carry `investigation` (`queued` or `not_run`) and a `note`; a local-mode deployment answers `not_run`, so an agent is not told a fix is coming.
+- `mcp.http.auth.group_agents`: admit any verified subject in one of these IdP groups as an agent of the workspace (actor `oidc-<subject>`), instead of listing each subject under `principals`. The [remote MCP runbook](docs/runbooks/remote-mcp.md) has an example Keycloak recipe, not tested here.
+- `factoryd -http`: with `-mcp`, also serve the HTTP API.
+- Search, context and list answer with the warning `no-active-release` before the first release; `sdk/go/akf` exposes `ListResponse.Warnings`.
+
 - Local mode: `workspace.knowledge_dir` (or `AKF_KNOWLEDGE_DIR`) publishes a folder of Markdown with no GitHub App, no pull requests and no worker. `kfactory index --bootstrap --run` validates it in-process; the release gate, evidence rules and hold are unchanged. See [getting started](docs/getting-started.md) and [ADR 0027](docs/adr/0027-simpler-runtime-for-v0.1.md).
 - `kfactory jobs` lists the worker's batch jobs, their interval, next run, last outcome and current lease.
 - [Getting started](docs/getting-started.md), a [glossary](docs/glossary.md) and a [code of conduct](CODE_OF_CONDUCT.md).
@@ -63,6 +70,15 @@ Read **Changed** before upgrading a pre-release installation: several changes re
 - `curation.model.credential_ref` (default `env:AKF_MODEL_API_KEY`) and `publication.github.private_key_ref` (default `env:GITHUB_APP_PRIVATE_KEY`), both `env:` or `file:`. The worker's curator and the live replay runner read the model key through the same helper. Existing variables keep working unchanged.
 
 ### Changed
+
+- **Breaking:** MCP tool names use underscores: `knowledge_context`, `knowledge_search`, `knowledge_get`, `knowledge_list`, `knowledge_report_gap`, `knowledge_submit_feedback`, `knowledge_get_gap_status`, `knowledge_list_gaps`, `experience_submit_events`, `knowledge_flag`. Dotted names are rejected by several MCP clients. Update client allowlists that name tools.
+- `factoryd -mcp` serves stdio only and binds no port, so several agent sessions can each start one. Add `-http` for the HTTP API; `mcp.http.enabled` requires it. It never migrates without `AKF_INSTALLER_DATABASE_URL`, and stops with `the factory schema is not installed` when `kfactory init` has not run. Compose `factoryd-mcp` runs `-mcp -http`.
+- Over MCP, `knowledge_report_gap` needs only `category`, `summary`, `observed` and `expected`; `agent_run_id`, `task_kind` and a deterministic `client_event_id` are filled in. `knowledge_submit_feedback` takes `uri` (`knowledge_uri` still works) and defaults `revision` to the active release. `knowledge_flag` takes `agent_run_id` and fills `client_event_id`, `sequence` and `occurred_at`. The HTTP API keeps every field required.
+- MCP argument errors name the field and reason (`field=limit reason=wrong_type want=integer`, `allowed=` for enums), never the value. `knowledge_get` on an unknown URI is the tool error `not_found: ...`.
+- `mcp.http.tool_calls_per_minute` defaults to 300 (was 60).
+- Configuration paths (`workspace.knowledge_dir`, `curation.cases`, `curation.retrieval_cases`, `execution_replay.dataset`) that do not exist as written are read next to the configuration file.
+- A rejected `evaluation-suite` names the file and the problem. A GitHub rate-limit error says when to retry and that an anonymous source shares the anonymous limit. `kfactory` prints a usage hint instead of the whole usage on a flag error.
+- The worker's batch jobs run in one loop per job, so a slow job no longer delays the others.
 
 - The curation drain, retention, source sync, learning discovery and re-embedding run in the worker from a lease-fenced `scheduled_jobs` table (`migrations/012_scheduled_jobs.sql`), not as Temporal schedules. Only `InvestigateGapWorkflow` stays on Temporal. After upgrading, delete the old `akf-*-<workspace>` schedules with `temporal schedule delete` ([ADR 0027](docs/adr/0027-simpler-runtime-for-v0.1.md)).
 - PostgreSQL 17, 18 and 19 are supported and tested in CI; the preflight refuses other majors. The 19-only text-search configurations (`esperanto`, `estonian`, `polish`) are refused on 17 and 18.

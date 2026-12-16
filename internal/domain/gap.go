@@ -7,6 +7,9 @@ import (
 
 // Gap categories accepted from agents. The service may reclassify during triage.
 const (
+	// CategoryMissingKnowledge is a fact or concept the agent needed and did
+	// not find.
+	CategoryMissingKnowledge = "missing-knowledge"
 	CategoryMissingProcedure = "missing-procedure"
 	CategoryStaleInstruction = "stale-instruction"
 	CategoryBadDataAccess    = "bad-data-access"
@@ -81,6 +84,25 @@ type Gap struct {
 	Release *GapRelease `json:"release,omitempty"`
 }
 
+// GapReceipt is the answer to a gap report: the stored gap and what happens
+// to it next. Investigation is "queued" when curation was started, or
+// "not_run" when this deployment runs no curator (local mode, ADR 0027).
+type GapReceipt struct {
+	Gap
+	Investigation string `json:"investigation,omitempty"`
+	// Note says in plain words what Investigation means for the reporter.
+	Note string `json:"note,omitempty"`
+}
+
+// Investigation states of a GapReceipt.
+const (
+	InvestigationQueued = "queued"
+	InvestigationNotRun = "not_run"
+)
+
+// NoCuratorNote is the GapReceipt note of a deployment without a curator.
+const NoCuratorNote = "recorded for the operator (kfactory gaps list); this deployment runs no curator, so no fix will be proposed automatically"
+
 // GapPullRequest names a proposal's pull request. Opening one is not
 // publication: only a release publishes knowledge.
 type GapPullRequest struct {
@@ -139,7 +161,7 @@ const (
 
 // GapCategories lists the accepted categories in a stable order.
 func GapCategories() []string {
-	return []string{CategoryMissingProcedure, CategoryStaleInstruction, CategoryBadDataAccess,
+	return []string{CategoryMissingKnowledge, CategoryMissingProcedure, CategoryStaleInstruction, CategoryBadDataAccess,
 		CategoryContradiction, CategoryRetrievalFailure, CategoryExecutionFailure}
 }
 
@@ -202,7 +224,7 @@ func ValidateReport(report GapReport) error {
 	switch report.Category {
 	case "":
 		return reportError("category", ReasonRequired)
-	case CategoryMissingProcedure, CategoryStaleInstruction, CategoryBadDataAccess, CategoryContradiction, CategoryRetrievalFailure, CategoryExecutionFailure:
+	case CategoryMissingKnowledge, CategoryMissingProcedure, CategoryStaleInstruction, CategoryBadDataAccess, CategoryContradiction, CategoryRetrievalFailure, CategoryExecutionFailure:
 	default:
 		return reportError("category", ReasonInvalidValue)
 	}

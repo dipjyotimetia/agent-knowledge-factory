@@ -103,6 +103,14 @@ func openDatabases(ctx context.Context, cfg config.Config, log *slog.Logger, get
 		app.Close()
 		return nil, fmt.Errorf("check api role: %w", err)
 	}
+	if !migrate {
+		// Nothing installed the schema in this process: say what to run
+		// instead of failing later on the first query.
+		if err := app.RequireSchema(ctx); err != nil {
+			app.Close()
+			return nil, err
+		}
+	}
 	if cfg.Database.Preflight {
 		// AKF_DEV does not relax an explicit preflight. With the dev-only
 		// same-URL migration below the schema is not there yet, so that
@@ -151,7 +159,8 @@ func run(ctx context.Context, args []string, getenv func(string) string, stderr 
 	flags := flag.NewFlagSet("factoryd", flag.ContinueOnError)
 	flags.SetOutput(stderr)
 	configPath := flags.String("config", getenv("AKF_CONFIG"), "path to a YAML config file")
-	mcpMode := flags.Bool("mcp", false, "also serve the knowledge MCP server on stdio")
+	mcpMode := flags.Bool("mcp", false, "serve the knowledge MCP server on stdio; the HTTP API is not served unless -http is also set")
+	httpMode := flags.Bool("http", false, "with -mcp, also serve the HTTP API on AKF_HTTP_ADDR")
 	healthcheck := flags.Bool("healthcheck", false, "probe /healthz of the local server and exit 0 if it answers 200 (for container health checks in images without a shell)")
 	if err := flags.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
@@ -175,7 +184,7 @@ func run(ctx context.Context, args []string, getenv func(string) string, stderr 
 	if !levelOK {
 		log.Warn("AKF_LOG_LEVEL is not debug, info, warn or error; logging at info")
 	}
-	if err := serve(ctx, log, getenv, *configPath, *mcpMode); err != nil {
+	if err := serve(ctx, log, getenv, *configPath, *mcpMode, *httpMode); err != nil {
 		logStartError(log, err)
 		return err
 	}
@@ -264,10 +273,19 @@ const otelFlushTimeout = 5 * time.Second
 
 // serve wires and serves factoryd until parent ends or the process is
 // signalled. Every return runs the deferred cleanup.
-func serve(parent context.Context, log *slog.Logger, getenv func(string) string, configPath string, mcpMode bool) error {
+func serve(parent context.Context, log *slog.Logger, getenv func(string) string, configPath string, mcpMode, httpMode bool) error {
 	cfg, err := runtime.LoadConfig(configPath, getenv)
 	if err != nil {
 		return fail("config", err)
+	}
+	if mcpMode && cfg.InstallerDatabaseURL == "" {
+		// An agent client launches the stdio process with the app role only.
+		// It must not try to migrate as that role: kfactory init owns the
+		// schema, and a missing schema is reported as such.
+		cfg.Switches.MigrateOnStart = false
+	}
+	if mcpMode && !httpMode && cfg.MCP.HTTP.Enabled {
+		return fail("config", errors.New("mcp.http.enabled needs the HTTP server: start with -mcp -http, or without -mcp"))
 	}
 	if cfg.Dev {
 		logDevMode(log)
@@ -421,11 +439,15 @@ func serve(parent context.Context, log *slog.Logger, getenv func(string) string,
 		}
 	}
 	// The retrieval profile starts no investigation: intake is refused.
-	if appDB != nil && !cfg.Switches.PauseIntake && !cfg.RetrievalOnly() {
+	// Local mode has no curator (ADR 0027): factory-worker refuses a local
+	// workspace, so a queued investigation would never run. Gaps are still
+	// recorded, and the report says so.
+	if appDB != nil && !cfg.Switches.PauseIntake && !cfg.RetrievalOnly() && !cfg.Workspace.Local() {
 		starter := workflows.AttemptStarter{Store: attempts}
 		startFn = starter.StartInvestigation
 	}
 	deps.StartGap = startFn
+	deps.NoCurator = cfg.Workspace.Local()
 	temporalCfg := workflows.TemporalFromConfig(cfg.Temporal)
 	if temporalCfg.Address != "" && appDB != nil {
 		// Lazy: only reviewer actions need Temporal, so an outage must not stop
@@ -488,22 +510,31 @@ func serve(parent context.Context, log *slog.Logger, getenv func(string) string,
 			Gaps:          gaps.NewService(appDB),
 			Start:         startFn,
 			RetrievalOnly: cfg.RetrievalOnly(),
+			NoCurator:     cfg.Workspace.Local(),
 			Logger:        log,
 		})
-		// The HTTP server stops when stdio ends or the process is signalled, and
-		// run waits for its graceful shutdown before the deferred closes run.
-		// A listener that fails stops stdio too, as the process used to exit.
+		// With -http, the HTTP server stops when stdio ends or the process is
+		// signalled, and run waits for its graceful shutdown before the
+		// deferred closes run. A listener that fails stops stdio too.
 		httpCtx, stopHTTP := context.WithCancel(ctx)
 		mcpCtx, stopMCP := context.WithCancel(ctx)
 		defer stopMCP()
 		served := make(chan struct{})
 		var httpErr error
-		go func() {
-			defer close(served)
-			if httpErr = serveHTTP(httpCtx, log, cfg.HTTPAddr, handler, tlsCert, tlsKey, timeoutsFor(cfg)); httpErr != nil {
-				stopMCP()
-			}
-		}()
+		if httpMode {
+			go func() {
+				defer close(served)
+				if httpErr = serveHTTP(httpCtx, log, cfg.HTTPAddr, handler, tlsCert, tlsKey, timeoutsFor(cfg)); httpErr != nil {
+					stopMCP()
+				}
+			}()
+		} else {
+			// Each agent client starts its own stdio process. Without -http none
+			// of them binds a port, so two clients (or one beside make dev-up)
+			// do not collide, and the HTTP API is not exposed while an editor
+			// is open.
+			close(served)
+		}
 		err := mcpServer.Run(mcpCtx, mcpserver.RedactingTransport(&mcp.StdioTransport{}))
 		stopHTTP()
 		<-served

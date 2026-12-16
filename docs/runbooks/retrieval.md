@@ -1,6 +1,6 @@
 # Retrieval and context assembly
 
-This runbook covers ranking modes, the section index, `knowledge.context`, release sessions, the benchmark and the optional vector path. The security properties are in [Security](../security.md#retrieval-and-context). The decision records are [ADR 0006](../adr/0006-retrieval-sections-and-vector.md) and [ADR 0018](../adr/0018-snapshot-reads-and-stored-match-vectors.md) (snapshot reads, stored match vectors, text-search configuration).
+This runbook covers ranking modes, the section index, `knowledge_context`, release sessions, the benchmark and the optional vector path. The security properties are in [Security](../security.md#retrieval-and-context). The decision records are [ADR 0006](../adr/0006-retrieval-sections-and-vector.md) and [ADR 0018](../adr/0018-snapshot-reads-and-stored-match-vectors.md) (snapshot reads, stored match vectors, text-search configuration).
 
 ## What is served
 
@@ -20,7 +20,7 @@ Set `SEARCH_MODE` on every process. An unknown value stops the process with `unk
 | `SEARCH_MODE` | Behaviour |
 |---|---|
 | unset, `lexical` | PostgreSQL full-text search over whole items. The default. Candidates come from three index arms: the full-text index, a title trigram match, and identifier patterns on the body. Served filters run after that union, and the query over-fetches so a contract or lifecycle filter does not under-fill the limit. |
-| `sections` | Section ranking: heading and title weighting, exact symbol matches, a coverage threshold that lets a query find nothing, `task_kind` as a ranking hint. `knowledge.context` always uses section ranking whatever the mode. |
+| `sections` | Section ranking: heading and title weighting, exact symbol matches, a coverage threshold that lets a query find nothing, `task_kind` as a ranking hint. `knowledge_context` always uses section ranking whatever the mode. |
 | `vector`, `hybrid-rrf` | Section ranking fused with cosine over cached embeddings by reciprocal rank fusion (k = 60). Opt-in. Lexical stays the default until a held-out gain. |
 
 Other variables: `SEARCH_SECTION_BYTES` (index-time section size, 256 to 16384, default 2048), `SEARCH_MIN_COVERAGE` (0 to 1, default 0.5), `SEARCH_VECTOR_STRICT=1`, `SEARCH_TEXT_SEARCH_CONFIG` (see below), `SEARCH_FRESHNESS_WEIGHT` and `SEARCH_AUTHORITY_WEIGHT` (0 to 10, default 0), and the graph expansion variables below.
@@ -39,7 +39,7 @@ A non-default configuration is part of `Config.Digest()` and of the release-gate
 
 ### Freshness and authority
 
-`SEARCH_FRESHNESS_WEIGHT` adds `weight * 1/(1+days/90)` since the item's newest human review (0 when none is recorded). `SEARCH_AUTHORITY_WEIGHT` adds `weight * tier`, where human-reviewed is 1, machine-confirmed is 0.5 and anything else is 0. They apply to section ranking (`sections`, `vector`, `hybrid-rrf` and `knowledge.context`), not to the whole-item `lexical` mode. They only reorder sections that are already eligible. At the default of 0 they are left out of the configuration digest. Measure on your own benchmark before you raise them.
+`SEARCH_FRESHNESS_WEIGHT` adds `weight * 1/(1+days/90)` since the item's newest human review (0 when none is recorded). `SEARCH_AUTHORITY_WEIGHT` adds `weight * tier`, where human-reviewed is 1, machine-confirmed is 0.5 and anything else is 0. They apply to section ranking (`sections`, `vector`, `hybrid-rrf` and `knowledge_context`), not to the whole-item `lexical` mode. They only reorder sections that are already eligible. At the default of 0 they are left out of the configuration digest. Measure on your own benchmark before you raise them.
 
 `retrieval.Config.ID()` is a log-safe identifier of the ranking (`kf34-sections-v2/<mode>/<digest12>`). The whole configuration, including weights, is in `Config.Digest()`. The release gate binds it into the evaluator digest of a receipt (`retrieval-v4/...`) for every mode, `lexical` included.
 
@@ -55,7 +55,7 @@ x-akf-aliases: [NPP, Osko rail]
 
 ### Graph expansion (ADR 0024)
 
-`knowledge.context` can add items that the selected matches link to or share a contract entity with. It is **off by default** and applies to context assembly only: search and the release gate's search phase are unchanged. On the repository benchmark it raised recall but lowered the bundle precision proxy, so it did not pass the ADR 0024 adoption rule (see [Benchmark](#benchmark)). Turn it on for a workspace only after the same comparison on that workspace's own labelled cases passes.
+`knowledge_context` can add items that the selected matches link to or share a contract entity with. It is **off by default** and applies to context assembly only: search and the release gate's search phase are unchanged. On the repository benchmark it raised recall but lowered the bundle precision proxy, so it did not pass the ADR 0024 adoption rule (see [Benchmark](#benchmark)). Turn it on for a workspace only after the same comparison on that workspace's own labelled cases passes.
 
 | Variable | Meaning |
 |---|---|
@@ -72,7 +72,7 @@ Neighbours are read after all matches, through the same visibility statement as 
 
 A workspace can keep a short list of rules every agent should load, as the skill `skills/standard-work/SKILL.md`. It is an ordinary skill: human-signed, never auto-merged, and the curator marks every proposal that touches it as high risk. The release gate (`invalid-standard-work`) refuses a release whose standard work skill has scripts, assets, reference files, `allowed-tools`, a code block, more than 10 list items, a body over 1536 bytes, or a secret.
 
-`SEARCH_STANDARD_WORK_URI` names it (`kb://<authority>/skills/standard-work`). It is **off by default**, and then left out of `Config.Digest()`. When it is set, a `knowledge.context` request with `include_standard_work: true` gets every section of that skill first, in document order, with `reason: standard`:
+`SEARCH_STANDARD_WORK_URI` names it (`kb://<authority>/skills/standard-work`). It is **off by default**, and then left out of `Config.Digest()`. When it is set, a `knowledge_context` request with `include_standard_work: true` gets every section of that skill first, in document order, with `reason: standard`:
 
 - It is read through the same visibility statement as every other section, from the bundle's release. A skill that is not served (not in the release, withdrawn, quarantined) is left out without a warning.
 - It is charged to `token_budget` before any match and added whole or not at all. When it does not fit, it is left out with a `standard-work-omitted` warning. Its sections do not count against the 8-section limit, and links in it are not followed.
@@ -86,13 +86,13 @@ A workspace can keep a short list of rules every agent should load, as the skill
 3. Go scores each section with fixed weights: text-search rank, title similarity, the share of query words matched (coverage), and exact whole-name symbol matches. A section is eligible when it holds an exact symbol, or when it matches at least `min_coverage` of the query words and at least one of them in the section itself, not only in the title.
 4. Results sort by score, then URI, then ordinal. A search returns the best section of each item. The raw score is never returned: `rank` is an order, not a confidence.
 
-## `knowledge.search`
+## `knowledge_search`
 
-Input is `query`, `type`, `limit`, `domain`, `task_kind` (`answer`, `procedure`, `data-access`: a ranking hint that never filters) and `release_session_id`. The output holds `results`, `release_sha`, `release_id`, `release_session_id`, `policy_version` (the lifecycle policy version), `ranking_version`, `mode` and `warnings`. Each result has a `rank` and, in section modes, `section_id` and `heading_path`, and its `snippet` is the matched section. `type` and `domain` filters are validated: an unknown value is an error, never a wider search. The query is at most 200 characters and `limit` is 1 to 20 (default 10).
+Input is `query`, `type`, `limit`, `domain`, `task_kind` (`answer`, `procedure`, `data-access`: a ranking hint that never filters) and `release_session_id`. The output holds `results`, `release_sha`, `release_id`, `release_session_id`, `policy_version` (the lifecycle policy version), `ranking_version`, `mode` and `warnings`. A workspace that has published nothing yet answers with no results, an empty `release_sha` and the warning `no-active-release` on search, context and list, so an empty answer is not read as missing knowledge. Each result has a `rank` and, in section modes, `section_id` and `heading_path`, and its `snippet` is the matched section. `type` and `domain` filters are validated: an unknown value is an error, never a wider search. The query is at most 200 characters and `limit` is 1 to 20 (default 10).
 
-`GET /v1/search` takes the same parameters. Search has no `revision` parameter: it always reads the active release. `knowledge.get` and `GET /v1/knowledge` accept a `revision`, which must equal the active release's SHA; there is no historical read.
+`GET /v1/search` takes the same parameters. Search has no `revision` parameter: it always reads the active release. `knowledge_get` and `GET /v1/knowledge` accept a `revision`, which must equal the active release's SHA; there is no historical read.
 
-## `knowledge.context` and `POST /v1/context`
+## `knowledge_context` and `POST /v1/context`
 
 ```json
 {"query": "how do I deduplicate movement events", "types": ["concept","skill","data-access"],
@@ -117,7 +117,7 @@ Errors use the standard `{code, message, request_id}` shape with a stable `code`
 kfactory explain "settlement window cutoff" --target kb://payments/late-batches --limit 5
 ```
 
-runs the same ranking as `knowledge.search` on the active release, with the configured mode and provider, and prints one JSON trace. `verdict` names the first stage that lost the target:
+runs the same ranking as `knowledge_search` on the active release, with the configured mode and provider, and prints one JSON trace. `verdict` names the first stage that lost the target:
 
 | Verdict | Meaning | Usual fix |
 |---|---|---|
@@ -156,7 +156,7 @@ Measured on 2026-12-08 in a 4-core amd64 container against a local PostgreSQL 16
 
 Acceptance rule (held-out, against the lexical baseline): critical recall@5 and MRR do not decrease, nothing forbidden is returned. Sections pass it (0.722 against 0.667, and 0.900 against 0.675). The existing evaluation `examples/banking/tests/cases.json` passes 9 of 11 under lexical and 10 of 11 under sections, with no case lost. Latency is measured, not a target. Latency never gates a release.
 
-The same report scores `knowledge.context` with graph expansion off and on (`context-off`, `context-graph`, with `SEARCH_GRAPH_WEIGHT=1`, depth 1, default kinds and `SEARCH_GRAPH_MAX_RELATED=2`, chosen on the dev split only). Ranked URIs are the bundle's items in bundle order; the bundle precision proxy is the share of bundle sections whose URI is labelled relevant, over answerable cases with a non-empty bundle.
+The same report scores `knowledge_context` with graph expansion off and on (`context-off`, `context-graph`, with `SEARCH_GRAPH_WEIGHT=1`, depth 1, default kinds and `SEARCH_GRAPH_MAX_RELATED=2`, chosen on the dev split only). Ranked URIs are the bundle's items in bundle order; the bundle precision proxy is the share of bundle sections whose URI is labelled relevant, over answerable cases with a non-empty bundle.
 
 | Context | Split | R@5 | MRR | Critical R@5 | Bundle precision | No-answer false positives | Forbidden returned | p50 / p95 latency |
 |---|---|---|---|---|---|---|---|---|

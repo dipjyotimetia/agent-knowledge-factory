@@ -6,7 +6,7 @@ Remote MCP lets several agents reach the factory over HTTPS with the same tools 
 
 - `POST /mcp`: Streamable HTTP MCP, protocol revisions `2025-11-25` and `2025-06-18`. Stateless: no session ID is issued, GET and DELETE answer 405, nothing can be resumed. Responses are `application/json`.
 - `GET /.well-known/oauth-protected-resource` and `/.well-known/oauth-protected-resource/mcp`: RFC 9728 metadata (only in `oauth` mode).
-- Tools: `knowledge.search`, `knowledge.context`, `knowledge.get`, `knowledge.list`, `knowledge.report_gap`, `knowledge.submit_feedback`, `knowledge.get_gap_status`, `knowledge.list_gaps`, and, registered only when experience ingestion is enabled, `experience.submit_events` (a bounded batch for your own runs) and `knowledge.flag` (one `human.flagged` event with an enumerated reason and no text, for your own run; ADR 0025). Resource template `kb://{authority}/{+path}`; a read carries the untrusted marker in `_meta`. Tool errors start with a stable code (see the operations guide).
+- Tools: `knowledge_search`, `knowledge_context`, `knowledge_get`, `knowledge_list`, `knowledge_report_gap`, `knowledge_submit_feedback`, `knowledge_get_gap_status`, `knowledge_list_gaps`, and, registered only when experience ingestion is enabled, `experience_submit_events` (a bounded batch for your own runs) and `knowledge_flag` (one `human.flagged` event with an enumerated reason and no text, for your own run; ADR 0025). Resource template `kb://{authority}/{+path}`; a read carries the untrusted marker in `_meta`. Tool errors start with a stable code (see the operations guide).
 - Nothing else: no Git, source-host, curator or publication-control tool, no candidate or historical read.
 
 ## Enable it (production, OAuth)
@@ -36,7 +36,7 @@ mcp:
           scopes: [knowledge:read, knowledge:report, experience:write]
 ```
 
-Startup fails, with a message naming the setting, when: `public_url` is not https, TLS mode is missing or incomplete, the issuer or JWKS URL is not https, the allowlist is empty or maps a role other than `agent`, a principal is outside the configured workspace, an origin is a wildcard, or `static_bearer` is used without `AKF_DEV=1`. Optional limits: `max_request_bytes` (1 MiB), `tool_calls_per_minute` (60), `max_concurrent_calls` (10), `request_timeout` (30s). A tool call also spends from the actor's `/v1` budget (`identity.rate_limit`), so an actor has one quota across both surfaces. Enabling it needs the database (the endpoint serves the published index and records gaps).
+Startup fails, with a message naming the setting, when: `public_url` is not https, TLS mode is missing or incomplete, the issuer or JWKS URL is not https, both the allowlist and `group_agents` are empty, the allowlist maps a role other than `agent`, a principal is outside the configured workspace, an origin is a wildcard, or `static_bearer` is used without `AKF_DEV=1`. Optional limits: `max_request_bytes` (1 MiB), `tool_calls_per_minute` (300; an agent that calls context and get on every step needs more than 60), `max_concurrent_calls` (10), `request_timeout` (30s). A tool call also spends from the actor's `/v1` budget (`identity.rate_limit`), so an actor has one quota across both surfaces. Enabling it needs the database (the endpoint serves the published index and records gaps).
 
 `/readyz` reports `mcp`: `disabled`, `enabled`, or `degraded` (the issuer key set is not loaded). It never carries issuer or key detail.
 
@@ -52,15 +52,60 @@ A client that gets a 401 with `WWW-Authenticate: Bearer resource_metadata="…"`
 
 | Scope | Allows |
 |---|---|
-| `knowledge:read` | search, get, context, gap status, resource reads |
-| `knowledge:report` | `knowledge.report_gap`, `knowledge.submit_feedback` |
-| `experience:write` | `experience.submit_events`, `knowledge.flag` |
+| `knowledge:read` | context, search, get, list, gap status and gap list, resource reads |
+| `knowledge:report` | `knowledge_report_gap`, `knowledge_submit_feedback` |
+| `experience:write` | `experience_submit_events`, `knowledge_flag` |
 
 An unknown scope grants nothing. A token with none of the three scopes is 403 `insufficient_scope`. Each allowlist entry can narrow the scopes further.
 
 ## Identity mapping
 
 `sub` (and optionally `client_id` or `azp`) to `workspace_id`, `actor_id`, `role: agent`. Several subjects can share an `actor_id` (credentials rotating, or one actor with several clients) and then share that actor's runs. An actor ID must not equal `operator.actor_id`. Workspace, actor and role are never taken from a tool argument or a token claim.
+
+### Admit agents by IdP group
+
+Listing every agent subject in `principals` does not scale past a few agents.
+`group_agents` admits any verified subject whose token carries one of the
+listed groups as an agent of the configured workspace:
+
+```yaml
+mcp:
+  http:
+    auth:
+      mode: oauth
+      issuer: https://login.example.com
+      jwks_url: https://login.example.com/.well-known/jwks.json
+      group_claims: [groups]        # the default
+      group_agents: [akf-agents]
+```
+
+The actor is `oidc-<subject>` (hashed when the subject is not a valid actor
+id), the same namespace `identity.oidc` uses for `/v1`, so no static actor may
+start with `oidc-`. The role is always `agent`, and the token's scopes still
+decide which tools it can call. A subject listed in `principals` keeps its
+listed actor. A token whose groups match none of `group_agents` is refused as
+before. `principals` or `group_agents` must be set; both may be.
+
+### Example: Keycloak (untested here)
+
+This recipe has not been run against this repository's tests; check each step
+against your Keycloak version. It shows which settings the factory needs from
+an authorization server.
+
+1. In a realm, create a confidential client for each agent, or one client
+   used with the client-credentials grant, and enable service accounts.
+2. Create client scopes named `knowledge:read`, `knowledge:report` and
+   `experience:write`, and add the ones each agent needs as default or
+   optional scopes of its client.
+3. Add an *Audience* mapper that puts `https://akf.example.com/mcp` in the
+   access token's `aud`. Keycloak does not set the audience from the
+   `resource` parameter.
+4. Add a *Group Membership* mapper with claim name `groups` and full group
+   path off, then put the agents' service-account users in a group such as
+   `akf-agents`.
+5. Configure the factory with `issuer: https://<keycloak>/realms/<realm>`,
+   `jwks_url: https://<keycloak>/realms/<realm>/protocol/openid-connect/certs`
+   and `group_agents: [akf-agents]`.
 
 ## Local development
 
@@ -77,7 +122,7 @@ This is not OAuth and not for any shared network. Loopback origins are accepted 
 
 ## Migrating from stdio
 
-Stdio keeps working unchanged and has no experience tool. To move an agent to remote: create its allowlist entry (use the same `actor_id` as its `stdio.actor_id` so its history continues), give it an OAuth client and the scopes it needs, point its MCP client at `https://<host>/mcp`. `workspace_id` in tool arguments is optional and, if sent, must match the credential. `knowledge.report_gap` does not require `workspace_id`. Error text for unknown failures is generic; clients branch on the stable codes.
+Stdio keeps working unchanged and has no experience tool. To move an agent to remote: create its allowlist entry (use the same `actor_id` as its `stdio.actor_id` so its history continues), give it an OAuth client and the scopes it needs, point its MCP client at `https://<host>/mcp`. `workspace_id` in tool arguments is optional and, if sent, must match the credential. `knowledge_report_gap` does not require `workspace_id`. Error text for unknown failures is generic; clients branch on the stable codes.
 
 ## Operating notes
 

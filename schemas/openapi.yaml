@@ -1093,6 +1093,7 @@ components:
               type: [array, "null"]
               items: { $ref: "#/components/schemas/Hit" }
             next_cursor: { type: string }
+            warnings: { type: array, items: { type: string }, description: "no-active-release when the workspace has published nothing yet" }
     ContextRequest:
       type: object
       additionalProperties: false
@@ -1171,6 +1172,8 @@ components:
         created_at: { type: string, format: date-time }
         updated_at: { type: string, format: date-time }
         reason_code: { type: string, description: Stable code of the reason for the current state, when one was recorded. }
+        investigation: { type: string, enum: [queued, not_run], description: "Only on a report's answer. not_run when the deployment runs no curator (local mode)." }
+        note: { type: string, description: Only on a report's answer. What investigation means for the reporter. }
         pull_request:
           type: object
           description: The proposal's pull request. An open pull request is not published knowledge.

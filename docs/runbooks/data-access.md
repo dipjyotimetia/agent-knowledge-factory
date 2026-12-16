@@ -98,13 +98,13 @@ Codes: `schema-version`, `missing-field`, `unknown-field`, `invalid-type`, `size
 | Proposal gate (`curator.GroundEdits`, every proposal path) | structure, content and the review state of the resulting file, whole-bundle id uniqueness, and that each new normative value is inside a verified authoritative quote | no |
 | Publication evaluation (`publication.Service`) | the candidate tree, before the retrieval evaluation | yes, with `EnforceSources` (production wiring) |
 | Index staging | structure and content. A contract that fails is not indexed. | no |
-| Read (`knowledge.search`, `knowledge.get`) | scope, classification, review window and the source decision, in the read statement | via `knowledge_source_links` |
+| Read (`knowledge_search`, `knowledge_get`) | scope, classification, review window and the source decision, in the read statement | via `knowledge_source_links` |
 
 A fixture that has no source registry (`EnforceSources` off) still gets every check except the registry decision.
 
 ## Retrieval
 
-`knowledge.search` takes `type: data-access` (HTTP: `type=data-access`) and returns only contracts. Contracts are found by `id`, domain, owner, provider, `connection_id`, `resource_id`, tool, operation, `contract_ref`, permission and parameter names, as well as by title and description. `knowledge.get` returns the Markdown `body`, the active `revision`, `sources` (the provenance) and a separate typed `data_access` field with the validated contract, its status, `review_overdue` and a `notice`. The field is rebuilt from the validated contract and cannot hold anything the validator refused.
+`knowledge_search` takes `type: data-access` (HTTP: `type=data-access`) and returns only contracts. Contracts are found by `id`, domain, owner, provider, `connection_id`, `resource_id`, tool, operation, `contract_ref`, permission and parameter names, as well as by title and description. `knowledge_get` returns the Markdown `body`, the active `revision`, `sources` (the provenance) and a separate typed `data_access` field with the validated contract, its status, `review_overdue` and a `notice`. The field is rebuilt from the validated contract and cannot hold anything the validator refused.
 
 A contract after `review_due` is still served for the grace period with the warning `contract-review-overdue`. After the grace period it is not served and a tree that holds it is not publishable. A contract that is not `workspace` scoped and `workspace-shareable`, or has no review expiry, is not served. Revoking or denying the source its `source_ref` names (or any source it cites) withdraws it at the next read.
 
@@ -141,4 +141,4 @@ It abstains, with the reason in `reason_detail`, when evidence is missing: `no-d
 
 Knowledge lifecycle: a data-access page is critical guidance. Its review date is also the review date the scheduler reads, and the page may carry the `x-akf-*` lifecycle fields. See [Knowledge lifecycle](knowledge-lifecycle.md).
 
-Section retrieval: a contract is also returned by `knowledge.context` as a section item with its typed `data_access` field and `limitations`, under the same read-time checks and the same "describes access, grants none" notice. The limitations are priced into the context budget with the item, so a contract is never returned without them. See [Retrieval](retrieval.md).
+Section retrieval: a contract is also returned by `knowledge_context` as a section item with its typed `data_access` field and `limitations`, under the same read-time checks and the same "describes access, grants none" notice. The limitations are priced into the context budget with the item, so a contract is never returned without them. See [Retrieval](retrieval.md).

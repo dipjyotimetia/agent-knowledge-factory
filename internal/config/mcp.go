@@ -35,7 +35,7 @@ const (
 const (
 	MCPDefaultMaxRequestBytes  = 1 << 20
 	MCPMaxRequestBytes         = 4 << 20
-	MCPDefaultToolCallsPerMin  = 60
+	MCPDefaultToolCallsPerMin  = 300
 	MCPMaxToolCallsPerMin      = 6000
 	MCPDefaultConcurrentCalls  = 10
 	MCPMaxConcurrentCalls      = 100
@@ -107,6 +107,25 @@ type MCPAuth struct {
 	// grant nothing. GroupClaims defaults to ["groups"].
 	GroupClaims []string    `yaml:"group_claims"`
 	GroupTags   []GroupTags `yaml:"group_tags"`
+	// GroupAgents admits a verified subject that is not in Principals when
+	// one of its groups is listed here: it becomes an agent of the configured
+	// workspace with the actor id OIDCGroupActorPrefix + subject and the
+	// scopes its token carries. A new agent then needs a group membership in
+	// the identity provider, not a config change and a restart.
+	GroupAgents []string `yaml:"group_agents"`
+}
+
+// AgentRoleMap returns GroupAgents as group -> agent role, the shape the
+// verifier reads.
+func (a MCPAuth) AgentRoleMap() map[string]string {
+	if len(a.GroupAgents) == 0 {
+		return nil
+	}
+	out := make(map[string]string, len(a.GroupAgents))
+	for _, g := range a.GroupAgents {
+		out[g] = "agent"
+	}
+	return out
 }
 
 // Claims returns the group claim names, defaulting to "groups".
@@ -316,8 +335,16 @@ func (h MCPHTTP) validateAuth(dev bool, workspaceID string) error {
 	if a.Audience != "" && len(a.Audience) > mcpMaxStringField {
 		return errors.New("mcp.http.auth.audience is too long")
 	}
-	if len(a.Principals) == 0 {
-		return errors.New("mcp.http.auth.principals is required: a verified subject is mapped to a workspace and actor only through this allowlist")
+	if len(a.Principals) == 0 && len(a.GroupAgents) == 0 {
+		return errors.New("mcp.http.auth.principals or group_agents is required: a verified subject is mapped to a workspace and actor only through them")
+	}
+	if len(a.GroupAgents) > MCPMaxPrincipals {
+		return errors.New("mcp.http.auth.group_agents has too many entries")
+	}
+	for _, g := range a.GroupAgents {
+		if err := validGroupName("mcp.http.auth.group_agents", g); err != nil {
+			return err
+		}
 	}
 	if len(a.Principals) > MCPMaxPrincipals {
 		return errors.New("mcp.http.auth.principals has too many entries")

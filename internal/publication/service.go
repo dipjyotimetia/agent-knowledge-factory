@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io/fs"
 	"log/slog"
 	"maps"
 	"os"
@@ -76,22 +77,35 @@ func (s *Service) head(ctx context.Context) (string, error) {
 	return head, nil
 }
 
+// suiteProblem names why a case file was refused without quoting its bytes:
+// a missing file, a decode error, or the evaluations validation message.
+func suiteProblem(err error) string {
+	switch {
+	case errors.Is(err, fs.ErrNotExist):
+		return "file not found"
+	case strings.HasPrefix(err.Error(), "decode cases"):
+		return "not a JSON array of cases"
+	default:
+		return err.Error()
+	}
+}
+
 func (s *Service) dataset() (string, []evaluations.Case, error) {
 	cases, err := evaluations.Load(s.CasesPath)
 	if err != nil {
-		return "", nil, fmt.Errorf("%w: evaluation suite unavailable or invalid", ErrRejected)
+		return "", nil, fmt.Errorf("%w: evaluation suite %s (curation.cases) is missing or invalid: %s", ErrRejected, s.CasesPath, suiteProblem(err))
 	}
 	ids := map[string]bool{}
 	critical := false
 	for _, c := range cases {
 		if c.ID == "" || ids[c.ID] || (c.Kind == "documentation-gap" && (c.RetrievalQuery == "" || c.Answer == "")) {
-			return "", nil, fmt.Errorf("%w: malformed evaluation case", ErrRejected)
+			return "", nil, fmt.Errorf("%w: malformed evaluation case in %s", ErrRejected, s.CasesPath)
 		}
 		ids[c.ID] = true
 		critical = critical || (c.Kind == "documentation-gap" && c.Critical)
 	}
 	if !critical {
-		return "", nil, fmt.Errorf("%w: critical retrieval cases required", ErrRejected)
+		return "", nil, fmt.Errorf("%w: %s needs at least one critical documentation-gap case", ErrRejected, s.CasesPath)
 	}
 	raw, err := json.Marshal(cases)
 	if err != nil {
@@ -106,7 +120,7 @@ func (s *Service) dataset() (string, []evaluations.Case, error) {
 		// The benchmark is part of what a receipt was evaluated against.
 		extra, err := os.ReadFile(s.RetrievalCasesPath) // #nosec G304 -- operator configuration, not request input
 		if err != nil {
-			return "", nil, fmt.Errorf("%w: retrieval benchmark unavailable", ErrRejected)
+			return "", nil, fmt.Errorf("%w: retrieval benchmark %s (curation.retrieval_cases) is missing", ErrRejected, s.RetrievalCasesPath)
 		}
 		raw = append(raw, extra...)
 	}
@@ -205,7 +219,12 @@ func (s *Service) evaluate(ctx context.Context, op operation, proposal string, b
 	}
 	dataset, cases, err := s.dataset()
 	if err != nil {
-		return reject("evaluation-suite")
+		// The reason stays the stable code; the error also says which file
+		// and what is wrong with it, for the operator who reads it.
+		if _, rerr := reject("evaluation-suite"); rerr != nil && !errors.Is(rerr, ErrRejected) {
+			return receipt, rerr
+		}
+		return receipt, fmt.Errorf("%w: evaluation-suite: %s", ErrRejected, strings.TrimPrefix(err.Error(), ErrRejected.Error()+": "))
 	}
 	receipt.DatasetDigest = dataset
 	if s.PolicyDigest == "" || s.Sources == nil {

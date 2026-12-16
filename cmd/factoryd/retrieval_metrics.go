@@ -23,8 +23,8 @@ var (
 	_ mcpserver.GapLister = (*gaps.Service)(nil)
 )
 
-// timedRetrieval records the duration of knowledge.search and
-// knowledge.context by the configured ranking mode. The labels are the mode,
+// timedRetrieval records the duration of knowledge_search and
+// knowledge_context by the configured ranking mode. The labels are the mode,
 // the operation and the result: the query, the workspace and the caller are
 // never recorded.
 type timedRetrieval struct {
@@ -62,7 +62,7 @@ func (t *timedRetrieval) Context(ctx context.Context, workspace string, req retr
 	return bundle, err
 }
 
-// List is knowledge.list. It reads metadata only and is not timed by mode:
+// List is knowledge_list. It reads metadata only and is not timed by mode:
 // ranking does not apply to it.
 func (t *timedRetrieval) List(ctx context.Context, workspace string, req retrieval.ListRequest) (retrieval.ListResponse, error) {
 	return t.inner.List(ctx, workspace, req)

@@ -31,7 +31,7 @@ func listAll(t *testing.T, p *retrieval.Public, ws string, req retrieval.ListReq
 	return nil
 }
 
-// 34-B for knowledge.list: a list reads through the same visibility statement
+// 34-B for knowledge_list: a list reads through the same visibility statement
 // as search and context. A withdrawn item and an item resting on a revoked
 // source are absent, a neighbour is listed, and pages follow URI order.
 func Test34BListUsesTheSameVisibilityAsEveryRead(t *testing.T) {

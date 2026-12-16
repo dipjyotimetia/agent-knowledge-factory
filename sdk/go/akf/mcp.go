@@ -142,7 +142,7 @@ func (b *mcpBackend) fail(ctx context.Context, op Op, holder *failureHolder, err
 	}
 	if rpc, ok := errors.AsType[*jsonrpc.Error](err); ok {
 		if op == OpSubmitEvents && rpc.Code == -32602 && strings.Contains(rpc.Message, "unknown tool") {
-			// The service registers experience.submit_events only when
+			// The service registers experience_submit_events only when
 			// ingestion is on: REST answers the same state 503 experience_disabled.
 			// The match is on the MCP library's wording; the rig test
 			// TestWithRunSucceedsWhenExperienceIsDisabled pins it.

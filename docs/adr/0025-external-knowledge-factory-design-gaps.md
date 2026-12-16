@@ -31,7 +31,7 @@ showed that Agent Knowledge Factory already covers the durable factory loop:
 | Prove before publish | Retrieval gate, optional execution replay, publication receipts |
 | Knowledge as reviewed Markdown / skills | Git SoT, OKF + Agent Skills (ADR 0001, 0002) |
 | Connectors | SharePoint first wiki (ADR 0010); hardened transport and ACL tags (ADR 0014) |
-| Flag / human correction signal | `human.corrected` experience event, `knowledge.submit_feedback`, steering mining (ADR 0009 §6); `human-correction` candidates at 2 distinct runs |
+| Flag / human correction signal | `human.corrected` experience event, `knowledge_submit_feedback`, steering mining (ADR 0009 §6); `human-correction` candidates at 2 distinct runs |
 | Finding kinds and recurrence | `feedback.Kind` (durable vs preference/context/exception), `learning.Kind`, `learning.Evaluate` (distinct runs, distinct actors, score), gap outbox quota |
 | Paired old/new replay | execution replay: baseline vs candidate, balanced arm order, repetitions, live model runner, case-resampled bootstrap interval, unavailable when not judgeable |
 
@@ -51,11 +51,11 @@ with those decisions or with scale and are rejected or deferred here.
 
 Add a thin chat-time signal for frustration, re-ask, or "knowledge wrong", that
 feeds the existing experience path without requiring a full
-`knowledge.report_gap` payload.
+`knowledge_report_gap` payload.
 
 - Fit: Remote MCP agent surface. A new experience event type `human.flagged` with an
   enumerated reason (`frustration`, `re_ask`, `knowledge_wrong`,
-  `knowledge_missing`) and no free text, a thin `knowledge.flag` MCP tool on the
+  `knowledge_missing`) and no free text, a thin `knowledge_flag` MCP tool on the
   remote transport, the same event on `POST /v1/experience/events`, and an SDK
   helper. A flag carries no knowledge references of its own: the detector
   attributes it to the knowledge the run cited, as for a correction. It
@@ -130,7 +130,7 @@ and digests only.
 
 Adopt a knowledge-repo convention `skills/standard-work/SKILL.md` for short
 rules that every agent of the workspace should always load, and let
-`knowledge.context` include it on request when present.
+`knowledge_context` include it on request when present.
 
 - The item is served with reason `standard`, keeps `untrusted_content` and the
   standing notice unchanged (a retrieval result never asserts that it is an

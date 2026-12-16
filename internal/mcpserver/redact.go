@@ -141,31 +141,52 @@ func resourceNotFound() error {
 
 // redactSchemaErrors rewrites, before either transport sees it, a tool result
 // error that is not one of the server's, an unknown tool error, and the data
-// of any JSON-RPC error a handler returned.
-func redactSchemaErrors(next mcp.MethodHandler) mcp.MethodHandler {
-	return func(ctx context.Context, method string, req mcp.Request) (mcp.Result, error) {
-		res, err := next(ctx, method, req)
-		if call, ok := res.(*mcp.CallToolResult); ok && err == nil && call != nil && call.IsError && !callIsServerError(call) {
-			text := schemaErrorText
-			if !callIsArgumentError(call) {
-				// A server fault without a code (a future handler error, a
-				// library output failure) is not the caller's: answer it as
-				// internal_error, with no detail, as the stdio transport does.
-				text = internalErrorText
+// of any JSON-RPC error a handler returned. It keeps no library text; for an
+// argument error it adds a hint built from the tool's input schema (schemas,
+// keyed by tool name), which names a declared field and a fixed reason and
+// never a value or an undeclared name the caller sent.
+func redactSchemaErrors(schemas map[string]toolSchema) mcp.Middleware {
+	return func(next mcp.MethodHandler) mcp.MethodHandler {
+		return func(ctx context.Context, method string, req mcp.Request) (mcp.Result, error) {
+			res, err := next(ctx, method, req)
+			if call, ok := res.(*mcp.CallToolResult); ok && err == nil && call != nil && call.IsError && !callIsServerError(call) {
+				text := schemaErrorText
+				if !callIsArgumentError(call) {
+					// A server fault without a code (a future handler error, a
+					// library output failure) is not the caller's: answer it as
+					// internal_error, with no detail, as the stdio transport does.
+					text = internalErrorText
+				} else if hint := schemaHint(schemas, req); hint != "" {
+					text += ": " + hint
+				}
+				call.Content = []mcp.Content{&mcp.TextContent{Text: text}}
+				call.StructuredContent = nil
 			}
-			call.Content = []mcp.Content{&mcp.TextContent{Text: text}}
-			call.StructuredContent = nil
-		}
-		var rpc *jsonrpc.Error
-		if err != nil && errors.As(err, &rpc) {
-			out := &jsonrpc.Error{Code: rpc.Code, Message: rpc.Message}
-			if method == "tools/call" && strings.HasPrefix(rpc.Message, "unknown tool") {
-				out.Message = unknownToolText
+			var rpc *jsonrpc.Error
+			if err != nil && errors.As(err, &rpc) {
+				out := &jsonrpc.Error{Code: rpc.Code, Message: rpc.Message}
+				if method == "tools/call" && strings.HasPrefix(rpc.Message, "unknown tool") {
+					out.Message = unknownToolText
+				}
+				return res, out
 			}
-			return res, out
+			return res, err
 		}
-		return res, err
 	}
+}
+
+// schemaHint is argumentHint for the tool a call names. An unknown tool or a
+// request of another shape gets no hint.
+func schemaHint(schemas map[string]toolSchema, req mcp.Request) string {
+	call, ok := req.(*mcp.CallToolRequest)
+	if !ok || call.Params == nil {
+		return ""
+	}
+	schema, ok := schemas[call.Params.Name]
+	if !ok {
+		return ""
+	}
+	return argumentHint(schema, call.Params.Arguments)
 }
 
 // argumentErrorPrefixes start the library's errors for arguments that fail

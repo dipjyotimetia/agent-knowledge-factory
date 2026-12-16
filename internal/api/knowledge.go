@@ -60,7 +60,7 @@ type untrusted struct {
 
 var marked = untrusted{UntrustedContent: true, Notice: retrieval.ContextNotice}
 
-// Lister is knowledge.list on the retrieval surface. retrieval.Public
+// Lister is knowledge_list on the retrieval surface. retrieval.Public
 // implements it.
 type Lister interface {
 	List(ctx context.Context, workspace string, req retrieval.ListRequest) (retrieval.ListResponse, error)

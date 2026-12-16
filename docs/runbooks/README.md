@@ -273,8 +273,8 @@ The factory never merges skills. Non-skill auto-merge only if explicitly enabled
 
 | Mode | Check |
 |---|---|
-| Stdio (`factoryd -mcp`) | Needs `workspace.workspace_id` + `AKF_DATABASE_URL`; Compose uses `factoryd-mcp` |
-| Remote `/mcp` | Off by default; needs `mcp.http.enabled`, HTTPS `public_url`, TLS mode, OAuth issuer/JWKS, principal allowlist ([remote-mcp](remote-mcp.md), [ADR 0007](../adr/0007-streamable-http-mcp.md)) |
+| Stdio (`factoryd -mcp`) | Needs `workspace.workspace_id` + `AKF_DATABASE_URL` and an initialized schema (`the factory schema is not installed` → run `kfactory init`); binds no port unless `-http`; Compose uses `factoryd-mcp` |
+| Remote `/mcp` | Off by default; needs `mcp.http.enabled`, HTTPS `public_url`, TLS mode, OAuth issuer/JWKS, principal allowlist or `group_agents` ([remote-mcp](remote-mcp.md), [ADR 0007](../adr/0007-streamable-http-mcp.md)) |
 | Auth | 401 → token / audience / allowlist; 403 `insufficient_scope`; 503 `authorization_unavailable` if JWKS unreachable |
 | Ready | `/readyz` reports `mcp`: `disabled` \| `enabled` \| `degraded` |
 

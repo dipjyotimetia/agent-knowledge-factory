@@ -65,7 +65,7 @@ var (
 	sessionPattern = regexp.MustCompile(`^(sha:[A-Za-z0-9._-]{1,128}|[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$`)
 )
 
-// SearchRequest is the knowledge.search input. Every field after Query is
+// SearchRequest is the knowledge_search input. Every field after Query is
 // optional and additive.
 type SearchRequest struct {
 	Query            string `json:"query"`
@@ -76,7 +76,7 @@ type SearchRequest struct {
 	ReleaseSessionID string `json:"release_session_id,omitempty"`
 }
 
-// SearchResponse is the knowledge.search output. Results keep the shape of an
+// SearchResponse is the knowledge_search output. Results keep the shape of an
 // earlier release; the release fields and ranks are additive.
 type SearchResponse struct {
 	ReleaseSHA       string      `json:"release_sha"`
@@ -89,7 +89,7 @@ type SearchResponse struct {
 	Results          []index.Hit `json:"results"`
 }
 
-// ContextRequest is the knowledge.context input.
+// ContextRequest is the knowledge_context input.
 type ContextRequest struct {
 	Query            string   `json:"query"`
 	Types            []string `json:"types,omitempty"`
