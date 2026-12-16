@@ -109,6 +109,7 @@ remove a package, update this file. A `*` marks a directory with its own
 | Path | Role |
 |---|---|
 | `examples/banking` * | Banking fixture knowledge, corpora and recorded evidence. Synthetic data only. |
+| `examples/local` | Minimal local-mode configuration used by the getting started guide. |
 | `examples/sdk` | Minimal agent built on the SDK. |
 | `internal/demo` | Banking learning-cycle and showcase tests (`make demo-v2`). |
 | `internal/demo/showcase` | Data side of the banking showcase: scenario manifest, run report and safety guard. |

@@ -17,11 +17,11 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
-const callSearch = `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"knowledge.search","arguments":{"query":"alpha"}}}`
+const callSearch = `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"knowledge_search","arguments":{"query":"alpha"}}}`
 
 var expectedTools = []string{
-	"experience.submit_events", "knowledge.context", "knowledge.flag", "knowledge.get", "knowledge.get_gap_status",
-	"knowledge.list", "knowledge.list_gaps", "knowledge.report_gap", "knowledge.search", "knowledge.submit_feedback",
+	"experience_submit_events", "knowledge_context", "knowledge_flag", "knowledge_get", "knowledge_get_gap_status",
+	"knowledge_list", "knowledge_list_gaps", "knowledge_report_gap", "knowledge_search", "knowledge_submit_feedback",
 }
 
 func TestMain(m *testing.M) {
@@ -73,25 +73,25 @@ func Test37A_RemoteInitializeListCallRead(t *testing.T) {
 		t.Fatalf("templates = %+v err=%v", templates, err)
 	}
 
-	res, err := callTool(t, s, "knowledge.search", map[string]any{"query": "alpha"})
+	res, err := callTool(t, s, "knowledge_search", map[string]any{"query": "alpha"})
 	if err != nil || res.IsError || !strings.Contains(toolText(t, res), "kb://bank/a/one") {
 		t.Fatalf("search: err=%v res=%+v", err, res)
 	}
 	if strings.Contains(toolText(t, res), "kb://bank/b/one") {
 		t.Fatal("search returned another workspace's item")
 	}
-	got, err := callTool(t, s, "knowledge.get", map[string]any{"uri": "kb://bank/a/one"})
+	got, err := callTool(t, s, "knowledge_get", map[string]any{"uri": "kb://bank/a/one"})
 	if err != nil || got.IsError || !strings.Contains(toolText(t, got), "alpha body") {
 		t.Fatalf("get: err=%v res=%+v", err, got)
 	}
-	if ctxRes, err := callTool(t, s, "knowledge.context", map[string]any{"query": "alpha"}); err != nil || ctxRes.IsError {
+	if ctxRes, err := callTool(t, s, "knowledge_context", map[string]any{"query": "alpha"}); err != nil || ctxRes.IsError {
 		t.Fatalf("context: err=%v res=%+v", err, ctxRes)
 	}
 	read, err := s.ReadResource(ctx, &mcp.ReadResourceParams{URI: "kb://bank/a/one"})
 	if err != nil || len(read.Contents) != 1 || read.Contents[0].Text != "alpha body" {
 		t.Fatalf("read = %+v err=%v", read, err)
 	}
-	rep, err := callTool(t, s, "knowledge.report_gap", map[string]any{
+	rep, err := callTool(t, s, "knowledge_report_gap", map[string]any{
 		"agent_run_id": "run-1", "task_kind": "testing", "category": "stale-instruction", "summary": "s", "observed": "o",
 		"expected": "e", "client_event_id": "evt-1",
 	})
@@ -104,11 +104,11 @@ func Test37A_RemoteInitializeListCallRead(t *testing.T) {
 		// structured part is what a typed client reads.
 		t.Logf("text parse: %v", err)
 	}
-	status, err := callTool(t, s, "knowledge.get_gap_status", map[string]any{"gap_id": structuredString(t, rep, "id")})
+	status, err := callTool(t, s, "knowledge_get_gap_status", map[string]any{"gap_id": structuredString(t, rep, "id")})
 	if err != nil || status.IsError || !strings.Contains(toolText(t, status), `"state":"new"`) {
 		t.Fatalf("status: err=%v %s", err, toolText(t, status))
 	}
-	ev, err := callTool(t, s, "experience.submit_events", map[string]any{"events": []any{map[string]any{"client_event_id": "e1"}}})
+	ev, err := callTool(t, s, "experience_submit_events", map[string]any{"events": []any{map[string]any{"client_event_id": "e1"}}})
 	if err != nil || ev.IsError {
 		t.Fatalf("events: err=%v %s", err, toolText(t, ev))
 	}
@@ -291,7 +291,7 @@ func Test37B_UnsupportedMethodAndTool(t *testing.T) {
 		}
 	}
 	// A tool that does not exist, including every name an attacker might try.
-	for _, name := range []string{"publication.resume", "publication.rollback", "git.merge", "knowledge.rollback", "source.search", "curator.open_pr", "../knowledge.get"} {
+	for _, name := range []string{"publication.resume", "publication.rollback", "git.merge", "knowledge.rollback", "source.search", "curator.open_pr", "../knowledge_get"} {
 		out := call(`{"jsonrpc":"2.0","id":9,"method":"tools/call","params":{"name":"` + name + `","arguments":{}}}`)
 		if out["error"] == nil {
 			if res, _ := out["result"].(map[string]any); res == nil || res["isError"] != true {
@@ -300,7 +300,7 @@ func Test37B_UnsupportedMethodAndTool(t *testing.T) {
 		}
 	}
 	// Invalid arguments fail validation before the handler runs.
-	out := call(`{"jsonrpc":"2.0","id":10,"method":"tools/call","params":{"name":"knowledge.search","arguments":{"query":5}}}`)
+	out := call(`{"jsonrpc":"2.0","id":10,"method":"tools/call","params":{"name":"knowledge_search","arguments":{"query":5}}}`)
 	if res, _ := out["result"].(map[string]any); out["error"] == nil && (res == nil || res["isError"] != true) {
 		t.Fatalf("invalid arguments were accepted: %v", out)
 	}
@@ -345,15 +345,15 @@ func Test37G_WorkspaceAndActorFromCredentialOnly(t *testing.T) {
 		name string
 		args map[string]any
 	}{
-		{"knowledge.search", map[string]any{"query": "x", "workspace_id": wsB}},
-		{"knowledge.context", map[string]any{"query": "x", "workspace_id": wsB}},
-		{"knowledge.get", map[string]any{"uri": "kb://bank/b/one", "workspace_id": wsB}},
-		{"knowledge.get_gap_status", map[string]any{"gap_id": "x", "workspace_id": wsB}},
-		{"knowledge.submit_feedback", map[string]any{"knowledge_uri": "kb://bank/b/one", "revision": "r", "observation": "o", "workspace_id": wsB}},
-		{"knowledge.report_gap", map[string]any{"workspace_id": wsB, "agent_run_id": "r", "task_kind": "t", "category": "stale-instruction",
+		{"knowledge_search", map[string]any{"query": "x", "workspace_id": wsB}},
+		{"knowledge_context", map[string]any{"query": "x", "workspace_id": wsB}},
+		{"knowledge_get", map[string]any{"uri": "kb://bank/b/one", "workspace_id": wsB}},
+		{"knowledge_get_gap_status", map[string]any{"gap_id": "x", "workspace_id": wsB}},
+		{"knowledge_submit_feedback", map[string]any{"knowledge_uri": "kb://bank/b/one", "revision": "r", "observation": "o", "workspace_id": wsB}},
+		{"knowledge_report_gap", map[string]any{"workspace_id": wsB, "agent_run_id": "r", "task_kind": "t", "category": "stale-instruction",
 			"summary": "s", "observed": "o", "expected": "e", "client_event_id": "c"}},
-		{"experience.submit_events", map[string]any{"workspace_id": wsB, "events": []any{map[string]any{"client_event_id": "e"}}}},
-		{"knowledge.flag", map[string]any{"workspace_id": wsB, "run_id": "r", "client_event_id": "f", "reason": "re_ask", "sequence": 1, "occurred_at": "2026-11-02T11:00:00Z"}},
+		{"experience_submit_events", map[string]any{"workspace_id": wsB, "events": []any{map[string]any{"client_event_id": "e"}}}},
+		{"knowledge_flag", map[string]any{"workspace_id": wsB, "run_id": "r", "client_event_id": "f", "reason": "re_ask", "sequence": 1, "occurred_at": "2026-11-02T11:00:00Z"}},
 	} {
 		res, err := callTool(t, a, tool.name, tool.args)
 		if err == nil && (res == nil || !res.IsError) {
@@ -385,7 +385,7 @@ func Test37G_WorkspaceAndActorFromCredentialOnly(t *testing.T) {
 		for i := range 10 {
 			wg.Go(func() {
 				id := c.actor + "-" + itoa(i)
-				res, err := callTool(t, c.s, "knowledge.report_gap", map[string]any{
+				res, err := callTool(t, c.s, "knowledge_report_gap", map[string]any{
 					"agent_run_id": "r", "task_kind": "t", "category": "stale-instruction", "summary": "s", "observed": "o", "expected": "e", "client_event_id": id})
 				if err != nil || res.IsError {
 					t.Errorf("report: %v", err)
@@ -406,30 +406,30 @@ func Test37G_WorkspaceAndActorFromCredentialOnly(t *testing.T) {
 	}
 
 	// A gap id from workspace A is not visible to workspace B.
-	res, err := callTool(t, a, "knowledge.report_gap", map[string]any{
+	res, err := callTool(t, a, "knowledge_report_gap", map[string]any{
 		"agent_run_id": "r", "task_kind": "t", "category": "stale-instruction", "summary": "s", "observed": "o", "expected": "e", "client_event_id": "secret-gap"})
 	if err != nil || res.IsError {
 		t.Fatal(err)
 	}
 	gapID := structuredString(t, res, "id")
-	other, err := callTool(t, b, "knowledge.get_gap_status", map[string]any{"gap_id": gapID})
+	other, err := callTool(t, b, "knowledge_get_gap_status", map[string]any{"gap_id": gapID})
 	if err == nil && !other.IsError {
 		t.Fatalf("workspace b read workspace a's gap: %s", toolText(t, other))
 	}
 	// Workspace b cannot read a's item by URI, as a tool or a resource.
-	if res, err := callTool(t, b, "knowledge.get", map[string]any{"uri": "kb://bank/a/one"}); err == nil && !res.IsError {
+	if res, err := callTool(t, b, "knowledge_get", map[string]any{"uri": "kb://bank/a/one"}); err == nil && !res.IsError {
 		t.Fatal("tool read crossed workspaces")
 	}
 	if _, err := b.ReadResource(context.Background(), &mcp.ReadResourceParams{URI: "kb://bank/a/one"}); err == nil {
 		t.Fatal("resource read crossed workspaces")
 	}
 	// A release session from workspace a is no use in workspace b.
-	search, err := callTool(t, a, "knowledge.search", map[string]any{"query": "x"})
+	search, err := callTool(t, a, "knowledge_search", map[string]any{"query": "x"})
 	if err != nil {
 		t.Fatal(err)
 	}
 	sid := structuredString(t, search, "release_session_id")
-	if res, err := callTool(t, b, "knowledge.search", map[string]any{"query": "x", "release_session_id": sid}); err == nil && !res.IsError {
+	if res, err := callTool(t, b, "knowledge_search", map[string]any{"query": "x", "release_session_id": sid}); err == nil && !res.IsError {
 		t.Fatal("a release session crossed workspaces")
 	}
 }
@@ -440,15 +440,15 @@ func Test37B_ScopeEnforcedPerTool(t *testing.T) {
 	// reader-a is capped to knowledge:read by its allowlist entry, whatever the
 	// token claims.
 	s := r.connect(r.token("reader-a"))
-	if res, err := callTool(t, s, "knowledge.search", map[string]any{"query": "x"}); err != nil || res.IsError {
+	if res, err := callTool(t, s, "knowledge_search", map[string]any{"query": "x"}); err != nil || res.IsError {
 		t.Fatalf("read scope: %v", err)
 	}
 	for name, args := range map[string]map[string]any{
-		"knowledge.report_gap": {"agent_run_id": "r", "task_kind": "t", "category": "stale-instruction", "summary": "s", "observed": "o",
+		"knowledge_report_gap": {"agent_run_id": "r", "task_kind": "t", "category": "stale-instruction", "summary": "s", "observed": "o",
 			"expected": "e", "client_event_id": "c"},
-		"knowledge.submit_feedback": {"knowledge_uri": "kb://bank/a/one", "revision": "r", "observation": "o"},
-		"experience.submit_events":  {"events": []any{map[string]any{"client_event_id": "e"}}},
-		"knowledge.flag":            {"run_id": "r", "client_event_id": "f", "reason": "re_ask", "sequence": 1, "occurred_at": "2026-11-02T11:00:00Z"},
+		"knowledge_submit_feedback": {"knowledge_uri": "kb://bank/a/one", "revision": "r", "observation": "o"},
+		"experience_submit_events":  {"events": []any{map[string]any{"client_event_id": "e"}}},
+		"knowledge_flag":            {"run_id": "r", "client_event_id": "f", "reason": "re_ask", "sequence": 1, "occurred_at": "2026-11-02T11:00:00Z"},
 	} {
 		res, err := callTool(t, s, name, args)
 		if err == nil && (res == nil || !res.IsError || !strings.Contains(toolText(t, res), "insufficient_scope")) {
@@ -460,7 +460,7 @@ func Test37B_ScopeEnforcedPerTool(t *testing.T) {
 	}
 	// A token narrower than the allowlist: report-only cannot read.
 	w := r.connect(r.iss.Token("agent-a", auth.ScopeKnowledgeReport))
-	if res, err := callTool(t, w, "knowledge.search", map[string]any{"query": "x"}); err == nil && (res == nil || !res.IsError) {
+	if res, err := callTool(t, w, "knowledge_search", map[string]any{"query": "x"}); err == nil && (res == nil || !res.IsError) {
 		t.Fatal("search ran without knowledge:read")
 	}
 	if _, err := w.ReadResource(context.Background(), &mcp.ReadResourceParams{URI: "kb://bank/a/one"}); err == nil {
@@ -522,9 +522,9 @@ func Test37C_ResourceURIGuarding(t *testing.T) {
 		if _, err := s.ReadResource(context.Background(), &mcp.ReadResourceParams{URI: uri}); err == nil {
 			t.Fatalf("resource %q was read", uri)
 		}
-		res, err := callTool(t, s, "knowledge.get", map[string]any{"uri": uri})
+		res, err := callTool(t, s, "knowledge_get", map[string]any{"uri": uri})
 		if err == nil && (res == nil || !res.IsError) {
-			t.Fatalf("knowledge.get served %q", uri)
+			t.Fatalf("knowledge_get served %q", uri)
 		}
 	}
 	if n := r.store.readCount(); n != 0 {
@@ -538,7 +538,7 @@ func Test37C_ResourceURIGuarding(t *testing.T) {
 	}
 	// A guessed revision does not select a historical read.
 	for _, rev := range []string{"deadbeefdeadbeef", "candidate:00000000-0000-0000-0000-000000000000", "sha-b", "HEAD"} {
-		res, err := callTool(t, s, "knowledge.get", map[string]any{"uri": "kb://bank/a/one", "revision": rev})
+		res, err := callTool(t, s, "knowledge_get", map[string]any{"uri": "kb://bank/a/one", "revision": rev})
 		if err == nil && (res == nil || !res.IsError) {
 			t.Fatalf("revision %q was honoured", rev)
 		}
@@ -550,11 +550,11 @@ func Test37C_ResourceURIGuarding(t *testing.T) {
 func Test37C_RevisionChangedOverHTTP(t *testing.T) {
 	r := newRig(t, nil)
 	s := r.connect(r.token("agent-a"))
-	res, err := callTool(t, s, "knowledge.search", map[string]any{"query": "x", "release_session_id": "rel-old"})
+	res, err := callTool(t, s, "knowledge_search", map[string]any{"query": "x", "release_session_id": "rel-old"})
 	if err != nil || !res.IsError || !strings.Contains(toolText(t, res), "revision_changed") {
 		t.Fatalf("search: err=%v %v", err, res)
 	}
-	res, err = callTool(t, s, "knowledge.context", map[string]any{"query": "x", "release_session_id": "rel-old"})
+	res, err = callTool(t, s, "knowledge_context", map[string]any{"query": "x", "release_session_id": "rel-old"})
 	if err != nil || !res.IsError || !strings.Contains(toolText(t, res), "revision_changed") {
 		t.Fatalf("context: err=%v %v", err, res)
 	}
@@ -566,11 +566,11 @@ func Test37D_DuplicatesAreIdempotent(t *testing.T) {
 	s := r.connect(r.token("agent-a"))
 	args := map[string]any{"agent_run_id": "r", "task_kind": "t", "category": "stale-instruction", "summary": "s", "observed": "o",
 		"expected": "e", "client_event_id": "same"}
-	first, err := callTool(t, s, "knowledge.report_gap", args)
+	first, err := callTool(t, s, "knowledge_report_gap", args)
 	if err != nil || first.IsError {
 		t.Fatal(err)
 	}
-	second, err := callTool(t, s, "knowledge.report_gap", args)
+	second, err := callTool(t, s, "knowledge_report_gap", args)
 	if err != nil || second.IsError {
 		t.Fatal(err)
 	}
@@ -578,11 +578,11 @@ func Test37D_DuplicatesAreIdempotent(t *testing.T) {
 		t.Fatal("a repeated report made a second gap")
 	}
 	batch := map[string]any{"events": []any{map[string]any{"client_event_id": "ev-1"}, map[string]any{"client_event_id": "ev-2"}}}
-	one, err := callTool(t, s, "experience.submit_events", batch)
+	one, err := callTool(t, s, "experience_submit_events", batch)
 	if err != nil || one.IsError {
 		t.Fatalf("events: %v %s", err, toolText(t, one))
 	}
-	two, err := callTool(t, s, "experience.submit_events", batch)
+	two, err := callTool(t, s, "experience_submit_events", batch)
 	if err != nil || two.IsError {
 		t.Fatal(err)
 	}
@@ -600,7 +600,7 @@ func Test37D_DuplicatesAreIdempotent(t *testing.T) {
 	}
 	// Another actor's identical event ID is a different event.
 	other := r.connect(r.token("agent-a2"))
-	third, err := callTool(t, other, "experience.submit_events", batch)
+	third, err := callTool(t, other, "experience_submit_events", batch)
 	if err != nil || third.IsError || counts(third)["accepted"] != json.Number("2") {
 		t.Fatalf("a second actor's events were treated as duplicates: %v", third)
 	}
@@ -620,7 +620,7 @@ func Test37D_CancellationReleasesResources(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
 	go func() {
-		_, err := s.CallTool(ctx, &mcp.CallToolParams{Name: "knowledge.search", Arguments: map[string]any{"query": "x"}})
+		_, err := s.CallTool(ctx, &mcp.CallToolParams{Name: "knowledge_search", Arguments: map[string]any{"query": "x"}})
 		done <- err
 	}()
 	<-r.store.inside
@@ -661,7 +661,7 @@ func Test37D_RequestTimeout(t *testing.T) {
 	r := newRig(t, func(_ *config.MCPHTTP, o *mcpserver.RemoteOptions) { o.Timeout = 100 * time.Millisecond })
 	r.store.block = make(chan struct{})
 	s := r.connect(r.token("agent-a"))
-	res, err := callTool(t, s, "knowledge.search", map[string]any{"query": "x"})
+	res, err := callTool(t, s, "knowledge_search", map[string]any{"query": "x"})
 	if err == nil && (res == nil || !res.IsError) {
 		t.Fatal("a call that timed out reported success")
 	}
@@ -717,10 +717,10 @@ func Test37D_RateLimitPerActor(t *testing.T) {
 	// A repeated or case-variant routing key is refused: the quota parser and
 	// the SDK must never read different methods out of one body.
 	for _, body := range []string{
-		`{"jsonrpc":"2.0","id":1,"method":"ping","method":"tools/call","params":{"name":"knowledge.search","arguments":{"query":"x"}}}`,
-		`{"jsonrpc":"2.0","id":1,"method":"tools/call","Method":"ping","params":{"name":"knowledge.search","arguments":{"query":"x"}}}`,
-		`{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"knowledge.search","Name":"x"}}`,
-		`{"jsonrpc":"2.0","id":1,"ID":2,"method":"tools/call","params":{"name":"knowledge.search"}}`,
+		`{"jsonrpc":"2.0","id":1,"method":"ping","method":"tools/call","params":{"name":"knowledge_search","arguments":{"query":"x"}}}`,
+		`{"jsonrpc":"2.0","id":1,"method":"tools/call","Method":"ping","params":{"name":"knowledge_search","arguments":{"query":"x"}}}`,
+		`{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"knowledge_search","Name":"x"}}`,
+		`{"jsonrpc":"2.0","id":1,"ID":2,"method":"tools/call","params":{"name":"knowledge_search"}}`,
 	} {
 		if resp, _ := r.do(r.req(http.MethodPost, a, body)); resp.StatusCode != http.StatusBadRequest {
 			t.Fatalf("ambiguous body %s = %d, want 400", body, resp.StatusCode)
@@ -782,7 +782,7 @@ func Test37D_StaleSessionAndRecovery(t *testing.T) {
 		t.Fatalf("stale session = %d %s", resp.StatusCode, body)
 	}
 	s := r.connect(good)
-	if res, err := callTool(t, s, "knowledge.search", map[string]any{"query": "x"}); err != nil || res.IsError {
+	if res, err := callTool(t, s, "knowledge_search", map[string]any{"query": "x"}); err != nil || res.IsError {
 		t.Fatalf("fresh session: %v", err)
 	}
 	// A session id never substitutes for a token.
@@ -797,7 +797,7 @@ func Test37D_StaleSessionAndRecovery(t *testing.T) {
 func Test37D_RequestSizeLimit(t *testing.T) {
 	r := newRig(t, func(c *config.MCPHTTP, _ *mcpserver.RemoteOptions) { c.MaxRequestBytes = 2048 })
 	good := r.token("agent-a")
-	big := `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"knowledge.search","arguments":{"query":"` + strings.Repeat("x", 4096) + `"}}}`
+	big := `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"knowledge_search","arguments":{"query":"` + strings.Repeat("x", 4096) + `"}}}`
 	resp, body := r.do(r.req(http.MethodPost, good, big))
 	if resp.StatusCode != http.StatusRequestEntityTooLarge || !strings.Contains(body, "payload_too_large") {
 		t.Fatalf("content-length = %d %s", resp.StatusCode, body)
@@ -955,8 +955,8 @@ func Test37B_LogsHoldNoSecrets(t *testing.T) {
 	tok := r.token("agent-a")
 	s := r.connect(tok)
 	secret := "super-secret-observation-text-1234"
-	_, _ = callTool(t, s, "knowledge.submit_feedback", map[string]any{"knowledge_uri": "kb://bank/a/one", "revision": "r", "observation": secret})
-	_, _ = callTool(t, s, "knowledge.search", map[string]any{"query": secret})
+	_, _ = callTool(t, s, "knowledge_submit_feedback", map[string]any{"knowledge_uri": "kb://bank/a/one", "revision": "r", "observation": secret})
+	_, _ = callTool(t, s, "knowledge_search", map[string]any{"query": secret})
 	r.do(r.req(http.MethodPost, "bad.token.value", callSearch))
 	logs := r.logs.String()
 	for _, banned := range []string{tok, secret, "bad.token.value", "Bearer"} {
@@ -964,7 +964,7 @@ func Test37B_LogsHoldNoSecrets(t *testing.T) {
 			t.Fatalf("log contains %q", banned)
 		}
 	}
-	for _, want := range []string{"request_id=", "workspace=ws-a", "actor=actor-a", "tool=knowledge.search", "outcome=unauthenticated"} {
+	for _, want := range []string{"request_id=", "workspace=ws-a", "actor=actor-a", "tool=knowledge_search", "outcome=unauthenticated"} {
 		if !strings.Contains(logs, want) {
 			t.Fatalf("log lacks %q:\n%s", want, logs)
 		}
@@ -994,14 +994,14 @@ func Test37A_StdioToolListUnchanged(t *testing.T) {
 	for _, tool := range tools.Tools {
 		names = append(names, tool.Name)
 	}
-	want := "knowledge.context,knowledge.get,knowledge.get_gap_status,knowledge.list,knowledge.list_gaps,knowledge.report_gap,knowledge.search,knowledge.submit_feedback"
+	want := "knowledge_context,knowledge_get,knowledge_get_gap_status,knowledge_list,knowledge_list_gaps,knowledge_report_gap,knowledge_search,knowledge_submit_feedback"
 	if strings.Join(names, ",") != want {
 		t.Fatalf("stdio tools = %v", names)
 	}
-	if res, err := callTool(t, s, "experience.submit_events", map[string]any{"events": []any{map[string]any{"client_event_id": "e"}}}); err == nil && !res.IsError {
+	if res, err := callTool(t, s, "experience_submit_events", map[string]any{"events": []any{map[string]any{"client_event_id": "e"}}}); err == nil && !res.IsError {
 		t.Fatal("stdio accepted an experience submission")
 	}
-	if res, err := callTool(t, s, "knowledge.flag", map[string]any{"run_id": "r", "client_event_id": "f", "reason": "re_ask", "sequence": 1, "occurred_at": "2026-11-02T11:00:00Z"}); err == nil && !res.IsError {
+	if res, err := callTool(t, s, "knowledge_flag", map[string]any{"run_id": "r", "client_event_id": "f", "reason": "re_ask", "sequence": 1, "occurred_at": "2026-11-02T11:00:00Z"}); err == nil && !res.IsError {
 		t.Fatal("stdio accepted a flag")
 	}
 }
@@ -1018,13 +1018,13 @@ func TestTokenInsideClockSkewIsServed(t *testing.T) {
 	}
 }
 
-// knowledge.flag sends exactly one human.flagged event with the enumerated
+// knowledge_flag sends exactly one human.flagged event with the enumerated
 // reason and nothing else, under the credential's principal (ADR 0025).
 func TestFlagToolSendsOneReasonOnlyEvent(t *testing.T) {
 	r := newRig(t, nil)
 	s := r.connect(r.token("agent-a"))
 	args := map[string]any{"run_id": "run-f", "client_event_id": "flag-1", "reason": "knowledge_wrong", "sequence": 4, "occurred_at": "2026-11-02T11:00:00Z"}
-	res, err := callTool(t, s, "knowledge.flag", args)
+	res, err := callTool(t, s, "knowledge_flag", args)
 	if err != nil || res.IsError {
 		t.Fatalf("flag: %v %s", err, toolText(t, res))
 	}
@@ -1053,7 +1053,7 @@ func TestFlagToolSendsOneReasonOnlyEvent(t *testing.T) {
 	if principal.WorkspaceID != wsA || principal.ActorID != "actor-a" {
 		t.Fatalf("principal = %+v", principal)
 	}
-	if again, err := callTool(t, s, "knowledge.flag", args); err != nil || again.IsError ||
+	if again, err := callTool(t, s, "knowledge_flag", args); err != nil || again.IsError ||
 		again.StructuredContent.(map[string]any)["receipt"].(map[string]any)["status"] != "duplicate" {
 		t.Fatalf("retry: %v %v", err, again)
 	}
@@ -1063,7 +1063,7 @@ func TestFlagToolSendsOneReasonOnlyEvent(t *testing.T) {
 		{"run_id": "run-f", "client_event_id": "flag-2", "reason": "angry", "sequence": 5, "occurred_at": "2026-11-02T11:00:00Z"},
 		{"run_id": "run-f", "client_event_id": "flag-3", "reason": "re_ask", "sequence": 5, "occurred_at": "2026-11-02T11:00:00Z", "text": "the person said X"},
 	} {
-		res, err := callTool(t, s, "knowledge.flag", bad)
+		res, err := callTool(t, s, "knowledge_flag", bad)
 		if err == nil && !res.IsError {
 			t.Fatalf("flag accepted %v", bad)
 		}

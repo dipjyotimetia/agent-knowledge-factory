@@ -32,50 +32,63 @@ export AKF_OPERATOR_DATABASE_URL='postgres://akf_operator:akf@127.0.0.1:5432/akf
 export AKF_DEV=1     # development tokens and relaxed checks; never in production
 ```
 
-## 2. A knowledge folder
+## 2. A knowledge folder and configuration
 
-Start from the banking fixture, then replace it with your own pages:
+`examples/local` holds a minimal local-mode configuration. Put it in a folder
+of its own with the banking pages and golden cases, then replace those with
+your own:
 
 ```bash
-cp -r examples/banking/fixture-knowledge ./knowledge
+mkdir my-kb
+cp examples/local/config.yaml my-kb/
+cp examples/banking/tests/cases.json my-kb/
+cp -r examples/banking/fixture-knowledge my-kb/knowledge
 ```
+
+Relative paths in the configuration (`knowledge_dir`, `curation.cases`) are
+read next to the configuration file when they do not exist in the working
+directory, so the commands below work from the repository root.
 
 The folder is an OKF v0.3 bundle ([architecture](architecture.md)): an `index.md` with
 `okf_version` and an `x-akf-uri-prefix`, and one Markdown page per concept with
 front matter. Hidden files and folders are ignored, so the folder can be a Git
 checkout. The factory keeps the revisions it has seen in `knowledge/.akf-state`.
 
-`./bin/kfactory validate ./knowledge` checks the bundle without a database.
+`./bin/kfactory validate my-kb/knowledge` checks the bundle without a database.
 
-## 3. Configuration
+## 3. What the release gate needs
 
-Copy `examples/banking/config.yaml` and replace the repository keys of the
-`workspace` block with `knowledge_dir`:
+Local mode has no reviewer, so the release gate is the only check between an
+edit and what agents read. It is the same gate as in a GitHub deployment, and
+it needs two things from you before anything is published:
 
-```yaml
-workspace:
-  workspace_id: my-knowledge
-  display_name: My knowledge
-  knowledge_dir: ./knowledge
-  default_branch: main
-  retention_days: 30
-```
+- **A pinned source for every stable page.** Each stable page must cite at
+  least one source that the configuration pins to a commit and classifies as
+  `contract` or `policy`. This is the factory's evidence rule: knowledge that
+  agents act on has to point at the contract or policy it came from, at a
+  version that cannot change under it. A page that cites only prose, or
+  nothing, is rejected with `claim-evidence`. The example configuration pins
+  the `distributed-systems` repository that the banking pages cite. For your
+  own pages, add the repository that holds your API contracts, schemas or
+  policies under `sources`, pin it with `pin_sha`, classify the paths, and
+  cite it from the pages. Existing documents brought in with
+  `kfactory import` land as drafts, which are not served and need no source
+  until a change promotes them to stable
+  ([ADR 0021](adr/0021-bulk-import.md)).
+- **Golden questions.** `curation.cases` lists at least 10
+  `documentation-gap` questions, 3 of them critical, that the published
+  knowledge must answer ([evaluation](evaluation.md#the-release-gate-suite)).
+  A missing or short file is rejected with `evaluation-suite` and a reason.
 
-Keep `curation.cases` and `sources`. They are what the release gate checks:
-
-- **Evidence.** Every stable page cites at least one source the configuration
-  pins and classifies as `contract` or `policy`. The banking pages cite the
-  pinned `distributed-systems` repository. A GitHub source reads anonymously
-  when `credential_ref` is omitted, within GitHub's anonymous rate limit; set
-  `credential_ref: env:GITHUB_READONLY_TOKEN` to use a read-only token.
-- **Golden cases.** `curation.cases` names at least 10 `documentation-gap`
-  questions, 3 of them critical, that the published knowledge must answer
-  ([evaluation](evaluation.md#the-release-gate-suite)).
+A GitHub source reads anonymously when `credential_ref` is omitted, within
+GitHub's anonymous rate limit of 60 requests an hour for your address. When
+that limit is hit, the error says so; set
+`credential_ref: env:GITHUB_READONLY_TOKEN` and export a read-only token.
 
 ## 4. Publish
 
 ```bash
-kf() { ./bin/kfactory "$@" --config my-config.yaml; }
+kf() { ./bin/kfactory "$@" --config my-kb/config.yaml; }
 
 kf init                                        # migrate and create the workspace
 kf index --workspace my-knowledge --bootstrap --run
@@ -110,7 +123,7 @@ Agents read the same release over MCP on stdio. A client configuration:
   "mcpServers": {
     "knowledge": {
       "command": "./bin/factoryd",
-      "args": ["-mcp", "-config", "my-config.yaml"],
+      "args": ["-mcp", "-config", "my-kb/config.yaml"],
       "env": {
         "AKF_DEV": "1",
         "AKF_DATABASE_URL": "postgres://akf_app:akf@127.0.0.1:5432/akf?sslmode=disable"
@@ -120,10 +133,19 @@ Agents read the same release over MCP on stdio. A client configuration:
 }
 ```
 
-The tools are `knowledge.search`, `knowledge.context`, `knowledge.get`,
-`knowledge.report_gap` and `knowledge.submit_feedback`
-([operations guide](operations-guide.md#mcp-client)). Results are marked as untrusted
-content.
+`-mcp` serves stdio only. It never migrates the database: without
+`AKF_INSTALLER_DATABASE_URL` it checks that `kfactory init` has run and says
+so if not. Each agent session starts its own process, so several can run at
+once. Add `-http` only for the one process that should also serve the HTTP
+API on `AKF_HTTP_ADDR`.
+
+The read tools are `knowledge_context` (start here: it answers a task in one
+call), `knowledge_search`, `knowledge_get` and `knowledge_list`. Agents write
+back with `knowledge_report_gap` and `knowledge_submit_feedback`; only
+`category`, `summary`, `observed` and `expected` are required for a gap, and
+the receipt says whether anything will investigate it. In local mode nothing
+does: gaps wait in `kf gaps list` for you. Results are marked as untrusted
+content ([operations guide](operations-guide.md#mcp-client)).
 
 ## 6. Change the knowledge
 

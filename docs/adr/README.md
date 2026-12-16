@@ -32,6 +32,7 @@ step: migrations 001 to 038 were squashed into the eight baseline files under
 | [0025](0025-external-knowledge-factory-design-gaps.md) | Adopt selected gaps from an external knowledge-factory design (credited inside); reject LangSmith, full-chat reader, personal dreaming, Yokoten (accepted for flag, finding kinds, standard work and keep statistics; judged-replay wiring proposed) | |
 | [0026](0026-harness-calibration.md) | Calibrate the curator harness to current models: budgets, resource signal, batched reads, specific errors, environment problems, Claude provider, harness eval | |
 | [0027](0027-simpler-runtime-for-v0.1.md) | A simpler runtime for v0.1: batch jobs on a lease-fenced table instead of Temporal schedules, local mode with no GitHub App, PostgreSQL 17 to 19, advisory features removed | |
+| [0028](0028-agent-and-newcomer-experience.md) | Agent and newcomer experience: stdio MCP without migration or HTTP, no-active-release warning, local gaps marked not run, underscore tool names, server-side defaults, field-naming errors, compact results, group-admitted agents (accepted; middle tier proposed) | |
 
 To add a record, take the next free number, copy the headings of a recent
 record (Status, Date, Context, Decision, Consequences) and add a row here.

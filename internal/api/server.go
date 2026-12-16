@@ -116,6 +116,8 @@ type Deps struct {
 	GapIntake *gaps.Service
 	// StartGap begins curation for a reported gap. Nil skips orchestration.
 	StartGap func(context.Context, string) error
+	// NoCurator is local mode: a gap report says no investigation runs.
+	NoCurator bool
 	// DB backs the reviewer views. Nil answers 503.
 	DB Querier
 	// Experience is the experience ingestion service. Nil or disabled answers 503.
@@ -161,6 +163,7 @@ type Server struct {
 	sourceEvents        *sources.WebhookIngest
 	publication         *publication.Service
 	publicationDisabled bool
+	noCurator           bool
 	reviews             ReviewSignaler
 	gaps                GapReader
 	gapIntake           *gaps.Service
@@ -213,6 +216,7 @@ func New(deps Deps) *Server {
 		gaps:                deps.Gaps,
 		gapIntake:           deps.GapIntake,
 		startGap:            deps.StartGap,
+		noCurator:           deps.NoCurator,
 		db:                  deps.DB,
 		experience:          deps.Experience,
 		learning:            deps.Learning,

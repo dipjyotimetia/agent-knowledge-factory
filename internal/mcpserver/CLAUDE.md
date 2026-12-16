@@ -18,6 +18,18 @@ MCP tools over stdio and Streamable HTTP (OAuth 2.1, `remote.go`).
   stdio may pass a fallback.
 - Results come only from the workspace's active release, never from an open
   pull request.
+- Tool names use underscores (`knowledge_context`), never dots. Register a
+  tool with `addTool`, which infers the input schema, records it for
+  `argumentHint` and wraps the handler with `vetted`. Mark reads with
+  `readOnly()` and writes with `recordOnly()`.
+- Read tools return compact text (`present.go`) with the full JSON in
+  `StructuredContent`. Snippets in the text go inside `untrustedBlock`.
+- Gap and feedback fields an agent cannot know (run id, task kind,
+  idempotency key, revision, flag sequence) are filled in `defaults.go`. Keep
+  the derived keys deterministic so a retried call dedupes. The HTTP API stays
+  strict.
+- Schema errors name the field and reason through `argumentHint`, never the
+  value or an unknown argument's name.
 
 Test: `go test -count=1 ./internal/mcpserver/` (needs PostgreSQL). See
 `docs/runbooks/remote-mcp.md`.

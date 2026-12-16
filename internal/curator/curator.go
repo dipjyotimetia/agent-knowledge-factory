@@ -107,6 +107,8 @@ func Classify(category string) string {
 	switch category {
 	case "missing-procedure":
 		return "missing-procedure"
+	case "missing-knowledge":
+		return "missing-knowledge"
 	case "stale-instruction":
 		return "stale-fact"
 	case "bad-data-access":

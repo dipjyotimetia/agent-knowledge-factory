@@ -67,8 +67,8 @@ func TestMCPReadsAreAttributed(t *testing.T) {
 	}
 	defer session.Close()
 	for _, call := range []*mcp.CallToolParams{
-		{Name: "knowledge.search", Arguments: map[string]any{"query": "retail daily limit"}},
-		{Name: "knowledge.get", Arguments: map[string]any{"uri": "kb://rl/notes/limit"}},
+		{Name: "knowledge_search", Arguments: map[string]any{"query": "retail daily limit"}},
+		{Name: "knowledge_get", Arguments: map[string]any{"uri": "kb://rl/notes/limit"}},
 	} {
 		res, err := session.CallTool(ctx, call)
 		if err != nil || res.IsError {

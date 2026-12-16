@@ -57,7 +57,14 @@ const ListingMaxBytes = 8 << 20
 type RateLimitError struct{ RetryAfter time.Duration }
 
 // Error implements error.
-func (e *RateLimitError) Error() string { return "source provider rate limit" }
+// The text stays fixed apart from the wait, so it carries no URL or token.
+func (e *RateLimitError) Error() string {
+	msg := "source provider rate limit"
+	if e.RetryAfter > 0 {
+		msg += " (retry after " + e.RetryAfter.Round(time.Second).String() + ")"
+	}
+	return msg + "; a source without credential_ref uses the provider's anonymous limit, so set credential_ref to a read-only token"
+}
 
 // TransportError wraps a network failure without the URL, so it carries no
 // query string or token.

@@ -39,15 +39,15 @@ type Op string
 
 // Operations.
 const (
-	OpSearch         Op = "knowledge.search"
-	OpGet            Op = "knowledge.get"
-	OpContext        Op = "knowledge.context"
-	OpReportGap      Op = "knowledge.report_gap"
-	OpSubmitFeedback Op = "knowledge.submit_feedback"
-	OpGapStatus      Op = "knowledge.get_gap_status"
-	OpSubmitEvents   Op = "experience.submit_events"
-	OpList           Op = "knowledge.list"
-	OpListGaps       Op = "knowledge.list_gaps"
+	OpSearch         Op = "knowledge_search"
+	OpGet            Op = "knowledge_get"
+	OpContext        Op = "knowledge_context"
+	OpReportGap      Op = "knowledge_report_gap"
+	OpSubmitFeedback Op = "knowledge_submit_feedback"
+	OpGapStatus      Op = "knowledge_get_gap_status"
+	OpSubmitEvents   Op = "experience_submit_events"
+	OpList           Op = "knowledge_list"
+	OpListGaps       Op = "knowledge_list_gaps"
 )
 
 // Backend carries one operation to the service and decodes its answer into

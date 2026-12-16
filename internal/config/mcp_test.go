@@ -51,7 +51,7 @@ func Test37A_ConfigDefaultsDisabled(t *testing.T) {
 		t.Fatal("remote MCP is on by default")
 	}
 	h := cfg.MCP.HTTP
-	if h.MaxBytes() != 1<<20 || h.CallsPerMinute() != 60 || h.ConcurrentCalls() != 10 || h.Timeout() != 30*time.Second {
+	if h.MaxBytes() != 1<<20 || h.CallsPerMinute() != 300 || h.ConcurrentCalls() != 10 || h.Timeout() != 30*time.Second {
 		t.Fatalf("defaults = %d %d %d %v", h.MaxBytes(), h.CallsPerMinute(), h.ConcurrentCalls(), h.Timeout())
 	}
 }
@@ -179,5 +179,32 @@ func Test37E_LimitsAreClamped(t *testing.T) {
 	h = MCPHTTP{MaxRequestBytes: 512, ToolCallsPerMinute: 5, MaxConcurrentCalls: 1, RequestTimeout: "2s"}
 	if h.MaxBytes() != 512 || h.CallsPerMinute() != 5 || h.ConcurrentCalls() != 1 || h.Timeout() != 2*time.Second {
 		t.Fatalf("lowering failed: %d %d %d %v", h.MaxBytes(), h.CallsPerMinute(), h.ConcurrentCalls(), h.Timeout())
+	}
+}
+
+// group_agents admits agents by identity-provider group, so a new agent needs
+// no allowlist entry and no restart. It is enough on its own, and it reserves
+// the group actor prefix like identity.oidc.group_roles.
+func TestMCPGroupAgents(t *testing.T) {
+	body := strings.Replace(mcpBase, `      principals:
+        - subject: agent-1
+          workspace_id: banking-demo
+          actor_id: agent-one
+          role: agent
+`, "      group_agents: [akf-agents]\n", 1)
+	cfg, err := loadYAML(t, body, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if roles := cfg.MCP.HTTP.Auth.AgentRoleMap(); roles["akf-agents"] != "agent" || len(roles) != 1 {
+		t.Fatalf("roles = %v", roles)
+	}
+	reserved := body + "stdio:\n  actor_id: oidc-bot\n"
+	if _, err := loadYAML(t, reserved, nil); err == nil || !strings.Contains(err.Error(), "stdio.actor_id") {
+		t.Fatalf("reserved actor prefix accepted: %v", err)
+	}
+	empty := strings.Replace(body, "      group_agents: [akf-agents]\n", "      group_agents: [\"\"]\n", 1)
+	if _, err := loadYAML(t, empty, nil); err == nil {
+		t.Fatal("an empty group was accepted")
 	}
 }

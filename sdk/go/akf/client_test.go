@@ -170,14 +170,14 @@ func Test37F_DTOsCoverServerResponses(t *testing.T) {
 		raw, _ := json.Marshal(out.StructuredContent)
 		return raw
 	}
-	strict(call("knowledge.search", map[string]any{"query": "retail daily limit"}), &search)
-	strict(call("knowledge.get", map[string]any{"uri": r.prefix(r.wsA) + "/limits"}), &item)
-	strict(call("knowledge.context", map[string]any{"query": "retail daily limit"}), &bundle)
-	strict(call("knowledge.report_gap", map[string]any{"agent_run_id": "r", "task_kind": "t", "category": "stale-instruction", "summary": "s", "observed": "o", "expected": "e", "client_event_id": "strict-2"}), &gap)
-	strict(call("knowledge.get_gap_status", map[string]any{"gap_id": gap.ID}), &gap)
-	strict(call("knowledge.list_gaps", map[string]any{}), &page)
-	strict(call("knowledge.submit_feedback", map[string]any{"knowledge_uri": r.prefix(r.wsA) + "/limits", "revision": "a1b2c3d", "observation": "o2"}), &ack)
-	strict(call("experience.submit_events", map[string]any{"events": []any{map[string]any{"schema_version": 1, "client_event_id": "strict-e2", "run_id": "strict-run", "event_type": "run.completed", "occurred_at": now, "sequence": 1}}}), &res)
+	strict(call("knowledge_search", map[string]any{"query": "retail daily limit"}), &search)
+	strict(call("knowledge_get", map[string]any{"uri": r.prefix(r.wsA) + "/limits"}), &item)
+	strict(call("knowledge_context", map[string]any{"query": "retail daily limit"}), &bundle)
+	strict(call("knowledge_report_gap", map[string]any{"agent_run_id": "r", "task_kind": "t", "category": "stale-instruction", "summary": "s", "observed": "o", "expected": "e", "client_event_id": "strict-2"}), &gap)
+	strict(call("knowledge_get_gap_status", map[string]any{"gap_id": gap.ID}), &gap)
+	strict(call("knowledge_list_gaps", map[string]any{}), &page)
+	strict(call("knowledge_submit_feedback", map[string]any{"knowledge_uri": r.prefix(r.wsA) + "/limits", "revision": "a1b2c3d", "observation": "o2"}), &ack)
+	strict(call("experience_submit_events", map[string]any{"events": []any{map[string]any{"schema_version": 1, "client_event_id": "strict-e2", "run_id": "strict-run", "event_type": "run.completed", "occurred_at": now, "sequence": 1}}}), &res)
 }
 
 type bearer struct {
@@ -334,7 +334,7 @@ func Test37D_RetryPolicy(t *testing.T) {
 					return nil
 				}
 			})
-			marker := `"name":"knowledge.search"`
+			marker := `"name":"knowledge_search"`
 			if kind == akf.KindREST {
 				marker = ""
 			}
@@ -399,7 +399,7 @@ func Test37D_RetriedWritesAreIdempotent(t *testing.T) {
 			// sees a 503 after the report was recorded.
 			var lost atomic.Int32
 			r.setHook(func(w http.ResponseWriter, req *http.Request, body []byte) bool {
-				if (!strings.Contains(string(body), `"name":"knowledge.report_gap"`) && req.URL.Path != "/v1/gaps") || lost.Add(1) > 2 {
+				if (!strings.Contains(string(body), `"name":"knowledge_report_gap"`) && req.URL.Path != "/v1/gaps") || lost.Add(1) > 2 {
 					return false
 				}
 				rec := httptest.NewRecorder()
@@ -440,7 +440,7 @@ func Test37D_RetriedWritesAreIdempotent(t *testing.T) {
 			r.reset()
 			var calls atomic.Int32
 			r.setHook(func(w http.ResponseWriter, req *http.Request, body []byte) bool {
-				if !strings.Contains(string(body), `"name":"knowledge.submit_feedback"`) && req.URL.Path != "/v1/feedback" {
+				if !strings.Contains(string(body), `"name":"knowledge_submit_feedback"`) && req.URL.Path != "/v1/feedback" {
 					return false
 				}
 				calls.Add(1)
@@ -540,7 +540,7 @@ func Test37D_CancellationAndTimeout(t *testing.T) {
 			var hits atomic.Int32
 			r.reset()
 			r.setHook(func(w http.ResponseWriter, req *http.Request, body []byte) bool {
-				isSearch := strings.Contains(string(body), `"name":"knowledge.search"`) || req.URL.Path == "/v1/search"
+				isSearch := strings.Contains(string(body), `"name":"knowledge_search"`) || req.URL.Path == "/v1/search"
 				if !isSearch {
 					return false
 				}

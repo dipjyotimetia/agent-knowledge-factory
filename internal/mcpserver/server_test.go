@@ -37,7 +37,7 @@ func TestToolsAndResources(t *testing.T) {
 			}
 		}
 	}
-	for _, name := range []string{"knowledge.search", "knowledge.get", "knowledge.report_gap", "knowledge.submit_feedback", "knowledge.get_gap_status", "knowledge.context", "knowledge.list", "knowledge.list_gaps"} {
+	for _, name := range []string{"knowledge_search", "knowledge_get", "knowledge_report_gap", "knowledge_submit_feedback", "knowledge_get_gap_status", "knowledge_context", "knowledge_list", "knowledge_list_gaps"} {
 		if !names[name] {
 			t.Fatalf("missing %s in %v", name, names)
 		}
@@ -47,7 +47,7 @@ func TestToolsAndResources(t *testing.T) {
 	}
 
 	search, err := session.CallTool(ctx, &mcp.CallToolParams{
-		Name:      "knowledge.search",
+		Name:      "knowledge_search",
 		Arguments: map[string]any{"query": "dedupe"},
 	})
 	if err != nil || search.IsError {
@@ -59,7 +59,7 @@ func TestToolsAndResources(t *testing.T) {
 	}
 
 	got, err := session.CallTool(ctx, &mcp.CallToolParams{
-		Name:      "knowledge.get",
+		Name:      "knowledge_get",
 		Arguments: map[string]any{"uri": "kb://banking/events/movement-lifecycle"},
 	})
 	if err != nil || got.IsError {
@@ -78,7 +78,7 @@ func TestToolsAndResources(t *testing.T) {
 	}
 
 	cross, err := session.CallTool(ctx, &mcp.CallToolParams{
-		Name:      "knowledge.search",
+		Name:      "knowledge_search",
 		Arguments: map[string]any{"query": "dedupe", "workspace_id": "other-demo"},
 	})
 	if err == nil && (cross == nil || !cross.IsError) {
@@ -86,7 +86,7 @@ func TestToolsAndResources(t *testing.T) {
 	}
 
 	reported, err := session.CallTool(ctx, &mcp.CallToolParams{
-		Name: "knowledge.report_gap",
+		Name: "knowledge_report_gap",
 		Arguments: map[string]any{
 			"workspace_id":    "banking-demo",
 			"agent_run_id":    "run-1",
@@ -116,7 +116,7 @@ func TestOlderProtocolStillConnects(t *testing.T) {
 		t.Fatalf("negotiated %s", got)
 	}
 	if _, err := session.CallTool(ctx, &mcp.CallToolParams{
-		Name:      "knowledge.search",
+		Name:      "knowledge_search",
 		Arguments: map[string]any{"query": "dedupe"},
 	}); err != nil {
 		t.Fatal(err)

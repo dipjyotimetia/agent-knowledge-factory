@@ -51,7 +51,7 @@ func TestReportGapStoreFailureIsRetryableOnlyWhenTransient(t *testing.T) {
 			t.Fatal(err)
 		}
 		defer func() { _ = session.Close() }()
-		res, err := session.CallTool(ctx, &mcp.CallToolParams{Name: "knowledge.report_gap", Arguments: validReport("evt-store")})
+		res, err := session.CallTool(ctx, &mcp.CallToolParams{Name: "knowledge_report_gap", Arguments: validReport("evt-store")})
 		if err != nil || !res.IsError {
 			t.Fatalf("%v: %v %+v", tc.err, err, res)
 		}

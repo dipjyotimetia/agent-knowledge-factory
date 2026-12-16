@@ -108,14 +108,14 @@ func Test32DMCPSearchFilterAndGetReturnStructuredContract(t *testing.T) {
 		t.Fatalf("tools = %d err=%v", len(listed.Tools), err)
 	}
 	for _, tool := range listed.Tools {
-		if tool.Name == "knowledge.search" {
+		if tool.Name == "knowledge_search" {
 			raw, _ := json.Marshal(tool)
 			if !strings.Contains(string(raw), "data-access") {
 				t.Fatalf("the search tool does not describe the data-access filter: %s", raw)
 			}
 		}
 	}
-	found, err := session.CallTool(ctx, &mcp.CallToolParams{Name: "knowledge.search", Arguments: map[string]any{"query": "movement lifecycle events", "type": "data-access"}})
+	found, err := session.CallTool(ctx, &mcp.CallToolParams{Name: "knowledge_search", Arguments: map[string]any{"query": "movement lifecycle events", "type": "data-access"}})
 	if err != nil || found.IsError {
 		t.Fatalf("search err=%v %+v", err, found)
 	}
@@ -123,7 +123,7 @@ func Test32DMCPSearchFilterAndGetReturnStructuredContract(t *testing.T) {
 	if !strings.Contains(text, "kb://da/data-access/payments/movement-lifecycle-events") || strings.Contains(text, "notes/plain") {
 		t.Fatalf("typed search = %s", text)
 	}
-	got, err := session.CallTool(ctx, &mcp.CallToolParams{Name: "knowledge.get", Arguments: map[string]any{"uri": "kb://da/data-access/payments/movement-lifecycle-events"}})
+	got, err := session.CallTool(ctx, &mcp.CallToolParams{Name: "knowledge_get", Arguments: map[string]any{"uri": "kb://da/data-access/payments/movement-lifecycle-events"}})
 	if err != nil || got.IsError {
 		t.Fatalf("get err=%v %+v", err, got)
 	}

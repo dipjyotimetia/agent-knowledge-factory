@@ -162,7 +162,7 @@ services:
       - /tmp
     ports:
       - "127.0.0.1:8081:8081"
-    command: ["-mcp"]
+    command: ["-mcp", "-http"]
 
   factory-worker:
     build:

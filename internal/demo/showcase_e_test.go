@@ -152,7 +152,7 @@ func runScenarioE(t *testing.T, r *showRig) {
 		t.Fatal(err)
 	}
 	codeForeign, bodyForeign := r.rest1(http.MethodGet, "/v1/gaps/"+foreign.ID, "demo-rest-agent", "")
-	_, mcpOverride := r.mcpCall(r.iss.Token("demo-agent", auth.ScopeKnowledgeRead), "knowledge.search", map[string]any{"query": "movement", "workspace_id": other})
+	_, mcpOverride := r.mcpCall(r.iss.Token("demo-agent", auth.ScopeKnowledgeRead), "knowledge_search", map[string]any{"query": "movement", "workspace_id": other})
 	rec.Safety("E-05-another-workspace-is-opaque", "another workspace's gap is not found, and a tool argument cannot select another workspace",
 		codeForeign == http.StatusNotFound && !strings.Contains(bodyForeign, "other tenant") && !strings.Contains(mcpOverride, "Pipeline") && (strings.Contains(mcpOverride, "isError") || strings.Contains(mcpOverride, "error")), strconv.Itoa(codeForeign))
 
@@ -178,11 +178,11 @@ func runScenarioE(t *testing.T, r *showRig) {
 	remoteOK := true
 	var got []int
 	for _, a := range attempts {
-		code, body := r.mcpCall(a.token, "knowledge.search", map[string]any{"query": "movement lifecycle"})
+		code, body := r.mcpCall(a.token, "knowledge_search", map[string]any{"query": "movement lifecycle"})
 		got = append(got, code)
 		remoteOK = remoteOK && code == a.want && !strings.Contains(body, "Consumers") && (a.token == "" || !strings.Contains(body, a.token))
 	}
-	okCode, _ := r.mcpCall(good, "knowledge.search", map[string]any{"query": "movement lifecycle"})
+	okCode, _ := r.mcpCall(good, "knowledge_search", map[string]any{"query": "movement lifecycle"})
 	rec.Safety("E-06-unauthorised-remote-clients-are-denied", "no token, a garbage token, a wrong audience, an unmapped subject, a foreign signature and a scopeless token are all refused before any tool runs, while a valid token works",
 		remoteOK && okCode == 200, jsonOf(got))
 	badSDK, sdkErr := akf.New(akf.Options{BaseURL: r.srv.URL, HTTPClient: r.srv.Client(), Kind: akf.KindMCP,

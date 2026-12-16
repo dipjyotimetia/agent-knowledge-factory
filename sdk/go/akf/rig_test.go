@@ -77,7 +77,7 @@ func newRig(t *testing.T) *rig {
 
 // newRigWith builds the rig with experience ingestion on or off. Off is how
 // the service ships: REST answers experience_disabled and MCP does not
-// register experience.submit_events.
+// register experience_submit_events.
 func newRigWith(t *testing.T, experienceOn bool) *rig {
 	t.Helper()
 	ctx := context.Background()

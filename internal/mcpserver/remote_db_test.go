@@ -122,21 +122,21 @@ func Test37C_ActiveRevisionOnlyOverHTTP(t *testing.T) {
 	s := d.connect(d.token("agent-a"))
 	uri := d.prefix(d.wsA) + "/limits"
 
-	got, err := callTool(t, s, "knowledge.get", map[string]any{"uri": uri})
+	got, err := callTool(t, s, "knowledge_get", map[string]any{"uri": uri})
 	if err != nil || got.IsError || !strings.Contains(toolText(t, got), "10,000 AUD") {
 		t.Fatalf("get: %v %v", err, got)
 	}
-	if got, err := callTool(t, s, "knowledge.get", map[string]any{"uri": uri, "revision": "rev-one"}); err != nil || got.IsError {
+	if got, err := callTool(t, s, "knowledge_get", map[string]any{"uri": uri, "revision": "rev-one"}); err != nil || got.IsError {
 		t.Fatalf("the active revision by name: %v", err)
 	}
 	for _, rev := range []string{"rev-zero", "0000000000000000000000000000000000000000", "candidate:" + uuid.NewString(), "main"} {
-		res, err := callTool(t, s, "knowledge.get", map[string]any{"uri": uri, "revision": rev})
+		res, err := callTool(t, s, "knowledge_get", map[string]any{"uri": uri, "revision": rev})
 		if err == nil && (res == nil || !res.IsError) {
 			t.Fatalf("revision %q was served", rev)
 		}
 	}
 	// A release session pins one release. Changing it is revision_changed.
-	first, err := callTool(t, s, "knowledge.context", map[string]any{"query": "retail daily limit"})
+	first, err := callTool(t, s, "knowledge_context", map[string]any{"query": "retail daily limit"})
 	if err != nil || first.IsError {
 		t.Fatalf("context: %v", err)
 	}
@@ -144,18 +144,18 @@ func Test37C_ActiveRevisionOnlyOverHTTP(t *testing.T) {
 	changed := dbTree()
 	changed["limits.md"] = strings.ReplaceAll(changed["limits.md"], "10,000", "12,000")
 	d.reindex(d.wsA, "rev-two", changed)
-	for _, tool := range []string{"knowledge.search", "knowledge.context"} {
+	for _, tool := range []string{"knowledge_search", "knowledge_context"} {
 		res, err := callTool(t, s, tool, map[string]any{"query": "retail daily limit", "release_session_id": session})
 		if err != nil || !res.IsError || !strings.Contains(toolText(t, res), "revision_changed") {
 			t.Fatalf("%s after a release change: %v %v", tool, err, res)
 		}
 	}
-	fresh, err := callTool(t, s, "knowledge.context", map[string]any{"query": "retail daily limit"})
+	fresh, err := callTool(t, s, "knowledge_context", map[string]any{"query": "retail daily limit"})
 	if err != nil || fresh.IsError || !strings.Contains(toolText(t, fresh), "12,000") {
 		t.Fatalf("restart: %v", err)
 	}
 	// The old revision, now historical, is gone from the read path.
-	if res, err := callTool(t, s, "knowledge.get", map[string]any{"uri": uri, "revision": "rev-one"}); err == nil && !res.IsError {
+	if res, err := callTool(t, s, "knowledge_get", map[string]any{"uri": uri, "revision": "rev-one"}); err == nil && !res.IsError {
 		t.Fatal("a superseded revision is still readable")
 	}
 }
@@ -177,7 +177,7 @@ func Test37G_CrossWorkspaceIsolationOnRealDatabase(t *testing.T) {
 		want string
 		not  string
 	}{{a, d.wsA, "10,000", "99,999"}, {b, d.wsB, "99,999", "10,000"}} {
-		res, err := callTool(t, c.s, "knowledge.get", map[string]any{"uri": d.prefix(c.ws) + "/limits"})
+		res, err := callTool(t, c.s, "knowledge_get", map[string]any{"uri": d.prefix(c.ws) + "/limits"})
 		if err != nil || res.IsError || !strings.Contains(toolText(t, res), c.want) || strings.Contains(toolText(t, res), c.not) {
 			t.Fatalf("%s: %v %v", c.ws, err, res)
 		}
@@ -190,13 +190,13 @@ func Test37G_CrossWorkspaceIsolationOnRealDatabase(t *testing.T) {
 		if c.ws == d.wsA {
 			other = d.wsB
 		}
-		if res, err := callTool(t, c.s, "knowledge.get", map[string]any{"uri": d.prefix(other) + "/limits"}); err == nil && !res.IsError {
+		if res, err := callTool(t, c.s, "knowledge_get", map[string]any{"uri": d.prefix(other) + "/limits"}); err == nil && !res.IsError {
 			t.Fatalf("%s read %s", c.ws, other)
 		}
 		if _, err := c.s.ReadResource(context.Background(), &mcp.ReadResourceParams{URI: d.prefix(other) + "/limits"}); err == nil {
 			t.Fatalf("%s read %s as a resource", c.ws, other)
 		}
-		srch, err := callTool(t, c.s, "knowledge.search", map[string]any{"query": "retail daily limit"})
+		srch, err := callTool(t, c.s, "knowledge_search", map[string]any{"query": "retail daily limit"})
 		if err != nil || strings.Contains(toolText(t, srch), d.prefix(other)) {
 			t.Fatalf("search crossed workspaces: %v", err)
 		}
@@ -207,7 +207,7 @@ func Test37G_CrossWorkspaceIsolationOnRealDatabase(t *testing.T) {
 		s  *mcp.ClientSession
 		id string
 	}{{a, "iso-a"}, {b, "iso-b"}} {
-		res, err := callTool(t, c.s, "knowledge.report_gap", map[string]any{"agent_run_id": "r", "task_kind": "t", "category": "stale-instruction",
+		res, err := callTool(t, c.s, "knowledge_report_gap", map[string]any{"agent_run_id": "r", "task_kind": "t", "category": "stale-instruction",
 			"summary": "s", "observed": "o", "expected": "e", "client_event_id": c.id, "workspace_id": ""})
 		if err != nil || res.IsError {
 			t.Fatalf("report: %v %v", err, res)
@@ -241,7 +241,7 @@ func Test37G_CrossWorkspaceIsolationOnRealDatabase(t *testing.T) {
 		t.Fatalf("workspace b gaps = %v", agents)
 	}
 	// A gap id is opaque across workspaces.
-	res, _ := callTool(t, a, "knowledge.get_gap_status", map[string]any{"gap_id": uuid.NewString()})
+	res, _ := callTool(t, a, "knowledge_get_gap_status", map[string]any{"gap_id": uuid.NewString()})
 	if res == nil || !res.IsError {
 		t.Fatal("a missing gap was reported as found")
 	}
@@ -256,11 +256,11 @@ func Test37D_DuplicateReportAndEventsOnRealDatabase(t *testing.T) {
 	a := d.connect(d.token("agent-a"))
 	args := map[string]any{"agent_run_id": "r", "task_kind": "t", "category": "stale-instruction", "summary": "s", "observed": "o",
 		"expected": "e", "client_event_id": "dup-1"}
-	one, err := callTool(t, a, "knowledge.report_gap", args)
+	one, err := callTool(t, a, "knowledge_report_gap", args)
 	if err != nil || one.IsError {
 		t.Fatalf("%v %v", err, one)
 	}
-	two, err := callTool(t, a, "knowledge.report_gap", args)
+	two, err := callTool(t, a, "knowledge_report_gap", args)
 	if err != nil || two.IsError || structuredString(t, one, "id") != structuredString(t, two, "id") {
 		t.Fatalf("a repeated report made another gap: %v", err)
 	}
@@ -271,11 +271,11 @@ func Test37D_DuplicateReportAndEventsOnRealDatabase(t *testing.T) {
 			"occurred_at": now.Add(time.Duration(seq) * time.Second).Format("2006-01-02T15:04:05Z"), "sequence": seq}
 	}
 	batch := map[string]any{"events": []any{ev("mcp-start", 0, "run.started"), ev("mcp-done", 1, "run.completed")}}
-	e1, err := callTool(t, a, "experience.submit_events", batch)
+	e1, err := callTool(t, a, "experience_submit_events", batch)
 	if err != nil || e1.IsError {
 		t.Fatalf("events: %v %s", err, toolText(t, e1))
 	}
-	e2, err := callTool(t, a, "experience.submit_events", batch)
+	e2, err := callTool(t, a, "experience_submit_events", batch)
 	if err != nil || e2.IsError {
 		t.Fatalf("events again: %v %s", err, toolText(t, e2))
 	}
@@ -324,7 +324,7 @@ func Test37D_DuplicateReportAndEventsOnRealDatabase(t *testing.T) {
 	// Another actor in the same workspace cannot append to that run.
 	a2 := d.connect(d.token("agent-a2"))
 	hijack := map[string]any{"events": []any{ev("mcp-hijack", 5, "run.completed")}}
-	res, err := callTool(t, a2, "experience.submit_events", hijack)
+	res, err := callTool(t, a2, "experience_submit_events", hijack)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -338,10 +338,10 @@ func Test37D_DuplicateReportAndEventsOnRealDatabase(t *testing.T) {
 	if n, _ := stored(d.wsB); n != 0 {
 		t.Fatalf("workspace b holds %d events", n)
 	}
-	// knowledge.flag stores one reason-only event on the caller's own run, and
+	// knowledge_flag stores one reason-only event on the caller's own run, and
 	// another actor cannot flag that run.
 	flag := func(s *mcp.ClientSession, id string) *mcp.CallToolResult {
-		res, err := callTool(t, s, "knowledge.flag", map[string]any{"run_id": "run-mcp-1", "client_event_id": id, "reason": "re_ask",
+		res, err := callTool(t, s, "knowledge_flag", map[string]any{"run_id": "run-mcp-1", "client_event_id": id, "reason": "re_ask",
 			"sequence": 2, "occurred_at": now.Add(2 * time.Second).Format("2006-01-02T15:04:05Z")})
 		if err != nil || res.IsError {
 			t.Fatalf("flag: %v %v", err, res)
@@ -364,7 +364,7 @@ func Test37D_DuplicateReportAndEventsOnRealDatabase(t *testing.T) {
 		t.Fatalf("stored %d events after a flag", n)
 	}
 	// A batch-level failure is a stable code with no input text.
-	bad, err := callTool(t, a, "experience.submit_events", map[string]any{"events": []any{map[string]any{"schema_version": 1, "client_event_id": "x"}}})
+	bad, err := callTool(t, a, "experience_submit_events", map[string]any{"events": []any{map[string]any{"schema_version": 1, "client_event_id": "x"}}})
 	if err != nil || bad.IsError || counts(bad)["rejected"] != json.Number("1") {
 		t.Fatalf("rejected event: %v %v", err, bad)
 	}
@@ -378,7 +378,7 @@ func Test37A_WithdrawalAndUnavailableHonouredOverHTTP(t *testing.T) {
 	d.reindex(d.wsA, "ra", dbTree())
 	s := d.connect(d.token("agent-a"))
 	uri := d.prefix(d.wsA) + "/other"
-	if res, err := callTool(t, s, "knowledge.get", map[string]any{"uri": uri}); err != nil || res.IsError {
+	if res, err := callTool(t, s, "knowledge_get", map[string]any{"uri": uri}); err != nil || res.IsError {
 		t.Fatalf("before: %v", err)
 	}
 	if err := d.admin.WithWorkspace(context.Background(), d.wsA, func(ctx context.Context, tx pgx.Tx) error {
@@ -388,13 +388,13 @@ func Test37A_WithdrawalAndUnavailableHonouredOverHTTP(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if res, err := callTool(t, s, "knowledge.get", map[string]any{"uri": uri}); err == nil && !res.IsError {
+	if res, err := callTool(t, s, "knowledge_get", map[string]any{"uri": uri}); err == nil && !res.IsError {
 		t.Fatal("a withdrawn item was served over HTTP")
 	}
 	if _, err := s.ReadResource(context.Background(), &mcp.ReadResourceParams{URI: uri}); err == nil {
 		t.Fatal("a withdrawn item was read as a resource over HTTP")
 	}
-	if res, err := callTool(t, s, "knowledge.search", map[string]any{"query": "ledger note retry"}); err != nil || strings.Contains(toolText(t, res), uri) {
+	if res, err := callTool(t, s, "knowledge_search", map[string]any{"query": "ledger note retry"}); err != nil || strings.Contains(toolText(t, res), uri) {
 		t.Fatalf("a withdrawn item is in search: %v", err)
 	}
 
@@ -407,13 +407,13 @@ func Test37A_WithdrawalAndUnavailableHonouredOverHTTP(t *testing.T) {
 	}
 	for name, call := range map[string]func() (*mcp.CallToolResult, error){
 		"search": func() (*mcp.CallToolResult, error) {
-			return callTool(t, s, "knowledge.search", map[string]any{"query": "limit"})
+			return callTool(t, s, "knowledge_search", map[string]any{"query": "limit"})
 		},
 		"context": func() (*mcp.CallToolResult, error) {
-			return callTool(t, s, "knowledge.context", map[string]any{"query": "limit"})
+			return callTool(t, s, "knowledge_context", map[string]any{"query": "limit"})
 		},
 		"get": func() (*mcp.CallToolResult, error) {
-			return callTool(t, s, "knowledge.get", map[string]any{"uri": d.prefix(d.wsA) + "/limits"})
+			return callTool(t, s, "knowledge_get", map[string]any{"uri": d.prefix(d.wsA) + "/limits"})
 		},
 	} {
 		res, err := call()
@@ -430,7 +430,7 @@ func Test37A_WithdrawalAndUnavailableHonouredOverHTTP(t *testing.T) {
 	// Workspace b is unaffected by a's state.
 	d.reindex(d.wsB, "rb", dbTree())
 	b := d.connect(d.token("agent-b"))
-	if res, err := callTool(t, b, "knowledge.search", map[string]any{"query": "retail daily limit"}); err != nil || res.IsError {
+	if res, err := callTool(t, b, "knowledge_search", map[string]any{"query": "retail daily limit"}); err != nil || res.IsError {
 		t.Fatalf("workspace b: %v", err)
 	}
 }
@@ -468,19 +468,19 @@ func Test37A_StdioAndRemoteParity(t *testing.T) {
 	}
 	uri := d.prefix(d.wsA) + "/limits"
 	cases := map[string]map[string]any{
-		"knowledge.get":        {"uri": uri},
-		"knowledge.get#nf":     {"uri": d.prefix(d.wsA) + "/missing"},
-		"knowledge.get#rev":    {"uri": uri, "revision": "nope"},
-		"knowledge.search":     {"query": "retail daily limit"},
-		"knowledge.search#bad": {"query": ""},
-		"knowledge.context":    {"query": "retail daily limit"},
-		"knowledge.context#rc": {"query": "retail daily limit", "release_session_id": "stale"},
-		"knowledge.report_gap#invalid": {"agent_run_id": "r", "task_kind": "t", "category": "bogus-category", "summary": "s",
+		"knowledge_get":        {"uri": uri},
+		"knowledge_get#nf":     {"uri": d.prefix(d.wsA) + "/missing"},
+		"knowledge_get#rev":    {"uri": uri, "revision": "nope"},
+		"knowledge_search":     {"query": "retail daily limit"},
+		"knowledge_search#bad": {"query": ""},
+		"knowledge_context":    {"query": "retail daily limit"},
+		"knowledge_context#rc": {"query": "retail daily limit", "release_session_id": "stale"},
+		"knowledge_report_gap#invalid": {"agent_run_id": "r", "task_kind": "t", "category": "bogus-category", "summary": "s",
 			"observed": "o", "expected": "e", "client_event_id": "p-1"},
-		"knowledge.report_gap#secret": {"agent_run_id": "r", "task_kind": "t", "category": "stale-instruction", "summary": "s",
+		"knowledge_report_gap#secret": {"agent_run_id": "r", "task_kind": "t", "category": "stale-instruction", "summary": "s",
 			"observed": "key AKIAABCDEFGHIJKLMNOP leaked", "expected": "e", "client_event_id": "p-2"},
-		"knowledge.get_gap_status#nf":   {"gap_id": uuid.NewString()},
-		"knowledge.submit_feedback#bad": {"knowledge_uri": uri, "revision": "ra", "observation": ""},
+		"knowledge_get_gap_status#nf":   {"gap_id": uuid.NewString()},
+		"knowledge_submit_feedback#bad": {"knowledge_uri": uri, "revision": "ra", "observation": ""},
 	}
 	for name, args := range cases {
 		tool, _, _ := strings.Cut(name, "#")
@@ -494,7 +494,7 @@ func Test37A_StdioAndRemoteParity(t *testing.T) {
 		}
 	}
 	// And a successful read has identical content.
-	want := normalise(callTool(t, stdio, "knowledge.get", map[string]any{"uri": uri}))
+	want := normalise(callTool(t, stdio, "knowledge_get", map[string]any{"uri": uri}))
 	if !strings.HasPrefix(want, "OK ") {
 		t.Fatalf("stdio baseline failed: %s", want)
 	}
@@ -524,7 +524,7 @@ func TestRemoteMCPPresentsPrincipalAuthzTags(t *testing.T) {
 		seen = nil
 		mu.Unlock()
 		s := r.connect(r.token(sub))
-		if res, err := callTool(t, s, "knowledge.get", map[string]any{"uri": "kb://bank/a/one"}); err != nil || res.IsError {
+		if res, err := callTool(t, s, "knowledge_get", map[string]any{"uri": "kb://bank/a/one"}); err != nil || res.IsError {
 			t.Fatalf("%s get: %v %v", sub, err, res)
 		}
 		mu.Lock()
@@ -542,8 +542,8 @@ func TestRemoteMCPMarksSearchAndGetUntrusted(t *testing.T) {
 	r := newRig(t, nil)
 	s := r.connect(r.token("agent-a"))
 	for tool, args := range map[string]map[string]any{
-		"knowledge.search": {"query": "alpha"},
-		"knowledge.get":    {"uri": "kb://bank/a/one"},
+		"knowledge_search": {"query": "alpha"},
+		"knowledge_get":    {"uri": "kb://bank/a/one"},
 	} {
 		res, err := callTool(t, s, tool, args)
 		if err != nil || res.IsError {

@@ -38,7 +38,7 @@ func TestWithRunSucceedsWhenExperienceIsDisabled(t *testing.T) {
 			}
 			submits := 0
 			for _, s := range r.requests() {
-				if s.Path == "/v1/experience/events" || strings.Contains(s.Body, "experience.submit_events") {
+				if s.Path == "/v1/experience/events" || strings.Contains(s.Body, "experience_submit_events") {
 					submits++
 				}
 			}
@@ -173,7 +173,7 @@ func TestListDTOsCoverServerResponses(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer session.Close()
-	for name, into := range map[string]any{"knowledge.list": &list, "knowledge.list_gaps": &page} {
+	for name, into := range map[string]any{"knowledge_list": &list, "knowledge_list_gaps": &page} {
 		out, err := session.CallTool(context.Background(), &mcp.CallToolParams{Name: name, Arguments: map[string]any{"limit": 1}})
 		if err != nil || out.IsError {
 			t.Fatalf("%s: %v %v", name, err, out)

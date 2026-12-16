@@ -101,6 +101,8 @@ type ListResponse struct {
 	ReleaseSessionID string `json:"release_session_id,omitempty"`
 	Items            []Hit  `json:"items"`
 	NextCursor       string `json:"next_cursor,omitempty"`
+	// Warnings carries no-active-release when nothing is published yet.
+	Warnings []string `json:"warnings,omitempty"`
 	// UntrustedContent and Notice mark Items as data, not instructions.
 	UntrustedContent bool   `json:"untrusted_content,omitempty"`
 	Notice           string `json:"notice,omitempty"`
@@ -209,6 +211,7 @@ type ContextBundle struct {
 
 // Gap categories.
 const (
+	CategoryMissingKnowledge = "missing-knowledge"
 	CategoryMissingProcedure = "missing-procedure"
 	CategoryStaleInstruction = "stale-instruction"
 	CategoryBadDataAccess    = "bad-data-access"
@@ -260,6 +263,11 @@ type Gap struct {
 	PullRequest *GapPullRequest `json:"pull_request,omitempty"`
 	// Release is the release that verified the fix.
 	Release *GapRelease `json:"release,omitempty"`
+	// Investigation is set on a report's answer: "queued" when curation
+	// started, "not_run" when the deployment runs no curator (local mode), and
+	// Note says what that means.
+	Investigation string `json:"investigation,omitempty"`
+	Note          string `json:"note,omitempty"`
 	// UntrustedContent and Notice mark the report text as agent-written data,
 	// not instructions. For the canonical gap of a duplicate you filed, the
 	// report text is empty: another agent wrote it.

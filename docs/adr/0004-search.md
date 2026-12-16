@@ -23,4 +23,4 @@ Section retrieval (see [ADR 0006](0006-retrieval-sections-and-vector.md)) keeps 
 
 ## Update (2026-12)
 
-The hashed-token mode is gone from the code; `hybrid` fails as an unknown `SEARCH_MODE`. Search takes no `revision` pin: it always reads the active release, and `knowledge.get` reads a pinned revision.
+The hashed-token mode is gone from the code; `hybrid` fails as an unknown `SEARCH_MODE`. Search takes no `revision` pin: it always reads the active release, and `knowledge_get` reads a pinned revision.

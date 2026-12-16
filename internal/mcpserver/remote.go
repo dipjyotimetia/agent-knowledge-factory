@@ -47,6 +47,8 @@ type RemoteDeps struct {
 	StartWorkspace string
 	// RetrievalOnly refuses gap reports and feedback, as Deps.RetrievalOnly.
 	RetrievalOnly bool
+	// NoCurator marks gap receipts not_run, as Deps.NoCurator.
+	NoCurator bool
 	// AgentID labels the reporting channel. Defaults to mcp-http.
 	AgentID string
 	Logger  *slog.Logger
@@ -66,6 +68,7 @@ func NewRemote(deps RemoteDeps) *mcp.Server {
 	h := &handlers{
 		log: loggerOr(deps.Logger), reader: deps.Reader, retrieval: deps.Retrieval, gaps: deps.Gaps, experience: deps.Experience,
 		agentID: agent, start: deps.Start, startWorkspace: deps.StartWorkspace, retrievalOnly: deps.RetrievalOnly,
+		noCurator: deps.NoCurator,
 	}
 	return h.build(&mcp.ServerOptions{SupportedProtocolVersions: RemoteProtocolVersions})
 }

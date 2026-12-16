@@ -315,8 +315,8 @@ func (i Identity) checkOperator(id string) error {
 // traces.operator_actor_id. A group-admitted user is named
 // OIDCGroupActorPrefix + subject, so it could otherwise share an identity
 // with a service principal.
-func (i Identity) checkGroupActorNamespace(tokens []Token, mcpPrincipals []MCPPrincipal, stdioActor, traceOperator string) error {
-	if !i.OIDC.Enabled || len(i.OIDC.GroupRoles) == 0 {
+func (i Identity) checkGroupActorNamespace(tokens []Token, mcpPrincipals []MCPPrincipal, stdioActor, traceOperator string, mcpGroupAgents ...string) error {
+	if (!i.OIDC.Enabled || len(i.OIDC.GroupRoles) == 0) && len(mcpGroupAgents) == 0 {
 		return nil
 	}
 	reserved := func(id string) bool { return strings.HasPrefix(strings.ToLower(id), OIDCGroupActorPrefix) }

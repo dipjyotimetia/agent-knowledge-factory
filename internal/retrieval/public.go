@@ -24,14 +24,27 @@ func NewPublic(svc *index.Service, engine Engine) *Public {
 	return &Public{svc: svc, engine: engine}
 }
 
-// Search is knowledge.search.
+// WarningNoRelease is the warning of a read from a workspace that has no
+// active release: nothing has been published yet, so an empty answer says
+// nothing about whether the knowledge exists.
+const WarningNoRelease = "no-active-release"
+
+// Search is knowledge_search.
 func (p *Public) Search(ctx context.Context, workspace string, req SearchRequest) (SearchResponse, error) {
-	return p.engine.Search(ctx, PublishedSource(p.svc, workspace), req)
+	resp, err := p.engine.Search(ctx, PublishedSource(p.svc, workspace), req)
+	if err == nil && resp.ReleaseSHA == "" {
+		resp.Warnings = append(resp.Warnings, WarningNoRelease)
+	}
+	return resp, err
 }
 
-// Context is knowledge.context.
+// Context is knowledge_context.
 func (p *Public) Context(ctx context.Context, workspace string, req ContextRequest) (ContextBundle, error) {
-	return p.engine.Context(ctx, PublishedSource(p.svc, workspace), req)
+	bundle, err := p.engine.Context(ctx, PublishedSource(p.svc, workspace), req)
+	if err == nil && bundle.ReleaseSHA == "" {
+		bundle.Warnings = append(bundle.Warnings, WarningNoRelease)
+	}
+	return bundle, err
 }
 
 // Mode reports the configured ranking mode and its identity.

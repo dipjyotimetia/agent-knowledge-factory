@@ -63,7 +63,7 @@ func run(ctx context.Context, out io.Writer, backend akf.Backend) error {
 			_, err := run.ReportGap(ctx, akf.GapReport{
 				TaskKind: "payment-limits", Category: akf.CategoryMissingProcedure,
 				Summary:  "no guidance on the retail daily payment limit",
-				Observed: "knowledge.context returned " + bundle.Status, Expected: "a documented limit",
+				Observed: "knowledge_context returned " + bundle.Status, Expected: "a documented limit",
 			})
 			return err
 		}

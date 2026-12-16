@@ -6,7 +6,7 @@
 
 ## Context
 
-Agents use `knowledge.context` and `POST /v1/context` for context engineering:
+Agents use `knowledge_context` and `POST /v1/context` for context engineering:
 a bounded, cited bundle of whole sections from the active release
 (`internal/retrieval/context.go`). Ranking finds sections that match the query
 text. It does not find knowledge that is *related* to a match but shares few of
@@ -182,7 +182,7 @@ In `Engine.Context`, after the `match` loop and before `references()`:
 - `references()` stays as it is for compatibility. With expansion on, a link
   that the edge table already covers is not read twice: the `seen` map already
   removes duplicates by `(uri, section)`.
-- `knowledge.search` does not change. Expansion is a context-assembly feature.
+- `knowledge_search` does not change. Expansion is a context-assembly feature.
   Search results stay a ranked list of matches.
 
 ### 5. Configuration and the ranking identity
@@ -278,7 +278,7 @@ regression.
 
 ### Positive
 
-- `knowledge.context` can return the contract, skill or data-access page that a
+- `knowledge_context` can return the contract, skill or data-access page that a
   matched concept depends on, even when it shares no words with the query. This
   is the core benefit of GraphRAG, without an unreviewed graph.
 - Every edge can be traced to a line in Git (a link, a frontmatter field or a
@@ -324,7 +324,7 @@ regression.
   assembly), `docs/codebase-map.md` (`internal/knowledge/graph`),
   `docs/security.md` (retrieval and context), `schemas/openapi.yaml` (the
   `related` reason and the citation fields of `POST /v1/context`), and the MCP
-  tool description of `knowledge.context`.
+  tool description of `knowledge_context`.
 - No new process and no new external edge, so the architecture diagram source
   does not need to be regenerated.
 
@@ -365,7 +365,7 @@ with expansion off was chosen on the dev split only: weight 1, depth 1, default
 kinds and `SEARCH_GRAPH_MAX_RELATED=2`. On dev every weight from 0.25 to 2 gave
 the same result, because a neighbour only fills budget the matches left. Of the
 settings with the highest dev recall, `MaxRelated` 2 lost the least bundle
-precision. Results are from `knowledge.context`, k = 5, PostgreSQL 16 in a
+precision. Results are from `knowledge_context`, k = 5, PostgreSQL 16 in a
 4-core container:
 
 | Held-out (20 answerable + 4 no-answer) | Off | On |

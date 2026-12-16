@@ -61,7 +61,7 @@ func Test29CMCPFeedbackIdentityIsTheProcessBinding(t *testing.T) {
 	rec := &recorder{Memory: gaps.NewMemory()}
 	session := feedbackSession(t, rec)
 	ctx := context.Background()
-	res, err := session.CallTool(ctx, &mcp.CallToolParams{Name: "knowledge.submit_feedback", Arguments: validFeedback(map[string]any{"source_event_id": "evt-1", "scope": "task"})})
+	res, err := session.CallTool(ctx, &mcp.CallToolParams{Name: "knowledge_submit_feedback", Arguments: validFeedback(map[string]any{"source_event_id": "evt-1", "scope": "task"})})
 	if err != nil || res.IsError {
 		t.Fatalf("submit: %v %+v", err, res)
 	}
@@ -83,7 +83,7 @@ func Test29CMCPFeedbackIdentityIsTheProcessBinding(t *testing.T) {
 	before := len(rec.got)
 	for _, forged := range []map[string]any{{"actor_id": "someone-else"}, {"actor_role": "reviewer"}, {"role": "reviewer"}, {"authority": "reviewer-attested"}, {"workspace_id": "other"},
 		{"channel": "pr-diff"}} {
-		res, err := session.CallTool(ctx, &mcp.CallToolParams{Name: "knowledge.submit_feedback", Arguments: validFeedback(forged)})
+		res, err := session.CallTool(ctx, &mcp.CallToolParams{Name: "knowledge_submit_feedback", Arguments: validFeedback(forged)})
 		if err == nil && !res.IsError {
 			t.Errorf("forged %v was accepted", forged)
 		}
@@ -105,7 +105,7 @@ func Test29CMCPFeedbackErrorsAreStableAndEchoNothing(t *testing.T) {
 	} {
 		rec := &recorder{Memory: gaps.NewMemory(), err: tc.err}
 		session := feedbackSession(t, rec)
-		res, err := session.CallTool(context.Background(), &mcp.CallToolParams{Name: "knowledge.submit_feedback", Arguments: validFeedback(nil)})
+		res, err := session.CallTool(context.Background(), &mcp.CallToolParams{Name: "knowledge_submit_feedback", Arguments: validFeedback(nil)})
 		text := ""
 		if err != nil {
 			text = err.Error()

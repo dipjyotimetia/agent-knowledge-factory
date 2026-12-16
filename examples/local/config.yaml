@@ -1,0 +1,40 @@
+# Minimal local-mode configuration (docs/getting-started.md, ADR 0027).
+# Copy it next to your knowledge folder. Relative paths that do not exist in
+# the working directory are read next to this file.
+workspace:
+  workspace_id: my-knowledge
+  display_name: My knowledge
+  knowledge_dir: ./knowledge
+  default_branch: main
+  retention_days: 30
+# The actor the stdio MCP process reports gaps and feedback as.
+stdio:
+  actor_id: me
+# The local operator who holds, resumes and rolls back publication with
+# AKF_OPERATOR_DATABASE_URL. Never a bearer token.
+operator:
+  actor_id: operator
+# The release gate's golden questions: at least 10 documentation-gap cases,
+# 3 of them critical. Start from examples/banking/tests/cases.json.
+curation:
+  cases: cases.json
+# Every stable page must cite a pinned source classified contract or policy.
+# This one is the source the banking fixture pages cite. Replace it with the
+# repository that holds your own contracts or policies.
+sources:
+  - id: distributed-systems
+    provider: github
+    owner: dipjyotimetia
+    repo: distributed-systems
+    pin_sha: 8e6680d683ac728f0f089bd60e4a96576ab4ed45
+    mode: pinned
+    workspace_shareable: true
+    # Anonymous reads share GitHub's anonymous rate limit. To use a
+    # read-only token instead: credential_ref: env:GITHUB_READONLY_TOKEN
+    allow_hosts: [api.github.com]
+    allow_paths: [contracts/avro/]
+    paths:
+      - contracts/avro/README.md
+      - contracts/avro/movement-lifecycle-event.avsc
+    classification:
+      contracts/avro/: contract

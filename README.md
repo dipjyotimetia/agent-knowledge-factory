@@ -8,7 +8,13 @@ Agent Knowledge Factory helps coding and testing agents retrieve approved knowle
 
 ## Publish your own knowledge
 
-To publish a folder of Markdown and search it from an agent over MCP, with no GitHub App and no Temporal, follow [Getting started](docs/getting-started.md). The [glossary](docs/glossary.md) explains the terms.
+To publish a folder of Markdown and search it from an agent over MCP, with no GitHub App and no Temporal, follow [Getting started](docs/getting-started.md). In short:
+
+1. `make demo-postgres && make build`, then copy `examples/local/config.yaml`, your pages and your golden questions into one folder.
+2. Cite a pinned contract or policy source from each page; the release gate refuses a page without one.
+3. `kfactory init`, `kfactory index --bootstrap --run`, resume the hold, and point your agent's MCP client at `factoryd -mcp`.
+
+An agent then calls `knowledge_context` for a task, `knowledge_get` for a page, and `knowledge_report_gap` when the answer is missing. The [glossary](docs/glossary.md) explains the terms.
 
 ## Try the banking showcase
 
@@ -83,7 +89,7 @@ curl --fail --silent --show-error http://localhost:8080/healthz
 
 The stack starts `factoryd`, `factory-worker`, Temporal, and the databases, and a one-shot `factory-init` service creates the `banking-demo` workspace first (it is safe to re-run). Temporal UI is at <http://localhost:8088>. See the [local development runbook](docs/runbooks/local-development.md) to attach an MCP client and stop the stack.
 
-Compose has no GitHub credentials, so it cannot publish knowledge and search answers 503 until something is published. To see the whole loop without GitHub, run `make demo` (or the [banking demo](#banking-demo) tests below); they use an in-memory forge.
+Compose has no GitHub credentials, so it cannot publish knowledge and search returns no results with the warning `no-active-release` until something is published. To see the whole loop without GitHub, run `make demo` (or the [banking demo](#banking-demo) tests below); they use an in-memory forge.
 
 ### Database for tests
 
@@ -108,7 +114,7 @@ Search returns only a published release, and every new workspace starts held. Th
 4. Install the chart, or run the binaries, with the workspace id, the repository and the App credentials. The migration job runs `kfactory init` ([install on Kubernetes](docs/runbooks/install-kubernetes.md)).
 5. `kfactory index --bootstrap` queues a held bootstrap. The worker validates the default branch.
 6. An operator inspects the receipt and runs `kfactory publication resume` from a workstation ([publication runbook](docs/runbooks/publication.md)).
-7. An agent searches with its bearer token: `GET /v1/search?q=...`, or `knowledge.search` over MCP.
+7. An agent searches with its bearer token: `GET /v1/search?q=...`, or `knowledge_search` over MCP.
 
 For local builds and tests, the repository uses Go 1.27.5 in CI, PostgreSQL 17 to 19 with pgvector for integration tests (CI runs all three), and golangci-lint v2.15.0 for linting. After configuring the test database as described in the runbook, run `make test`. Use `make build` to build the three binaries into `bin/`, and `make site` to render the documentation site into `site/out`.
 

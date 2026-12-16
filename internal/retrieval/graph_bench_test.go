@@ -8,7 +8,7 @@ import (
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/retrieval"
 )
 
-// contextRetriever adapts knowledge.context to the benchmark harness. The
+// contextRetriever adapts knowledge_context to the benchmark harness. The
 // ranked URIs are the bundle's items in bundle order with repeats removed,
 // and Bundle keeps one URI per section, so the precision proxy counts every
 // section the agent would read.
@@ -36,7 +36,7 @@ func contextRetriever(e retrieval.Engine, src retrieval.Source) evaluations.Retr
 	}
 }
 
-// runContext scores knowledge.context over the benchmark with one graph
+// runContext scores knowledge_context over the benchmark with one graph
 // configuration. The zero GraphConfig is expansion off.
 func runContext(r *rig, b evaluations.Benchmark, name string, g retrieval.GraphConfig) (evaluations.BenchmarkReport, error) {
 	cfg := retrieval.DefaultConfig()
@@ -56,7 +56,7 @@ func runContext(r *rig, b evaluations.Benchmark, name string, g retrieval.GraphC
 // highest dev recall with the least loss of bundle precision.
 var graphCandidate = retrieval.GraphConfig{Weight: 1, Depth: 1, MaxRelated: 2}
 
-// contextReports runs knowledge.context with expansion off and with the
+// contextReports runs knowledge_context with expansion off and with the
 // candidate setting and logs the ADR 0024 adoption comparison. Forbidden
 // exposure and no-answer false positives must not rise; the rest is
 // reported, and the outcome is recorded in the ADR, not decided here.

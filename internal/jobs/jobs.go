@@ -8,6 +8,16 @@
 // workers never run the same job at once, and a crashed holder's lease
 // expires so another worker takes the job over. Model calls and HTTP I/O in a
 // job run here, in a lease-fenced worker loop, never in workflow code.
+//
+// Each kind polls on its own, so a long source sync does not hold back the
+// curation drain or retention behind it.
+//
+// The lease token fences the claim and the outcome, not the job's own writes.
+// If renewal fails for a reason other than a lost lease (a database blip), the
+// job keeps running while another worker may claim it once the lease expires,
+// so two runs can overlap for up to a third of the lease. Every job body must
+// therefore be idempotent, as each workflow's activities were: a new job keeps
+// that property or takes its own row lock.
 package jobs
 
 import (
@@ -15,6 +25,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"sync"
 	"time"
 
 	"github.com/google/uuid"
@@ -166,7 +177,7 @@ func (s Store) List(ctx context.Context) ([]Status, error) {
 	return out, err
 }
 
-// Runner polls the table and runs due jobs one at a time.
+// Runner polls the table and runs each due job. Kinds run independently.
 type Runner struct {
 	Store Store
 	Jobs  []Job
@@ -195,27 +206,42 @@ func (r *Runner) Register(ctx context.Context) error {
 	return nil
 }
 
-// Run polls until ctx ends. A failed poll or job is logged and retried; it
-// never stops the loop.
+// Run polls until ctx ends. Each job kind has its own loop, so one slow job
+// does not delay the others. A failed poll or job is logged and retried; it
+// never stops a loop.
 func (r *Runner) Run(ctx context.Context) {
 	poll := r.Poll
 	if poll <= 0 {
 		poll = 15 * time.Second
 	}
-	registered := false
+	ticker := time.NewTicker(poll)
+	for {
+		err := r.Register(ctx)
+		if err == nil {
+			break
+		}
+		r.log().Warn("scheduled jobs registration incomplete", "err", err)
+		select {
+		case <-ctx.Done():
+			ticker.Stop()
+			return
+		case <-ticker.C:
+		}
+	}
+	ticker.Stop()
+	var wg sync.WaitGroup
+	for _, j := range r.Jobs {
+		wg.Go(func() { r.loop(ctx, j, poll) })
+	}
+	wg.Wait()
+}
+
+// loop runs one job kind whenever it is due, until ctx ends.
+func (r *Runner) loop(ctx context.Context, j Job, poll time.Duration) {
 	ticker := time.NewTicker(poll)
 	defer ticker.Stop()
 	for {
-		if !registered {
-			if err := r.Register(ctx); err != nil {
-				r.log().Warn("scheduled jobs registration incomplete", "err", err)
-			} else {
-				registered = true
-			}
-		}
-		if registered {
-			r.Tick(ctx)
-		}
+		r.tickOne(ctx, j)
 		select {
 		case <-ctx.Done():
 			return
@@ -224,18 +250,23 @@ func (r *Runner) Run(ctx context.Context) {
 	}
 }
 
-// Tick runs every due, unpaused job once.
+// Tick runs every due, unpaused job once, the kinds side by side, and returns
+// when all have finished. Tests drive the runner with it; Run uses one loop
+// per kind instead (listed in .github/deadcode.allow).
 func (r *Runner) Tick(ctx context.Context) {
+	var wg sync.WaitGroup
 	for _, j := range r.Jobs {
-		if ctx.Err() != nil {
-			return
-		}
-		if j.Paused {
-			continue
-		}
-		if err := r.runOne(ctx, j); err != nil && !errors.Is(err, context.Canceled) {
-			r.log().Warn("scheduled job incomplete", "job", j.Kind, "err", err)
-		}
+		wg.Go(func() { r.tickOne(ctx, j) })
+	}
+	wg.Wait()
+}
+
+func (r *Runner) tickOne(ctx context.Context, j Job) {
+	if ctx.Err() != nil || j.Paused {
+		return
+	}
+	if err := r.runOne(ctx, j); err != nil && !errors.Is(err, context.Canceled) {
+		r.log().Warn("scheduled job incomplete", "job", j.Kind, "err", err)
 	}
 }
 

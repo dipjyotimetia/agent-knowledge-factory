@@ -50,7 +50,7 @@ type entry struct {
 	cite Citation
 }
 
-// Context answers knowledge.context: approved text for a query, bounded by a
+// Context answers knowledge_context: approved text for a query, bounded by a
 // token budget, with provenance on every fragment. It reads sections of the
 // active release (or the one release an evaluation source is bound to) through
 // the same visibility statement as search, so a withdrawn, quarantined,

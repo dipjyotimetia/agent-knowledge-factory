@@ -85,7 +85,7 @@ var (
 	// DBPoolCanceledAcquires counts acquisitions abandoned before a connection was free.
 	DBPoolCanceledAcquires = Default.NewCounter("akf_db_pool_canceled_acquires_total",
 		"Postgres pool acquisitions cancelled before a connection was available.")
-	// RetrievalSeconds is the duration of knowledge.search and knowledge.context
+	// RetrievalSeconds is the duration of knowledge_search and knowledge_context
 	// by configured ranking mode, operation and result. It never carries the query.
 	RetrievalSeconds = Default.NewHistogram("akf_retrieval_seconds", "Retrieval duration by ranking mode, operation and result.",
 		[]float64{0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1, 2.5, 5, 10},

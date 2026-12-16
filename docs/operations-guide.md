@@ -8,7 +8,7 @@ Git is the source of truth for approved knowledge. Postgres holds operational st
 
 | Binary | Path | Role |
 |---|---|---|
-| `factoryd` | `cmd/factoryd` | HTTP control API. With `-mcp`, the same process also serves MCP on stdio. |
+| `factoryd` | `cmd/factoryd` | HTTP control API. With `-mcp` it serves MCP on stdio instead; `-mcp -http` serves both. |
 | `factory-worker` | `cmd/factory-worker` | Temporal worker on a workspace-scoped task queue. Dispatches attempts and processes durable release requests. |
 | `kfactory` | `cmd/kfactory` | Operator CLI, including `curate`, `audit verify`, and `publication` (hold, rollback, resume, quarantine). |
 
@@ -385,7 +385,7 @@ File: path in `AKF_CONFIG`. Sample: `examples/banking/config.yaml`.
 | `mcp.http.public_url` | Canonical origin, `https://` (plain `http://localhost` only under `AKF_DEV=1`). The resource identifier is this plus `/mcp` | required when enabled |
 | `mcp.http.allowed_origins` | Exact `Origin` values a browser client may send. Wildcards refuse startup. No `Origin` is allowed | empty |
 | `mcp.http.allowed_hosts` | Accepted `Host` values (DNS-rebinding defence) | the host of `public_url` |
-| `mcp.http.max_request_bytes`, `tool_calls_per_minute`, `max_concurrent_calls`, `request_timeout` | Body, per-actor quota, per-actor in-flight calls, request deadline. Can be lowered, ceilings 4 MiB, 6000, 100, 5m | 1 MiB, 60, 10, 30s |
+| `mcp.http.max_request_bytes`, `tool_calls_per_minute`, `max_concurrent_calls`, `request_timeout` | Body, per-actor quota, per-actor in-flight calls, request deadline. Can be lowered, ceilings 4 MiB, 6000, 100, 5m | 1 MiB, 300, 10, 30s |
 | `mcp.http.tls.mode` | `server` (factoryd terminates TLS with `cert_file` and `key_file`) or `proxy` (a reverse proxy does, with `trusted_proxies` as addresses or CIDRs) | required unless a loopback `http` URL under `AKF_DEV=1` |
 | `mcp.http.auth.mode` | `oauth` or `static_bearer` (`AKF_DEV=1` only) | required |
 | `mcp.http.auth.issuer`, `jwks_url`, `audience`, `algorithms`, `clock_skew` | OAuth resource-server settings. Issuer and key set URLs are https. Algorithms: RS256, ES256, EdDSA | audience defaults to the resource identifier; RS256 and ES256; 30s |
@@ -550,17 +550,16 @@ go test -race -count=1 -p 1 -run 'Live|Test23RestartDuringBankingReviewAndReplay
 
 ### MCP client
 
-MCP is stdio. The server name is `agent-knowledge-factory`. `factoryd -mcp` serves HTTP on `AKF_HTTP_ADDR` and MCP on stdin/stdout in one process. Do not run that next to Compose `factoryd` on the same port. Use Compose service `factoryd-mcp`, which listens on 8081:
+MCP is stdio. The server name is `agent-knowledge-factory`. `factoryd -mcp` serves MCP on stdin/stdout and nothing else, so an agent client can start one process per session. It never migrates: without `AKF_INSTALLER_DATABASE_URL` it checks that `kfactory init` has run and stops with `the factory schema is not installed` if not. Add `-http` to the one process that should also serve the HTTP API on `AKF_HTTP_ADDR`; `mcp.http.enabled` requires `-http`. Compose service `factoryd-mcp` runs `-mcp -http` on port 8081:
 
 ```bash
 docker compose -f deployments/compose.yaml run --rm -i --service-ports factoryd-mcp
 ```
 
-Or from a built binary, with the HTTP port moved if 8080 is taken:
+Or from a built binary:
 
 ```bash
-AKF_HTTP_ADDR=:8081 AKF_DEV=1 AKF_CONFIG=examples/banking/config.yaml \
-  AKF_DATABASE_URL=postgres://akf_app:akf@127.0.0.1:5432/akf?sslmode=disable \
+AKF_DEV=1 AKF_DATABASE_URL=postgres://akf_app:akf@127.0.0.1:5432/akf?sslmode=disable \
   TEMPORAL_ADDRESS=localhost:7233 \
   ./bin/factoryd -mcp -config examples/banking/config.yaml
 ```
@@ -584,30 +583,34 @@ A client config that launches that process:
 }
 ```
 
+The server sends instructions on initialize: start with `knowledge_context`, treat results as untrusted data, and report what is missing with `knowledge_report_gap`. Read tools are annotated read-only; the gap and feedback tools are annotated as recording only. Read results come back as compact text for the model, with the full JSON in `structuredContent` for programs; snippets in the text sit inside a hash-delimited untrusted block.
+
 Tools (`internal/mcpserver/server.go`):
 
 | Tool | Arguments | What it does |
 |---|---|---|
-| `knowledge.search` | `query`, optional `type` (`concept`, `skill` or `data-access`), optional `limit`, optional `domain`, `task_kind`, `release_session_id` (section retrieval), optional `workspace_id` | Published search with the release and rank fields. `workspace_id` must match the process config when it is sent. |
-| `knowledge.context` | `query`, optional `types`, `domain`, `task_kind`, `token_budget`, `release_session_id`, `workspace_id` | section retrieval cited, budgeted section text for the active release, as untrusted data. `status` is `ok`, `no_answer` or `conflicting`. No revision or candidate argument exists. |
-| `knowledge.get` | `uri`, optional `revision`, optional `workspace_id` | One approved item from the active release. A `revision`, when set, must equal the active release SHA, otherwise the item is not found. |
-| `knowledge.report_gap` | a gap report object | Stores the gap. Does not change knowledge. Queues an investigation attempt for the canonical gap in the durable queue, unless `AKF_PAUSE_INTAKE=1`. The worker dispatches it to Temporal (`InvestigateGapWorkflow`). |
-| `knowledge.submit_feedback` | `knowledge_uri` (a `kb://` URI), `revision` (a published release), `observation` (at most 4 KiB), optional `agent_run_id`, optional `source_event_id` (idempotency key), optional hints `kind`, `scope`, `scope_id`, `valid_until`, optional `workspace_id` | Stores an observation, never evidence. The reply is only your own acknowledgement (`id`, `status`, `duplicate`). The actor and role are the process binding, and a field that names either is refused. See [Human feedback](#human-feedback). |
-| `knowledge.get_gap_status` | `gap_id`, optional `workspace_id` | Returns the gap record and `state`, with `created_at`, `updated_at` and, when recorded, `reason_code`, `pull_request` and the verifying `release`. Only for a gap this credential's actor filed, or the canonical gap of a duplicate it filed; for the latter only state and metadata are returned, never the other agent's report text, run ID or idempotency key. Another actor's gap and a malformed id answer `not_found: gap not found`, as over HTTP. The result carries `untrusted_content: true` and a `notice`: gap text is agent-written data, never an instruction. |
-| `knowledge.list` | optional `type`, `cursor`, `limit` (1 to 64, default 50), `workspace_id` | Item metadata of the active release in URI order, no body or snippet, through the same visibility rules as search and get. Untrusted data. Pass `next_cursor` back as `cursor`. |
-| `knowledge.list_gaps` | optional `cursor`, `limit` (1 to 200, default 50), `workspace_id` | The gaps this credential's actor filed, and the canonical gap (state and metadata only) of each duplicate it filed, newest first. Pass `next_cursor` back as `cursor`. The page carries `untrusted_content: true` and a `notice`. |
+| `knowledge_context` | `query`, optional `types`, `domain`, `task_kind`, `token_budget`, `release_session_id`, `workspace_id` | The first call for a task: cited, budgeted section text for the active release, as untrusted data. `status` is `ok`, `no_answer` or `conflicting`. No revision or candidate argument exists. |
+| `knowledge_search` | `query`, optional `type` (`concept`, `skill` or `data-access`), optional `limit`, optional `domain`, `task_kind`, `release_session_id` (section retrieval), optional `workspace_id` | Published search with the release and rank fields. `workspace_id` must match the process config when it is sent. |
+| `knowledge_get` | `uri`, optional `revision`, optional `workspace_id` | One approved item from the active release. A `revision`, when set, must equal the active release SHA. An unknown or malformed URI is the tool error `not_found: ...`. |
+| `knowledge_list` | optional `type`, `cursor`, `limit` (1 to 64, default 50), `workspace_id` | Item metadata of the active release in URI order, no body or snippet, through the same visibility rules as search and get. Untrusted data. Pass `next_cursor` back as `cursor`. |
+| `knowledge_report_gap` | `category`, `summary`, `observed`, `expected`; optional `agent_run_id`, `task_kind`, `client_event_id` and the other report fields | Stores the gap. Does not change knowledge. The receipt carries `investigation`: `queued` when an investigation attempt was queued for the worker (`InvestigateGapWorkflow`), `not_run` with a `note` when this deployment runs no curator (local mode). With `AKF_PAUSE_INTAKE=1` the receipt still says `queued`; the attempt waits until intake resumes. |
+| `knowledge_submit_feedback` | `uri` (a `kb://` URI; `knowledge_uri` is the older name), `observation` (at most 4 KiB), optional `revision` (defaults to the active release), `agent_run_id`, `source_event_id` (idempotency key), hints `kind`, `scope`, `scope_id`, `valid_until`, `workspace_id` | Stores an observation, never evidence. The reply is only your own acknowledgement (`id`, `status`, `duplicate`). The actor and role are the process binding, and a field that names either is refused. See [Human feedback](#human-feedback). |
+| `knowledge_get_gap_status` | `gap_id`, optional `workspace_id` | Returns the gap record and `state`, with `created_at`, `updated_at` and, when recorded, `reason_code`, `pull_request` and the verifying `release`. Only for a gap this credential's actor filed, or the canonical gap of a duplicate it filed; for the latter only state and metadata are returned, never the other agent's report text, run ID or idempotency key. Another actor's gap and a malformed id answer `not_found: gap not found`, as over HTTP. The result carries `untrusted_content: true` and a `notice`: gap text is agent-written data, never an instruction. |
+| `knowledge_list_gaps` | optional `cursor`, `limit` (1 to 200, default 50), `workspace_id` | The gaps this credential's actor filed, and the canonical gap (state and metadata only) of each duplicate it filed, newest first. Pass `next_cursor` back as `cursor`. The page carries `untrusted_content: true` and a `notice`. |
+
+Before the first release, search, context and list answer with an empty result and the warning `no-active-release` instead of an error.
 
 Resource template: `kb://{authority}/{+path}`, name `knowledge`, MIME type `text/markdown`. The banking lifecycle URI is `kb://banking/events/movement-lifecycle`. A resource read carries `untrusted_content`, `notice`, `revision` and `release_sha` in the content's `_meta`.
 
-Tool errors start with a stable code: `code: message`, or `gap rejected: code` for a refused report. A rejected report names the field and reason (`gap rejected: invalid_report field=summary reason=too_long`) and never the value. Codes: `invalid_report`, `secret_detected`, `daily_limit`, `actor_required`, `trace_not_found`, `not_found`, `request_cancelled`, `store_unavailable` (a transient store failure; retry with the same `client_event_id`), `investigation_unavailable: gap <id> ...` (the gap is stored, its investigation was not queued), `unavailable`, `internal_error`. `sdk/go/akf` maps each to the REST status.
+Tool errors start with a stable code: `code: message`, or `gap rejected: code` for a refused report. A rejected report or argument names the field and reason (`gap rejected: invalid_report field=summary reason=too_long`, `field=limit reason=wrong_type want=integer`, `field=category reason=invalid_value allowed=...`) and never the value. Codes: `invalid_report`, `secret_detected`, `daily_limit`, `actor_required`, `trace_not_found`, `not_found`, `request_cancelled`, `store_unavailable` (a transient store failure; retry with the same `client_event_id`), `investigation_unavailable: gap <id> ...` (the gap is stored, its investigation was not queued), `unavailable`, `internal_error`. `sdk/go/akf` maps each to the REST status.
 
-Gap report fields required by `ValidateReport`: `agent_run_id`, `task_kind`, `category`, `summary`, `observed`, `expected`, `client_event_id`. Categories: `missing-procedure`, `stale-instruction`, `bad-data-access`, `contradictory-sources`, `retrieval-failure`, `execution-failure`. A copyable body is `schemas/examples/gap-report.json`. The same `client_event_id` dedupes. A secret-shaped report is rejected.
+Over MCP a gap report needs `category`, `summary`, `observed` and `expected`. The server fills the rest: `agent_run_id` from the session, `task_kind` as `unspecified`, and `client_event_id` from a hash of the run and the report, so a retried identical report dedupes. The HTTP API still requires all seven fields (`ValidateReport`). Categories: `missing-knowledge` (the knowledge base has nothing on the question), `missing-procedure`, `stale-instruction`, `bad-data-access`, `contradictory-sources`, `retrieval-failure`, `execution-failure`. A copyable body is `schemas/examples/gap-report.json`. A secret-shaped report is rejected.
 
 Stdio gains no experience tool. Remote MCP over Streamable HTTP (remote MCP) is a separate, opt-in endpoint described next.
 
 #### Remote MCP over Streamable HTTP
 
-Off by default. Set `mcp.http.enabled: true` to mount `POST /mcp` and `/.well-known/oauth-protected-resource[/mcp]` on the HTTP server. It serves the same tools (plus `experience.submit_events` and `knowledge.flag` when `experience.enabled`) to credentials verified as OAuth 2.1 access tokens (`auth.mode: oauth`), or, for development only, the static tokens (`static_bearer`, needs `AKF_DEV=1`). Workspace, actor and role come from the verified credential and the `mcp.http.auth.principals` allowlist, never from a tool argument. The endpoint is stateless and has no event stream. Production needs TLS (`tls.mode`), an https public URL and an issuer, JWKS URL and principal allowlist; startup refuses to continue without them. See the [remote MCP runbook](runbooks/remote-mcp.md) for configuration, TLS and proxy setup, scopes, migration from stdio and the Go SDK (`sdk/go/akf`, sample `examples/sdk`).
+Off by default. Set `mcp.http.enabled: true` to mount `POST /mcp` and `/.well-known/oauth-protected-resource[/mcp]` on the HTTP server. It serves the same tools (plus `experience_submit_events` and `knowledge_flag` when `experience.enabled`) to credentials verified as OAuth 2.1 access tokens (`auth.mode: oauth`), or, for development only, the static tokens (`static_bearer`, needs `AKF_DEV=1`). Workspace, actor and role come from the verified credential and the `mcp.http.auth.principals` allowlist, never from a tool argument. The endpoint is stateless and has no event stream. Production needs TLS (`tls.mode`), an https public URL and an issuer, JWKS URL and principal allowlist; startup refuses to continue without them. See the [remote MCP runbook](runbooks/remote-mcp.md) for configuration, TLS and proxy setup, scopes, migration from stdio and the Go SDK (`sdk/go/akf`, sample `examples/sdk`).
 
 ### First real run
 
@@ -616,7 +619,7 @@ Off by default. Set `mcp.http.enabled: true` to mount `POST /mcp` and `/.well-kn
 3. Set `workspace.knowledge_owner`, `workspace.knowledge_repo`, `workspace.default_branch`, and `workspace.knowledge_root` to that repository and a local clone.
 4. Create `akf_app` as in section 5. Set `AKF_DATABASE_URL` to that role and `AKF_INSTALLER_DATABASE_URL` to a role that can migrate. Leave `AKF_DEV` unset. Set `AKF_AGENT_TOKEN` and `AKF_CURATOR_TOKEN`, and point `tokens[].token_env` at them.
 5. Start Temporal (section 6) and `factory-worker` with the same `AKF_CONFIG`, `AKF_DATABASE_URL`, and GitHub variables.
-6. Start `factoryd` without `-mcp` for the control API, or with `-mcp` when an agent client owns the process stdio.
+6. Start `factoryd` without `-mcp` for the control API, and let each agent client start its own `factoryd -mcp` on stdio.
 7. Run `kfactory init`, then `kfactory index --bootstrap` with a required retrieval suite and pinned sources. Confirm that the operation reached a held receipt.
 8. Point the GitHub App webhook at `https://<factory-host>/v1/github/webhook`.
 
@@ -716,7 +719,7 @@ Every error has one shape, including the 503 `timeout` from the `/v1` handler de
 | `GET /v1/knowledge?uri=&revision=` | bearer | One item. |
 | `GET /v1/knowledge?type=&cursor=&limit=` | bearer | Without `uri`: a page of item metadata of the active release in URI order (`items`, `next_cursor`), no body or snippet, through the same visibility rules as search and get. `limit` 1 to 64, default 50. `revision` is refused (400). Untrusted data. |
 | `GET /v1/gaps?cursor=&limit=` | bearer | `{"gaps":[...],"next_cursor":"...","untrusted_content":true,"notice":"..."}`, newest first. `limit` 1 to 200, default 50; `next_cursor` is set when the page is full. An agent sees only the gaps its own actor filed and the canonical gap of a duplicate it filed (state and metadata only), and an agent credential without `actor_id` is refused (403 `actor_required`). `trace_ref` is never returned. |
-| `POST /v1/gaps` | bearer, agent or curator | Gap intake over HTTP, the same report shape as `knowledge.report_gap`. An agent needs an `actor_id` (403 `actor_required`). A rejected report is 400 `invalid_report` with `field` and `reason`. A missing trace is 404 `trace_not_found`, a body over 64 KiB 413. When the gap is stored but its investigation cannot be queued: 503 `investigation_unavailable` with `gap_id`. A transient store failure (lost connection, timeout, serialization failure, deadlock) is 503 `store_unavailable` with `Retry-After`; any other store failure is 500 `internal_error`. 503 when intake is not configured. |
+| `POST /v1/gaps` | bearer, agent or curator | Gap intake over HTTP, the same report shape as `knowledge_report_gap`. An agent needs an `actor_id` (403 `actor_required`). A rejected report is 400 `invalid_report` with `field` and `reason`. A missing trace is 404 `trace_not_found`, a body over 64 KiB 413. When the gap is stored but its investigation cannot be queued: 503 `investigation_unavailable` with `gap_id`. A transient store failure (lost connection, timeout, serialization failure, deadlock) is 503 `store_unavailable` with `Retry-After`; any other store failure is 500 `internal_error`. 503 when intake is not configured. |
 | `GET /v1/gaps/{id}` | bearer | One gap, with `created_at`, `updated_at` and, when recorded, `reason_code`, `pull_request` and `release`, plus `untrusted_content: true` and a `notice`. A malformed id is 404. |
 | `POST /v1/gaps/{id}/approval` | bearer | A reviewer may signal rejection. A reviewer or curator may enqueue a merge hint. The merge hint returns HTTP 202 and an operation ID. The worker checks the exact PR through the forge. A malformed gap id is 404 and reaches no signal or release. |
 | `GET /v1/proposals` | bearer, curator or reviewer (agents get 403) | Latest 50 proposals: id, decision, approval status, pull request URL. |
@@ -803,7 +806,7 @@ Off by default. It learns from success: when several distinct runs of one task p
 
 ### Human feedback
 
-Feedback is what people say about published knowledge: an agent's `knowledge.submit_feedback`, a correction in an experience event, or an edit a reviewer made to a pull request. It is an observation. It is not evidence, a credential or a source of authority, and it never changes knowledge. Only the curator's evidence validators and a human merge do that. The design is in [architecture](architecture.md#human-feedback) and the controls are in [security](security.md#human-feedback).
+Feedback is what people say about published knowledge: an agent's `knowledge_submit_feedback`, a correction in an experience event, or an edit a reviewer made to a pull request. It is an observation. It is not evidence, a credential or a source of authority, and it never changes knowledge. Only the curator's evidence validators and a human merge do that. The design is in [architecture](architecture.md#human-feedback) and the controls are in [security](security.md#human-feedback).
 
 **What is stored.** Each row of `feedback` is immutable: `id`, `workspace_id`, `actor_id`, `actor_role`, `channel` (`mcp`, `http`, `experience`, `pr-diff`, `reviewer`), `agent_run_id`, `knowledge_uri`, `revision` (the observed release), `source_event_id`, `created_at` (the receive time), a bounded sanitised `observation`, `screen` and `expires_at`. Actor, role and channel are set by the server. `feedback_classifications` is append-only and `feedback_current` is its latest row per feedback. A classification has a `kind`, a `scope` and `scope_id`, `valid_from` and `valid_until`, an `authority`, a `confidence_reason` (a stable code, not a probability), a `status` (`new`, `classified`, `linked`, `dismissed`, `expired`) and the classifier and its version. `proposal_feedback_links` has one row per proposal and feedback with a disposition. `review_corrections` holds the semantic diff of human PR edits.
 
@@ -824,7 +827,7 @@ Feedback is what people say about published knowledge: an agent's `knowledge.sub
 A DataAccess page can carry a structured `data_access` contract: the logical tool, read-only operation, permission policy name and parameter schema an agent needs to read current data. The format, providers, codes and the curator's rules are in [Structured data-access contracts](runbooks/data-access.md). The schema is `schemas/data-access.schema.json`.
 
 - **Validate before a pull request:** `kfactory validate <tree>` prints each finding as `<file>: error: [code] data_access.<path>: message` and exits 1 on an error. It never prints the offending value. It does not consult the source registry, so it prints `registry-unchecked`. The registry decision runs when the proposal is vetted and when the release is evaluated.
-- **Search and read:** `GET /v1/search?q=...&type=data-access`, or MCP `knowledge.search` with `type: data-access`. `knowledge.get` and `GET /v1/knowledge` return the Markdown `body`, the `revision`, `sources` and a typed `data_access` field. A DataAccess page without a valid contract is rejected at validation, so it is never served. Retrieval never calls the source. Using the contract needs the agent runtime's own permission.
+- **Search and read:** `GET /v1/search?q=...&type=data-access`, or MCP `knowledge_search` with `type: data-access`. `knowledge_get` and `GET /v1/knowledge` return the Markdown `body`, the `revision`, `sources` and a typed `data_access` field. A DataAccess page without a valid contract is rejected at validation, so it is never served. Retrieval never calls the source. Using the contract needs the agent runtime's own permission.
 - **Publication outcomes:** a tree with an invalid contract is rejected with the reason `data-access-invalid`. A contract whose `source_ref` is not a registered, shareable source of the workspace, or whose connection is not the one a cited source belongs to, is rejected the same way. Check `kfactory sources list` and `kfactory sources status`, fix the contract or the source, and push again.
 - **Review expiry:** a contract is served with `contract-review-overdue` after `review_due` and withdrawn after `data_access.review_grace` more. Re-review means a pull request that moves `last_reviewed` and `review_due`.
 - **Troubleshooting:** a contract that is not found by search and is in the tree is outside its review window, not `workspace-shareable`, or its source was denied or revoked (`kfactory sources status`). `kfactory validate` shows `review-expired` for the first.
@@ -840,7 +843,7 @@ Items may carry optional `x-akf-*` fields: `owner`, `domain`, `entity`, `scope`,
 
 ### Retrieval and context
 
-The ranking, the section index, `knowledge.context`, release sessions, the benchmark and its measured results are in [Retrieval and context assembly](runbooks/retrieval.md). Day-2 points:
+The ranking, the section index, `knowledge_context`, release sessions, the benchmark and its measured results are in [Retrieval and context assembly](runbooks/retrieval.md). Day-2 points:
 
 - **Set `SEARCH_MODE` identically on `factoryd`, `factory-worker` and `kfactory`.** The release gate scores the candidate and the baseline with the worker's mode, and `factoryd` serves with its own. A mismatch makes the gate measure a ranking that does not serve. All binaries build their index with `retrieval.NewIndex`.
 - **Switching modes:** switching `SEARCH_MODE` takes effect on the next process start and needs no reindex for `lexical`.
@@ -965,7 +968,7 @@ These are settings outside this repository that the code checks or depends on. D
 | Experience batch answers 409 | A client event ID was reused with different content. Use a new ID for changed content. |
 | `readyz` fails | `AKF_DATABASE_URL` is down or pointed at the wrong database. |
 | RLS looks unused | The connecting role is a superuser or has `BYPASSRLS`. Use `akf_app`. |
-| Port 8080 already in use | Compose `factoryd` binds 8080. `factoryd -mcp` also binds `AKF_HTTP_ADDR`. Use `factoryd-mcp` on 8081 or change `AKF_HTTP_ADDR`. |
+| Port 8080 already in use | Compose `factoryd` binds 8080. `factoryd -mcp -http` also binds `AKF_HTTP_ADDR`; plain `-mcp` binds no port. Drop `-http`, use `factoryd-mcp` on 8081 or change `AKF_HTTP_ADDR`. |
 | Temporal container exits on startup | `DB` must be `postgres12` or `postgres12_pgx` for image `temporalio/auto-setup:1.29.1`. `sqlite` is not a valid driver. Compose already sets `postgres12`. |
 | `sandbox` skipped | `RUN_GITHUB_SANDBOX` is not `true`. That skip is expected. |
 

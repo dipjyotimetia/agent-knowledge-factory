@@ -42,6 +42,13 @@ func newRoot() *cobra.Command {
 			}
 		},
 	}
+	// A runtime error is the message alone: cobra's usage text would bury it.
+	// main prints the error once. A flag mistake still points at --help.
+	root.SilenceUsage = true
+	root.SilenceErrors = true
+	root.SetFlagErrorFunc(func(c *cobra.Command, err error) error {
+		return fmt.Errorf("%w\nrun '%s --help' for usage", err, c.CommandPath())
+	})
 	root.AddCommand(newVersion(), newInit(), newPreflight(), newValidate(), newSearch(), newExplain(), newIndexCmd(), newGaps(), newTraces(), newExperience(), newLearning(), newFeedback(), newSources(), newCurate(), newEval(), newRetain(), newExport(), newAudit(), newPublication(), newKnowledge(), newMetrics(), newImport(), newErasure(), newLegalHold(), newJobs())
 	return root
 }

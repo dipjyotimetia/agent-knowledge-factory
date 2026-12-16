@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"strings"
 
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/api/errcode"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/auth"
@@ -86,7 +87,14 @@ func (s *Server) reportGap(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	writeJSON(w, http.StatusAccepted, gap)
+	receipt := domain.GapReceipt{Gap: gap}
+	switch {
+	case s.noCurator:
+		receipt.Investigation, receipt.Note = domain.InvestigationNotRun, domain.NoCuratorNote
+	case s.startGap != nil && principal.WorkspaceID == s.reviewWorkspace:
+		receipt.Investigation = domain.InvestigationQueued
+	}
+	writeJSON(w, http.StatusAccepted, receipt)
 }
 
 // maxGapBody bounds a gap report body.
@@ -127,10 +135,23 @@ func writeInvalidReport(w http.ResponseWriter, err error) {
 		writeCoded(w, http.StatusBadRequest, "invalid_report", "invalid gap report")
 		return
 	}
-	writeJSON(w, http.StatusBadRequest, map[string]string{
+	body := map[string]string{
 		"code": "invalid_report", "message": "gap report field " + invalid.Field + " " + reasonText[invalid.Reason],
 		"request_id": responseRequestID(w), "field": invalid.Field, "reason": invalid.Reason,
-	})
+	}
+	// The allowed values are constants, never the submitted value.
+	if invalid.Reason == domain.ReasonInvalidValue {
+		switch invalid.Field {
+		case "category":
+			body["allowed"] = strings.Join(domain.GapCategories(), ",")
+		case "severity":
+			body["allowed"] = strings.Join(domain.GapSeverities(), ",")
+		}
+		if allowed := body["allowed"]; allowed != "" {
+			body["message"] += "; allowed: " + allowed
+		}
+	}
+	writeJSON(w, http.StatusBadRequest, body)
 }
 
 var reasonText = map[string]string{

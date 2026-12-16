@@ -33,16 +33,16 @@ func TestRetrievalOnlyRefusesGapReportsAndFeedback(t *testing.T) {
 	t.Cleanup(func() { _ = s.Close() })
 
 	want := "profile_disabled: this deployment is retrieval-only; gap reports and feedback need the full factory"
-	res, err := callTool(t, s, "knowledge.report_gap", validReport("r1"))
+	res, err := callTool(t, s, "knowledge_report_gap", validReport("r1"))
 	if err != nil || !res.IsError || toolText(t, res) != want {
 		t.Fatalf("report_gap = %v %q", err, toolText(t, res))
 	}
-	res, err = callTool(t, s, "knowledge.submit_feedback", validFeedback(nil))
+	res, err = callTool(t, s, "knowledge_submit_feedback", validFeedback(nil))
 	if err != nil || !res.IsError || toolText(t, res) != want {
 		t.Fatalf("submit_feedback = %v %q", err, toolText(t, res))
 	}
 	// Reads are not refused by the profile.
-	res, err = callTool(t, s, "knowledge.list_gaps", map[string]any{})
+	res, err = callTool(t, s, "knowledge_list_gaps", map[string]any{})
 	if err != nil || (res.IsError && strings.HasPrefix(toolText(t, res), "profile_disabled")) {
 		t.Fatalf("list_gaps = %v %q", err, toolText(t, res))
 	}

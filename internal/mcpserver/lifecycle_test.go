@@ -54,7 +54,7 @@ func Test33DMCPDoesNotServeAWithdrawnItem(t *testing.T) {
 	}
 	defer session.Close()
 	search := func() string {
-		res, err := session.CallTool(ctx, &mcp.CallToolParams{Name: "knowledge.search", Arguments: map[string]any{"query": "ledger"}})
+		res, err := session.CallTool(ctx, &mcp.CallToolParams{Name: "knowledge_search", Arguments: map[string]any{"query": "ledger"}})
 		if err != nil || res.IsError {
 			t.Fatalf("search: %v %+v", err, res)
 		}
@@ -73,13 +73,13 @@ func Test33DMCPDoesNotServeAWithdrawnItem(t *testing.T) {
 	if text := search(); strings.Contains(text, "kb://lc/bad") || !strings.Contains(text, "kb://lc/good") {
 		t.Fatalf("after: %s", text)
 	}
-	if got, err := session.CallTool(ctx, &mcp.CallToolParams{Name: "knowledge.get", Arguments: map[string]any{"uri": "kb://lc/bad"}}); err == nil && !got.IsError {
+	if got, err := session.CallTool(ctx, &mcp.CallToolParams{Name: "knowledge_get", Arguments: map[string]any{"uri": "kb://lc/bad"}}); err == nil && !got.IsError {
 		t.Fatalf("a withdrawn item was fetched: %+v", got)
 	}
 	if res, err := session.ReadResource(ctx, &mcp.ReadResourceParams{URI: "kb://lc/bad"}); err == nil && len(res.Contents) > 0 && strings.Contains(res.Contents[0].Text, "retry forever") {
 		t.Fatalf("a withdrawn item was read as a resource: %+v", res)
 	}
-	if got, err := session.CallTool(ctx, &mcp.CallToolParams{Name: "knowledge.get", Arguments: map[string]any{"uri": "kb://lc/good"}}); err != nil || got.IsError {
+	if got, err := session.CallTool(ctx, &mcp.CallToolParams{Name: "knowledge_get", Arguments: map[string]any{"uri": "kb://lc/good"}}); err != nil || got.IsError {
 		t.Fatalf("an unaffected item: %v %+v", err, got)
 	}
 }

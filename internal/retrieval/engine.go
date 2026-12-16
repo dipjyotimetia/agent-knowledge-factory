@@ -287,7 +287,7 @@ func clipSnippet(text string) string {
 	return string(runes[:280])
 }
 
-// Search answers knowledge.search. In ModeLexical the results are exactly
+// Search answers knowledge_search. In ModeLexical the results are exactly
 // those of the whole-item search, with ranks and release fields added. ModeSections and ModeVector return the best section of each
 // item.
 func (e Engine) Search(ctx context.Context, src Source, req SearchRequest) (SearchResponse, error) {
