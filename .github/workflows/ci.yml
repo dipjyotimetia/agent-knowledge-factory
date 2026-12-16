@@ -16,9 +16,16 @@ jobs:
   test:
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    # PostgreSQL 17 to 19 are supported (ADR 0027). Lint, vet and deadcode run
+    # once, on 19; the suite runs on every supported major.
+    strategy:
+      fail-fast: false
+      matrix:
+        pg: ["17", "18", "19"]
+    name: test (PostgreSQL ${{ matrix.pg }})
     services:
       postgres:
-        image: pgvector/pgvector:pg19
+        image: pgvector/pgvector:pg${{ matrix.pg }}
         env:
           POSTGRES_USER: akf
           POSTGRES_PASSWORD: akf
@@ -39,17 +46,21 @@ jobs:
           go-version: "1.27.5"
           cache: true
       - name: golangci-lint
+        if: matrix.pg == '19'
         uses: golangci/golangci-lint-action@ba0d7d2ec06a0ea1cb5fa41b2e4a3ab91d21278a # v9.3.0
         with:
           version: v2.15.0
           args: ./...
       - name: vet
+        if: matrix.pg == '19'
         run: go vet ./...
       # The //go:build sandbox tests run only in sandbox.yml, behind a repository
       # variable. Vet them here so they cannot stop compiling unnoticed.
       - name: vet sandbox tests
+        if: matrix.pg == '19'
         run: go vet -tags sandbox ./...
       - name: deadcode
+        if: matrix.pg == '19'
         run: |
           go install golang.org/x/tools/cmd/deadcode@v0.53.0
           "$(go env GOPATH)/bin/deadcode" ./... > dead.out

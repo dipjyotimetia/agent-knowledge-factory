@@ -10,8 +10,9 @@ import (
 )
 
 // The allowlist is exactly the text-search configurations the PostgreSQL
-// server of the test suite installs in pg_catalog. A server upgrade that adds
-// or drops one fails here until the allowlist follows.
+// server of the test suite installs in pg_catalog, except the three that only
+// PostgreSQL 19 installs, which an older server lacks. A server upgrade that
+// adds or drops one fails here until the allowlist follows.
 func TestTextSearchConfigsMatchServer(t *testing.T) {
 	admin, _ := testutil.OpenMigrated(t)
 	server := map[string]bool{}
@@ -38,8 +39,9 @@ func TestTextSearchConfigsMatchServer(t *testing.T) {
 			t.Errorf("server configuration %q is not in the allowlist", n)
 		}
 	}
+	newIn19 := map[string]bool{"esperanto": true, "estonian": true, "polish": true}
 	for n := range allow {
-		if !server[n] {
+		if !server[n] && !newIn19[n] {
 			t.Errorf("allowlisted configuration %q is not on the server", n)
 		}
 	}

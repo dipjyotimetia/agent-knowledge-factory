@@ -846,7 +846,7 @@ type Database struct {
 	StatementTimeoutSet bool          `yaml:"-"`
 	// Preflight is AKF_DB_PREFLIGHT (file: database.preflight), off unless
 	// set. When on, factoryd and factory-worker check the database baseline
-	// (PostgreSQL 19, pgvector 0.8.7 or later, pg_trgm, the text-search
+	// (PostgreSQL 17 to 19, pgvector 0.8.7 or later, pg_trgm, the text-search
 	// configuration, the runtime role and row-level security) and refuse to
 	// start on a failure, and kfactory init checks it before and after it
 	// migrates. A deployment profile (AKF_PROFILE) turns it on unless it is
