@@ -105,7 +105,7 @@ type Operation struct {
 }
 
 // EvaluationIntent says what the proposal expects to improve. It is a hint for
-// the KF-22 gate, not a result. A missing test mapping permits publication
+// the release gate, not a result. A missing test mapping permits publication
 // under existing policy but never verification.
 type EvaluationIntent struct {
 	Queries []string `json:"queries,omitempty"`
@@ -126,7 +126,7 @@ type ProposalDecision struct {
 	Risk           string `json:"risk_level"`
 	BaseSHA        string `json:"base_sha"`
 	BaseTreeDigest string `json:"base_tree_digest"`
-	// Edits and Claims are the grounded change. Edits keep the pre-KF-28 shape
+	// Edits and Claims are the grounded change. Edits keep the pre-the agentic curator shape
 	// so the review, gate and publication code is shared.
 	Edits            []Edit           `json:"edits,omitempty"`
 	Claims           []Claim          `json:"claims,omitempty"`
@@ -191,7 +191,7 @@ func (d ProposalDecision) Proposal() Proposal {
 }
 
 // PredicateDeclaredBy marks a claim that a pinned descriptor declares a
-// data-access contract (KF-32). Such a proposal is spans-v1 from the start.
+// data-access contract (data-access contracts). Such a proposal is spans-v1 from the start.
 const PredicateDeclaredBy = "is-declared-by"
 
 func declaresContracts(claims []Claim) bool {
@@ -288,7 +288,7 @@ type FeedbackView struct {
 	KnowledgeURI string `json:"knowledge_uri"`
 	Revision     string `json:"revision"`
 	Observation  string `json:"observation"`
-	// KF-29 classification. It says what kind of statement this is and how far
+	// feedback classification. It says what kind of statement this is and how far
 	// it is trusted. It is metadata, never evidence.
 	Kind      string `json:"kind,omitempty"`
 	Scope     string `json:"scope,omitempty"`

@@ -1,4 +1,4 @@
-# Knowledge lifecycle, authority and conflict resolution (KF-33)
+# Knowledge lifecycle, authority and conflict resolution (knowledge lifecycle)
 
 This runbook covers the metadata an item can carry, how the server assigns authority, how conflicts are found and escalated, the stale and expiry policy, and the operator withdrawal. Read [security](../security.md#knowledge-lifecycle-authority-and-withdrawal-kf-33) first.
 
@@ -76,7 +76,7 @@ kfactory knowledge withdraw --uri kb://bundle/events/foo --reason incident --yes
 
 Needs `operator.actor_id` and `AKF_OPERATOR_DATABASE_URL`. From the next read: no search or get (HTTP, MCP, explicit revision, baseline or evaluation read) returns it, the curator's pinned tree omits it, no claims are extracted from it and staged promotions fail on the generation. A rollback to a release that carries it is refused (`withdrawn`). It writes nothing to Git.
 
-It ends only in the promotion transaction of a release that carries the URI with different text (title, description or body). Publish a reviewed pull request that fixes or removes the item. A release that carries it unchanged, or without it, does not lift it. After the lift the withdrawn text itself stays denied, at any URI (moving the file does not serve it): a rollback to a release that carries it is refused (`withdrawn`), and a later commit that restores it promotes without serving that item. If the withdrawal was for a source, fix the source (see [Sources](sources.md)). A source revocation (KF-31) needs no withdrawal: its decision already denies the items, and `knowledge_lifecycle_events` records `source-withdrawn` for each.
+It ends only in the promotion transaction of a release that carries the URI with different text (title, description or body). Publish a reviewed pull request that fixes or removes the item. A release that carries it unchanged, or without it, does not lift it. After the lift the withdrawn text itself stays denied, at any URI (moving the file does not serve it): a rollback to a release that carries it is refused (`withdrawn`), and a later commit that restores it promotes without serving that item. If the withdrawal was for a source, fix the source (see [Sources](sources.md)). A source revocation (source connectors) needs no withdrawal: its decision already denies the items, and `knowledge_lifecycle_events` records `source-withdrawn` for each.
 
 ## Advisory contradiction probe
 
@@ -98,11 +98,11 @@ The report is advice for the owner. Nothing reads a verdict to serve, rank, with
 
 `kfactory knowledge lifecycle`, `conflicts`, `review-due`: metadata only. History is in `knowledge_lifecycle_events` (append-only) and the audit chain, with reason codes and the policy version (`lifecycle.Policy.Version()`, recorded on claims, conflicts and events).
 
-## For KF-34, 35, 37 and 38
+## For section retrieval, execution replay, remote MCP and the showcase
 
 - Metadata: `lifecycle.Stored` in `knowledge_items.metadata.lifecycle`, and `index.Hit.Lifecycle`.
 - Read decision: `knowledge_lifecycle_ok(metadata, now)` and `knowledge_withdrawn(ws, uri, title, description, body, strict)`; Go: `index.lifecycleServedSQL`.
 - Tables: `knowledge_claims`, `claim_conflicts`, `knowledge_lifecycle_events`, `knowledge_withdrawals`, `review_tasks`.
 - Go: `governance.Store{Scan, Schedule, Withdraw, Items, Conflicts, ReviewTasks, Acknowledge, Metrics}`, `governance.LiftTx`, `governance.WithdrawnInTx`, `claims.Extract`, `claims.Detect`, `claims.Classify`.
 - Replay permission checks use the same read path, so a withdrawn item is denied in a replay. A pinned historical read is not an exemption.
-- KF-34: `knowledge.context`, section search, caveat and referenced-item reads and the vector pool use `index.lifecycleServedSQL` and `sourceWithdrawnSQL` in the same statement as every other read, so a withdrawn, expired or stale-critical item never enters assembled context, an omitted count or an embedding request. See [Retrieval](retrieval.md).
+- Section retrieval: `knowledge.context`, section search, caveat and referenced-item reads and the vector pool use `index.lifecycleServedSQL` and `sourceWithdrawnSQL` in the same statement as every other read, so a withdrawn, expired or stale-critical item never enters assembled context, an omitted count or an embedding request. See [Retrieval](retrieval.md).

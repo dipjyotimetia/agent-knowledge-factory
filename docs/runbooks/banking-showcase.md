@@ -1,4 +1,4 @@
-# Banking showcase (KF-38)
+# Banking showcase
 
 The banking showcase runs the whole knowledge loop on synthetic banking material and reports what it measured. It is part of the [release checklist](../release-checklist.md): it drives the public flows (remote MCP and the Go SDK, the control API, a signed webhook, the Temporal workflows) against a real PostgreSQL database under the row-level-security application role, and it fails if any scenario fails or is skipped.
 
@@ -58,7 +58,7 @@ psql "$AKF_TEST_ADMIN_DSN" -v ON_ERROR_STOP=1 -f examples/banking/showcase/teard
 | `demo-report.md` | The same measurements as a Markdown summary, printed by the checker. |
 | `go-test.json` | The `go test -json` stream. It is read by the checker and not archived by CI. |
 
-The report holds: the commit (and `-dirty` when the tree is), the manifest, execution dataset, retrieval dataset and config digests, the runner and model mode, the Temporal mode (test environment, plus the live server when it ran), the command, and per scenario: curator mode, safe synthetic evidence IDs, base, merge and active revisions, the proposal and merge status, the gap state and proof kind, the retrieval results before and after, the paired execution replay (counts, the linked and held-out cases before and after, regressions, safety failures, the gate decision and receipt outcome), the named assertions with the safety ones marked, the KF-36 metrics with numerators and denominators, and any failure or skip. It holds no credential, no raw trace, no source text and no customer data. The run-specific identifiers are random UUIDs of rows in a database the run then deletes.
+The report holds: the commit (and `-dirty` when the tree is), the manifest, execution dataset, retrieval dataset and config digests, the runner and model mode, the Temporal mode (test environment, plus the live server when it ran), the command, and per scenario: curator mode, safe synthetic evidence IDs, base, merge and active revisions, the proposal and merge status, the gap state and proof kind, the retrieval results before and after, the paired execution replay (counts, the linked and held-out cases before and after, regressions, safety failures, the gate decision and receipt outcome), the named assertions with the safety ones marked, the learning metrics with numerators and denominators, and any failure or skip. It holds no credential, no raw trace, no source text and no customer data. The run-specific identifiers are random UUIDs of rows in a database the run then deletes.
 
 Retrieval and execution are separate measures and are never combined into one number.
 

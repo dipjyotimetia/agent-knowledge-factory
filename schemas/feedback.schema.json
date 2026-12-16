@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://akf.invalid/schemas/feedback.schema.json",
-  "title": "Human feedback (KF-29)",
+  "title": "Human feedback (feedback classification)",
   "description": "Request and response shapes of POST /v1/feedback, GET /v1/feedback and the reviewer classification. Feedback is an observation. It is never evidence, a credential or a source of authority. Actor, role, workspace, channel and authority are assigned by the server and are not request fields.",
   "oneOf": [
     { "$ref": "#/$defs/submission" },

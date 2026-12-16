@@ -42,7 +42,7 @@ type ExplainRequest struct {
 
 // SectionTrace is what the ranker saw of one section of the target. The raw
 // features are exposed here, and only here: Explain is an operator tool, and
-// Search never returns them (KF-34).
+// Search never returns them (section retrieval).
 type SectionTrace struct {
 	SectionID      string  `json:"section_id"`
 	HeadingPath    string  `json:"heading_path,omitempty"`

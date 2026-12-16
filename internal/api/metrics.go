@@ -10,7 +10,7 @@ import (
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/metrics/telemetry"
 )
 
-// learningMetrics serves the KF-36 learning effectiveness report.
+// learningMetrics serves the learning metrics learning effectiveness report.
 //
 // It is read-only and bound to the caller's workspace: the workspace is the
 // principal's, never a request field, and a caller of another workspace gets the

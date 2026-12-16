@@ -254,7 +254,7 @@ func runScenarioA(t *testing.T, r *showRig) {
 	rec.Assert("A-18-audit-chain-verifies", "the workspace audit hash chain verifies after the whole loop", r.auditOK() && r.auditEvents() > 5, "")
 	r.assertMetricsExact("A-20-metrics-denominators-are-exact")
 	verifiedRate := metricLine(rec.Result.Metrics, "verified_gap_rate")
-	rec.Assert("A-19-metrics-are-measured", "the KF-36 report counts the one gap as verified with its denominator, from stored rows",
+	rec.Assert("A-19-metrics-are-measured", "the learning metrics report counts the one gap as verified with its denominator, from stored rows",
 		verifiedRate.Numerator != nil && verifiedRate.Denominator != nil && *verifiedRate.Numerator == 1 && *verifiedRate.Denominator == 1, jsonOf(verifiedRate))
 }
 

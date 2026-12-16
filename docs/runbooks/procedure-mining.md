@@ -1,6 +1,6 @@
-# Successful procedure mining (KF-30)
+# Successful procedure mining
 
-KF-27 learns from failures. KF-30 learns from runs that passed an independent objective check and turns a repeated successful pattern into a reviewable skill. It does not execute anything, grant any permission or publish anything. A human merges the skill pull request. Security properties are in [Procedure mining](../security.md#procedure-mining). Configuration is in the [operations guide](../operations-guide.md#procedure-mining-kf-30).
+Learning discovery learns from failures. Procedure mining learns from runs that passed an independent objective check and turns a repeated successful pattern into a reviewable skill. It does not execute anything, grant any permission or publish anything. A human merges the skill pull request. Security properties are in [Procedure mining](../security.md#procedure-mining). Configuration is in the [operations guide](../operations-guide.md#procedure-mining-kf-30).
 
 In-band human steering (a correction such as "no, do …" or "use this header" in a sanitised trace) is mined separately into a `create-skill` proposal that quotes the span. A secret span is dropped. A bare approval is not a skill. That proposal always needs a person. See [ADR 0009](../adr/0009-non-skill-auto-merge.md).
 
@@ -67,17 +67,17 @@ Runs that reuse one check reference add one run of support. A counterexample is 
 ## From candidate to skill
 
 1. The candidate becomes a `missing-procedure` gap (`candidate:<id>` idempotency key, so a restart creates the same gap). Its text is fixed wording, the tool names, counts and the existing overlapping skills.
-2. The investigation is the bounded KF-28 one. `read_procedure` shows the abstract steps. Deterministic synthesis runs before any model.
+2. The investigation is the bounded agentic curator. `read_procedure` shows the abstract steps. Deterministic synthesis runs before any model.
 3. Each step needs a sentence in an authoritative source (`contract` or `policy`) that names its tool. No sentence means `insufficient-evidence` with reason `no-evidence`: document the procedure in an authoritative source and the next attempt can use it.
 4. The skill is `skills/<task>-<entity>/SKILL.md`. If an approved skill matches (same slug, or title, tags and steps), only the missing steps are added to it. If it already states every step, nothing changes.
 5. The proposal is checked for discoverability: its own task finds it, and no other knowledge title has it as the best match. A failing check abstains.
-6. Prepare rebuilds every skill directory the proposal touches and applies the mined-skill rules to a skill a procedure gap creates and to any skill tagged `procedure-mining`; a failure records the gap as insufficient evidence (`invalid-procedure-skill`) and no pull request opens. The KF-22 gate validates the OKF bundle and the Agent Skills rules and runs the retrieval evaluation. Then a pull request opens. A human reviews and merges. Publication re-verifies every span, and the release gate rejects any candidate release whose `procedure-mining`-tagged skill breaks the rules (receipt reason `invalid-procedure-skill`), including one a person merged by hand.
+6. Prepare rebuilds every skill directory the proposal touches and applies the mined-skill rules to a skill a procedure gap creates and to any skill tagged `procedure-mining`; a failure records the gap as insufficient evidence (`invalid-procedure-skill`) and no pull request opens. the release gate validates the OKF bundle and the Agent Skills rules and runs the retrieval evaluation. Then a pull request opens. A human reviews and merges. Publication re-verifies every span, and the release gate rejects any candidate release whose `procedure-mining`-tagged skill breaks the rules (receipt reason `invalid-procedure-skill`), including one a person merged by hand.
 
 The review shows support runs, distinct actors, counterexamples, competing patterns, the lower bound, scope, the source span of each step, and the checkbox list of sentences the reviewer must confirm. Those sentences (access, expected output, abort and safety) are fixed text no source states.
 
 ## Receipts and recurrence
 
-`procedure_synthesis_receipts` has one row per candidate: `pending`, `abstained`, `proposed`, `rejected` or `merged`, the proposal and target paths, the support and counterexample counts at the time, and a source digest list. It is derived from the gap, proposal and merge state on each scan. A counterexample of the same pattern after a merge is counted as a recurrence and does not reopen anything by itself. `effectiveness` is `unmeasured` until replay evaluation (KF-35).
+`procedure_synthesis_receipts` has one row per candidate: `pending`, `abstained`, `proposed`, `rejected` or `merged`, the proposal and target paths, the support and counterexample counts at the time, and a source digest list. It is derived from the gap, proposal and merge state on each scan. A counterexample of the same pattern after a merge is counted as a recurrence and does not reopen anything by itself. `effectiveness` is `unmeasured` until replay evaluation (execution replay).
 
 ## Turning it off
 

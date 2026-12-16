@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://akf.invalid/schemas/task-case.schema.json",
   "title": "Execution replay dataset of TaskCaseV1 cases",
-  "description": "The dataset document of agent execution replay (KF-35). Each case is TaskCaseV1. The agent receives only task_prompt, the descriptions of allowed_tools and retrieved knowledge. Every other field is evaluator-only: golden checks, expected references, gap links, the split and the initial state digest never reach a runner or a model. The document digest covers every case definition and the fixture version.",
+  "description": "The dataset document of agent execution replay. Each case is TaskCaseV1. The agent receives only task_prompt, the descriptions of allowed_tools and retrieved knowledge. Every other field is evaluator-only: golden checks, expected references, gap links, the split and the initial state digest never reach a runner or a model. The document digest covers every case definition and the fixture version.",
   "type": "object",
   "required": ["schema_version", "name", "dataset_version", "fixture_version", "cases"],
   "additionalProperties": false,

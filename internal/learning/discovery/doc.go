@@ -1,5 +1,5 @@
-// Package discovery is the shared candidate detector and checkpoint (KF-27).
-// It is the single candidate-to-gap mechanism: KF-30, 31, 33 and 36 add
+// Package discovery is the shared candidate detector and checkpoint (learning discovery).
+// It is the single candidate-to-gap mechanism: procedure mining, source drift, knowledge conflicts and learning metrics add
 // detector kinds and reuse the scanner, checkpoint, quota, outbox, dismissal
 // and expiry rather than building a second pipeline.
 //

@@ -60,7 +60,7 @@ type Settings struct {
 	MinActors     int
 	MaxCandidates int
 	MaxNewGaps    int
-	// KindWindows overrides the rolling window of a kind (KF-30: procedure
+	// KindWindows overrides the rolling window of a kind (procedure mining: procedure
 	// mining uses 14 days by default).
 	KindWindows map[learning.Kind]time.Duration
 	// KindPerDay is a daily gap quota of one kind. It lowers, never raises, the

@@ -1,4 +1,4 @@
-# Bounded agentic curator (KF-28)
+# Bounded agentic curator
 
 The curator turns a gap and pinned evidence into a reviewable, claim-level proposal, or abstains. It is a bounded investigation, not an agent with tools of its own. It cannot run code, fetch a URL, read a credential, write to Git or merge. A human merges, as before.
 
@@ -19,7 +19,7 @@ The curator turns a gap and pinned evidence into a reviewable, claim-level propo
 | `list_allowed_sources(scope)` | Source descriptors: id, digest, trust, scope. No content | tool step |
 | `read_evidence(id,offset,length)` | Read a byte range of an allowed snapshot. Authoritative sources only, and only if no secret pattern matches | tool step, source fetch, evidence bytes |
 | `read_experience(id)` | Sanitised event summary. Correction text is never returned | tool step |
-| `read_feedback(id)` | One feedback observation with its KF-29 classification (kind, scope, authority, status), redacted and bounded. Only durable workspace-scope corrections are linked to an attempt. It is labelled `observation-not-evidence`: a claim that quotes it is rejected | tool step |
+| `read_feedback(id)` | One feedback observation with its classification (kind, scope, authority, status), redacted and bounded. Only durable workspace-scope corrections are linked to an attempt. It is labelled `observation-not-evidence`: a claim that quotes it is rejected | tool step |
 | `propose_patch(draft)` | Terminal. Rebuilt and validated server-side | tool step |
 | `abstain(reason,note,problem)` | Terminal. `reason` is `insufficient-evidence`, `conflicting-sources`, `no-change-needed`, `out-of-scope` or `environment-problem` | tool step |
 
@@ -137,7 +137,7 @@ Workflow history carries identifiers only. A decision appends a content-free `cu
 - **Failure is visible.** The gap's event history shows `insufficient-evidence` with `budget-exhausted:model-calls`, `model-unavailable`, `invalid-model-output`, `forbidden-tool`, `scope-violation`, `unsafe-output`, `validation-failed`, `secondary-only`, `conflicting-sources` or `no-curator-configured`.
 - **Configuration is explicit.** `AKF_MODEL_API_KEY` alone starts no model: the workspace needs a `curation.model` block. A deterministic rule such as `movement-dedupe-key` runs only when it is listed in `curation.rules`. The banking sample lists it.
 
-## Adding a proposal kind (KF-29 to 33)
+## Adding a proposal kind
 
 A later spec adds a typed tool or a new proposal builder to this module and reuses everything else.
 
@@ -147,8 +147,8 @@ A later spec adds a typed tool or a new proposal builder to this module and reus
 4. Persist through `curator.Ledger`. `Investigation context` ids are the only workflow payload.
 5. Test with `curator.NewMemoryLedger` and a scripted `Completer`, and add a PostgreSQL case under the app role.
 
-## Mined procedures (KF-30)
+## Mined procedures (procedure mining)
 
 For a gap that came from a procedure candidate the registry adds one typed read, `read_procedure`, which returns the abstract steps, support, counterexamples and overlapping skills, labelled `observation-not-evidence`. The curator also tries deterministic synthesis (`Curator.Procedures`, method `procedure`) before the model loop. It reads each allowed source once under one source-fetch reservation, builds a draft whose steps are verbatim authoritative quotes, and passes it through the same `BuildDecision` and `GroundEdits` as a model draft. If synthesis abstains, the abstention is the fallback decision, and a configured model may still try. See [Procedure mining](procedure-mining.md).
 
-KF-33: a gap from a claim conflict tells the curator not to choose a value unless configured precedence names one. The curator abstains on conflicting authoritative sources, and an operator-withdrawn item is omitted from its pinned tree. See [Knowledge lifecycle](knowledge-lifecycle.md).
+Knowledge lifecycle: a gap from a claim conflict tells the curator not to choose a value unless configured precedence names one. The curator abstains on conflicting authoritative sources, and an operator-withdrawn item is omitted from its pinned tree. See [Knowledge lifecycle](knowledge-lifecycle.md).

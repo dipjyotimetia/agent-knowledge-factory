@@ -31,7 +31,7 @@ type View struct {
 type Detail struct {
 	View
 	Signals []SignalView `json:"signals"`
-	// Extension is kind-specific metadata from a Hook (KF-30 procedure
+	// Extension is kind-specific metadata from a Hook (procedure mining procedure
 	// support, counterexamples and synthesis receipt). It holds no run text.
 	Extension any `json:"extension,omitempty"`
 	// Drift is set for a drift candidate: the digests and versions of the

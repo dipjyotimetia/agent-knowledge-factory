@@ -1,4 +1,4 @@
-# Retrieval and context assembly (KF-34)
+# Retrieval and context assembly (section retrieval)
 
 This runbook covers ranking modes, the section index, `knowledge.context`, release sessions, the benchmark and the optional vector path. The security properties are in [Security](../security.md#retrieval-and-context-kf-34). The decision records are [ADR 0006](../adr/0006-retrieval-sections-and-vector.md) and [ADR 0018](../adr/0018-snapshot-reads-and-stored-match-vectors.md) (snapshot reads, stored match vectors, text-search configuration).
 
@@ -206,11 +206,11 @@ Egress and personal data:
 
 Do not enable it until a benchmark built from your own queries shows a held-out gain with no-answer and forbidden rates held.
 
-## KF-35 replay on this engine
+## execution replay on this engine
 
-Execution replay (KF-35) reads through exactly this path: `replay.RetrievalReader{Engine, Source: retrieval.EvaluationSource(reader)}` calls `Engine.Context` for the task prompt, once on the pinned baseline and once on the candidate, with the engine the gate uses. It measures whether an agent completes a task with what came back. The ranking benchmark above measures which pages come back, and the two are separate gates. See [Execution replay](execution-replay.md).
+Execution replay reads through exactly this path: `replay.RetrievalReader{Engine, Source: retrieval.EvaluationSource(reader)}` calls `Engine.Context` for the task prompt, once on the pinned baseline and once on the candidate, with the engine the gate uses. It measures whether an agent completes a task with what came back. The ranking benchmark above measures which pages come back, and the two are separate gates. See [Execution replay](execution-replay.md).
 
-## For KF-35 and KF-37
+## For execution replay and remote MCP
 
 - Candidate and baseline reads: `index.Service.StageCandidate` and `index.Service.BaselineForEvaluation` return an `index.EvaluationReader`. Wrap it with `retrieval.EvaluationSource` and call `retrieval.Engine.Search` or `Context` with the engine the gate uses (`publication.Service.Retrieval`, built from `retrieval.FromEnv`). Do not build a second ranking.
 - Identifiers a receipt can bind: `retrieval.RankingVersion`, `retrieval.Config.Digest()` and `ID()`, and the benchmark file digest (already in the publication dataset digest).

@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://akf.invalid/schemas/data-access.schema.json",
-  "title": "Data-access contract (KF-32)",
+  "title": "Data-access contract (data-access contracts)",
   "description": "The data_access extension key in the frontmatter of an OKF concept of type DataAccess, as JSON. A contract describes how an agent obtains current data from a system of record. It stores no rows, carries no credential or URL, is never executed by retrieval and grants no access: the agent runtime must hold its own permission. This schema is the structural half of the contract. The Go validator (internal/knowledge/dataaccess) is authoritative and also checks what a schema cannot: that connection_id is a registered shareable source of the workspace, that every cited source id is an entry of the page, that ids are unique in the bundle, review dates against the clock, bounded depth and node count of parameter_schema, forbidden content (credentials, URLs, SQL, templates, customer data) in every string, and that each normative value is grounded in a verified authoritative quote when a proposal introduces it. The OKF fields type, title, description, status and sources stay at the top of the frontmatter. The contract's sources list names ids of that sources list.",
   "type": "object",
   "additionalProperties": false,

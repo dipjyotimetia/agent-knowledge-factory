@@ -223,7 +223,7 @@ func NewSyncer(cfg config.Config, db *postgres.DB, lookup func(string) string) *
 	}
 }
 
-// NewGovernance builds the KF-33 lifecycle store of a workspace from its
+// NewGovernance builds the knowledge lifecycle store of a workspace from its
 // configured lifecycle policy. The policy is validated again here: a policy
 // that does not validate is an error, never a silent default.
 func NewGovernance(cfg config.Config, db *postgres.DB) (governance.Store, error) {
@@ -234,7 +234,7 @@ func NewGovernance(cfg config.Config, db *postgres.DB) (governance.Store, error)
 	return governance.Store{DB: db, Workspace: cfg.Workspace.ID, Policy: life}, nil
 }
 
-// ExecutionGate is the KF-35 replay gate of a workspace, from its
+// ExecutionGate is the execution replay gate of a workspace, from its
 // configuration. It is the zero (off) gate unless execution_replay.enabled is
 // set. A model runner exists only when execution_replay.runner is model, the
 // curator's model is enabled with data transfer allowed and an API key is set
@@ -315,7 +315,7 @@ func NewReplay(cfg config.Config, db *postgres.DB, lookup func(string) string) (
 // releasePolicyDigest identifies the release policy of a workspace. The
 // data-access policy joins it only when it is set, so a workspace that does not
 // use it keeps its existing digest and receipts. The lifecycle policy joins it
-// on the same terms (KF-33). The gate and an operator replay use one digest.
+// on the same terms (knowledge lifecycle). The gate and an operator replay use one digest.
 func releasePolicyDigest(cfg config.Config) (string, error) {
 	var dataPolicy *config.DataAccess
 	if cfg.DataAccess.ReviewGrace != "" || len(cfg.DataAccess.Tools) > 0 {

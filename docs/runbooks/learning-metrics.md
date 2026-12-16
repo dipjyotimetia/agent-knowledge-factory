@@ -1,4 +1,4 @@
-# Learning effectiveness metrics (KF-36)
+# Learning effectiveness metrics (learning metrics)
 
 The learning metrics report says how the factory's loop and the agents that use it are doing, measured from stored events and receipts. It is not a count of documents or pull requests. It is read-only, computed on demand, and has no table of its own.
 
@@ -41,7 +41,7 @@ The report states its own limits: `definitions` holds each metric's formula, coh
 ## Time semantics
 
 - **Window** is by event time: the completion of a run (`run.completed`), the creation of a gap, the receipt time of a comparison, the merge link time of a proposal, the first published or verified event of a gap.
-- **Received-time cutoff** is `as_of`. A run with an event received after `as_of` is a late arrival: excluded and counted in `late_arrivals_excluded`. Recomputing the same window later, with a later `as_of`, can therefore revise a report, and the report says so. The HTTP route and the CLI use the current time. A caller that holds a clock (a test, KF-38) sets `Params.AsOf` to recompute a report exactly.
+- **Received-time cutoff** is `as_of`. A run with an event received after `as_of` is a late arrival: excluded and counted in `late_arrivals_excluded`. Recomputing the same window later, with a later `as_of`, can therefore revise a report, and the report says so. The HTTP route and the CLI use the current time. A caller that holds a clock (a test, the banking showcase) sets `Params.AsOf` to recompute a report exactly.
 - **Retention.** Event-level data expires with the workspace retention policy. When the window starts before the retention floor (`as_of` minus `retention_days`), `data_completeness.retention.window_starts_before_floor` is true and the figures that read expiring data carry a caveat.
 - The report is one read-only `REPEATABLE READ` transaction under row-level security, so every figure sees the same state, with a statement timeout and a fixed number of queries (`query_budget`).
 

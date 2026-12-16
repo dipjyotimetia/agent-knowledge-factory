@@ -18,7 +18,7 @@ import (
 // ErrRevisionChanged means a read pinned to a release session found that the
 // workspace's active release is no longer that release, or that a row it read
 // does not belong to the release the read was checked against. The caller must
-// restart its session. It is never answered from another release (KF-34).
+// restart its session. It is never answered from another release (section retrieval).
 var ErrRevisionChanged = errors.New("the active release changed")
 
 // ReleaseInfo identifies the release a read was answered from. SessionID is
@@ -554,7 +554,7 @@ func (s *Service) enter(ctx context.Context, tx pgx.Tx, scope readScope) (Releas
 		// the rows of that pointer. A promote, switch or rollback that commits
 		// during the read is not seen by it, and the read answers wholly from
 		// the release it checked. No lock is taken, so a read never waits for
-		// a writer and a writer never waits for reads (KF-34; ADR 0018).
+		// a writer and a writer never waits for reads (section retrieval; ADR 0018).
 		var current string
 		if err := tx.QueryRow(ctx, `SELECT published_sha FROM workspaces WHERE id=$1`, scope.workspace).Scan(&current); err != nil {
 			if errors.Is(err, pgx.ErrNoRows) {

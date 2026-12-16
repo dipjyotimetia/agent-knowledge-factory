@@ -129,7 +129,7 @@ func Test34DBenchmarkReport(t *testing.T) {
 			t.Fatalf("%s exposed forbidden items: %+v", mode, rep.Queries)
 		}
 	}
-	// Initial acceptance (KF-34): against the lexical baseline, on the held-out
+	// Initial acceptance (section retrieval): against the lexical baseline, on the held-out
 	// split, critical recall@5 and MRR do not decrease.
 	base, cand := reports[retrieval.ModeLexical], reports[retrieval.ModeSections]
 	if regs := evaluations.CompareBenchmark(base, cand); len(regs) != 0 {

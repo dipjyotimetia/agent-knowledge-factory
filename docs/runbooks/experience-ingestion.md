@@ -1,4 +1,4 @@
-# Experience ingestion (KF-26)
+# Experience ingestion
 
 Experience is a sanitised, immutable signal from a task run: which knowledge a run retrieved, which tools it called, whether a human corrected it and how it ended. It is a hypothesis input for later learning stages. It is never evidence, never approved knowledge and never a credential. Ingestion opens no gap, proposal or pull request and publishes nothing.
 
@@ -20,7 +20,7 @@ experience:
 ```
 
 - While `enabled` is false, `POST /v1/experience/events` and the read routes answer `503` with code `experience_disabled` after authentication, and remote MCP does not register `experience.submit_events`. `sdk/go/akf` reports both as `ErrExperienceDisabled`, does not retry it, and lets `WithRun` succeed with the run's events dropped. `kfactory experience import` refuses to run. There is no anonymous route.
-- To stop ingestion, set `enabled: false` and restart `factoryd`. Stored data stays until retention removes it. Tokens, MCP and stdio are unaffected, and stdio MCP gains no tool. Remote MCP (KF-37, off by default) offers `experience.submit_events` to a credential with the `experience:write` scope, through the same service, quotas, idempotency and run-ownership rules as `POST /v1/experience/events`; see the [remote MCP runbook](remote-mcp.md).
+- To stop ingestion, set `enabled: false` and restart `factoryd`. Stored data stays until retention removes it. Tokens, MCP and stdio are unaffected, and stdio MCP gains no tool. Remote MCP (remote MCP, off by default) offers `experience.submit_events` to a credential with the `experience:write` scope, through the same service, quotas, idempotency and run-ownership rules as `POST /v1/experience/events`; see the [remote MCP runbook](remote-mcp.md).
 - Each agent token needs a stable `actor_id`. A token without one cannot submit (`403 actor_required`) and cannot read runs. Distinct tokens for the same actor share that actor's scope. Rotating a token keeps its actor ID.
 
 ## Submit events
@@ -118,8 +118,8 @@ The tables `experience_events`, `experience_knowledge_links`, `experience_run_su
 
 ## For downstream stages
 
-`internal/experience` is the integration boundary for KF-27, 29, 30, 35, 36 and 37: `Store.ListEvents` (cursor over `(received_at, id)`, which is arrival order), `Store.ListLinks`, `Store.GetRun`, `Store.ListRuns`, `Store.Backlog` and `Reduce`. Consumers keep their own checkpoint, de-duplicate by event ID and treat `CorrectionText` as untrusted. Ingestion does not call them. They poll the cursor.
+`internal/experience` is the integration boundary for learning discovery, feedback classification, procedure mining, execution replay, learning metrics and remote MCP: `Store.ListEvents` (cursor over `(received_at, id)`, which is arrival order), `Store.ListLinks`, `Store.GetRun`, `Store.ListRuns`, `Store.Backlog` and `Reduce`. Consumers keep their own checkpoint, de-duplicate by event ID and treat `CorrectionText` as untrusted. Ingestion does not call them. They poll the cursor.
 
-KF-27 is the first consumer: [Gap discovery](gap-discovery.md) polls the cursor with its own checkpoint in `detector_checkpoints`, re-reads every touched run and de-duplicates by event ID.
+Learning discovery is the first consumer: [Gap discovery](gap-discovery.md) polls the cursor with its own checkpoint in `detector_checkpoints`, re-reads every touched run and de-duplicates by event ID.
 
-KF-29 is the consumer of `human.corrected` text: `feedback.Store.IngestCorrections` turns a correction that kept its stored text into feedback (one row per cited knowledge URI, at most three, keyed by the event ID so a replay or a second consumer creates nothing), and `kfactory feedback ingest` and discovery both call it. A correction event carries no references of its own, so the cited URIs come from the run's `knowledge.used` (else `knowledge.retrieved`) links, as KF-27 reads them. Without `experience.allow_correction_text` there is no text and nothing is ingested. See [Human feedback](../operations-guide.md#human-feedback-kf-29).
+Feedback classification is the consumer of `human.corrected` text: `feedback.Store.IngestCorrections` turns a correction that kept its stored text into feedback (one row per cited knowledge URI, at most three, keyed by the event ID so a replay or a second consumer creates nothing), and `kfactory feedback ingest` and discovery both call it. A correction event carries no references of its own, so the cited URIs come from the run's `knowledge.used` (else `knowledge.retrieved`) links, as learning discovery reads them. Without `experience.allow_correction_text` there is no text and nothing is ingested. See [Human feedback](../operations-guide.md#human-feedback-kf-29).

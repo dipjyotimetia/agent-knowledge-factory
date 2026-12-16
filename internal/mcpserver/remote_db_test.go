@@ -371,7 +371,7 @@ func Test37D_DuplicateReportAndEventsOnRealDatabase(t *testing.T) {
 }
 
 // 37-A/33: over HTTP a withdrawn item is in no result, and retrieval being
-// unavailable (KF-25) is the same safe error as over stdio, with no database
+// unavailable (publication control) is the same safe error as over stdio, with no database
 // text.
 func Test37A_WithdrawalAndUnavailableHonouredOverHTTP(t *testing.T) {
 	d := newDBRig(t)

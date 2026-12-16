@@ -11,7 +11,7 @@ import (
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/policy"
 )
 
-// ProcedureTag marks a skill that procedure mining (KF-30) generated.
+// ProcedureTag marks a skill that procedure mining generated.
 const ProcedureTag = "procedure-mining"
 
 // requiredSections are the body headings of a mined procedure, in order. The

@@ -1,4 +1,4 @@
-// Package showcase is the data side of the V2 banking showcase (KF-38): the
+// Package showcase is the data side of the V2 banking showcase: the
 // scenario manifest, the run report and the safety guard.
 //
 // It holds no scenario logic and no merge capability. The scenarios live in the

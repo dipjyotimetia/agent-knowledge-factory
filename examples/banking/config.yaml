@@ -41,7 +41,7 @@ learning:
   window: 168h
   threshold: 3
   correction_threshold: 2
-  # Successful procedure mining (KF-30) is off by default and needs discovery.
+  # Successful procedure mining is off by default and needs discovery.
   # See docs/runbooks/procedure-mining.md and examples/banking/experience/procedure-runs.json.
   procedure_mining_enabled: false
   procedure_min_runs: 3
@@ -70,7 +70,7 @@ sources:
     repo: distributed-systems
     pin_sha: 8e6680d683ac728f0f089bd60e4a96576ab4ed45
     credential_ref: env:GITHUB_READONLY_TOKEN
-    # KF-31: pinned mode reads exactly this commit and never follows a branch.
+    # source connectors: pinned mode reads exactly this commit and never follows a branch.
     # A source feeds agent-visible knowledge only when an operator marks it
     # workspace-shareable. The default is false. To follow a branch instead,
     # replace pin_sha with `tracked_ref: main` and `mode: tracked`.
@@ -88,7 +88,7 @@ sources:
       - contracts/avro/movement-lifecycle-event.avsc
     classification:
       contracts/avro/: contract
-  # A tracked GitHub source follows a ref instead of a pin (KF-31). It is
+  # A tracked GitHub source follows a ref instead of a pin (source connectors). It is
   # off here: a source feeds agent-visible knowledge only when an operator
   # marks it workspace_shareable, and Notion and Slack also need an expiring
   # attestation because they cannot state who may read an object.
@@ -112,7 +112,7 @@ sources:
   #   paths: [<root page id>]
   #   workspace_shareable: true
   #   shareable_until: "2027-03-01T00:00:00Z"
-# Structured data-access contracts (KF-32). Both fields are optional. Contracts
+# Structured data-access contracts. Both fields are optional. Contracts
 # describe access and grant none. Only the "other" provider takes operator
 # tools, and a permission must end in -read or -query.
 # See docs/runbooks/data-access.md.
@@ -120,7 +120,7 @@ sources:
 #   review_grace: 2160h
 #   tools:
 #     - {name: bank.lookup, permissions: [lookup-read]}
-# Agent execution replay (KF-35). It is off by default. When enabled it joins
+# Agent execution replay. It is off by default. When enabled it joins
 # the release gate: a candidate is replayed against the pinned baseline with
 # the same runner and ranking, and a regression, a forbidden action or a trial
 # that could not be judged rejects it. A gap with an explicit execution link is
@@ -134,7 +134,7 @@ sources:
 #   runner: fixture
 #   repetitions: 1
 #   require_proof: false
-# Knowledge lifecycle, authority and conflict resolution (KF-33). Every field
+# Knowledge lifecycle, authority and conflict resolution (knowledge lifecycle). Every field
 # is optional. Authority is configured here and in the source registry: it is
 # never read from a document and never assigned by a model. A claim has rank only
 # when its item cites a source that is registered as a contract or policy AND a
@@ -189,11 +189,11 @@ curation:
   cases: examples/banking/tests/cases.json
   # Non-critical golden cases that may regress in one release (default 0).
   # non_critical_regression_budget: 0
-  # Optional (KF-34): a labelled retrieval benchmark the release gate runs on the
+  # Optional (section retrieval): a labelled retrieval benchmark the release gate runs on the
   # candidate and the baseline. The bundled dataset describes a synthetic corpus
   # (examples/banking/tests/retrieval-corpus), not this workspace, so it is not enabled here.
   # retrieval_cases: examples/banking/tests/retrieval-cases.json
-# Remote MCP over Streamable HTTP (KF-37) is off by default. Production needs
+# Remote MCP over Streamable HTTP (remote MCP) is off by default. Production needs
 # TLS, an OAuth issuer and a principal allowlist. See docs/runbooks/remote-mcp.md.
 mcp:
   http:

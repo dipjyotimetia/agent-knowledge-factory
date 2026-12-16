@@ -1,4 +1,4 @@
-// Package lifecycle is the pure part of KF-33: the lifecycle metadata of a
+// Package lifecycle is the pure part of knowledge lifecycle: the lifecycle metadata of a
 // knowledge item, the workspace's lifecycle and authority policy, the checks a
 // new item must pass and the serving window computed when a release is indexed.
 //

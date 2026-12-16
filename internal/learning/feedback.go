@@ -6,7 +6,7 @@ import (
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/experience"
 )
 
-// CorrectionClass is how KF-29 classified the feedback of one human.corrected
+// CorrectionClass is how feedback classification classified the feedback of one human.corrected
 // event. Only the class crosses into this package: never the text.
 type CorrectionClass string
 
@@ -37,7 +37,7 @@ type FeedbackFact struct {
 const FeedbackTask = "feedback"
 
 // FeedbackDetector turns classified durable feedback into human-correction
-// signals. It is the KF-29 plug-in of the shared discovery mechanism: the same
+// signals. It is the feedback classification plug-in of the shared discovery mechanism: the same
 // scanner, candidates, thresholds, quota and gap outbox apply, and it never
 // opens a gap itself. Detect is pure and reads only the facts it is given.
 type FeedbackDetector struct{}

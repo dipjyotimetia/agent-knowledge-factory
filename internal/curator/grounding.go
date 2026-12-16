@@ -136,7 +136,7 @@ type GroundEnv struct {
 	// StrictDigest requires every cited digest to be the SHA-256 of the
 	// snapshot bytes. spans-v1 proposals always use it.
 	StrictDigest bool
-	// DataAccess configures the structured data-access contract check (KF-32).
+	// DataAccess configures the structured data-access contract check (data-access contracts).
 	// Nil means the default policy and no registry: structure, content and
 	// evidence grounding are still enforced. The publication gate supplies the
 	// source registry.
@@ -610,7 +610,7 @@ var structuralKeys = map[string]bool{
 	"okf_version": true, "license": true, "resource": true, "sources": true,
 	"id": true, "author": true, "last_modified": true,
 	// owner and review_by are the accountable person and the review date of a
-	// mined skill (KF-30). Like the keys above they hold bounded metadata.
+	// mined skill (procedure mining). Like the keys above they hold bounded metadata.
 	"owner": true, "review_by": true,
 }
 

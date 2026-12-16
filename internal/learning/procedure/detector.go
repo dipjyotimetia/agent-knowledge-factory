@@ -4,7 +4,7 @@ import (
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/learning"
 )
 
-// Detector is the KF-30 plug-in of the shared KF-27 scanner. It emits one
+// Detector is the procedure mining plug-in of the shared learning discovery scanner. It emits one
 // counted signal for a run that is a verified success of a pattern, and
 // nothing else. Counterexamples and exclusions are not signals: they are
 // recorded by the Hook, because they must be able to block a candidate that no

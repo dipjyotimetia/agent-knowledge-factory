@@ -98,7 +98,7 @@ func (s *Service) Scan(ctx context.Context) (res ScanResult, err error) {
 			}
 		}()
 	}
-	// Claim conflicts (KF-33) become candidates on the same cadence as
+	// Claim conflicts (knowledge lifecycle) become candidates on the same cadence as
 	// experience. A page of conflicts is bounded and the call is idempotent.
 	if _, cerr := s.ScanConflicts(ctx); cerr != nil && !errors.Is(cerr, ErrDisabled) {
 		return res, fmt.Errorf("conflict scan: %w", cerr)

@@ -41,7 +41,7 @@ func writeSkill(t *testing.T, body string) (root string, loaded []*skills.Skill)
 	return root, loaded
 }
 
-// 30-D and 30-E: the KF-22 gate applies the mined-skill rules to a skill a
+// 30-D and 30-E: the release gate applies the mined-skill rules to a skill a
 // procedure gap creates, and to any skill that declares itself mined. A skill
 // of an ordinary gap is judged by the ordinary loader as before. A hand-written
 // skill that a procedure gap only extends keeps the structure it had.

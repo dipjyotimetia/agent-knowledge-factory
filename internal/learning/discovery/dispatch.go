@@ -93,7 +93,7 @@ func (s *Service) Claim(ctx context.Context) (int, error) {
 		}
 		type pick struct{ id, family, kind string }
 		var picks []pick
-		// One query per kind so a kind with its own daily quota (KF-30) cannot
+		// One query per kind so a kind with its own daily quota (procedure mining) cannot
 		// use more than that quota or crowd out the others. Kinds run in a
 		// fixed order and each takes its best scores first.
 		left := remaining

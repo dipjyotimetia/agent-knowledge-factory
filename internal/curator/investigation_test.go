@@ -790,7 +790,7 @@ func Test28DKnowledgeToolsReadThePinnedTree(t *testing.T) {
 	}
 }
 
-// New proposal kinds (KF-29 to 33) register typed tools. They go through the
+// New proposal kinds register typed tools. They go through the
 // same dispatcher, budget and ledger, and cannot reuse a name or sidestep them.
 func Test28RegistryAcceptsTypedToolsOnly(t *testing.T) {
 	reg := curator.DefaultRegistry()

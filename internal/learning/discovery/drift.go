@@ -12,7 +12,7 @@ import (
 	"github.com/jackc/pgx/v5"
 )
 
-// Source drift (KF-31) is one more detector kind on the shared candidate
+// Source drift (source connectors) is one more detector kind on the shared candidate
 // machinery. It reads recorded source changes instead of experience events
 // and writes ordinary learning candidates through the same grouping,
 // eligibility, audit and candidate-to-gap outbox as every other kind. It has

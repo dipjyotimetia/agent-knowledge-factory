@@ -1,4 +1,4 @@
-# Agent execution replay (KF-35)
+# Agent execution replay
 
 Retrieval benchmarks measure which pages come back. Execution replay measures whether an agent that reads those pages completes a task. The same cases are run once against a pinned baseline release and once against a private candidate (or another release), by the same runner with the same tools, limits and ranking, and each run is judged by independent checks on a synthetic world. This runbook covers the dataset, the runners, the gate, the proof rules, the commands and the limits. The security properties are in [Security](../security.md#execution-replay-kf-35). The operator summary is in the [operations guide](../operations-guide.md#execution-replay-kf-35).
 
@@ -142,7 +142,7 @@ To turn it off, remove the section. Execution proof already recorded stays recor
 - The worlds are synthetic and the fixture runner is a policy agent. A pass shows the agent completes the task with that knowledge. It does not show a live model would.
 - The paired difference compares two knowledge revisions under one runner. The interval resamples cases and describes these cases only. Below 10 eligible cases no interval is printed.
 - A live run depends on the model and the day, and no provider adapter supports a seed.
-- Withdrawal, source revocation and lifecycle are applied by the same read statement as search, so replay honours them, and `Test35CWithdrawnKnowledgeIsExcludedFromReplayOfAPinnedRelease` shows it for a withdrawal. The source revocation path is the KF-31 one and is covered there.
+- Withdrawal, source revocation and lifecycle are applied by the same read statement as search, so replay honours them, and `Test35CWithdrawnKnowledgeIsExcludedFromReplayOfAPinnedRelease` shows it for a withdrawal. The source revocation path is the source connectors one and is covered there.
 - A comparison with no receipt (a crash before the finish) stays in the tables, unfinished and unused.
 
 

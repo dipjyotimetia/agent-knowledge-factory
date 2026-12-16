@@ -189,7 +189,7 @@ func (s *Service) vectorPool(ctx context.Context, scope readScope, q SectionQuer
 }
 
 // scanEmbedded reads section rows with their cosine into out. A row of any
-// release but info's fails the read (KF-34).
+// release but info's fails the read (section retrieval).
 func (s *Service) scanEmbedded(rows pgx.Rows, info ReleaseInfo, out *VectorPool) error {
 	for rows.Next() {
 		var h EmbeddedHit

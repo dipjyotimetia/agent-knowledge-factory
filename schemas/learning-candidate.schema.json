@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://akf.invalid/schemas/learning-candidate.schema.json",
   "title": "GET /v1/learning-candidates response",
-  "description": "Metadata of learning candidates (KF-27). A candidate is an untrusted hypothesis. It holds identifiers, enumerated reasons and counts. It never holds run text, correction text or tool arguments.",
+  "description": "Metadata of learning candidates (learning discovery). A candidate is an untrusted hypothesis. It holds identifiers, enumerated reasons and counts. It never holds run text, correction text or tool arguments.",
   "type": "object",
   "required": ["candidates"],
   "additionalProperties": false,

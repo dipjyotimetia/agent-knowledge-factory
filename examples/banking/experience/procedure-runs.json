@@ -1,5 +1,5 @@
 {
-  "note": "Synthetic runs for KF-30 test-data preparation and event verification. They hold tool names, outcomes and an independent check reference only. There is no tool argument, result or transcript. Expand each run into native events with learningtest.Run.Envelopes; the same runs drive internal/demo/procedure_test.go.",
+  "note": "Synthetic runs for procedure mining test-data preparation and event verification. They hold tool names, outcomes and an independent check reference only. There is no tool argument, result or transcript. Expand each run into native events with learningtest.Run.Envelopes; the same runs drive internal/demo/procedure_test.go.",
   "task_kind": "event-verification",
   "tools": [
     {"name": "validate_event_schema", "aliases": ["avro-validate"], "purpose": "validate-schema", "params_schema": "movement-event-v1"},

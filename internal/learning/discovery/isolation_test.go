@@ -229,7 +229,7 @@ func Test27FRepeatedSignalsFromOneActorNeedMoreActors(t *testing.T) {
 // TestPluggableDetectorKindStaysEligibleWithoutAGap shows how a later spec adds
 // a detector kind: it implements learning.Detector, declares its KindSpec and
 // shares the scanner and checkpoint. A kind that does not create gaps (here
-// procedure-opportunity, owned by KF-30) reaches eligible and is never linked.
+// procedure-opportunity, owned by procedure mining) reaches eligible and is never linked.
 func TestPluggableDetectorKindStaysEligibleWithoutAGap(t *testing.T) {
 	r := newRig(t)
 	r.svc.Detectors = append(r.svc.Detectors, procedureDetector{})
@@ -249,7 +249,7 @@ func TestPluggableDetectorKindStaysEligibleWithoutAGap(t *testing.T) {
 	if v := r.list(t, discovery.ListFilter{Kind: learning.KindProcedureOpportunity})[0]; v.Status != learning.StatusEligible || v.GapID != "" {
 		t.Fatalf("handed-off candidate = %+v", v)
 	}
-	if got := r.svc.Kinds[learning.KindProcedureOpportunity].Handoff; got != "KF-30" {
+	if got := r.svc.Kinds[learning.KindProcedureOpportunity].Handoff; got != "procedure-mining" {
 		t.Fatalf("handoff = %q", got)
 	}
 }

@@ -12,7 +12,7 @@ import (
 )
 
 // 37-G: a control API built without an authenticator serves no protected route.
-// Before KF-37 it registered every /v1 route unauthenticated and relied on each
+// Before remote MCP it registered every /v1 route unauthenticated and relied on each
 // handler to notice the missing principal.
 func Test37G_AuthlessControlAPIDeniesEveryProtectedRoute(t *testing.T) {
 	srv := api.New(api.Deps{

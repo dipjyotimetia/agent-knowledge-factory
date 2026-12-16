@@ -50,13 +50,13 @@ type Service struct {
 	Clock func() time.Time
 	// Paused stops dispatch (not scanning) while intake is paused.
 	Paused bool
-	// Feedback is the KF-29 source of classified human feedback. Nil keeps the
-	// KF-27 behaviour: every human correction counts and no feedback is scanned.
+	// Feedback is the feedback classification source of classified human feedback. Nil keeps the
+	// learning discovery behaviour: every human correction counts and no feedback is scanned.
 	Feedback FeedbackSource
 
 	// Hooks attach kind-specific observation, persistence and eligibility
-	// gating to the shared scanner (KF-30). A kind with no hook behaves as in
-	// KF-27.
+	// gating to the shared scanner (procedure mining). A kind with no hook behaves as in
+	// learning discovery.
 	Hooks map[learning.Kind]Hook
 	// Reports builds the gap report of a kind whose candidates need more than
 	// the generic hypothesis text. Nil uses BuildReport.
@@ -65,7 +65,7 @@ type Service struct {
 	// AfterScan runs once after a scan has committed its experience page,
 	// even when a later step (feedback or the conflict scan) fails; that
 	// step's error then wins. A kind that derives records from stored state
-	// (KF-30 synthesis receipts) uses it, so it must be idempotent. An error
+	// (procedure mining synthesis receipts) uses it, so it must be idempotent. An error
 	// is returned by Scan after the checkpoint has already committed.
 	AfterScan func(context.Context) error
 
@@ -118,7 +118,7 @@ type GateInput struct {
 // ReportBuilder builds the gap report of a candidate.
 type ReportBuilder func(ctx context.Context, workspace string, c learning.Candidate, st Settings) (domain.GapReport, error)
 
-// FeedbackSource is the KF-29 view of classified feedback. feedback.Discovery
+// FeedbackSource is the feedback classification view of classified feedback. feedback.Discovery
 // implements it. Only enumerated classes and typed facts cross this boundary,
 // never feedback text.
 type FeedbackSource interface {

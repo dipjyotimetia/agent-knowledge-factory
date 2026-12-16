@@ -11,7 +11,7 @@ import (
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/knowledge/skills"
 )
 
-// LifecycleView is the lifecycle metadata a reader sees (KF-33). Every field is
+// LifecycleView is the lifecycle metadata a reader sees (knowledge lifecycle). Every field is
 // metadata. None of it is a permission and none of it is authority.
 type LifecycleView struct {
 	Owner         string   `json:"owner,omitempty"`

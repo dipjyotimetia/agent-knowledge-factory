@@ -33,11 +33,11 @@ type Curator struct {
 	Clock      func() time.Time
 	// Sleep waits between retries. Tests replace it.
 	Sleep func(context.Context, time.Duration) error
-	// DataAccess configures data-access contract validation (KF-32). Nil is
+	// DataAccess configures data-access contract validation (data-access contracts). Nil is
 	// the default policy.
 	DataAccess *DataAccessGate
 	// Procedures is the optional deterministic synthesis of skills for gaps made
-	// from mined procedures (KF-30). Nil leaves those gaps to the model.
+	// from mined procedures (procedure mining). Nil leaves those gaps to the model.
 	Procedures ProcedureSynth
 	// MaxRetries bounds retries of a rate-limited or unavailable provider
 	// for one step (default 3). Each retry is a new, counted call.

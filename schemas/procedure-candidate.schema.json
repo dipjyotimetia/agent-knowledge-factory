@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://akf.invalid/schemas/procedure-candidate.schema.json",
-  "title": "Procedure candidate (KF-30), the extension of a procedure-opportunity learning candidate",
+  "title": "Procedure candidate (procedure mining), the extension of a procedure-opportunity learning candidate",
   "description": "A hypothesis that an ordered pattern of allowed tools repeatedly passed an independent objective check. It holds tool names from trusted configuration, purpose and parameter-schema identifiers, counts and event identifiers. It never holds an argument, a result, run text or a transcript. The support and the lower bound describe observed correlation and make no claim about cause.",
   "type": "object",
   "required": ["candidate_id", "signature", "task_kind", "scope", "entities", "steps", "distinct_success_runs", "distinct_actors", "failure_counterexamples", "competing_procedures", "source_evidence_ids", "existing_skill_refs", "status", "escalated", "success_lower_bound_pct", "note", "counterexamples"],

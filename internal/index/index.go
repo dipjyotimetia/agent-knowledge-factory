@@ -45,13 +45,13 @@ var ErrUnavailable = errors.New("retrieval is unavailable")
 type Service struct {
 	DB  *postgres.DB
 	Now func() time.Time
-	// DataAccess is the workspace's data-access policy (KF-32). The zero value
+	// DataAccess is the workspace's data-access policy (data-access contracts). The zero value
 	// is the default policy.
 	DataAccess dataaccess.Policy
-	// Lifecycle is the workspace's lifecycle and authority policy (KF-33). The
+	// Lifecycle is the workspace's lifecycle and authority policy (knowledge lifecycle). The
 	// zero value is the unconfigured policy.
 	Lifecycle lifecycle.Policy
-	// SectionBytes bounds one indexed section's text (KF-34). Zero is the
+	// SectionBytes bounds one indexed section's text (section retrieval). Zero is the
 	// default. It applies to items indexed after it is set.
 	SectionBytes int
 	// TextSearchConfig is the PostgreSQL text-search configuration of the
@@ -140,18 +140,18 @@ type Hit struct {
 	Description  string   `json:"description"`
 	LastReviewed string   `json:"last_reviewed,omitempty"`
 	// Rank is the 1-based position in the result list. It is an order, never a
-	// confidence: the ranker's raw scores are not exposed (KF-34).
+	// confidence: the ranker's raw scores are not exposed (section retrieval).
 	Rank int `json:"rank,omitempty"`
 	// SectionID and HeadingPath name the matched section when the result came
 	// from section retrieval. The section's text is the Snippet.
 	SectionID   string `json:"section_id,omitempty"`
 	HeadingPath string `json:"heading_path,omitempty"`
-	// Lifecycle is the item's lifecycle metadata (KF-33). It is absent for an
+	// Lifecycle is the item's lifecycle metadata (knowledge lifecycle). It is absent for an
 	// item that carries none. These are the author's statements and the
 	// policy version they were checked under, never authority.
 	Lifecycle *LifecycleView `json:"lifecycle,omitempty"`
 	// DataAccess is the typed, validated contract of a data-access page
-	// (KF-32). It is absent for every other item. It describes access: it holds no rows and
+	// (data-access contracts). It is absent for every other item. It describes access: it holds no rows and
 	// grants no permission.
 	DataAccess *dataaccess.View `json:"data_access,omitempty"`
 	// Aliases are the item's other names, used by the ranker for exact name
@@ -761,7 +761,7 @@ func documents(bundle *okf.Bundle, loaded []*skills.Skill, now time.Time, pol da
 		uri := prefix + "/" + concept.ID
 		stored := lifecycle.BuildStored(concept, lifecycle.FromConcept(concept, uri), itemType, life)
 		if stored.ReviewDue == "" && contractDue != "" {
-			// A contract's own review date is its review date. KF-32 already
+			// A contract's own review date is its review date. data-access contracts already
 			// expires the page on it, so only the scheduler reads it here.
 			stored.ReviewDue = contractDue
 			stored.Missing = removeString(stored.Missing, "review_due")

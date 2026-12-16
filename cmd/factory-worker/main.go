@@ -377,7 +377,7 @@ func workWithPublication(parent context.Context, log *slog.Logger, getenv func(s
 		return fail("curator", err)
 	}
 	if opts := cfg.Learning.Procedure(); opts.Enabled {
-		// Procedure mining (KF-30). The synthesis is deterministic and reads
+		// Procedure mining. The synthesis is deterministic and reads
 		// only the pinned tree and the allowed sources.
 		store := &procedure.Store{DB: db, Workspace: cfg.Workspace.ID}
 		agentic.Procedures = procedure.Synth{Policy: procedure.NewPolicy(opts.Tools), Owner: cfg.Workspace.KnowledgeOwner}

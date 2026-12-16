@@ -201,7 +201,7 @@ func CuratorPrompt(c Case, evidence []curator.Evidence) string {
 // ProvesImprovement is true when every targeted case that failed before passes after,
 // and at least one targeted case made that move. The targets are explicit case
 // links an operator recorded for the gap: no case is chosen by matching the
-// words of a gap against an answer (KF-35).
+// words of a gap against an answer (execution replay).
 func ProvesImprovement(before, after Report, ids []string) bool {
 	if len(ids) == 0 {
 		return false

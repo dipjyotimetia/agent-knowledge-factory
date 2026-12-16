@@ -32,7 +32,7 @@ func sanitiseText(text string) (string, []string, *RejectError) {
 	return SanitiseText(text, MaxCorrectionBytes)
 }
 
-// SanitiseText is sanitiseText with a caller-chosen size bound. KF-29 feedback
+// SanitiseText is sanitiseText with a caller-chosen size bound. feedback classification feedback
 // uses it so human text passes the same redaction as correction text.
 func SanitiseText(text string, maxBytes int) (string, []string, *RejectError) {
 	if !utf8.ValidString(text) {

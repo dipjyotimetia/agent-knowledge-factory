@@ -1,7 +1,7 @@
 package dataaccess
 
 // SourceInfo is what the source registry says about one registered
-// connection. Allowed is the KF-31 permission decision for the source as a
+// connection. Allowed is the source connectors permission decision for the source as a
 // whole: shareable, attested, checked and not revoked. Reason is a stable
 // code and never carries a URL or credential.
 type SourceInfo struct {

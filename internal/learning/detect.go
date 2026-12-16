@@ -14,7 +14,7 @@ type Detector interface {
 	Detect(Run) []Signal
 }
 
-// DefaultDetectors returns the KF-27 detectors.
+// DefaultDetectors returns the learning discovery detectors.
 func DefaultDetectors() []Detector {
 	return []Detector{RetrievalMissDetector{}, KnowledgeFailureDetector{}, CorrectionDetector{}, FlagDetector{}, FeedbackDetector{}}
 }

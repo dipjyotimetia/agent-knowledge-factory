@@ -89,7 +89,7 @@ func Test35DModelOutputIsParsedStrictly(t *testing.T) {
 	}
 }
 
-// 35-D (KF-23): a model call is reserved before it is made and never made when
+// 35-D (the replay model budget): a model call is reserved before it is made and never made when
 // the reservation is refused. A refused reservation makes the trial invalid.
 func Test35DModelCallsAreReservedBeforeTheyAreMade(t *testing.T) {
 	ds := dedupeOnly(t)

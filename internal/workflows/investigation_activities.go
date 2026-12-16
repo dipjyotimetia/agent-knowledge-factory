@@ -45,7 +45,7 @@ type InvestigationActivities struct {
 	PauseIntake bool
 	// Now is the clock the review check reads. Nil uses time.Now.
 	Now func() time.Time
-	// Agentic is the bounded curator for attempts (KF-28). The prepare step
+	// Agentic is the bounded curator for attempts (the agentic curator). The prepare step
 	// refuses to run without it. A nil Provider leaves the configured
 	// deterministic extractors as the only proposal source.
 	// BoundWorkspace refuses an activity whose input names another workspace.
@@ -789,7 +789,7 @@ func heartbeatWhile(ctx context.Context, fn func(context.Context) error) error {
 	return fn(ctx)
 }
 
-// captureMerged records the human edits of a merged proposal (KF-29) and marks
+// captureMerged records the human edits of a merged proposal (feedback classification) and marks
 // its cited feedback merged. It runs before the release is requested and is
 // idempotent, so a retried activity adds nothing. A failure retries the whole
 // check and so never publishes without the record.

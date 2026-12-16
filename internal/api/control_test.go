@@ -101,7 +101,7 @@ func Test25GAgentCuratorAndReviewerCannotControlPublication(t *testing.T) {
 	}
 }
 
-// KF-25: while retrieval is disabled both read routes return a distinct 503.
+// publication control: while retrieval is disabled both read routes return a distinct 503.
 func Test25DRetrievalUnavailableIs503OnEveryReadRoute(t *testing.T) {
 	admin, _, ws, handler := controlServer(t)
 	if err := admin.WithWorkspace(context.Background(), ws, func(ctx context.Context, tx pgx.Tx) error {

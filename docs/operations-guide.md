@@ -100,7 +100,7 @@ GRANT CONNECT ON DATABASE akf TO akf_app;
 
 The password `akf` is a local default. Do not reuse it outside Compose. `make db-init` creates the same `akf_app` role and a local `akf_operator` login (same password, local only) against a local `akf` database.
 
-Publication control (KF-25) needs a second role, `akf_operator`. It is a member of `akf_app`, so it can do everything the runtime can, and it is the only role that may lift a publication hold, write quarantines, or record rollback, resume and quarantine events. The runtime role is never a member of it. The baseline migration creates the role without a login if it is missing. Give it a login and a secret password in your own secret manager:
+Publication control needs a second role, `akf_operator`. It is a member of `akf_app`, so it can do everything the runtime can, and it is the only role that may lift a publication hold, write quarantines, or record rollback, resume and quarantine events. The runtime role is never a member of it. The baseline migration creates the role without a login if it is missing. Give it a login and a secret password in your own secret manager:
 
 ```sql
 ALTER ROLE akf_operator LOGIN PASSWORD '<from your secret manager>' NOSUPERUSER NOBYPASSRLS;
@@ -311,7 +311,7 @@ Process environment overrides the YAML file passed with `-config`, `--config`, o
 | `TEMPORAL_NAMESPACE` | Temporal namespace | `default` | `default` |
 | `TEMPORAL_TASK_QUEUE` | Prefix for the workspace queue | `knowledge-curator` | `knowledge-curator` |
 | `AKF_PAUSE_INTAKE` | Pause new investigation enqueue and dispatch during migration. The worker pauses the curation drain schedule with the note `AKF_PAUSE_INTAKE` and unpauses it when the flag is cleared. Retention and re-embedding schedules keep running. Accepts `1`/`true`/`yes`/`on` and `0`/`false`/`no`/`off`; any other value stops the process at start | unset | `1` during import |
-| `AKF_METRICS_ADDR` | Address of the optional scrape endpoint of `factoryd` and `factory-worker` (`GET /metrics`, process counters, KF-36). Off when empty. A non-loopback address needs `AKF_METRICS_TOKEN` | unset | `127.0.0.1:9100` |
+| `AKF_METRICS_ADDR` | Address of the optional scrape endpoint of `factoryd` and `factory-worker` (`GET /metrics`, process counters, learning metrics). Off when empty. A non-loopback address needs `AKF_METRICS_TOKEN` | unset | `127.0.0.1:9100` |
 | `AKF_METRICS_TOKEN` | Bearer token the scrape endpoint requires. Required for a non-loopback `AKF_METRICS_ADDR` | unset | a random secret |
 | `TEMPORAL_API_KEY` | Temporal Cloud API key | empty | a Cloud API key |
 | `TEMPORAL_TLS_CERT` | Client certificate file. Requires `TEMPORAL_TLS_KEY` | empty | `/secrets/temporal-client.pem` |
@@ -379,7 +379,7 @@ File: path in `AKF_CONFIG`. Sample: `examples/banking/config.yaml`.
 | `tokens[].workspace_id` | Workspace the token can access | required to match the caller |
 | `tokens[].role` | `agent`, `curator`, or `reviewer` | any other role fails config load |
 | `dev_tokens[]` | Same shape. Loaded only when `AKF_DEV` is on | ignored otherwise |
-| `mcp.http.enabled` | KF-37 remote MCP at `/mcp`. Everything below applies only when true | `false` |
+| `mcp.http.enabled` | remote MCP at `/mcp`. Everything below applies only when true | `false` |
 | `mcp.http.public_url` | Canonical origin, `https://` (plain `http://localhost` only under `AKF_DEV=1`). The resource identifier is this plus `/mcp` | required when enabled |
 | `mcp.http.allowed_origins` | Exact `Origin` values a browser client may send. Wildcards refuse startup. No `Origin` is allowed | empty |
 | `mcp.http.allowed_hosts` | Accepted `Host` values (DNS-rebinding defence) | the host of `public_url` |
@@ -414,7 +414,7 @@ File: path in `AKF_CONFIG`. Sample: `examples/banking/config.yaml`.
 | `sources[].overlap_seconds` | Slack re-read window before the high-water mark | 300 |
 | `learning.drift_creates_gap` | Send eligible source-drift candidates through the candidate-to-gap outbox. Needs `learning.discovery_enabled` | `false` |
 | `learning.drift_relevance` | Compare a source change with each citing item; a format-only or unrelated change makes no drift candidate for it. See [Sources](runbooks/sources.md#drift) | `false` |
-| `curation.rules` | Named deterministic extractors. Only `movement-dedupe-key` exists. No rule is enabled by default (changed in KF-28) | none |
+| `curation.rules` | Named deterministic extractors. Only `movement-dedupe-key` exists. No rule is enabled by default (changed in the agentic curator) | none |
 | `curation.extractors[]` | Inline extractor: `id`, `evidence_pattern`, `knowledge_pattern` (each needs one capture group), optional `evidence_path_suffix`, `schema_path_suffix`, `skill_slug`, `skill_description` | none |
 | `curation.max_model_calls` | Model calls per attempt, retries included. Hard maximum 16 | 10 when unset or not positive |
 | `curation.max_source_fetches` | Source fetches per attempt, also checked before any request leaves the process. Hard maximum 100 | 20 |
@@ -435,7 +435,7 @@ File: path in `AKF_CONFIG`. Sample: `examples/banking/config.yaml`.
 | `embeddings.allow_personal_data` | Send personal data to the embedding provider. Off sends the redacted view | `false` |
 | `curation.cases` | Required publication retrieval suite. `kfactory eval` uses it by default. Only `documentation-gap` cases are scored by the gate; the file needs at least 10 of them, 3 critical. See [Evaluation](evaluation.md#the-release-gate-suite) | empty |
 | `curation.non_critical_regression_budget` | How many non-critical `curation.cases` may move from pass to fail in one release before the gate rejects it (`critical-retrieval`). A critical regression always rejects. Joins the dataset digest when above 0 | 0 |
-| `curation.retrieval_cases` | Optional labelled retrieval benchmark (KF-34). The release gate scores the baseline and the candidate on it with one ranking configuration and rejects a held-out regression or any forbidden result. Joins the dataset digest. | empty |
+| `curation.retrieval_cases` | Optional labelled retrieval benchmark (section retrieval). The release gate scores the baseline and the candidate on it with one ranking configuration and rejects a held-out regression or any forbidden result. Joins the dataset digest. | empty |
 | `curation.max_investigations` | Workspace slots for running attempts. Attempts in review or parked do not take a slot. | 4 |
 | `curation.review_reminder` | Go duration until a review reminder is recorded. | `168h` |
 | `curation.review_expiry` | Go duration until a review is parked. | `720h` |
@@ -457,7 +457,7 @@ File: path in `AKF_CONFIG`. Sample: `examples/banking/config.yaml`.
 | `learning.min_distinct_actors` | Distinct actors that must contribute. | 1 |
 | `learning.max_candidates_per_scan` | Lowers the 100 ceiling on candidates touched per scan. | 100 |
 | `learning.max_new_gaps_per_day` | Lowers the 20 ceiling on new gaps per rolling 24 hours. | 20 |
-| `learning.procedure_mining_enabled` | Turns on successful procedure mining (KF-30). Requires `learning.discovery_enabled`. See [Procedure mining](runbooks/procedure-mining.md). | `false` |
+| `learning.procedure_mining_enabled` | Turns on successful procedure mining. Requires `learning.discovery_enabled`. See [Procedure mining](runbooks/procedure-mining.md). | `false` |
 | `learning.procedure_min_runs` | Distinct verified runs of one pattern, 2 to 100. | 3 |
 | `learning.procedure_window` | Rolling window for procedure evidence, `1h` to `720h`. | `336h` (14 days) |
 | `learning.procedure_max_candidates_per_day` | Lowers the 20 ceiling on procedure gaps per rolling 24 hours. Shares the overall `max_new_gaps_per_day` quota. | 5 |
@@ -472,11 +472,11 @@ File: path in `AKF_CONFIG`. Sample: `examples/banking/config.yaml`.
 | `lifecycle.ordinary_max_overdue` | How long ordinary guidance is served with a `review-overdue` warning. | `8760h` |
 | `lifecycle.claim_patterns[]` | `id`, `predicate`, `pattern` (one capture group), optional `domain`, `subject`, `normalize` (`exact`, `lower`, `upper`). The subject is the item's `x-akf-entity`, else `subject`. | none |
 | `lifecycle.authority[]` | `id`, `domain`, `predicate` (or `*`), `sources` (configured source ids), `precedence` (positive integer). Rank needs a registered `contract` or `policy` source too. Changing it changes the policy digest. | none |
-| `execution_replay.enabled` | Agent execution replay joins the release gate (KF-35). Off by default. Needs `dataset` and `runner`. See [Execution replay](runbooks/execution-replay.md). | `false` |
+| `execution_replay.enabled` | Agent execution replay joins the release gate (execution replay). Off by default. Needs `dataset` and `runner`. See [Execution replay](runbooks/execution-replay.md). | `false` |
 | `execution_replay.dataset` | Path of the `TaskCaseV1` dataset. A gate dataset needs 15 cases, 5 critical, 3 held-out and every task kind. Also the default `--dataset` of the CLI. | none |
 | `execution_replay.runner` | `fixture` (deterministic, no model) or `model` (live, opt-in). There is no default. `model` needs `repetitions` 2 to 10, a `pass_threshold`, `curation.model.enabled` and `allow_data_transfer`, and `AKF_MODEL_API_KEY`. | none |
 | `execution_replay.repetitions`, `execution_replay.pass_threshold` | Paired repetitions (1 to 10) and the pass rate a case needs over them. The fixture runner uses 1 and 1. | per runner |
-| `metrics.min_sample`, `metrics.min_replay_pairs` | Smallest cohort from which a learning metric rate counts as a trend (KF-36), and the same for replay pairs. Smaller cohorts show their value with status `insufficient-data`. See [Learning metrics](runbooks/learning-metrics.md). | `20`, `10` |
+| `metrics.min_sample`, `metrics.min_replay_pairs` | Smallest cohort from which a learning metric rate counts as a trend (learning metrics), and the same for replay pairs. Smaller cohorts show their value with status `insufficient-data`. See [Learning metrics](runbooks/learning-metrics.md). | `20`, `10` |
 | `metrics.follow_up_days` | Follow-up window of the knowledge recurrence rate, 1 to 90. | `30` |
 | `metrics.suppress_breakdown_below` | A breakdown group with a smaller denominator is suppressed and counted. | `5` |
 | `metrics.query_timeout` | Per-statement bound of a report, `1s` to `30s`. | `5s` |
@@ -586,8 +586,8 @@ Tools (`internal/mcpserver/server.go`):
 
 | Tool | Arguments | What it does |
 |---|---|---|
-| `knowledge.search` | `query`, optional `type` (`concept`, `skill` or `data-access`), optional `limit`, optional `domain`, `task_kind`, `release_session_id` (KF-34), optional `workspace_id` | Published search with the release and rank fields. `workspace_id` must match the process config when it is sent. |
-| `knowledge.context` | `query`, optional `types`, `domain`, `task_kind`, `token_budget`, `release_session_id`, `workspace_id` | KF-34 cited, budgeted section text for the active release, as untrusted data. `status` is `ok`, `no_answer` or `conflicting`. No revision or candidate argument exists. |
+| `knowledge.search` | `query`, optional `type` (`concept`, `skill` or `data-access`), optional `limit`, optional `domain`, `task_kind`, `release_session_id` (section retrieval), optional `workspace_id` | Published search with the release and rank fields. `workspace_id` must match the process config when it is sent. |
+| `knowledge.context` | `query`, optional `types`, `domain`, `task_kind`, `token_budget`, `release_session_id`, `workspace_id` | section retrieval cited, budgeted section text for the active release, as untrusted data. `status` is `ok`, `no_answer` or `conflicting`. No revision or candidate argument exists. |
 | `knowledge.get` | `uri`, optional `revision`, optional `workspace_id` | One approved item from the active release. A `revision`, when set, must equal the active release SHA, otherwise the item is not found. |
 | `knowledge.report_gap` | a gap report object | Stores the gap. Does not change knowledge. Queues an investigation attempt for the canonical gap in the durable queue, unless `AKF_PAUSE_INTAKE=1`. The worker dispatches it to Temporal (`InvestigateGapWorkflow`). |
 | `knowledge.submit_feedback` | `knowledge_uri` (a `kb://` URI), `revision` (a published release), `observation` (at most 4 KiB), optional `agent_run_id`, optional `source_event_id` (idempotency key), optional hints `kind`, `scope`, `scope_id`, `valid_until`, optional `workspace_id` | Stores an observation, never evidence. The reply is only your own acknowledgement (`id`, `status`, `duplicate`). The actor and role are the process binding, and a field that names either is refused. See [Human feedback](#human-feedback-kf-29). |
@@ -601,9 +601,9 @@ Tool errors start with a stable code: `code: message`, or `gap rejected: code` f
 
 Gap report fields required by `ValidateReport`: `agent_run_id`, `task_kind`, `category`, `summary`, `observed`, `expected`, `client_event_id`. Categories: `missing-procedure`, `stale-instruction`, `bad-data-access`, `contradictory-sources`, `retrieval-failure`, `execution-failure`. A copyable body is `schemas/examples/gap-report.json`. The same `client_event_id` dedupes. A secret-shaped report is rejected.
 
-Stdio gains no experience tool. Remote MCP over Streamable HTTP (KF-37) is a separate, opt-in endpoint described next.
+Stdio gains no experience tool. Remote MCP over Streamable HTTP (remote MCP) is a separate, opt-in endpoint described next.
 
-#### Remote MCP over Streamable HTTP (KF-37)
+#### Remote MCP over Streamable HTTP (remote MCP)
 
 Off by default. Set `mcp.http.enabled: true` to mount `POST /mcp` and `/.well-known/oauth-protected-resource[/mcp]` on the HTTP server. It serves the same tools (plus `experience.submit_events` and `knowledge.flag` when `experience.enabled`) to credentials verified as OAuth 2.1 access tokens (`auth.mode: oauth`), or, for development only, the static tokens (`static_bearer`, needs `AKF_DEV=1`). Workspace, actor and role come from the verified credential and the `mcp.http.auth.principals` allowlist, never from a tool argument. The endpoint is stateless and has no event stream. Production needs TLS (`tls.mode`), an https public URL and an issuer, JWKS URL and principal allowlist; startup refuses to continue without them. See the [remote MCP runbook](runbooks/remote-mcp.md) for configuration, TLS and proxy setup, scopes, migration from stdio and the Go SDK (`sdk/go/akf`, sample `examples/sdk`).
 
@@ -644,10 +644,10 @@ Config and workspace flags are `--config` and `--workspace` on every command tha
 | `kfactory gaps report --file <json> --agent cli` | Store a report and enqueue its canonical attempt. |
 | `kfactory curate --gap <id>` | Enqueue an investigation or return its current attempt ID. For a gap blocked by a `pending-pr-*` attempt it reopens that attempt's open step. `--resume <attempt-id>` resumes a parked attempt instead. See [Investigation recovery](runbooks/investigation-recovery.md). |
 | `kfactory eval --cases <file>` | Score cases against the published index. Defaults to `curation.cases`. |
-| `kfactory eval replay --baseline <release> --candidate <candidate-id\|release> --dataset <file> --runner fixture\|model --repetitions <n>` | KF-35 operator replay. Replays the dataset against a pinned baseline and a candidate or release, records the trials and a receipt, and prints the report (`--format json\|markdown`, `--out`). `--empty-baseline` compares against no knowledge. `--evaluation-id` makes it idempotent and resumable. `--runner model` is live and needs `--live`, `--repetitions` and `--pass-threshold`. Needs `operator.actor_id`. See [Execution replay](runbooks/execution-replay.md). |
+| `kfactory eval replay --baseline <release> --candidate <candidate-id\|release> --dataset <file> --runner fixture\|model --repetitions <n>` | execution replay operator replay. Replays the dataset against a pinned baseline and a candidate or release, records the trials and a receipt, and prints the report (`--format json\|markdown`, `--out`). `--empty-baseline` compares against no knowledge. `--evaluation-id` makes it idempotent and resumable. `--runner model` is live and needs `--live`, `--repetitions` and `--pass-threshold`. Needs `operator.actor_id`. See [Execution replay](runbooks/execution-replay.md). |
 | `kfactory eval link --gap <id> --case <case-id> --dataset <file>` | Record the explicit link that lets an execution case prove a gap. Immutable, audited, operator only. |
 | `kfactory eval show <comparison-id>` | Receipt and summary of a recorded comparison. Metadata only. |
-| `kfactory metrics learning --from <time> --to <time> [--task-kind <kind>] [--release <sha>] [--breakdown task_kind\|release] --format json\|markdown` | KF-36 learning effectiveness report for the window `[from,to)` in UTC, at most 90 days, default the last 30. Needs `operator.actor_id`. Audited. Prints nothing and fails if the database cannot answer. See [Learning metrics](runbooks/learning-metrics.md). |
+| `kfactory metrics learning --from <time> --to <time> [--task-kind <kind>] [--release <sha>] [--breakdown task_kind\|release] --format json\|markdown` | learning metrics learning effectiveness report for the window `[from,to)` in UTC, at most 90 days, default the last 30. Needs `operator.actor_id`. Audited. Prints nothing and fails if the database cannot answer. See [Learning metrics](runbooks/learning-metrics.md). |
 | `kfactory experience import --format native\|otel-json --file <path>` | Operator import of experience events under the configured operator and run owners. Prints counts and reason codes. |
 | `kfactory experience stats` | Event, run, outcome-coverage and receipt counters for the workspace. |
 | `kfactory learning list [--status eligible] [--kind <kind>] [--cursor <c>] [--limit 100]` | Candidate metadata, 100 per page. `--status eligible` is the quota backlog. |
@@ -704,12 +704,12 @@ Every error has one shape, including the 503 `timeout` from the `/v1` handler de
 | Route | Auth | Behavior |
 |---|---|---|
 | `GET /healthz` | no | Process is up. |
-| `GET /readyz` | no | Database ping. Also `mcp`: `disabled`, `enabled` or `degraded` (KF-37). Under `AKF_PROFILE`, the profile's own checks and fields ([deployment profiles](runbooks/install-serverless.md#deployment-profiles)). A server built without an authenticator serves no `/v1` route (401). |
+| `GET /readyz` | no | Database ping. Also `mcp`: `disabled`, `enabled` or `degraded` (remote MCP). Under `AKF_PROFILE`, the profile's own checks and fields ([deployment profiles](runbooks/install-serverless.md#deployment-profiles)). A server built without an authenticator serves no `/v1` route (401). |
 | `POST /v1/github/webhook` | HMAC, not bearer | See section 4. Throttled per peer address (300 a minute) and in flight (8); a refusal is 429 with `Retry-After`. |
 | `GET /v1/workspace` | bearer | Workspace row, including `knowledge_repo` and `published_sha`. |
 | `GET /v1/search?q=&type=&limit=` | bearer | Published search. `q` is required, at most 200 characters. A secret-shaped query is stored as `[redacted]` and returns no hits. |
 | `GET /v1/search?q=&type=&limit=&domain=&task_kind=&release_session_id=` | bearer | The response carries `release_sha`, `release_id`, `release_session_id`, `policy_version`, `ranking_version`, `mode` and `warnings`, and each result a `rank` (and `section_id` in section modes). An unknown `type`, `domain`, `task_kind` or session format is 400 `invalid_request`. A session whose release is no longer active is 409 `revision_changed`. Search always reads the active release. A `revision` parameter is refused with 400 `invalid_request`; send `release_session_id` to keep one release across calls. 503 when retrieval is not configured. Results carry `untrusted_content: true` and a `notice`. |
-| `POST /v1/context` | bearer | KF-34 bounded context bundle. Body: `query`, optional `types`, `domain`, `task_kind`, `token_budget` (256 to 8000, default 2000) and `release_session_id`, at most 16 KiB, unknown fields refused. Returns cited section text for the active release. 503 until retrieval is configured. See [Retrieval](runbooks/retrieval.md). |
+| `POST /v1/context` | bearer | section retrieval bounded context bundle. Body: `query`, optional `types`, `domain`, `task_kind`, `token_budget` (256 to 8000, default 2000) and `release_session_id`, at most 16 KiB, unknown fields refused. Returns cited section text for the active release. 503 until retrieval is configured. See [Retrieval](runbooks/retrieval.md). |
 | `GET /v1/knowledge?uri=&revision=` | bearer | One item. |
 | `GET /v1/knowledge?type=&cursor=&limit=` | bearer | Without `uri`: a page of item metadata of the active release in URI order (`items`, `next_cursor`), no body or snippet, through the same visibility rules as search and get. `limit` 1 to 64, default 50. `revision` is refused (400). Untrusted data. |
 | `GET /v1/gaps?cursor=&limit=` | bearer | `{"gaps":[...],"next_cursor":"...","untrusted_content":true,"notice":"..."}`, newest first. `limit` 1 to 200, default 50; `next_cursor` is set when the page is full. An agent sees only the gaps its own actor filed and the canonical gap of a duplicate it filed (state and metadata only), and an agent credential without `actor_id` is refused (403 `actor_required`). `trace_ref` is never returned. |
@@ -727,9 +727,9 @@ Every error has one shape, including the 503 `timeout` from the `/v1` handler de
 | `GET /v1/feedback/{id}` | bearer | A curator or reviewer reads the record. An agent reads only its own acknowledgement. Another actor's and another workspace's feedback is 404. |
 | `POST /v1/feedback/{id}/classification` | bearer, reviewer with `actor_id` | `kind`, `scope`, `reason_code` required. Optional `scope_id`, `valid_until`, `attest`, `note`, `policy_owner`. Records a classification or attestation. It is not Git merge authority. |
 | `POST /v1/feedback/{id}/dismissal` | bearer, reviewer with `actor_id` | `reason_code`, optional `note`. |
-| `GET /v1/evaluations/executions?cursor=&limit=` | bearer, curator or reviewer | KF-35 comparison receipts, 100 per page, oldest first. Metadata only. Agents get 403, another workspace's caller 404, and 503 `execution_replay_unavailable` until storage is configured. |
+| `GET /v1/evaluations/executions?cursor=&limit=` | bearer, curator or reviewer | execution replay comparison receipts, 100 per page, oldest first. Metadata only. Agents get 403, another workspace's caller 404, and 503 `execution_replay_unavailable` until storage is configured. |
 | `GET /v1/evaluations/executions/{id}` | bearer, curator or reviewer | One receipt and its summary: counts, rates, per-case outcomes, invalid trials and safety findings by id and stable code. No prompt, knowledge text or per-trial rows. |
-| `GET /v1/metrics/learning?from=&to=&task_kind=&release=&breakdown=` | bearer, curator or reviewer | KF-36 learning effectiveness report: per metric a value, unit, numerator, denominator, sample size and status, with definitions, data completeness and caveats (`schemas/learning-metrics.schema.json`). The workspace is the credential's. Range at most 90 days, default 30. Agents get 403, another workspace's caller 404, invalid input 400 with a stable code, and an unavailable store 503 `metrics_unavailable`. Audited. |
+| `GET /v1/metrics/learning?from=&to=&task_kind=&release=&breakdown=` | bearer, curator or reviewer | learning metrics learning effectiveness report: per metric a value, unit, numerator, denominator, sample size and status, with definitions, data completeness and caveats (`schemas/learning-metrics.schema.json`). The workspace is the credential's. Range at most 90 days, default 30. Agents get 403, another workspace's caller 404, invalid input 400 with a stable code, and an unavailable store 503 `metrics_unavailable`. Audited. |
 | `GET /v1/learning-candidates?status=&kind=&cursor=&limit=` | bearer, curator or reviewer | Learning candidate metadata, 100 per page. Disabled answers 503. Agents get 403. |
 | `GET /v1/learning-candidates/{id}` | bearer, curator or reviewer | One candidate with evidencing event IDs. A `procedure-opportunity` candidate adds `extension` with its steps, support, counterexamples, overlap and synthesis receipt. Another workspace's candidate is 404. |
 
@@ -786,7 +786,7 @@ database role cannot lift a hold or write a quarantine. See
   quarantined), retrieval returns HTTP 503 with code `retrieval_unavailable`
   instead of serving compromised knowledge.
 
-### Procedure mining (KF-30)
+### Procedure mining
 
 Off by default. It learns from success: when several distinct runs of one task pass an independent objective check with the same ordered pattern of allowed tools, the worker records a `procedure-opportunity` candidate, creates a `missing-procedure` gap and lets the bounded curator propose one skill, or a minimal update of an overlapping skill, in a pull request that only a human merges. The runbook is [Procedure mining](runbooks/procedure-mining.md).
 
@@ -798,7 +798,7 @@ Off by default. It learns from success: when several distinct runs of one task p
 
 **Fixtures.** `examples/banking/experience/procedure-runs.json` holds synthetic runs for test-data preparation and event verification, and `examples/banking/evidence/event-verification-runbook.md` is the recorded reviewer-owned source. `internal/demo/procedure_test.go` runs them through the loop with the in-memory forge.
 
-### Human feedback (KF-29)
+### Human feedback (feedback classification)
 
 Feedback is what people say about published knowledge: an agent's `knowledge.submit_feedback`, a correction in an experience event, or an edit a reviewer made to a pull request. It is an observation. It is not evidence, a credential or a source of authority, and it never changes knowledge. Only the curator's evidence validators and a human merge do that. The design is in [architecture](architecture.md#human-feedback) and the controls are in [security](security.md#human-feedback).
 
@@ -816,7 +816,7 @@ Feedback is what people say about published knowledge: an agent's `knowledge.sub
 
 **Limits.** Classification is a heuristic and gives no probability. A cue list cannot judge meaning, so a reviewer should read the `new` queue. Feedback that describes a different release than the attempt's base is not offered. Attribution of human edits is unknown unless a forge identity resolver is configured. The `feedback-correction` detector uses the shared `human-correction` threshold (2 distinct runs by default). A single attested correction does not open a gap by itself.
 
-### Data-access contracts (KF-32)
+### Data-access contracts
 
 A DataAccess page can carry a structured `data_access` contract: the logical tool, read-only operation, permission policy name and parameter schema an agent needs to read current data. The format, providers, codes and the curator's rules are in [Structured data-access contracts](runbooks/data-access.md). The schema is `schemas/data-access.schema.json`.
 
@@ -826,7 +826,7 @@ A DataAccess page can carry a structured `data_access` contract: the logical too
 - **Review expiry:** a contract is served with `contract-review-overdue` after `review_due` and withdrawn after `data_access.review_grace` more. Re-review means a pull request that moves `last_reviewed` and `review_due`.
 - **Troubleshooting:** a contract that is not found by search and is in the tree is outside its review window, not `workspace-shareable`, or its source was denied or revoked (`kfactory sources status`). `kfactory validate` shows `review-expired` for the first.
 
-### Knowledge lifecycle (KF-33)
+### Knowledge lifecycle
 
 Items may carry optional `x-akf-*` fields: `owner`, `domain`, `entity`, `scope`, `valid-from`, `valid-until`, `review-due`, `supersedes`, `criticality`, `id` and `claims`. The format, the authority table, the stale policy and the procedures are in [Knowledge lifecycle](runbooks/knowledge-lifecycle.md). The summary:
 
@@ -835,18 +835,18 @@ Items may carry optional `x-akf-*` fields: `owner`, `domain`, `entity`, `scope`,
 - **Items without metadata:** an item with no `x-akf-*` fields is served and reported `legacy`, with no authority. `last_reviewed_at` is derived at index time from human verification events in Git. Add metadata to an item by a reviewed pull request.
 - **Metrics:** `kfactory knowledge lifecycle` prints `conflicts_open`, `conflicts_acknowledged`, `conflicts_escalated`, `review_tasks_open`, `review_overdue`, `withdrawn_active`, `expired` and `legacy_incomplete`. They are counts and say nothing about causes.
 
-### Retrieval and context (KF-34)
+### Retrieval and context (section retrieval)
 
 The ranking, the section index, `knowledge.context`, release sessions, the benchmark and its measured results are in [Retrieval and context assembly](runbooks/retrieval.md). Day-2 points:
 
 - **Set `SEARCH_MODE` identically on `factoryd`, `factory-worker` and `kfactory`.** The release gate scores the candidate and the baseline with the worker's mode, and `factoryd` serves with its own. A mismatch makes the gate measure a ranking that does not serve. All binaries build their index with `retrieval.NewIndex`.
 - **Switching modes:** switching `SEARCH_MODE` takes effect on the next process start and needs no reindex for `lexical`.
 - **Run the benchmark** after changing a mode, a weight or the corpus: `go test ./internal/retrieval -run '^Test34DBenchmarkReport$' -count=1 -v`. Put your own labelled queries in `curation.retrieval_cases` to make the release gate use them.
-- **Standard work (ADR 0025):** set `SEARCH_STANDARD_WORK_URI=kb://<authority>/skills/standard-work` on every binary to let `include_standard_work` requests prepend that skill. It is off by default; setting it changes the ranking digest, so the next release is evaluated again. Keep the skill short: the release gate refuses one over 10 rules or 1536 bytes.
+- **Standard work (ADR 0025):** set `SEARCH_STANDARD_WORK_URI=kb://<authority>/skills/standard-work` on every binary to let `include_standard_work` requests prepend that skill. It is off by default; setting it changes the ranking digest, so the next release is evaluated again. Keep the skill short: The release gate refuses one over 10 rules or 1536 bytes.
 - **Clients:** an agent should send back `release_session_id`. On 409 `revision_changed` it restarts from a fresh call. It must not retry the old identifier.
 - **Retention:** `knowledge_embeddings` holds numbers keyed by content digest. A workspace that no longer wants them deletes the rows (the runtime role may). Nothing writes them unless an operator wires an embedder and approves a data policy.
 
-### Execution replay (KF-35)
+### Execution replay
 
 How a candidate release changes whether an agent completes tasks, how the gate reads it and how a gap is proven by execution are in [Agent execution replay](runbooks/execution-replay.md). Day-2 points:
 
@@ -856,7 +856,7 @@ How a candidate release changes whether an agent completes tasks, how the gate r
 - **Reading results.** `kfactory eval show`, `GET /v1/evaluations/executions` and the `execution-replay-*` audit events carry ids, digests and reason codes. `unavailable` means a trial could not be judged: look for `invalid-trial:` reasons, then at the runner and the retrieval path, not at the knowledge.
 - **Live runs** are for investigation. They are labelled `live`, are not reproducible without provider seed support, and never feed the deterministic gate unless `runner: model` is configured with a threshold.
 
-### Learning metrics (KF-36)
+### Learning metrics
 
 What each metric measures, how to read a status, a null and a cohort, and how the report is computed are in [Learning effectiveness metrics](runbooks/learning-metrics.md). Day-2 points:
 
@@ -865,7 +865,7 @@ What each metric measures, how to read a status, a null and a cohort, and how th
 - **Reproduce a number.** The same stored rows, window, filters, `as_of` and `metrics.*` give the same bytes. A later recompute can differ by late arrivals and retention, which the report counts.
 - **Scrape counters only on a private network.** `AKF_METRICS_ADDR` serves process counters with fixed labels. They reset on restart and are not a record.
 
-### Banking showcase (KF-38)
+### Banking showcase
 
 ```bash
 make demo-v2                       # six synthetic scenarios; report in ./demo-out
@@ -968,7 +968,7 @@ These are settings outside this repository that the code checks or depends on. D
 
 ## 13. Known limitations and deferred work
 
-Shipped here: a Helm chart (`deployments/helm/akf`: factoryd, factory-worker, a Service, a ConfigMap and a pre-install and pre-upgrade migration job, with an optional Ingress, ServiceAccount, PDBs, a factoryd HPA, a metrics Service, ServiceMonitor and PrometheusRule; see the [install](runbooks/install-kubernetes.md) and [upgrade](runbooks/upgrade.md) runbooks), the serverless container contract for factoryd (`PORT`, `AKF_CONFIG_YAML`, `factoryd -healthcheck`; see [serverless](runbooks/install-serverless.md)), stdio MCP, the control API, Postgres full text, GitHub, Notion and Slack read-only sources with incremental sync, drift candidates and revocation (KF-31), structured data-access contracts (KF-32), knowledge lifecycle, claim authority and withdrawal (KF-33), configured deterministic extractors plus an optional bounded model investigation (OpenAI-compatible), pull requests without merge, evaluation gates, hash-chained audit, retention, export, and Temporal Cloud API-key or mTLS dialing.
+Shipped here: a Helm chart (`deployments/helm/akf`: factoryd, factory-worker, a Service, a ConfigMap and a pre-install and pre-upgrade migration job, with an optional Ingress, ServiceAccount, PDBs, a factoryd HPA, a metrics Service, ServiceMonitor and PrometheusRule; see the [install](runbooks/install-kubernetes.md) and [upgrade](runbooks/upgrade.md) runbooks), the serverless container contract for factoryd (`PORT`, `AKF_CONFIG_YAML`, `factoryd -healthcheck`; see [serverless](runbooks/install-serverless.md)), stdio MCP, the control API, Postgres full text, GitHub, Notion and Slack read-only sources with incremental sync, drift candidates and revocation (source connectors), structured data-access contracts, knowledge lifecycle, claim authority and withdrawal (knowledge lifecycle), configured deterministic extractors plus an optional bounded model investigation (OpenAI-compatible), pull requests without merge, evaluation gates, hash-chained audit, retention, export, and Temporal Cloud API-key or mTLS dialing.
 
 OTLP export of traces and metrics is off until `OTEL_EXPORTER_OTLP_ENDPOINT` is set ([one process per workspace](runbooks/one-workspace.md)). Experience import reads a local OTLP/JSON file given with `--file`; there is no collector. Search stays full text unless `SEARCH_MODE` selects another mode (see [Retrieval](runbooks/retrieval.md)). pgvector is required: the baseline migration runs `CREATE EXTENSION vector` and creates `knowledge_ann_embeddings`, so the database must offer the extension (Compose and CI use the `pgvector/pgvector:pg19` image). Lexical search stays the default, and the vector path only answers when an embeddings provider is configured.
 
@@ -977,7 +977,7 @@ Still deferred:
 - A graph database.
 - Model training.
 - Billing.
-- Task-level proof that a mined skill improves later runs. Procedure mining records `effectiveness: unmeasured` until replay evaluation (KF-35), and the learning metrics (KF-36) report observations and controlled replay, not causal attribution.
+- Task-level proof that a mined skill improves later runs. Procedure mining records `effectiveness: unmeasured` until replay evaluation (execution replay), and the learning metrics report observations and controlled replay, not causal attribution.
 
 Backup and restore: see the [backup and restore runbook](runbooks/backup-restore.md).
 

@@ -26,7 +26,7 @@ const (
 	KindDrift                Kind = "drift"
 	KindProcedureOpportunity Kind = "procedure-opportunity"
 	// KindConflict is an unresolved disagreement between claims of approved
-	// knowledge (KF-33). It is deterministic, like drift.
+	// knowledge (knowledge lifecycle). It is deterministic, like drift.
 	KindConflict Kind = "knowledge-conflict"
 )
 
@@ -79,7 +79,7 @@ const (
 	ReasonOutcomeUnknown  Reason = "outcome_unknown"
 )
 
-// Source-drift reasons (KF-31). They come from a source change, not from an
+// Source-drift reasons (source connectors). They come from a source change, not from an
 // agent run, so they are never counted as a knowledge failure signal.
 const (
 	ReasonSourceChanged    Reason = "source_changed"
@@ -87,7 +87,7 @@ const (
 	ReasonSourcePermission Reason = "source_permission"
 )
 
-// ReasonConflictUnresolved is the signal of a claim conflict (KF-33).
+// ReasonConflictUnresolved is the signal of a claim conflict (knowledge lifecycle).
 const ReasonConflictUnresolved Reason = "conflict_unresolved"
 
 // Status reasons.
@@ -99,7 +99,7 @@ const (
 	ReasonNotInWindow    Reason = "window_elapsed"
 )
 
-// Procedure reasons (KF-30). ReasonProcedureProven is the signal class of a run
+// Procedure reasons (procedure mining). ReasonProcedureProven is the signal class of a run
 // whose action pattern is backed by an independent objective check. The rest
 // are status reasons recorded on a procedure candidate.
 const (
@@ -248,13 +248,13 @@ func DefaultKinds() map[Kind]KindSpec {
 		// distinct runs from at least two actors, even where the workspace
 		// accepts one actor for other kinds.
 		KindHumanFlag:          {Kind: KindHumanFlag, CreatesGap: true, Threshold: 3, MinActors: 2},
-		KindRepeatedToolMisuse: {Kind: KindRepeatedToolMisuse, Handoff: "KF-36", Threshold: 3},
+		KindRepeatedToolMisuse: {Kind: KindRepeatedToolMisuse, Handoff: "learning-metrics", Threshold: 3},
 		// A source change is deterministic evidence, so one change makes a drift
 		// candidate eligible. It becomes a gap only when drift_creates_gap is on.
-		KindDrift: {Kind: KindDrift, Handoff: "KF-31", Threshold: 1, ActorsOptional: true},
+		KindDrift: {Kind: KindDrift, Handoff: "sources", Threshold: 1, ActorsOptional: true},
 		// A conflict is deterministic and always becomes a gap: the owner or a
 		// reviewed correction resolves it, so there is nothing to wait for.
 		KindConflict:             {Kind: KindConflict, CreatesGap: true, Threshold: 1, ActorsOptional: true},
-		KindProcedureOpportunity: {Kind: KindProcedureOpportunity, Handoff: "KF-30", Threshold: 3, ActorsOptional: true},
+		KindProcedureOpportunity: {Kind: KindProcedureOpportunity, Handoff: "procedure-mining", Threshold: 3, ActorsOptional: true},
 	}
 }

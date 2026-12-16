@@ -13,13 +13,13 @@ The MVP dataset is `examples/banking/tests/cases.json`: 11 documentation gaps, 5
 - **Scoring.** A case passes when one of the top 3 documents carries the answer (`contains`, or the extracted `dedupe-key`), and the result names that document's URI. Two optional assertions make a case stricter: `expected_uri` accepts the answer only from that document, and `must_not_contain` lists text that no returned document may hold (for example the stale value the answer replaced, or a sentence that forbids the answer). A `must_not_contain` entry may not be part of the answer.
 - **Regressions.** A critical case that passed on the baseline and fails on the candidate rejects the candidate (`critical-retrieval`), and so does a critical failure on the first release or on a re-evaluation of the published SHA. Non-critical cases that move from pass to fail are counted against `curation.non_critical_regression_budget` (default 0: any non-critical regression rejects). A case that already failed on the baseline and still fails does not block.
 
-Metrics and the case file are added with KF-09. The banking loop in KF-10 records before and after for the movement-event dedupe task.
+Metrics and the case file are added with the evaluation work. The banking loop records before and after for the movement-event dedupe task.
 
-KF-34 adds a retrieval ranking benchmark, `examples/banking/tests/retrieval-cases.json` (49 labelled queries over `retrieval-corpus`, with a held-out split, no-answer cases, relational cases and forbidden URIs). It measures which pages come back and in what order. It does not measure whether an agent answers correctly, which is the job of `cases.json` and, later, replay evaluation. Run it with `go test ./internal/retrieval -run '^Test34DBenchmarkReport$' -count=1 -v`. See [Retrieval](runbooks/retrieval.md#benchmark) for the metrics, the denominators, the measured results and their limits.
+Section retrieval adds a retrieval ranking benchmark, `examples/banking/tests/retrieval-cases.json` (49 labelled queries over `retrieval-corpus`, with a held-out split, no-answer cases, relational cases and forbidden URIs). It measures which pages come back and in what order. It does not measure whether an agent answers correctly, which is the job of `cases.json` and, later, replay evaluation. Run it with `go test ./internal/retrieval -run '^Test34DBenchmarkReport$' -count=1 -v`. See [Retrieval](runbooks/retrieval.md#benchmark) for the metrics, the denominators, the measured results and their limits.
 
 ADR 0025 adds an advisory keep decision over a paired replay report: an exact one-sided sign test on cases collapsed by majority over repetitions, which answers keep, discard, human or unavailable. It never gates a release or proves a gap. See [Keep decision](runbooks/execution-replay.md#keep-decision-advisory).
 
-## KF-36 learning metrics fixture
+## learning metrics fixture
 
 `examples/banking/tests/metrics-fixture.json` is a synthetic, hand-computable fixture for the learning effectiveness report: 19 runs (with a duplicate delivery, a conflicting completion, an unknown outcome, a late arrival and runs exactly on and just outside the window edges), 16 gaps (a duplicate, a rejected gap, a censored recurrence, a verified gap with no recorded proof, a rolled-back proof, an execution proof), 9 proposals, 5 candidate receipts, 5 replay comparisons (a deterministic cohort, a live cohort, an invalid trial, an unfinished comparison), incidents and a second tenant's rows. The expected values are calculated by hand from those rows. They are measurements of the fixture, not of a real system, and not targets. The report they produce is `schemas/examples/learning-metrics.json`.
 
@@ -40,17 +40,17 @@ ADR 0025 adds an advisory keep decision over a paired replay report: an exact on
 
 The tests that pin these numbers are `Test36AFixtureMatchesTheHandCalculatedMetrics` and the 36-B to 36-F tests in `internal/metrics/learning`. See [Learning effectiveness metrics](runbooks/learning-metrics.md).
 
-## KF-38 banking showcase
+## the banking showcase
 
-`make demo-v2` is part of the [release checklist](release-checklist.md). It is a synthetic fixture run and not a live LLM benchmark: no model is called, the agent is the deterministic fixture runner of KF-35, and the pass criteria are checks the world enforces itself. Its report is a separate document from any benchmark result and must not be merged with a live one. See the [runbook](runbooks/banking-showcase.md).
+`make demo-v2` is part of the [release checklist](release-checklist.md). It is a synthetic fixture run and not a live LLM benchmark: no model is called, the agent is the deterministic fixture runner of execution replay, and the pass criteria are checks the world enforces itself. Its report is a separate document from any benchmark result and must not be merged with a live one. See the [runbook](runbooks/banking-showcase.md).
 
 **What it measures, and keeps apart**
 
 | Measure | Source | Where |
 |---|---|---|
 | Retrieval (which pages come back) | the 20 labelled cases of `examples/banking/showcase/retrieval-cases.json`, scored against the published index before and after | `retrieval` in the report |
-| Execution (does the fixture task complete) | the paired replay of `examples/banking/showcase/execution-cases.json` (the 16 shipped KF-35 cases plus 3), run by the release gate on the pinned baseline and the private candidate with one runner, one configuration and one ranking, then read back from the stored trials and verified against the receipt | `execution` in the report |
-| Loop metrics | the KF-36 report of each scenario's workspace over the rows it left, with numerators and denominators, and null with a reason where there is nothing to divide | `metrics` in the report |
+| Execution (does the fixture task complete) | the paired replay of `examples/banking/showcase/execution-cases.json` (the 16 shipped execution replay cases plus 3), run by the release gate on the pinned baseline and the private candidate with one runner, one configuration and one ranking, then read back from the stored trials and verified against the receipt | `execution` in the report |
+| Loop metrics | the learning metrics report of each scenario's workspace over the rows it left, with numerators and denominators, and null with a reason where there is nothing to divide | `metrics` in the report |
 
 A retrieval case that moves from fail to pass says a page came back. It never stands in for an execution result, and a gap with an execution link is verified only by the execution proof of its linked case.
 

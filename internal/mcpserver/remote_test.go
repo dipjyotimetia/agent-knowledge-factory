@@ -972,7 +972,7 @@ func Test37B_LogsHoldNoSecrets(t *testing.T) {
 }
 
 // 37-A: stdio stays what it was: the six earlier tools and no experience
-// tool, which KF-26 decided against. Only the remote server offers it.
+// tool, which experience ingestion decided against. Only the remote server offers it.
 func Test37A_StdioToolListUnchanged(t *testing.T) {
 	server := mcpserver.New(mcpserver.Deps{WorkspaceID: wsA, ActorID: "local-actor", Reader: newStore(), Retrieval: newStore(), Gaps: newDedupGaps()})
 	left, right := mcp.NewInMemoryTransports()

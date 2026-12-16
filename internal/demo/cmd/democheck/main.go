@@ -1,4 +1,4 @@
-// Command democheck is the release check of the V2 banking showcase (KF-38). It
+// Command democheck is the release check of the V2 banking showcase. It
 // reads what `make demo-v2` produced, prints the Markdown summary and exits
 // nonzero when the run is not a clean pass: a failed scenario, a missing or
 // unverifiable report, a skipped test, a failed test or a required live run that

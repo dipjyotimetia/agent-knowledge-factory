@@ -1,11 +1,11 @@
-// Package governance is the database side of KF-33 knowledge lifecycle: the
+// Package governance is the database side of knowledge lifecycle: the
 // claim and conflict scan, the review and expiry scheduler, the operator
 // withdrawal overlay and its lifting by a remediation release. The pure rules
 // are in internal/knowledge/lifecycle and internal/knowledge/claims.
 //
 // Withdrawal is read by every retrieval path through the database functions
 // knowledge_withdrawn and knowledge_lifecycle_ok, in the same statement as the
-// read. Source revocation (KF-31) stays the single permission decision for
+// read. Source revocation (source connectors) stays the single permission decision for
 // sources: this package adds the overlay for a URI and records the transitions,
 // and does not decide source access a second time.
 package governance

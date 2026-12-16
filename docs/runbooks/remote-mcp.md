@@ -1,4 +1,4 @@
-# Remote MCP and the agent SDK (KF-37)
+# Remote MCP and the agent SDK (remote MCP)
 
 Remote MCP lets several agents reach the factory over HTTPS with the same tools and boundaries as stdio. It is **off by default**. Decisions and the threat model are in [ADR 0007](../adr/0007-streamable-http-mcp.md); the security rules are in [security](../security.md#remote-mcp-over-streamable-http-kf-37).
 

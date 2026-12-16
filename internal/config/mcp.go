@@ -14,7 +14,7 @@ import (
 	"github.com/dipjyotimetia/agent-knowledge-factory/sdk/go/akfsource"
 )
 
-// MCP configures the KF-37 remote MCP transport. Stdio stays under Stdio. The
+// MCP configures the remote MCP transport. Stdio stays under Stdio. The
 // remote transport is off unless HTTP.Enabled is set, and it refuses to start
 // when authentication, TLS or origin configuration is missing or unsafe.
 type MCP struct {

@@ -13,7 +13,7 @@ import (
 // active release of the workspace its caller was authenticated for. It has no
 // method that accepts a candidate, a release or a revision to read, and no
 // way to obtain an EvaluationSource, so a public surface cannot hold the
-// candidate-reader capability (KF-24).
+// candidate-reader capability (the capability split).
 type Public struct {
 	svc    *index.Service
 	engine Engine

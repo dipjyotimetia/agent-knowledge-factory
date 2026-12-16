@@ -1,8 +1,8 @@
 // Package experience is the owner of experience event ingestion and the run
-// reducer (KF-26).
+// reducer (experience ingestion).
 //
 // Experience is a sanitised, immutable signal from a task run. It is a
-// hypothesis input for later learning stages (KF-27, 29, 30, 35, 36, 37). It
+// hypothesis input for later learning stages (learning discovery, feedback classification, procedure mining, execution replay, learning metrics, remote MCP). It
 // is never authoritative evidence, never a credential and never approved
 // knowledge. Nothing in this package opens a proposal, publishes, or fetches a
 // URL or file named by an event.

@@ -1,5 +1,5 @@
 // Package retrieval is the one retrieval engine behind knowledge.search,
-// knowledge.context and the evaluation gates (KF-34).
+// knowledge.context and the evaluation gates (section retrieval).
 //
 // There is a single ranking implementation. It reads through a Source, and a
 // Source is either the published reader (what agents may hold) or an

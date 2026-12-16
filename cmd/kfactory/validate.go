@@ -17,7 +17,7 @@ func newValidate() *cobra.Command {
 		Use:   "validate [path]",
 		Short: "Validate an OKF v0.3 bundle, any Agent Skills and any data-access contracts under it",
 		Long: `Validate a knowledge tree. Besides OKF and Agent Skills it checks every
-data-access page that carries a data_access block (KF-32): required fields,
+data-access page that carries a data_access block (data-access contracts): required fields,
 enums, read-only mode, parameter schema, and the absence of credentials, URLs,
 queries and customer data. Each finding prints a stable code and a field path,
 never the offending value. The source registry is not consulted here, so
@@ -44,7 +44,7 @@ checks them against the workspace's registered sources.`,
 			if contracts.Failed() {
 				ok = false
 			}
-			// KF-33 lifecycle metadata. Completeness findings are warnings here:
+			// knowledge lifecycle metadata. Completeness findings are warnings here:
 			// whether an item is new is decided against a baseline release.
 			var dirs []string
 			for _, skill := range loaded {

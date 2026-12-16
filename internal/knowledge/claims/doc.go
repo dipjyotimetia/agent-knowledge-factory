@@ -1,5 +1,5 @@
 // Package claims extracts typed claims from knowledge items and decides, by an
-// explicit and explainable rule, whether two of them conflict (KF-33). It is
+// explicit and explainable rule, whether two of them conflict (knowledge lifecycle). It is
 // pure: it reads no database and no clock.
 //
 // A claim names an entity, a predicate and a scope. Identity is never a regex

@@ -1,4 +1,4 @@
-// Package replay is agent execution replay and comparative evaluation (KF-35).
+// Package replay is agent execution replay and comparative evaluation (execution replay).
 //
 // Retrieval benchmarks ask which pages come back. Replay asks whether an agent
 // that reads those pages completes a task: the same case, the same runner, the

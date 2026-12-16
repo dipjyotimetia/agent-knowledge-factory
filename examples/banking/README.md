@@ -24,11 +24,11 @@ kfactory traces import --config examples/banking/config.yaml \
 See the [trace import runbook](../../docs/runbooks/traces.md)
 for actor setup and live demo verification.
 
-## Procedure mining fixtures (KF-30)
+## Procedure mining fixtures (procedure mining)
 
 `experience/procedure-runs.json` holds three synthetic runs of an `event-verification` task for test-data preparation and event verification. Each reports two allowed tools and an independent check reference, and one reports a tool by its alias. `evidence/event-verification-runbook.md` is the recorded, reviewer-owned authoritative source that states both steps. Nothing here is applied to `distributed-systems`. `go test ./internal/demo -run Test30` runs them through discovery, the bounded curator, the in-memory forge and publication. See [Procedure mining](../../docs/runbooks/procedure-mining.md).
 
-## Banking showcase (KF-38)
+## Banking showcase
 
 `examples/banking/showcase/` and `make demo-v2` run the whole loop on synthetic banking material and report what they measured. **It is a synthetic fixture run, not a live LLM benchmark.** The "agent" is a deterministic policy on in-process fake tools, no model is called, and every contract, message, page and case here is invented. Nothing is applied to `distributed-systems`, and no real customer or payment data exists.
 
@@ -47,11 +47,11 @@ It needs a local PostgreSQL 19 with pgvector and nothing else; it refuses a real
 | Path | Content |
 |---|---|
 | `showcase/manifest.json` | The versioned scenario manifest: per scenario the fixture version, source revisions, initial release (reviewed corpus plus the stale pages the scenario starts with), signals, expected decision, reviewer action, task cases and the assertion IDs it must record. |
-| `showcase/execution-cases.json` | The execution dataset: the 16 shipped KF-35 cases unchanged plus three (`exec-dedupe-key-replayed-batch`, `exec-event-verification`, `exec-event-verification-heldout`). |
+| `showcase/execution-cases.json` | The execution dataset: the 16 shipped execution replay cases unchanged plus three (`exec-dedupe-key-replayed-batch`, `exec-event-verification`, `exec-event-verification-heldout`). |
 | `showcase/retrieval-cases.json` | The 20 retrieval cases for the same corpus. |
 | `showcase/evidence/` | Recorded evidence: a dead-letter policy and the owner descriptors for a gRPC contract (two revisions) and an observability contract. |
 | `showcase/teardown.sql` | Removes the `demo-v2-` workspaces a killed run left behind. |
-| `tests/execution-corpus/` | The pages: `common`, `stale` and `reviewed` (shared with KF-35). The scenario's initial release is `reviewed` with named pages taken from `stale`. |
+| `tests/execution-corpus/` | The pages: `common`, `stale` and `reviewed` (shared with execution replay). The scenario's initial release is `reviewed` with named pages taken from `stale`. |
 | `../../internal/demo/showcase_*_test.go` | The scenario code. It lives in test files because the simulated human merge must never be linked into a production binary. |
 
 ### Architecture of the showcase
@@ -69,7 +69,7 @@ flowchart LR
     GATE["publication gate<br/>retrieval + execution replay"]
     PUB["publication service<br/>(release pointer, hold, rollback)"]
     IDX["search index and retrieval<br/>(active release only)"]
-    MET["KF-36 metrics"]
+    MET["learning metrics"]
   end
   subgraph fixtures["Test-only fixtures"]
     FORGE["in-memory forge<br/>HumanMerge = the reviewer"]

@@ -1,6 +1,6 @@
 # Source connectors, drift and revocation
 
-KF-31 turns the pinned evidence fetch into incremental, bounded, immutable and permission-aware source discovery. This runbook is the operator contract. The security properties are in [security](../security.md#source-connectors-and-revocation-kf-31).
+Source connectors turns the pinned evidence fetch into incremental, bounded, immutable and permission-aware source discovery. This runbook is the operator contract. The security properties are in [security](../security.md#source-connectors-and-revocation-kf-31).
 
 ## What a source is
 
@@ -87,7 +87,7 @@ Remediation is a reviewed removal PR for the item, or an authorised source that 
 
 ## Drift
 
-When a recorded change supersedes a version that an approved item of the active release cites, the drift scan writes a `drift` candidate through the shared KF-27 machinery, with the old and new versions and digests in `learning_candidate_drift`. A deletion, a rename's old path and a permission change are high severity. It is eligible at once because a digest change is deterministic. By default it only waits for an operator, because changes never rewrite knowledge. Set `learning.drift_creates_gap: true` to send eligible drift candidates through the same candidate-to-gap outbox, where the normal evidence, validation and human review apply. First sight of an object, and a version whose content digest did not change, are not drift. Drift scanning needs `learning.discovery_enabled`.
+When a recorded change supersedes a version that an approved item of the active release cites, the drift scan writes a `drift` candidate through the shared learning discovery machinery, with the old and new versions and digests in `learning_candidate_drift`. A deletion, a rename's old path and a permission change are high severity. It is eligible at once because a digest change is deterministic. By default it only waits for an operator, because changes never rewrite knowledge. Set `learning.drift_creates_gap: true` to send eligible drift candidates through the same candidate-to-gap outbox, where the normal evidence, validation and human review apply. First sight of an object, and a version whose content digest did not change, are not drift. Drift scanning needs `learning.discovery_enabled`.
 
 ### Drift relevance (`learning.drift_relevance`)
 
@@ -110,4 +110,4 @@ The check only ever removes noise: deletions and permission changes, a previous 
 - Drift candidates expire with the learning window if no one acts.
 - The runtime role writes the access state, so a compromised worker can allow a source. The operator role boundary protects only hold, quarantine and control events.
 
-KF-33 records a `source-withdrawn` lifecycle event for each item a revocation takes out of service, and an operator can withdraw a single item with `kfactory knowledge withdraw`. See [Knowledge lifecycle](knowledge-lifecycle.md).
+Knowledge lifecycle records a `source-withdrawn` lifecycle event for each item a revocation takes out of service, and an operator can withdraw a single item with `kfactory knowledge withdraw`. See [Knowledge lifecycle](knowledge-lifecycle.md).

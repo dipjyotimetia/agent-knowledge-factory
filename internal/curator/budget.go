@@ -21,7 +21,7 @@ type Budget struct {
 	MaxOutputTokens int `json:"max_output_tokens"`
 }
 
-// Budget defaults and hard maxima (KF-28 section 2, recalibrated in ADR 0026).
+// Budget defaults and hard maxima (the agentic curator section 2, recalibrated in ADR 0026).
 //
 // The defaults are sized so that a typical investigation (list sources, read
 // two or three evidence windows, read the target document, propose) finishes

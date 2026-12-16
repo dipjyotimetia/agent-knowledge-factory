@@ -17,7 +17,7 @@ type ProcedureStep struct {
 }
 
 // ProcedureView is what an investigation may know about the procedure
-// candidate behind its gap (KF-30). Counts describe observed correlation. The
+// candidate behind its gap (procedure mining). Counts describe observed correlation. The
 // view is an observation, never evidence: it can say which steps were seen, not
 // that they are right.
 type ProcedureView struct {

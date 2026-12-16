@@ -101,7 +101,7 @@ and merge a revert (or a corrected change) in the knowledge repository through
 the normal human review process. The merged head then flows through the same
 gate as any other change.
 
-Execution proof (KF-35) behaves like retrieval proof here: a gap verified by
+Execution proof (execution replay) behaves like retrieval proof here: a gap verified by
 `proof_kind=execution` keeps its state, and its effect on a release that is no
 longer served turns `inactive` (or `invalidated` after a confirmed regression),
 so it is not reported as current proof. Resume and rollback revalidation run the same
@@ -180,4 +180,4 @@ kfactory publication status --config <config>
 The audit chain must verify. The control events are in `publication_control_events`
 (read-only for every role, immutable).
 
-A rollback target that carries an operator-withdrawn item (`kfactory knowledge withdraw`, KF-33) is refused with the code `withdrawn`. See [Knowledge lifecycle](knowledge-lifecycle.md).
+A rollback target that carries an operator-withdrawn item (`kfactory knowledge withdraw`, knowledge lifecycle) is refused with the code `withdrawn`. See [Knowledge lifecycle](knowledge-lifecycle.md).

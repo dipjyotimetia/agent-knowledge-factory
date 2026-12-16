@@ -1,4 +1,4 @@
-// Package feedback owns human feedback classification and learning (KF-29).
+// Package feedback owns human feedback classification and learning (feedback classification).
 //
 // Feedback is an observation. It is never evidence, never a credential and
 // never a source of authority. A feedback row records who said what about

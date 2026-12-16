@@ -66,7 +66,7 @@ func Test38CVerifiedGapIsTiedToTheMergedProposalAndItsProof(t *testing.T) {
 	}
 }
 
-// 38-G: every scenario counts its KF-36 metrics from rows it left and the
+// 38-G: every scenario counts its learning metrics from rows it left and the
 // denominators equal the rows, counted independently.
 func Test38GMetricsHaveExactDenominatorsAndNullsForEmptyOnes(t *testing.T) {
 	for _, entry := range []struct{ id, assertion string }{

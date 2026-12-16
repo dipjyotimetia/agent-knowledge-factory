@@ -16,7 +16,7 @@ import (
 // a real Temporal server with procedure mining on. A worker restart between two
 // runs adds no candidate, gap or investigation, and the history replays
 // deterministically with no run, actor or check reference in it. Workflow code is
-// unchanged by KF-30, so histories recorded before it still replay. It is
+// unchanged by procedure mining, so histories recorded before it still replay. It is
 // skipped unless TEMPORAL_ADDRESS is set.
 func Test30FLiveProcedureDiscoveryRestartAndReplay(t *testing.T) {
 	address := testutil.TemporalAddress(t)

@@ -21,7 +21,7 @@ func newKnowledge() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "knowledge",
 		Short: "Operate knowledge lifecycle: item states, conflicts, review tasks and withdrawal",
-		Long: `Knowledge lifecycle (KF-33) commands print metadata only: URIs, states, reason codes,
+		Long: `Knowledge lifecycle commands print metadata only: URIs, states, reason codes,
 owners and counts, never item text or source content. scan reads the active
 release, records claims and conflicts and runs the review scheduler. withdraw,
 and the acknowledge actions, are operator actions: they use operator.actor_id and

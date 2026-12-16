@@ -16,7 +16,7 @@ import (
 )
 
 // DataAccessGate configures the data-access contract check that every proposal
-// path shares (KF-32). A nil gate means the default policy and no registry.
+// path shares (data-access contracts). A nil gate means the default policy and no registry.
 type DataAccessGate struct {
 	// Registry is a snapshot of the source registry. The publication gate
 	// supplies it. A proposal that is checked without one is still refused for

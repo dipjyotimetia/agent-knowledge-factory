@@ -11,7 +11,7 @@ sources:
     resource: https://github.com/dipjyotimetia/distributed-systems/blob/8e6680d683ac728f0f089bd60e4a96576ab4ed45/contracts/avro/movement-lifecycle-event.avsc
     title: movement-lifecycle-event.avsc
     author: "team:banking"
-# KF-32: structured data-access contract. It describes how to read current
+# data-access contracts: structured data-access contract. It describes how to read current
 # movement events. It holds no rows, was not executed and grants no access:
 # an agent runtime must hold its own topic-read permission. The review dates
 # are far apart so the fixture does not expire during local demos.

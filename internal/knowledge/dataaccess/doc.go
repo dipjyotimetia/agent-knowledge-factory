@@ -1,5 +1,5 @@
 // Package dataaccess defines, parses and validates structured data-access
-// contracts (KF-32).
+// contracts (data-access contracts).
 //
 // A contract tells an agent how to obtain current data from a system of
 // record: which logical tool, which read-only operation, which permission

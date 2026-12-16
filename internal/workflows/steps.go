@@ -44,23 +44,23 @@ type Steps struct {
 	Evidence         []curator.Evidence
 	Rules            []curator.Rule
 	MaxSourceFetches int
-	// DataAccess is the contract policy (KF-32). The zero value is the default.
+	// DataAccess is the contract policy (data-access contracts). The zero value is the default.
 	DataAccess    dataaccess.Policy
 	FetchEvidence EvidenceLoader
-	// KnowledgeScan is the KF-33 claim, conflict and review scan of the active
+	// KnowledgeScan is the knowledge lifecycle claim, conflict and review scan of the active
 	// release. Nil skips it.
 	KnowledgeScan func(context.Context) error
-	// Agentic is the bounded curator (KF-28) of an investigation attempt when
+	// Agentic is the bounded curator (the agentic curator) of an investigation attempt when
 	// InvestigationActivities.Agentic is nil. The prepare step refuses to run
 	// without one.
 	Agentic *Agentic
-	// Procedures identifies gaps made from mined procedures (KF-30), so their
+	// Procedures identifies gaps made from mined procedures (procedure mining), so their
 	// skills get the extra validation. Nil applies it to tagged skills only.
 	Procedures ProcedureSource
 	// AutoMerge is the workspace opt-in for non-skill memory. The zero value is
 	// off. Skills and scripts never use it.
 	AutoMerge publish.AutoMergePolicy
-	// Feedback is the KF-29 store. Nil keeps feedback out of curation entirely:
+	// Feedback is the feedback classification store. Nil keeps feedback out of curation entirely:
 	// nothing is offered, linked or captured.
 	Feedback *feedback.Store
 	// ReviewAttribution returns a verified forge identity for a human change in

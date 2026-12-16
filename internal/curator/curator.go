@@ -17,7 +17,7 @@ import (
 
 // Evidence is one pinned source. Content is untrusted data.
 type Evidence struct {
-	// SourceID is the configured source this version came from (KF-31). It is
+	// SourceID is the configured source this version came from (source connectors). It is
 	// empty for evidence that has no registered source.
 	SourceID       string
 	ID             string
@@ -94,7 +94,7 @@ type Request struct {
 	StrictSuggested bool
 	// Now is the clock for review dates. Zero means time.Now.
 	Now time.Time
-	// DataAccess configures contract validation (KF-32). Nil is the default.
+	// DataAccess configures contract validation (data-access contracts). Nil is the default.
 	DataAccess *DataAccessGate
 	// Paths is the workspace path policy (curation.allowed_paths). Every edit
 	// any proposal kind produces must pass it. The zero value still refuses
