@@ -6,11 +6,12 @@
 
 - `.claude/settings.json` (committed) holds the guardrails that must hold even
   if this file is lost after a compaction: deny rules for destructive Git
-  commands, merges, pushes to `main`, tag pushes and `.env` reads; a hook that
+  commands, merges, the usual forms of a push to `main` or of a tag push, and
+  `.env` reads; a hook that
   runs `gofmt` after each Go edit; and a Stop hook that runs
-  `scripts/check.sh` before a cloud session finishes. Those files, the hooks
-  and `scripts/check.sh` are edited by a person, not by Claude, because they
-  decide what passes. Personal overrides go in `.claude/settings.local.json`,
+  `scripts/check.sh` before a cloud session finishes. Claude's file tools are denied
+  on that file, the hooks and `scripts/check.sh`, because they decide what
+  passes; change them only when a person asks, and say so in the pull request. Personal overrides go in `.claude/settings.local.json`,
   which Git ignores. Start Claude Code from the repository root, or the
   project settings do not load.
 - Machine-wide trust (auto mode rules, the sandbox) belongs in

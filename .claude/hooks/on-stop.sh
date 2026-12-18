@@ -8,7 +8,7 @@
 # - Does nothing when the working tree matches the last state that passed, so
 #   a turn that only answers a question costs nothing.
 # - Exit 2 sends the failure (on stderr) back to Claude to fix. After three
-#   failures in one session it lets Claude stop, so a check that cannot pass
+#   failures on the same state of the tree it lets Claude stop, so a check that cannot pass
 #   here (no database, no network) does not hold the session; Claude must then
 #   say which check failed.
 set -u
@@ -30,7 +30,7 @@ mkdir -p "$state_dir"
 # and the untracked files.
 fingerprint=$({
 	git rev-parse HEAD
-	git diff HEAD
+	git diff --binary HEAD
 	git ls-files --others --exclude-standard -z | xargs -0 -r sha256sum
 } 2>/dev/null | sha256sum | cut -d' ' -f1)
 
@@ -38,11 +38,17 @@ if [ -f "$state_dir/passed" ] && [ "$(cat "$state_dir/passed")" = "$fingerprint"
 	exit 0
 fi
 
+# Three tries per state of the tree: a new edit gets a fresh count. The try
+# is counted before the run, so a run the hook timeout kills still counts.
 tries_file="$state_dir/$session.tries"
-tries=$(cat "$tries_file" 2>/dev/null || echo 0)
+tries=0
+if [ -f "$tries_file" ] && [ "$(sed -n 1p "$tries_file")" = "$fingerprint" ]; then
+	tries=$(sed -n 2p "$tries_file")
+fi
 if [ "$tries" -ge 3 ]; then
 	exit 0
 fi
+printf '%s\n%s\n' "$fingerprint" $((tries + 1)) >"$tries_file"
 
 log="$state_dir/last.log"
 if scripts/check.sh >"$log" 2>&1; then
@@ -51,7 +57,6 @@ if scripts/check.sh >"$log" 2>&1; then
 	exit 0
 fi
 
-echo $((tries + 1)) >"$tries_file"
 {
 	echo "scripts/check.sh failed (attempt $((tries + 1)) of 3). Fix it before you finish, or say which check cannot pass here and why. Last lines of $log:"
 	tail -n 60 "$log"

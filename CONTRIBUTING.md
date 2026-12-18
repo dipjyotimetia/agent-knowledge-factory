@@ -16,7 +16,7 @@ Thank you for helping. This file covers how to build, test and send a change. Th
 | `scripts/check.sh` | The pre-pull-request checks, scoped to what changed since `origin/main`: gofmt, build, vet, golangci-lint, deadcode, every test that needs no database, the tests of changed packages that do, and `make site`. A minute or two; `CHECK_ALL=1` checks everything |
 | `make test` | `go vet`, then the race-enabled suite with `-p 1` (the packages share one database) |
 | `make lint` | golangci-lint |
-| `make check` | Lint and the full suite. Run it before you open a pull request |
+| `make check` | Lint and the full race-enabled suite (about 12 minutes). CI runs it on every pull request; run it locally for a change that crosses packages |
 | `make helm-check` | Lints and renders the chart with `ci/minimal-values.yaml` and `ci/full-values.yaml` |
 | `make demo` | Compose Postgres 19 + pgvector, then the banking showcase |
 | `make demo-v2` | The banking showcase against an already configured test database ([runbook](docs/runbooks/banking-showcase.md)) |

@@ -9,12 +9,13 @@ rules below protect the path from evidence to a published release. Read
 
 ## Hard rules
 
-Each rule is also enforced somewhere that does not depend on an agent reading
-this file; the enforcement is named in brackets.
+Where a rule is also enforced by something that does not depend on an agent
+reading this file, the brackets name it. Claude Code deny rules match command
+text, so they stop the usual form of a command, not every spelling of it.
 
 - Do not push to the default branch; open a pull request. Every change to
-  approved behavior needs a person's review. [Branch rules, CODEOWNERS; Claude
-  Code deny rules]
+  approved behavior needs a person's review. [CODEOWNERS review; Claude Code
+  deny rules for the common forms of the push]
 - Do not weaken evidence, approval, workspace-isolation, or secret-redaction
   gates to make a test pass. A passing test behind a weakened gate proves
   nothing about the gate. [Review against `REVIEW.md`]
@@ -63,7 +64,8 @@ Test only the package you changed while you work.
 - `scripts/check.sh` runs what a pull request must pass, scoped to what changed
   since `origin/main`: gofmt, build, vet, golangci-lint, deadcode, every test
   that needs no database, the tests of changed packages that do, and
-  `make site` for docs. It takes a minute or two. CI runs the rest.
+  `make site` for docs. It takes a minute or two once the Go build cache and
+  the pinned lint tools are built. CI runs the rest.
 - Packages with no database: `go test -count=1 ./internal/<pkg>/...`
   (for example `internal/policy`, `internal/domain`, `internal/knowledge/...`,
   `internal/curator`). These take seconds.

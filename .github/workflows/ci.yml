@@ -108,8 +108,11 @@ jobs:
         run: |
           if [ "$EVENT" = pull_request ]; then
             CHECK_BASE=$(git merge-base HEAD "origin/$BASE_REF") scripts/check.sh
-          else
+          elif git cat-file -e "$BEFORE^{commit}" 2>/dev/null; then
             CHECK_BASE="$BEFORE" scripts/check.sh
+          else
+            # A new branch or a force-push: no base to diff against.
+            CHECK_ALL=1 scripts/check.sh
           fi
 
   secrets:

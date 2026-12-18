@@ -5,7 +5,7 @@
 # to what changed against the merge base with origin/main (committed,
 # uncommitted and untracked files), so a docs-only change does not compile Go:
 #
-#   Go, go.mod, migrations, schemas, testdata   gofmt, build, vet (also with
+#   Go trees, go.mod, lint and deadcode config  gofmt, build, vet (also with
 #                                               -tags sandbox), golangci-lint,
 #                                               deadcode, every package test that
 #                                               needs no database, and the tests
@@ -59,6 +59,11 @@ base=${CHECK_BASE:-}
 if [ -z "$base" ] && [ "${CHECK_ALL:-}" != 1 ]; then
 	base=$(git merge-base HEAD origin/main 2>/dev/null || true)
 fi
+if [ -n "$base" ] && [ "${CHECK_ALL:-}" != 1 ] && ! git rev-parse --verify -q "$base^{commit}" >/dev/null; then
+	# Checking nothing against an unknown base would look like a pass.
+	echo "check.sh: base revision '$base' does not exist here; fetch it or set CHECK_ALL=1" >&2
+	exit 1
+fi
 if [ -z "$base" ] || [ "${CHECK_ALL:-}" = 1 ]; then
 	changed=$(git ls-files)
 	scope="all files"
@@ -74,7 +79,9 @@ echo "check.sh: $scope"
 has() { grep -qE "$1" <<<"$changed"; }
 
 go_changed=0
-has '\.go$|^go\.(mod|sum)$|^migrations/|^schemas/|/testdata/|^examples/' && go_changed=1
+# Any file under a Go tree can be embedded or read by a test, and the root
+# files configure lint, deadcode and this script.
+has '\.go$|^go\.(mod|sum)$|^(cmd|internal|sdk|migrations|schemas|examples)/|^\.github/deadcode\.allow$|^\.golangci\.ya?ml$|^Makefile$|^scripts/check\.sh$' && go_changed=1
 docs_changed=0
 has '\.md$|^site/|^docs/' && docs_changed=1
 helm_changed=0
@@ -147,6 +154,10 @@ ensure_database() {
 	if [ -n "${AKF_TEST_ADMIN_DSN:-}" ]; then
 		return 0
 	fi
+	# internal/testutil falls back to the local socket in /var/run/postgresql.
+	if command -v pg_isready >/dev/null 2>&1 && pg_isready -q -h /var/run/postgresql 2>/dev/null; then
+		return 0
+	fi
 	if command -v docker >/dev/null 2>&1 && docker info >/dev/null 2>&1; then
 		echo "AKF_TEST_ADMIN_DSN is unset; starting the Compose database (make demo-postgres)"
 		make demo-postgres || return 1
@@ -181,8 +192,10 @@ go_tests() {
 	done < <(split_packages)
 
 	local rc=0
-	echo "--- ${#pure[@]} packages without a database"
-	go test -count=1 "${pure[@]}" || rc=1
+	if [ ${#pure[@]} -gt 0 ]; then
+		echo "--- ${#pure[@]} packages without a database"
+		go test -count=1 "${pure[@]}" || rc=1
+	fi
 	if [ ${#db[@]} -gt 0 ]; then
 		echo "--- changed packages that need PostgreSQL: ${db[*]}"
 		if ensure_database; then
@@ -221,7 +234,9 @@ fi
 # --- Summary -------------------------------------------------------------
 
 echo
-for s in "${skipped[@]}"; do echo "skipped: $s"; done
+if [ ${#skipped[@]} -gt 0 ]; then
+	for s in "${skipped[@]}"; do echo "skipped: $s"; done
+fi
 if [ ${#failures[@]} -gt 0 ]; then
 	echo "check.sh: ${#failures[@]} failed: ${failures[*]}" >&2
 	exit 1

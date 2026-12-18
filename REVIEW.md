@@ -56,8 +56,7 @@ through.
 
 ## How much review a change needs
 
-Branch rules require the code owner's review on every pull request. Within
-that, scale the effort to the risk:
+`CODEOWNERS` names a person for every path. Scale the review to the risk:
 
 - Documentation and copy with green checks: read the diff once.
 - Ordinary changes: one reviewer.

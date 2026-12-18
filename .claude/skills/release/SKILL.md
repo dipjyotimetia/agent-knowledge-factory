@@ -8,8 +8,8 @@ description: Prepare a tagged release of the factory (the v* tag, changelog, rel
 The goal is a release pull request that a person can tag from: a changelog
 entry, and the release checklist filled in with evidence that was actually
 produced. A person pushes the tag; `.github/workflows/release.yml` builds
-from it. Claude does not push tags or create GitHub releases (both are
-denied in `.claude/settings.json`), because a published tag cannot be taken
+from it. Claude does not push tags or create GitHub releases (the usual
+forms of both are denied in `.claude/settings.json`), because a published tag cannot be taken
 back from the people who pulled it.
 
 1. Read `docs/release-checklist.md`. It is the gate. Copy its unticked tables
