@@ -70,6 +70,48 @@ jobs:
       - name: test
         run: go test -race -count=1 -p 1 ./...
 
+  # scripts/check.sh is what agents and people run before a pull request.
+  # Running it here keeps it from drifting from CI; the jobs above remain the
+  # gate for everything it leaves out.
+  check-script:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    services:
+      postgres:
+        image: pgvector/pgvector:pg19
+        env:
+          POSTGRES_USER: akf
+          POSTGRES_PASSWORD: akf
+          POSTGRES_DB: akf
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U akf -d akf"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 20
+    env:
+      AKF_TEST_ADMIN_DSN: postgres://akf:akf@127.0.0.1:5432/akf?sslmode=disable
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: "1.27.5"
+          cache: true
+      - name: scripts/check.sh
+        env:
+          EVENT: ${{ github.event_name }}
+          BASE_REF: ${{ github.base_ref }}
+          BEFORE: ${{ github.event.before }}
+        run: |
+          if [ "$EVENT" = pull_request ]; then
+            CHECK_BASE=$(git merge-base HEAD "origin/$BASE_REF") scripts/check.sh
+          else
+            CHECK_BASE="$BEFORE" scripts/check.sh
+          fi
+
   secrets:
     runs-on: ubuntu-latest
     timeout-minutes: 10
