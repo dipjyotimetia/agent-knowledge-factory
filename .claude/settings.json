@@ -2,14 +2,44 @@
   "$schema": "https://json.schemastore.org/claude-code-settings.json",
   "permissions": {
     "deny": [
-      "Read(./.env)",
-      "Read(./.env.*)",
-      "Read(./bin/**)",
-      "Read(./dist/**)",
-      "Read(./demo-out/**)",
-      "Read(./coverage.out)",
-      "Read(./coverage.html)",
-      "Read(./vendor/**)"
+      "Read(.env)",
+      "Read(.env.*)",
+      "Read(!.env.example)",
+      "Read(/bin/**)",
+      "Read(/dist/**)",
+      "Read(/coverage.out)",
+      "Read(/coverage.html)",
+      "Read(/vendor/**)",
+      "Edit(/.claude/settings.json)",
+      "Edit(/.claude/hooks/**)",
+      "Edit(/scripts/check.sh)",
+      "Bash(git * --hard*)",
+      "Bash(git checkout -- *)",
+      "Bash(git checkout .)",
+      "Bash(git restore *)",
+      "Bash(git clean *)",
+      "Bash(git stash drop*)",
+      "Bash(git stash clear*)",
+      "Bash(git push * main)",
+      "Bash(git push *:main)",
+      "Bash(git push --force *)",
+      "Bash(git push -f *)",
+      "Bash(git push * --force)",
+      "Bash(git push * -f)",
+      "Bash(git push * main *)",
+      "Bash(git push *refs/heads/main*)",
+      "Bash(git push * +*)",
+      "Bash(git push --tags*)",
+      "Bash(git push * --tags*)",
+      "Bash(git push *refs/tags/*)",
+      "Bash(git push *--follow-tags*)",
+      "Bash(gh pr merge *)",
+      "Bash(gh api *pulls/*/merge*)",
+      "Bash(gh api *auto_merge*)",
+      "Bash(gh api graphql*ergePullRequest*)",
+      "Bash(gh api graphql*AutoMerge*)",
+      "Bash(gh release create *)",
+      "Bash(gh release delete *)"
     ]
   },
   "hooks": {
@@ -20,6 +50,17 @@
           {
             "type": "command",
             "command": "\"$CLAUDE_PROJECT_DIR\"/.claude/hooks/gofmt.sh"
+          }
+        ]
+      }
+    ],
+    "Stop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "\"$CLAUDE_PROJECT_DIR\"/.claude/hooks/on-stop.sh",
+            "timeout": 600
           }
         ]
       }

@@ -13,15 +13,16 @@ Thank you for helping. This file covers how to build, test and send a change. Th
 |---|---|
 | `make build` | Builds `factoryd`, `factory-worker` and `kfactory` into `bin/`, stamped with `git describe` (override with `VERSION=…`) |
 | `go test -count=1 ./internal/<pkg>/...` | Tests one package while you work |
+| `scripts/check.sh` | The pre-pull-request checks, scoped to what changed since `origin/main`: gofmt, build, vet, golangci-lint, deadcode, every test that needs no database, the tests of changed packages that do, and `make site`. A minute or two; `CHECK_ALL=1` checks everything |
 | `make test` | `go vet`, then the race-enabled suite with `-p 1` (the packages share one database) |
 | `make lint` | golangci-lint |
-| `make check` | Lint and the full suite. Run it before you open a pull request |
+| `make check` | Lint and the full race-enabled suite (about 12 minutes). CI runs it on every pull request; run it locally for a change that crosses packages |
 | `make helm-check` | Lints and renders the chart with `ci/minimal-values.yaml` and `ci/full-values.yaml` |
 | `make demo` | Compose Postgres 19 + pgvector, then the banking showcase |
 | `make demo-v2` | The banking showcase against an already configured test database ([runbook](docs/runbooks/banking-showcase.md)) |
 | `make site` | Tests the docs site generator and renders the site into `site/out`; it fails on a link to a missing file ([site/README.md](site/README.md)) |
 
-Packages that import `internal/testutil` need PostgreSQL and fail without it. Shortest path: `make demo-postgres` (or `make demo`). Against a Postgres you already run, set it up once as in the [local development runbook](docs/runbooks/local-development.md#database-for-tests):
+Packages whose tests link `internal/testutil`, and `cmd/factoryd`, need PostgreSQL and fail without it. Shortest path: `make demo-postgres` (or `make demo`). Against a Postgres you already run, set it up once as in the [local development runbook](docs/runbooks/local-development.md#database-for-tests):
 
 ```bash
 make db-init
@@ -34,6 +35,7 @@ Live Temporal tests skip unless `TEMPORAL_ADDRESS` is set.
 ## Pull requests
 
 - Branch from `main` and open a pull request. Nobody pushes to `main`.
+- Run `scripts/check.sh` before you open it. Reviews follow [REVIEW.md](REVIEW.md): what counts as Important here, and how findings are reported.
 - Keep a pull request to one concern, with a conventional commit title (`fix(publication): ...`, `docs: ...`).
 - CI runs lint, vet, the full suite, `deadcode`, gosec, gitleaks, govulncheck, the chart render and the live Temporal and showcase jobs. If you add or remove an exported function that only tests or an eval reach, update `.github/deadcode.allow` in the same change. Do not add `#nosec` or a gitleaks allow entry without saying why in the pull request.
 - Update the documentation that describes what you changed: the runbook, the [operations guide](docs/operations-guide.md) for variables and commands, [docs/README.md](docs/README.md) and [docs/codebase-map.md](docs/codebase-map.md) when you add a document or a directory, and the "Unreleased" section of [CHANGELOG.md](CHANGELOG.md) for anything an operator notices.

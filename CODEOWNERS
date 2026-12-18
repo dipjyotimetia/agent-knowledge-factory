@@ -1,3 +1,16 @@
 # Human review. The curator GitHub App must not be listed here: it opens
 # pull requests and must not be able to satisfy its own review.
 * @dipjyotimetia
+
+# Files that decide what passes: CI, agent guardrails, the pre-PR check and
+# the review guide. Listed on their own so they keep a human owner even if
+# the default line above changes.
+/.github/                @dipjyotimetia
+/.claude/                @dipjyotimetia
+/scripts/check.sh        @dipjyotimetia
+/REVIEW.md               @dipjyotimetia
+/AGENTS.md               @dipjyotimetia
+/CLAUDE.md               @dipjyotimetia
+/CODEOWNERS              @dipjyotimetia
+/go.mod                  @dipjyotimetia
+/.golangci.yml           @dipjyotimetia

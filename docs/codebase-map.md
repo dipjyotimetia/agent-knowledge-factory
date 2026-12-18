@@ -119,3 +119,5 @@ remove a package, update this file. A `*` marks a directory with its own
 | `site` | Separate Go module that renders the Markdown docs into the editorial GitHub Pages site (`make site`). |
 | `deployments` | Compose file, Dockerfile, Helm chart (`deployments/helm/akf`, with CI render values in `ci/` and a checked copy of the alert rules in `files/`), Prometheus alert rules (`deployments/monitoring`) and the kind end-to-end test (`deployments/kind`). |
 | `.github` | CI, security, sandbox, release and Pages workflows, the deadcode allowlist, and issue and pull request templates. |
+| `scripts` | `check.sh` (the pre-pull-request checks, scoped to what changed) and `db-init.sh` (`make db-init`). |
+| `.claude` | Claude Code project settings: deny rules, the gofmt and Stop hooks, the `verify` and `release` skills and the `reviewer` subagent. `REVIEW.md` at the root is the review guide it uses. |

@@ -35,6 +35,29 @@ make test
 
 If a process refuses the server with `AKF_DB_PREFLIGHT=1` because the major version is outside 17 to 19, start the Compose database instead: `make demo-postgres` (or `docker compose -f deployments/compose.yaml up -d postgres`). CI tests 17, 18 and 19 ([ADR 0027](../adr/0027-simpler-runtime-for-v0.1.md)).
 
+### Without Docker
+
+Ubuntu's own PostgreSQL is too old (the factory needs 17 to 19), and some
+hosts, such as cloud coding sandboxes, have no Docker daemon. Build PostgreSQL
+19 and pgvector from source; it takes a few minutes:
+
+```bash
+sudo apt-get install -y flex bison libssl-dev zlib1g-dev   # without flex the build fails quietly
+git clone --depth 1 --branch REL_19_0 https://github.com/postgres/postgres.git
+git clone --depth 1 --branch v0.8.7 https://github.com/pgvector/pgvector.git
+(cd postgres && ./configure --prefix=/opt/pg19 --without-icu --without-readline \
+  && make -j"$(nproc)" world-bin && sudo make install-world-bin)
+(cd pgvector && make PG_CONFIG=/opt/pg19/bin/pg_config && sudo make install PG_CONFIG=/opt/pg19/bin/pg_config)
+/opt/pg19/bin/initdb -D /tmp/pgdata -A trust -U postgres
+/opt/pg19/bin/pg_ctl -D /tmp/pgdata -l /tmp/pg.log -o "-p 5432 -k /tmp" start
+/opt/pg19/bin/createdb -h 127.0.0.1 -U postgres akf
+PGHOST=127.0.0.1 PGUSER=postgres make db-init
+export AKF_TEST_ADMIN_DSN='postgres://postgres@127.0.0.1:5432/akf?sslmode=disable'
+```
+
+`initdb` refuses to run as root; run it and `pg_ctl` as an unprivileged user
+(for example `sudo -u postgres`) that owns `/tmp/pgdata`.
+
 ## Compose
 
 ```bash
@@ -82,3 +105,33 @@ The production index command queues a held default-branch bootstrap. The local
 banking fixture runs entirely against its test forge when you run
 `go test ./internal/demo -run TestBanking`. See [publication and bootstrap](publication.md)
 for the GitHub-backed worker.
+
+## Working with Claude Code
+
+The repository's `.claude/settings.json` carries the project guardrails (deny
+rules and hooks), and `CLAUDE.md` says what they are. Trust that depends on your
+machine belongs in your own `~/.claude/settings.json`. A starting point for auto
+mode and the sandbox, to adapt:
+
+```json
+{
+  "autoMode": {
+    "environment": ["$defaults", "Source control: the agent-knowledge-factory repository on GitHub"],
+    "soft_deny": ["$defaults", "Pushing a v* tag or creating a GitHub release needs an explicit request"],
+    "hard_deny": ["$defaults", "Never modify github.com/dipjyotimetia/distributed-systems"]
+  },
+  "sandbox": {
+    "enabled": true,
+    "autoAllowBashIfSandboxed": false,
+    "allowUnsandboxedCommands": false
+  },
+  "permissions": {
+    "deny": ["Read(~/.ssh/**)"]
+  }
+}
+```
+
+Keep `"$defaults"` in each auto mode list, or your list replaces the built-in
+rules. Do not add test runners or `docker *` to `sandbox.excludedCommands`. The
+Stop hook runs `scripts/check.sh` only in cloud sessions; set
+`AKF_CLAUDE_STOP_CHECK=1` to run it locally too.
