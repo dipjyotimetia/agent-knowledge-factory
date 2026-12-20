@@ -111,11 +111,13 @@ type SectionHit struct {
 
 // Via is one path from a seed item to a neighbour: the seed, the section of
 // the seed the first edge was found in ("" when it came from frontmatter or a
-// claim) and the edge kind of each hop.
+// claim), the edge kind of each hop and the section of the neighbour the last
+// hop's link fragment points at ("" when it has none).
 type Via struct {
-	Seed        string
-	SeedSection string
-	Kinds       []string
+	Seed          string
+	SeedSection   string
+	Kinds         []string
+	TargetSection string
 }
 
 // Conflict is an open claim conflict that names an item. Only its identity and
@@ -238,6 +240,11 @@ const sectionConflictSQL = `
 // NeighbourPool bounds the sections one neighbours read returns.
 const NeighbourPool = 50
 
+// NeighbourPageSections is the number of leading sections a link without a
+// fragment brings of its target. It is the context assembler's per-item
+// bound, so a linked page can contribute what any item can and no more.
+const NeighbourPageSections = 2
+
 // neighbourFanout bounds the edges followed out of one item in one hop, so a
 // very common entity key cannot fan a read out without bound.
 const neighbourFanout = 64
@@ -264,21 +271,22 @@ var neighbourWalkSQL = `
 		SELECT ki.id, ki.uri FROM knowledge_items ki, scope
 		WHERE ki.workspace_id = $1 AND ki.git_sha = scope.sha AND ki.uri = ANY($14::text[])
 	), walk AS (
-		SELECT s.id, s.uri, s.uri AS seed, ''::text AS seed_section, ARRAY[]::text[] AS kinds, 0 AS depth, ARRAY[s.uri] AS path
+		SELECT s.id, s.uri, s.uri AS seed, ''::text AS seed_section, ARRAY[]::text[] AS kinds, 0 AS depth, ARRAY[s.uri] AS path,
+		       ''::text AS target_section
 		FROM seeds s
 		UNION ALL
 		SELECT ki.id, ki.uri, w.seed, CASE WHEN w.depth = 0 THEN x.section_id ELSE w.seed_section END,
-		       w.kinds || x.kind, w.depth + 1, w.path || ki.uri
+		       w.kinds || x.kind, w.depth + 1, w.path || ki.uri, x.target_section
 		FROM walk w
 		CROSS JOIN scope
 		CROSS JOIN LATERAL (
-			SELECT y.kind, y.uri, y.section_id FROM (
-				SELECT e.kind, e.target_uri AS uri, e.section_id, e.ordinal
+			SELECT y.kind, y.uri, y.section_id, y.target_section FROM (
+				SELECT e.kind, e.target_uri AS uri, e.section_id, e.target_section_id AS target_section, e.ordinal
 				FROM knowledge_edges e
 				WHERE e.workspace_id = $1 AND e.knowledge_item_id = w.id
 				  AND e.kind = ANY($17::text[]) AND e.kind NOT IN ('shares-entity', 'supersedes')
 				UNION ALL
-				SELECT 'shares-entity', o.uri, '', 10000
+				SELECT 'shares-entity', o.uri, '', '', 10000
 				FROM knowledge_edges e
 				CROSS JOIN LATERAL (
 					SELECT e2.knowledge_item_id FROM knowledge_edges e2
@@ -307,19 +315,34 @@ var neighbourWalkSQL = `
 		) ki
 		WHERE w.depth < $18::int
 	), nb AS (
-		SELECT w.uri, array_agg(w.seed ORDER BY w.seed, w.seed_section, w.kinds) AS seeds,
-		       array_agg(w.seed_section ORDER BY w.seed, w.seed_section, w.kinds) AS seed_sections,
-		       array_agg(array_to_string(w.kinds, ',') ORDER BY w.seed, w.seed_section, w.kinds) AS kinds
+		SELECT w.uri, array_agg(w.seed ORDER BY w.seed, w.seed_section, w.kinds, w.target_section) AS seeds,
+		       array_agg(w.seed_section ORDER BY w.seed, w.seed_section, w.kinds, w.target_section) AS seed_sections,
+		       array_agg(array_to_string(w.kinds, ',') ORDER BY w.seed, w.seed_section, w.kinds, w.target_section) AS kinds,
+		       array_agg(w.target_section ORDER BY w.seed, w.seed_section, w.kinds, w.target_section) AS targets,
+		       coalesce(array_agg(DISTINCT w.target_section) FILTER (WHERE w.target_section <> ''), ARRAY[]::text[]) AS pointed,
+		       max(CASE WHEN w.target_section <> '' THEN 0
+		                WHEN w.kinds[cardinality(w.kinds)] = 'shares-entity' THEN 1
+		                ELSE ` + strconv.Itoa(NeighbourPageSections) + ` END) AS lead
 		FROM walk w
 		WHERE w.depth >= 1 AND NOT (w.uri = ANY($14::text[]))
 		GROUP BY w.uri
 	)`
 
-// neighbourFilterSQL keeps the sections of neighbour items: the first section
-// of each, and any section that matches the query text.
+// neighbourFilterSQL keeps the sections of neighbour items that the paths to
+// them point at, and any section that matches the query text. What a path
+// points at depends on its last hop (nb.pointed and nb.lead):
+//
+//   - a link with a fragment that names a heading of the target: that
+//     heading's section;
+//   - a link without one: the target's leading NeighbourPageSections
+//     sections, because the link names the page, not its first section;
+//   - shares-entity: the first section, because two items making a claim
+//     about one entity is a looser relation than a link a reviewer wrote.
+//
+// An item reached by several paths gets the union.
 const neighbourFilterSQL = `
-	  AND ki.uri IN (SELECT uri FROM nb)
-	  AND (sec.ordinal = 0 OR sec.mdoc @@ m.tsq)`
+	  AND EXISTS (SELECT 1 FROM nb WHERE nb.uri = ki.uri
+	      AND (sec.ordinal < nb.lead OR sec.section_id = ANY(nb.pointed) OR sec.mdoc @@ m.tsq))`
 
 // sectionNeighbourSQL reads the neighbour sections through the one
 // visibility statement, with the same features as sectionPoolSQL and the
@@ -332,7 +355,7 @@ var sectionNeighbourSQL = neighbourWalkSQL + `
 	       (SELECT count(*) FROM unnest($13::text[]) AS t WHERE numnode(to_tsquery(get_current_ts_config(), t)) > 0 AND p.sdoc @@ to_tsquery(get_current_ts_config(), t))::int,
 	       ARRAY(SELECT (t.i - 1)::int FROM unnest($13::text[]) WITH ORDINALITY AS t(term, i)
 	             WHERE numnode(to_tsquery(get_current_ts_config(), t.term)) > 0 AND p.mdoc @@ to_tsquery(get_current_ts_config(), t.term) ORDER BY t.i),
-	       nb.seeds, nb.seed_sections, nb.kinds
+	       nb.seeds, nb.seed_sections, nb.kinds, nb.targets
 	FROM (
 		SELECT ki.uri, ki.title, ki.description, ki.git_sha, ki.path, ki.item_type, ki.trust_tier, ki.stale, ki.warnings, ki.metadata, ki.last_reviewed_at,
 		       sec.ordinal, sec.section_id, sec.heading_path, sec.body, sec.body_digest, sec.byte_start, sec.byte_end, sec.legacy, sec.fence,
@@ -430,14 +453,14 @@ func (s *Service) sectionPool(ctx context.Context, scope readScope, q SectionQue
 			dest := []any{&h.URI, &h.Title, &h.Description, &h.Revision, &h.Path, &h.ItemType, &h.TrustTier, &h.Stale, &warnings, &meta, &reviewed,
 				&h.Ordinal, &h.SectionID, &h.HeadingPath, &h.Text, &h.BodyDigest, &h.ByteStart, &h.ByteEnd, &h.Legacy, &h.Fence,
 				&h.Lex, &h.TitleSim, &h.Idents, &h.TermsTotal, &h.TermsMatched, &h.SectionMatched, &h.MatchedTerms}
-			var seeds, seedSections, hops []string
+			var seeds, seedSections, hops, targets []string
 			if neighbours {
-				dest = append(dest, &seeds, &seedSections, &hops)
+				dest = append(dest, &seeds, &seedSections, &hops, &targets)
 			}
 			if err := rows.Scan(dest...); err != nil {
 				return err
 			}
-			h.Via = viaPaths(seeds, seedSections, hops)
+			h.Via = viaPaths(seeds, seedSections, hops, targets)
 			if h.Revision != info.SHA {
 				return ErrRevisionChanged
 			}
@@ -576,19 +599,19 @@ func (s *Service) enter(ctx context.Context, tx pgx.Tx, scope readScope) (Releas
 
 // viaPaths rebuilds the paths of a neighbour from the parallel arrays the
 // statement aggregates, without repeats, in the statement's order.
-func viaPaths(seeds, seedSections, hops []string) []Via {
+func viaPaths(seeds, seedSections, hops, targets []string) []Via {
 	var out []Via
 	seen := map[string]bool{}
 	for i := range seeds {
-		if i >= len(seedSections) || i >= len(hops) {
+		if i >= len(seedSections) || i >= len(hops) || i >= len(targets) {
 			break
 		}
-		key := seeds[i] + "\n" + seedSections[i] + "\n" + hops[i]
+		key := seeds[i] + "\n" + seedSections[i] + "\n" + hops[i] + "\n" + targets[i]
 		if seen[key] || hops[i] == "" {
 			continue
 		}
 		seen[key] = true
-		out = append(out, Via{Seed: seeds[i], SeedSection: seedSections[i], Kinds: strings.Split(hops[i], ",")})
+		out = append(out, Via{Seed: seeds[i], SeedSection: seedSections[i], Kinds: strings.Split(hops[i], ","), TargetSection: targets[i]})
 	}
 	return out
 }
@@ -699,8 +722,8 @@ func insertEdges(ctx context.Context, tx pgx.Tx, workspace string, itemID any, e
 	}
 	batch := &pgx.Batch{}
 	for _, e := range edges {
-		batch.Queue(`INSERT INTO knowledge_edges (workspace_id, knowledge_item_id, ordinal, kind, target_uri, section_id, key_digest)
-			VALUES ($1, $2, $3, $4, $5, $6, $7)`, workspace, itemID, e.Ordinal, e.Kind, e.Target, e.SectionID, e.KeyDigest)
+		batch.Queue(`INSERT INTO knowledge_edges (workspace_id, knowledge_item_id, ordinal, kind, target_uri, section_id, target_section_id, key_digest)
+			VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`, workspace, itemID, e.Ordinal, e.Kind, e.Target, e.SectionID, e.TargetSection, e.KeyDigest)
 	}
 	results := tx.SendBatch(ctx, batch)
 	for range edges {

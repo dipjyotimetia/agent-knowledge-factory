@@ -37,6 +37,19 @@ import (
 // query that is a whole alias is an exact symbol.
 const RankingVersion = "kf34-sections-v2"
 
+// GraphVersion is the version of graph expansion (ADR 0024). It joins
+// Config.Digest only when expansion is on, so a ranking without it keeps its
+// digest, and a receipt bound to an earlier expansion is not reused for this
+// one.
+//
+// v1 (not written): a neighbour brought its first section and the sections
+// that match the query.
+//
+// v2: a link brings the section its fragment points at, or the target's
+// leading sections when it has none; shares-entity still brings the first
+// section; matching sections as before.
+const GraphVersion = "graph-v2"
+
 // Mode is how a query is ranked.
 type Mode string
 
@@ -281,10 +294,15 @@ func (c Config) Validate() error {
 // version. A gate receipt binds it, so a receipt does not carry over a change
 // of ranking.
 func (c Config) Digest() string {
+	graphVersion := ""
+	if !c.Graph.IsZero() {
+		graphVersion = GraphVersion
+	}
 	raw, err := json.Marshal(struct {
-		Version string `json:"version"`
+		Version      string `json:"version"`
+		GraphVersion string `json:"graph_version,omitempty"`
 		Config
-	}{RankingVersion, c})
+	}{RankingVersion, graphVersion, c})
 	if err != nil {
 		// Only a non-finite float fails to encode, and Validate refuses those.
 		// Hash the Go syntax instead so two invalid configurations never share

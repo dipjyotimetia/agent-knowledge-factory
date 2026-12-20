@@ -75,6 +75,12 @@ type Edge struct {
 	// SectionID is the section of the source item the edge was found in, or
 	// "" for an edge from frontmatter or a claim.
 	SectionID string
+	// TargetSection is the section of the target a link's fragment points
+	// at ("page.md#backoff"), resolved by sections.Anchor against the
+	// target's body in the same tree. It is "" for a link with no fragment,
+	// a fragment no heading of the target has, and every edge that is not a
+	// link. Expansion then reads the target's leading sections instead.
+	TargetSection string
 	// KeyDigest is the entity key of a shares-entity edge, "" otherwise. It
 	// is a digest of (domain, entity), never the text.
 	KeyDigest string
@@ -212,13 +218,15 @@ func Derive(bundle *okf.Bundle, loaded []*skills.Skill, opt Options) Graph {
 }
 
 // linkEdges are the link edges of n, in the order the links appear, one per
-// (kind, target). A link that is a URL, leaves the bundle, points at a path
+// (kind, target, target section): two links to different sections of one page
+// are two edges, two links to the same place are one. A link that is a URL, leaves the bundle, points at a path
 // that is not an item, or points at n itself writes no edge.
 func linkEdges(n *node, prefix string, byURI map[string]*node, sectionBytes int) []Edge {
 	if len(n.links) == 0 {
 		return nil
 	}
 	secs := sections.Split(n.body, sectionBytes)
+	targetSecs := map[string][]sections.Section{}
 	seen := map[string]bool{}
 	var out []Edge
 	for _, l := range n.links {
@@ -231,11 +239,21 @@ func linkEdges(n *node, prefix string, byURI map[string]*node, sectionBytes int)
 			continue
 		}
 		kind := classify(n.itemType, to.itemType)
-		if seen[kind+"\n"+target] {
+		pointed := ""
+		if _, frag, has := strings.Cut(l.Raw, "#"); has && frag != "" {
+			ts, ok := targetSecs[target]
+			if !ok {
+				ts = sections.Split(to.body, sectionBytes)
+				targetSecs[target] = ts
+			}
+			pointed, _ = sections.Anchor(to.body, ts, frag)
+		}
+		key := kind + "\n" + target + "\n" + pointed
+		if seen[key] {
 			continue
 		}
-		seen[kind+"\n"+target] = true
-		out = append(out, Edge{Kind: kind, Target: target, SectionID: sectionAt(secs, l.Start)})
+		seen[key] = true
+		out = append(out, Edge{Kind: kind, Target: target, SectionID: sectionAt(secs, l.Start), TargetSection: pointed})
 	}
 	return out
 }

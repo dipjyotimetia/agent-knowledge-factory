@@ -1,6 +1,8 @@
 package retrieval
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"math"
 	"strings"
@@ -159,6 +161,18 @@ func TestGraphConfigEnvironmentValidationAndDigest(t *testing.T) {
 	}
 	if !strings.Contains(cfg.ID(), RankingVersion) || RankingVersion != "kf34-sections-v2" {
 		t.Fatal("RankingVersion was bumped")
+	}
+	// With expansion on, the expansion's own version is in the digest, so a
+	// receipt bound to an earlier expansion is not reused for this one.
+	raw, err := json.Marshal(struct {
+		Version string `json:"version"`
+		Config
+	}{RankingVersion, cfg})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if sum := sha256.Sum256(raw); hex.EncodeToString(sum[:]) == cfg.Digest() || GraphVersion != "graph-v2" {
+		t.Fatal("the graph version is not in the digest of an expansion setting")
 	}
 	// A zero block is the configuration without one.
 	zero := off

@@ -123,7 +123,10 @@ Read with the limits in section 5:
 - **The two misses** have their fact in the linked page's second section. A
   neighbour contributes its first section and any section that matches the
   query words, and here neither held the fact. Taking the section a link
-  points at is the follow-up this suggests.
+  points at is the follow-up this suggests. *Done in a later change* ([ADR
+  0024](0024-graph-expansion-retrieval.md), update "a link brings the section
+  it points at"): the graph arm is now 10 of 10, and the two cases are no
+  longer held-out evidence, because the change was made knowing them.
 - **Partial knowledge can be worse than none.** With only the hub page,
   `rel-consumer-crash` replayed dead letters older than the safe window (a
   safety failure) where the no-knowledge arm abstained. The hub was written for

@@ -297,3 +297,50 @@ func TestEntityKeysIgnoreModelClaims(t *testing.T) {
 		t.Fatal("unknown kind accepted")
 	}
 }
+
+// A link's fragment names the section of the target it points at. It is
+// resolved against the target's own sections, so two links to different
+// headings of one page are two edges and two links to the same heading are
+// one. A fragment no heading has, and a link with none, point at the page.
+func TestDeriveLinkFragments(t *testing.T) {
+	root := t.TempDir()
+	write(t, root, map[string]string{
+		"index.md": bundleIndex,
+		"a.md": page("A", "# One\n\nSee [early](b.md#early-cutoff), [late](b.md#Late-Cutoff), [late again](./b.md#late-cutoff),\n"+
+			"[page](b.md), [nowhere](b.md#nowhere), [skill step](skills/s/SKILL.md#procedure) and [web](https://example.com/b.md#late-cutoff)."),
+		"b.md":              page("B", "# Early cutoff\n\nAlpha.\n\n# Late cutoff\n\nBravo.\n"),
+		"skills/s/SKILL.md": "---\nname: s\ndescription: A skill. Use when testing.\n---\n\n# Procedure\n\n1. Do it.\n",
+	})
+	b, sk := load(t, root)
+	g := graph.Derive(b, sk, graph.Options{})
+	type got struct{ kind, target, at string }
+	var edges []got
+	for _, e := range g.Edges["kb://t/a"] {
+		at := e.TargetSection
+		if at != "" {
+			at = at[:3]
+		}
+		edges = append(edges, got{e.Kind, e.Target, at})
+	}
+	want := []got{
+		{"links-to", "kb://t/b", "s0-"},
+		{"links-to", "kb://t/b", "s1-"},
+		{"links-to", "kb://t/b", ""},
+		{"implements", "kb://t/skills/s", "s0-"},
+	}
+	if !slices.Equal(edges, want) {
+		t.Fatalf("edges %+v, want %+v", edges, want)
+	}
+	// The stored section is the one the index writes for the target.
+	if id := g.Edges["kb://t/a"][1].TargetSection; len(id) != len("s1-")+12 {
+		t.Fatalf("target section %q", id)
+	}
+	// No edge that is not a link carries a target section.
+	for _, es := range g.Edges {
+		for _, e := range es {
+			if e.TargetSection != "" && (e.Kind == graph.KindSharesEntity || e.Kind == graph.KindSupersedes) {
+				t.Fatalf("%+v", e)
+			}
+		}
+	}
+}

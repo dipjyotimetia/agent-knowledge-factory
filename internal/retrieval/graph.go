@@ -96,19 +96,32 @@ func (e Engine) expand(ctx context.Context, src Source, a *assembler, r ranking,
 	slices.SortStableFunc(list, func(x, y related) int {
 		return compareSections(section{hit: x.hit, score: x.score}, section{hit: y.hit, score: y.score})
 	})
-	// The best section of each neighbour first, then the rest, as for
-	// matches.
-	var first, rest []related
-	seen := map[string]bool{}
-	for _, n := range list {
-		if seen[n.hit.URI] {
-			rest = append(rest, n)
-			continue
+	// One section of each neighbour first, then the rest, as for matches.
+	// A neighbour's first is the section a link to it points at, when one
+	// does, so a link to "page.md#backoff" brings that section before the
+	// page's opening; otherwise it is its best-scored section. Neighbours
+	// keep the order of their best score.
+	head := map[string]int{}
+	var neighbours []string
+	for i, n := range list {
+		at, ok := head[n.hit.URI]
+		if !ok {
+			neighbours = append(neighbours, n.hit.URI)
+			head[n.hit.URI] = i
+		} else if pointed(n.hit) && !pointed(list[at].hit) {
+			head[n.hit.URI] = i
 		}
-		seen[n.hit.URI] = true
-		first = append(first, n)
 	}
-	list = append(first, rest...)
+	first := make([]related, 0, len(list))
+	for _, uri := range neighbours {
+		first = append(first, list[head[uri]])
+	}
+	for i, n := range list {
+		if head[n.hit.URI] != i {
+			first = append(first, n)
+		}
+	}
+	list = first
 	order := make([]string, 0, len(list))
 	for _, n := range list {
 		order = append(order, n.hit.URI)
@@ -131,4 +144,15 @@ func (e Engine) expand(ctx context.Context, src Source, a *assembler, r ranking,
 func (a *assembler) warn(w string) {
 	a.base = appendUnique(a.base, w)
 	a.bundle.Warnings = appendUnique(a.bundle.Warnings, w)
+}
+
+// pointed reports whether a path to h's item has a link fragment that names
+// h's section.
+func pointed(h index.SectionHit) bool {
+	for _, v := range h.Via {
+		if v.TargetSection != "" && v.TargetSection == h.SectionID {
+			return true
+		}
+	}
+	return false
 }

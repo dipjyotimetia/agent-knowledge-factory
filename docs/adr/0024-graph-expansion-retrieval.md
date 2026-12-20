@@ -449,6 +449,60 @@ Expansion stays off by default. The cases were written with the fixtures, and
 criterion 3 above is unchanged. An operator can now run the same comparison on
 their own cases with `kfactory eval ablate` before turning it on.
 
+## Update (2026-12-20): a link brings the section it points at
+
+The refinement suggested above is made. What a neighbour contributes now
+depends on the last hop of the path that reached it, not only on the query:
+
+| Last hop | Sections of the neighbour read |
+|---|---|
+| A link with a fragment (`page.md#backoff`) that names a heading of the target | That heading's section |
+| A link with no fragment, or one that names no heading | The target's first `NeighbourPageSections = 2` sections, because the link names the page, not its first section. 2 is the assembler's per-item bound, so a linked page brings what any item can and no more |
+| `shares-entity` | The first section, as before: two items making a claim about one entity is a looser relation than a link a reviewer wrote |
+
+In every case a section that matches the query is also read, as before. An item
+reached by several paths gets the union. In the bundle, the section a fragment
+points at is that neighbour's first, ahead of a better-scored section of the
+same page. `MaxRelated`, `maxPerItem`, the section limit and the token budget
+are unchanged, and neighbours still come after every match.
+
+- **Where the fragment is resolved.** At index time, by
+  `sections.Anchor` against the target's body in the same tree, and stored as
+  `knowledge_edges.target_section_id` (baseline schema, which is still editable
+  before `v0.1.0`). A heading's anchor is its GitHub-style slug
+  (`sections.Slug`), with `-1`, `-2` for repeated headings, compared without
+  regard to case after percent-decoding. Inline Markdown in a heading is not
+  rendered first, so a heading with a link or emphasis may not resolve. A
+  fragment that does not resolve stores nothing and the link reads as a link
+  to the page. Two links to different headings of one page are two edges.
+- **Visibility is unchanged.** The section filter runs inside the same
+  visibility statement as before. An item that is not served is not a
+  neighbour, whatever section a link names (`TestNeighboursHideWhatEveryReadHides`
+  now includes a fragment link).
+- **Ranking identity.** `Config.Digest` gains `graph_version` (`graph-v2`) when
+  expansion is on, so a receipt bound to the first version of expansion is not
+  reused for this one. With expansion off the digest and every bundle are
+  unchanged (`TestGraphOffIsByteIdentical`). `RankingVersion` is not bumped.
+
+**Result, PostgreSQL 16, same machine, before and after the change.**
+
+| Measure | Before | After |
+|---|---|---|
+| Relational execution cases, graph arm (mechanism check) | 8 of 10 (4 of 5 held-out) | 10 of 10 (5 of 5 held-out) |
+| Shipped execution cases, graph arm | 16 of 16, context differed in 3, none moved | 16 of 16, context differed in 3, none moved |
+| Retrieval benchmark held-out, expansion on: recall@5 / critical recall@5 / MRR | 0.887 / 0.861 / 0.900 | 0.887 / 0.861 / 0.900 |
+| Retrieval benchmark held-out, expansion on: bundle precision proxy (off: 0.760) | 0.501 | 0.479 |
+| Retrieval benchmark all, expansion on: bundle precision proxy (off: 0.753) | 0.536 | 0.516 |
+
+Read with care. The two relational cases that moved are the two misses named
+above: the change was designed knowing which cases missed and why, so they are
+no longer held-out evidence for it, and the relational cases cannot regress by
+construction (ADR 0029). The retrieval benchmark labels relevance per item, so
+a second section of a relevant page adds no recall, and a second section of an
+unrelated page lowers the precision proxy: the change costs about two points
+of a measure expansion already fails. **Expansion stays off by default**, and
+criterion 3 is still not met.
+
 ## Alternatives considered
 
 | Alternative | Why not |
