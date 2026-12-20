@@ -369,6 +369,10 @@ var (
 	ErrRateLimited    = errors.New("model provider rate limited")
 	ErrUnavailable    = errors.New("model provider unavailable")
 	ErrReplayMismatch = errors.New("curator replay does not match the ledger")
+	// ErrModelRefusal is a reply the model declined to give (stop reason
+	// refusal). An adapter returns it; callers test for it here, without
+	// importing the adapter.
+	ErrModelRefusal = errors.New("model declined the request")
 )
 
 func normSpace(s string) string { return strings.Join(strings.Fields(s), " ") }

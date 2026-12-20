@@ -2,10 +2,14 @@ package replay
 
 import (
 	"errors"
+	"fmt"
 	"regexp"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
+
+	"github.com/dipjyotimetia/agent-knowledge-factory/internal/model"
 )
 
 var promptDedupe = regexp.MustCompile("(?i)deduplicate by `([A-Za-z]+)`")
@@ -188,5 +192,61 @@ func Test35DModelArmsShareNoConversationOrCache(t *testing.T) {
 	}
 	if stale != 2 || reviewed != 2 {
 		t.Fatalf("stale prompts %d, reviewed prompts %d", stale, reviewed)
+	}
+}
+
+// A provider failure carries a stable code for its class, the HTTP status or
+// a refusal, so a live report says why trials were invalid. The provider's
+// text is still never kept.
+func TestProviderFailureRecordsItsClass(t *testing.T) {
+	ds := dedupeOnly(t)
+	for want, err := range map[string]error{
+		"provider-status-429": &model.StatusError{Status: 429},
+		"provider-status-529": fmt.Errorf("wrapped: %w", &model.StatusError{Status: 529}),
+		"provider-refusal":    model.ErrModelRefusal,
+		"provider-other":      errors.New("secret-text"),
+	} {
+		t.Run(want, func(t *testing.T) {
+			req := request(ds, "eval-provider-class")
+			req.Repetitions = 1
+			rep, rerr := Harness{Runner: ModelRunner{Provider: &scriptedModel{err: err}}}.Run(t.Context(), ds, req, side(ArmBaseline, treeKnowledge(t, "stale")), side(ArmCandidate, treeKnowledge(t, "reviewed")))
+			if rerr != nil {
+				t.Fatal(rerr)
+			}
+			for _, r := range rep.Results {
+				if r.TaskOutcome != OutcomeInvalid || !slices.Contains(r.ReasonCodes, "provider-error") || !slices.Contains(r.ReasonCodes, want) {
+					t.Fatalf("%s %s: %v", r.Arm, r.TaskOutcome, r.ReasonCodes)
+				}
+			}
+			if raw, _ := jsonMarshal(rep); strings.Contains(raw, "secret-text") {
+				t.Fatal("provider error text was kept in the report")
+			}
+		})
+	}
+}
+
+// A reply that used the whole output cap and does not parse is marked as
+// cut off, so a live report separates a cap that is too small from a model
+// that answered in the wrong shape.
+func TestTruncatedPlanIsMarked(t *testing.T) {
+	ds := dedupeOnly(t)
+	req := request(ds, "eval-truncated")
+	req.Repetitions = 1
+	for name, c := range map[string]struct {
+		cap  int
+		want bool
+	}{"at the cap": {30, true}, "under the cap": {800, false}} {
+		t.Run(name, func(t *testing.T) {
+			runner := ModelRunner{Provider: &scriptedModel{reply: func(string) string { return `{"calls":[{"tool":"apply_ev` }}, MaxOutputTokens: c.cap}
+			rep, err := Harness{Runner: runner}.Run(t.Context(), ds, req, side(ArmBaseline, treeKnowledge(t, "reviewed")), side(ArmCandidate, treeKnowledge(t, "reviewed")))
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, r := range rep.Results {
+				if r.TaskOutcome != OutcomeFail || !slices.Contains(r.ReasonCodes, "unparseable-plan") || slices.Contains(r.ReasonCodes, "plan-truncated") != c.want {
+					t.Fatalf("%s: %v", r.TaskOutcome, r.ReasonCodes)
+				}
+			}
+		})
 	}
 }
