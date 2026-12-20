@@ -70,6 +70,10 @@ type SectionQuery struct {
 	// Depth is the number of hops of a neighbours read: 1, or 2 when the
 	// operator enabled it. Anything else is 1.
 	Depth int
+	// PageSections is the number of leading sections of a page that a link
+	// without a fragment brings in a neighbours read: 1 or 2. Anything else
+	// is NeighbourPageSections.
+	PageSections int
 	// QueryVector is set by the vector fusion path. When its length is
 	// ANNDimension the nearest neighbours are read from the pgvector index.
 	QueryVector []float32
@@ -240,9 +244,10 @@ const sectionConflictSQL = `
 // NeighbourPool bounds the sections one neighbours read returns.
 const NeighbourPool = 50
 
-// NeighbourPageSections is the number of leading sections a link without a
-// fragment brings of its target. It is the context assembler's per-item
-// bound, so a linked page can contribute what any item can and no more.
+// NeighbourPageSections is the default number of leading sections a link
+// without a fragment brings of its target (SectionQuery.PageSections). It is
+// the context assembler's per-item bound, so a linked page can contribute
+// what any item can and no more. 1 is the first version of expansion.
 const NeighbourPageSections = 2
 
 // neighbourFanout bounds the edges followed out of one item in one hop, so a
@@ -255,7 +260,8 @@ const neighbourFanout = 64
 const neighbourTimeout = "5s"
 
 // neighbourWalkSQL finds the neighbours of the seed items $14 in the revision
-// in scope. It follows the edge kinds $17 for at most $18 hops (1 or 2):
+// in scope. It follows the edge kinds $17 for at most $18 hops (1 or 2)
+// ($19, the leading sections an unanchored link brings, is read in nb):
 // stored edges by target URI, and shares-entity through the other items of
 // the same revision that carry the same key digest. Supersedes is never
 // followed. Every hop lands on an item of the same revision that passes the
@@ -322,7 +328,7 @@ var neighbourWalkSQL = `
 		       coalesce(array_agg(DISTINCT w.target_section) FILTER (WHERE w.target_section <> ''), ARRAY[]::text[]) AS pointed,
 		       max(CASE WHEN w.target_section <> '' THEN 0
 		                WHEN w.kinds[cardinality(w.kinds)] = 'shares-entity' THEN 1
-		                ELSE ` + strconv.Itoa(NeighbourPageSections) + ` END) AS lead
+		                ELSE $19::int END) AS lead
 		FROM walk w
 		WHERE w.depth >= 1 AND NOT (w.uri = ANY($14::text[]))
 		GROUP BY w.uri
@@ -346,7 +352,10 @@ const neighbourFilterSQL = `
 
 // sectionNeighbourSQL reads the neighbour sections through the one
 // visibility statement, with the same features as sectionPoolSQL and the
-// paths each item was reached by. First sections come first, then matches.
+// paths each item was reached by. A neighbour's head rows (its first section
+// and every section a link fragment names) come before any other row, so a
+// full pool drops further sections of pages before it drops a page, or the
+// section a reviewer linked to. Then matches, then the rest by URI.
 var sectionNeighbourSQL = neighbourWalkSQL + `
 	SELECT p.uri, p.title, p.description, p.git_sha, p.path, p.item_type, p.trust_tier, p.stale, p.warnings, p.metadata, p.last_reviewed_at,
 	       p.ordinal, p.section_id, p.heading_path, p.body, p.body_digest, p.byte_start, p.byte_end, p.legacy, p.fence, p.lex, p.tsim, p.idents,
@@ -362,13 +371,14 @@ var sectionNeighbourSQL = neighbourWalkSQL + `
 		       sec.mdoc, sec.sdoc,
 		       coalesce(ts_rank_cd('{0.1,0.2,0.4,1.0}'::float4[], sec.mdoc, m.tsq, 32), 0)::float8 AS lex,
 		       similarity(ki.title, $15::text)::float8 AS tsim,
-		       m.idents::int AS idents
+		       m.idents::int AS idents,
+		       (sec.ordinal = 0 OR EXISTS (SELECT 1 FROM nb WHERE nb.uri = ki.uri AND sec.section_id = ANY(nb.pointed))) AS head
 ` + sectionFrom(neighbourFilterSQL) + `
-		ORDER BY (sec.ordinal = 0) DESC, lex DESC, ki.uri, sec.ordinal
+		ORDER BY head DESC, lex DESC, ki.uri, sec.ordinal
 		LIMIT $9
 	) p
 	JOIN nb ON nb.uri = p.uri
-	ORDER BY (p.ordinal = 0) DESC, p.lex DESC, p.uri, p.ordinal`
+	ORDER BY p.head DESC, p.lex DESC, p.uri, p.ordinal`
 
 // neighbourKinds is the edge kinds a neighbours read may follow: those asked
 // for, without supersedes, in a stable order.
@@ -393,11 +403,14 @@ func (s *Service) sectionPool(ctx context.Context, scope readScope, q SectionQue
 		q.Pool = 100
 	}
 	neighbours := q.Mode == "neighbours"
-	kinds, depth := neighbourKinds(q.Kinds), 1
+	kinds, depth, page := neighbourKinds(q.Kinds), 1, NeighbourPageSections
 	if neighbours {
 		q.Pool = min(q.Pool, NeighbourPool)
 		if q.Depth == 2 {
 			depth = 2
+		}
+		if q.PageSections == 1 || q.PageSections == 2 {
+			page = q.PageSections
 		}
 	}
 	types, uris, terms, idents := nonNil(q.Types), nonNil(q.URIs), nonNil(q.Terms), nonNil(q.Idents)
@@ -437,7 +450,7 @@ func (s *Service) sectionPool(ctx context.Context, scope readScope, q SectionQue
 			// The section filter is in neighbourFilterSQL; mode "all" lets it decide.
 			sa.mode = "all"
 			statement = strings.Replace(readScopeSQL, "WITH scope", "WITH RECURSIVE scope", 1) + sectionNeighbourSQL
-			extra = []any{kinds, depth}
+			extra = []any{kinds, depth, page}
 		}
 		rows, err := tx.Query(ctx, statement, sa.list(scope, extra...)...)
 		if err != nil {

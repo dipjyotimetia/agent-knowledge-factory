@@ -2,6 +2,7 @@ package retrieval_test
 
 import (
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/index"
@@ -152,5 +153,102 @@ func TestContextExpansionBringsTheLinkedSection(t *testing.T) {
 	}
 	if len(seen) != 1 {
 		t.Fatalf("max_related 1 took %v", seen)
+	}
+}
+
+func neighbourHeadings(t *testing.T, r *rig, q index.SectionQuery) map[string][]string {
+	t.Helper()
+	pool, err := r.reader(retrieval.DefaultConfig()).Published().SectionPool(t.Context(), r.ws, "", q)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := map[string][]string{}
+	for _, h := range pool.Hits {
+		got[h.URI] = append(got[h.URI], h.HeadingPath)
+	}
+	for uri := range got {
+		slices.Sort(got[uri])
+	}
+	return got
+}
+
+func hubQuery(depth, page int) index.SectionQuery {
+	return index.SectionQuery{Text: "settlement hub", Tsquery: "settlement | hub", Terms: []string{"settlement", "hub"},
+		Mode: "neighbours", URIs: []string{"kb://t/hub"}, Kinds: graph.Kinds, Depth: depth, PageSections: page}
+}
+
+// At depth 2 each item gets what the last hop into it points at: the
+// intermediate page the section its fragment names, the page it links to
+// without one its leading sections. A page reached both ways gets the union.
+// PageSections 1 is the first version: a link without a fragment brings only
+// the first section.
+func TestNeighboursPointAtDepthTwoAndUnion(t *testing.T) {
+	r := newRig(t)
+	three := func(title, a, b, c string) string {
+		return page(title, owned, "# "+a+"\n\nAlpha "+a+" words.\n\n# "+b+"\n\nBravo "+b+" words.\n\n# "+c+"\n\nCharlie "+c+" words.\n")
+	}
+	r.install(map[string]string{
+		"hub.md": page("Settlement hub", owned, "# Hub\n\nThe settlement hub. Read [mid](mid.md#step) and [both](both.md#third), "+
+			"and the [whole of both](both.md).\n"),
+		"mid.md":  page("Mid", owned, "# Lead\n\nAlpha lead words.\n\n# Step\n\nThe step reads [leaf](leaf.md).\n\n# Tail\n\nCharlie tail words.\n"),
+		"leaf.md": three("Leaf", "One", "Two", "Three"),
+		"both.md": three("Both", "First", "Second", "Third"),
+	})
+	got := neighbourHeadings(t, r, hubQuery(2, 0))
+	want := map[string][]string{
+		"kb://t/mid":  {"Step"},
+		"kb://t/leaf": {"One", "Two"},
+		"kb://t/both": {"First", "Second", "Third"},
+	}
+	for uri, w := range want {
+		if !slices.Equal(got[uri], w) {
+			t.Fatalf("%s: %v, want %v (all %v)", uri, got[uri], w, got)
+		}
+	}
+	if len(got) != len(want) {
+		t.Fatalf("neighbours %v", got)
+	}
+	one := neighbourHeadings(t, r, hubQuery(2, 1))
+	if !slices.Equal(one["kb://t/leaf"], []string{"One"}) || !slices.Equal(one["kb://t/both"], []string{"First", "Third"}) ||
+		!slices.Equal(one["kb://t/mid"], []string{"Step"}) {
+		t.Fatalf("page sections 1: %v", one)
+	}
+}
+
+// When the 50-row pool is full, a neighbour's head rows (its first section
+// and the section a fragment names) are kept before any page's further
+// sections, so the section a reviewer linked to is not the first dropped.
+func TestNeighbourPoolKeepsLinkedSectionsWhenFull(t *testing.T) {
+	r := newRig(t)
+	files := map[string]string{
+		"zz.md": page("Zz", owned, "# A\n\nAlpha words.\n\n# B\n\nBravo words.\n\n# C\n\nCharlie words.\n\n# Deep\n\nThe deep words.\n"),
+	}
+	var hub strings.Builder
+	hub.WriteString("# Hub\n\nThe settlement hub links [deep](zz.md#deep)")
+	for i := range 30 {
+		name := string(rune('a'+i/10)) + string(rune('a'+i%10))
+		files[name+".md"] = page("Page "+name, owned, "# One\n\nAlpha one.\n\n# Two\n\nBravo two.\n")
+		hub.WriteString(", [" + name + "](" + name + ".md)")
+	}
+	files["hub.md"] = page("Settlement hub", owned, hub.String()+".\n")
+	r.install(files)
+	pool, err := r.reader(retrieval.DefaultConfig()).Published().SectionPool(t.Context(), r.ws, "", hubQuery(1, 0))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !pool.Saturated {
+		t.Fatalf("pool not full: %d rows", len(pool.Hits))
+	}
+	found := false
+	for _, h := range pool.Hits {
+		if h.URI == "kb://t/zz" {
+			if h.HeadingPath != "Deep" {
+				t.Fatalf("zz brought %q", h.HeadingPath)
+			}
+			found = true
+		}
+	}
+	if !found {
+		t.Fatal("the linked section was dropped from a full pool")
 	}
 }

@@ -246,7 +246,12 @@ func TestAnchor(t *testing.T) {
 			t.Errorf("Anchor(%q) = %q %v, want %q", frag, got, ok, want)
 		}
 	}
-	if Slug("Hello, World! v2") != "hello-world-v2" {
-		t.Fatal(Slug("Hello, World! v2"))
+	if Slug("Hello, World! v2") != "hello-world-v2" || Slug("Café x²") != "café-x²" || Slug("कि") != "कि" {
+		t.Fatal(Slug("Hello, World! v2"), Slug("Café x²"), Slug("कि"))
+	}
+	// A heading with nothing beneath it does not resolve to its sibling.
+	sib := "# Empty\n\n# Next\n\nText.\n"
+	if id, ok := Anchor(sib, Split(sib, 0), "empty"); ok {
+		t.Fatalf("empty heading resolved to %q", id)
 	}
 }

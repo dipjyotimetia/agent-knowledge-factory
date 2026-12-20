@@ -335,13 +335,17 @@ func (s *Service) loadDocs(root string) ([]Document, error) {
 
 // withEdges attaches the knowledge edges of the tree to its documents. Edges
 // over graph.MaxEdgesPerItem are dropped by the derivation and reported here
-// as an index warning with their count, never their targets.
+// as an index warning with their count, never their targets, and so are links
+// whose fragment names no heading of the page they link to.
 func (s *Service) withEdges(bundle *okf.Bundle, loaded []*skills.Skill, docs []Document) []Document {
 	g := graph.Derive(bundle, loaded, graph.Options{SectionBytes: s.SectionBytes, Lifecycle: s.Lifecycle, DataAccess: s.policy()})
 	for i := range docs {
 		docs[i].Edges = g.Edges[docs[i].URI]
 		if n := g.Dropped[docs[i].URI]; n > 0 {
 			slog.Warn("index: knowledge edges over the per-item limit were dropped", "uri", docs[i].URI, "dropped", n, "limit", graph.MaxEdgesPerItem)
+		}
+		if n := g.Unresolved[docs[i].URI]; n > 0 {
+			slog.Warn("index: link fragments name no heading of their target and read as links to the page", "uri", docs[i].URI, "links", n)
 		}
 	}
 	return docs

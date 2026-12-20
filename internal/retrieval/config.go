@@ -46,8 +46,11 @@ const RankingVersion = "kf34-sections-v2"
 // that match the query.
 //
 // v2: a link brings the section its fragment points at, or the target's
-// leading sections when it has none; shares-entity still brings the first
-// section; matching sections as before.
+// leading PageSections sections when it has none (default
+// index.NeighbourPageSections); shares-entity still brings the first section;
+// matching sections as before. A change to that default must change this
+// version, because a zero PageSections is not in the digest
+// (TestGraphVersionPinsTheDefaults).
 const GraphVersion = "graph-v2"
 
 // Mode is how a query is ranked.
@@ -174,12 +177,17 @@ type GraphConfig struct {
 	// MaxRelated bounds the related items one bundle takes, 0..8. Zero is
 	// no bound beyond the bundle's own (maxContextSections).
 	MaxRelated int `json:"max_related,omitempty"`
+	// PageSections is the number of leading sections of a page that a link
+	// without a fragment brings: 1 (the first version of expansion) or 2.
+	// Zero is the default, index.NeighbourPageSections (2). A link with a
+	// fragment brings the section it names whatever this is.
+	PageSections int `json:"page_sections,omitempty"`
 }
 
 // IsZero reports whether expansion is off. It is what keeps the block out of
 // Config.Digest.
 func (g GraphConfig) IsZero() bool {
-	return g.Weight == 0 && g.Depth == 0 && len(g.Kinds) == 0 && g.MaxRelated == 0
+	return g.Weight == 0 && g.Depth == 0 && len(g.Kinds) == 0 && g.MaxRelated == 0 && g.PageSections == 0
 }
 
 // DefaultGraphKinds are the kind weights used when Kinds is empty. They were
@@ -229,6 +237,9 @@ func (g GraphConfig) validate(mode Mode) error {
 	}
 	if g.MaxRelated < 0 || g.MaxRelated > maxContextSections {
 		return fmt.Errorf("graph max related must be 0..%d", maxContextSections)
+	}
+	if g.PageSections < 0 || g.PageSections > maxPerItem {
+		return fmt.Errorf("graph page sections must be 1..%d", maxPerItem)
 	}
 	return nil
 }
@@ -399,7 +410,7 @@ func graphFromEnv(getenv func(string) string, g *GraphConfig) error {
 	for _, v := range []struct {
 		name string
 		dst  *int
-	}{{"SEARCH_GRAPH_DEPTH", &g.Depth}, {"SEARCH_GRAPH_MAX_RELATED", &g.MaxRelated}} {
+	}{{"SEARCH_GRAPH_DEPTH", &g.Depth}, {"SEARCH_GRAPH_MAX_RELATED", &g.MaxRelated}, {"SEARCH_GRAPH_PAGE_SECTIONS", &g.PageSections}} {
 		if raw := strings.TrimSpace(getenv(v.name)); raw != "" {
 			n, err := strconv.Atoi(raw)
 			if err != nil {

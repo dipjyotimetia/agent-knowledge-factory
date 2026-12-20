@@ -160,7 +160,8 @@ Add a section-pool mode `"neighbours"` to `index.SectionQuery`, beside
    snapshot.
 5. The read returns at most `NeighbourPool = 50` sections: the first section of
    each neighbour, plus sections that match the query text in that neighbour,
-   scored with the same `lexicalScore`.
+   scored with the same `lexicalScore`. (Superseded: see the update "a link
+   brings the section it points at" below.)
 
 ### 4. Assembly: neighbours compete for the budget, they never replace matches
 
@@ -457,34 +458,46 @@ depends on the last hop of the path that reached it, not only on the query:
 | Last hop | Sections of the neighbour read |
 |---|---|
 | A link with a fragment (`page.md#backoff`) that names a heading of the target | That heading's section |
-| A link with no fragment, or one that names no heading | The target's first `NeighbourPageSections = 2` sections, because the link names the page, not its first section. 2 is the assembler's per-item bound, so a linked page brings what any item can and no more |
+| A link with no fragment, or one that names no heading | The target's first `PageSections` sections: 2 by default (`index.NeighbourPageSections`), because the link names the page, not its first section. 2 is the assembler's per-item bound, so a linked page brings what any item can and no more. `SEARCH_GRAPH_PAGE_SECTIONS=1` keeps the first version's single section |
 | `shares-entity` | The first section, as before: two items making a claim about one entity is a looser relation than a link a reviewer wrote |
 
 In every case a section that matches the query is also read, as before. An item
 reached by several paths gets the union. In the bundle, the section a fragment
 points at is that neighbour's first, ahead of a better-scored section of the
-same page. `MaxRelated`, `maxPerItem`, the section limit and the token budget
-are unchanged, and neighbours still come after every match.
+same page, and its citation names the path that pointed at it. `MaxRelated`,
+`maxPerItem`, the section limit and the token budget are unchanged, and
+neighbours still come after every match. When the 50-row read is full, every
+neighbour's head rows (its first section and any section a fragment names)
+are kept before any page's further sections.
 
 - **Where the fragment is resolved.** At index time, by
   `sections.Anchor` against the target's body in the same tree, and stored as
-  `knowledge_edges.target_section_id` (baseline schema, which is still editable
-  before `v0.1.0`). A heading's anchor is its GitHub-style slug
+  `knowledge_edges.target_section_id` in the baseline schema, which is still
+  editable before `v0.1.0`: a database created from `main` before this change
+  must be recreated. A heading's anchor is its GitHub-style slug
   (`sections.Slug`), with `-1`, `-2` for repeated headings, compared without
   regard to case after percent-decoding. Inline Markdown in a heading is not
   rendered first, so a heading with a link or emphasis may not resolve. A
-  fragment that does not resolve stores nothing and the link reads as a link
-  to the page. Two links to different headings of one page are two edges.
+  fragment that does not resolve stores nothing, is logged as an index
+  warning, and the link reads as a link to the page. Two links to different
+  headings of one page are two edges, up to `MaxFragmentsPerTarget = 2` per
+  page, because a bundle takes at most two sections of an item and a table of
+  contents would otherwise spend the item's 64 edges on one page.
 - **Visibility is unchanged.** The section filter runs inside the same
   visibility statement as before. An item that is not served is not a
   neighbour, whatever section a link names (`TestNeighboursHideWhatEveryReadHides`
   now includes a fragment link).
 - **Ranking identity.** `Config.Digest` gains `graph_version` (`graph-v2`) when
   expansion is on, so a receipt bound to the first version of expansion is not
-  reused for this one. With expansion off the digest and every bundle are
-  unchanged (`TestGraphOffIsByteIdentical`). `RankingVersion` is not bumped.
+  reused for this one, and `page_sections` joins it when set. The default of
+  `PageSections` is not in the digest, so changing it needs a new
+  `GraphVersion` (`TestGraphVersionPinsTheDefaults`). With expansion off the
+  digest and every bundle are unchanged (`TestGraphOffIsByteIdentical`).
+  `RankingVersion` is not bumped.
 
-**Result, PostgreSQL 16, same machine, before and after the change.**
+**Result, PostgreSQL 16, same machine, before and after the change**, with the
+setting used above (weight 1, depth 1, default kinds, `MaxRelated` 2, default
+`PageSections`).
 
 | Measure | Before | After |
 |---|---|---|
@@ -492,16 +505,33 @@ are unchanged, and neighbours still come after every match.
 | Shipped execution cases, graph arm | 16 of 16, context differed in 3, none moved | 16 of 16, context differed in 3, none moved |
 | Retrieval benchmark held-out, expansion on: recall@5 / critical recall@5 / MRR | 0.887 / 0.861 / 0.900 | 0.887 / 0.861 / 0.900 |
 | Retrieval benchmark held-out, expansion on: bundle precision proxy (off: 0.760) | 0.501 | 0.479 |
-| Retrieval benchmark all, expansion on: bundle precision proxy (off: 0.753) | 0.536 | 0.516 |
+| Retrieval benchmark dev, expansion on: bundle precision proxy (off: 0.747) | 0.568 | 0.549 |
 
-Read with care. The two relational cases that moved are the two misses named
-above: the change was designed knowing which cases missed and why, so they are
-no longer held-out evidence for it, and the relational cases cannot regress by
-construction (ADR 0029). The retrieval benchmark labels relevance per item, so
-a second section of a relevant page adds no recall, and a second section of an
-unrelated page lowers the precision proxy: the change costs about two points
-of a measure expansion already fails. **Expansion stays off by default**, and
-criterion 3 is still not met.
+Read with care:
+
+- **No fixture link has a fragment.** Every number that moved, the two
+  relational cases and the precision proxy, moved because a link without a
+  fragment now brings two sections of its page. The fragment path is covered
+  by unit and integration tests only, and has no evaluation result.
+- **The two relational cases that moved are the two misses** named above. The
+  default of two sections was chosen knowing that both facts were in a second
+  section, so the cases are no longer held-out evidence for it, and the
+  relational cases cannot regress by construction (ADR 0029). A fact in a
+  third section would still be missed.
+- **The cost is precision.** The retrieval benchmark labels relevance per
+  item, so a second section of a relevant page adds no recall, and a second
+  section of an unrelated page lowers the precision proxy: about two points of
+  a measure expansion already fails. `SEARCH_GRAPH_PAGE_SECTIONS=1` lets an
+  operator measure the trade on their own cases with `kfactory eval ablate`.
+- **Latency.** `TestGraphExpansionLatencyAtScale` (15,000 sections, 9,000
+  edges) on this change, alone on a shared 4-core container with PostgreSQL
+  16: a narrow query took 5.3 s p50 (6.0 s p95) off, 8.9 s p50 (9.8 s p95)
+  with expansion on and 9.5 s p50 (10.7 s p95) at depth 2, inside the 5 s
+  statement timeout of the neighbour read. That is in line with the first
+  version's 4.4 / 8.6 / 9.8 s p50, measured in another container, so the
+  two are not a clean before and after.
+
+**Expansion stays off by default**, and criterion 3 is still not met.
 
 ## Alternatives considered
 

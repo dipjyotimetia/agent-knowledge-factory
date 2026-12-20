@@ -300,15 +300,16 @@ func TestEntityKeysIgnoreModelClaims(t *testing.T) {
 
 // A link's fragment names the section of the target it points at. It is
 // resolved against the target's own sections, so two links to different
-// headings of one page are two edges and two links to the same heading are
-// one. A fragment no heading has, and a link with none, point at the page.
+// headings of one page are two edges (at most MaxFragmentsPerTarget) and two
+// links to the same heading are one. A fragment no heading has, and a link
+// with none, point at the page.
 func TestDeriveLinkFragments(t *testing.T) {
 	root := t.TempDir()
 	write(t, root, map[string]string{
 		"index.md": bundleIndex,
 		"a.md": page("A", "# One\n\nSee [early](b.md#early-cutoff), [late](b.md#Late-Cutoff), [late again](./b.md#late-cutoff),\n"+
-			"[page](b.md), [nowhere](b.md#nowhere), [skill step](skills/s/SKILL.md#procedure) and [web](https://example.com/b.md#late-cutoff)."),
-		"b.md":              page("B", "# Early cutoff\n\nAlpha.\n\n# Late cutoff\n\nBravo.\n"),
+			"[page](b.md), [nowhere](b.md#nowhere), [third](b.md#holiday-cutoff), [skill step](skills/s/SKILL.md#procedure) and [web](https://example.com/b.md#late-cutoff)."),
+		"b.md":              page("B", "# Early cutoff\n\nAlpha.\n\n# Late cutoff\n\nBravo.\n\n# Holiday cutoff\n\nCharlie.\n"),
 		"skills/s/SKILL.md": "---\nname: s\ndescription: A skill. Use when testing.\n---\n\n# Procedure\n\n1. Do it.\n",
 	})
 	b, sk := load(t, root)
@@ -330,6 +331,11 @@ func TestDeriveLinkFragments(t *testing.T) {
 	}
 	if !slices.Equal(edges, want) {
 		t.Fatalf("edges %+v, want %+v", edges, want)
+	}
+	// A third heading of the same page is past MaxFragmentsPerTarget, and the
+	// fragment that names no heading is counted.
+	if graph.MaxFragmentsPerTarget != 2 || g.Unresolved["kb://t/a"] != 1 || len(g.Unresolved) != 1 {
+		t.Fatalf("unresolved %v", g.Unresolved)
 	}
 	// The stored section is the one the index writes for the target.
 	if id := g.Edges["kb://t/a"][1].TargetSection; len(id) != len("s1-")+12 {

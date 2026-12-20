@@ -60,6 +60,7 @@ func (e Engine) expand(ctx context.Context, src Source, a *assembler, r ranking,
 	slices.Sort(kinds)
 	q := r.query
 	q.Mode, q.URIs, q.Kinds, q.Depth, q.Pool = "neighbours", slices.Sorted(maps.Keys(seeds)), kinds, g.depth(), index.NeighbourPool
+	q.PageSections = g.PageSections
 	pool, err := src.Sections(ctx, q, req.ReleaseSessionID)
 	if err != nil {
 		return err
@@ -89,6 +90,22 @@ func (e Engine) expand(ctx context.Context, src Source, a *assembler, r ranking,
 		}
 		if best <= 0 {
 			continue
+		}
+		// The citation names the relation that chose this section: a path
+		// whose link fragment points at it, when one followed kinds with
+		// weight, over a heavier path that merely reached the page.
+		for _, v := range h.Via {
+			if v.TargetSection != h.SectionID || seeds[v.Seed] <= 0 {
+				continue
+			}
+			w := 1.0
+			for _, k := range v.Kinds {
+				w *= weights[k]
+			}
+			if w > 0 {
+				path = v
+				break
+			}
 		}
 		lex, _ := cfg.lexicalScore(h, syms, req.TaskKind, e.Now)
 		list = append(list, related{hit: h, score: round6(g.Weight*best + lex), via: path})
