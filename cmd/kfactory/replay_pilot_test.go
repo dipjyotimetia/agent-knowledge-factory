@@ -28,7 +28,7 @@ func TestReplayPilotUsesOnlyHoldoutAndBoundsCalls(t *testing.T) {
 	if err := checkReplayBudget(f, len(selected.Cases)); err == nil {
 		t.Fatal("a live holdout must have a budget")
 	}
-	f.maxModelCalls = len(selected.Cases) * 8
+	f.maxModelCalls = len(selected.Cases) * 2 * 2 * replay.MaxReservationsPerTrial
 	if err := checkReplayBudget(f, len(selected.Cases)); err != nil {
 		t.Fatal(err)
 	}

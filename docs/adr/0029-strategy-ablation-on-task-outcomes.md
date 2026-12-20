@@ -67,7 +67,7 @@ The ablation is advisory. It writes nothing to the database, changes no setting,
 gates no release and proves no gap, so it needs no receipt or migration: the
 report is the result. That is also its limit: an interrupted live run is run
 again from the start, inside `--max-model-calls`, whose worst case counts every
-arm (cases x repetitions x arms x 2).
+arm (cases x repetitions x arms x 4, the model runner's turns per trial).
 
 ### 2. The keep statistics are restored, with a reader
 

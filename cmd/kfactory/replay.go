@@ -228,7 +228,8 @@ func checkReplayBudget(f replayFlags, cases int) error {
 			return errors.New("a paid model budget needs --repetitions of 2 to 10")
 		}
 		// Each case runs twice per repetition (both arms). The durable store
-		// permits up to two provider reservations per trial, including resume.
+		// permits MaxReservationsPerTrial reservations per trial: every turn,
+		// twice, so a trial can be run again once on resume.
 		worst := cases * f.repetitions * 2 * replay.MaxReservationsPerTrial
 		if worst > f.maxModelCalls {
 			return fmt.Errorf("live replay needs up to %d model calls; --max-model-calls is %d", worst, f.maxModelCalls)

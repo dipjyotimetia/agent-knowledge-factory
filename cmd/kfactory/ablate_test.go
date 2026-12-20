@@ -89,7 +89,7 @@ func TestEvalAblateRefusals(t *testing.T) {
 		"unknown release":        {[]string{"--release", uuid.NewString()}, "not found"},
 		"model without --live":   {[]string{"--runner", "model", "--repetitions", "3", "--max-model-calls", "1000"}, "--live"},
 		"model without budget":   {[]string{"--runner", "model", "--live", "--repetitions", "3"}, "model calls"},
-		"model budget too small": {[]string{"--runner", "model", "--live", "--repetitions", "3", "--max-model-calls", "287"}, "288"},
+		"model budget too small": {[]string{"--runner", "model", "--live", "--repetitions", "3", "--max-model-calls", "575"}, "576"},
 		"model one repetition":   {[]string{"--runner", "model", "--live", "--repetitions", "1", "--max-model-calls", "1000"}, "repetitions"},
 		"budget without model":   {[]string{"--max-model-calls", "10"}, "only for --runner model"},
 		"unknown runner":         {[]string{"--runner", "shell"}, "not fixture or model"},

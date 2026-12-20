@@ -86,7 +86,7 @@ func (s *slowModel) Complete(ctx context.Context, req curator.CompletionRequest)
 	return s.scriptedModel.Complete(ctx, req)
 }
 
-// A model runner gets ModelTrialTimeoutMS even when the case's own limit is
+// A model runner gets ModelTurnTimeoutMS per turn even when the case's own limit is
 // shorter: the case's limit is set for the deterministic runner, and a live
 // call cut off by it would be an invalid trial that says nothing about the
 // knowledge.

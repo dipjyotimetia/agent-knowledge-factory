@@ -60,7 +60,8 @@ func liveAblationSets() []liveAblationSet {
 // (the call budget of the whole run) and AKF_LIVE_ABLATION_OUT (a directory
 // for the reports). AKF_LIVE_ABLATION_MODEL names the model (default
 // claude-sonnet-5-5). Before any call it refuses a budget smaller than the
-// worst case of every dataset together (cases x repetitions x arms x 2), and
+// worst case of every dataset together (cases x repetitions x arms x
+// replay.MaxModelTurns), and
 // each dataset's run is given its own worst case as --max-model-calls, so the
 // run can make no more calls than the budget. The key is read from the
 // environment by the configured credential reference and never written.
@@ -100,7 +101,7 @@ func TestLiveAblation(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		worst[i] = len(ds.Cases) * liveAblationRepetitions * arms * replay.MaxReservationsPerTrial
+		worst[i] = len(ds.Cases) * liveAblationRepetitions * arms * replay.MaxModelTurns
 		total += worst[i]
 	}
 	if total > budget {

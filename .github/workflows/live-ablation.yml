@@ -15,8 +15,8 @@ on:
         default: claude-sonnet-5-5
         required: true
       max_calls:
-        description: Call budget of the whole run (both datasets, 2 repetitions need 312)
-        default: "312"
+        description: Call budget of the whole run (both datasets, 2 repetitions need up to 624)
+        default: "624"
         required: true
 
 permissions:
@@ -29,7 +29,7 @@ concurrency:
 jobs:
   ablate:
     runs-on: ubuntu-latest
-    timeout-minutes: 180
+    timeout-minutes: 350
     services:
       postgres:
         image: pgvector/pgvector:pg19
@@ -62,7 +62,7 @@ jobs:
           AKF_MODEL_API_KEY: ${{ secrets.AKF_MODEL_API_KEY }}
           AKF_LIVE_ABLATION_MODEL: ${{ inputs.model }}
           AKF_LIVE_ABLATION_MAX_CALLS: ${{ inputs.max_calls }}
-        run: go test -count=1 -timeout 170m -run '^TestLiveAblation$' -v ./cmd/kfactory
+        run: go test -count=1 -timeout 330m -run '^TestLiveAblation$' -v ./cmd/kfactory
       # The summary also goes to the log: the log is readable where the
       # artifact and the summary page are not.
       - name: job summary
