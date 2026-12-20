@@ -52,6 +52,13 @@ var Kinds = []string{KindLinksTo, KindImplements, KindReads, KindSupersedes, Kin
 // ValidKind reports whether k is an edge kind.
 func ValidKind(k string) bool { return slices.Contains(Kinds, k) }
 
+// MaxFragmentsPerTarget bounds the distinct sections of one target that the
+// links of one item name with a fragment. Context assembly takes at most two
+// sections of an item, so a third could never enter a bundle, and a table of
+// contents that names every heading of a page would otherwise spend the
+// item's edges on one page. Further fragments to that page write no edge.
+const MaxFragmentsPerTarget = 2
+
 // MaxEdgesPerItem bounds the edges one item writes. Extra edges are dropped
 // in the stable order of Derive and counted, so one large page cannot grow the
 // table without bound.
@@ -75,6 +82,12 @@ type Edge struct {
 	// SectionID is the section of the source item the edge was found in, or
 	// "" for an edge from frontmatter or a claim.
 	SectionID string
+	// TargetSection is the section of the target a link's fragment points
+	// at ("page.md#backoff"), resolved by sections.Anchor against the
+	// target's body in the same tree. It is "" for a link with no fragment,
+	// a fragment no heading of the target has, and every edge that is not a
+	// link. Expansion then reads the target's leading sections instead.
+	TargetSection string
 	// KeyDigest is the entity key of a shares-entity edge, "" otherwise. It
 	// is a digest of (domain, entity), never the text.
 	KeyDigest string
@@ -86,6 +99,9 @@ type Graph struct {
 	// Dropped counts, by source URI, the edges over MaxEdgesPerItem that were
 	// not kept.
 	Dropped map[string]int
+	// Unresolved counts, by source URI, the links to an item whose fragment
+	// names no heading of it. Such a link is kept as a link to the page.
+	Unresolved map[string]int
 }
 
 // Options are the inputs of a derivation besides the tree.
@@ -183,9 +199,12 @@ func Derive(bundle *okf.Bundle, loaded []*skills.Skill, opt Options) Graph {
 			holders[k]++
 		}
 	}
-	g := Graph{Edges: map[string][]Edge{}, Dropped: map[string]int{}}
+	g := Graph{Edges: map[string][]Edge{}, Dropped: map[string]int{}, Unresolved: map[string]int{}}
 	for _, n := range nodes {
-		edges := linkEdges(n, prefix, byURI, opt.SectionBytes)
+		edges, unresolved := linkEdges(n, prefix, byURI, opt.SectionBytes)
+		if unresolved > 0 {
+			g.Unresolved[n.uri] = unresolved
+		}
 		olds := slices.Clone(n.supersedes)
 		slices.Sort(olds)
 		for _, old := range slices.Compact(olds) {
@@ -212,14 +231,20 @@ func Derive(bundle *okf.Bundle, loaded []*skills.Skill, opt Options) Graph {
 }
 
 // linkEdges are the link edges of n, in the order the links appear, one per
-// (kind, target). A link that is a URL, leaves the bundle, points at a path
+// (kind, target, target section): two links to different sections of one page
+// are two edges (up to MaxFragmentsPerTarget per target), two links to the
+// same place are one. It also counts the links whose fragment names no
+// heading of their target. A link that is a URL, leaves the bundle, points at a path
 // that is not an item, or points at n itself writes no edge.
-func linkEdges(n *node, prefix string, byURI map[string]*node, sectionBytes int) []Edge {
+func linkEdges(n *node, prefix string, byURI map[string]*node, sectionBytes int) ([]Edge, int) {
 	if len(n.links) == 0 {
-		return nil
+		return nil, 0
 	}
 	secs := sections.Split(n.body, sectionBytes)
+	targetSecs := map[string][]sections.Section{}
 	seen := map[string]bool{}
+	fragments := map[string]int{} // kind and target -> distinct sections named
+	unresolved := 0
 	var out []Edge
 	for _, l := range n.links {
 		if l.Kind != "bundle" {
@@ -231,13 +256,32 @@ func linkEdges(n *node, prefix string, byURI map[string]*node, sectionBytes int)
 			continue
 		}
 		kind := classify(n.itemType, to.itemType)
-		if seen[kind+"\n"+target] {
+		pointed := ""
+		if _, frag, has := strings.Cut(l.Raw, "#"); has && frag != "" {
+			ts, ok := targetSecs[target]
+			if !ok {
+				ts = sections.Split(to.body, sectionBytes)
+				targetSecs[target] = ts
+			}
+			var found bool
+			if pointed, found = sections.Anchor(to.body, ts, frag); !found {
+				unresolved++
+			}
+		}
+		key := kind + "\n" + target + "\n" + pointed
+		if seen[key] {
 			continue
 		}
-		seen[kind+"\n"+target] = true
-		out = append(out, Edge{Kind: kind, Target: target, SectionID: sectionAt(secs, l.Start)})
+		if pointed != "" {
+			if fragments[kind+"\n"+target] >= MaxFragmentsPerTarget {
+				continue
+			}
+			fragments[kind+"\n"+target]++
+		}
+		seen[key] = true
+		out = append(out, Edge{Kind: kind, Target: target, SectionID: sectionAt(secs, l.Start), TargetSection: pointed})
 	}
-	return out
+	return out, unresolved
 }
 
 // itemURI maps a bundle-relative path to the URI of the item it would be: a

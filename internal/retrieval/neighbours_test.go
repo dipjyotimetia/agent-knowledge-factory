@@ -15,14 +15,15 @@ import (
 )
 
 // hubTree is a hub page that links to one neighbour per reason an item may
-// stop being served, plus a page that shares the hub's entity.
+// stop being served, plus a page that shares the hub's entity. The link to the
+// withdrawn page names one of its sections, so a link fragment is hidden too.
 func hubTree() map[string]string {
 	return map[string]string{
 		"hub.md": page("Ledger hub", owned, "# Rule\n\nThe ledger hub says deduplicate by `entryId`.\n\n"+
-			"See [plain](plain.md), [withdrawn](withdrawn.md), [wiki](wiki.md), [window](window.md), "+
+			"See [plain](plain.md), [withdrawn](withdrawn.md#detail), [wiki](wiki.md), [window](window.md), "+
 			"[contract](contract.md), [scoped](scoped.md) and [draft](draft.md).\n"),
 		"plain.md":     page("Plain neighbour", owned, "Plain neighbour text."),
-		"withdrawn.md": page("Withdrawn neighbour", owned, "Withdrawn neighbour text."),
+		"withdrawn.md": page("Withdrawn neighbour", owned, "# Detail\n\nWithdrawn neighbour text."),
 		"wiki.md": "---\ntype: Note\ntitle: Wiki neighbour\nstatus: stable\n" + owned + "sources:\n  - resource: " + wikiDoc +
 			"\n---\n\nWiki neighbour text.\n",
 		"window.md":   page("Window neighbour", owned, "Window neighbour text."),

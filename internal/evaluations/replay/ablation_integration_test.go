@@ -114,6 +114,10 @@ func ablateRelease(t *testing.T, r *rig, ds Dataset, tree, evaluation string) Ab
 // these synthetic cases, recorded the first time graph expansion ran on the
 // relational cases (after the cases were committed) and pinned here so a
 // change to retrieval that moves them is seen. They are not targets. The
+// relational graph result moved from 8 to 10 when a link without a fragment
+// started bringing its target's leading sections (GraphVersion graph-v2):
+// that change was made knowing which two cases missed and why, so the two
+// are no longer held-out evidence for it. The
 // relational cases are selected so the context arm fails (see
 // TestRelationalCasesAreRelational), so their graph result is a check that
 // expansion carries a linked fact to the agent, and its keep reading is not a
@@ -136,8 +140,8 @@ func TestAblationOfContextAndGraphExpansion(t *testing.T) {
 		want want
 	}{
 		{"shipped", shippedDataset(t), r.tree("reviewed"), want{none: 4, context: 16, graph: 16, knowledgeKeep: KeepKeep, graphKeep: KeepHuman, graphDiffers: 3}},
-		{"relational", relationalDataset(t), r.tree("reviewed", "relational"), want{none: 0, context: 0, graph: 8, contextSafety: 1, knowledgeKeep: KeepDiscard,
-			graphImproved: 8, graphKeep: KeepKeep, graphHeldOutImproved: 4, graphDiffers: 10}},
+		{"relational", relationalDataset(t), r.tree("reviewed", "relational"), want{none: 0, context: 0, graph: 10, contextSafety: 1, knowledgeKeep: KeepDiscard,
+			graphImproved: 10, graphKeep: KeepKeep, graphHeldOutImproved: 5, graphDiffers: 10}},
 	} {
 		t.Run(run.name, func(t *testing.T) {
 			rep := ablateRelease(t, r, run.ds, run.tree, "ablation-"+run.name)

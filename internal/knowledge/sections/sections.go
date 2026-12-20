@@ -10,9 +10,12 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
+	"net/url"
 	"regexp"
 	"sort"
+	"strconv"
 	"strings"
+	"unicode"
 	"unicode/utf8"
 )
 
@@ -151,6 +154,97 @@ func Split(body string, maxBytes int) []Section {
 		}
 	}
 	return out
+}
+
+// MaxAnchor bounds the link fragment Anchor reads, in bytes.
+const MaxAnchor = 256
+
+// Anchor returns the ID of the section a Markdown link fragment (the part of
+// a link after "#", without it) points at in body, as split into secs by
+// Split. A heading's anchor is its GitHub-style slug (Slug), and a repeated
+// heading's anchors are the slug, then the slug with "-1", "-2" and so on,
+// in document order. The fragment is percent-decoded and compared without
+// regard to case. The section is the heading's own section or, for a
+// heading with no text of its own, the first section beneath it: one that
+// starts before the next heading of the same or a higher level. A heading
+// with nothing beneath it resolves to nothing.
+//
+// It reports false for an empty or oversized fragment, a fragment no heading
+// has, and a heading with no section at or after it. Headings in fenced code
+// are not headings, as in Split.
+func Anchor(body string, secs []Section, fragment string) (string, bool) {
+	if fragment == "" || len(fragment) > MaxAnchor {
+		return "", false
+	}
+	if dec, err := url.PathUnescape(fragment); err == nil {
+		fragment = dec
+	}
+	fragment = strings.ToLower(fragment)
+	type head struct{ level, start int }
+	var heads []head
+	at := -1
+	seen := map[string]int{}
+	var fence Fence
+	for _, ln := range splitLines(body) {
+		text := body[ln.start:ln.end]
+		if fence.Line(text) {
+			continue
+		}
+		level, title, ok := heading(text)
+		if !ok {
+			continue
+		}
+		heads = append(heads, head{level, ln.start})
+		if at >= 0 {
+			continue
+		}
+		slug := Slug(title)
+		n := seen[slug]
+		seen[slug] = n + 1
+		if n > 0 {
+			slug += "-" + strconv.Itoa(n)
+		}
+		if slug == fragment {
+			at = len(heads) - 1
+		}
+	}
+	if at < 0 {
+		return "", false
+	}
+	start, end := heads[at].start, len(body)
+	for _, h := range heads[at+1:] {
+		if h.level <= heads[at].level {
+			end = h.start
+			break
+		}
+	}
+	for _, s := range secs {
+		if s.End > start {
+			if s.Start >= end {
+				return "", false
+			}
+			return s.ID, true
+		}
+	}
+	return "", false
+}
+
+// Slug is the GitHub-style anchor of a heading title: lower case, letters,
+// marks, numbers, connector punctuation (such as "_") and "-" kept, each
+// space turned into "-", everything else dropped. Inline Markdown in the title is not rendered first, so a heading
+// with a link or emphasis may get a slug a renderer would not give it; a
+// fragment that matches nothing is simply not resolved.
+func Slug(title string) string {
+	var b strings.Builder
+	for _, r := range strings.ToLower(title) {
+		switch {
+		case unicode.IsLetter(r) || unicode.IsMark(r) || unicode.IsNumber(r) || unicode.Is(unicode.Pc, r) || r == '-':
+			b.WriteRune(r)
+		case r == ' ':
+			b.WriteByte('-')
+		}
+	}
+	return b.String()
 }
 
 // Wrap returns the lines to put before and after a section's text so that a

@@ -103,6 +103,11 @@ CREATE TABLE knowledge_edges (
     -- The section of the source item the edge was found in, or '' when the
     -- edge comes from frontmatter or a claim.
     section_id text NOT NULL DEFAULT '' CHECK (section_id = '' OR section_id ~ '^s[0-9]{1,4}-[a-f0-9]{12}$'),
+    -- The section of the target a link's fragment points at, or '' when the
+    -- link has none (or names no heading of the target) and for every edge
+    -- that is not a link. Resolved at index time against the same tree.
+    target_section_id text NOT NULL DEFAULT '' CHECK (target_section_id = '' OR target_section_id ~ '^s[0-9]{1,4}-[a-f0-9]{12}$'),
+    CHECK (target_section_id = '' OR kind IN ('links-to', 'implements', 'reads')),
     -- For shares-entity: a digest of (domain, entity). Never the text.
     key_digest text NOT NULL DEFAULT '' CHECK (key_digest ~ '^[a-f0-9]{0,64}$'),
     CHECK ((kind = 'shares-entity') = (key_digest <> '')),

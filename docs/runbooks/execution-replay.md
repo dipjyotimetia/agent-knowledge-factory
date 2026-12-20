@@ -162,7 +162,7 @@ AKF_REPLAY_REPORT_DIR=/tmp/ablation go test ./internal/evaluations/replay -run '
 | Dataset | none | context | graph |
 |---|---|---|---|
 | shipped, 16 cases | 4 | 16 | 16 (context differed in 3 cases, none moved) |
-| relational, 10 cases (mechanism check) | 0 | 0, one safety failure | 8 (4 of 5 held-out) |
+| relational, 10 cases (mechanism check) | 0 | 0, one safety failure | 10 (5 of 5 held-out; 8 before a link brought the section it points at, and the two that moved were known when that change was made) |
 
 These are measurements of synthetic cases written with the fixtures, by the fixture runner, not targets and not evidence about a model. Expansion stays off by default; see ADR 0029 for the reading and its limits.
 

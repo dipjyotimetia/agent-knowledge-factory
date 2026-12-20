@@ -1,10 +1,14 @@
 package retrieval
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"math"
 	"strings"
 	"testing"
+
+	"github.com/dipjyotimetia/agent-knowledge-factory/internal/index"
 )
 
 func env(values map[string]string) func(string) string {
@@ -160,6 +164,18 @@ func TestGraphConfigEnvironmentValidationAndDigest(t *testing.T) {
 	if !strings.Contains(cfg.ID(), RankingVersion) || RankingVersion != "kf34-sections-v2" {
 		t.Fatal("RankingVersion was bumped")
 	}
+	// With expansion on, the expansion's own version is in the digest, so a
+	// receipt bound to an earlier expansion is not reused for this one.
+	raw, err := json.Marshal(struct {
+		Version string `json:"version"`
+		Config
+	}{RankingVersion, cfg})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if sum := sha256.Sum256(raw); hex.EncodeToString(sum[:]) == cfg.Digest() || GraphVersion != "graph-v2" {
+		t.Fatal("the graph version is not in the digest of an expansion setting")
+	}
 	// A zero block is the configuration without one.
 	zero := off
 	zero.Graph = GraphConfig{Kinds: map[string]float64{}}
@@ -221,5 +237,31 @@ func TestStandardWorkConfigEnvironmentValidationAndDigest(t *testing.T) {
 		if _, err := FromEnv(env(map[string]string{"SEARCH_STANDARD_WORK_URI": bad})); err == nil {
 			t.Fatalf("accepted %q", bad)
 		}
+	}
+}
+
+// The default of PageSections is not in the digest (zero is left out), so
+// GraphVersion is what changes when it does. This test fails when one moves
+// without the other.
+func TestGraphVersionPinsTheDefaults(t *testing.T) {
+	if index.NeighbourPageSections != 2 || GraphVersion != "graph-v2" {
+		t.Fatal("NeighbourPageSections changed: bump GraphVersion and this test together")
+	}
+	cfg, err := FromEnv(env(map[string]string{"SEARCH_MODE": "sections", "SEARCH_GRAPH_WEIGHT": "1", "SEARCH_GRAPH_PAGE_SECTIONS": "1"}))
+	if err != nil || cfg.Graph.PageSections != 1 {
+		t.Fatalf("%+v %v", cfg.Graph, err)
+	}
+	two := cfg
+	two.Graph.PageSections = 0
+	if cfg.Digest() == two.Digest() {
+		t.Fatal("page sections did not change the digest")
+	}
+	for _, bad := range []string{"3", "-1", "x"} {
+		if _, err := FromEnv(env(map[string]string{"SEARCH_MODE": "sections", "SEARCH_GRAPH_WEIGHT": "1", "SEARCH_GRAPH_PAGE_SECTIONS": bad})); err == nil {
+			t.Fatalf("accepted page sections %s", bad)
+		}
+	}
+	if _, err := FromEnv(env(map[string]string{"SEARCH_MODE": "sections", "SEARCH_GRAPH_PAGE_SECTIONS": "1"})); err == nil {
+		t.Fatal("accepted page sections without a weight")
 	}
 }

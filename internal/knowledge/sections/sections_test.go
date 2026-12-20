@@ -209,3 +209,49 @@ func TestSplitTracksTheFenceMarker(t *testing.T) {
 		t.Fatalf("heading paths = %q", paths)
 	}
 }
+
+// A link fragment resolves to the section of the heading whose GitHub-style
+// slug it is. Repeated headings take -1, -2 in order, a heading with no text
+// of its own resolves to the section beneath it, headings in fenced code are
+// not headings, and a fragment that matches nothing resolves to nothing.
+func TestAnchor(t *testing.T) {
+	body := "Intro.\n\n# Late cut-off (UTC)\n\nOne.\n\n# Notes\n\nTwo.\n\n# Notes\n\nThree.\n\n```\n# Hidden\n```\n\n# Empty\n\n## Below\n\nFour.\n\n# Ünïcode_Name\n\nFive.\n"
+	secs := Split(body, 0)
+	at := func(text string) string {
+		for _, s := range secs {
+			if strings.Contains(s.Text, text) {
+				return s.ID
+			}
+		}
+		t.Fatalf("no section holds %q", text)
+		return ""
+	}
+	for frag, want := range map[string]string{
+		"late-cut-off-utc":               at("One."),
+		"LATE-CUT-OFF-UTC":               at("One."),
+		"late%2Dcut-off-utc":             at("One."),
+		"notes":                          at("Two."),
+		"notes-1":                        at("Three."),
+		"empty":                          at("Four."),
+		"below":                          at("Four."),
+		"ünïcode_name":                   at("Five."),
+		"hidden":                         "",
+		"notes-2":                        "",
+		"":                               "",
+		"missing":                        "",
+		strings.Repeat("a", MaxAnchor+1): "",
+	} {
+		got, ok := Anchor(body, secs, frag)
+		if got != want || ok != (want != "") {
+			t.Errorf("Anchor(%q) = %q %v, want %q", frag, got, ok, want)
+		}
+	}
+	if Slug("Hello, World! v2") != "hello-world-v2" || Slug("Café x²") != "café-x²" || Slug("कि") != "कि" {
+		t.Fatal(Slug("Hello, World! v2"), Slug("Café x²"), Slug("कि"))
+	}
+	// A heading with nothing beneath it does not resolve to its sibling.
+	sib := "# Empty\n\n# Next\n\nText.\n"
+	if id, ok := Anchor(sib, Split(sib, 0), "empty"); ok {
+		t.Fatalf("empty heading resolved to %q", id)
+	}
+}
