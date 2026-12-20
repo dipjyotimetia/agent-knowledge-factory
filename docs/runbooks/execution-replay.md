@@ -142,6 +142,8 @@ kfactory eval ablate --config c.yaml --release <release-id> --strategies none,co
 AKF_MODEL_API_KEY=... kfactory eval ablate --runner model --live --repetitions 3 --max-model-calls 300 --dataset ...
 ```
 
+A live run without a local database and key: the **Live ablation** workflow (`.github/workflows/live-ablation.yml`) is started by hand from the Actions tab. It runs both datasets through `kfactory eval ablate --runner model --live` with two repetitions (`TestLiveAblation` in `cmd/kfactory`, skipped unless `AKF_LIVE_ABLATION=1`), takes the model and the call budget of the whole run as inputs (default `claude-sonnet-5-5` and 312, the worst case of both datasets), and refuses before any call when the worst case is above the budget. The key is the repository secret `AKF_MODEL_API_KEY`. The reports are the job summary and the `live-ablation` artifact.
+
 | Arm | Reads |
 |---|---|
 | `none` | nothing |
