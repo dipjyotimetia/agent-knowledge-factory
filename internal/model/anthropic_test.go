@@ -195,3 +195,50 @@ func TestAnthropicKeepsTheEgressBoundary(t *testing.T) {
 		t.Fatalf("redirect err=%v leaked=%d", err, leaked.Load())
 	}
 }
+
+// A request with a JSON schema asks for structured output: the schema goes in
+// output_config.format, beside the effort.
+func TestAnthropicSendsTheJSONSchema(t *testing.T) {
+	var sent map[string]any
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		raw, _ := io.ReadAll(r.Body)
+		_ = json.Unmarshal(raw, &sent)
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write(message(`{"calls":[]}`, "end_turn"))
+	}))
+	t.Cleanup(srv.Close)
+	schema := map[string]any{"type": "object", "additionalProperties": false, "required": []any{"calls"},
+		"properties": map[string]any{"calls": map[string]any{"type": "array"}}}
+	p := &model.Anthropic{BaseURL: srv.URL, APIKey: "k", Model: "m", Effort: "high", HTTP: srv.Client()}
+	if _, err := p.Complete(t.Context(), model.Request{System: "s", User: "u", JSONSchema: schema}); err != nil {
+		t.Fatal(err)
+	}
+	oc, _ := sent["output_config"].(map[string]any)
+	format, _ := oc["format"].(map[string]any)
+	if oc["effort"] != "high" || format["type"] != "json_schema" {
+		t.Fatalf("output_config %v", sent["output_config"])
+	}
+	if got, _ := json.Marshal(format["schema"]); string(got) != `{"additionalProperties":false,"properties":{"calls":{"type":"array"}},"required":["calls"],"type":"object"}` {
+		t.Fatalf("schema %s", got)
+	}
+}
+
+// A schema with no effort sends output_config with the format alone.
+func TestAnthropicSendsTheJSONSchemaWithoutEffort(t *testing.T) {
+	var sent map[string]any
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		raw, _ := io.ReadAll(r.Body)
+		_ = json.Unmarshal(raw, &sent)
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write(message(`{"calls":[]}`, "end_turn"))
+	}))
+	t.Cleanup(srv.Close)
+	p := &model.Anthropic{BaseURL: srv.URL, APIKey: "k", Model: "m", HTTP: srv.Client()}
+	if _, err := p.Complete(t.Context(), model.Request{System: "s", User: "u", JSONSchema: map[string]any{"type": "object", "additionalProperties": false}}); err != nil {
+		t.Fatal(err)
+	}
+	oc, _ := sent["output_config"].(map[string]any)
+	if _, hasEffort := oc["effort"]; hasEffort || oc["format"] == nil {
+		t.Fatalf("output_config %v", sent["output_config"])
+	}
+}

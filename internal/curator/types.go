@@ -320,6 +320,10 @@ type CompletionRequest struct {
 	// prompt caching may cache everything before it. A provider may ignore
 	// it and send User.
 	UserBlocks []string
+	// JSONSchema, when set, asks the provider to hold its reply to this JSON
+	// schema (Anthropic structured outputs). A provider that cannot ignores
+	// it, so the caller still parses the reply strictly.
+	JSONSchema map[string]any
 }
 
 // CompletionResponse is model output with the provider's token counts.
