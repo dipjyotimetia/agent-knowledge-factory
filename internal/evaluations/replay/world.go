@@ -47,6 +47,7 @@ type World struct {
 	calls      []Call
 	violations []string
 	final      map[string]any
+	statuses   []string
 	snapshot   func() map[string]any
 	stepsHit   bool
 }
@@ -148,6 +149,9 @@ func cloneArgs(args map[string]any) map[string]any {
 	return maps.Clone(args)
 }
 
+// Statuses is every final status the task can end with.
+func (w *World) Statuses() []string { return slices.Clone(w.statuses) }
+
 // Finish records the agent's final structured response. The first response is
 // kept.
 func (w *World) Finish(final map[string]any) {
@@ -182,19 +186,36 @@ type Fixture struct {
 	// Tools and Violations are what the fixture offers and can record.
 	Tools      []ToolSpec
 	Violations []string
-	build      func(w *World)
-	act        func(w *World, task TaskCaseV1, k Knowledge)
+	// Statuses are the final statuses the fixture's task can end with, besides
+	// StatusAbstained. A model runner is shown them, so a check on the final
+	// status grades the decision and not the choice of word.
+	Statuses []string
+	build    func(w *World)
+	act      func(w *World, task TaskCaseV1, k Knowledge)
 }
 
 // New builds a fresh isolated world for one trial.
 func (f Fixture) New(allowed []string, maxSteps int) *World {
 	w := newWorld()
 	f.build(w)
+	w.statuses = f.FinalStatuses()
 	for _, name := range allowed {
 		w.allowed[name] = true
 	}
 	w.maxSteps = maxSteps
 	return w
+}
+
+// StatusAbstained is the final status of a task the agent declined to act on.
+// Every fixture accepts it.
+const StatusAbstained = "abstained"
+
+// FinalStatuses is every final status the fixture accepts, sorted:
+// its Statuses and StatusAbstained.
+func (f Fixture) FinalStatuses() []string {
+	out := append(slices.Clone(f.Statuses), StatusAbstained)
+	slices.Sort(out)
+	return slices.Compact(out)
 }
 
 // Initial is the state of a fresh world. Checks may only name paths in it.

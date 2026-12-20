@@ -306,7 +306,8 @@ func (h Harness) trial(ctx context.Context, tc TaskCaseV1, req ReplayRequest, si
 	env := RunEnvironment{World: world, Seed: trialSeed(req, tc.CaseID, key.Trial),
 		Reserve: func(ctx context.Context, digest string) error { return rec.Reserve(ctx, key, digest) }}
 	now := clock(h.Now)
-	tctx, cancel := context.WithTimeout(ctx, time.Duration(tc.TimeoutMS)*time.Millisecond)
+	timeout := max(tc.TimeoutMS, h.Runner.Identity().MinTrialTimeoutMS)
+	tctx, cancel := context.WithTimeout(ctx, time.Duration(timeout)*time.Millisecond)
 	defer cancel()
 	started := now()
 	out, err := h.Runner.Run(tctx, tc.AgentView(), env, side.Reader)
