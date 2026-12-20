@@ -41,6 +41,12 @@ Decide on them separately.
 ### Search keeps serving quoted text until Git changes
 
 Term erasure does not withdraw or change a knowledge item that quotes the term.
+An item quotes it when its title, description, body, URI or path holds it, or
+a value of its indexed frontmatter does: an alias (`x-akf-aliases`), which
+search matches as a name even when the page's text never says it, a
+data-access contract, a source reference or a lifecycle statement. Key names
+are not matched, so a term such as `owner` does not list every item. Other
+frontmatter, such as tags, is not indexed or served and is not matched.
 Search serves the approved Git content, so lexical search, context bundles and
 `get` keep returning that text until a pull request that removes it is merged
 and published (the report prints a `notice:` line when an item in the active
@@ -53,6 +59,51 @@ erased section digests stay in the ledger (`targets.embeddings`) and the
 re-embed pass never offers a digest the ledger names to an embedding provider
 again, for either kind of erasure. Once the rewritten content is published its
 new sections have new digests and are embedded normally.
+
+### Make sure the fact cannot be put back together
+
+Matching is literal: a term finds its own text and nothing else. A fact about
+a person is usually several values (a name, a phone number, an account id, a
+slug in a path), and another page may state one of them without the others. To
+take a fact out of what agents can read at once:
+
+1. Erase each identifying value as its own term.
+2. Withdraw every item that any of those reports lists, the active release's
+   first. An item listed only for an older retained release is served again
+   only through a rollback or an evaluation read of that release, so withdraw
+   it before either.
+3. Open the pull request that removes the values from Git (below), from the
+   text and the frontmatter alike. A withdrawal is lifted only when the
+   item's title, description or body changes, and its frontmatter is not
+   part of that comparison: a text edit that leaves the value in an alias
+   serves the alias again, and a pull request that removes only the alias
+   leaves the page withdrawn.
+4. After it is published, dry-run each term again. Check with the dry-run, not
+   by searching for the value: a search logs its query again.
+
+After step 2 none of these reads hands out the values or a withdrawn item:
+search in the lexical and section modes, context assembly with graph
+expansion off and on (depth 1 and 2), `get` and `list`. Graph expansion reads
+neighbours through the same visibility statement, so it never reaches a
+withdrawn page, whether a link names the page or one of its sections. A page
+that only links to a withdrawn page stays served. Withdrawal is whole-item,
+so every other fact on a withdrawn page is unavailable until the pull
+request is published; nothing outside the withdrawn items is lost.
+`TestErasedFactCannotBeReassembledFromOtherPages` (`internal/retrieval`) runs
+steps 1 and 2 on a synthetic subject named on one page, in a handover note
+and only as an alias of a third, with their number alone on a fourth and an
+expansion path to their section from a desk page. It checks each of those
+ways to the fact before the erasure, every read listed above after it, and
+that everything else still comes back, an unrelated fact through expansion
+included.
+
+What it does not cover: the vector and hybrid modes, which read through the
+same visibility statement but are not in the test; a value written another
+way (a nickname, a reformatted number), which is a different term; and the
+knowledge index, which keeps the withdrawn items' text, section rows and graph
+edges until their release is pruned. Those rows, including the shares-entity
+key digests in `knowledge_edges`, hold nothing the stored body does not, and
+leave with it.
 
 ## Run it
 
