@@ -1,6 +1,6 @@
 # ADR 0024: Graph expansion over the approved release (GraphRAG-style context)
 
-**Status:** Accepted (implemented; expansion stays off by default, see Update)
+**Status:** Accepted (implemented; expansion stays off by default, see the Updates)
 **Date:** 2026-12-08
 **Amends:** [ADR 0002](0002-knowledge-storage.md) (the "no graph database" decision is kept, and a derived edge table is added beside the index) and [ADR 0006](0006-retrieval-sections-and-vector.md) (context assembly gains a bounded, gated expansion step)
 
@@ -429,6 +429,25 @@ host, and say how expansion compares with off, not what production latency is.
 - Depth 2 is implemented behind `SEARCH_GRAPH_DEPTH=2`. Every intermediate item
   must itself be served. It has no benchmark result of its own and is not
   recommended.
+
+## Update (2026-12-20): measured on task outcomes
+
+[ADR 0029](0029-strategy-ablation-on-task-outcomes.md) ran the execution replay
+cases against context assembly with expansion off and on, over the same
+release, with the setting above (weight 1, depth 1, default kinds,
+`MaxRelated` 2) and the deterministic fixture runner. On the 16 shipped cases
+expansion changed the context of 3 and the outcome of none, so the precision
+loss above did not turn into a failed or unsafe task there, on a small
+exposure. Ten new relational cases, selected so the fact is reachable only
+through a link from the page the prompt reaches, check the mechanism: the
+linked fact reached the agent in 8 of 10. That shows expansion can carry a fact
+through, not how much it helps on real tasks. The two misses have the fact in
+the linked page's second section, which a neighbour does not contribute unless
+it matches the query words: a candidate refinement, not a change made here.
+
+Expansion stays off by default. The cases were written with the fixtures, and
+criterion 3 above is unchanged. An operator can now run the same comparison on
+their own cases with `kfactory eval ablate` before turning it on.
 
 ## Alternatives considered
 

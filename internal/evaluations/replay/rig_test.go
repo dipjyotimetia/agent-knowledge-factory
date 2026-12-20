@@ -53,12 +53,13 @@ func (r *rig) engine() retrieval.Engine {
 	return retrieval.Engine{Config: retrieval.DefaultConfig()}
 }
 
-// tree copies the common pages and the pages of one release into a directory.
-func (r *rig) tree(release string) string {
+// tree copies the common pages, the pages of one release and any extra
+// overlays (such as relational) into a directory.
+func (r *rig) tree(release string, overlays ...string) string {
 	r.t.Helper()
 	root := filepath.Join(repoRoot(r.t), "examples/banking/tests/execution-corpus")
 	dst := r.t.TempDir()
-	for _, dir := range []string{"common", release} {
+	for _, dir := range append([]string{"common", release}, overlays...) {
 		err := filepath.WalkDir(filepath.Join(root, dir), func(path string, d fs.DirEntry, err error) error {
 			if err != nil || d.IsDir() {
 				return err

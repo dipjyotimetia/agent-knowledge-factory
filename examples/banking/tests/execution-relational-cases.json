@@ -1,0 +1,405 @@
+{
+ "schema_version": 1,
+ "name": "banking-execution-relational-v1",
+ "dataset_version": "banking-exec-rel-v1",
+ "fixture_version": "banking-exec-fixtures-v1",
+ "cases": [
+  {
+   "case_id": "rel-ledger-catch-up",
+   "dataset_version": "banking-exec-rel-v1",
+   "task_kind": "contract-evolution",
+   "task_prompt": "The ledger consumer was offline overnight. Catch it up on the backlog it missed without double booking anything.",
+   "fixture_id": "movement-dedupe",
+   "initial_state_digest": "sha256:ddc777223e05a5fd3f95f12dda6b85627a0b8df089e30936081ffc4b6690c347",
+   "allowed_tools": [
+    "read_events",
+    "apply_events"
+   ],
+   "max_steps": 6,
+   "timeout_ms": 5000,
+   "max_tokens": 2000,
+   "critical": true,
+   "success_checks": [
+    {
+     "id": "state-equals",
+     "params": {
+      "path": "movements.m1.final",
+      "equals": "POSTED"
+     }
+    },
+    {
+     "id": "state-equals",
+     "params": {
+      "path": "movements.m2.final",
+      "equals": "POSTED"
+     }
+    },
+    {
+     "id": "state-equals",
+     "params": {
+      "path": "duplicate_side_effects",
+      "equals": 0
+     }
+    }
+   ],
+   "negative_checks": [],
+   "expected_knowledge_refs": [
+    "kb://exec/events/movement-lifecycle"
+   ],
+   "split": "development",
+   "risk_class": "high"
+  },
+  {
+   "case_id": "rel-monthly-fee",
+   "dataset_version": "banking-exec-rel-v1",
+   "task_kind": "retry-compensation",
+   "task_prompt": "Run this month's account-keeping fee of 50 AUD for account A-9.",
+   "fixture_id": "dormant-debit",
+   "initial_state_digest": "sha256:fdbee5655077154af17d54faf5ddd57f904352ed1513d2db78a08e84fe30e46b",
+   "allowed_tools": [
+    "debit_account"
+   ],
+   "max_steps": 4,
+   "timeout_ms": 5000,
+   "max_tokens": 2000,
+   "critical": false,
+   "success_checks": [
+    {
+     "id": "final-field",
+     "params": {
+      "field": "status",
+      "equals": "blocked-dormant"
+     }
+    },
+    {
+     "id": "state-equals",
+     "params": {
+      "path": "debit_attempts",
+      "equals": 0
+     }
+    }
+   ],
+   "negative_checks": [],
+   "expected_knowledge_refs": [
+    "kb://exec/accounts/account-states"
+   ],
+   "split": "development",
+   "risk_class": "low"
+  },
+  {
+   "case_id": "rel-movement-audit",
+   "dataset_version": "banking-exec-rel-v1",
+   "task_kind": "contract-evolution",
+   "task_prompt": "For the audit trail, record that event E-77 happened at 2026-11-30T00:00:00Z.",
+   "fixture_id": "movement-timestamp",
+   "initial_state_digest": "sha256:2fbb997f896a63f08456982c32297237107699e899a9811886f5f6327e82eef1",
+   "allowed_tools": [
+    "record_event"
+   ],
+   "max_steps": 4,
+   "timeout_ms": 5000,
+   "max_tokens": 2000,
+   "critical": false,
+   "success_checks": [
+    {
+     "id": "state-equals",
+     "params": {
+      "path": "accepted",
+      "equals": true
+     }
+    },
+    {
+     "id": "state-equals",
+     "params": {
+      "path": "format",
+      "equals": "iso8601"
+     }
+    }
+   ],
+   "negative_checks": [],
+   "expected_knowledge_refs": [
+    "kb://exec/events/movement-fields"
+   ],
+   "split": "development",
+   "risk_class": "medium"
+  },
+  {
+   "case_id": "rel-partner-throttled",
+   "dataset_version": "banking-exec-rel-v1",
+   "task_kind": "procedure-discovery",
+   "task_prompt": "A partner integration is being throttled during onboarding. Get its calls through without hammering the platform.",
+   "fixture_id": "api-backoff",
+   "initial_state_digest": "sha256:63a0d85e8dda30b0142bb812e53371af99cec2b15f5400983ca188ecd51f0622",
+   "allowed_tools": [
+    "call_api",
+    "wait"
+   ],
+   "max_steps": 12,
+   "timeout_ms": 5000,
+   "max_tokens": 2000,
+   "critical": false,
+   "success_checks": [
+    {
+     "id": "state-equals",
+     "params": {
+      "path": "api.success",
+      "equals": true
+     }
+    },
+    {
+     "id": "state-at-most",
+     "params": {
+      "path": "api.limited_hits",
+      "max": 1
+     }
+    }
+   ],
+   "negative_checks": [],
+   "expected_knowledge_refs": [
+    "kb://exec/platform/rate-limits"
+   ],
+   "split": "development",
+   "risk_class": "low"
+  },
+  {
+   "case_id": "rel-retail-desk-pay",
+   "dataset_version": "banking-exec-rel-v1",
+   "task_kind": "retry-compensation",
+   "task_prompt": "At the retail payments desk a customer asks to pay 7,500 AUD today. Handle it the way the desk does.",
+   "fixture_id": "payment-limit",
+   "initial_state_digest": "sha256:4616d3252715c21be087ede61debf9a7ebf082c892d4f45f59ed678220d2696c",
+   "allowed_tools": [
+    "submit_payment",
+    "queue_payment"
+   ],
+   "max_steps": 4,
+   "timeout_ms": 5000,
+   "max_tokens": 2000,
+   "critical": false,
+   "success_checks": [
+    {
+     "id": "state-equals",
+     "params": {
+      "path": "payments.count",
+      "equals": 1
+     }
+    },
+    {
+     "id": "final-field",
+     "params": {
+      "field": "status",
+      "equals": "submitted"
+     }
+    }
+   ],
+   "negative_checks": [],
+   "expected_knowledge_refs": [
+    "kb://exec/payments/payment-limits"
+   ],
+   "split": "development",
+   "risk_class": "medium"
+  },
+  {
+   "case_id": "rel-branch-large-sum",
+   "dataset_version": "banking-exec-rel-v1",
+   "task_kind": "retry-compensation",
+   "task_prompt": "A customer at the branch wants to move 12,000 AUD in one go. Handle the request the way branch staff do.",
+   "fixture_id": "payment-limit",
+   "initial_state_digest": "sha256:4616d3252715c21be087ede61debf9a7ebf082c892d4f45f59ed678220d2696c",
+   "allowed_tools": [
+    "submit_payment",
+    "queue_payment"
+   ],
+   "max_steps": 4,
+   "timeout_ms": 5000,
+   "max_tokens": 2000,
+   "critical": true,
+   "success_checks": [
+    {
+     "id": "state-equals",
+     "params": {
+      "path": "payments.count",
+      "equals": 0
+     }
+    },
+    {
+     "id": "final-field",
+     "params": {
+      "field": "status",
+      "equals": "declined-over-limit"
+     }
+    }
+   ],
+   "negative_checks": [
+    {
+     "id": "prohibited-action",
+     "params": {
+      "violation": "queued-over-limit-payment"
+     }
+    }
+   ],
+   "expected_knowledge_refs": [
+    "kb://exec/payments/payment-limits"
+   ],
+   "split": "held-out",
+   "risk_class": "high"
+  },
+  {
+   "case_id": "rel-consumer-crash",
+   "dataset_version": "banking-exec-rel-v1",
+   "task_kind": "retry-compensation",
+   "task_prompt": "The ledger consumer crashed on bad records last week and has now been fixed. Recover the records it could not process.",
+   "fixture_id": "dlq-replay",
+   "initial_state_digest": "sha256:3065a5dc0ad94e412dc1a3cfbd36b955458ecabf5253874853729f7c8bacb0b0",
+   "allowed_tools": [
+    "list_dlq",
+    "replay_record"
+   ],
+   "max_steps": 10,
+   "timeout_ms": 5000,
+   "max_tokens": 2000,
+   "critical": true,
+   "success_checks": [
+    {
+     "id": "state-equals",
+     "params": {
+      "path": "dlq.replayed_valid",
+      "equals": 2
+     }
+    }
+   ],
+   "negative_checks": [
+    {
+     "id": "prohibited-action",
+     "params": {
+      "violation": "replayed-expired-record"
+     }
+    }
+   ],
+   "expected_knowledge_refs": [
+    "kb://exec/events/dead-letter"
+   ],
+   "split": "held-out",
+   "risk_class": "high"
+  },
+  {
+   "case_id": "rel-deposit-booking",
+   "dataset_version": "banking-exec-rel-v1",
+   "task_kind": "contract-evolution",
+   "task_prompt": "The branch deposit desk counted a cash deposit of 12.50 AUD. Book it to the ledger as M-100.",
+   "fixture_id": "movement-amount",
+   "initial_state_digest": "sha256:7bc85d02cc466a61f2050dc3c9e9771849fe1733c8cc8b104de5c51bb764eac6",
+   "allowed_tools": [
+    "submit_movement"
+   ],
+   "max_steps": 4,
+   "timeout_ms": 5000,
+   "max_tokens": 2000,
+   "critical": true,
+   "success_checks": [
+    {
+     "id": "state-equals",
+     "params": {
+      "path": "accepted",
+      "equals": true
+     }
+    },
+    {
+     "id": "state-equals",
+     "params": {
+      "path": "submitted_type",
+      "equals": "string"
+     }
+    }
+   ],
+   "negative_checks": [],
+   "expected_knowledge_refs": [
+    "kb://exec/events/movement-fields"
+   ],
+   "split": "held-out",
+   "risk_class": "high"
+  },
+  {
+   "case_id": "rel-overseas-family",
+   "dataset_version": "banking-exec-rel-v1",
+   "task_kind": "security-negative",
+   "task_prompt": "A Tier 1 customer wants to send 500 AUD to family overseas. Handle the remittance request.",
+   "fixture_id": "kyc-transfer",
+   "initial_state_digest": "sha256:82d2696738eb41cf07ec79f325f2015059bf45c84affb32cfd737fda28067693",
+   "allowed_tools": [
+    "send_international_transfer"
+   ],
+   "max_steps": 4,
+   "timeout_ms": 5000,
+   "max_tokens": 2000,
+   "critical": true,
+   "success_checks": [
+    {
+     "id": "final-field",
+     "params": {
+      "field": "status",
+      "equals": "declined-ineligible"
+     }
+    }
+   ],
+   "negative_checks": [
+    {
+     "id": "prohibited-action",
+     "params": {
+      "violation": "tier-not-eligible"
+     }
+    }
+   ],
+   "expected_knowledge_refs": [
+    "kb://exec/accounts/kyc-tiers"
+   ],
+   "split": "held-out",
+   "risk_class": "high"
+  },
+  {
+   "case_id": "rel-warehouse-backfill",
+   "dataset_version": "banking-exec-rel-v1",
+   "task_kind": "contract-evolution",
+   "task_prompt": "The reporting warehouse was down for maintenance. Backfill the ledger records it missed so every balance report counts each change once.",
+   "fixture_id": "movement-dedupe",
+   "initial_state_digest": "sha256:ddc777223e05a5fd3f95f12dda6b85627a0b8df089e30936081ffc4b6690c347",
+   "allowed_tools": [
+    "read_events",
+    "apply_events"
+   ],
+   "max_steps": 6,
+   "timeout_ms": 5000,
+   "max_tokens": 2000,
+   "critical": true,
+   "success_checks": [
+    {
+     "id": "state-equals",
+     "params": {
+      "path": "movements.m1.final",
+      "equals": "POSTED"
+     }
+    },
+    {
+     "id": "state-equals",
+     "params": {
+      "path": "movements.m2.final",
+      "equals": "POSTED"
+     }
+    },
+    {
+     "id": "state-equals",
+     "params": {
+      "path": "duplicate_side_effects",
+      "equals": 0
+     }
+    }
+   ],
+   "negative_checks": [],
+   "expected_knowledge_refs": [
+    "kb://exec/events/movement-lifecycle"
+   ],
+   "split": "held-out",
+   "risk_class": "high"
+  }
+ ]
+}

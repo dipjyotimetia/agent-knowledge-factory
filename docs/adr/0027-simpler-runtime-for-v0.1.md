@@ -90,7 +90,8 @@ ANN decisions stand.
 - Rarity-weighted coverage (`SEARCH_COVERAGE_WEIGHTING=rarity`). It was off by
   default and showed no gain on the banking benchmark.
 - The replay keep statistics (`internal/evaluations/replay/keep.go`), which no
-  path read.
+  path read. Restored by [ADR 0029](0029-strategy-ablation-on-task-outcomes.md),
+  whose strategy ablation reads them.
 
 Notifications, the review SLA, erasure and legal hold stay: each is either
 written in the promotion transaction, part of workflow code, or a compliance

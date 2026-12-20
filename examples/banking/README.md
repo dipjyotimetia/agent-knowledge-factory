@@ -51,7 +51,7 @@ It needs a local PostgreSQL 19 with pgvector and nothing else; it refuses a real
 | `showcase/retrieval-cases.json` | The 20 retrieval cases for the same corpus. |
 | `showcase/evidence/` | Recorded evidence: a dead-letter policy and the owner descriptors for a gRPC contract (two revisions) and an observability contract. |
 | `showcase/teardown.sql` | Removes the `demo-v2-` workspaces a killed run left behind. |
-| `tests/execution-corpus/` | The pages: `common`, `stale` and `reviewed` (shared with execution replay). The scenario's initial release is `reviewed` with named pages taken from `stale`. |
+| `tests/execution-corpus/` | The pages: `common`, `stale` and `reviewed` (shared with execution replay). The scenario's initial release is `reviewed` with named pages taken from `stale`. `relational/` holds the hub pages of the strategy ablation's relational cases (`tests/execution-relational-cases.json`, [ADR 0029](../../docs/adr/0029-strategy-ablation-on-task-outcomes.md)); no showcase scenario or release gate reads it. |
 | `../../internal/demo/showcase_*_test.go` | The scenario code. It lives in test files because the simulated human merge must never be linked into a production binary. |
 
 ### Architecture of the showcase
