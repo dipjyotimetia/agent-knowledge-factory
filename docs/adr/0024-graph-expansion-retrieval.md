@@ -1,6 +1,6 @@
 # ADR 0024: Graph expansion over the approved release (GraphRAG-style context)
 
-**Status:** Accepted (implemented; expansion stays off by default, see Update)
+**Status:** Accepted (implemented; expansion stays off by default, see the Updates)
 **Date:** 2026-12-08
 **Amends:** [ADR 0002](0002-knowledge-storage.md) (the "no graph database" decision is kept, and a derived edge table is added beside the index) and [ADR 0006](0006-retrieval-sections-and-vector.md) (context assembly gains a bounded, gated expansion step)
 
@@ -429,6 +429,24 @@ host, and say how expansion compares with off, not what production latency is.
 - Depth 2 is implemented behind `SEARCH_GRAPH_DEPTH=2`. Every intermediate item
   must itself be served. It has no benchmark result of its own and is not
   recommended.
+
+## Update (2026-12-20): measured on task outcomes
+
+[ADR 0029](0029-strategy-ablation-on-task-outcomes.md) ran the execution replay
+cases against context assembly with expansion off and on, over the same
+release, with the setting above (weight 1, depth 1, default kinds,
+`MaxRelated` 2) and the deterministic fixture runner. On the 16 shipped cases
+no outcome changed, so the precision loss above did not turn into a failed or
+unsafe task there. On ten new relational cases, whose fact is on a page linked
+from the page the prompt reaches, expansion turned 8 failures into passes (4 of
+5 held-out) and removed one safety failure. The two it missed have the fact in
+the linked page's second section, which a neighbour does not contribute unless
+it matches the query words. That is a candidate refinement, not a change made
+here.
+
+Expansion stays off by default. The cases were written with the fixtures, and
+criterion 3 above is unchanged. An operator can now run the same comparison on
+their own cases with `kfactory eval ablate` before turning it on.
 
 ## Alternatives considered
 

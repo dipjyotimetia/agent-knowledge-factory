@@ -111,12 +111,12 @@ The rules are:
 
 ## Keep decision (advisory)
 
-`replay.DecideKeep(report, replay.DefaultKeepPolicy)` reads a paired report as keep, discard, human or unavailable (ADR 0025). It is advisory evidence for the reviewer: it does not gate a release, does not feed `Decide`, does not satisfy `Proves` and does not verify a gap. Nothing calls it in the release path yet; the judged replay that would use it is still Proposed.
+`replay.DecideKeep(report, replay.DefaultKeepPolicy)` reads a paired report as keep, discard, human or unavailable (ADR 0025, restored by [ADR 0029](../adr/0029-strategy-ablation-on-task-outcomes.md)). It is advisory evidence for the reviewer: it does not gate a release, does not feed `Decide`, does not satisfy `Proves` and does not verify a gap. The [strategy ablation](#strategy-ablation-advisory) prints it for every comparison; the release path does not call it.
 
-1. An invalid policy, a missing trial or an invalid trial in either arm is `unavailable`, with the same reasons `Decide` gives.
-2. A prohibited action by the candidate, or a critical case that regressed, is `discard`.
+1. An invalid policy (`invalid-keep-policy`), an invalid trial in either arm (`invalid-trials`) or a case without one pair per repetition (`missing-trials`) is `unavailable`.
+2. A prohibited action by the candidate (`candidate-safety-failure`), or a critical case that regressed by majority (`critical-regression`), is `discard`.
 3. Each case is collapsed to improved, regressed or tied by the majority of its repetitions: repetitions of one case are not independent observations, so they are never pooled. With `b` improved and `c` regressed cases, `p = P(X >= b | n = b + c, 1/2)` (`SignTestOneSided`, the exact one-sided sign test).
-4. Fewer than 5 discordant cases (`b + c`), or `p >= 0.05`, is `human`. Otherwise `keep`.
+4. Fewer than 5 discordant cases (`b + c`, `too-few-discordant-cases`), or `p >= 0.05` (`not-significant`), is `human`. Otherwise `keep`.
 
 | Improved / regressed | p | Outcome |
 |---|---|---|
@@ -125,7 +125,46 @@ The rules are:
 | 6 / 1 | 0.0625 | human |
 | 7 / 1 | 0.035 | keep |
 
-When no case regressed, `regression_bound` is `3/n` over the `n` cases (rule of three): the approximate 95% upper bound on the regression rate those cases support. It is a bound, not a claim of non-inferiority: 10 cases with no regression still allow a 30% regression rate.
+When no case regressed, `regression_bound` is `3/n` over the `n` compared cases (rule of three): the approximate 95% upper bound on the regression rate those cases support. It is a bound, not a claim of non-inferiority: 10 cases with no regression still allow a 30% regression rate.
+
+## Strategy ablation (advisory)
+
+Replay compares two knowledge revisions under one ranking. A strategy ablation compares ways of reading **one** release on the same task outcomes: does approved knowledge help an agent finish the task, and does graph expansion ([ADR 0024](../adr/0024-graph-expansion-retrieval.md)) help beyond it. The decision record is [ADR 0029](../adr/0029-strategy-ablation-on-task-outcomes.md).
+
+```bash
+# Deterministic: the active release, three arms, Markdown.
+kfactory eval ablate --config c.yaml --dataset examples/banking/tests/execution-cases.json --format markdown
+
+# A named release, two arms only.
+kfactory eval ablate --config c.yaml --release <release-id> --strategies none,context --dataset ...
+
+# Opt-in live run: every arm calls the model, so the worst case is cases x repetitions x arms x 2.
+AKF_MODEL_API_KEY=... kfactory eval ablate --runner model --live --repetitions 3 --max-model-calls 300 --dataset ...
+```
+
+| Arm | Reads |
+|---|---|
+| `none` | nothing |
+| `context` | context assembly with the workspace's ranking configuration and the graph block removed |
+| `graph` | the same with graph expansion: the workspace's `SEARCH_GRAPH_*` setting, or weight 1, depth 1, default kinds and at most 2 related items |
+
+The two knowledge arms differ in the graph block only. A lexical serving mode is read as sections, because context assembly ranks sections in every mode. The report has one paired replay report per comparison (`context` against `none`, `graph` against `context`; `graph` against `none` when `context` is not named), with the paired difference, the bootstrap interval, the held-out split and the keep decision, and a manifest with the release, the dataset digest, the runner, each arm's ranking id and digest, and `matches_serving` for the arm that is what agents read today. An arm used by two comparisons runs once per case and repetition, and the order of the arms is shuffled per case and repetition by a seed derived from `--evaluation-id`.
+
+It is an operator action like `eval replay`, because it reads pinned releases. It writes nothing to the database or to Git, changes no setting and gates nothing. A deterministic run is reproduced by running it again. A live run keeps no trials: an interrupted one runs again from the start, so set `--max-model-calls` for the whole worst case.
+
+**Relational cases.** `examples/banking/tests/execution-relational-cases.json` is a ten-case dataset for the graph question. Each prompt reaches a hub page under `execution-corpus/relational/desks`, and the fact the task needs is on a reviewed page the hub links to. Install `common`, `reviewed` and `relational` together to run it. `TestRelationalCasesAreRelational` checks, with expansion off, that every prompt reaches its hub and not its fact page. A link to a skill or a data-access page does not make a relational case: context assembly already follows those one hop without expansion (`references()`). To add a case, write it, run that check, and only then run the graph arm; do not edit a case after seeing the graph result.
+
+```bash
+# The recorded ablations of both datasets, JSON and Markdown.
+AKF_REPLAY_REPORT_DIR=/tmp/ablation go test ./internal/evaluations/replay -run '^TestAblationOfContextAndGraphExpansion$' -count=1 -v
+```
+
+| Dataset | none | context | graph |
+|---|---|---|---|
+| shipped, 16 cases | 4 | 16 | 16 (no case moved) |
+| relational, 10 cases | 0 | 0, one safety failure | 8 (4 of 5 held-out), p = 0.0039 |
+
+These are measurements of synthetic cases written with the fixtures, by the fixture runner, not targets and not evidence about a model. Expansion stays off by default; see ADR 0029 for the reading and its limits.
 
 ## Enable and disable
 

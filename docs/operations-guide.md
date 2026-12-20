@@ -856,7 +856,7 @@ The ranking, the section index, `knowledge_context`, release sessions, the bench
 
 How a candidate release changes whether an agent completes tasks, how the gate reads it and how a gap is proven by execution are in [Agent execution replay](runbooks/execution-replay.md). Day-2 points:
 
-- **Enable deliberately.** The feature is off by default. Turning it on changes the evaluator and dataset digests of a release receipt, so the next release is evaluated again with the replay. Run `kfactory eval replay` on two recorded releases first.
+- **Enable deliberately.** The feature is off by default. Turning it on changes the evaluator and dataset digests of a release receipt, so the next release is evaluated again with the replay. Run `kfactory eval replay` on two recorded releases first. To compare ways of reading one release (no knowledge, context assembly, graph expansion) on the same cases, run `kfactory eval ablate`; it is advisory and records nothing ([strategy ablation](runbooks/execution-replay.md#strategy-ablation-advisory)).
 - **Use one `SEARCH_MODE` everywhere.** Replay ranks both arms with the worker's mode. A mismatch with `factoryd` measures a ranking that does not serve.
 - **Link gaps before the release.** `kfactory eval link` must run before the comparison that should prove the gap. A later link proves nothing.
 - **Reading results.** `kfactory eval show`, `GET /v1/evaluations/executions` and the `execution-replay-*` audit events carry ids, digests and reason codes. `unavailable` means a trial could not be judged: look for `invalid-trial:` reasons, then at the runner and the retrieval path, not at the knowledge.
