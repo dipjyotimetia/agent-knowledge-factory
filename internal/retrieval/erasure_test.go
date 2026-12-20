@@ -1,11 +1,14 @@
 package retrieval_test
 
 import (
+	"encoding/json"
+	"errors"
 	"slices"
 	"strings"
 	"testing"
 
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/erasure"
+	"github.com/dipjyotimetia/agent-knowledge-factory/internal/index"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/retrieval"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/testutil"
 )
@@ -55,29 +58,47 @@ func TestTermErasureIsNotUndoneByTheNextReembed(t *testing.T) {
 // reassemblyTree holds one fact about a data subject, the pages around it and
 // an unrelated fact that must survive the erasure. The subject's name is on
 // the account page, in a handover note, and as an alias of a roster page
-// whose own text never names them; a desk page links to the account page's
-// section about the owner, and a contact page gives the subject's phone
-// number without their name.
+// whose own text never names them; an escalation desk page links to the
+// account page's section about the owner without naming anyone, and a
+// contact page gives the subject's number without their name. A payout desk
+// links to the unrelated refund rule the same way.
 func reassemblyTree() map[string]string {
 	return map[string]string{
 		"zephyr.md": page("Zephyr Holdings account", owned, "# Owner\n\nMara Quell owns the Zephyr Holdings account. Her direct line is 0400 111 222.\n\n"+
 			"# Settlement\n\nZephyr settles at 16:00.\n"),
-		"desk.md":        page("Zephyr desk", owned, "# Desk\n\nThe Zephyr desk handles settlement questions. The owner is on [the account page](zephyr.md#owner).\n"),
-		"roster.md":      page("Account owners", owned+"x-akf-aliases: [Mara Quell]\n", "# Owners\n\nPartner account owners are listed by the account desk.\n"),
-		"handover.md":    page("Desk handover", owned, "# Handover\n\nCall Mara Quell before any Zephyr settlement change.\n"),
+		"desk.md":        page("Escalation desk", owned, "# Desk\n\nThe escalation desk answers urgent calls. Who to ring is on [the account page](zephyr.md#owner).\n"),
+		"roster.md":      page("Account owners", owned+"x-akf-aliases: [Mara Quell]\n", "# Owners\n\nPartner account owners are kept by the account team.\n"),
+		"handover.md":    page("Settlement handover", owned, "# Handover\n\nBefore any Zephyr settlement change, ring Mara Quell.\n"),
 		"contact.md":     page("Partner contacts", owned, "# Lines\n\nThe Zephyr owner's direct line is 0400 111 222.\n"),
 		"refunds.md":     page("Refund cutoff", owned, "# Cutoff\n\nRefunds requested before 17:00 AEST are paid the same day.\n"),
-		"refund-desk.md": page("Refund desk", owned, "# Refund desk\n\nThe refund desk answers payout questions. The rule is on [the cutoff page](refunds.md).\n"),
+		"payout-desk.md": page("Payout desk", owned, "# Payout desk\n\nThe payout desk answers payout questions. The rule is on [the cutoff page](refunds.md).\n"),
 	}
 }
 
-// probe runs every agent read this test knows (search in each serving mode,
-// context with expansion off, at depth 1 and at depth 2) for each query, and
-// returns every text an agent would be handed, keyed by query and read.
-func probe(t *testing.T, r *rig, queries []string) map[string]string {
+var reassemblyURIs = []string{"kb://t/zephyr", "kb://t/desk", "kb://t/roster", "kb://t/handover", "kb://t/contact", "kb://t/refunds", "kb://t/payout-desk"}
+
+// reads is what every probed read handed out: the whole response as JSON,
+// and the items it returned as "uri" (search, list, get) or "uri|reason"
+// (context).
+type reads struct {
+	text  map[string]string
+	items map[string][]string
+}
+
+// probe runs the agent reads this test covers for each query: search in the
+// lexical and section modes, context assembly with expansion off, at depth 1
+// and at depth 2, get of every URI of the tree and one list page.
+func probe(t *testing.T, r *rig, queries []string) reads {
 	t.Helper()
 	ctx := t.Context()
-	out := map[string]string{}
+	out := reads{text: map[string]string{}, items: map[string][]string{}}
+	record := func(key string, v any, items []string) {
+		raw, err := json.Marshal(v)
+		if err != nil {
+			t.Fatal(err)
+		}
+		out.text[key], out.items[key] = string(raw), items
+	}
 	for _, mode := range []retrieval.Mode{retrieval.ModeLexical, retrieval.ModeSections} {
 		cfg := retrieval.DefaultConfig()
 		cfg.Mode = mode
@@ -87,11 +108,11 @@ func probe(t *testing.T, r *rig, queries []string) map[string]string {
 			if err != nil {
 				t.Fatal(err)
 			}
-			var b strings.Builder
+			var items []string
 			for _, h := range res.Results {
-				b.WriteString(h.URI + "\n" + h.Title + "\n" + h.Description + "\n" + h.Snippet + "\n")
+				items = append(items, h.URI)
 			}
-			out["search/"+string(mode)+"/"+q] = b.String()
+			record("search/"+string(mode)+"/"+q, res, items)
 		}
 	}
 	for name, g := range map[string]retrieval.GraphConfig{"off": {}, "graph": {Weight: 1}, "graph-depth2": {Weight: 1, Depth: 2}} {
@@ -104,22 +125,43 @@ func probe(t *testing.T, r *rig, queries []string) map[string]string {
 			if err != nil {
 				t.Fatal(err)
 			}
-			var s strings.Builder
+			var items []string
 			for _, it := range b.Items {
-				s.WriteString(it.URI + "\n" + it.Title + "\n" + it.HeadingPath + "\n" + it.Text + "\n")
+				items = append(items, it.URI+"|"+it.Reason)
 			}
-			out["context/"+name+"/"+q] = s.String()
+			record("context/"+name+"/"+q, b, items)
 		}
 	}
+	reader := r.reader(retrieval.DefaultConfig()).Published()
+	for _, uri := range reassemblyURIs {
+		item, err := reader.Get(ctx, r.ws, uri, "")
+		switch {
+		case errors.Is(err, index.ErrNotFound):
+			record("get/"+uri, nil, nil)
+		case err != nil:
+			t.Fatal(err)
+		default:
+			record("get/"+uri, item, []string{uri})
+		}
+	}
+	list, err := reader.List(ctx, r.ws, "", "", 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var listed []string
+	for _, h := range list.Items {
+		listed = append(listed, h.URI)
+	}
+	record("list", list.Items, listed)
 	return out
 }
 
 // leaks returns the reads whose output contains any of the values.
-func leaks(reads map[string]string, values ...string) []string {
+func leaks(text map[string]string, values ...string) []string {
 	var out []string
-	for read, text := range reads {
+	for read, s := range text {
 		for _, v := range values {
-			if strings.Contains(strings.ToLower(text), strings.ToLower(v)) {
+			if strings.Contains(strings.ToLower(s), strings.ToLower(v)) {
 				out = append(out, read+" -> "+v)
 			}
 		}
@@ -128,34 +170,55 @@ func leaks(reads map[string]string, values ...string) []string {
 	return out
 }
 
+func hasItem(items []string, uri string) bool {
+	return slices.ContainsFunc(items, func(it string) bool { return it == uri || strings.HasPrefix(it, uri+"|") })
+}
+
 // Residual reconstruction (issue #132, phase 3): after the documented erasure
-// procedure (erase each identifying value, then withdraw every served item the
-// report says still quotes it) no agent read, by any query, any serving mode
-// or graph expansion at depth 1 or 2, hands an agent the subject's name or
-// number: not the account page, not a page that names them only in an alias,
-// not a neighbour reached by a link fragment, and not a page that gives the
-// number without the name. The unrelated refund fact is still served, also
-// through expansion, so the procedure costs nothing outside what it names.
+// procedure (erase each identifying value, then withdraw every served item a
+// report lists) none of the reads probe makes, by any of its queries, hands
+// out the subject's name or number, or any withdrawn item: not the account
+// page, not the roster that names them only in an alias, not the account
+// page's owner section that graph expansion reached from the escalation
+// desk, and not the contact page that gives the number without the name.
+// Everything else that was served before is still served, and the unrelated
+// refund rule still arrives through expansion; the only loss is the rest of
+// the withdrawn pages, measured here as the Zephyr settlement time.
 func TestErasedFactCannotBeReassembledFromOtherPages(t *testing.T) {
 	r := newRig(t)
 	r.install(reassemblyTree())
 	ctx := t.Context()
 	op := testutil.OpenOperator(t)
-	queries := []string{"Mara Quell", "Quell", "Zephyr account owner", "Zephyr desk settlement owner", "account owners", "0400 111 222",
-		"Zephyr direct line", "partner contacts", "refund cutoff", "refund desk payout"}
+	queries := []string{"Mara Quell", "Quell", "Zephyr account owner", "escalation desk urgent calls", "account owners", "0400 111 222",
+		"Zephyr direct line", "partner contacts", "refund cutoff", "payout desk questions"}
 	secrets := []string{"Quell", "0400 111 222"}
+	const expansion, payout = "escalation desk urgent calls", "payout desk questions"
 
-	// The probes see the fact before the erasure, so a clean result after it
-	// is not a probe that reads nothing.
-	if got := leaks(probe(t, r, queries), secrets...); len(got) == 0 {
-		t.Fatal("no probe reached the fact before the erasure")
+	// Each way to the fact is reached before the erasure, so a clean result
+	// after it is not a probe that reads nothing.
+	before := probe(t, r, queries)
+	switch {
+	case !hasItem(before.items["search/sections/Mara Quell"], "kb://t/roster"):
+		t.Fatalf("the alias did not reach the roster: %v", before.items["search/sections/Mara Quell"])
+	case !slices.Contains(before.items["context/graph/"+expansion], "kb://t/zephyr|related"),
+		hasItem(before.items["context/off/"+expansion], "kb://t/zephyr"):
+		t.Fatalf("expansion did not bring the owner section: on %v off %v", before.items["context/graph/"+expansion], before.items["context/off/"+expansion])
+	case !strings.Contains(before.text["context/graph/"+expansion], "Mara Quell"):
+		t.Fatal("the related section did not carry the name")
+	case !hasItem(before.items["search/sections/Zephyr direct line"], "kb://t/contact"):
+		t.Fatalf("the number alone was not reached: %v", before.items["search/sections/Zephyr direct line"])
+	case len(leaks(before.text, "16:00")) == 0:
+		t.Fatal("the settlement time was not served before")
 	}
 
 	var withdrawn []string
-	for _, term := range []string{"Mara Quell", "0400 111 222"} {
+	for i, term := range []string{"Mara Quell", "0400 111 222"} {
 		rep, err := erasure.Apply(ctx, op, r.ws, erasure.Request{Term: term, Reason: "data-subject-request", Actor: "ops"})
 		if err != nil {
 			t.Fatal(err)
+		}
+		if i == 0 && rep.Counts["query_logs"] == 0 {
+			t.Fatal("the probes' logged queries for the name were not erased")
 		}
 		for _, q := range rep.Quoting {
 			if q.Active && !slices.Contains(withdrawn, q.URI) {
@@ -167,41 +230,50 @@ func TestErasedFactCannotBeReassembledFromOtherPages(t *testing.T) {
 	slices.Sort(withdrawn)
 	// The roster names the subject only in its aliases, and the contact page
 	// gives the number without the name: both are reported, so both are
-	// withdrawn. The desk page, which links to the owner's section but
-	// quotes neither value, is not.
+	// withdrawn. The escalation desk, which links to the owner's section
+	// but quotes neither value, is not.
 	want := []string{"kb://t/contact", "kb://t/handover", "kb://t/roster", "kb://t/zephyr"}
 	if !slices.Equal(withdrawn, want) {
 		t.Fatalf("reported and withdrawn %v, want %v", withdrawn, want)
 	}
-
-	// The erasure removed the probes' own logged queries: nothing in the
-	// operational tables it covers still holds a value. (The probes below log
-	// their queries again, as any later read would.)
+	// No logged query holds a whole value any more. A query for a part of
+	// one ("Quell") is a different term and stays until it is erased too;
+	// the probes below log their queries again, as any later read would.
 	for _, v := range []string{"mara quell", "0400 111 222"} {
-		if n := r.count(`SELECT (SELECT count(*) FROM query_logs WHERE workspace_id=$1 AND lower(query_redacted) LIKE '%'||$2||'%')
-			+ (SELECT count(*) FROM knowledge_claims WHERE workspace_id=$1 AND (lower(entity) LIKE '%'||$2||'%' OR lower(normalized_value) LIKE '%'||$2||'%'))`, r.ws, v); n != 0 {
-			t.Fatalf("%d operational rows still hold %q", n, v)
+		if n := r.count(`SELECT count(*) FROM query_logs WHERE workspace_id=$1 AND strpos(lower(query_redacted), $2) > 0`, r.ws, v); n != 0 {
+			t.Fatalf("%d logged queries still hold %q", n, v)
 		}
 	}
 
 	after := probe(t, r, queries)
-	if got := leaks(after, secrets...); len(got) != 0 {
+	if got := leaks(after.text, secrets...); len(got) != 0 {
 		t.Fatalf("the erased fact is still served:\n%s", strings.Join(got, "\n"))
 	}
-	// Not even as a result whose text does not name the subject: the roster
-	// matched "Mara Quell" by its alias alone.
-	if got := leaks(after, want...); len(got) != 0 {
-		t.Fatalf("a withdrawn item is still served:\n%s", strings.Join(got, "\n"))
-	}
-	// Collateral: the unrelated fact is still served, by search and through
-	// expansion from the refund desk, and the desk page that only linked to
-	// the subject's section is still served too.
-	for _, read := range []string{"search/sections/refund cutoff", "context/off/refund cutoff", "context/graph/refund desk payout"} {
-		if !strings.Contains(after[read], "17:00 AEST") {
-			t.Fatalf("%s lost the unrelated fact: %q", read, after[read])
+	for read, items := range after.items {
+		for _, uri := range want {
+			if hasItem(items, uri) {
+				t.Fatalf("%s still returns the withdrawn %s", read, uri)
+			}
 		}
 	}
-	if !strings.Contains(after["search/sections/Zephyr desk settlement owner"], "kb://t/desk") {
-		t.Fatalf("the desk page was lost: %q", after["search/sections/Zephyr desk settlement owner"])
+	// Collateral: every item a read returned before that was not withdrawn
+	// is still returned by it, the refund rule still arrives through
+	// expansion from the payout desk, and the cost is the rest of the
+	// withdrawn pages.
+	for read, items := range before.items {
+		for _, it := range items {
+			uri, _, _ := strings.Cut(it, "|")
+			if !slices.Contains(want, uri) && !hasItem(after.items[read], uri) {
+				t.Fatalf("%s lost %s: before %v, after %v", read, uri, items, after.items[read])
+			}
+		}
+	}
+	for _, rd := range []reads{before, after} {
+		if !slices.Contains(rd.items["context/graph/"+payout], "kb://t/refunds|related") || hasItem(rd.items["context/off/"+payout], "kb://t/refunds") {
+			t.Fatalf("the refund rule did not arrive through expansion alone: %v", rd.items["context/graph/"+payout])
+		}
+	}
+	if got := leaks(after.text, "16:00"); len(got) != 0 {
+		t.Fatalf("the withdrawn account page's settlement time is still served: %v", got)
 	}
 }

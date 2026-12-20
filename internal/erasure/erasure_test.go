@@ -485,3 +485,37 @@ func TestTermErasureDeletesClaimsAndCountsDerivedRows(t *testing.T) {
 		t.Fatalf("notice without an active quoting item: %q", rep.Notice)
 	}
 }
+
+// An item quotes a term in its indexed metadata only through a value: an
+// alias written with a backslash is found as written, and a term that is a
+// metadata key name ("aliases", "lifecycle", "owner") quotes nothing. A slug
+// in an item's URI or path quotes it too.
+func TestQuotingMatchesMetadataValuesURIAndPath(t *testing.T) {
+	r := setup(t)
+	item := `INSERT INTO knowledge_items(id,workspace_id,uri,item_type,title,body,git_sha,path,status,trust_tier,approved,metadata)
+		VALUES (gen_random_uuid(),$1,$2,'concept','Plain','Plain text.',repeat('a',40),$3,'stable','reviewed',true,$4::jsonb)`
+	r.exec(t, item, "okf://roster", "roster.md", `{"aliases":["CORP\\mquell"],"lifecycle":{"owner":"team-a","complete":true}}`)
+	r.exec(t, item, "okf://people/mara-quell", "people/mara-quell.md", `{}`)
+	quotes := func(term string) []string {
+		t.Helper()
+		rep, err := erasure.Apply(t.Context(), r.op, r.ws, erasure.Request{Term: term, Reason: "data-subject-request", Actor: "ops", DryRun: true})
+		if err != nil {
+			t.Fatal(err)
+		}
+		var out []string
+		for _, q := range rep.Quoting {
+			out = append(out, q.URI)
+		}
+		return out
+	}
+	for term, want := range map[string]string{`corp\mquell`: "okf://roster", "mara-quell": "okf://people/mara-quell", "team-a": "okf://roster"} {
+		if got := quotes(term); len(got) != 1 || got[0] != want {
+			t.Fatalf("%q quotes %v, want %s", term, got, want)
+		}
+	}
+	for _, term := range []string{"aliases", "lifecycle", "owner", "true"} {
+		if got := quotes(term); len(got) != 0 {
+			t.Fatalf("key name or JSON literal %q quotes %v", term, got)
+		}
+	}
+}
