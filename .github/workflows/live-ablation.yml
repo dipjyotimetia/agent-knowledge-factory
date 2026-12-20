@@ -1,0 +1,83 @@
+name: Live ablation
+
+# Started by hand only. It runs `kfactory eval ablate --runner model --live`
+# over the shipped and the relational execution datasets (ADR 0029) against a
+# real model, two repetitions, and stops before any call when the worst case
+# of the whole run is above the call budget. The key is the repository secret
+# AKF_MODEL_API_KEY; it reaches only the test step, by environment, and is
+# never printed. Results are an artifact and the job summary.
+on:
+  workflow_dispatch:
+    inputs:
+      model:
+        description: Anthropic model id
+        default: claude-sonnet-5-5
+        required: true
+      max_calls:
+        description: Call budget of the whole run (both datasets, 2 repetitions need 312)
+        default: "312"
+        required: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: live-ablation
+  cancel-in-progress: false
+
+jobs:
+  ablate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    services:
+      postgres:
+        image: pgvector/pgvector:pg19
+        env:
+          POSTGRES_USER: akf
+          POSTGRES_PASSWORD: akf
+          POSTGRES_DB: akf
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U akf -d akf"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 20
+    env:
+      AKF_TEST_ADMIN_DSN: postgres://akf:akf@127.0.0.1:5432/akf?sslmode=disable
+      AKF_LIVE_ABLATION_OUT: ${{ github.workspace }}/live-ablation
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: "1.27.5"
+          cache: true
+      # Inputs reach the test as environment variables, never as script text.
+      - name: live ablation
+        env:
+          AKF_LIVE_ABLATION: "1"
+          AKF_MODEL_API_KEY: ${{ secrets.AKF_MODEL_API_KEY }}
+          AKF_LIVE_ABLATION_MODEL: ${{ inputs.model }}
+          AKF_LIVE_ABLATION_MAX_CALLS: ${{ inputs.max_calls }}
+        run: go test -count=1 -timeout 110m -run '^TestLiveAblation$' -v ./cmd/kfactory
+      - name: job summary
+        if: always()
+        run: |
+          for name in shipped relational; do
+            f="$AKF_LIVE_ABLATION_OUT/live-ablation-$name.md"
+            if [ -f "$f" ]; then
+              cat "$f" >> "$GITHUB_STEP_SUMMARY"
+            else
+              printf '# %s: no report\n' "$name" >> "$GITHUB_STEP_SUMMARY"
+            fi
+            printf '\n' >> "$GITHUB_STEP_SUMMARY"
+          done
+      - name: reports
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: live-ablation
+          path: live-ablation/
+          if-no-files-found: warn

@@ -29,11 +29,11 @@ type replayHarness struct {
 	candidate  string
 }
 
-func execCorpus(t *testing.T, release string) string {
+func execCorpus(t *testing.T, release string, overlays ...string) string {
 	t.Helper()
 	root := filepath.Join("..", "..", "examples", "banking", "tests", "execution-corpus")
 	dst := t.TempDir()
-	for _, dir := range []string{"common", release} {
+	for _, dir := range append([]string{"common", release}, overlays...) {
 		err := filepath.WalkDir(filepath.Join(root, dir), func(path string, d fs.DirEntry, err error) error {
 			if err != nil || d.IsDir() {
 				return err
