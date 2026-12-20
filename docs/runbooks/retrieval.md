@@ -55,7 +55,7 @@ x-akf-aliases: [NPP, Osko rail]
 
 ### Graph expansion (ADR 0024)
 
-`knowledge_context` can add items that the selected matches link to or share a contract entity with. It is **off by default** and applies to context assembly only: search and the release gate's search phase are unchanged. On the repository benchmark it raised recall but lowered the bundle precision proxy, so it did not pass the ADR 0024 adoption rule (see [Benchmark](#benchmark)). Turn it on for a workspace only after the same comparison on that workspace's own labelled cases passes. `kfactory eval ablate` measures it on task outcomes as well: on ten relational execution cases it turned 8 failures into passes and changed none of the 16 shipped cases ([ADR 0029](../adr/0029-strategy-ablation-on-task-outcomes.md), [strategy ablation](execution-replay.md#strategy-ablation-advisory)).
+`knowledge_context` can add items that the selected matches link to or share a contract entity with. It is **off by default** and applies to context assembly only: search and the release gate's search phase are unchanged. On the repository benchmark it raised recall but lowered the bundle precision proxy, so it did not pass the ADR 0024 adoption rule (see [Benchmark](#benchmark)). Turn it on for a workspace only after the same comparison on that workspace's own labelled cases passes. `kfactory eval ablate` measures it on task outcomes as well: on the 16 shipped execution cases it changed the context of 3 and no outcome, and ten relational cases check that it carries a linked fact to the agent (8 of 10) ([ADR 0029](../adr/0029-strategy-ablation-on-task-outcomes.md), [strategy ablation](execution-replay.md#strategy-ablation-advisory)).
 
 | Variable | Meaning |
 |---|---|

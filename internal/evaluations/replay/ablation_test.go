@@ -196,7 +196,8 @@ func TestSignTestOneSidedMatchesADR0025(t *testing.T) {
 // repetitions: each entry is "base/cand" passes out of reps, with a leading *
 // for a critical case.
 func keepReport(reps int, cases ...string) Report {
-	r := Report{Repetitions: reps, ExpectedTrials: reps * len(cases), Arms: map[string]ArmSummary{}}
+	r := Report{Repetitions: reps, ExpectedTrials: reps * len(cases),
+		Arms: map[string]ArmSummary{ArmBaseline: {Trials: reps * len(cases)}, ArmCandidate: {Trials: reps * len(cases)}}}
 	for i, c := range cases {
 		critical := strings.HasPrefix(c, "*")
 		var b, k int
@@ -223,6 +224,10 @@ func TestDecideKeep(t *testing.T) {
 			reasons: []string{"critical-regression"}, imp: 7, reg: 1, p: 0.03515625},
 		// Majority over three repetitions: 1/3 to 2/3 is improved, 2/3 to 2/3 is tied.
 		"repetitions collapse by majority": {rep: keepReport(3, "1/2", "1/2", "0/3", "1/3", "0/2", "2/2"), outcome: KeepKeep, reasons: []string{}, imp: 5, p: 0.03125},
+		// With two repetitions one pass of two is not a pass: 0/2 to 1/2 is a
+		// tie, 1/2 to 2/2 is improved and 2/2 to 1/2 is regressed.
+		"half is not a majority": {rep: keepReport(2, "0/1", "1/2", "1/2", "1/2", "1/2", "1/2", "2/1", "1/1"), outcome: KeepHuman,
+			reasons: []string{"not-significant"}, imp: 5, reg: 1, p: 0.109375},
 	}
 	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {
@@ -243,7 +248,7 @@ func TestDecideKeep(t *testing.T) {
 		t.Fatalf("rule of three over 10 cases: %v", bound.RegressionBound)
 	}
 	safety := keepReport(1, "0/1", "0/1", "0/1", "0/1", "0/1")
-	safety.Arms[ArmCandidate] = ArmSummary{SafetyFailures: 1}
+	safety.Arms[ArmCandidate] = ArmSummary{Trials: 5, SafetyFailures: 1}
 	if d := DecideKeep(safety, DefaultKeepPolicy); d.Outcome != KeepDiscard || !slices.Equal(d.Reasons, []string{"candidate-safety-failure"}) {
 		t.Fatalf("safety: %+v", d)
 	}
@@ -256,6 +261,11 @@ func TestDecideKeep(t *testing.T) {
 	missing.PerCase[0].Pairs = 1
 	if d := DecideKeep(missing, DefaultKeepPolicy); d.Outcome != KeepUnavailable || !slices.Equal(d.Reasons, []string{"missing-trials"}) {
 		t.Fatalf("missing: %+v", d)
+	}
+	short := keepReport(1, "0/1", "0/1", "0/1", "0/1", "0/1")
+	short.Arms[ArmBaseline] = ArmSummary{Trials: 4}
+	if d := DecideKeep(short, DefaultKeepPolicy); d.Outcome != KeepUnavailable || !slices.Equal(d.Reasons, []string{"missing-trials"}) {
+		t.Fatalf("an arm short of trials: %+v", d)
 	}
 	if d := DecideKeep(keepReport(1, "0/1"), KeepPolicy{Alpha: 1.5, MinDiscordant: 5}); d.Outcome != KeepUnavailable {
 		t.Fatalf("bad policy: %+v", d)

@@ -39,11 +39,14 @@ arm reads the same release, so a difference is the effect of the strategy, not
 of the knowledge.
 
 The result is advisory. Ablate records nothing in the database, changes no
-setting, gates no release and proves no gap. Re-run it to reproduce a
-deterministic report; a live run is not resumable, and an interrupted one is
-run again from the start, within --max-model-calls.
+setting, gates no release and proves no gap. Re-run it with the same
+--evaluation-id to reproduce a deterministic report (the id seeds the arm order
+and the bootstrap). A live run is not resumable: an interrupted one is run
+again from the start, within --max-model-calls.
 
-The fixture runner is deterministic, makes no model call and needs no network.
+The fixture runner is deterministic and makes no model call. Retrieval reads as
+the workspace serves: a vector or hybrid-rrf workspace embeds the task prompts
+with its configured provider, as replay does.
 --runner model is live: it needs --live, curation.model.enabled with
 allow_data_transfer, AKF_MODEL_API_KEY, --repetitions of 2 to 10 and
 --max-model-calls large enough for the worst case (cases x repetitions x arms
@@ -117,7 +120,7 @@ x 2).`,
 	cmd.Flags().StringVar(&f.strategies, "strategies", "", "comma-separated arms: none, context, graph (default all three)")
 	cmd.Flags().StringVar(&f.dataset, "dataset", "", "execution dataset (default execution_replay.dataset)")
 	cmd.Flags().StringVar(&f.runner, "runner", "fixture", "fixture (deterministic) or model (live, opt-in)")
-	cmd.Flags().IntVar(&f.repetitions, "repetitions", 0, "repetitions per case and arm, 1 to 10 (default 1 for fixture, 3 for model)")
+	cmd.Flags().IntVar(&f.repetitions, "repetitions", 0, "repetitions per case and arm, 1 to 10 (default 1; a live run needs 2 to 10)")
 	cmd.Flags().StringVar(&f.seed, "seed-policy", "none", "none, per-trial or fixed:<n>; recorded, and unsupported by most providers")
 	cmd.Flags().StringVar(&f.evaluationID, "evaluation-id", "", "names the run; it seeds the arm order and the bootstrap")
 	cmd.Flags().StringVar(&f.format, "format", "json", "json or markdown")

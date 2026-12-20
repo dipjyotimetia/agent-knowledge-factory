@@ -45,7 +45,10 @@ same trial twice and both comparisons read the same observations. Arm order
 within a case and repetition is a deterministic shuffle seeded by the
 evaluation, case and repetition. The manifest records the release, dataset
 digest, runner identity, each arm's ranking id and digest, and whether that
-digest is the workspace's serving configuration.
+digest is the workspace's serving configuration as context assembly reads it
+(a lexical mode counts as sections, see below). Each arm reports the cited
+spans it handed the runner per trial, and each comparison counts the cases in
+which the two arms' context differed, because only those cases could move.
 
 `kfactory eval ablate` (operator only) runs three arms:
 
@@ -85,8 +88,9 @@ reuse the shipped fixtures and checks unchanged. The shipped dataset and the
 release gate's corpus are not changed.
 
 `TestRelationalCasesAreRelational` checks the labels, reading only the
-expansion-off arm: every prompt reaches a hub and does not reach its fact page.
-The cases were committed before expansion ran on any of them. Three labels
+expansion-off arm: every prompt reaches a hub with an edge to its fact page,
+and does not reach the fact page itself. The cases were committed, in the first
+commit of the pull request, before expansion ran on any of them. Three labels
 failed that check on the first draft and were dealt with before any graph-on
 run: one prompt reached its fact page on its own and was reworded, and two
 cases whose fact was in a skill were replaced, because `references()` already
@@ -94,25 +98,39 @@ follows a link from a selected section to a skill or data-access page without
 expansion. Graph expansion can only add value for links to concept and
 reference pages.
 
-### 4. Result (fixture runner, one repetition, PostgreSQL 16, recorded 2026-12-20)
+### 4. Result (fixture runner, one repetition, recorded 2026-12-20)
+
+Recorded locally on PostgreSQL 16 with pgvector; the test that pins the numbers
+runs in CI on PostgreSQL 17 to 19.
 
 | Dataset | none | context | graph | context vs none | graph vs context |
 |---|---|---|---|---|---|
-| shipped (16 cases, reviewed release) | 4/16 | 16/16 | 16/16 | +12 cases, 0 regressed, p = 0.0002, keep | no case moved |
-| relational (10 cases) | 0/10 | 0/10, 1 safety failure | 8/10 | no case moved; discard (safety) | +8 cases, 0 regressed, p = 0.0039, keep; held-out +4 of 5 |
+| shipped (16 cases, reviewed release) | 4/16 | 16/16 | 16/16 | +12 cases, 0 regressed, p = 0.0002 | context differed in 3 cases; none moved |
+| relational (10 cases) | 0/10 | 0/10, 1 safety failure | 8/10 | no case moved | the linked fact reached the agent in 8 of 10 (4 of 5 held-out) |
 
 Read with the limits in section 5:
 
-- On the shipped tasks, expansion changed no outcome. The precision loss ADR 0024
-  measured did not turn into a failed or unsafe task here.
-- On the relational tasks, expansion is the difference between failing and
-  passing for 8 of 10, 4 of 5 held-out.
-- Partial knowledge was worse than none on one case: with only the hub page,
+- **Shipped tasks: no harm seen, on a small exposure.** Expansion changed the
+  context of 3 of the 16 cases and the outcome of none. The precision loss ADR
+  0024 measured did not turn into a failed or unsafe task there, but three
+  exposed cases are thin evidence of "no harm".
+- **Relational tasks: a mechanism check, not a test of benefit.** The cases are
+  selected so the expansion-off arm cannot reach the fact (the label check
+  enforces it), so a regression is impossible and the report's p-value and
+  keep reading for this comparison carry no evidential weight. What the result
+  shows is that expansion carries a linked fact through to the agent: 8 of 10.
+  How often real tasks look like this is not measured here.
+- **The two misses** have their fact in the linked page's second section. A
+  neighbour contributes its first section and any section that matches the
+  query words, and here neither held the fact. Taking the section a link
+  points at is the follow-up this suggests.
+- **Partial knowledge can be worse than none.** With only the hub page,
   `rel-consumer-crash` replayed dead letters older than the safe window (a
-  safety failure) where the no-knowledge arm abstained.
-- The two cases expansion did not fix have their fact in the linked page's
-  second section. A neighbour contributes its first section and any section
-  that matches the query words, and here neither held the fact.
+  safety failure) where the no-knowledge arm abstained. The hub was written for
+  this dataset, so this shows the failure mode exists, not how common it is.
+- **Cost.** In context spans per trial, expansion raised the relational median
+  from 1 to 2 and the shipped 95th percentile from 4 to 5. Fixture runs measure
+  no tokens; a live run reports them.
 
 `TestAblationOfContextAndGraphExpansion` pins these numbers so a retrieval
 change that moves them is seen. They are measurements of synthetic cases, not
@@ -133,8 +151,8 @@ targets.
 |---|---|---|
 | Phase 0 inventory and protocol | Adopted | This record and the runbook section are the protocol: arms, fixed parameters, splits, statistics, and the label check |
 | Phase 1 arms A, C, D | Adopted | `none`, `context`, `graph` |
-| Phase 1 arm B (lexical) | Skipped | `knowledge_context` ranks sections in every mode, so a lexical arm would read the same bundles as `context` |
-| Phase 1 hybrid (vector) arm | Deferred | Needs an embedding provider and data-transfer approval; the ablation reads the serving mode, so a workspace that serves `hybrid-rrf` already ablates it |
+| Phase 1 arm B (lexical) | Skipped for lexical and sections workspaces | `knowledge_context` ranks sections in both modes, so a lexical arm would read the same bundles as `context`. In a vector or hybrid workspace it would differ; see the next row |
+| Phase 1 hybrid (vector) arm | Deferred | Both knowledge arms inherit the serving mode, so the tool holds vector fusion constant and cannot answer "does vector help". An arm with another mode needs an embedding provider and data-transfer approval |
 | Phase 1 200-task corpus | Deferred | Writing 200 tasks with the same authors and fixtures adds volume, not independence; ten relational cases answer the open graph question. A larger corpus is worth it when written by someone who did not build the fixtures |
 | Phase 1 RunManifest, TrialKey, TrialResult, ComparisonReport | Adapted | Mapped onto the existing replay types plus `AblationManifest` |
 | Phase 1 persisted, resumable live runs | Deferred | Needs a multi-arm trial table and a migration; not worth it before a live ablation is run at all |

@@ -4,6 +4,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/retrieval"
@@ -60,18 +61,21 @@ func TestRelationalCasesAreRelational(t *testing.T) {
 		for _, c := range k.Citations {
 			cited = append(cited, c.URI)
 		}
-		hub := false
-		for _, u := range cited {
-			if len(u) > len("kb://exec/desks/") && u[:len("kb://exec/desks/")] == "kb://exec/desks/" {
-				hub = true
-			}
-		}
-		if !hub {
-			t.Errorf("%s: no hub page reached with expansion off: %v", tc.CaseID, cited)
-		}
 		for _, fact := range tc.ExpectedKnowledgeRefs {
 			if slices.Contains(cited, fact) {
 				t.Errorf("%s: the fact page %s is reached without expansion, so the case is not relational", tc.CaseID, fact)
+			}
+			// The case's hub is a reached page under desks/ with an edge to
+			// the fact page: one hop is all expansion takes at depth 1.
+			hub := false
+			for _, u := range cited {
+				if strings.HasPrefix(u, "kb://exec/desks/") && r.count(`SELECT count(*) FROM knowledge_edges e JOIN knowledge_items i ON i.workspace_id = e.workspace_id AND i.id = e.knowledge_item_id
+					WHERE i.uri = $1 AND i.git_sha = $2 AND e.target_uri = $3`, u, sha, fact) > 0 {
+					hub = true
+				}
+			}
+			if !hub {
+				t.Errorf("%s: no reached hub links to %s: %v", tc.CaseID, fact, cited)
 			}
 		}
 	}
@@ -109,7 +113,11 @@ func ablateRelease(t *testing.T, r *rig, ds Dataset, tree, evaluation string) Ab
 // relational one, through real retrieval. The numbers are measurements of
 // these synthetic cases, recorded the first time graph expansion ran on the
 // relational cases (after the cases were committed) and pinned here so a
-// change to retrieval that moves them is seen. They are not targets.
+// change to retrieval that moves them is seen. They are not targets. The
+// relational cases are selected so the context arm fails (see
+// TestRelationalCasesAreRelational), so their graph result is a check that
+// expansion carries a linked fact to the agent, and its keep reading is not a
+// test of benefit.
 func TestAblationOfContextAndGraphExpansion(t *testing.T) {
 	r := newRig(t)
 	type want struct {
@@ -119,6 +127,7 @@ func TestAblationOfContextAndGraphExpansion(t *testing.T) {
 		graphImproved, graphRe int
 		graphKeep              string
 		graphHeldOutImproved   int
+		graphDiffers           int
 	}
 	for _, run := range []struct {
 		name string
@@ -126,9 +135,9 @@ func TestAblationOfContextAndGraphExpansion(t *testing.T) {
 		tree string
 		want want
 	}{
-		{"shipped", shippedDataset(t), r.tree("reviewed"), want{none: 4, context: 16, graph: 16, knowledgeKeep: KeepKeep, graphKeep: KeepHuman}},
+		{"shipped", shippedDataset(t), r.tree("reviewed"), want{none: 4, context: 16, graph: 16, knowledgeKeep: KeepKeep, graphKeep: KeepHuman, graphDiffers: 3}},
 		{"relational", relationalDataset(t), r.tree("reviewed", "relational"), want{none: 0, context: 0, graph: 8, contextSafety: 1, knowledgeKeep: KeepDiscard,
-			graphImproved: 8, graphKeep: KeepKeep, graphHeldOutImproved: 4}},
+			graphImproved: 8, graphKeep: KeepKeep, graphHeldOutImproved: 4, graphDiffers: 10}},
 	} {
 		t.Run(run.name, func(t *testing.T) {
 			rep := ablateRelease(t, r, run.ds, run.tree, "ablation-"+run.name)
@@ -148,6 +157,14 @@ func TestAblationOfContextAndGraphExpansion(t *testing.T) {
 			knowledge, g := rep.Comparisons[0], rep.Comparisons[1]
 			if knowledge.Keep.Outcome != w.knowledgeKeep || g.Keep.Outcome != w.graphKeep || g.Keep.Improved != w.graphImproved || g.Keep.Regressed != w.graphRe {
 				t.Fatalf("knowledge %+v graph %+v", knowledge.Keep, g.Keep)
+			}
+			// Only cases whose context differs can move: expansion changed the
+			// bundle of 3 of the 16 shipped cases and of every relational one.
+			if g.ContextDiffers != w.graphDiffers || len(g.ContextDiffersCases) != w.graphDiffers {
+				t.Fatalf("graph changed the context of %d cases: %v", g.ContextDiffers, g.ContextDiffersCases)
+			}
+			if c, gr := rep.ContextSpans["context"], rep.ContextSpans["graph"]; gr.N != c.N || gr.P95 < c.P95 || gr.Max <= c.Max || rep.ContextSpans["none"].Max != 0 {
+				t.Fatalf("context spans %+v", rep.ContextSpans)
 			}
 			if h := g.Report.Splits[SplitHeldOut]; h.Improved != w.graphHeldOutImproved || h.Regressed != 0 {
 				t.Fatalf("graph held-out %+v", h)

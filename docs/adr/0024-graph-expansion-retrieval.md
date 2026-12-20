@@ -436,13 +436,14 @@ host, and say how expansion compares with off, not what production latency is.
 cases against context assembly with expansion off and on, over the same
 release, with the setting above (weight 1, depth 1, default kinds,
 `MaxRelated` 2) and the deterministic fixture runner. On the 16 shipped cases
-no outcome changed, so the precision loss above did not turn into a failed or
-unsafe task there. On ten new relational cases, whose fact is on a page linked
-from the page the prompt reaches, expansion turned 8 failures into passes (4 of
-5 held-out) and removed one safety failure. The two it missed have the fact in
+expansion changed the context of 3 and the outcome of none, so the precision
+loss above did not turn into a failed or unsafe task there, on a small
+exposure. Ten new relational cases, selected so the fact is reachable only
+through a link from the page the prompt reaches, check the mechanism: the
+linked fact reached the agent in 8 of 10. That shows expansion can carry a fact
+through, not how much it helps on real tasks. The two misses have the fact in
 the linked page's second section, which a neighbour does not contribute unless
-it matches the query words. That is a candidate refinement, not a change made
-here.
+it matches the query words: a candidate refinement, not a change made here.
 
 Expansion stays off by default. The cases were written with the fixtures, and
 criterion 3 above is unchanged. An operator can now run the same comparison on

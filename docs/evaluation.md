@@ -19,7 +19,7 @@ Section retrieval adds a retrieval ranking benchmark, `examples/banking/tests/re
 
 ADR 0025 adds an advisory keep decision over a paired replay report: an exact one-sided sign test on cases collapsed by majority over repetitions, which answers keep, discard, human or unavailable. It never gates a release or proves a gap. See [Keep decision](runbooks/execution-replay.md#keep-decision-advisory).
 
-ADR 0029 adds a strategy ablation: the same execution cases against several ways of reading one release (no knowledge, context assembly, context assembly with graph expansion), compared on task outcomes with the keep decision. A ten-case relational dataset, `examples/banking/tests/execution-relational-cases.json`, asks whether graph expansion helps when the fact an agent needs is on a page linked from the one its prompt reaches. It is advisory and changes no default. See [Strategy ablation](runbooks/execution-replay.md#strategy-ablation-advisory).
+ADR 0029 adds a strategy ablation: the same execution cases against several ways of reading one release (no knowledge, context assembly, context assembly with graph expansion), compared on task outcomes with the keep decision. A ten-case relational dataset, `examples/banking/tests/execution-relational-cases.json`, checks that graph expansion carries the fact an agent needs from a page linked to the one its prompt reaches; its cases are selected so the arm without expansion fails, so it is a mechanism check, not a measure of benefit. It is advisory and changes no default. See [Strategy ablation](runbooks/execution-replay.md#strategy-ablation-advisory).
 
 ## learning metrics fixture
 

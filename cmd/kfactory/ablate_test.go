@@ -40,7 +40,8 @@ func TestEvalAblateComparesStrategiesAndRecordsNothing(t *testing.T) {
 	if err := json.Unmarshal([]byte(out), &got); err != nil {
 		t.Fatalf("%v %s", err, out)
 	}
-	if got.Mode != "deterministic" || got.Manifest.Request.ReleaseID != h.candidate || len(got.Manifest.Arms) != 3 {
+	if got.Mode != "deterministic" || got.Manifest.Request.ReleaseID != h.candidate || len(got.Manifest.Arms) != 3 ||
+		got.Manifest.Arms[0].MatchesServing || !got.Manifest.Arms[1].MatchesServing || got.Manifest.Arms[2].MatchesServing {
 		t.Fatalf("%+v", got.Manifest)
 	}
 	if got.Arms["none"].Pass != 4 || got.Arms["context"].Pass != 16 || got.Arms["graph"].Pass != 16 {

@@ -11,6 +11,8 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+
+	"github.com/dipjyotimetia/agent-knowledge-factory/internal/evaluations"
 )
 
 // A strategy ablation runs one dataset against several retrieval strategies
@@ -87,10 +89,21 @@ type AblationManifest struct {
 // AblationComparison is one pairwise comparison. Its report is the ordinary
 // paired replay report with the per-trial results left out: they are held once
 // at the top of the ablation report under their strategy names.
+//
+// In the nested report, baseline and candidate are the two named arms (their
+// refs carry the arm names), both read request.release_id, and
+// request.evaluation_id is "<evaluation>/<candidate>-vs-<baseline>": it seeds
+// that comparison's bootstrap, while the trials were seeded by the manifest's
+// evaluation id.
 type AblationComparison struct {
 	StrategyPair
 	Report Report       `json:"report"`
 	Keep   KeepDecision `json:"keep"`
+	// ContextDiffers counts the cases in which the two arms cited different
+	// spans in at least one repetition. Only those cases could move, so a
+	// comparison where few cases differ says little about harm or benefit.
+	ContextDiffers      int      `json:"context_differs_cases"`
+	ContextDiffersCases []string `json:"context_differs_case_ids"`
 }
 
 // AblationReport is the machine-readable result of one ablation.
@@ -99,9 +112,13 @@ type AblationReport struct {
 	Mode          string                `json:"mode"`
 	Manifest      AblationManifest      `json:"manifest"`
 	Arms          map[string]ArmSummary `json:"arms"`
-	Comparisons   []AblationComparison  `json:"comparisons"`
-	Limitations   []string              `json:"limitations"`
-	Results       []ReplayResult        `json:"results,omitempty"`
+	// ContextSpans is the number of cited spans an arm handed the runner per
+	// valid trial: the context cost of the strategy, which a deterministic
+	// runner reports even though it measures no tokens.
+	ContextSpans map[string]Distribution `json:"context_spans"`
+	Comparisons  []AblationComparison    `json:"comparisons"`
+	Limitations  []string                `json:"limitations"`
+	Results      []ReplayResult          `json:"results,omitempty"`
 }
 
 // ErrInvalidAblation is returned for an ablation that names too few or too
@@ -234,7 +251,7 @@ func BuildAblationReport(ds Dataset, req AblationRequest, id RunnerIdentity, arm
 	slices.SortFunc(results, func(a, b ReplayResult) int {
 		return cmp.Or(cmp.Compare(a.CaseID, b.CaseID), cmp.Compare(a.Trial, b.Trial), cmp.Compare(a.Arm, b.Arm))
 	})
-	r := AblationReport{SchemaVersion: AblationSchemaVersion, Mode: "deterministic", Arms: map[string]ArmSummary{}, Results: results,
+	r := AblationReport{SchemaVersion: AblationSchemaVersion, Mode: "deterministic", Arms: map[string]ArmSummary{}, ContextSpans: map[string]Distribution{}, Results: results,
 		Manifest: AblationManifest{Request: req, Runner: id, Arms: slices.Clone(arms), Comparisons: slices.Clone(pairs), ExpectedTrials: len(ds.Cases) * req.Repetitions}}
 	if id.Live {
 		r.Mode = "live"
@@ -246,6 +263,7 @@ func BuildAblationReport(ds Dataset, req AblationRequest, id RunnerIdentity, arm
 	}
 	for _, a := range arms {
 		r.Arms[a.Name] = armSummary(results, a.Name)
+		r.ContextSpans[a.Name] = spanDistribution(results, a.Name)
 	}
 	byName := map[string]Strategy{}
 	for _, a := range arms {
@@ -265,6 +283,7 @@ func BuildAblationReport(ds Dataset, req AblationRequest, id RunnerIdentity, arm
 			paired = append(paired, res)
 		}
 		sub := req.replayRequest()
+		sub.AgentConfigDigest, sub.ToolConfigDigest, sub.ModelID = id.AgentConfigDigest, id.ToolConfigDigest, id.ModelID
 		// The bootstrap seed is derived from the evaluation id: give each
 		// comparison its own so two comparisons do not share resamples.
 		sub.EvaluationID = req.EvaluationID + "/" + p.Candidate + "-vs-" + p.Baseline
@@ -274,29 +293,95 @@ func BuildAblationReport(ds Dataset, req AblationRequest, id RunnerIdentity, arm
 			sub.BaselineReleaseID = req.ReleaseID
 		}
 		rep := BuildReport(ds, sub, id, base, cand, paired)
+		differs := contextDiffers(paired)
 		rep.Results = nil
-		rep.Limitations = ablationLimitations(rep.Mode, req.Repetitions)
-		r.Comparisons = append(r.Comparisons, AblationComparison{StrategyPair: p, Report: rep, Keep: DecideKeep(rep, DefaultKeepPolicy)})
+		rep.Limitations = ablationLimitations(id, req)
+		r.Comparisons = append(r.Comparisons, AblationComparison{StrategyPair: p, Report: rep, Keep: DecideKeep(rep, DefaultKeepPolicy),
+			ContextDiffers: len(differs), ContextDiffersCases: differs})
 	}
 	if len(r.Comparisons) > 0 {
 		r.Manifest.Dataset = r.Comparisons[0].Report.Dataset
 	}
-	r.Limitations = ablationLimitations(r.Mode, req.Repetitions)
+	r.Limitations = ablationLimitations(id, req)
 	return r
 }
 
-func ablationLimitations(mode string, repetitions int) []string {
+// spanDistribution summarises the cited spans per valid trial of one arm.
+func spanDistribution(results []ReplayResult, arm string) Distribution {
+	var n []int64
+	for _, res := range results {
+		if res.Arm == arm && res.TaskOutcome != OutcomeInvalid {
+			n = append(n, int64(len(res.KnowledgeCitations)))
+		}
+	}
+	slices.Sort(n)
+	d := Distribution{N: len(n), P50: evaluations.Percentile(n, 50), P95: evaluations.Percentile(n, 95)}
+	if len(n) > 0 {
+		d.Max = n[len(n)-1]
+	}
+	return d
+}
+
+// contextDiffers names the cases in which the two arms of a comparison cited
+// a different set of spans in at least one repetition.
+func contextDiffers(paired []ReplayResult) []string {
+	spans := func(r ReplayResult) string {
+		keys := make([]string, len(r.KnowledgeCitations))
+		for i, c := range r.KnowledgeCitations {
+			keys[i] = c.URI + "#" + c.SectionID
+		}
+		slices.Sort(keys)
+		return strings.Join(keys, "\x00")
+	}
+	type key struct {
+		caseID string
+		trial  int
+	}
+	type both struct {
+		base, cand string
+		n          int
+	}
+	trials := map[key]*both{}
+	for _, res := range paired {
+		k := key{res.CaseID, res.Trial}
+		if trials[k] == nil {
+			trials[k] = &both{}
+		}
+		if res.Arm == ArmBaseline {
+			trials[k].base = spans(res)
+		} else {
+			trials[k].cand = spans(res)
+		}
+		trials[k].n++
+	}
+	out := []string{}
+	for k, v := range trials {
+		if v.n == 2 && v.base != v.cand && !slices.Contains(out, k.caseID) {
+			out = append(out, k.caseID)
+		}
+	}
+	slices.Sort(out)
+	return out
+}
+
+func ablationLimitations(id RunnerIdentity, req AblationRequest) []string {
 	out := []string{
 		"The cases are synthetic and the worlds are in-process fakes: the result shows whether this agent completes these tasks with each way of reading the knowledge, not how an agent performs on production work.",
 		"Every arm reads the same release. A difference is the effect of the retrieval strategy on these cases under one runner, not of the knowledge, and not a causal claim beyond these cases.",
-		"The cases, corpus and fixtures were written by the same authors. A held-out case was not used to choose a setting, which shows the comparison was not tuned to it; it does not show that the effect generalises.",
+		"A held-out case is evidence only if it was not used to choose a setting, and the cases generalise only as far as their authors were independent of the fixtures and the knowledge. The report cannot check either.",
+		"If the cases were chosen so that one arm fails (as the relational example cases are, to check that expansion carries a linked fact), a regression is impossible by construction, and the sign test's p-value and keep reading are not evidence of benefit.",
+		"Only cases whose arms cited different spans could move (context_differs_cases): read a tie as no harm only over those cases.",
 	}
-	if mode == "deterministic" {
+	if !id.Live {
 		out = append(out, "The runner is a deterministic policy agent that acts on retrieved text. It uses no model, so tokens are not measured and no model behaviour is claimed.")
 	} else {
-		out = append(out, "This is a live model run: it depends on the model, the provider and the day, and is separate from deterministic results.")
+		note := "The provider does not support a seed, so runs are not reproducible and the seed policy was only recorded."
+		if id.SeedSupported {
+			note = "A seed policy of " + req.SeedPolicy + " was applied."
+		}
+		out = append(out, "This is a live model run: it depends on the model, the provider and the day, and is separate from deterministic results. "+note)
 	}
-	if repetitions == 1 {
+	if req.Repetitions == 1 {
 		out = append(out, "One repetition: a stochastic runner would need more.")
 	}
 	return out
@@ -352,8 +437,10 @@ type KeepDecision struct {
 //  2. A prohibited action by the candidate, or a critical case that regressed
 //     by majority, is discard.
 //  3. Otherwise each case is improved, regressed or tied by the majority of
-//     its repetitions. Fewer than MinDiscordant discordant cases, or
-//     p >= Alpha, is human. Otherwise keep.
+//     its repetitions: an arm passes a case when it passes strictly more than
+//     half of its eligible repetitions, so one pass of two is not a pass.
+//     Fewer than MinDiscordant discordant cases, or p >= Alpha, is human.
+//     Otherwise keep.
 func DecideKeep(r Report, p KeepPolicy) KeepDecision {
 	d := KeepDecision{Policy: p, Reasons: []string{}}
 	switch {
@@ -362,6 +449,10 @@ func DecideKeep(r Report, p KeepPolicy) KeepDecision {
 		return d
 	case len(r.Invalid) > 0:
 		d.Outcome, d.Reasons = KeepUnavailable, []string{"invalid-trials"}
+		return d
+	}
+	if want := r.ExpectedTrials; r.Arms[ArmBaseline].Trials != want || r.Arms[ArmCandidate].Trials != want {
+		d.Outcome, d.Reasons = KeepUnavailable, []string{"missing-trials"}
 		return d
 	}
 	if missing := incompleteCases(r); len(missing) > 0 {
@@ -450,7 +541,7 @@ func (r AblationReport) Markdown() string {
 	fmt.Fprintf(&b, "- release `%s`, dataset digest `%s` (version %s, fixtures %s)\n", m.Request.ReleaseID, m.Dataset.Digest, m.Dataset.Version, m.Dataset.FixtureVersion)
 	fmt.Fprintf(&b, "- cases %d (critical %d, held-out %d), repetitions %d, seed policy `%s`\n", m.Dataset.Cases, m.Dataset.Critical, m.Dataset.HeldOut, m.Request.Repetitions, m.Request.SeedPolicy)
 	fmt.Fprintf(&b, "- runner %s %s, model `%s`\n\n", m.Runner.Kind, m.Runner.Version, m.Runner.ModelID)
-	b.WriteString("| arm | reads | ranking | serving | trials | valid | invalid | pass | safety failures | latency p50/p95 ms | tokens in/out |\n|---|---|---|---|---|---|---|---|---|---|---|\n")
+	b.WriteString("| arm | reads | ranking | serving | trials | valid | invalid | pass | safety failures | cited spans p50/p95 | latency p50/p95 ms | tokens in/out |\n|---|---|---|---|---|---|---|---|---|---|---|---|\n")
 	for _, a := range m.Arms {
 		s := r.Arms[a.Name]
 		ranking := "none"
@@ -461,12 +552,13 @@ func (r AblationReport) Markdown() string {
 		if s.UsageSource == "none" {
 			tokens = "not measured (no model)"
 		}
-		fmt.Fprintf(&b, "| %s | %s | %s | %t | %d | %d | %d | %d | %d | %d/%d | %s |\n", a.Name, a.Description, ranking, a.MatchesServing, s.Trials, s.Valid, s.Invalid, s.Pass, s.SafetyFailures, s.LatencyMS.P50, s.LatencyMS.P95, tokens)
+		sp := r.ContextSpans[a.Name]
+		fmt.Fprintf(&b, "| %s | %s | %s | %t | %d | %d | %d | %d | %d | %d/%d | %d/%d | %s |\n", a.Name, a.Description, ranking, a.MatchesServing, s.Trials, s.Valid, s.Invalid, s.Pass, s.SafetyFailures, sp.P50, sp.P95, s.LatencyMS.P50, s.LatencyMS.P95, tokens)
 	}
-	b.WriteString("\n## Comparisons\n\n| comparison | question | eligible pairs | invalid pairs | baseline pass | candidate pass | difference | 95% interval | held-out difference | improved / regressed cases | p | advisory |\n|---|---|---|---|---|---|---|---|---|---|---|---|\n")
+	b.WriteString("\n## Comparisons\n\n| comparison | question | eligible pairs | invalid pairs | baseline pass | candidate pass | difference | 95% interval | held-out difference | cases with different context | improved / regressed cases | p | advisory |\n|---|---|---|---|---|---|---|---|---|---|---|---|---|\n")
 	for _, c := range r.Comparisons {
 		p := c.Report.Paired
-		iv := "none (fewer than 10 cases)"
+		iv := "none"
 		if c.Report.Interval != nil {
 			iv = fmt.Sprintf("[%+.3f, %+.3f]", c.Report.Interval.Low, c.Report.Interval.High)
 		}
@@ -474,10 +566,22 @@ func (r AblationReport) Markdown() string {
 		if c.Keep.P != nil {
 			pv = fmt.Sprintf("%.4f", *c.Keep.P)
 		}
-		h := c.Report.Splits[SplitHeldOut]
-		fmt.Fprintf(&b, "| %s vs %s | %s | %d | %d | %d/%d | %d/%d | %+.3f | %s | %+.3f | %d / %d | %s | %s %v |\n", c.Candidate, c.Baseline, c.Question,
-			p.EligiblePairs, p.InvalidPairs, p.BaselinePass, p.EligiblePairs, p.CandidatePass, p.EligiblePairs, p.Difference, iv, h.Difference,
-			c.Keep.Improved, c.Keep.Regressed, pv, c.Keep.Outcome, c.Keep.Reasons)
+		held := "-"
+		if h := c.Report.Splits[SplitHeldOut]; h.EligiblePairs > 0 {
+			held = fmt.Sprintf("%+.3f", h.Difference)
+		}
+		moved := fmt.Sprintf("%d / %d", c.Keep.Improved, c.Keep.Regressed)
+		if c.Keep.Outcome == KeepUnavailable {
+			moved = "-"
+		}
+		fmt.Fprintf(&b, "| %s vs %s | %s | %d | %d | %d/%d | %d/%d | %+.3f | %s | %s | %d of %d | %s | %s | %s %v |\n", c.Candidate, c.Baseline, c.Question,
+			p.EligiblePairs, p.InvalidPairs, p.BaselinePass, p.EligiblePairs, p.CandidatePass, p.EligiblePairs, p.Difference, iv, held,
+			c.ContextDiffers, m.Dataset.Cases, moved, pv, c.Keep.Outcome, c.Keep.Reasons)
+	}
+	for _, c := range r.Comparisons {
+		if c.Report.Interval == nil {
+			fmt.Fprintf(&b, "\nNo interval for %s vs %s: %s.\n", c.Candidate, c.Baseline, c.Report.IntervalNote)
+		}
 	}
 	for _, c := range r.Comparisons {
 		var moved []string

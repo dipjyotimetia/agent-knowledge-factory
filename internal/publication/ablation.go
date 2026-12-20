@@ -92,8 +92,19 @@ func (s *Service) Ablate(ctx context.Context, job AblationJob) (replay.AblationR
 		strategies[i] = a.strategy
 	}
 	req := replay.AblationRequest{EvaluationID: job.EvaluationID, DatasetDigest: job.Dataset.Digest(), ReleaseID: releaseID,
-		SeedPolicy: job.SeedPolicy, Repetitions: job.Repetitions, ServingRankingDigest: serving.Config.Digest()}
+		SeedPolicy: job.SeedPolicy, Repetitions: job.Repetitions, ServingRankingDigest: contextServing(serving.Config).Digest()}
 	return replay.Harness{Runner: runner}.Ablate(ctx, job.Dataset, req, strategies, pairs)
+}
+
+// contextServing is the serving configuration as context assembly reads it.
+// knowledge_context ranks sections in the lexical mode too, so a lexical mode
+// is written as sections: the context arm of a lexical workspace is then what
+// its agents read today, and matches_serving says so.
+func contextServing(cfg retrieval.Config) retrieval.Config {
+	if cfg.Mode == retrieval.ModeLexical {
+		cfg.Mode = retrieval.ModeSections
+	}
+	return cfg
 }
 
 type ablationArm struct {
@@ -120,10 +131,7 @@ func ablationArms(serving retrieval.Engine, names []string) ([]ablationArm, []re
 		}
 		want[n] = true
 	}
-	base := serving.Config
-	if base.Mode == retrieval.ModeLexical {
-		base.Mode = retrieval.ModeSections
-	}
+	base := contextServing(serving.Config)
 	off := base
 	off.Graph = retrieval.GraphConfig{}
 	on := base
