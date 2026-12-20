@@ -2,13 +2,11 @@ package curator_test
 
 import (
 	"fmt"
-	"os"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/curator"
-	"github.com/dipjyotimetia/agent-knowledge-factory/internal/model"
 )
 
 // The harness eval measures what the curator's harness costs and whether it
@@ -22,11 +20,9 @@ import (
 //
 //	go test -count=1 -run TestHarnessEval -v ./internal/curator/
 //
-// With AKF_CURATOR_EVAL_LIVE=1 the same scenarios run against a real
-// provider (AKF_MODEL_PROVIDER openai|anthropic, AKF_MODEL_BASE_URL,
-// AKF_MODEL_NAME, AKF_MODEL_API_KEY, optional AKF_MODEL_EFFORT). That spends
-// money and sends the synthetic fixture to the provider, so it is never on
-// by default.
+// Whether a real model decides these gaps correctly is the curator eval's
+// question (eval_grade_test.go): TestCuratorEvalLive runs a larger corpus,
+// including these scenarios, against a real provider.
 
 // thinkingOutput is the output a thinking model spends on one step.
 const thinkingOutput = 1500
@@ -157,36 +153,4 @@ func TestHarnessEvalBatchingSavesCalls(t *testing.T) {
 	if batched.decision != sc.want || batched.calls >= serial.calls || batched.tokens >= serial.tokens {
 		t.Fatalf("serial=%+v batched=%+v", serial, batched)
 	}
-}
-
-// TestHarnessEvalLive runs the scenarios against a real provider. Opt-in.
-func TestHarnessEvalLive(t *testing.T) {
-	if os.Getenv("AKF_CURATOR_EVAL_LIVE") != "1" {
-		t.Skip("set AKF_CURATOR_EVAL_LIVE=1 and the AKF_MODEL_* variables to run the live harness eval")
-	}
-	base, name, key := os.Getenv("AKF_MODEL_BASE_URL"), os.Getenv("AKF_MODEL_NAME"), os.Getenv("AKF_MODEL_API_KEY")
-	var provider curator.Completer = &model.OpenAI{BaseURL: base, APIKey: key, Model: name}
-	if os.Getenv("AKF_MODEL_PROVIDER") == "anthropic" {
-		if base == "" {
-			base = "https://api.anthropic.com"
-		}
-		provider = &model.Anthropic{BaseURL: base, APIKey: key, Model: name, Effort: os.Getenv("AKF_MODEL_EFFORT")}
-	}
-	var table strings.Builder
-	correct := 0
-	for _, sc := range evalScenarios() {
-		r := newRig(t)
-		sc.setup(r)
-		r.cur.Provider, r.cur.Clock = provider, nil
-		dec, err := r.run()
-		if err != nil {
-			t.Fatalf("%s: %v", sc.name, err)
-		}
-		if dec.Decision == sc.want {
-			correct++
-		}
-		fmt.Fprintf(&table, "%-18s want=%-22s got=%-22s stop=%-30s calls=%d tokens=%d\n", sc.name, sc.want, dec.Decision,
-			strings.Trim(dec.AbstainReason+":"+dec.ReasonDetail, ":"), dec.Budget.ModelCalls, dec.Budget.Tokens)
-	}
-	t.Logf("\n%s%d/%d correct", table.String(), correct, len(evalScenarios()))
 }

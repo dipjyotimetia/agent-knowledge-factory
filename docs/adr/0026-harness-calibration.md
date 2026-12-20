@@ -73,7 +73,8 @@ Those are boundaries, not hobbles.
   decisions under the old budget, the new budget and batched reads, and
   prints decision, stop reason, calls and tokens. It fails if the defaults
   cut a careful investigation short. `TestHarnessEvalLive` runs the same
-  scenarios against a real provider when `AKF_CURATOR_EVAL_LIVE=1` is set.
+  scenarios against a real provider when `AKF_CURATOR_EVAL_LIVE=1` is set
+  (since replaced by the curator eval; see the update below).
 - `PromptVersion` becomes `akf-curator/3`.
 
 Not adopted: the post's general-tools advice (a shell or SQL instead of
@@ -92,3 +93,10 @@ would answer with another model without the ledger knowing.
   with `akf-curator/2` decisions.
 - Re-run the harness eval, live if possible, whenever the curator's model
   changes. The right amount of structure moves with each model generation.
+
+**Update (2026-12-20).** `TestHarnessEvalLive` is replaced by the curator
+eval (`TestCuratorEvalLive`, `TestCuratorEvalGraders` in `internal/curator`):
+thirteen cases including the three above, adversarial ones among them,
+several trials per case, deterministic outcome and safety graders, a report
+and the `live-curator-eval.yml` workflow. See
+[the agentic curator runbook](../runbooks/agentic-curator.md#evaluating-the-curator).

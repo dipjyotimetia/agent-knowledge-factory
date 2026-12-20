@@ -16,7 +16,11 @@ only place model output becomes a proposed change.
 - The harness is calibrated by evidence (ADR 0026). Before you lower a
   default budget, add a step to the prompt, or add a check on intermediate
   steps, run `go test -count=1 -run TestHarnessEval -v ./internal/curator/`
-  and compare decisions, calls and tokens with the previous run. Keep the
+  and compare decisions, calls and tokens with the previous run. The curator
+  eval (`TestCuratorEvalGraders`, live `TestCuratorEvalLive`) grades
+  decisions on its corpus; add a case, with a scripted wrong reply the
+  graders must catch, when a gap is decided wrongly. Do not widen a case's
+  accepted outcomes to make a live run pass. Keep the
   limits visible to the model in the prompt's RESOURCES line. Tool errors
   shown to the model are fixed strings or computed numbers, never model or
   source text.

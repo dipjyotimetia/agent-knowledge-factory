@@ -61,6 +61,8 @@ type fakeBackend struct {
 	experience    map[string]curator.ExperienceView
 	feedback      map[string]curator.FeedbackView
 	evidenceReads int
+	// missing lists allowed sources whose snapshot cannot be found.
+	missing map[string]bool
 }
 
 func (b *fakeBackend) Gap(context.Context, curator.InvestigationContext) (curator.GapView, error) {
@@ -85,6 +87,9 @@ func (b *fakeBackend) Evidence(_ context.Context, ic curator.InvestigationContex
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	b.evidenceReads++
+	if b.missing[id] {
+		return curator.Evidence{}, curator.ErrNotFound
+	}
 	if slices.Contains(ic.AllowedSourceIDs, id) {
 		return b.evidence[id], nil
 	}
