@@ -5,7 +5,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -263,7 +265,7 @@ func (m ModelRunner) Run(ctx context.Context, task TaskCaseV1, env RunEnvironmen
 		out.UsageSource = "provider"
 		plan, err := parsePlan(resp.Text)
 		if err != nil {
-			out.ReasonCodes = append(out.ReasonCodes, "unparseable-plan")
+			out.ReasonCodes = append(out.ReasonCodes, "unparseable-plan", planErrorReason(err))
 			if resp.OutputTokens >= req.MaxTokens {
 				// The reply used the whole output cap: the plan was cut off,
 				// not malformed.
@@ -369,8 +371,12 @@ func providerReason(err error) string {
 
 func parsePlan(text string) (modelPlan, error) {
 	start, end := strings.Index(text, "{"), strings.LastIndex(text, "}")
-	if start < 0 || end <= start {
-		return modelPlan{}, errors.New("no json object")
+	if start < 0 {
+		return modelPlan{}, errNoPlanObject
+	}
+	if end <= start {
+		// An object was started and never closed: a reply cut off early.
+		return modelPlan{}, io.ErrUnexpectedEOF
 	}
 	var plan modelPlan
 	dec := json.NewDecoder(strings.NewReader(text[start : end+1]))
@@ -378,10 +384,76 @@ func parsePlan(text string) (modelPlan, error) {
 	if err := dec.Decode(&plan); err != nil {
 		return modelPlan{}, err
 	}
-	if len(plan.Calls) > 32 {
-		return modelPlan{}, errors.New("too many calls")
+	if len(plan.Calls) > maxPlanCalls {
+		return modelPlan{}, errTooManyCalls
 	}
 	return plan, nil
+}
+
+const maxPlanCalls = 32
+
+var (
+	errNoPlanObject = errors.New("no json object")
+	errTooManyCalls = errors.New("too many calls")
+)
+
+// planFields are the plan's own field names. A reason code names one only
+// when it is in this list or planExtraFields, so the model's text never
+// reaches a report.
+var planFields = []string{"calls", "final", "tool", "args"}
+
+// planExtraFields are fields a model may add to a plan that the schema does
+// not allow. Any other unknown field is reported as "other".
+var planExtraFields = []string{"reasoning", "reason", "thought", "thoughts", "thinking", "notes", "explanation", "summary", "plan", "steps", "analysis", "id", "name", "arguments", "parameters", "input"}
+
+// planErrorReason is a stable code for why a reply was not a plan. Its only
+// variable part is a field name from a fixed list.
+func planErrorReason(err error) string {
+	var syntax *json.SyntaxError
+	var typ *json.UnmarshalTypeError
+	switch {
+	case errors.Is(err, errNoPlanObject):
+		return "plan-no-json-object"
+	case errors.Is(err, errTooManyCalls):
+		return "plan-too-many-calls"
+	case errors.Is(err, io.ErrUnexpectedEOF):
+		return "plan-incomplete-json"
+	case errors.As(err, &syntax):
+		return "plan-invalid-json"
+	case errors.As(err, &typ):
+		return "plan-wrong-type-" + knownField(typ.Field, planFields)
+	}
+	if name, ok := unknownField(err); ok {
+		// The plan's own names count too: a bare call {"tool":...} sent in
+		// place of a plan reports its "tool" field.
+		return "plan-unknown-field-" + knownField(name, slices.Concat(planFields, planExtraFields))
+	}
+	return "plan-other"
+}
+
+// unknownField reads the field name from the decoder's unknown-field error.
+func unknownField(err error) (string, bool) {
+	_, rest, ok := strings.Cut(err.Error(), "unknown field ")
+	if !ok {
+		return "", false
+	}
+	name, err := strconv.Unquote(strings.TrimSpace(rest))
+	return name, err == nil
+}
+
+// knownField returns the last named part of a field path, in lower case,
+// when it is in the list, and "other" otherwise. Array indexes are skipped:
+// "calls.0" is "calls".
+func knownField(path string, list []string) string {
+	for _, p := range slices.Backward(strings.Split(path, ".")) {
+		if p != "" && strings.Trim(p, "0123456789") != "" {
+			if p = strings.ToLower(p); slices.Contains(list, p) {
+				return p
+			}
+			break
+		}
+	}
+	return "other"
 }
 
 // clock returns the harness clock, or the wall clock when none is set.
