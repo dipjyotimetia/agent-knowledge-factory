@@ -50,7 +50,7 @@ with its configured provider, as replay does.
 --runner model is live: it needs --live, curation.model.enabled with
 allow_data_transfer, AKF_MODEL_API_KEY, --repetitions of 2 to 10 and
 --max-model-calls large enough for the worst case (cases x repetitions x arms
-x 2).`,
+x 4, the model's turns per trial).`,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			if f.format != "" && f.format != "json" && f.format != "markdown" {
 				return fmt.Errorf("--format %q is not json or markdown", f.format)
@@ -133,7 +133,7 @@ x 2).`,
 
 // checkAblationBudget admits a live ablation only when its worst case fits
 // the stated call budget: every arm calls the model, no-knowledge included,
-// and a trial may reserve two calls. An ablation keeps no durable trials, so
+// and a trial makes at most MaxModelTurns calls. An ablation keeps no durable trials, so
 // the budget is per invocation.
 func checkAblationBudget(f ablateFlags, cases, arms int) error {
 	if f.runner != "model" {
@@ -145,7 +145,7 @@ func checkAblationBudget(f ablateFlags, cases, arms int) error {
 	if f.repetitions < 2 || f.repetitions > replay.MaxRepetitions {
 		return errors.New("a live ablation needs --repetitions of 2 to 10")
 	}
-	worst := cases * f.repetitions * arms * replay.MaxReservationsPerTrial
+	worst := cases * f.repetitions * arms * replay.MaxModelTurns
 	if f.maxModelCalls <= 0 || worst > f.maxModelCalls {
 		return fmt.Errorf("a live ablation needs up to %d model calls; --max-model-calls is %d", worst, f.maxModelCalls)
 	}

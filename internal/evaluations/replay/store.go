@@ -507,8 +507,10 @@ func (r storeRecorder) Save(ctx context.Context, res ReplayResult) (ReplayResult
 	return stored, nil
 }
 
-// MaxReservationsPerTrial bounds the model calls of one trial.
-const MaxReservationsPerTrial = 2
+// MaxReservationsPerTrial bounds the model calls of one durable trial: every
+// turn of a model trial, twice, so an interrupted trial can be run again
+// once on resume.
+const MaxReservationsPerTrial = 2 * MaxModelTurns
 
 // Reserve records one model call of a trial, within MaxReservationsPerTrial.
 func (r storeRecorder) Reserve(ctx context.Context, k TrialKey, digest string) error {

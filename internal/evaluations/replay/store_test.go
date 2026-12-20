@@ -427,7 +427,8 @@ func Test35ELinksAreExplicitImmutableAndPerGap(t *testing.T) {
 	}
 }
 
-// 35-F (the replay model budget): a model call is reserved durably, at most twice a trial.
+// 35-F (the replay model budget): a model call is reserved durably, at most
+// MaxReservationsPerTrial a trial (every turn, twice).
 func Test35FReservationsAreDurableAndBounded(t *testing.T) {
 	f := newRun(t)
 	store := f.r.store()
@@ -444,9 +445,9 @@ func Test35FReservationsAreDurableAndBounded(t *testing.T) {
 		}
 	}
 	if err := rec.Reserve(ctx, key, strings.Repeat("a", 64)); err == nil {
-		t.Fatal("a third reservation was granted")
+		t.Fatal("a reservation past the bound was granted")
 	}
-	if n := f.r.count(`SELECT count(*) FROM execution_reservations WHERE workspace_id=$1`, f.r.ws); n != 2 {
+	if n := f.r.count(`SELECT count(*) FROM execution_reservations WHERE workspace_id=$1`, f.r.ws); n != MaxReservationsPerTrial {
 		t.Fatalf("%d reservations", n)
 	}
 }

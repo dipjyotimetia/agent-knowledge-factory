@@ -128,7 +128,8 @@ type MemRecorder struct {
 	mu       sync.Mutex
 	Trials   map[TrialKey]ReplayResult
 	Reserved map[TrialKey][]string
-	// MaxReservations bounds the model calls per trial. Zero means 2.
+	// MaxReservations bounds the model calls per trial. Zero means
+	// MaxReservationsPerTrial.
 	MaxReservations int
 }
 
@@ -164,7 +165,7 @@ func (m *MemRecorder) Reserve(_ context.Context, k TrialKey, digest string) erro
 	}
 	limit := m.MaxReservations
 	if limit == 0 {
-		limit = 2
+		limit = MaxReservationsPerTrial
 	}
 	if len(m.Reserved[k]) >= limit {
 		return errors.New("replay: reservation budget of the trial is spent")
