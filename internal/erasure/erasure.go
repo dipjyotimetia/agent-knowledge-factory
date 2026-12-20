@@ -237,6 +237,12 @@ const termMatch = `strpos(lower(%s), lower($2)) > 0`
 
 func match(column string) string { return fmt.Sprintf(termMatch, column) }
 
+// metadataMatch matches the term in the string and number values of an
+// item's metadata, never its key names or JSON syntax, and on the values as
+// stored rather than JSON-escaped, like eventMatch for event attributes.
+const metadataMatch = `EXISTS (SELECT 1 FROM jsonb_path_query(ki.metadata, 'strict $.**') AS v
+	WHERE jsonb_typeof(v) IN ('string','number') AND strpos(lower(v #>> '{}'), lower($2)) > 0)`
+
 // eventMatch matches an experience event's correction text or the value of
 // one of its attributes. Attributes are a flat JSON object with a fixed set
 // of names, so the names are not matched: a term such as "model" would
@@ -274,8 +280,13 @@ func eraseTerm(ctx context.Context, tx pgx.Tx, ws, term string, found targets, r
 	if err := purge(ctx, tx, ws, found, rep.Counts); err != nil {
 		return err
 	}
+	// An item quotes the term when its title, description, body, URI, path
+	// or indexed metadata holds it. Metadata is the part of the frontmatter
+	// the index keeps: aliases, which search matches as a name, and the
+	// typed contract, sources and lifecycle statements an agent is handed
+	// with a result.
 	quotes, err := quoting(ctx, tx, `SELECT DISTINCT ki.uri, ki.path, ki.git_sha, ki.git_sha=w.published_sha FROM knowledge_items ki JOIN workspaces w ON w.id=ki.workspace_id
-		WHERE ki.workspace_id=$1 AND ki.git_sha NOT LIKE 'candidate:%' AND (`+match("ki.body")+` OR `+match("ki.title")+` OR `+match("ki.description")+`)
+		WHERE ki.workspace_id=$1 AND ki.git_sha NOT LIKE 'candidate:%' AND (`+match("ki.body")+` OR `+match("ki.title")+` OR `+match("ki.description")+` OR `+match("ki.uri")+` OR `+match("ki.path")+` OR `+metadataMatch+`)
 		ORDER BY 4 DESC, 3, 2`, ws, term)
 	if err != nil {
 		return err
