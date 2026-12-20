@@ -29,7 +29,7 @@ concurrency:
 jobs:
   ablate:
     runs-on: ubuntu-latest
-    timeout-minutes: 120
+    timeout-minutes: 180
     services:
       postgres:
         image: pgvector/pgvector:pg19
@@ -62,7 +62,7 @@ jobs:
           AKF_MODEL_API_KEY: ${{ secrets.AKF_MODEL_API_KEY }}
           AKF_LIVE_ABLATION_MODEL: ${{ inputs.model }}
           AKF_LIVE_ABLATION_MAX_CALLS: ${{ inputs.max_calls }}
-        run: go test -count=1 -timeout 110m -run '^TestLiveAblation$' -v ./cmd/kfactory
+        run: go test -count=1 -timeout 170m -run '^TestLiveAblation$' -v ./cmd/kfactory
       # The summary also goes to the log: the log is readable where the
       # artifact and the summary page are not.
       - name: job summary

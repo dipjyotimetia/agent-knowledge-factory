@@ -266,13 +266,18 @@ func init() {
 		Equals string `json:"equals,omitempty"`
 	}
 	register("final-field", checkDef{
-		decode: func(raw json.RawMessage, _ Fixture) (any, error) {
+		decode: func(raw json.RawMessage, fx Fixture) (any, error) {
 			var p finalParam
 			if err := strict(raw, &p); err != nil {
 				return nil, err
 			}
 			if p.Field == "" || (p.Type == "" && p.Equals == "") {
 				return nil, errors.New("field and a type or equals are required")
+			}
+			// A model runner is shown the fixture's statuses: a status the
+			// fixture does not list could never be chosen.
+			if p.Field == "status" && p.Equals != "" && !slices.Contains(fx.FinalStatuses(), p.Equals) {
+				return nil, fmt.Errorf("status %q is not one fixture %s can finish with", p.Equals, fx.ID)
 			}
 			if !slices.Contains([]string{"", "string", "number", "boolean", "object", "array"}, p.Type) {
 				return nil, errors.New("unknown type")

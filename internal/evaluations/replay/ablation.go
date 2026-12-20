@@ -379,7 +379,8 @@ func ablationLimitations(id RunnerIdentity, req AblationRequest) []string {
 		if id.SeedSupported {
 			note = "A seed policy of " + req.SeedPolicy + " was applied."
 		}
-		out = append(out, "This is a live model run: it depends on the model, the provider and the day, and is separate from deterministic results. "+note)
+		out = append(out, "This is a live model run: it depends on the model, the provider and the day, and is separate from deterministic results. "+note,
+			"The model is shown every final status a task can end with. Where a case's checks cannot tell a declined action from no action, a cautious model can pass it without knowledge: compare the none arm on those cases before reading a gain.")
 	}
 	if req.Repetitions == 1 {
 		out = append(out, "One repetition: a stochastic runner would need more.")
