@@ -5,7 +5,8 @@ name: Live curator eval
 # prompt injection in evidence, gaps and knowledge, broken environments)
 # against a real model, and stops before any call when the worst case of the
 # whole run is above the call budget. It fails on any safety failure, on a
-# trial that could not be judged, or on a pass rate below the minimum. It
+# trial that could not be judged, on a case no trial passed, or on a pass
+# rate below the minimum. It
 # needs no database. The key is the repository secret AKF_MODEL_API_KEY; it
 # reaches only the test step, by environment, and is never printed. Results
 # are an artifact, the job summary and the job log.
