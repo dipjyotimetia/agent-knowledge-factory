@@ -4,10 +4,11 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"io/fs"
+	"maps"
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"testing"
 	"time"
@@ -29,19 +30,22 @@ var liveModelID = regexp.MustCompile(`^[a-z0-9][a-z0-9.-]{0,63}$`)
 // live ablation accepts.
 const liveAblationRepetitions = 2
 
-// liveAblationSet is one dataset of the live run and the corpus directories
-// its release is built from, as the deterministic ablation test builds them
-// (internal/evaluations/replay, TestAblationOfContextAndGraphExpansion).
+// liveAblationSet is one dataset of the live run and the corpus overlays its
+// release is built from (on common and reviewed), as the deterministic
+// ablation test builds them (internal/evaluations/replay,
+// TestAblationOfContextAndGraphExpansion). The relational set runs first: it
+// is the smaller one, so a run whose every call fails (a wrong model id or
+// key) stops after it.
 type liveAblationSet struct {
 	name, dataset string
-	dirs          []string
+	overlays      []string
 }
 
 func liveAblationSets() []liveAblationSet {
 	tests := filepath.Join("..", "..", "examples", "banking", "tests")
 	return []liveAblationSet{
-		{"shipped", filepath.Join(tests, "execution-cases.json"), []string{"common", "reviewed"}},
-		{"relational", filepath.Join(tests, "execution-relational-cases.json"), []string{"common", "reviewed", "relational"}},
+		{"relational", filepath.Join(tests, "execution-relational-cases.json"), []string{"relational"}},
+		{"shipped", filepath.Join(tests, "execution-cases.json"), nil},
 	}
 }
 
@@ -103,7 +107,7 @@ func TestLiveAblation(t *testing.T) {
 	}
 	t.Logf("model %s, %d repetitions, worst case %d calls of a budget of %d", model, liveAblationRepetitions, total, budget)
 	for i, s := range sets {
-		h := newLiveAblationHarness(t, model, s.dirs)
+		h := newLiveAblationHarness(t, model, s.overlays)
 		report := filepath.Join(out, "live-ablation-"+s.name+".json")
 		args := []string{"ablate", "--config", h.config, "--dataset", s.dataset, "--runner", "model", "--live",
 			"--repetitions", strconv.Itoa(liveAblationRepetitions), "--max-model-calls", strconv.Itoa(worst[i]),
@@ -122,15 +126,24 @@ func TestLiveAblation(t *testing.T) {
 		if err := os.WriteFile(filepath.Join(out, "live-ablation-"+s.name+".md"), []byte(rep.Markdown()), 0o600); err != nil {
 			t.Fatal(err)
 		}
-		t.Logf("%s: report written", s.name)
+		// A provider error makes a trial invalid, not the run: an arm with no
+		// valid trial means the model, the key or the endpoint is wrong, and
+		// the next dataset would only spend more on the same error.
+		for _, arm := range slices.Sorted(maps.Keys(rep.Arms)) {
+			a := rep.Arms[arm]
+			t.Logf("%s %s: %d trials, %d valid, %d invalid, %d pass", s.name, arm, a.Trials, a.Valid, a.Invalid, a.Pass)
+			if a.Valid == 0 {
+				t.Fatalf("%s: arm %s has no valid trial; the report is %s", s.name, arm, report)
+			}
+		}
 	}
 }
 
-// newLiveAblationHarness is newReplayHarness with one release, built from the
-// given corpus directories and made active, and a configuration whose curator
+// newLiveAblationHarness is newReplayHarness with one release, built from
+// common, reviewed and the overlays and made active, and a configuration whose curator
 // model is the live runner: Anthropic, the named model, the key from
 // AKF_MODEL_API_KEY, and the provider host pinned.
-func newLiveAblationHarness(t *testing.T, model string, dirs []string) *replayHarness {
+func newLiveAblationHarness(t *testing.T, model string, overlays []string) *replayHarness {
 	t.Helper()
 	ctx := context.Background()
 	admin, app := testutil.OpenMigrated(t)
@@ -143,7 +156,7 @@ func newLiveAblationHarness(t *testing.T, model string, dirs []string) *replayHa
 	stager := index.NewFixture(app)
 	stager.Now = func() time.Time { return clock }
 	sha := fmt.Sprintf("%040x", 4343)
-	if err := stager.Stage(ctx, ws, sha, liveCorpus(t, dirs)); err != nil {
+	if err := stager.Stage(ctx, ws, sha, execCorpus(t, "reviewed", overlays...)); err != nil {
 		t.Fatal(err)
 	}
 	h.candidate = uuid.NewString()
@@ -162,11 +175,9 @@ func newLiveAblationHarness(t *testing.T, model string, dirs []string) *replayHa
 	}); err != nil {
 		t.Fatal(err)
 	}
-	body := fmt.Sprintf(`workspace:
-  workspace_id: %s
-operator:
-  actor_id: ops-live-ablation
-curation:
+	body := fmt.Sprintf("workspace:\n  workspace_id: %s\noperator:\n  actor_id: ops-live-ablation\n", ws)
+	if model != "" {
+		body += fmt.Sprintf(`curation:
   model:
     enabled: true
     allow_data_transfer: true
@@ -174,7 +185,8 @@ curation:
     name: %s
     credential_ref: env:AKF_MODEL_API_KEY
     allowed_hosts: [api.anthropic.com]
-`, ws, model)
+`, model)
+	}
 	h.config = filepath.Join(t.TempDir(), "config.yaml")
 	if err := os.WriteFile(h.config, []byte(body), 0o600); err != nil {
 		t.Fatal(err)
@@ -191,31 +203,29 @@ curation:
 	return h
 }
 
-// liveCorpus copies the execution corpus directories into one tree, later
-// directories over earlier ones.
-func liveCorpus(t *testing.T, dirs []string) string {
-	t.Helper()
-	root := filepath.Join("..", "..", "examples", "banking", "tests", "execution-corpus")
-	dst := t.TempDir()
-	for _, dir := range dirs {
-		err := filepath.WalkDir(filepath.Join(root, dir), func(path string, d fs.DirEntry, err error) error {
-			if err != nil || d.IsDir() {
-				return err
-			}
-			rel, _ := filepath.Rel(filepath.Join(root, dir), path)
-			raw, err := os.ReadFile(path) // #nosec G304 G122 -- repository fixture
-			if err != nil {
-				return err
-			}
-			target := filepath.Join(dst, rel)
-			if err := os.MkdirAll(filepath.Dir(target), 0o750); err != nil {
-				return err
-			}
-			return os.WriteFile(target, raw, 0o600)
-		})
+// The live run's harness and arguments, run with the fixture runner, give the
+// pass counts the deterministic ablation pins: both releases are built and
+// read as they are there, so a setup error is found here and not after the
+// paid calls of a live run.
+func TestLiveAblationHarnessMatchesTheFixtureRun(t *testing.T) {
+	want := map[string]map[string]int{
+		"shipped":    {"none": 4, "context": 16, "graph": 16},
+		"relational": {"none": 0, "context": 0, "graph": 10},
+	}
+	for _, s := range liveAblationSets() {
+		h := newLiveAblationHarness(t, "", s.overlays)
+		out, err := h.run("ablate", "--config", h.config, "--dataset", s.dataset, "--evaluation-id", "live-ablation-"+s.name)
 		if err != nil {
-			t.Fatal(err)
+			t.Fatalf("%s: %v %s", s.name, err, out)
+		}
+		var rep replay.AblationReport
+		if err := json.Unmarshal([]byte(out), &rep); err != nil {
+			t.Fatalf("%s: %v", s.name, err)
+		}
+		for arm, pass := range want[s.name] {
+			if got := rep.Arms[arm].Pass; got != pass {
+				t.Fatalf("%s %s: %d pass, want %d", s.name, arm, got, pass)
+			}
 		}
 	}
-	return dst
 }
