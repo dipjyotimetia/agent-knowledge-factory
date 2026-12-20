@@ -1,0 +1,33 @@
+internal/curator/eval_grade_test.go
+  s_a9201cf5e592b4::t_26cdfde9f57d31 379-380,388,402,412-413,416-417,423-424,433-435
+  s_a9201cf5e592b4::t_b95373108bcd78 276-282
+  s_a9201cf5e592b4::t_3ae6d564f6c3f7 436,458-461
+  s_a9201cf5e592b4::t_71578e3de615c3 4,47-52,107,109-110,113-114,120-125,138-150,158-162,167-171,206-209,224-259,283-340
+  s_a9201cf5e592b4::t_db392ae8d47275 260
+.github/workflows/live-curator-eval.yml
+  s_a9201cf5e592b4::t_b95373108bcd78 8-9
+internal/curator/eval_scenarios_test.go
+  s_a9201cf5e592b4::t_3ae6d564f6c3f7 142-143,146
+CHANGELOG.md
+  s_a9201cf5e592b4::t_b95373108bcd78 11
+docs/runbooks/agentic-curator.md
+  s_a9201cf5e592b4::t_b95373108bcd78 149-150,152,170,172
+docs/operations-guide.md
+  s_a9201cf5e592b4::t_b95373108bcd78 901
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "f8dfc0ff0c89f65d16308438f835d22cee56fe86",
+  "prompts": {},
+  "sessions": {
+    "s_a9201cf5e592b4": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "dab9dcd9-a992-48b5-b917-8140d1fcc275",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Dipjyoti Metia <dipjyotimetia@gmail.com>"
+    }
+  }
+}
