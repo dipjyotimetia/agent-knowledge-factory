@@ -161,7 +161,7 @@ targets.
 | Phase 1 persisted, resumable live runs | Deferred | Needs a multi-arm trial table and a migration; not worth it before a live ablation is run at all |
 | Phase 1 cost per success | Skipped | No tariff is configured; replay already reports tokens and leaves cost unknown rather than zero |
 | Phase 2 query-scoped graph | Mostly exists | ADR 0024 already has the bounds, per-hop authorization, provenance (`edge_kind`, `seed_uri`) and determinism. New follow-up from the result: take the neighbour section a link points at, not only the first one |
-| Phase 3 lifecycle and retraction | Exists; tests deferred | Supersede, withdraw, quarantine, erasure with a ledger and re-apply after restore are implemented. Residual-reconstruction cases (Uproot) are a separate change |
+| Phase 3 lifecycle and retraction | Exists; tests deferred | Supersede, withdraw, quarantine, erasure with a ledger and re-apply after restore are implemented. Residual-reconstruction cases (Uproot) are a separate change: now `TestErasedFactCannotBeReassembledFromOtherPages` and the [erasure runbook](../runbooks/erasure.md#make-sure-the-fact-cannot-be-put-back-together) |
 | Phase 4 capture adapters | Out of scope | The epic itself asks for separate approval |
 
 The research links were checked on 2026-12-20. Uproot (arXiv 2612.21492),

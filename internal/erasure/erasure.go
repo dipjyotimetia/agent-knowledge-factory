@@ -274,8 +274,12 @@ func eraseTerm(ctx context.Context, tx pgx.Tx, ws, term string, found targets, r
 	if err := purge(ctx, tx, ws, found, rep.Counts); err != nil {
 		return err
 	}
+	// An item quotes the term when its title, description, body or
+	// metadata holds it. Metadata is the item's frontmatter as indexed:
+	// aliases, which search matches as a name, and the typed contract and
+	// lifecycle statements an agent is handed with a result.
 	quotes, err := quoting(ctx, tx, `SELECT DISTINCT ki.uri, ki.path, ki.git_sha, ki.git_sha=w.published_sha FROM knowledge_items ki JOIN workspaces w ON w.id=ki.workspace_id
-		WHERE ki.workspace_id=$1 AND ki.git_sha NOT LIKE 'candidate:%' AND (`+match("ki.body")+` OR `+match("ki.title")+` OR `+match("ki.description")+`)
+		WHERE ki.workspace_id=$1 AND ki.git_sha NOT LIKE 'candidate:%' AND (`+match("ki.body")+` OR `+match("ki.title")+` OR `+match("ki.description")+` OR `+match("ki.metadata::text")+`)
 		ORDER BY 4 DESC, 3, 2`, ws, term)
 	if err != nil {
 		return err

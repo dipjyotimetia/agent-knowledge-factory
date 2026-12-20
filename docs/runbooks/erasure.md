@@ -41,6 +41,9 @@ Decide on them separately.
 ### Search keeps serving quoted text until Git changes
 
 Term erasure does not withdraw or change a knowledge item that quotes the term.
+An item quotes it when its title, description, body or frontmatter holds it:
+an alias (`x-akf-aliases`), which search matches as a name even when the page's
+text never says it, a data-access contract or a lifecycle statement.
 Search serves the approved Git content, so lexical search, context bundles and
 `get` keep returning that text until a pull request that removes it is merged
 and published (the report prints a `notice:` line when an item in the active
@@ -53,6 +56,35 @@ erased section digests stay in the ledger (`targets.embeddings`) and the
 re-embed pass never offers a digest the ledger names to an embedding provider
 again, for either kind of erasure. Once the rewritten content is published its
 new sections have new digests and are embedded normally.
+
+### Make sure the fact cannot be put back together
+
+Matching is literal: a term finds its own text and nothing else. A fact about
+a person is usually several values (a name, a phone number, an account id), and
+another page may state one of them without the others. To take a fact out of
+what agents can read at once:
+
+1. Erase each identifying value as its own term.
+2. Withdraw every item in the active release that any of those reports lists.
+3. Open the pull request that removes the text from Git (below).
+
+After step 2, no agent read hands out the values: not search in any serving
+mode, not context assembly, and not graph expansion, which reads neighbours
+through the same visibility statement and so never reaches a withdrawn page,
+whether a link names the page or one of its sections. A page that only links
+to a withdrawn page stays served. Only the withdrawn items are lost, so the
+procedure costs nothing outside what the reports name.
+`TestErasedFactCannotBeReassembledFromOtherPages` (`internal/retrieval`) runs
+this procedure on a synthetic subject named on one page, in a handover note
+and only as an alias of a third, with their number alone on a fourth, and
+checks every read before and after, and that an unrelated fact is still
+served.
+
+What it does not cover: a value written another way (a nickname, a reformatted
+number, a slug in a path) is a different term, and the knowledge index keeps
+the withdrawn items' text, section rows and graph edges until their release is
+pruned. Those rows, including the shares-entity key digests in
+`knowledge_edges`, hold nothing the stored body does not, and leave with it.
 
 ## Run it
 
