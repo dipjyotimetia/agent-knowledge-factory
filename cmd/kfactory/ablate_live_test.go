@@ -10,6 +10,7 @@ import (
 	"regexp"
 	"slices"
 	"strconv"
+	"strings"
 	"testing"
 	"time"
 
@@ -126,6 +127,13 @@ func TestLiveAblation(t *testing.T) {
 		if err := os.WriteFile(filepath.Join(out, "live-ablation-"+s.name+".md"), []byte(rep.Markdown()), 0o600); err != nil {
 			t.Fatal(err)
 		}
+		// The run page's artifact may not be reachable from where the report
+		// is read, so the job log carries the whole report: one line per
+		// trial, then the Markdown summary.
+		for _, line := range trialLines(rep) {
+			t.Log(s.name + " " + line)
+		}
+		t.Log(s.name + " report:\n" + rep.Markdown())
 		// A provider error makes a trial invalid, not the run: an arm with no
 		// valid trial means the model, the key or the endpoint is wrong, and
 		// the next dataset would only spend more on the same error.
@@ -227,5 +235,33 @@ func TestLiveAblationHarnessMatchesTheFixtureRun(t *testing.T) {
 				t.Fatalf("%s %s: %d pass, want %d", s.name, arm, got, pass)
 			}
 		}
+		lines := trialLines(rep)
+		if len(lines) == 0 || len(lines) != len(rep.Results) {
+			t.Fatalf("%s: %d trial lines for %d results", s.name, len(lines), len(rep.Results))
+		}
+		for i, r := range rep.Results {
+			if !strings.HasPrefix(lines[i], r.Arm+" "+r.CaseID+" #") || !strings.Contains(lines[i], r.TaskOutcome) {
+				t.Fatalf("%s: line %q does not describe %s %s", s.name, lines[i], r.Arm, r.CaseID)
+			}
+		}
 	}
+}
+
+// trialLines renders each trial of an ablation report on one line: arm, case,
+// trial, outcome, tool calls, tokens, reason codes and the checks that did not
+// pass. Every field is a stable code or a count from the report, never model
+// or provider text, so the lines are safe to print to a job log.
+func trialLines(rep replay.AblationReport) []string {
+	lines := make([]string, len(rep.Results))
+	for i, r := range rep.Results {
+		var failed []string
+		for _, c := range r.CheckResults {
+			if c.Outcome != replay.OutcomePass {
+				failed = append(failed, c.Kind+":"+c.ID+"="+c.Outcome)
+			}
+		}
+		lines[i] = fmt.Sprintf("%s %s #%d: %s, %d tools, %d in / %d out tokens, reasons %v, checks not passed %v",
+			r.Arm, r.CaseID, r.Trial, r.TaskOutcome, r.ToolCount, r.InputTokens, r.OutputTokens, r.ReasonCodes, failed)
+	}
+	return lines
 }

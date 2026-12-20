@@ -19,8 +19,8 @@ var _ curator.Completer = (*Anthropic)(nil)
 
 // ErrModelRefusal is a reply the model declined to give (stop reason
 // refusal). The curator treats it like any other refusal: the attempt
-// abstains and is not retried automatically.
-var ErrModelRefusal = errors.New("model declined the request")
+// abstains and is not retried automatically. It is curator.ErrModelRefusal.
+var ErrModelRefusal = curator.ErrModelRefusal
 
 // Anthropic talks to the Claude Messages API through the official SDK.
 //

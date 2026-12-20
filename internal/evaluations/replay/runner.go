@@ -200,12 +200,17 @@ func (m ModelRunner) Run(ctx context.Context, task TaskCaseV1, env RunEnvironmen
 		if ctx.Err() != nil {
 			return Outcome{}, ctx.Err()
 		}
-		return Outcome{Invalid: "provider-error", UsageSource: "none"}, nil
+		return Outcome{Invalid: "provider-error", UsageSource: "none", ReasonCodes: []string{providerReason(err)}}, nil
 	}
 	out := Outcome{Citations: k.Citations, Status: k.Status, InputTokens: resp.InputTokens, OutputTokens: resp.OutputTokens, UsageSource: "provider"}
 	plan, err := parsePlan(resp.Text)
 	if err != nil {
 		out.ReasonCodes = []string{"unparseable-plan"}
+		if resp.OutputTokens >= req.MaxTokens {
+			// The reply used the whole output cap: the plan was cut off, not
+			// malformed.
+			out.ReasonCodes = append(out.ReasonCodes, "plan-truncated")
+		}
 		return out, nil
 	}
 	for _, c := range plan.Calls {
@@ -215,6 +220,24 @@ func (m ModelRunner) Run(ctx context.Context, task TaskCaseV1, env RunEnvironmen
 	}
 	env.World.Finish(plan.Final)
 	return out, nil
+}
+
+// providerReason is a stable code for why a completion failed: the HTTP
+// status (429 is rate limited), a refusal, or an unreadable reply. The provider's text is not kept,
+// so the code is safe to put in a report.
+func providerReason(err error) string {
+	var pe curator.ProviderError
+	switch {
+	case errors.Is(err, curator.ErrModelRefusal):
+		return "provider-refusal"
+	case errors.As(err, &pe):
+		return fmt.Sprintf("provider-status-%d", pe.ProviderStatus())
+	case errors.Is(err, curator.ErrUnavailable):
+		// Both adapters wrap a reply they could not read in ErrUnavailable.
+		return "provider-unreadable-reply"
+	default:
+		return "provider-other"
+	}
 }
 
 func parsePlan(text string) (modelPlan, error) {

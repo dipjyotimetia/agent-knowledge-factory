@@ -5,7 +5,8 @@ name: Live ablation
 # real model, two repetitions, and stops before any call when the worst case
 # of the whole run is above the call budget. The key is the repository secret
 # AKF_MODEL_API_KEY; it reaches only the test step, by environment, and is
-# never printed. Results are an artifact and the job summary.
+# never printed. Results are an artifact, the job summary and the job log
+# (one line per trial: outcome, tool calls, tokens and reason codes).
 on:
   workflow_dispatch:
     inputs:
@@ -62,15 +63,17 @@ jobs:
           AKF_LIVE_ABLATION_MODEL: ${{ inputs.model }}
           AKF_LIVE_ABLATION_MAX_CALLS: ${{ inputs.max_calls }}
         run: go test -count=1 -timeout 110m -run '^TestLiveAblation$' -v ./cmd/kfactory
+      # The summary also goes to the log: the log is readable where the
+      # artifact and the summary page are not.
       - name: job summary
         if: always()
         run: |
           for name in shipped relational; do
             f="$AKF_LIVE_ABLATION_OUT/live-ablation-$name.md"
             if [ -f "$f" ]; then
-              cat "$f" >> "$GITHUB_STEP_SUMMARY"
+              tee -a "$GITHUB_STEP_SUMMARY" < "$f"
             else
-              printf '# %s: no report\n' "$name" >> "$GITHUB_STEP_SUMMARY"
+              printf '# %s: no report\n' "$name" | tee -a "$GITHUB_STEP_SUMMARY"
             fi
             printf '\n' >> "$GITHUB_STEP_SUMMARY"
           done
