@@ -90,7 +90,10 @@ func (a *Anthropic) Complete(ctx context.Context, req Request) (Response, error)
 		Messages:  []anthropic.MessageParam{anthropic.NewUserMessage(userContent(req)...)},
 	}
 	if a.Effort != "" {
-		params.OutputConfig = anthropic.OutputConfigParam{Effort: anthropic.OutputConfigEffort(a.Effort)}
+		params.OutputConfig.Effort = anthropic.OutputConfigEffort(a.Effort)
+	}
+	if req.JSONSchema != nil {
+		params.OutputConfig.Format = anthropic.JSONOutputFormatParam{Schema: req.JSONSchema}
 	}
 	client := a.client()
 	msg, err := client.Messages.New(ctx, params)
