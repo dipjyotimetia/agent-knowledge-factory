@@ -3,7 +3,7 @@ module github.com/dipjyotimetia/agent-knowledge-factory
 go 1.27
 
 require (
-	github.com/anthropics/anthropic-sdk-go/v2 v2.21.0
+	github.com/anthropics/anthropic-sdk-go/v2 v2.25.0
 	github.com/golang-jwt/jwt/v5 v5.4.0
 	github.com/google/jsonschema-go v0.4.4
 	github.com/google/uuid v1.6.0
