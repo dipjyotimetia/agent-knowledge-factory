@@ -106,9 +106,7 @@ func (s *Syncer) source(id string) (config.Source, bool) {
 func (s *Syncer) SourceIDs() []string {
 	var ids []string
 	for _, src := range s.Sources {
-		if src.ID != "" {
-			ids = append(ids, src.ID)
-		}
+		ids = append(ids, src.ID)
 	}
 	slices.Sort(ids)
 	return ids

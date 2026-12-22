@@ -189,9 +189,6 @@ func (s Store) Reconcile(ctx context.Context, cfg []config.Source) (RegisterResu
 		slices.SortFunc(sorted, func(a, b config.Source) int { return strings.Compare(a.ID, b.ID) })
 		now := s.now()
 		for _, src := range sorted {
-			if src.ID == "" {
-				continue
-			}
 			configured[src.ID] = true
 			provider, ref, scope := Identity(src)
 			old, found := byID[src.ID]

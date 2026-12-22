@@ -397,7 +397,7 @@ File: path in `AKF_CONFIG`. Sample: `examples/banking/config.yaml`.
 | `workspace.knowledge_root` | Local knowledge directory | `AKF_KNOWLEDGE_ROOT` overrides it |
 | `workspace.default_branch` | Protected branch | `main` |
 | `workspace.retention_days` | Passed to `kfactory init` and stored on the workspace; a later `init` with a different non-zero value updates it, `0` keeps the stored value | database column default is 30 |
-| `sources[].id` | Stable source id (`^[a-z0-9][a-z0-9_.-]{0,62}$`). A source without one is not registered and is never authority | |
+| `sources[].id` | Stable source id (`^[a-z0-9][a-z0-9_.-]{0,62}$`). Required: the configuration is refused without it | |
 | `sources[].provider` | `github` (or empty), `notion`, `slack` or `sharepoint` | `github` |
 | `sources[].mode` | `pinned` or `tracked` | `pinned` |
 | `sources[].owner`, `repo` | GitHub repository | |

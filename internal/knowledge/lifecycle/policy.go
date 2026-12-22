@@ -187,31 +187,26 @@ func (p Policy) Version() string {
 	slices.SortFunc(pats, func(a, b ClaimPattern) int { return cmp.Compare(a.ID, b.ID) })
 	types := append([]string(nil), p.CriticalTypes...)
 	slices.Sort(types)
+	stop := make([]string, 0, len(p.GraphStopEntities))
+	for _, e := range p.GraphStopEntities {
+		stop = append(stop, strings.ToLower(e))
+	}
+	slices.Sort(stop)
 	// cannot fail: the value holds only strings, ints, bools and durations.
 	raw, _ := json.Marshal(struct {
-		C   bool
-		O   string
-		OR  []OwnerRule
-		L   time.Duration
-		T   []string
-		G   time.Duration
-		M   time.Duration
-		P   []ClaimPattern
-		A   []AuthorityRule
-		S   bool
-		Ver int
-	}{p.Configured, p.DefaultOwner, owners, p.Lead(), types, p.CriticalGrace, p.maxOverdue(), pats, rules, p.Structured, 1})
-	if len(p.GraphStopEntities) > 0 {
-		// Only a configured stop-list joins the version, so every policy
-		// without one keeps the version it had.
-		stop := make([]string, 0, len(p.GraphStopEntities))
-		for _, e := range p.GraphStopEntities {
-			stop = append(stop, strings.ToLower(e))
-		}
-		slices.Sort(stop)
-		extra, _ := json.Marshal(slices.Compact(stop))
-		raw = append(append(raw, "\ngraph-stop:"...), extra...)
-	}
+		C    bool
+		O    string
+		OR   []OwnerRule
+		L    time.Duration
+		T    []string
+		G    time.Duration
+		M    time.Duration
+		P    []ClaimPattern
+		A    []AuthorityRule
+		S    bool
+		Stop []string
+		Ver  int
+	}{p.Configured, p.DefaultOwner, owners, p.Lead(), types, p.CriticalGrace, p.maxOverdue(), pats, rules, p.Structured, slices.Compact(stop), 1})
 	sum := sha256.Sum256(raw)
 	return hex.EncodeToString(sum[:8])
 }

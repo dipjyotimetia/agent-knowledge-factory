@@ -81,8 +81,7 @@ ANN decisions stand.
 ### 4. Advisory features that gate nothing are removed
 
 - The contradiction probe (`kfactory knowledge probe-contradictions`,
-  `internal/governance/probe`, the `contradiction_verdicts` table of the
-  retired migration 011). It asked a model about prose conflicts and resolved
+  `internal/governance/probe`, the `contradiction_verdicts` table). It asked a model about prose conflicts and resolved
   nothing; typed claim conflicts are still detected and reviewed.
 - Benchmark harvesting (`kfactory eval harvest`, `internal/evaluations/harvest`).
   It wrote candidate cases to a file for review; writing cases by hand is

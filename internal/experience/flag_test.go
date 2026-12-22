@@ -54,21 +54,21 @@ func TestFlagValidation(t *testing.T) {
 	}
 }
 
-// TestFlagReasonInDigestOnlyForFlags: the reason is part of a flag's digest,
-// and the digest of every other event type is what it was before flags.
-func TestFlagReasonInDigestOnlyForFlags(t *testing.T) {
+// TestFlagReasonIsInTheDigest: the reason is part of a flag's digest, and
+// the digest of an event without one is pinned.
+func TestFlagReasonIsInTheDigest(t *testing.T) {
 	a, ra := decode(t, base(map[string]any{"event_type": "human.flagged", "flag_reason": "re_ask"}), experience.DefaultLimits())
 	b, rb := decode(t, base(map[string]any{"event_type": "human.flagged", "flag_reason": "frustration"}), experience.DefaultLimits())
 	if ra != nil || rb != nil || a.Digest == b.Digest {
 		t.Fatalf("flag digests %s %s %v %v", a.Digest, b.Digest, ra, rb)
 	}
-	// A pinned digest of a pre-flag event: if this changes, every stored
-	// event's idempotency key changed and retries across the upgrade conflict.
+	// A pinned digest: once a version is deployed, a change here changes
+	// every stored event's idempotency key, and retries then conflict.
 	d, rej := decode(t, base(nil), experience.DefaultLimits())
 	if rej != nil {
 		t.Fatal(rej)
 	}
-	const want = "befa6c1bd24058e4edf1c1284a3c01e21606e069729d0abcb7e68f1bfebb926e"
+	const want = "70f1f728e96a1a154ff4362cf07d13df1a90a318c4c3cfe0c311f332e712e75a"
 	if d.Digest != want {
 		t.Fatalf("digest of a run.completed event changed: %s", d.Digest)
 	}

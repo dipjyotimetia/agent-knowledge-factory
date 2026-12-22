@@ -460,10 +460,8 @@ type canonicalEvent struct {
 	OutputTokens   *int64         `json:"output_tokens"`
 	ErrorCode      string         `json:"error_code"`
 	CorrectionText string         `json:"correction_text"`
-	// FlagReason is omitted when empty, so the digest of every event type that
-	// existed before human.flagged is unchanged.
-	FlagReason FlagReason `json:"flag_reason,omitempty"`
-	Attributes Attributes `json:"attributes"`
+	FlagReason     FlagReason     `json:"flag_reason"`
+	Attributes     Attributes     `json:"attributes"`
 }
 
 // Digest is the SHA-256 of the canonical sanitised event. A digest is not
