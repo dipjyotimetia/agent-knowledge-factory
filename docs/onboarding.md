@@ -218,6 +218,7 @@ a GitHub App, Temporal and the worker. Do these in order:
 3. Install it on [Kubernetes](runbooks/install-kubernetes.md) or a
    [serverless platform](runbooks/install-serverless.md).
 4. Publish the first release ([publication](runbooks/publication.md)).
+   The [CLI reference](cli-reference.md) has every command.
 5. Practise a [rollback](runbooks/rollback.md) before you need one, and keep the
    [operator runbook](runbooks/README.md) at hand.
 
@@ -251,7 +252,7 @@ a GitHub App, Temporal and the worker. Do these in order:
 | `publication candidate rejected: claim-evidence` | A page cites no pinned `contract` or `policy` source. |
 | `publication candidate rejected: critical-retrieval` | The pages do not answer a question marked `critical` in `cases.json`. |
 | `resume` refuses the generation | Something changed since you looked. Run `publication status` and use the generation it prints. |
-| Search or the agent answers `no-active-release` | Nothing is published yet. Finish step 3. |
+| `search` prints `no results`, or the agent gets the warning `no-active-release` | Nothing is published yet. Finish step 3. |
 | The agent's MCP server exits with `the factory schema is not installed` | `kfactory init` has not run against that database. |
 | The agent does not list the tools | Use full paths in its configuration, and check that `make build` made `bin/factoryd`. |
 
