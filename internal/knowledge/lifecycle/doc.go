@@ -6,6 +6,6 @@
 // a document. A document can state its owner, scope, validity and review dates
 // as namespaced x-akf-* fields. Those are claims by the author. Rank comes only
 // from the Policy, which the operator configures, together with the sources the
-// registry says an item cites. Metadata that is absent marks an item as legacy
-// and incomplete: it is still served, and it is granted no authority.
+// registry says an item cites. Metadata that is absent marks an item as
+// incomplete: it is still served, and it is granted no authority.
 package lifecycle

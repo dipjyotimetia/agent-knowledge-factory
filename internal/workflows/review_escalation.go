@@ -82,16 +82,6 @@ func (a *InvestigationActivities) escalateInvestigationReview(ctx context.Contex
 			a.releaseEscalation(ctx, in, claim)
 		}
 	}()
-	done, err := a.escalationRecorded(ctx, in, revision)
-	if err != nil {
-		return safeActivityError(ctx, err)
-	}
-	if done {
-		// Recorded before claims existed: only complete the claim.
-		err := a.Store.CompleteEscalation(ctx, claim, nil)
-		completed = err == nil
-		return safeActivityError(ctx, err)
-	}
 	number := 0
 	if a.Steps.Publication != nil && review.ProposalID != "" {
 		pr, err := a.Steps.Publication.ReviewPR(ctx, review.ProposalID)
@@ -164,14 +154,4 @@ func (a *InvestigationActivities) releaseEscalation(ctx context.Context, in inve
 	if err := a.Store.ReleaseEscalation(ctx, claim); err != nil {
 		slog.WarnContext(ctx, "review escalation claim not released", "attempt", in.AttemptID, "error_type", fmt.Sprintf("%T", err))
 	}
-}
-
-func (a *InvestigationActivities) escalationRecorded(ctx context.Context, in investigation.Input, revision string) (bool, error) {
-	var done bool
-	err := a.Store.DB.WithWorkspace(ctx, a.Store.Workspace, func(ctx context.Context, tx pgx.Tx) error {
-		return tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM audit_events WHERE workspace_id=$1 AND action=$2
-            AND object_type='investigation_attempt' AND object_id=$3 AND object_revision=$4)`,
-			a.Store.Workspace, auditActionReviewEscalated, in.AttemptID, revision).Scan(&done)
-	})
-	return done, err
 }

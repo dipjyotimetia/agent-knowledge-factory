@@ -177,9 +177,8 @@ a pull request or wrote rows would run again.
   the chart gives it a 150s grace period.
 - Workflow code changes must stay replay-compatible with running executions:
   any changed step is guarded with `workflow.GetVersion`
-  (`internal/workflows/CLAUDE.md`). One version marker exists today:
-  `review-check-refused-fails-at-once`. Do not remove a marker
-  while executions that recorded it may still be open (longer than the
+  (`internal/workflows/CLAUDE.md`). No version marker exists today,
+  because nothing has been deployed. Do not remove a marker while executions that recorded it may still be open (longer than the
   namespace retention and the longest review window).
 - A non-determinism error after a deploy (`[TMPRL1100]` in worker logs, a
   workflow task failing repeatedly) means a change missed its guard. Roll the

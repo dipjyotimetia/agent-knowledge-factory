@@ -171,7 +171,7 @@ func (s *Service) vectorPool(ctx context.Context, scope readScope, q SectionQuer
 		}
 		rows, err := tx.Query(ctx, readScopeSQL+`
 			SELECT ki.uri, ki.title, ki.description, ki.git_sha, ki.path, ki.item_type, ki.trust_tier, ki.stale, ki.warnings, ki.metadata, ki.last_reviewed_at,
-			       sec.ordinal, sec.section_id, sec.heading_path, sec.body, sec.body_digest, sec.byte_start, sec.byte_end, sec.legacy,
+			       sec.ordinal, sec.section_id, sec.heading_path, sec.body, sec.body_digest, sec.byte_start, sec.byte_end, sec.unsectioned,
 			       `+cosineSQL+`, sec.fence
 			`+sectionFromSQL+paramTouch+embeddedExistsSQL+`
 			ORDER BY `+order+`
@@ -196,7 +196,7 @@ func (s *Service) scanEmbedded(rows pgx.Rows, info ReleaseInfo, out *VectorPool)
 		var warnings, meta []byte
 		var reviewed *time.Time
 		if err := rows.Scan(&h.URI, &h.Title, &h.Description, &h.Revision, &h.Path, &h.ItemType, &h.TrustTier, &h.Stale, &warnings, &meta, &reviewed,
-			&h.Ordinal, &h.SectionID, &h.HeadingPath, &h.Text, &h.BodyDigest, &h.ByteStart, &h.ByteEnd, &h.Legacy, &h.Cosine, &h.Fence); err != nil {
+			&h.Ordinal, &h.SectionID, &h.HeadingPath, &h.Text, &h.BodyDigest, &h.ByteStart, &h.ByteEnd, &h.Unsectioned, &h.Cosine, &h.Fence); err != nil {
 			return err
 		}
 		if h.Revision != info.SHA {
@@ -291,7 +291,7 @@ func (s *Service) annPool(ctx context.Context, scope readScope, q SectionQuery, 
 		// 20 is the exact cosine.
 		sec, err := tx.Query(ctx, readScopeSQL+`
 			SELECT ki.uri, ki.title, ki.description, ki.git_sha, ki.path, ki.item_type, ki.trust_tier, ki.stale, ki.warnings, ki.metadata, ki.last_reviewed_at,
-			       sec.ordinal, sec.section_id, sec.heading_path, sec.body, sec.body_digest, sec.byte_start, sec.byte_end, sec.legacy,
+			       sec.ordinal, sec.section_id, sec.heading_path, sec.body, sec.body_digest, sec.byte_start, sec.byte_end, sec.unsectioned,
 			       `+cosineSQL+`, sec.fence
 			`+sectionFromSQL+paramTouch+embeddedExistsSQL+`
 			  AND sec.body_digest = ANY($21::text[])
@@ -344,7 +344,7 @@ func (s *Service) pendingEmbeddings(ctx context.Context, scope readScope, spec E
 		rows, err := tx.Query(ctx, readScopeSQL+`
 			SELECT DISTINCT ON (sec.body_digest) sec.body_digest, sec.body
 			`+sectionFromSQL+paramTouch+`
-			  AND NOT sec.legacy
+			  AND NOT sec.unsectioned
 			  AND sec.body_digest > $20::text
 			  AND NOT EXISTS (SELECT 1 FROM erasure_requests er
 			      WHERE er.workspace_id = ki.workspace_id AND er.targets->'embeddings' ? sec.body_digest)

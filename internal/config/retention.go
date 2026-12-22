@@ -7,7 +7,7 @@ import (
 	"strings"
 )
 
-// Retention is the per-class retention policy (migration 033).
+// Retention is the per-class retention policy (ADR 0016).
 //
 //	retention:
 //	  classes:          # days per data class; missing or 0 uses workspace.retention_days

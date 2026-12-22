@@ -38,7 +38,7 @@ func (s *Server) reportGap(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var report domain.GapReport
-	if err := decodeJSON(w, r, maxGapBody, &report, true); err != nil {
+	if err := decodeJSON(w, r, maxGapBody, &report); err != nil {
 		if _, ok := errors.AsType[*http.MaxBytesError](err); ok {
 			writeCoded(w, http.StatusRequestEntityTooLarge, "payload_too_large", "request body is too large")
 			return
@@ -104,23 +104,16 @@ const maxGapBody = 64 << 10
 var errTrailingData = errors.New("request body has data after the JSON value")
 
 // decodeJSON reads exactly one JSON value of at most limit bytes from the
-// request body into dst. strict rejects a field dst does not declare; leave
-// it off only where the published schema allows extra fields. A body over the
-// limit returns an error that wraps *http.MaxBytesError.
-func decodeJSON(w http.ResponseWriter, r *http.Request, limit int64, dst any, strict bool) error {
+// request body into dst and rejects a field dst does not declare. A body over
+// the limit returns an error that wraps *http.MaxBytesError.
+func decodeJSON(w http.ResponseWriter, r *http.Request, limit int64, dst any) error {
 	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, limit))
-	if strict {
-		dec.DisallowUnknownFields()
-	}
+	dec.DisallowUnknownFields()
 	if err := dec.Decode(dst); err != nil {
 		return fmt.Errorf("decode body: %w", err)
 	}
-	// Lenient bodies keep the historical behaviour of ignoring what follows
-	// the first value. For strict ones, anything after it, even bytes past
-	// the limit, is trailing data: the value itself fitted.
-	if !strict {
-		return nil
-	}
+	// Anything after the first value, even bytes past the limit, is trailing
+	// data: the value itself fitted.
 	if err := dec.Decode(new(any)); !errors.Is(err, io.EOF) {
 		return errTrailingData
 	}

@@ -169,11 +169,11 @@ func TestReleasePolicyDigestIsStable(t *testing.T) {
 			StructuredClaims: true, GraphStopEntities: []string{"customer"}},
 	}
 	digest, err := releasePolicyDigest(cfg)
-	if err != nil || digest != "a46f98fa45027d948d5add8c4afde732e885cef96d710416ae5ce349173551b3" {
+	if err != nil || digest != "5f88dad7bf1df9d94e8d642541c89a9f748bd4093214b7066c546f73f99be092" {
 		t.Fatalf("release policy digest = %s, %v", digest, err)
 	}
 	pol, err := LifecyclePolicy(cfg.Lifecycle)
-	if err != nil || pol.Version() != "2c00e4ce7bcb2056" {
+	if err != nil || pol.Version() != "99fddca05851f349" {
 		t.Fatalf("lifecycle policy version = %s, %v", pol.Version(), err)
 	}
 }

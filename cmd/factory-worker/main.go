@@ -451,7 +451,7 @@ func sourcesInterval(cfg config.Config, syncer *sources.Syncer) (time.Duration, 
 	}
 	every := config.SourceDefaultPoll
 	for _, src := range cfg.Sources {
-		if src.ID != "" && src.WorkspaceShareable && src.Poll() < every {
+		if src.WorkspaceShareable && src.Poll() < every {
 			every = src.Poll()
 		}
 	}

@@ -25,7 +25,7 @@ workspace-isolation, secret-redaction or publication-control gate.
 The curation drain, retention, source sync, learning discovery and
 re-embedding were Temporal schedules that started a workflow each tick. They
 are now jobs in [`internal/jobs`](../../internal/jobs/jobs.go), run by the
-worker from `scheduled_jobs` (`migrations/012_scheduled_jobs.sql`), one row
+worker from `scheduled_jobs` (`migrations/001_foundation.sql`), one row
 per workspace and kind, under forced row-level security.
 
 - A claim succeeds only when the job is due and holds no live lease; it sets
@@ -81,8 +81,7 @@ ANN decisions stand.
 ### 4. Advisory features that gate nothing are removed
 
 - The contradiction probe (`kfactory knowledge probe-contradictions`,
-  `internal/governance/probe`, the `contradiction_verdicts` table of the
-  retired migration 011). It asked a model about prose conflicts and resolved
+  `internal/governance/probe`, the `contradiction_verdicts` table). It asked a model about prose conflicts and resolved
   nothing; typed claim conflicts are still detected and reviewed.
 - Benchmark harvesting (`kfactory eval harvest`, `internal/evaluations/harvest`).
   It wrote candidate cases to a file for review; writing cases by hand is

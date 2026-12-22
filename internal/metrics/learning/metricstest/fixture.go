@@ -112,16 +112,13 @@ type Gap struct {
 
 // Proposal is a proposal with its merge receipt and linked attempt usage.
 type Proposal struct {
-	ID           string     `json:"id"`
-	Gaps         []string   `json:"gaps"`
-	PR           *int       `json:"pr"`
-	CreatedAt    time.Time  `json:"created_at"`
-	MergedAt     *time.Time `json:"merged_at"`
-	Release      string     `json:"release"`
-	Model        string     `json:"model"`
-	InputTokens  int        `json:"input_tokens"`
-	OutputTokens int        `json:"output_tokens"`
-	Attempt      *struct {
+	ID        string     `json:"id"`
+	Gaps      []string   `json:"gaps"`
+	PR        *int       `json:"pr"`
+	CreatedAt time.Time  `json:"created_at"`
+	MergedAt  *time.Time `json:"merged_at"`
+	Release   string     `json:"release"`
+	Attempt   *struct {
 		ModelCalls   int `json:"model_calls"`
 		InputTokens  int `json:"input_tokens"`
 		OutputTokens int `json:"output_tokens"`

@@ -162,13 +162,10 @@ func (s *Server) decideGap(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var body struct {
-		Action   string `json:"action"`
-		MergeSHA string `json:"merge_sha"`
-		Reason   string `json:"reason"`
+		Action string `json:"action"`
+		Reason string `json:"reason"`
 	}
-	// Lenient on unknown fields: the published request schema does not forbid
-	// them, so a client that sends one must keep working.
-	if err := decodeJSON(w, r, maxDecisionBody, &body, false); err != nil {
+	if err := decodeJSON(w, r, maxDecisionBody, &body); err != nil {
 		writeError(w, http.StatusBadRequest, "json rejected")
 		return
 	}
@@ -195,9 +192,8 @@ func (s *Server) decideGap(w http.ResponseWriter, r *http.Request) {
 		}
 		signal.Rejected = true
 	case "merged":
-		// merge_sha is accepted for compatibility and ignored: the release
-		// queue reads the merge commit from the forge and verifies it on the
-		// default branch. A caller's claim is never trusted.
+		// The release queue reads the merge commit from the forge and
+		// verifies it on the default branch. A caller cannot name one.
 		signal.Merged = true
 	default:
 		writeError(w, http.StatusBadRequest, "action must be reject or merged")

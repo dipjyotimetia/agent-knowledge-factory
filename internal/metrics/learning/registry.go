@@ -176,7 +176,7 @@ var registry = []Definition{
 	{
 		ID: CuratorCostPerAccepted, Name: "Curator cost per accepted proposal", Unit: unitMicros, Evidence: EvidenceObservational,
 		Formula: "priced known model token usage of the attempts linked to merged proposals / merged proposals",
-		Cohort:  "distinct proposals merged in [from, to) at or before as_of; usage is known when the linked attempt has a recorded budget (or a legacy proposal records a model and tokens)",
+		Cohort:  "distinct proposals merged in [from, to) at or before as_of; usage is known when the linked attempt has a recorded budget",
 		Sources: []string{"proposals", "proposal_merge_links", "investigation_attempts", "curator_budgets", "curator_actions"},
 		Filters: []string{filterTaskKind}, Owner: "curator", Version: 1,
 		Caveats: []string{

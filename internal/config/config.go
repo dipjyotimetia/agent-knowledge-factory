@@ -75,7 +75,6 @@ type Workspace struct {
 // WorkspaceShareable defaults to false: a source is searchable by agents only
 // when an operator sets it. A provider without a reliable permission API
 // (Notion, Slack) also needs ShareableUntil, an RFC 3339 attestation expiry.
-// The new fields are omitted from the policy digest while unset.
 type Source struct {
 	ID             string            `yaml:"id"`
 	Provider       string            `yaml:"provider"`
@@ -90,37 +89,37 @@ type Source struct {
 	Paths          []string          `yaml:"paths"`
 	Classification map[string]string `yaml:"classification"`
 
-	Mode               string `yaml:"mode" json:",omitempty"`
-	TrackedRef         string `yaml:"tracked_ref" json:",omitempty"`
-	WorkspaceShareable bool   `yaml:"workspace_shareable" json:",omitempty"`
-	ShareableUntil     string `yaml:"shareable_until" json:",omitempty"`
-	PermissionTTL      string `yaml:"permission_ttl" json:",omitempty"`
-	PollInterval       string `yaml:"poll_interval" json:",omitempty"`
-	MaxBytes           int    `yaml:"max_bytes" json:",omitempty"`
-	MaxRequests        int    `yaml:"max_requests" json:",omitempty"`
-	MaxChanges         int    `yaml:"max_changes" json:",omitempty"`
-	OverlapSeconds     int    `yaml:"overlap_seconds" json:",omitempty"`
+	Mode               string `yaml:"mode"`
+	TrackedRef         string `yaml:"tracked_ref"`
+	WorkspaceShareable bool   `yaml:"workspace_shareable"`
+	ShareableUntil     string `yaml:"shareable_until"`
+	PermissionTTL      string `yaml:"permission_ttl"`
+	PollInterval       string `yaml:"poll_interval"`
+	MaxBytes           int    `yaml:"max_bytes"`
+	MaxRequests        int    `yaml:"max_requests"`
+	MaxChanges         int    `yaml:"max_changes"`
+	OverlapSeconds     int    `yaml:"overlap_seconds"`
 	// WebhookSecretRef is env:NAME or oauth:NAME for the HMAC secret of
 	// POST /v1/sources/{id}/events. Empty disables the webhook. The secret
 	// is never stored.
-	WebhookSecretRef string `yaml:"webhook_secret_ref,omitempty" json:",omitempty"`
+	WebhookSecretRef string `yaml:"webhook_secret_ref,omitempty"`
 	// SharePoint. TenantID and ClientID are not secrets. The client secret or
 	// certificate PEM is credential_ref. Auth is client_secret or certificate.
 	// SiteID is the Graph site id, or set SiteHost and SitePath instead.
 	// DriveIDs, when set, limit document libraries.
-	TenantID string   `yaml:"tenant_id,omitempty" json:",omitempty"`
-	ClientID string   `yaml:"client_id,omitempty" json:",omitempty"`
-	SiteID   string   `yaml:"site_id,omitempty" json:",omitempty"`
-	SiteHost string   `yaml:"site_host,omitempty" json:",omitempty"`
-	SitePath string   `yaml:"site_path,omitempty" json:",omitempty"`
-	DriveIDs []string `yaml:"drive_ids,omitempty" json:",omitempty"`
-	Auth     string   `yaml:"auth,omitempty" json:",omitempty"`
+	TenantID string   `yaml:"tenant_id,omitempty"`
+	ClientID string   `yaml:"client_id,omitempty"`
+	SiteID   string   `yaml:"site_id,omitempty"`
+	SiteHost string   `yaml:"site_host,omitempty"`
+	SitePath string   `yaml:"site_path,omitempty"`
+	DriveIDs []string `yaml:"drive_ids,omitempty"`
+	Auth     string   `yaml:"auth,omitempty"`
 	// ACL is "workspace" (default) or "mapped". See source_acl.go. A tagged
 	// object is visible only to a caller whose tags overlap.
-	ACL string `yaml:"acl,omitempty" json:",omitempty"`
+	ACL string `yaml:"acl,omitempty"`
 	// DefaultAuthzTags restrict every object of a GitHub, Notion or Slack
 	// source to callers that present an overlapping tag. See source_acl.go.
-	DefaultAuthzTags []string `yaml:"default_authz_tags,omitempty" json:",omitempty"`
+	DefaultAuthzTags []string `yaml:"default_authz_tags,omitempty"`
 }
 
 // Source limits. They bound a single sync run and cannot be raised by config.
@@ -213,11 +212,11 @@ func clampDefault(v, def, hard int) int {
 	return v
 }
 
-// Validate checks the source connectors source fields. It is lenient about pinned sources
-// that predate source connectors so an existing configuration keeps loading.
+// Validate checks one source. The id is required: it is the source's identity
+// in the registry, and an unregistered source is never authority.
 func (s Source) Validate() error {
-	if s.ID != "" && !sourceIDPattern.MatchString(s.ID) {
-		return fmt.Errorf("source id %q is not a stable lowercase identifier", s.ID)
+	if !sourceIDPattern.MatchString(s.ID) {
+		return fmt.Errorf("source id %q is missing or not a stable lowercase identifier", s.ID)
 	}
 	mode := s.SourceMode()
 	if mode != "pinned" && mode != "tracked" {
@@ -232,6 +231,9 @@ func (s Source) Validate() error {
 		}
 		if mode == "pinned" && s.TrackedRef != "" {
 			return fmt.Errorf("source %s: tracked_ref needs mode tracked", s.ID)
+		}
+		if mode == "pinned" && s.PinSHA == "" {
+			return fmt.Errorf("source %s: pinned mode needs pin_sha", s.ID)
 		}
 		if s.TrackedRef != "" && (strings.Contains(s.TrackedRef, "..") || strings.ContainsAny(s.TrackedRef, " \t\\") || strings.HasPrefix(s.TrackedRef, "/")) {
 			return fmt.Errorf("source %s: invalid tracked_ref", s.ID)
@@ -338,22 +340,22 @@ type ModelConfig struct {
 	Name              string `yaml:"name" json:"name"`
 	// CredentialRef names the API key: env:NAME or file:/absolute/path.
 	// Empty means DefaultModelKeyRef.
-	CredentialRef string `yaml:"credential_ref" json:"credential_ref,omitempty"`
+	CredentialRef string `yaml:"credential_ref" json:"credential_ref"`
 	// AllowPersonalData lets text that policy.FindPII matches reach the
 	// provider. Off by default: the curator masks it and the client refuses a
 	// prompt that still holds it. See internal/config/privacy.go.
-	AllowPersonalData bool `yaml:"allow_personal_data" json:",omitempty"`
+	AllowPersonalData bool `yaml:"allow_personal_data"`
 	// AllowedHosts pins the provider host. When set, a base URL whose host is
 	// not listed stops the process at startup and is refused per request.
-	AllowedHosts []string `yaml:"allowed_hosts" json:",omitempty"`
+	AllowedHosts []string `yaml:"allowed_hosts"`
 	// Provider selects the wire protocol: ModelProviderOpenAI (any Chat
 	// Completions endpoint, the default) or ModelProviderAnthropic (the Claude
 	// Messages API, with effort and prompt caching).
-	Provider string `yaml:"provider" json:",omitempty"`
+	Provider string `yaml:"provider"`
 	// Effort is the Claude effort level (low, medium, high, xhigh, max). It
 	// controls how deeply the model works, in place of prompt wording. Empty
 	// means DefaultModelEffort. Only the anthropic provider accepts it.
-	Effort string `yaml:"effort" json:",omitempty"`
+	Effort string `yaml:"effort"`
 }
 
 // Model providers.
@@ -429,8 +431,6 @@ func (m *ModelConfig) ModelAPIKey(lookup Lookup) (secretref.Secret, error) {
 }
 
 // Curation names the deterministic rules and the budgets the worker enforces.
-// the agentic curator fields are omitted from the policy digest while unset, so an
-// upgrade does not orphan queued attempts.
 type Curation struct {
 	Rules             []string `yaml:"rules"`
 	MaxModelCalls     int      `yaml:"max_model_calls"`
@@ -443,19 +443,19 @@ type Curation struct {
 
 	// RetrievalCasesPath is the labelled retrieval benchmark the release gate
 	// runs on the candidate and the baseline (section retrieval). Optional.
-	RetrievalCasesPath string `yaml:"retrieval_cases" json:",omitempty"`
+	RetrievalCasesPath string `yaml:"retrieval_cases"`
 	// NonCriticalRegressionBudget is how many non-critical golden cases
 	// (cases) may move from pass to fail in one release before the gate
 	// rejects it. Default 0: any regression blocks.
-	NonCriticalRegressionBudget int `yaml:"non_critical_regression_budget" json:",omitempty"`
+	NonCriticalRegressionBudget int `yaml:"non_critical_regression_budget"`
 
-	MaxToolSteps     int          `yaml:"max_tool_steps" json:",omitempty"`
-	MaxWallTime      string       `yaml:"max_wall_time" json:",omitempty"`
-	MaxEvidenceBytes int          `yaml:"max_evidence_bytes" json:",omitempty"`
-	MaxOutputTokens  int          `yaml:"max_output_tokens" json:",omitempty"`
-	AllowedPaths     []string     `yaml:"allowed_paths" json:",omitempty"`
-	Extractors       []Extractor  `yaml:"extractors" json:",omitempty"`
-	Model            *ModelConfig `yaml:"model" json:",omitempty"`
+	MaxToolSteps     int          `yaml:"max_tool_steps"`
+	MaxWallTime      string       `yaml:"max_wall_time"`
+	MaxEvidenceBytes int          `yaml:"max_evidence_bytes"`
+	MaxOutputTokens  int          `yaml:"max_output_tokens"`
+	AllowedPaths     []string     `yaml:"allowed_paths"`
+	Extractors       []Extractor  `yaml:"extractors"`
+	Model            *ModelConfig `yaml:"model"`
 }
 
 // Limits returns the configured budgets. An unset call or token limit is
@@ -581,9 +581,9 @@ func (e Experience) Validate() error {
 type DataAccess struct {
 	// ReviewGrace is how long after a contract's review_due it is still served
 	// with a warning (24h to 8760h, default 2160h).
-	ReviewGrace string `yaml:"review_grace" json:",omitempty"`
+	ReviewGrace string `yaml:"review_grace"`
 	// Tools registers logical tools for the "other" provider.
-	Tools []DataAccessTool `yaml:"tools" json:",omitempty"`
+	Tools []DataAccessTool `yaml:"tools"`
 }
 
 // DataAccessTool is one operator-defined read-only logical tool. Permissions
@@ -614,27 +614,27 @@ func (d DataAccess) Grace() (time.Duration, error) {
 // source registry. It is never read from a document and never set by a model.
 type Lifecycle struct {
 	// DefaultOwner and Owners attribute items that do not name an owner.
-	DefaultOwner string           `yaml:"default_owner" json:",omitempty"`
-	Owners       []LifecycleOwner `yaml:"owners" json:",omitempty"`
+	DefaultOwner string           `yaml:"default_owner"`
+	Owners       []LifecycleOwner `yaml:"owners"`
 	// ReviewLead is how long before review_due a review task opens (default 336h).
-	ReviewLead string `yaml:"review_lead" json:",omitempty"`
+	ReviewLead string `yaml:"review_lead"`
 	// CriticalTypes lists item or concept types whose stale guidance is denied.
 	// A data-access page is always critical.
-	CriticalTypes []string `yaml:"critical_types" json:",omitempty"`
+	CriticalTypes []string `yaml:"critical_types"`
 	// CriticalGrace is how long past review_due critical guidance is served
 	// (default 0).
-	CriticalGrace string `yaml:"critical_grace" json:",omitempty"`
+	CriticalGrace string `yaml:"critical_grace"`
 	// OrdinaryMaxOverdue bounds the warning period of ordinary guidance
 	// (default 8760h): stale guidance is never permanent.
-	OrdinaryMaxOverdue string                   `yaml:"ordinary_max_overdue" json:",omitempty"`
-	ClaimPatterns      []LifecycleClaimPattern  `yaml:"claim_patterns" json:",omitempty"`
-	Authority          []LifecycleAuthorityRule `yaml:"authority" json:",omitempty"`
+	OrdinaryMaxOverdue string                   `yaml:"ordinary_max_overdue"`
+	ClaimPatterns      []LifecycleClaimPattern  `yaml:"claim_patterns"`
+	Authority          []LifecycleAuthorityRule `yaml:"authority"`
 	// StructuredClaims extracts numeric limits, status and enum values, owners,
 	// versions and must/never rules in addition to claim_patterns.
-	StructuredClaims bool `yaml:"structured_claims" json:",omitempty"`
+	StructuredClaims bool `yaml:"structured_claims"`
 	// GraphStopEntities lists entity names that make no shares-entity edge in
 	// the knowledge graph (ADR 0024), such as a domain-wide "customer".
-	GraphStopEntities []string `yaml:"graph_stop_entities" json:",omitempty"`
+	GraphStopEntities []string `yaml:"graph_stop_entities"`
 }
 
 // LifecycleOwner maps a path prefix to an owner.
@@ -1321,12 +1321,10 @@ func Load(path string, lookup Lookup) (Config, error) {
 		if err := src.Validate(); err != nil {
 			return Config{}, err
 		}
-		if src.ID != "" {
-			if seen[src.ID] {
-				return Config{}, fmt.Errorf("duplicate source id %q", src.ID)
-			}
-			seen[src.ID] = true
+		if seen[src.ID] {
+			return Config{}, fmt.Errorf("duplicate source id %q", src.ID)
 		}
+		seen[src.ID] = true
 	}
 	if len(cfg.Lifecycle.Authority) > 0 {
 		for _, rule := range cfg.Lifecycle.Authority {

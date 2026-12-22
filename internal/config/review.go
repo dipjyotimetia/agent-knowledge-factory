@@ -7,9 +7,9 @@ import (
 )
 
 // Review is the review service level of a curator pull request. It is off by
-// default: with escalate_after unset the review wait keeps its earlier
-// behaviour (hourly checks, the reminder and parking of
-// curation.review_reminder and curation.review_expiry).
+// default: with escalate_after unset the review wait has only its hourly checks
+// and the reminder and parking of curation.review_reminder and
+// curation.review_expiry.
 //
 // With escalate_after set, a pull request still in review that long after it
 // was opened is escalated once: an audit event is written and, when reviewers

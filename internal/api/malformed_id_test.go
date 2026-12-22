@@ -70,7 +70,7 @@ func TestMalformedIDOnEveryIDRouteIsNotAServerError(t *testing.T) {
 		method, path, token, body string
 	}{
 		{http.MethodGet, "/v1/gaps/%s", "curator", ""},
-		{http.MethodPost, "/v1/gaps/%s/approval", "curator", `{"action":"merged","merge_sha":"abc"}`},
+		{http.MethodPost, "/v1/gaps/%s/approval", "curator", `{"action":"merged"}`},
 		{http.MethodPost, "/v1/gaps/%s/approval", "reviewer", `{"action":"reject","reason":"no"}`},
 		{http.MethodGet, "/v1/evaluations/executions/%s", "curator", ""},
 		{http.MethodGet, "/v1/experience/runs/%s", "agent", ""},

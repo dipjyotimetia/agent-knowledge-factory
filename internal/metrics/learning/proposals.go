@@ -86,7 +86,7 @@ WITH merged AS (
      WHERE l.workspace_id = $1 AND l.recorded_at <= $4
      GROUP BY l.proposal_id
 ), cohort AS (
-    SELECT p.id, p.model_name, p.input_tokens, p.output_tokens
+    SELECT p.id
       FROM merged m JOIN proposals p ON p.workspace_id = $1 AND p.id = m.id
      WHERE m.at >= $2 AND m.at < $3
        AND ($5::text = '' OR EXISTS (SELECT 1 FROM gap_reports g
@@ -96,20 +96,18 @@ WITH merged AS (
            EXISTS (SELECT 1 FROM investigation_attempts a JOIN curator_budgets b
                      ON b.workspace_id = a.workspace_id AND b.attempt_id = a.id
                     WHERE a.workspace_id = $1 AND a.proposal_id = c.id) AS has_budget,
-           c.model_name <> '' AS legacy,
            coalesce((SELECT sum(x.input_tokens) FROM investigation_attempts a JOIN curator_actions x
                        ON x.workspace_id = a.workspace_id AND x.attempt_id = a.id AND x.kind = 'model'
                       WHERE a.workspace_id = $1 AND a.proposal_id = c.id), 0)::bigint AS in_tok,
            coalesce((SELECT sum(x.output_tokens) FROM investigation_attempts a JOIN curator_actions x
                        ON x.workspace_id = a.workspace_id AND x.attempt_id = a.id AND x.kind = 'model'
-                      WHERE a.workspace_id = $1 AND a.proposal_id = c.id), 0)::bigint AS out_tok,
-           c.input_tokens::bigint AS legacy_in, c.output_tokens::bigint AS legacy_out
+                      WHERE a.workspace_id = $1 AND a.proposal_id = c.id), 0)::bigint AS out_tok
       FROM cohort c
 )
 SELECT count(*),
-       count(*) FILTER (WHERE has_budget OR legacy),
-       coalesce(sum(CASE WHEN has_budget THEN in_tok WHEN legacy THEN legacy_in ELSE 0 END), 0)::bigint,
-       coalesce(sum(CASE WHEN has_budget THEN out_tok WHEN legacy THEN legacy_out ELSE 0 END), 0)::bigint
+       count(*) FILTER (WHERE has_budget),
+       coalesce(sum(CASE WHEN has_budget THEN in_tok ELSE 0 END), 0)::bigint,
+       coalesce(sum(CASE WHEN has_budget THEN out_tok ELSE 0 END), 0)::bigint
   FROM usage`
 
 // curatorCost reports known token usage and, only when an operator stated a

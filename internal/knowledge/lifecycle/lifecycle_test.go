@@ -279,16 +279,14 @@ func Test33APolicyValidationAndVersion(t *testing.T) {
 	}
 }
 
-// The graph stop-list (ADR 0024) joins the version only when it is set, so a
-// policy without one keeps the version every earlier release recorded, and
-// it is validated like an entity name.
+// The graph stop-list (ADR 0024) is part of the version, whatever its order
+// and case, and it is validated like an entity name.
 func TestGraphStopEntitiesVersionAndValidation(t *testing.T) {
 	base := lifecycle.Policy{Configured: true, DefaultOwner: "o"}
-	const unchanged = "the version of a policy without a stop-list"
 	empty := base
 	empty.GraphStopEntities = []string{}
 	if base.Version() != empty.Version() {
-		t.Fatal(unchanged + " changed")
+		t.Fatal("an empty stop-list differs from an absent one")
 	}
 	a, b := base, base
 	a.GraphStopEntities = []string{"Customer", "account"}

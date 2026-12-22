@@ -444,7 +444,8 @@ func (s Store) RecordDecline(ctx context.Context, gap string, d Decline) (Input,
 }
 
 // DeclineActor returns who requested the proposal's rejection, as recorded by
-// RecordDecline, or "reviewer" when the request predates attribution.
+// RecordDecline, or "reviewer" when the pull request was closed on the forge
+// and no request was recorded.
 func DeclineActor(ctx context.Context, tx pgx.Tx, workspace, proposal string) (string, error) {
 	var actor string
 	err := tx.QueryRow(ctx, `SELECT actor FROM audit_events WHERE workspace_id=$1 AND object_type='proposal' AND object_id=$2 AND action=$3

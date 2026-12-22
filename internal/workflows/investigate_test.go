@@ -84,7 +84,6 @@ func TestReviewCheckRefusedIdentityFailsAtOnce(t *testing.T) {
 	var suite testsuite.WorkflowTestSuite
 	activities := &InvestigationActivities{}
 	env := suite.NewTestWorkflowEnvironment()
-	env.OnGetVersion(reviewCheckRefusedChange, workflow.DefaultVersion, 1).Return(workflow.Version(1))
 	checks := 0
 	env.OnActivity(activities.CheckInvestigationReview, mock.Anything, mock.Anything, mock.Anything).Return(func(context.Context, investigation.Input, bool) (ReviewState, error) {
 		checks++
@@ -98,22 +97,5 @@ func TestReviewCheckRefusedIdentityFailsAtOnce(t *testing.T) {
 	env.ExecuteWorkflow(InvestigateGapWorkflow, InvestigationRun{ReviewOnly: true})
 	if err := env.GetWorkflowError(); err == nil || checks != 1 || failed != 1 {
 		t.Fatalf("err %v checks %d failed %d", err, checks, failed)
-	}
-}
-
-func TestReviewCheckRefusedKeepsWaitingOnOldHistory(t *testing.T) {
-	var suite testsuite.WorkflowTestSuite
-	activities := &InvestigationActivities{}
-	env := suite.NewTestWorkflowEnvironment()
-	env.OnGetVersion(reviewCheckRefusedChange, workflow.DefaultVersion, 1).Return(workflow.DefaultVersion)
-	checks := 0
-	env.OnActivity(activities.CheckInvestigationReview, mock.Anything, mock.Anything, mock.Anything).Return(func(context.Context, investigation.Input, bool) (ReviewState, error) {
-		checks++
-		return ReviewState{}, temporal.NewNonRetryableApplicationError("investigation identity rejected", "identity", nil)
-	})
-	env.OnActivity(activities.FailInvestigation, mock.Anything, mock.Anything).Return(nil)
-	env.ExecuteWorkflow(InvestigateGapWorkflow, InvestigationRun{ReviewOnly: true})
-	if err := env.GetWorkflowError(); err == nil || checks != 24 {
-		t.Fatalf("err %v checks %d", err, checks)
 	}
 }

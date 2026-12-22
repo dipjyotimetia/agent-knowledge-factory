@@ -263,7 +263,7 @@ CREATE TABLE experience_events (
     run_id text NOT NULL CHECK (run_id ~ '^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$'),
     schema_version integer NOT NULL CHECK (schema_version = 1),
     event_type text NOT NULL CHECK (event_type IN
-        ('run.started', 'knowledge.retrieved', 'knowledge.used', 'tool.completed', 'human.corrected', 'run.completed')),
+        ('run.started', 'knowledge.retrieved', 'knowledge.used', 'tool.completed', 'human.corrected', 'human.flagged', 'run.completed')),
     sequence bigint NOT NULL CHECK (sequence >= 0),
     occurred_at timestamptz NOT NULL,
     received_at timestamptz NOT NULL,
@@ -283,11 +283,16 @@ CREATE TABLE experience_events (
     -- deployment explicitly allows it. Never evidence, never returned to agents.
     correction_text text CHECK (correction_text IS NULL OR
         (event_type = 'human.corrected' AND octet_length(correction_text) <= 2048)),
+    -- An enumerated reason, never text (ADR 0025).
+    flag_reason text CHECK (flag_reason IS NULL OR
+        flag_reason IN ('frustration', 're_ask', 'knowledge_wrong', 'knowledge_missing')),
     attributes jsonb NOT NULL DEFAULT '{}'::jsonb CHECK (jsonb_typeof(attributes) = 'object' AND pg_column_size(attributes) <= 2048),
     payload_digest text NOT NULL CHECK (payload_digest ~ '^[a-f0-9]{64}$'),
     expires_at timestamptz NOT NULL CHECK (expires_at >= received_at),
     PRIMARY KEY (workspace_id, id),
-    UNIQUE (workspace_id, actor_id, client_event_id)
+    UNIQUE (workspace_id, actor_id, client_event_id),
+    -- A flag has a reason, and only a flag has one.
+    CONSTRAINT experience_events_flag_reason_type_check CHECK ((event_type = 'human.flagged') = (flag_reason IS NOT NULL))
 );
 CREATE INDEX experience_events_cursor ON experience_events(workspace_id, received_at, id);
 CREATE INDEX experience_events_run ON experience_events(workspace_id, run_id, sequence);
@@ -421,7 +426,7 @@ CREATE TABLE learning_candidates (
     id uuid NOT NULL,
     detector_version integer NOT NULL CHECK (detector_version >= 1),
     kind text NOT NULL CHECK (kind IN ('retrieval-miss', 'recurring-knowledge-failure', 'human-correction',
-        'repeated-tool-misuse', 'drift', 'procedure-opportunity', 'knowledge-conflict')),
+        'human-flag', 'repeated-tool-misuse', 'drift', 'procedure-opportunity', 'knowledge-conflict')),
     -- Stable SHA-256 over kind, task kind, failure class, knowledge entity and
     -- observed release. Never over a message or run ID.
     signature text NOT NULL CHECK (signature ~ '^[a-f0-9]{64}$'),

@@ -4,7 +4,7 @@ Source connectors turns the pinned evidence fetch into incremental, bounded, imm
 
 ## What a source is
 
-A source is configured under `sources[]` with a stable `id`. The id plus the provider connection identify it (`github:owner/repo`, `notion:host`, `slack:host/channel`). Evidence, snapshots, changes, checkpoints and reverse links are stored under that identity, so two sources that expose the same path never share a row. A source without an `id` is not registered and is never authority. Changing the provider connection behind an existing id is refused and revokes the source: use a new id.
+A source is configured under `sources[]` with a stable `id`. The id plus the provider connection identify it (`github:owner/repo`, `notion:host`, `slack:host/channel`). Evidence, snapshots, changes, checkpoints and reverse links are stored under that identity, so two sources that expose the same path never share a row. A source without an `id` is refused when the configuration loads. Changing the provider connection behind an existing id is refused and revokes the source: use a new id.
 
 | Field | Meaning |
 |---|---|

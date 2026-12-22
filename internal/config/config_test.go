@@ -1,7 +1,6 @@
 package config
 
 import (
-	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
@@ -451,17 +450,7 @@ func TestDetectorIdentityCannotBeClaimedByClients(t *testing.T) {
 	}
 }
 
-func Test28CurationSettingsAreValidatedAndDoNotChangeTheDigest(t *testing.T) {
-	// An upgrade must not change the policy version of an unconfigured workspace.
-	raw, err := json.Marshal(Curation{})
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, key := range []string{"MaxToolSteps", "MaxWallTime", "MaxEvidenceBytes", "MaxOutputTokens", "AllowedPaths", "Extractors", `"Model"`} {
-		if strings.Contains(string(raw), key) {
-			t.Errorf("unset %s changes the curation digest: %s", key, raw)
-		}
-	}
+func Test28CurationSettingsAreValidated(t *testing.T) {
 	for name, c := range map[string]Curation{
 		"negative limit":  {MaxToolSteps: -1},
 		"bad wall":        {MaxWallTime: "soon"},
@@ -810,5 +799,21 @@ func TestKnowledgeDirSelectsLocalModeAlone(t *testing.T) {
 	}
 	if _, err := resolveWorkspace(Workspace{ID: "w", KnowledgeOwner: "acme", KnowledgeRepo: "kb"}, lookup); err == nil {
 		t.Fatal("AKF_KNOWLEDGE_DIR with a knowledge repository must be refused")
+	}
+}
+
+// A source is identified by its id, and a pinned GitHub source by its commit.
+func TestSourceNeedsAnIDAndAPin(t *testing.T) {
+	pin := strings.Repeat("a", 40)
+	for name, src := range map[string]Source{
+		"no id":  {Provider: "github", Owner: "o", Repo: "r", PinSHA: pin},
+		"no pin": {ID: "contracts", Provider: "github", Owner: "o", Repo: "r"},
+	} {
+		if err := src.Validate(); err == nil {
+			t.Errorf("%s was accepted", name)
+		}
+	}
+	if err := (Source{ID: "contracts", Provider: "github", Owner: "o", Repo: "r", PinSHA: pin}).Validate(); err != nil {
+		t.Fatal(err)
 	}
 }

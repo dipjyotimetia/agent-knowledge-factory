@@ -36,8 +36,7 @@ type ItemState struct {
 	Criticality string `json:"criticality,omitempty"`
 	ReviewDue   string `json:"review_due,omitempty"`
 	ValidUntil  string `json:"valid_until,omitempty"`
-	// Legacy is true for an item that carries no lifecycle metadata.
-	Legacy   bool `json:"legacy"`
+	// Complete is false for an item with no or only partial lifecycle metadata.
 	Complete bool `json:"complete"`
 }
 
@@ -78,9 +77,8 @@ func (s Store) Items(ctx context.Context, after string, limit int) ([]ItemState,
 				return err
 			}
 			st.State = StateServed
-			st.Legacy = len(raw) == 0
 			var block lifecycle.Stored
-			if !st.Legacy && json.Unmarshal(raw, &block) == nil {
+			if len(raw) > 0 && json.Unmarshal(raw, &block) == nil {
 				st.Owner, st.Criticality, st.ReviewDue, st.ValidUntil, st.Complete = block.Owner, block.Criticality, block.ReviewDue, block.ValidUntil, block.Complete
 				st.State = windowState(block, now)
 			}
@@ -262,7 +260,7 @@ type Metrics struct {
 	ReviewOverdue         int `json:"review_overdue"`
 	WithdrawnActive       int `json:"withdrawn_active"`
 	Expired               int `json:"expired"`
-	LegacyIncomplete      int `json:"legacy_incomplete"`
+	LifecycleIncomplete   int `json:"lifecycle_incomplete"`
 }
 
 // Metrics counts the lifecycle state of the workspace now.
@@ -288,7 +286,7 @@ func (s Store) Metrics(ctx context.Context) (Metrics, error) {
 			count(*) FILTER (WHERE NOT ki.metadata ? 'lifecycle' OR NOT coalesce((ki.metadata->'lifecycle'->>'complete')::boolean,false))
 			FROM knowledge_items ki JOIN workspaces w ON w.id=ki.workspace_id AND w.published_sha=ki.git_sha
 			WHERE ki.workspace_id=$1 AND ki.approved AND ki.status='stable'`, s.Workspace, now).
-			Scan(&m.ReviewOverdue, &m.Expired, &m.LegacyIncomplete)
+			Scan(&m.ReviewOverdue, &m.Expired, &m.LifecycleIncomplete)
 	})
 	return m, wrapErr("governance metrics", err)
 }

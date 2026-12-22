@@ -26,7 +26,7 @@ type Stored struct {
 	Supersedes    []string `json:"supersedes,omitempty"`
 	Criticality   string   `json:"criticality"`
 	PolicyVersion string   `json:"policy_version"`
-	// Complete is false for a legacy item. Missing names what it lacks.
+	// Complete is false for an item without metadata. Missing names what it lacks.
 	Complete bool     `json:"complete"`
 	Missing  []string `json:"missing,omitempty"`
 	// ServeFrom and ServeUntil bound when the item is served.

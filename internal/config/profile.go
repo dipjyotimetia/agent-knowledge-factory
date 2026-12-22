@@ -6,8 +6,8 @@ import (
 	"strings"
 )
 
-// Deployment profiles (AKF_PROFILE, file: profile). The empty profile is the
-// historical behavior and changes nothing. A hosted deployment names one.
+// Deployment profiles (AKF_PROFILE, file: profile). The empty profile
+// changes nothing. A hosted deployment names one.
 const (
 	// ProfileRetrieval serves approved releases only: search, context, get
 	// and reads. It runs no worker, holds no Temporal address and no GitHub

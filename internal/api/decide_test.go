@@ -52,6 +52,13 @@ func TestRejectIsAttributedAndItsReasonScreened(t *testing.T) {
 	if rec := post(`{"action":"reject","reason":"token ghp_` + strings.Repeat("A", 36) + `"}`); rec.Code != http.StatusBadRequest {
 		t.Fatalf("secret reason status %d", rec.Code)
 	}
+	// The merge commit comes from the forge: a request that names one is
+	// refused, and so is anything after the JSON value.
+	for _, body := range []string{`{"action":"merged","merge_sha":"abc"}`, `{"action":"merged"} {}`} {
+		if rec := post(body); rec.Code != http.StatusBadRequest {
+			t.Fatalf("%s: status %d", body, rec.Code)
+		}
+	}
 	if len(got) != 1 {
 		t.Fatalf("a refused reason reached the signaler: %d", len(got))
 	}

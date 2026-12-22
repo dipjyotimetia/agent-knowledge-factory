@@ -4,8 +4,7 @@ SQL files embedded by `embed.go` and applied by
 `internal/storage/postgres` `(*DB).Migrate` in name order, each in its own
 transaction.
 
-- `001_foundation.sql` to `008_row_level_security.sql` are the whole schema of
-  a fresh install, one file per subsystem: foundation (extensions, roles,
+- `001_foundation.sql` to `008_row_level_security.sql` are the whole schema, one file per subsystem: foundation (extensions, roles,
   workspaces, audit and read logs, erasure ledger), sources, knowledge index,
   agents and feedback, publication, curation and learning, lifecycle and
   replay, then row-level security. Each file depends only on earlier files.
@@ -15,9 +14,10 @@ transaction.
   database after such an edit. From `v0.1.0` on, never edit a file that is in
   a tagged release: each applied file is checksummed, and a changed file
   fails startup with "changed after it was applied".
-- A schema change is a new file with the next number (`009_held_pointer_guard.sql`
-  set the precedent before `v0.1.0`; `011` was retired with the contradiction probe, `013_model_turns.sql` widened the reservation bound, so the next file is `014_<name>.sql`). A name lower than the
-  highest applied one fails as out of order. The pre-upgrade job applies it
+- Before `v0.1.0`, change the baseline file in place; do not add a `009`. From
+  `v0.1.0` on, a schema change is a new file with the next number, starting at
+  `009_<name>.sql`. A name lower than the highest applied one fails as out of
+  order. The pre-upgrade job applies it
   while the previous release still serves, so it must be additive (expand,
   then contract in a later release). See `docs/runbooks/upgrade.md`.
 - Tables with workspace data use row-level security, ENABLEd and FORCEd. The

@@ -101,6 +101,33 @@ END $$;
 CREATE TRIGGER workspaces_control_guard BEFORE UPDATE OF publication_hold ON workspaces
     FOR EACH ROW EXECUTE FUNCTION workspaces_control_guard();
 
+-- While a workspace is held, only the operator capability may move the active
+-- release or re-enable retrieval. The runtime role may still place a hold,
+-- bump the generation and disable retrieval. Promotion refuses a held
+-- workspace in Go (ErrHeld); this trigger refuses it in the database too.
+-- workspaces_control_guard above covers leaving the hold itself.
+--
+-- published_sha alone is not guarded: a published read serves only when
+-- (active_release_id, published_sha) names a recorded release, so changing it
+-- without active_release_id cannot select another release, only fail closed.
+-- Local index fixtures (index.NewFixture, tests only) write it directly on a
+-- new workspace, which starts held.
+CREATE FUNCTION workspaces_held_pointer_guard() RETURNS trigger
+LANGUAGE plpgsql AS $$
+BEGIN
+    IF OLD.publication_hold AND NOT akf_is_operator() AND (
+        (OLD.active_release_id, OLD.active_publication_receipt_id, OLD.last_safe_release_id)
+            IS DISTINCT FROM (NEW.active_release_id, NEW.active_publication_receipt_id, NEW.last_safe_release_id)
+        OR (OLD.retrieval_unavailable AND NOT NEW.retrieval_unavailable)
+    ) THEN
+        RAISE EXCEPTION 'moving the active release of a held workspace requires the operator role' USING ERRCODE = '42501';
+    END IF;
+    RETURN NEW;
+END $$;
+CREATE TRIGGER workspaces_held_pointer_guard
+    BEFORE UPDATE OF active_release_id, active_publication_receipt_id, last_safe_release_id, retrieval_unavailable ON workspaces
+    FOR EACH ROW EXECUTE FUNCTION workspaces_held_pointer_guard();
+
 CREATE FUNCTION workspaces_legal_hold_guard() RETURNS trigger
 LANGUAGE plpgsql AS $$
 BEGIN
@@ -235,3 +262,29 @@ BEGIN
 END $$;
 CREATE TRIGGER erasure_requests_guard BEFORE INSERT OR UPDATE OR DELETE ON erasure_requests
     FOR EACH ROW EXECUTE FUNCTION erasure_requests_guard();
+
+-- ===========================================================================
+-- Batch jobs
+-- ===========================================================================
+
+-- Lease-fenced batch jobs (ADR 0027). The worker runs re-embedding, the
+-- curation drain, retention, learning discovery and source sync from this
+-- table instead of Temporal schedules. One row per workspace and job kind.
+-- A worker claims a due row by setting a new lease token and lease_until;
+-- only the holder of that token may extend the lease or finish the run, so
+-- two workers never run the same job at once. A crashed holder's lease
+-- expires and the next worker takes the row over.
+CREATE TABLE scheduled_jobs (
+    workspace_id text NOT NULL REFERENCES workspaces (id),
+    kind text NOT NULL CHECK (kind IN ('reembed', 'curation', 'retention', 'discovery', 'sources')),
+    every_seconds integer NOT NULL CHECK (every_seconds BETWEEN 1 AND 31536000),
+    next_run_at timestamptz NOT NULL DEFAULT now(),
+    lease_token uuid,
+    lease_until timestamptz,
+    last_started_at timestamptz,
+    last_finished_at timestamptz,
+    last_outcome text NOT NULL DEFAULT '' CHECK (last_outcome IN ('', 'succeeded', 'failed')),
+    runs bigint NOT NULL DEFAULT 0 CHECK (runs >= 0),
+    PRIMARY KEY (workspace_id, kind),
+    CHECK ((lease_token IS NULL) = (lease_until IS NULL))
+);
