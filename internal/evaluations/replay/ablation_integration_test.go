@@ -10,9 +10,17 @@ import (
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/retrieval"
 )
 
+// relationalDataset is ten ordinary links; graphDataset is five links that are
+// written, placed or aimed in a way that expansion once got wrong (ADR 0024,
+// graph-v3).
 func relationalDataset(t testing.TB) Dataset {
+	return bankingDataset(t, "execution-relational-cases.json")
+}
+func graphDataset(t testing.TB) Dataset { return bankingDataset(t, "execution-graph-cases.json") }
+
+func bankingDataset(t testing.TB, file string) Dataset {
 	t.Helper()
-	ds, err := LoadDataset(filepath.Join(repoRoot(t), "examples/banking/tests/execution-relational-cases.json"))
+	ds, err := LoadDataset(filepath.Join(repoRoot(t), "examples/banking/tests", file))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -37,17 +45,23 @@ func graphConfig() retrieval.Config {
 	return c
 }
 
-// The relational dataset is only a test of graph expansion if each case is
+// Each of these datasets is only a test of graph expansion if each case is
 // relational: with expansion off, its prompt reaches the hub page that links to
 // the fact, and does not reach the fact page itself. This checks the labels,
 // not the result: it reads the graph-off arm only.
 func TestRelationalCasesAreRelational(t *testing.T) {
 	r := newRig(t)
-	ds := relationalDataset(t)
+	for overlay, ds := range map[string]Dataset{"relational": relationalDataset(t), "graph": graphDataset(t)} {
+		t.Run(overlay, func(t *testing.T) { checkRelational(t, r, ds, overlay) })
+	}
+}
+
+func checkRelational(t *testing.T, r *rig, ds Dataset, overlay string) {
+	t.Helper()
 	if err := ds.Validate(); err != nil {
 		t.Fatal(err)
 	}
-	rel, sha := r.install(r.tree("reviewed", "relational"))
+	rel, sha := r.install(r.tree("reviewed", overlay))
 	reader := RetrievalReader{Engine: retrieval.Engine{Config: contextConfig()}, Source: retrieval.EvaluationSource(r.stager().BaselineForEvaluation(r.ws, rel, sha))}
 	if n := r.count(`SELECT count(*) FROM knowledge_edges e JOIN knowledge_items i ON i.id = e.knowledge_item_id WHERE i.uri LIKE 'kb://exec/desks/%'`); n < len(ds.Cases) {
 		t.Fatalf("the hub pages wrote %d edges, want at least %d", n, len(ds.Cases))
@@ -109,8 +123,8 @@ func ablateRelease(t *testing.T, r *rig, ds Dataset, tree, evaluation string) Ab
 	return rep
 }
 
-// The three primary arms of issue #132 over the shipped dataset and the
-// relational one, through real retrieval. The numbers are measurements of
+// The three primary arms of issue #132 over the shipped dataset and the two
+// relational ones, through real retrieval. The numbers are measurements of
 // these synthetic cases, recorded the first time graph expansion ran on the
 // relational cases (after the cases were committed) and pinned here so a
 // change to retrieval that moves them is seen. They are not targets. The
@@ -122,6 +136,9 @@ func ablateRelease(t *testing.T, r *rig, ds Dataset, tree, evaluation string) Ab
 // TestRelationalCasesAreRelational), so their graph result is a check that
 // expansion carries a linked fact to the agent, and its keep reading is not a
 // test of benefit.
+//
+// The graph cases were written with the fixes of graph-v3 to show the defects
+// it corrects: the graph arm passed none of them before.
 func TestAblationOfContextAndGraphExpansion(t *testing.T) {
 	r := newRig(t)
 	type want struct {
@@ -142,6 +159,8 @@ func TestAblationOfContextAndGraphExpansion(t *testing.T) {
 		{"shipped", shippedDataset(t), r.tree("reviewed"), want{none: 4, context: 16, graph: 16, knowledgeKeep: KeepKeep, graphKeep: KeepHuman, graphDiffers: 3}},
 		{"relational", relationalDataset(t), r.tree("reviewed", "relational"), want{none: 0, context: 0, graph: 10, contextSafety: 1, knowledgeKeep: KeepDiscard,
 			graphImproved: 10, graphKeep: KeepKeep, graphHeldOutImproved: 5, graphDiffers: 10}},
+		{"graph", graphDataset(t), r.tree("reviewed", "graph"), want{none: 0, context: 0, graph: 5, knowledgeKeep: KeepHuman,
+			graphImproved: 5, graphKeep: KeepKeep, graphDiffers: 5}},
 	} {
 		t.Run(run.name, func(t *testing.T) {
 			rep := ablateRelease(t, r, run.ds, run.tree, "ablation-"+run.name)

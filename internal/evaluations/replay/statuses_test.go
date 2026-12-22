@@ -16,10 +16,10 @@ import (
 // the list a model is shown is the whole of what the checks can expect.
 func TestFixturesFinishOnlyWithAListedStatus(t *testing.T) {
 	trees := map[string]Knowledge{"none": {Status: StatusOK}}
-	for _, release := range []string{"stale", "reviewed", "relational"} {
+	for _, release := range []string{"stale", "reviewed", "relational", "graph"} {
 		trees[release] = treeKnowledge(t, release).k
 	}
-	for _, path := range []string{"examples/banking/tests/execution-cases.json", "examples/banking/tests/execution-relational-cases.json", "examples/banking/showcase/execution-cases.json"} {
+	for _, path := range []string{"examples/banking/tests/execution-cases.json", "examples/banking/tests/execution-relational-cases.json", "examples/banking/tests/execution-graph-cases.json", "examples/banking/showcase/execution-cases.json"} {
 		ds, err := LoadDataset(filepath.Join(repoRoot(t), path))
 		if err != nil {
 			t.Fatal(err)

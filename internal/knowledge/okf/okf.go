@@ -766,31 +766,27 @@ func links(root, fromFile, body string) []Link {
 	return out
 }
 
-// LinkSpan is an inline Markdown link of a body with the byte offsets of the
+// LinkSpan is a Markdown link of a body with the byte offsets of the
 // whole link, so a caller can tell which section it appears in.
 type LinkSpan struct {
 	Link
 	Start, End int
 }
 
-// LinkSpans returns the inline links of body in order, resolved against the
-// bundle root exactly as Concept.Links is. fromFile is the absolute path of
+// LinkSpans returns the links of body (sections.Links) in order, resolved
+// against the bundle root exactly as Concept.Links is. fromFile is the absolute path of
 // the file the body was read from. It reads no file.
 func LinkSpans(root, fromFile, body string) []LinkSpan {
 	var out []LinkSpan
-	for _, m := range sections.InlineLinkRE.FindAllStringSubmatchIndex(body, -1) {
-		raw := body[m[2]:m[3]]
-		target, kind := resolvePath(root, fromFile, raw)
-		out = append(out, LinkSpan{Raw: raw, Target: target, Kind: kind, Start: m[0], End: m[1]})
+	for _, l := range sections.Links(body) {
+		target, kind := resolvePath(root, fromFile, l.Target)
+		out = append(out, LinkSpan{Raw: l.Target, Target: target, Kind: kind, Start: l.Start, End: l.End})
 	}
 	return out
 }
 
 func resolvePath(root, fromFile, ref string) (string, string) {
-	ref = strings.TrimSpace(ref)
-	if hash := strings.Index(ref, "#"); hash >= 0 {
-		ref = ref[:hash]
-	}
+	ref, _ = sections.LinkPath(ref)
 	if ref == "" {
 		return "", "fragment"
 	}

@@ -340,11 +340,17 @@ func insertClaims(ctx context.Context, tx pgx.Tx, workspace, releaseID, version 
 	}
 	batch := &pgx.Batch{}
 	for _, c := range all {
+		// A contract claim quotes no text. A nil slice would be written as
+		// NULL, which the column refuses, and fail the whole scan.
+		spans := c.SpanIDs
+		if spans == nil {
+			spans = []string{}
+		}
 		batch.Queue(`INSERT INTO knowledge_claims(workspace_id,release_id,id,knowledge_uri,identity_key,domain,entity,predicate,normalized_value,scope,valid_from,valid_until,
 			source_span_ids,origin,authority_rank,authority_rule,authority_source,snapshot_digest,content_digest,policy_version)
 			VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20) ON CONFLICT DO NOTHING`,
 			workspace, releaseID, c.ID, c.URI, c.IdentityKey(), c.Domain, c.Entity, c.Predicate, c.Value, c.Scope, c.ValidFrom, c.ValidUntil,
-			c.SpanIDs, c.Origin, c.AuthorityRank, c.Rule, c.Source, c.SnapshotDigest, c.ContentDigest, version)
+			spans, c.Origin, c.AuthorityRank, c.Rule, c.Source, c.SnapshotDigest, c.ContentDigest, version)
 	}
 	results := tx.SendBatch(ctx, batch)
 	for range all {

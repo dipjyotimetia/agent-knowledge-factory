@@ -20,8 +20,8 @@ import (
 )
 
 // InlineLinkRE matches an inline Markdown link `[text](target "title")`;
-// group 1 is the target. OKF bundles and Agent Skills share it so their
-// link checks cannot drift apart.
+// group 1 is the target. It also matches inside code, which is what the path
+// check of an Agent Skill wants. What a page links to is read by Links.
 var InlineLinkRE = regexp.MustCompile(`\[[^\]\n]*\]\(([^)\s]+)(?:\s+"[^"]*")?\)`)
 
 const (
@@ -198,7 +198,7 @@ func Anchor(body string, secs []Section, fragment string) (string, bool) {
 		if at >= 0 {
 			continue
 		}
-		slug := Slug(title)
+		slug := Slug(headingText(title))
 		n := seen[slug]
 		seen[slug] = n + 1
 		if n > 0 {
@@ -231,9 +231,8 @@ func Anchor(body string, secs []Section, fragment string) (string, bool) {
 
 // Slug is the GitHub-style anchor of a heading title: lower case, letters,
 // marks, numbers, connector punctuation (such as "_") and "-" kept, each
-// space turned into "-", everything else dropped. Inline Markdown in the title is not rendered first, so a heading
-// with a link or emphasis may get a slug a renderer would not give it; a
-// fragment that matches nothing is simply not resolved.
+// space turned into "-", everything else dropped. It takes rendered text:
+// Anchor reads a link in a heading as its text and drops emphasis first.
 func Slug(title string) string {
 	var b strings.Builder
 	for _, r := range strings.ToLower(title) {
@@ -497,3 +496,22 @@ func trim(body string, start, end int) (int, int) {
 }
 
 func isSpace(b byte) bool { return b == ' ' || b == '\t' || b == '\n' || b == '\r' }
+
+// PathNames reports whether one heading of a section's heading path has the
+// anchor fragment. It finds a linked section from stored rows, where the body
+// Anchor reads is not at hand. A repeated heading's numbered anchor ("-1")
+// matches nothing.
+func PathNames(headingPath, fragment string) bool {
+	if fragment == "" || len(fragment) > MaxAnchor {
+		return false
+	}
+	if dec, err := url.PathUnescape(fragment); err == nil {
+		fragment = dec
+	}
+	for title := range strings.SplitSeq(headingPath, " > ") {
+		if Slug(headingText(title)) == strings.ToLower(fragment) {
+			return true
+		}
+	}
+	return false
+}

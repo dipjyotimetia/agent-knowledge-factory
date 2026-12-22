@@ -139,6 +139,8 @@ type SectionPool struct {
 	Release   ReleaseInfo
 	Hits      []SectionHit
 	Saturated bool
+	// Conflicts are the open claim conflicts that name an item of Hits, or,
+	// for a caveats read, any item it was asked about.
 	Conflicts []Conflict
 	// EdgesIndexed is set by a neighbours read when the revision has at least
 	// one knowledge edge. A revision indexed before edges existed has none,
@@ -267,11 +269,12 @@ const neighbourTimeout = "5s"
 // followed. Every hop lands on an item of the same revision that passes the
 // same approval, stability, supersession and itemServedSQL checks as any read,
 // so a second hop never passes through an item that may not be served. A step
-// to a URI already on the path is not taken (cycle guard). Seeds are never
-// their own neighbours. The LATERAL subqueries fix the join order (a walk row,
-// then its edges, then the target item by its unique key), so a revision
-// whose statistics are not yet gathered cannot be planned as a scan of all
-// its items per edge.
+// to a URI already on the path is not taken (cycle guard). A seed is never its
+// own neighbour, and it is a neighbour of another seed only for the section a
+// link fragment names: its other sections were ranked as matches. The LATERAL
+// subqueries fix the join order (a walk row, then its edges, then the target
+// item by its unique key), so a revision whose statistics are not yet gathered
+// cannot be planned as a scan of all its items per edge.
 var neighbourWalkSQL = `
 	, seeds AS (
 		SELECT ki.id, ki.uri FROM knowledge_items ki, scope
@@ -326,11 +329,12 @@ var neighbourWalkSQL = `
 		       array_agg(array_to_string(w.kinds, ',') ORDER BY w.seed, w.seed_section, w.kinds, w.target_section) AS kinds,
 		       array_agg(w.target_section ORDER BY w.seed, w.seed_section, w.kinds, w.target_section) AS targets,
 		       coalesce(array_agg(DISTINCT w.target_section) FILTER (WHERE w.target_section <> ''), ARRAY[]::text[]) AS pointed,
+		       w.uri = ANY($14::text[]) AS seed,
 		       max(CASE WHEN w.target_section <> '' THEN 0
 		                WHEN w.kinds[cardinality(w.kinds)] = 'shares-entity' THEN 1
 		                ELSE $19::int END) AS lead
 		FROM walk w
-		WHERE w.depth >= 1 AND NOT (w.uri = ANY($14::text[]))
+		WHERE w.depth >= 1 AND (w.target_section <> '' OR NOT (w.uri = ANY($14::text[])))
 		GROUP BY w.uri
 	)`
 
@@ -345,10 +349,11 @@ var neighbourWalkSQL = `
 //   - shares-entity: the first section, because two items making a claim
 //     about one entity is a looser relation than a link a reviewer wrote.
 //
-// An item reached by several paths gets the union.
+// An item reached by several paths gets the union. A seed that another seed
+// links to gives only the sections the links name.
 const neighbourFilterSQL = `
 	  AND EXISTS (SELECT 1 FROM nb WHERE nb.uri = ki.uri
-	      AND (sec.ordinal < nb.lead OR sec.section_id = ANY(nb.pointed) OR sec.mdoc @@ m.tsq))`
+	      AND (sec.ordinal < nb.lead OR sec.section_id = ANY(nb.pointed) OR (NOT nb.seed AND sec.mdoc @@ m.tsq)))`
 
 // sectionNeighbourSQL reads the neighbour sections through the one
 // visibility statement, with the same features as sectionPoolSQL and the
@@ -490,6 +495,11 @@ func (s *Service) sectionPool(ctx context.Context, scope readScope, q SectionQue
 			return err
 		}
 		pool.Saturated = len(pool.Hits) >= q.Pool
+		if q.Mode == "caveats" {
+			// The caller is about to use these items whether or not they
+			// have a caveat, so it learns of their conflicts here.
+			urisSeen = uris
+		}
 		if len(urisSeen) == 0 {
 			return nil
 		}

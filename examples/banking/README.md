@@ -28,6 +28,16 @@ for actor setup and live demo verification.
 
 `experience/procedure-runs.json` holds three synthetic runs of an `event-verification` task for test-data preparation and event verification. Each reports two allowed tools and an independent check reference, and one reports a tool by its alias. `evidence/event-verification-runbook.md` is the recorded, reviewer-owned authoritative source that states both steps. Nothing here is applied to `distributed-systems`. `go test ./internal/demo -run Test30` runs them through discovery, the bounded curator, the in-memory forge and publication. See [Procedure mining](../../docs/runbooks/procedure-mining.md).
 
+## Graph demo
+
+`graph-knowledge/` is a bundle written for the knowledge graph: 20 pages (one is a data-access contract) and a skill that link to each other in every way the graph has to read (contents lists, headings, reference links, a replaced page, links in code, two hops, a shared entity) and hold one open conflict. [`tests/graph-cases.json`](tests/graph-cases.json) lists every edge and what an agent must read for 13 questions.
+
+```bash
+make demo-graph    # needs the same database as make demo-v2
+```
+
+It publishes the bundle into a test workspace, prints each question with the sections the agent gets and the link that brought them, and fails if one is wrong. Graph expansion is off by default; see [ADR 0024](../../docs/adr/0024-graph-expansion-retrieval.md).
+
 ## Banking showcase
 
 `examples/banking/showcase/` and `make demo-v2` run the whole loop on synthetic banking material and report what they measured. **It is a synthetic fixture run, not a live LLM benchmark.** The "agent" is a deterministic policy on in-process fake tools, no model is called, and every contract, message, page and case here is invented. Nothing is applied to `distributed-systems`, and no real customer or payment data exists.
@@ -51,7 +61,7 @@ It needs a local PostgreSQL 19 with pgvector and nothing else; it refuses a real
 | `showcase/retrieval-cases.json` | The 20 retrieval cases for the same corpus. |
 | `showcase/evidence/` | Recorded evidence: a dead-letter policy and the owner descriptors for a gRPC contract (two revisions) and an observability contract. |
 | `showcase/teardown.sql` | Removes the `demo-v2-` workspaces a killed run left behind. |
-| `tests/execution-corpus/` | The pages: `common`, `stale` and `reviewed` (shared with execution replay). The scenario's initial release is `reviewed` with named pages taken from `stale`. `relational/` holds the hub pages of the strategy ablation's relational cases (`tests/execution-relational-cases.json`, [ADR 0029](../../docs/adr/0029-strategy-ablation-on-task-outcomes.md)); no showcase scenario or release gate reads it. |
+| `tests/execution-corpus/` | The pages: `common`, `stale` and `reviewed` (shared with execution replay). The scenario's initial release is `reviewed` with named pages taken from `stale`. `relational/` holds the hub pages of the strategy ablation's relational cases (`tests/execution-relational-cases.json`, [ADR 0029](../../docs/adr/0029-strategy-ablation-on-task-outcomes.md)); no showcase scenario or release gate reads it. `graph/` does the same for `tests/execution-graph-cases.json`. |
 | `../../internal/demo/showcase_*_test.go` | The scenario code. It lives in test files because the simulated human merge must never be linked into a production binary. |
 
 ### Architecture of the showcase

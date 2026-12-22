@@ -14,7 +14,9 @@ import (
 
 // zeroGolden is the context bundles of every benchmark case and the ranking
 // digests, as the engine produced them before graph expansion existed (ADR
-// 0024 step 4). Regenerate it only for a deliberate ranking change:
+// 0024 step 4). It was regenerated for kf34-sections-v3, which moves only the
+// version string in these bundles: with the v2 string they are byte-identical.
+// Regenerate it only for a deliberate ranking change:
 //
 //	AKF_UPDATE_GOLDEN=1 go test ./internal/retrieval -run '^TestGraphOffIsByteIdentical$' -count=1
 const zeroGolden = "testdata/graph-zero-golden.json"

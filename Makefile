@@ -1,7 +1,7 @@
 PATH := /usr/local/go/bin:$(PATH)
 export PATH
 
-.PHONY: test lint vet check dev-up dev-down db-init build tidy demo demo-v2 demo-postgres demo-down chart-rules helm-check site site-serve
+.PHONY: test lint vet check dev-up dev-down db-init build tidy demo demo-v2 demo-graph demo-postgres demo-down chart-rules helm-check site site-serve
 
 COMPOSE := docker compose -f deployments/compose.yaml
 
@@ -47,6 +47,12 @@ demo-v2:
 	  AKF_DEMO_COMMIT="$$(git rev-parse HEAD 2>/dev/null)$$(git diff --quiet HEAD -- 2>/dev/null || echo -dirty)" \
 	  go test -race -count=1 -p 1 -json -run '^Test38ADemoV2SixScenarios$$' ./internal/demo > $(DEMO_OUT)/go-test.json || rc=$$?; \
 	  go run ./internal/demo/cmd/democheck -dir $(DEMO_OUT) -test-exit $$rc $(if $(TEMPORAL_ADDRESS),-require-live,)
+
+# The knowledge graph demo: publishes examples/banking/graph-knowledge into a
+# test workspace and prints every labelled edge and context. Same database as
+# demo-v2. It fails if an edge or a context is wrong.
+demo-graph:
+	go test -count=1 -v -run '^TestGraphCorrectnessEval$$' ./internal/retrieval
 
 # Start only the factory Postgres 19 + pgvector service from Compose (roles
 # are created by deployments/postgres-init on first boot). For newcomers who

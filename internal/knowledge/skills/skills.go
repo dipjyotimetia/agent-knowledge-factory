@@ -279,6 +279,9 @@ func validateBodyPaths(skill *Skill) {
 	for _, match := range sections.InlineLinkRE.FindAllStringSubmatch(skill.Body, -1) {
 		check(match[1])
 	}
+	for _, link := range sections.Links(skill.Body) {
+		check(link.Target)
+	}
 	for _, match := range rootedRef.FindAllStringSubmatch(skill.Body, -1) {
 		check(match[1])
 	}

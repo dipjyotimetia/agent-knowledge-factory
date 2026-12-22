@@ -1,0 +1,411 @@
+{
+ "version": 1,
+ "name": "banking-graph-v1",
+ "bundle": "../graph-knowledge",
+ "clock": "2026-11-30T00:00:00Z",
+ "edges": [
+  {
+   "from": "kb://graph/events/audit-extract",
+   "section": "Extract",
+   "kind": "reads",
+   "to": "kb://graph/events/movement-query"
+  },
+  {
+   "from": "kb://graph/events/consumer-guide",
+   "section": "Contents of the contract",
+   "kind": "links-to",
+   "to": "kb://graph/events/movement-contract",
+   "to_section": "Delivery"
+  },
+  {
+   "from": "kb://graph/events/consumer-guide",
+   "section": "Contents of the contract",
+   "kind": "links-to",
+   "to": "kb://graph/events/movement-contract",
+   "to_section": "Ordering"
+  },
+  {
+   "from": "kb://graph/events/consumer-guide",
+   "section": "Catching up",
+   "kind": "links-to",
+   "to": "kb://graph/events/movement-contract",
+   "to_section": "Dropping [repeats](/events/replay-notes.md)"
+  },
+  {
+   "from": "kb://graph/events/movement-contract",
+   "section": "Dropping [repeats](/events/replay-notes.md)",
+   "kind": "links-to",
+   "to": "kb://graph/events/replay-notes"
+  },
+  {
+   "from": "kb://graph/events/movement-contract",
+   "section": "",
+   "kind": "shares-entity",
+   "to": "kb://graph/events/movement-contract"
+  },
+  {
+   "from": "kb://graph/events/movement-query",
+   "section": "",
+   "kind": "shares-entity",
+   "to": "kb://graph/events/movement-query"
+  },
+  {
+   "from": "kb://graph/events/replay-notes",
+   "section": "",
+   "kind": "shares-entity",
+   "to": "kb://graph/events/replay-notes"
+  },
+  {
+   "from": "kb://graph/fraud/triage",
+   "section": "First look",
+   "kind": "links-to",
+   "to": "kb://graph/fraud/case-escalation"
+  },
+  {
+   "from": "kb://graph/fraud/velocity-alerts",
+   "section": "Alert",
+   "kind": "links-to",
+   "to": "kb://graph/fraud/triage"
+  },
+  {
+   "from": "kb://graph/operations/branch-handbook",
+   "section": "Opening",
+   "kind": "links-to",
+   "to": "kb://graph/facilities/alarms"
+  },
+  {
+   "from": "kb://graph/operations/branch-handbook",
+   "section": "Opening",
+   "kind": "links-to",
+   "to": "kb://graph/facilities/cash-float"
+  },
+  {
+   "from": "kb://graph/operations/branch-handbook",
+   "section": "Opening",
+   "kind": "links-to",
+   "to": "kb://graph/operations/rota-draft"
+  },
+  {
+   "from": "kb://graph/operations/branch-handbook",
+   "section": "Large sums",
+   "kind": "links-to",
+   "to": "kb://graph/payments/payment-limits"
+  },
+  {
+   "from": "kb://graph/operations/call-centre",
+   "section": "Paying a builder",
+   "kind": "links-to",
+   "to": "kb://graph/payments/payment-limits",
+   "to_section": "Tiers"
+  },
+  {
+   "from": "kb://graph/operations/disputes",
+   "section": "Chargeback",
+   "kind": "implements",
+   "to": "kb://graph/skills/chargeback",
+   "to_section": "Undo the credit"
+  },
+  {
+   "from": "kb://graph/payments/payment-limits",
+   "section": "",
+   "kind": "supersedes",
+   "to": "kb://graph/payments/payment-limits-2024"
+  },
+  {
+   "from": "kb://graph/payments/payout-run",
+   "section": "Nightly run",
+   "kind": "links-to",
+   "to": "kb://graph/payments/payout-steps",
+   "to_section": "Manual release"
+  },
+  {
+   "from": "kb://graph/writing/style-guide",
+   "section": "Linking pages",
+   "kind": "links-to",
+   "to": "kb://graph/writing/zz-glossary"
+  }
+ ],
+ "cases": [
+  {
+   "id": "section-links-first",
+   "guards": "the links of the section the agent reads come before the other links of its page",
+   "query": "customer at the counter wants to move a large sum",
+   "expansion": true,
+   "depth": 1,
+   "max_related": 1,
+   "want": [
+    {
+     "uri": "kb://graph/operations/branch-handbook",
+     "section": "Large sums",
+     "reason": "match"
+    },
+    {
+     "uri": "kb://graph/payments/payment-limits",
+     "section": "Scope",
+     "reason": "related",
+     "edge_kind": "links-to",
+     "seed": "kb://graph/operations/branch-handbook"
+    }
+   ],
+   "never": [
+    "kb://graph/facilities/alarms",
+    "kb://graph/facilities/cash-float",
+    "kb://graph/operations/rota-draft"
+   ],
+   "status": "ok"
+  },
+  {
+   "id": "replaced-page",
+   "guards": "a link to a replaced page brings the current page and never the old one",
+   "query": "caller wants to pay a builder by telephone",
+   "expansion": true,
+   "depth": 1,
+   "max_related": 2,
+   "want": [
+    {
+     "uri": "kb://graph/payments/payment-limits",
+     "section": "Tiers",
+     "reason": "related",
+     "edge_kind": "links-to",
+     "seed": "kb://graph/operations/call-centre"
+    },
+    {
+     "uri": "kb://graph/payments/payment-limits",
+     "section": "Caveats",
+     "reason": "caveat"
+    }
+   ],
+   "never": [
+    "kb://graph/payments/payment-limits-2024"
+   ],
+   "status": "ok"
+  },
+  {
+   "id": "own-section-fragment",
+   "guards": "a contents list elsewhere in the page does not use up the heading this section links to; the open conflict of the linked page is reported",
+   "query": "consumer was offline and catches up from its last offset",
+   "expansion": true,
+   "depth": 1,
+   "max_related": 1,
+   "want": [
+    {
+     "uri": "kb://graph/events/movement-contract",
+     "section": "Dropping [repeats](/events/replay-notes.md)",
+     "reason": "related",
+     "edge_kind": "links-to",
+     "seed": "kb://graph/events/consumer-guide"
+    }
+   ],
+   "never": [],
+   "status": "conflicting"
+  },
+  {
+   "id": "linked-section-of-a-match",
+   "guards": "a section another match links to is brought although its page already matched",
+   "query": "merchant payout run",
+   "expansion": true,
+   "depth": 1,
+   "max_related": 2,
+   "want": [
+    {
+     "uri": "kb://graph/payments/payout-run",
+     "section": "Nightly run",
+     "reason": "match"
+    },
+    {
+     "uri": "kb://graph/payments/payout-steps",
+     "section": "Order of the run",
+     "reason": "match"
+    },
+    {
+     "uri": "kb://graph/payments/payout-steps",
+     "section": "Manual release",
+     "reason": "related",
+     "edge_kind": "links-to",
+     "seed": "kb://graph/payments/payout-run"
+    }
+   ],
+   "never": [
+    "kb://graph/events/movement-contract"
+   ],
+   "status": "ok"
+  },
+  {
+   "id": "code-is-not-a-link",
+   "guards": "links shown in code or a comment are not followed; a reference link is",
+   "query": "link pages with a path from the root",
+   "expansion": true,
+   "depth": 1,
+   "max_related": 2,
+   "want": [
+    {
+     "uri": "kb://graph/writing/zz-glossary",
+     "section": "",
+     "reason": "related",
+     "edge_kind": "links-to",
+     "seed": "kb://graph/writing/style-guide"
+    }
+   ],
+   "never": [
+    "kb://graph/facilities/alarms",
+    "kb://graph/facilities/cash-float",
+    "kb://graph/events/replay-notes"
+   ],
+   "status": "ok"
+  },
+  {
+   "id": "contract-by-reference-link",
+   "guards": "a reference link to a data-access contract is a reads edge",
+   "query": "auditor asks for one past movement by identifier",
+   "expansion": true,
+   "depth": 1,
+   "max_related": 2,
+   "want": [
+    {
+     "uri": "kb://graph/events/movement-query",
+     "section": "Query",
+     "reason": "related",
+     "edge_kind": "reads",
+     "seed": "kb://graph/events/audit-extract"
+    }
+   ],
+   "never": [],
+   "status": "ok"
+  },
+  {
+   "id": "contract-without-expansion",
+   "guards": "the same with expansion off; the link definition is at the end of the page, in another section",
+   "query": "auditor asks for one past movement by its identifier",
+   "expansion": false,
+   "depth": 1,
+   "max_related": 2,
+   "want": [
+    {
+     "uri": "kb://graph/events/movement-query",
+     "section": "Query",
+     "reason": "referenced"
+    }
+   ],
+   "never": [],
+   "status": "ok"
+  },
+  {
+   "id": "nearer-page-first",
+   "guards": "a page one link away comes before a page two links away",
+   "query": "velocity alert holds the card",
+   "expansion": true,
+   "depth": 2,
+   "max_related": 1,
+   "want": [
+    {
+     "uri": "kb://graph/fraud/triage",
+     "section": "First look",
+     "reason": "related",
+     "edge_kind": "links-to",
+     "seed": "kb://graph/fraud/velocity-alerts"
+    }
+   ],
+   "never": [
+    "kb://graph/fraud/case-escalation"
+   ],
+   "status": "ok"
+  },
+  {
+   "id": "second-hop",
+   "guards": "depth 2 brings the page behind the linked page, after it",
+   "query": "velocity alert holds the card",
+   "expansion": true,
+   "depth": 2,
+   "max_related": 2,
+   "want": [
+    {
+     "uri": "kb://graph/fraud/triage",
+     "section": "First look",
+     "reason": "related",
+     "edge_kind": "links-to",
+     "seed": "kb://graph/fraud/velocity-alerts"
+    },
+    {
+     "uri": "kb://graph/fraud/case-escalation",
+     "section": "",
+     "reason": "related",
+     "edge_kind": "links-to",
+     "seed": "kb://graph/fraud/velocity-alerts"
+    }
+   ],
+   "never": [],
+   "status": "ok"
+  },
+  {
+   "id": "skill-step-expanded",
+   "guards": "a link to a step of a skill brings that step",
+   "query": "disputes desk opens a chargeback",
+   "expansion": true,
+   "depth": 1,
+   "max_related": 2,
+   "want": [
+    {
+     "uri": "kb://graph/skills/chargeback",
+     "section": "Undo the credit",
+     "reason": "related",
+     "edge_kind": "implements",
+     "seed": "kb://graph/operations/disputes"
+    }
+   ],
+   "never": [],
+   "status": "ok"
+  },
+  {
+   "id": "skill-step-without-expansion",
+   "guards": "the same with expansion off, through the referenced path",
+   "query": "disputes desk opens a chargeback within one day",
+   "expansion": false,
+   "depth": 1,
+   "max_related": 2,
+   "want": [
+    {
+     "uri": "kb://graph/skills/chargeback",
+     "section": "Undo the credit",
+     "reason": "referenced"
+    }
+   ],
+   "never": [],
+   "status": "ok"
+  },
+  {
+   "id": "conflict-by-entity",
+   "guards": "an item that shares an entity is brought and its open conflict is reported",
+   "query": "warehouse loader replays a day",
+   "expansion": true,
+   "depth": 1,
+   "max_related": 2,
+   "want": [
+    {
+     "uri": "kb://graph/events/replay-notes",
+     "section": "Warehouse replays",
+     "reason": "match"
+    },
+    {
+     "uri": "kb://graph/events/movement-contract",
+     "section": "Delivery",
+     "reason": "related",
+     "edge_kind": "shares-entity",
+     "seed": "kb://graph/events/replay-notes"
+    }
+   ],
+   "never": [],
+   "status": "conflicting"
+  },
+  {
+   "id": "no-seed-no-neighbour",
+   "guards": "a query nothing matches stays unanswered: expansion never invents an answer",
+   "query": "kubernetes pod autoscaling",
+   "expansion": true,
+   "depth": 1,
+   "max_related": 2,
+   "want": [],
+   "never": [],
+   "status": "no_answer"
+  }
+ ]
+}

@@ -533,6 +533,85 @@ Read with care:
 
 **Expansion stays off by default**, and criterion 3 is still not met.
 
+## Update (2026-12-22): what counts as a link, and which one comes first
+
+A correctness review of the graph found cases where a bundle held the wrong
+page, missed the right one, or hid that an item was disputed. Each was
+reproduced with a failing test first. `GraphVersion` is `graph-v3`.
+
+**What an agent reads with expansion on or off:**
+
+- **An open conflict is reported however the item entered the bundle.** Only
+  matches were checked, so a linked skill, data-access page or neighbour in an
+  open claim conflict was served with status `ok`. It now sets `conflicting`
+  and `open-conflict:<uri>` like a match.
+- **A followed skill or data-access link** brings the section its fragment
+  names instead of the opening section, is taken in document order instead of
+  alphabetical order when a page has more than eight, and is not followed when
+  it is only shown in code. A reference link works although its definition is
+  in another section, which costs one read for a bundle that has one. An item
+  brings one section: the first a link names.
+- **The conflict scan no longer fails on a release with a data-access
+  contract.** A contract claim quotes no text, and its missing spans were
+  written as `NULL`, which the column refuses. The whole scan failed, so such
+  a workspace recorded no conflict at all.
+
+**What makes an edge.** `sections.Links` is the one reading of links that
+edges, bundle links and context assembly share: inline and reference links,
+wrapped or nested text, `<target>`, any title quoting and percent-encoded
+paths. A link in code (fenced, indented or a span) or an HTML comment, or with
+an escaped bracket, is text. The scanner is not a full Markdown parser: links
+in raw HTML and bare URLs are not read. The path check of an Agent Skill reads
+the new forms and still reads links inside code, so it is stricter: a skill
+that escapes its directory through a reference link is now refused.
+
+- A link to a page with `superseded_by` leads to the page that replaced it,
+  along a chain if there is one. It used to lead nowhere, because a replaced
+  page is not served.
+- A heading's anchor is taken from its rendered text, so a heading with a link
+  or emphasis resolves. This replaces the limit stated in the update above.
+- `MaxFragmentsPerTarget` counts per section that holds the links, not per
+  page. A contents list no longer uses up the heading a later section names.
+  A repeat of a link in another section is kept, after all other edges, so it
+  is the first thing the 64-edge limit drops.
+
+**Which neighbour comes first.** Related pages are ordered by how closely they
+are tied to what the agent reads, not by name: first by hops, then a link in a
+section the bundle holds (or a shared entity, which belongs to the whole item)
+before a link in a section it does not, then by the score as before. The first
+two are an order and not factors of the score, so a page two links away that
+repeats the query words does not displace the page the text points at. A match
+is still never displaced.
+
+A section that another match links to by heading is now also brought when its
+page already matched and has fewer than two sections in the bundle. It does
+not count against `MaxRelated`, which bounds pages.
+
+**Ranking identity.** `GraphVersion` covers the edges and their order.
+`RankingVersion` is `kf34-sections-v3`, because the first list above changes
+what a bundle holds with expansion off, and a receipt earned with the old
+assembly must not vouch for the new one. No bundle of the benchmark differs in
+anything but that string.
+
+**Evidence.** The retrieval benchmark gives the same quality figures before
+and after, with expansion on and off, and so do the shipped and relational
+execution cases. None of them has the shapes above, which is why they did not
+find these defects. Two new sets do:
+
+| Check | Before | After |
+|---|---|---|
+| Edges of the graph bundle that match the labels (`graph-cases.json`) | 14 of 19, 5 wrong | 19 of 19, none wrong |
+| Context cases of the graph bundle | 3 of 13 | 13 of 13 |
+| Graph execution cases, graph arm (`execution-graph-cases.json`) | 0 of 5 | 5 of 5 |
+
+The "before" figures have the scan fix applied, because without it the graph
+bundle cannot be scanned. Both sets were written with the fixes and to show
+these defects, so they are regression checks. They say nothing about how often
+real pages have these shapes, or how much expansion helps.
+
+**Expansion stays off by default**, and criterion 3 is still not met: bundle
+precision on held-out stays at 0.479 with expansion on against 0.760 off.
+
 ## Alternatives considered
 
 | Alternative | Why not |

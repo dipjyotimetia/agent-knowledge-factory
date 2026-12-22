@@ -42,7 +42,7 @@ func walkSchema(t *testing.T, path string, node any) {
 // exactly the tools the case allows and the statuses its fixture lists, and
 // requires a final only on the last turn.
 func TestPlanSchemaFollowsTheTaskAndTheLimits(t *testing.T) {
-	for _, path := range []string{"examples/banking/tests/execution-cases.json", "examples/banking/tests/execution-relational-cases.json", "examples/banking/showcase/execution-cases.json"} {
+	for _, path := range []string{"examples/banking/tests/execution-cases.json", "examples/banking/tests/execution-relational-cases.json", "examples/banking/tests/execution-graph-cases.json", "examples/banking/showcase/execution-cases.json"} {
 		ds, err := LoadDataset(filepath.Join(repoRoot(t), path))
 		if err != nil {
 			t.Fatal(err)

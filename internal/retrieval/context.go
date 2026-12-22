@@ -5,8 +5,8 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"path"
-	"regexp"
 	"slices"
 	"strings"
 	"unicode"
@@ -74,7 +74,7 @@ func (e Engine) Context(ctx context.Context, src Source, req ContextRequest) (Co
 	for _, w := range r.warnings {
 		b.Warnings = appendUnique(b.Warnings, w)
 	}
-	a := &assembler{bundle: b, budget: req.TokenBudget, conflicts: r.conflicts, seen: map[string]bool{}, perItem: map[string]int{},
+	a := &assembler{bundle: b, budget: req.TokenBudget, conflicts: slices.Clone(r.conflicts), seen: map[string]bool{}, perItem: map[string]int{},
 		caveated: map[string]bool{}, paths: map[string]string{}, base: append([]string(nil), b.Warnings...),
 		via: map[string]index.Via{}, related: map[string]bool{}}
 	// Counters and the status are priced at their widest, so the final values
@@ -162,6 +162,8 @@ type caveatReader struct {
 	got        map[string][]index.SectionHit
 	done       map[string]bool
 	incomplete map[string]bool
+	// conflicts are the open claim conflicts of the items read so far.
+	conflicts []index.Conflict
 }
 
 func newCaveatReader(src Source, q index.SectionQuery, session, release string, order []string) *caveatReader {
@@ -215,6 +217,7 @@ func (c *caveatReader) read(ctx context.Context, uris []string) error {
 		}
 		c.incomplete[uris[0]] = true
 	}
+	c.conflicts = append(c.conflicts, pool.Conflicts...)
 	for _, u := range uris {
 		c.done[u] = true
 		c.got[u] = nil
@@ -251,8 +254,20 @@ func (a *assembler) considerWithCaveats(ctx context.Context, caveats *caveatRead
 		a.bundle.Warnings = appendUnique(a.bundle.Warnings, w)
 		return nil
 	}
+	// The ranked pool names the conflicts of the items it holds. An item that
+	// a link, an edge or a vector brought was not in it.
+	a.addConflicts(caveats.conflicts)
 	a.consider(h, reason, list)
 	return nil
+}
+
+// addConflicts adds the conflicts the bundle does not know yet.
+func (a *assembler) addConflicts(list []index.Conflict) {
+	for _, c := range list {
+		if !slices.ContainsFunc(a.conflicts, func(have index.Conflict) bool { return have.ID == c.ID }) {
+			a.conflicts = append(a.conflicts, c)
+		}
+	}
 }
 
 type assembler struct {
@@ -325,6 +340,7 @@ func (e Engine) standardWork(ctx context.Context, src Source, a *assembler, req 
 		return nil
 	}
 	slices.SortStableFunc(hits, func(x, y index.SectionHit) int { return cmp.Compare(x.Ordinal, y.Ordinal) })
+	a.addConflicts(pool.Conflicts)
 	reasons := make([]string, len(hits))
 	for i := range reasons {
 		reasons[i] = ReasonStandard
@@ -420,11 +436,12 @@ func (a *assembler) consider(h index.SectionHit, reason string, caveats []index.
 		a.paths[s.URI] = s.Path
 		a.shingles = append(a.shingles, shingle(s.Text))
 	}
+	if reason == ReasonRelated && a.perItem[h.URI] == 0 {
+		// A further section of a match is not another related item.
+		a.related[h.URI] = true
+	}
 	if reason == ReasonMatch || reason == ReasonRelated {
 		a.perItem[h.URI]++
-	}
-	if reason == ReasonRelated {
-		a.related[h.URI] = true
 	}
 	a.caveated[h.URI] = true
 }
@@ -497,11 +514,11 @@ func (a *assembler) overlaps(text string) bool {
 	return false
 }
 
-var linkPattern = regexp.MustCompile(`\]\(([^)\s]{1,300})\)`)
-
 // references adds the skills and data-access contracts the selected text links
-// to, from the same release. Only what the selected sections point at is read,
-// and the read goes through the same visibility statement.
+// to, from the same release, in the order the bundle names them. Only what the
+// selected sections point at is read, and the read goes through the same
+// visibility statement. An item brings one section: the one the first link to
+// it with a fragment names, or its first section when no link has one.
 func (e Engine) references(ctx context.Context, src Source, a *assembler, req ContextRequest) error {
 	wanted := map[string]bool{TypeSkill: true, TypeDataAccess: true}
 	if len(req.Types) > 0 {
@@ -524,28 +541,40 @@ func (e Engine) references(ctx context.Context, src Source, a *assembler, req Co
 		return nil
 	}
 	var uris []string
-	have := map[string]bool{}
+	have, inBundle := map[string]bool{}, map[string]bool{}
+	fragments := map[string]string{}
 	for _, en := range a.entries {
-		have[en.item.URI] = true
+		inBundle[en.item.URI] = true
+	}
+	pages, err := e.pageDefinitions(ctx, src, a, req)
+	if err != nil {
+		return err
 	}
 	for _, en := range a.entries {
 		// Links are followed from what matched, not from what a link or an
 		// edge brought in, so each stays one hop.
-		if en.item.Reason == ReasonReferenced || en.item.Reason == ReasonRelated || en.item.Reason == ReasonStandard {
+		if !followed(en.item.Reason) {
 			continue
 		}
 		prefix, dir, ok := uriBase(en.item.URI, a.paths[en.item.URI])
 		if !ok {
 			continue
 		}
-		for _, m := range linkPattern.FindAllStringSubmatch(en.item.Text, -1) {
-			if u, ok := resolveLink(prefix, dir, m[1]); ok && !have[u] {
+		links, _ := sections.LinksWith(linkText(en.item), pages[en.item.URI])
+		for _, l := range links {
+			u, ok := resolveLink(prefix, dir, l.Target)
+			if !ok || inBundle[u] {
+				continue
+			}
+			if !have[u] {
 				have[u] = true
 				uris = append(uris, u)
 			}
+			if _, frag := sections.LinkPath(l.Target); frag != "" && fragments[u] == "" {
+				fragments[u] = frag
+			}
 		}
 	}
-	slices.Sort(uris)
 	if len(uris) > maxReferences {
 		a.omitted += len(uris) - maxReferences
 		uris = uris[:maxReferences]
@@ -566,6 +595,9 @@ func (e Engine) references(ctx context.Context, src Source, a *assembler, req Co
 			first[h.URI] = h
 		}
 	}
+	if err := e.linkedSections(ctx, src, a.bundle.ReleaseSHA, req, types, fragments, first); err != nil {
+		return err
+	}
 	// A referenced item is advice too: its caveats come with it.
 	caveats := newCaveatReader(src, index.SectionQuery{Text: req.Query, Types: types}, req.ReleaseSessionID, a.bundle.ReleaseSHA, uris)
 	for _, u := range uris {
@@ -575,6 +607,90 @@ func (e Engine) references(ctx context.Context, src Source, a *assembler, req Co
 			}
 		}
 	}
+	return nil
+}
+
+// linkedPool bounds the sections read to find the ones link fragments name,
+// or the link definitions of the pages the bundle holds a part of.
+const linkedPool = 500
+
+// followed reports whether the links of an entry are followed.
+func followed(reason string) bool {
+	return reason != ReasonReferenced && reason != ReasonRelated && reason != ReasonStandard
+}
+
+// linkText is the text of an item as a link scanner must read it: a section
+// cut from a long code block starts inside the fence.
+func linkText(it ContextItem) string {
+	if it.FenceOpen != "" {
+		return it.FenceOpen + "\n" + it.Text
+	}
+	return it.Text
+}
+
+// pageDefinitions reads the link definitions of the pages whose text in the
+// bundle uses one it does not define: "[the runbook][rb]" with "[rb]: ..." at
+// the end of the page. Most bundles have none and make no read.
+func (e Engine) pageDefinitions(ctx context.Context, src Source, a *assembler, req ContextRequest) (map[string]sections.Definitions, error) {
+	var uris []string
+	for _, en := range a.entries {
+		if followed(en.item.Reason) && !slices.Contains(uris, en.item.URI) {
+			if _, open := sections.LinksWith(linkText(en.item), nil); open {
+				uris = append(uris, en.item.URI)
+			}
+		}
+	}
+	if len(uris) == 0 {
+		return nil, nil
+	}
+	slices.Sort(uris)
+	pool, err := src.Sections(ctx, index.SectionQuery{Text: req.Query, Pool: linkedPool, Mode: "all", URIs: uris}, req.ReleaseSessionID)
+	if err != nil {
+		return nil, err
+	}
+	if pool.Release.SHA != a.bundle.ReleaseSHA {
+		return nil, index.ErrRevisionChanged
+	}
+	slices.SortStableFunc(pool.Hits, func(x, y index.SectionHit) int { return cmp.Compare(x.Ordinal, y.Ordinal) })
+	pages := map[string]sections.Definitions{}
+	for _, h := range pool.Hits {
+		if pages[h.URI] == nil {
+			pages[h.URI] = sections.Definitions{}
+		}
+		before, _ := sections.Wrap(h.Text, h.Fence)
+		pages[h.URI].Add(before + h.Text)
+	}
+	return pages, nil
+}
+
+// linkedSections replaces, in first, the opening of each item a link names
+// with a fragment by the section that fragment names. An item whose fragment
+// names none of the sections read keeps its opening, as a link to the page.
+func (e Engine) linkedSections(ctx context.Context, src Source, release string, req ContextRequest, types []string, fragments map[string]string, first map[string]index.SectionHit) error {
+	var uris []string
+	for u := range fragments {
+		if _, served := first[u]; served {
+			uris = append(uris, u)
+		}
+	}
+	if len(uris) == 0 {
+		return nil
+	}
+	slices.Sort(uris)
+	pool, err := src.Sections(ctx, index.SectionQuery{Text: req.Query, Types: types, Pool: linkedPool, Mode: "all", URIs: uris}, req.ReleaseSessionID)
+	if err != nil {
+		return err
+	}
+	if pool.Release.SHA != release {
+		return index.ErrRevisionChanged
+	}
+	named := map[string]index.SectionHit{}
+	for _, h := range pool.Hits {
+		if cur, ok := named[h.URI]; (!ok || h.Ordinal < cur.Ordinal) && sections.PathNames(h.HeadingPath, fragments[h.URI]) {
+			named[h.URI] = h
+		}
+	}
+	maps.Copy(first, named)
 	return nil
 }
 
@@ -598,9 +714,7 @@ func resolveLink(prefix, dir, target string) (string, bool) {
 	if strings.Contains(target, "://") || strings.HasPrefix(target, "#") || strings.HasPrefix(target, "mailto:") {
 		return "", false
 	}
-	if i := strings.IndexAny(target, "#?"); i >= 0 {
-		target = target[:i]
-	}
+	target, _ = sections.LinkPath(target)
 	var clean string
 	if after, ok := strings.CutPrefix(target, "/"); ok {
 		clean = path.Clean(after)
