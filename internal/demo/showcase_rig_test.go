@@ -40,6 +40,7 @@ import (
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/retrieval"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/storage/postgres"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/testutil"
+	"github.com/dipjyotimetia/agent-knowledge-factory/internal/testutil/apicontract"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/testutil/fakeissuer"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/workflows"
 	"github.com/dipjyotimetia/agent-knowledge-factory/sdk/go/akf"
@@ -445,7 +446,7 @@ func (r *showRig) startSurface() {
 	r.rest = api.New(r.restDeps)
 	mux := http.NewServeMux()
 	mux.Handle("/mcp", remote.Handler())
-	mux.Handle("/", r.rest.Handler())
+	mux.Handle("/", apicontract.Wrap(t, r.rest.Handler()))
 	r.handler = mux
 	r.srv.Config.Handler = mux
 }
@@ -478,7 +479,7 @@ func (r *showRig) webhook(event, delivery, body string) (int, string) {
 	req.Header.Set("X-GitHub-Delivery", delivery)
 	req.Header.Set("X-GitHub-Event", event)
 	rec := httptest.NewRecorder()
-	r.rest.Handler().ServeHTTP(rec, req)
+	apicontract.Wrap(r.t, r.rest.Handler()).ServeHTTP(rec, req)
 	return rec.Code, rec.Body.String()
 }
 

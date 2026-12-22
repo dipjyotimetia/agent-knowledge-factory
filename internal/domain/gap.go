@@ -20,7 +20,7 @@ const (
 
 // GapReport is untrusted client input. Severity and evidence refs are leads.
 type GapReport struct {
-	WorkspaceID   string         `json:"workspace_id"`
+	WorkspaceID   string         `json:"workspace_id,omitempty"`
 	AgentRunID    string         `json:"agent_run_id"`
 	TaskKind      string         `json:"task_kind"`
 	Category      string         `json:"category"`

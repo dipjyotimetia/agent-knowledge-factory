@@ -11,7 +11,6 @@ import (
 
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/api/errcode"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/auth"
-	"github.com/dipjyotimetia/agent-knowledge-factory/internal/experience"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/feedback"
 )
 
@@ -149,7 +148,7 @@ func (s *Server) listFeedback(w http.ResponseWriter, r *http.Request) {
 	filter := feedback.Filter{Kind: feedback.Kind(q.Get("kind")), Scope: feedback.Scope(q.Get("scope")), Status: feedback.Status(q.Get("status")),
 		Authority: feedback.Authority(q.Get("authority")), Channel: feedback.Channel(q.Get("channel")), Disposition: feedback.Disposition(q.Get("disposition")),
 		URI: q.Get("knowledge_uri"), RunID: q.Get("run_id")}
-	after, cursorErr := experience.ParseCursor(q.Get("cursor"))
+	after, cursorErr := uuidCursor(q.Get("cursor"))
 	limit, limitErr := strconv.Atoi(defaultString(q.Get("limit"), "100"))
 	if !filter.Valid() || cursorErr != nil || limitErr != nil || limit < 1 || limit > feedback.MaxListPage {
 		writeCoded(w, http.StatusBadRequest, "invalid_request", "a filter, cursor or limit is invalid")

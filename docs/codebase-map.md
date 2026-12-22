@@ -102,6 +102,7 @@ remove a package, update this file. A `*` marks a directory with its own
 | `internal/cliutil` | Process lifecycle shared by factoryd and factory-worker: the signal context, failure after startup, the supervisor that restarts a background loop after a panic, and the bounded join of background goroutines. |
 | `internal/buildinfo` | Release version. |
 | `internal/testutil` | Test Postgres (installer, app and operator DSNs) and the Temporal test helper. |
+| `internal/testutil/apicontract` | Checks every HTTP exchange of a test against `schemas/openapi.yaml`: status, answer fields, query parameters and accepted bodies. |
 | `internal/testutil/fakeissuer` | In-process OAuth issuer for tests: serves a JWKS and signs access tokens. |
 
 ## Fixtures, demo and docs

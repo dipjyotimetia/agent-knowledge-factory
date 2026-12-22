@@ -25,6 +25,7 @@ import (
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/retrieval"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/storage/postgres"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/testutil"
+	"github.com/dipjyotimetia/agent-knowledge-factory/internal/testutil/apicontract"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/testutil/fakeissuer"
 	"github.com/dipjyotimetia/agent-knowledge-factory/sdk/go/akf"
 	"github.com/google/uuid"
@@ -149,7 +150,7 @@ func newRigWith(t *testing.T, experienceOn bool) *rig {
 	})
 	mux := http.NewServeMux()
 	mux.Handle("/mcp", r.remote.Handler())
-	mux.Handle("/", rest.Handler())
+	mux.Handle("/", apicontract.Wrap(t, rest.Handler()))
 	r.srv.Config.Handler = http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
 		body, _ := io.ReadAll(req.Body)
 		req.Body = io.NopCloser(bytes.NewReader(body))

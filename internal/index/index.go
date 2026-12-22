@@ -545,7 +545,7 @@ func (s *Service) queryHits(ctx context.Context, scope readScope, rawQuery strin
 			if reviewed != nil {
 				hit.LastReviewed = reviewed.UTC().Format(time.RFC3339)
 			}
-			if err := json.Unmarshal(warnings, &hit.Warnings); err != nil {
+			if hit.Warnings, err = storedWarnings(warnings); err != nil {
 				return err
 			}
 			hit.Sources = sourceRefs(meta)
@@ -680,9 +680,11 @@ func (s *Service) get(ctx context.Context, scope readScope, uri string) (Item, e
 		if reviewed != nil {
 			item.LastReviewed = reviewed.UTC().Format(time.RFC3339)
 		}
-		if err := json.Unmarshal(warnings, &item.Warnings); err != nil {
+		stored, err := storedWarnings(warnings)
+		if err != nil {
 			return err
 		}
+		item.Warnings = stored
 		item.Sources = sourceRefs(meta)
 		item.Snippet = clip(item.Body, 280)
 		if !attachContract(&item.Hit, meta, s.now()) || !attachLifecycle(&item.Hit, meta, s.now()) {
@@ -827,17 +829,32 @@ func documents(bundle *okf.Bundle, loaded []*skills.Skill, now time.Time, pol da
 
 func sourceRefs(meta []byte) []string { return metaStrings(meta, "sources") }
 
+// storedWarnings decodes the stored warnings of an item. No warnings is an
+// empty list, never nil: a hit is sent to clients as is, and a list there is
+// [] and not null.
+func storedWarnings(raw []byte) ([]string, error) {
+	var out []string
+	if err := json.Unmarshal(raw, &out); err != nil {
+		return nil, err
+	}
+	if out == nil {
+		out = []string{}
+	}
+	return out, nil
+}
+
 // metaAliases is the stored aliases of an item.
 func metaAliases(meta []byte) []string { return metaStrings(meta, "aliases") }
 
-// metaStrings reads a list of strings from stored metadata.
+// metaStrings reads a list of strings from stored metadata. It is empty, never
+// nil, when there is none.
 func metaStrings(meta []byte, key string) []string {
 	var decoded map[string]any
 	if err := json.Unmarshal(meta, &decoded); err != nil {
-		return nil
+		return []string{}
 	}
 	raw, _ := decoded[key].([]any)
-	var out []string
+	out := make([]string, 0, len(raw))
 	for _, item := range raw {
 		if s, ok := item.(string); ok {
 			out = append(out, s)

@@ -17,6 +17,7 @@ import (
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/publish"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/storage/postgres"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/testutil"
+	"github.com/dipjyotimetia/agent-knowledge-factory/internal/testutil/apicontract"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 )
@@ -45,32 +46,32 @@ func TestApprovalRequiresReviewerOrCurator(t *testing.T) {
 		Reviews: reviews,
 	})
 	body := []byte(`{"action":"reject","reason":"no"}`)
-	agent := httptest.NewRequest(http.MethodPost, "/v1/gaps/0b0c6e0e-9a8f-4f43-9d1e-0d6c1b2a3c4d/approval", bytes.NewReader(body))
+	agent := httptest.NewRequest(http.MethodPost, "/v1/gaps/0b0c6e0e-9a8f-4f43-9d1e-0d6c1b2a3c4d/decision", bytes.NewReader(body))
 	agent.Header.Set("Authorization", "Bearer agent-token")
 	rec := httptest.NewRecorder()
-	srv.Handler().ServeHTTP(rec, agent)
+	apicontract.Wrap(t, srv.Handler()).ServeHTTP(rec, agent)
 	if rec.Code != http.StatusForbidden || reviews.signals != 0 {
 		t.Fatalf("agent status %d signals %d", rec.Code, reviews.signals)
 	}
-	reviewer := httptest.NewRequest(http.MethodPost, "/v1/gaps/0b0c6e0e-9a8f-4f43-9d1e-0d6c1b2a3c4d/approval", bytes.NewReader(body))
+	reviewer := httptest.NewRequest(http.MethodPost, "/v1/gaps/0b0c6e0e-9a8f-4f43-9d1e-0d6c1b2a3c4d/decision", bytes.NewReader(body))
 	reviewer.Header.Set("Authorization", "Bearer review-token")
 	rec = httptest.NewRecorder()
-	srv.Handler().ServeHTTP(rec, reviewer)
+	apicontract.Wrap(t, srv.Handler()).ServeHTTP(rec, reviewer)
 	if rec.Code != http.StatusOK || reviews.signals != 1 {
 		t.Fatalf("reviewer status %d signals %d body %s", rec.Code, reviews.signals, rec.Body.String())
 	}
 	// A curator proposes; it may not reject a gap, but may signal a merge.
-	curator := httptest.NewRequest(http.MethodPost, "/v1/gaps/0b0c6e0e-9a8f-4f43-9d1e-0d6c1b2a3c4d/approval", bytes.NewReader(body))
+	curator := httptest.NewRequest(http.MethodPost, "/v1/gaps/0b0c6e0e-9a8f-4f43-9d1e-0d6c1b2a3c4d/decision", bytes.NewReader(body))
 	curator.Header.Set("Authorization", "Bearer curator-token")
 	rec = httptest.NewRecorder()
-	srv.Handler().ServeHTTP(rec, curator)
+	apicontract.Wrap(t, srv.Handler()).ServeHTTP(rec, curator)
 	if rec.Code != http.StatusForbidden || reviews.signals != 1 {
 		t.Fatalf("curator reject status %d signals %d", rec.Code, reviews.signals)
 	}
-	merged := httptest.NewRequest(http.MethodPost, "/v1/gaps/0b0c6e0e-9a8f-4f43-9d1e-0d6c1b2a3c4d/approval", bytes.NewReader([]byte(`{"action":"merged"}`)))
+	merged := httptest.NewRequest(http.MethodPost, "/v1/gaps/0b0c6e0e-9a8f-4f43-9d1e-0d6c1b2a3c4d/decision", bytes.NewReader([]byte(`{"action":"merged"}`)))
 	merged.Header.Set("Authorization", "Bearer curator-token")
 	rec = httptest.NewRecorder()
-	srv.Handler().ServeHTTP(rec, merged)
+	apicontract.Wrap(t, srv.Handler()).ServeHTTP(rec, merged)
 	if rec.Code != http.StatusOK || reviews.signals != 2 {
 		t.Fatalf("curator merged status %d signals %d", rec.Code, reviews.signals)
 	}
@@ -80,7 +81,7 @@ func TestReviewRequiresACaller(t *testing.T) {
 	srv := api.New(api.Deps{})
 	req := httptest.NewRequest(http.MethodGet, "/v1/review", nil)
 	rec := httptest.NewRecorder()
-	srv.Handler().ServeHTTP(rec, req)
+	apicontract.Wrap(t, srv.Handler()).ServeHTTP(rec, req)
 	if rec.Code != http.StatusUnauthorized {
 		t.Fatalf("status %d", rec.Code)
 	}
@@ -88,9 +89,9 @@ func TestReviewRequiresACaller(t *testing.T) {
 
 func TestApprovalRequiresACaller(t *testing.T) {
 	srv := api.New(api.Deps{})
-	req := httptest.NewRequest(http.MethodPost, "/v1/gaps/0b0c6e0e-9a8f-4f43-9d1e-0d6c1b2a3c4d/approval", bytes.NewReader([]byte(`{"action":"reject"}`)))
+	req := httptest.NewRequest(http.MethodPost, "/v1/gaps/0b0c6e0e-9a8f-4f43-9d1e-0d6c1b2a3c4d/decision", bytes.NewReader([]byte(`{"action":"reject"}`)))
 	rec := httptest.NewRecorder()
-	srv.Handler().ServeHTTP(rec, req)
+	apicontract.Wrap(t, srv.Handler()).ServeHTTP(rec, req)
 	if rec.Code != http.StatusUnauthorized {
 		t.Fatalf("status %d", rec.Code)
 	}
@@ -105,7 +106,7 @@ func TestWebhookRejectsABadSignature(t *testing.T) {
 	req.Header.Set("X-Hub-Signature-256", "sha256=deadbeef")
 	req.Header.Set("X-GitHub-Delivery", "d1")
 	rec := httptest.NewRecorder()
-	srv.Handler().ServeHTTP(rec, req)
+	apicontract.Wrap(t, srv.Handler()).ServeHTTP(rec, req)
 	if rec.Code != http.StatusUnauthorized {
 		t.Fatalf("status %d", rec.Code)
 	}
@@ -123,7 +124,7 @@ func TestWebhookWithoutPublicationReturns503(t *testing.T) {
 	req.Header.Set("X-GitHub-Delivery", "d1")
 	req.Header.Set("X-GitHub-Event", "pull_request")
 	rec := httptest.NewRecorder()
-	srv.Handler().ServeHTTP(rec, req)
+	apicontract.Wrap(t, srv.Handler()).ServeHTTP(rec, req)
 	if rec.Code != http.StatusServiceUnavailable || reviews.signals != 0 || !bytes.Contains(rec.Body.Bytes(), []byte("release_queue_unavailable")) {
 		t.Fatalf("status %d body %s signals %d", rec.Code, rec.Body, reviews.signals)
 	}
@@ -147,7 +148,7 @@ func Test22WebhookAtomicallyEnqueuesExactDelivery(t *testing.T) {
 		req.Header.Set("X-GitHub-Delivery", delivery)
 		req.Header.Set("X-GitHub-Event", event)
 		rec := httptest.NewRecorder()
-		srv.Handler().ServeHTTP(rec, req)
+		apicontract.Wrap(t, srv.Handler()).ServeHTTP(rec, req)
 		return rec
 	}
 	push := `{"repository":{"full_name":"fixture/knowledge"},"installation":{"id":42},"ref":"refs/heads/main","after":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}`
@@ -199,7 +200,7 @@ func TestWebhookReplayIsKeyedOnPayloadDigest(t *testing.T) {
 		req.Header.Set("X-GitHub-Delivery", delivery)
 		req.Header.Set("X-GitHub-Event", "push")
 		rec := httptest.NewRecorder()
-		srv.Handler().ServeHTTP(rec, req)
+		apicontract.Wrap(t, srv.Handler()).ServeHTTP(rec, req)
 		return rec
 	}
 	body := `{"repository":{"full_name":"fixture/knowledge"},"installation":{"id":42},"ref":"refs/heads/main","after":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}`
@@ -266,7 +267,7 @@ func TestReviewerViewsShowReceiptWithoutCandidatePayload(t *testing.T) {
 		req := httptest.NewRequest(http.MethodGet, path, nil)
 		req.Header.Set("Authorization", "Bearer fixture-reviewer")
 		rec := httptest.NewRecorder()
-		srv.Handler().ServeHTTP(rec, req)
+		apicontract.Wrap(t, srv.Handler()).ServeHTTP(rec, req)
 		body := rec.Body.String()
 		if rec.Code != http.StatusOK || !strings.Contains(body, "claim-evidence") || !strings.Contains(body, `"passed":4`) ||
 			strings.Contains(body, candidate) || strings.Contains(body, "private fixture text") {

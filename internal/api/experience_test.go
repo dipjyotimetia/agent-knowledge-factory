@@ -19,6 +19,7 @@ import (
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/experience"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/storage/postgres"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/testutil"
+	"github.com/dipjyotimetia/agent-knowledge-factory/internal/testutil/apicontract"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 )
@@ -64,7 +65,7 @@ func newExpRig(t *testing.T, cfg config.Experience) expRig {
 		Authn:      az,
 		Experience: svc,
 	})
-	return expRig{admin: admin, app: app, ws: ws, handler: srv.Handler(), svc: svc, logs: logs}
+	return expRig{admin: admin, app: app, ws: ws, handler: apicontract.Wrap(t, srv.Handler()), svc: svc, logs: logs}
 }
 
 func (r expRig) do(method, path, token string, body io.Reader, mutate ...func(*http.Request)) *httptest.ResponseRecorder {

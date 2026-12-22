@@ -20,6 +20,7 @@ import (
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/retrieval"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/storage/postgres"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/testutil"
+	"github.com/dipjyotimetia/agent-knowledge-factory/internal/testutil/apicontract"
 	"github.com/google/uuid"
 )
 
@@ -61,7 +62,7 @@ func newHTTPRig(t *testing.T, mode retrieval.Mode, withRetrieval bool) *httpRig 
 		deps.Retrieval = retrieval.NewPublic(svc, retrieval.Engine{Config: cfg})
 	}
 	srv := api.New(deps)
-	r := &httpRig{t: t, handler: srv.Handler(), svc: svc, ws: ws}
+	r := &httpRig{t: t, handler: apicontract.Wrap(t, srv.Handler()), svc: svc, ws: ws}
 	r.reindex = func(sha string, files map[string]string) {
 		root := t.TempDir()
 		files["index.md"] = "---\nokf_version: \"0.3\"\nx-akf-uri-prefix: kb://h\n---\n# H\n"
@@ -128,6 +129,11 @@ func Test34FSearchRoute(t *testing.T) {
 	}
 	if body["release_sha"] != "h1" || body["ranking_version"] != retrieval.RankingVersion || body["release_session_id"] == "" || body["untrusted_content"] != true {
 		t.Fatalf("release fields: %v", body)
+	}
+	for _, limit := range []string{"0", "21", "-1", "x"} {
+		if got := route("&limit=" + limit); got.Code != http.StatusBadRequest || decode(t, got)["code"] != "invalid_request" {
+			t.Fatalf("limit %q: %d %s", limit, got.Code, got.Body.String())
+		}
 	}
 	for _, rev := range []string{"h1", "other"} {
 		if got := route("&revision=" + rev); got.Code != http.StatusBadRequest || decode(t, got)["code"] != "invalid_request" {

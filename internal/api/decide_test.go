@@ -11,6 +11,7 @@ import (
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/auth"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/config"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/domain"
+	"github.com/dipjyotimetia/agent-knowledge-factory/internal/testutil/apicontract"
 )
 
 // A rejection reaches the signaler attributed to the authenticated reviewer,
@@ -30,11 +31,11 @@ func TestRejectIsAttributedAndItsReasonScreened(t *testing.T) {
 		}),
 	})
 	post := func(body string) *httptest.ResponseRecorder {
-		req := httptest.NewRequest(http.MethodPost, "/v1/gaps/0b0c6e0e-9a8f-4f43-9d1e-0d6c1b2a3c4d/approval", strings.NewReader(body))
+		req := httptest.NewRequest(http.MethodPost, "/v1/gaps/0b0c6e0e-9a8f-4f43-9d1e-0d6c1b2a3c4d/decision", strings.NewReader(body))
 		req.Header.Set("Authorization", "Bearer review-secret")
 		req.Header.Set("X-Request-ID", "req-12345678")
 		rec := httptest.NewRecorder()
-		api.Observe(nil, srv.Handler()).ServeHTTP(rec, req)
+		api.Observe(nil, apicontract.Wrap(t, srv.Handler())).ServeHTTP(rec, req)
 		return rec
 	}
 	if rec := post(`{"action":"reject","reason":"wrong limit, mail bob@example.com"}`); rec.Code != http.StatusOK {

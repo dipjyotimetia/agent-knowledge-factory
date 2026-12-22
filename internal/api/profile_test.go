@@ -14,6 +14,7 @@ import (
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/auth"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/config"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/storage/postgres"
+	"github.com/dipjyotimetia/agent-knowledge-factory/internal/testutil/apicontract"
 )
 
 type releaseStub struct {
@@ -33,7 +34,7 @@ func (s backlogStub) Backlog(context.Context, string) (postgres.Backlog, error) 
 func readyBody(t *testing.T, srv *api.Server) (int, map[string]any) {
 	t.Helper()
 	rec := httptest.NewRecorder()
-	srv.Handler().ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/readyz", nil))
+	apicontract.Wrap(t, srv.Handler()).ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/readyz", nil))
 	var body map[string]any
 	if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
 		t.Fatalf("readyz body %q: %v", rec.Body.String(), err)
@@ -55,7 +56,7 @@ func TestRetrievalProfileRefusesWritesThatNeverDrain(t *testing.T) {
 		BoundWorkspace: "ws",
 		Profile:        "retrieval",
 	})
-	h := srv.Handler()
+	h := apicontract.Wrap(t, srv.Handler())
 	call := func(method, path, token string) (int, string) {
 		rec := httptest.NewRecorder()
 		req := httptest.NewRequest(method, path, strings.NewReader("{}"))
@@ -71,7 +72,7 @@ func TestRetrievalProfileRefusesWritesThatNeverDrain(t *testing.T) {
 		{"POST", "/v1/gaps", "agent-token", api.ProfileDisabledCode},
 		{"POST", "/v1/feedback", "agent-token", api.ProfileDisabledCode},
 		{"POST", "/v1/experience/events", "agent-token", "experience_disabled"},
-		{"POST", "/v1/gaps/g1/approval", "reviewer-token", api.ProfileDisabledCode},
+		{"POST", "/v1/gaps/g1/decision", "reviewer-token", api.ProfileDisabledCode},
 		{"POST", "/v1/feedback/f1/classification", "reviewer-token", api.ProfileDisabledCode},
 		{"POST", "/v1/feedback/f1/dismissal", "reviewer-token", api.ProfileDisabledCode},
 		// Webhooks are refused before a signature or body is read.
@@ -84,7 +85,7 @@ func TestRetrievalProfileRefusesWritesThatNeverDrain(t *testing.T) {
 		}
 	}
 	// The role gate still answers first: a wrong role learns nothing about the profile.
-	if status, code := call("POST", "/v1/gaps/g1/approval", "agent-token"); status != http.StatusForbidden || code != "forbidden" {
+	if status, code := call("POST", "/v1/gaps/g1/decision", "agent-token"); status != http.StatusForbidden || code != "forbidden" {
 		t.Errorf("agent approval = %d %q", status, code)
 	}
 	// Reads are not refused by the profile (these answer 503 for the missing
@@ -105,12 +106,12 @@ func TestDefaultProfileKeepsWrites(t *testing.T) {
 	rec := httptest.NewRecorder()
 	req := httptest.NewRequest(http.MethodPost, "/v1/gaps", strings.NewReader("{}"))
 	req.Header.Set("Authorization", "Bearer agent-token")
-	srv.Handler().ServeHTTP(rec, req)
+	apicontract.Wrap(t, srv.Handler()).ServeHTTP(rec, req)
 	if strings.Contains(rec.Body.String(), api.ProfileDisabledCode) {
 		t.Fatalf("default profile refused intake: %s", rec.Body.String())
 	}
 	rec = httptest.NewRecorder()
-	srv.Handler().ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/v1/github/webhook", strings.NewReader("{}")))
+	apicontract.Wrap(t, srv.Handler()).ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/v1/github/webhook", strings.NewReader("{}")))
 	if strings.Contains(rec.Body.String(), api.ProfileDisabledCode) {
 		t.Fatalf("default profile refused the webhook: %s", rec.Body.String())
 	}

@@ -19,6 +19,7 @@ import (
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/learning/procedure"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/storage/postgres"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/testutil"
+	"github.com/dipjyotimetia/agent-knowledge-factory/internal/testutil/apicontract"
 	"github.com/google/uuid"
 )
 
@@ -70,7 +71,7 @@ func Test30FProcedureCandidatesAreReadOnlyToCuratorsAndWorkspaceScoped(t *testin
 		req := httptest.NewRequest(http.MethodGet, path, nil)
 		req.Header.Set("Authorization", "Bearer "+token)
 		rec := httptest.NewRecorder()
-		srv.Handler().ServeHTTP(rec, req)
+		apicontract.Wrap(t, srv.Handler()).ServeHTTP(rec, req)
 		return rec
 	}
 	list := get("/v1/learning-candidates?kind=procedure-opportunity", "curator")

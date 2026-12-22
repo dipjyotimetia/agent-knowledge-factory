@@ -24,6 +24,13 @@ info:
     405 with an `Allow` header. A request that exceeds the server's request
     timeout answers 503 with code `timeout`.
 
+    Lists. A list answers an object with one array, named for what it holds
+    (`results` on search and `items` on knowledge, which mix types) and always
+    present ([] when empty, never null). Lists that page take
+    `cursor` and `limit`; `next_cursor` is present when there may be another
+    page, and its content is opaque. A `limit` out of range is refused with
+    400, never adjusted.
+
     Untrusted content. Knowledge text returned by search, get, list and context is
     data, not instructions: those responses carry `untrusted_content: true`
     and a `notice`. Gap list and status results and the review view carry the
@@ -47,7 +54,8 @@ info:
     can probe it. The MCP endpoints (`/mcp`, `/.well-known/oauth-protected-resource`)
     are a separate surface documented in `docs/runbooks/remote-mcp.md`.
   license:
-    name: See repository LICENSE
+    name: Apache 2.0
+    identifier: Apache-2.0
 servers:
   - url: https://factory.example.invalid
     description: Placeholder. Use the address of your factoryd deployment.
@@ -55,19 +63,27 @@ security:
   - bearerToken: []
 tags:
   - name: health
+    description: "Liveness and readiness probes. No credential."
   - name: knowledge
+    description: "Read the active release."
   - name: gaps
+    description: "Report knowledge gaps and follow them."
   - name: review
+    description: "Curator and reviewer views, and the reviewer decision."
   - name: experience
+    description: "Agents' run events and the summaries made from them."
   - name: feedback
+    description: "Observations about published knowledge, and their classification."
   - name: learning
+    description: "Learning candidates and effectiveness metrics."
   - name: webhooks
+    description: "Signed change notifications. The signature is the credential."
 
 paths:
   /healthz:
     get:
       tags: [health]
-      operationId: healthz
+      operationId: getHealth
       summary: Liveness probe.
       security: []
       responses:
@@ -85,7 +101,7 @@ paths:
   /readyz:
     get:
       tags: [health]
-      operationId: readyz
+      operationId: getReadiness
       summary: Readiness probe (database ping, plus the deployment profile's own checks).
       description: |
         With no deployment profile, ready means the database answers. With
@@ -130,7 +146,7 @@ paths:
   /v1/github/webhook:
     post:
       tags: [webhooks]
-      operationId: githubWebhook
+      operationId: receiveGithubEvent
       summary: GitHub push and pull_request events that request a release.
       description: |
         Verified with `X-Hub-Signature-256` (HMAC-SHA256 of the raw body with
@@ -145,7 +161,7 @@ paths:
         required: true
         content:
           application/json:
-            schema: { type: object, description: GitHub webhook payload. }
+            schema: { type: object, additionalProperties: true, description: "GitHub webhook payload, defined by GitHub." }
       responses:
         "200":
           description: The event does not request a release.
@@ -164,7 +180,7 @@ paths:
   /v1/sources/{id}/events:
     post:
       tags: [webhooks]
-      operationId: sourceWebhook
+      operationId: receiveSourceEvent
       summary: Per-source change notification that enqueues a source sync.
       description: |
         Verified with the per-source HMAC (`X-AKF-Signature-256` over the
@@ -179,7 +195,7 @@ paths:
         required: true
         content:
           application/json:
-            schema: { type: object }
+            schema: { type: object, additionalProperties: true, description: "Defined by the sender. Only its signature and size are checked." }
       responses:
         "200":
           description: Duplicate delivery.
@@ -233,7 +249,7 @@ paths:
   /v1/search:
     get:
       tags: [knowledge]
-      operationId: search
+      operationId: searchKnowledge
       summary: Ranked search of the active release.
       description: |
         The retrieval engine answers from the active release, with release
@@ -241,11 +257,11 @@ paths:
         refused with 400. Pass `release_session_id` to stay on one release.
       parameters:
         - $ref: "#/components/parameters/WorkspaceID"
-        - { name: q, in: query, required: true, schema: { type: string } }
-        - { name: type, in: query, schema: { type: string } }
-        - { name: limit, in: query, schema: { type: integer, minimum: 0 } }
+        - { name: q, in: query, required: true, schema: { type: string, minLength: 1, maxLength: 200 } }
+        - { name: type, in: query, schema: { $ref: "#/components/schemas/KnowledgeType" } }
+        - { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 20, default: 10 } }
         - { name: domain, in: query, schema: { type: string } }
-        - { name: task_kind, in: query, schema: { type: string } }
+        - { name: task_kind, in: query, description: A ranking hint. It never filters., schema: { $ref: "#/components/schemas/TaskKind" } }
         - { name: release_session_id, in: query, schema: { type: string } }
       responses:
         "200":
@@ -278,7 +294,7 @@ paths:
         - $ref: "#/components/parameters/WorkspaceID"
         - { name: uri, in: query, schema: { type: string, pattern: "^kb://" } }
         - { name: revision, in: query, schema: { type: string } }
-        - { name: type, in: query, description: List mode only., schema: { type: string, enum: [concept, skill, data-access] } }
+        - { name: type, in: query, description: List mode only., schema: { $ref: "#/components/schemas/KnowledgeType" } }
         - { name: cursor, in: query, description: List mode only. The next_cursor of the previous page., schema: { type: string } }
         - { name: limit, in: query, description: List mode only., schema: { type: integer, minimum: 1, maximum: 64, default: 50 } }
       responses:
@@ -301,7 +317,7 @@ paths:
   /v1/context:
     post:
       tags: [knowledge]
-      operationId: context
+      operationId: getContext
       summary: Bounded, cited context bundle for a query at the active release.
       parameters:
         - $ref: "#/components/parameters/WorkspaceID"
@@ -319,6 +335,7 @@ paths:
         "400": { $ref: "#/components/responses/BadRequest" }
         "401": { $ref: "#/components/responses/Unauthenticated" }
         "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
         "409": { $ref: "#/components/responses/Conflict" }
         "413": { $ref: "#/components/responses/TooLarge" }
         "429": { $ref: "#/components/responses/RateLimited" }
@@ -353,7 +370,7 @@ paths:
                     required: [gaps]
                     properties:
                       gaps:
-                        type: [array, "null"]
+                        type: array
                         items: { $ref: "#/components/schemas/Gap" }
                       next_cursor: { type: string }
         "400": { $ref: "#/components/responses/BadRequest" }
@@ -400,12 +417,13 @@ paths:
   /v1/gaps/{id}:
     get:
       tags: [gaps]
-      operationId: showGap
+      operationId: getGap
       summary: One gap and its state.
       description: |
         For an agent, the canonical gap of a duplicate it filed carries state
         and metadata only. Gap text is untrusted.
       parameters:
+        - $ref: "#/components/parameters/WorkspaceID"
         - $ref: "#/components/parameters/ID"
       responses:
         "200":
@@ -423,7 +441,7 @@ paths:
         "500": { $ref: "#/components/responses/Internal" }
         "503": { $ref: "#/components/responses/Unavailable" }
 
-  /v1/gaps/{id}/approval:
+  /v1/gaps/{id}/decision:
     post:
       tags: [review]
       operationId: decideGap
@@ -440,6 +458,7 @@ paths:
         is already merged. The release queue reads the merge from the default
         branch, so a request cannot name one.
       parameters:
+        - $ref: "#/components/parameters/WorkspaceID"
         - $ref: "#/components/parameters/ID"
       requestBody:
         required: true
@@ -464,6 +483,7 @@ paths:
         "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
         "409": { $ref: "#/components/responses/Conflict" }
+        "413": { $ref: "#/components/responses/TooLarge" }
         "429": { $ref: "#/components/responses/RateLimited" }
         "502": { $ref: "#/components/responses/Unavailable" }
         "503": { $ref: "#/components/responses/Unavailable" }
@@ -472,9 +492,23 @@ paths:
     get:
       tags: [review]
       operationId: listProposals
-      summary: Proposal summaries (curator or reviewer).
+      summary: Proposal summaries, newest first (curator or reviewer).
+      parameters:
+        - $ref: "#/components/parameters/WorkspaceID"
+        - $ref: "#/components/parameters/Cursor"
+        - { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 100, default: 50 } }
       responses:
-        "200": { $ref: "#/components/responses/ResultRows" }
+        "200":
+          description: A page of proposals.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [proposals]
+                properties:
+                  proposals: { type: array, items: { $ref: "#/components/schemas/ProposalSummary" } }
+                  next_cursor: { type: string }
+        "400": { $ref: "#/components/responses/BadRequest" }
         "401": { $ref: "#/components/responses/Unauthenticated" }
         "403": { $ref: "#/components/responses/Forbidden" }
         "429": { $ref: "#/components/responses/RateLimited" }
@@ -485,9 +519,23 @@ paths:
     get:
       tags: [review]
       operationId: listEvaluations
-      summary: Evaluation summaries (curator or reviewer).
+      summary: Evaluation runs and publication receipts, newest first (curator or reviewer).
+      parameters:
+        - $ref: "#/components/parameters/WorkspaceID"
+        - $ref: "#/components/parameters/Cursor"
+        - { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 100, default: 50 } }
       responses:
-        "200": { $ref: "#/components/responses/ResultRows" }
+        "200":
+          description: A page of evaluations.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [evaluations]
+                properties:
+                  evaluations: { type: array, items: { $ref: "#/components/schemas/EvaluationSummary" } }
+                  next_cursor: { type: string }
+        "400": { $ref: "#/components/responses/BadRequest" }
         "401": { $ref: "#/components/responses/Unauthenticated" }
         "403": { $ref: "#/components/responses/Forbidden" }
         "429": { $ref: "#/components/responses/RateLimited" }
@@ -498,8 +546,9 @@ paths:
     get:
       tags: [review]
       operationId: listExecutions
-      summary: Execution replay receipts (curator or reviewer).
+      summary: Execution replay receipts, oldest first (curator or reviewer).
       parameters:
+        - $ref: "#/components/parameters/WorkspaceID"
         - $ref: "#/components/parameters/Cursor"
         - $ref: "#/components/parameters/Limit"
       responses:
@@ -507,7 +556,12 @@ paths:
           description: A page of replay receipts.
           content:
             application/json:
-              schema: { type: object }
+              schema:
+                type: object
+                required: [executions]
+                properties:
+                  executions: { type: array, items: { $ref: "#/components/schemas/Execution" } }
+                  next_cursor: { type: string }
         "400": { $ref: "#/components/responses/BadRequest" }
         "401": { $ref: "#/components/responses/Unauthenticated" }
         "403": { $ref: "#/components/responses/Forbidden" }
@@ -517,16 +571,17 @@ paths:
   /v1/evaluations/executions/{id}:
     get:
       tags: [review]
-      operationId: showExecution
+      operationId: getExecution
       summary: One execution replay comparison.
       parameters:
+        - $ref: "#/components/parameters/WorkspaceID"
         - $ref: "#/components/parameters/ID"
       responses:
         "200":
           description: Replay view.
           content:
             application/json:
-              schema: { type: object }
+              schema: { $ref: "#/components/schemas/Execution" }
         "401": { $ref: "#/components/responses/Unauthenticated" }
         "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
@@ -536,7 +591,7 @@ paths:
   /v1/metrics/learning:
     get:
       tags: [learning]
-      operationId: learningMetrics
+      operationId: getLearningMetrics
       summary: Learning effectiveness report (curator or reviewer).
       parameters:
         - $ref: "#/components/parameters/WorkspaceID"
@@ -544,7 +599,7 @@ paths:
         - { name: to, in: query, schema: { type: string, format: date-time } }
         - { name: task_kind, in: query, schema: { type: string } }
         - { name: release, in: query, schema: { type: string } }
-        - { name: breakdown, in: query, schema: { type: string } }
+        - { name: breakdown, in: query, schema: { type: string, enum: [task_kind, release] } }
       responses:
         "200":
           description: Report.
@@ -561,8 +616,10 @@ paths:
   /v1/review:
     get:
       tags: [review]
-      operationId: review
-      summary: Review dashboard rows (gaps, proposals, evaluations, evidence).
+      operationId: getReview
+      summary: Review dashboard, the latest 50 gaps, proposals, evaluations and evidence links.
+      parameters:
+        - $ref: "#/components/parameters/WorkspaceID"
       responses:
         "200":
           description: Review view. Gap summaries are agent text and untrusted.
@@ -572,13 +629,13 @@ paths:
                 allOf:
                   - $ref: "#/components/schemas/Untrusted"
                   - type: object
-                    required: [workspace_id]
+                    required: [workspace_id, gaps, proposals, evaluations, evidence]
                     properties:
                       workspace_id: { type: string }
-                      gaps: { $ref: "#/components/schemas/Rows" }
-                      proposals: { $ref: "#/components/schemas/Rows" }
-                      evaluations: { $ref: "#/components/schemas/Rows" }
-                      evidence: { $ref: "#/components/schemas/Rows" }
+                      gaps: { type: array, maxItems: 50, items: { $ref: "#/components/schemas/GapSummary" } }
+                      proposals: { type: array, maxItems: 50, items: { $ref: "#/components/schemas/ProposalSummary" } }
+                      evaluations: { type: array, maxItems: 50, items: { $ref: "#/components/schemas/EvaluationSummary" } }
+                      evidence: { type: array, maxItems: 50, items: { $ref: "#/components/schemas/EvidenceSummary" } }
         "401": { $ref: "#/components/responses/Unauthenticated" }
         "403": { $ref: "#/components/responses/Forbidden" }
         "429": { $ref: "#/components/responses/RateLimited" }
@@ -588,8 +645,12 @@ paths:
   /v1/experience/events:
     post:
       tags: [experience]
-      operationId: postExperienceEvents
+      operationId: submitExperienceEvents
       summary: Submit a batch of experience events (agent).
+      description: |
+        The batch envelope is checked as a whole and a bad one is refused. An
+        event inside it that breaks the event schema does not refuse the batch:
+        it gets a receipt with status `rejected` and a reason code.
       parameters:
         - $ref: "#/components/parameters/WorkspaceID"
       requestBody:
@@ -607,9 +668,10 @@ paths:
                 required: [batch_id, receipts, counts]
                 properties:
                   batch_id: { type: string }
-                  receipts: { type: array, items: { type: object } }
+                  receipts: { type: array, items: { $ref: "#/components/schemas/ExperienceReceipt" } }
                   counts:
                     type: object
+                    required: [accepted, duplicate, rejected]
                     properties:
                       accepted: { type: integer }
                       duplicate: { type: integer }
@@ -640,7 +702,7 @@ paths:
                 type: object
                 required: [runs]
                 properties:
-                  runs: { type: array, items: { type: object } }
+                  runs: { type: array, items: { $ref: "#/components/schemas/ExperienceRun" } }
                   next_cursor: { type: string }
         "400": { $ref: "#/components/responses/BadRequest" }
         "401": { $ref: "#/components/responses/Unauthenticated" }
@@ -651,7 +713,7 @@ paths:
   /v1/experience/runs/{run_id}:
     get:
       tags: [experience]
-      operationId: showExperienceRun
+      operationId: getExperienceRun
       summary: One run.
       parameters:
         - $ref: "#/components/parameters/WorkspaceID"
@@ -661,7 +723,7 @@ paths:
           description: Run.
           content:
             application/json:
-              schema: { type: object }
+              schema: { $ref: "#/components/schemas/ExperienceRun" }
         "401": { $ref: "#/components/responses/Unauthenticated" }
         "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
@@ -671,7 +733,7 @@ paths:
   /v1/experience/stats:
     get:
       tags: [experience]
-      operationId: experienceStats
+      operationId: getExperienceStats
       summary: Ingestion statistics (curator).
       parameters:
         - $ref: "#/components/parameters/WorkspaceID"
@@ -684,8 +746,8 @@ paths:
                 type: object
                 required: [stats, process_metrics]
                 properties:
-                  stats: { type: object }
-                  process_metrics: { type: object }
+                  stats: { $ref: "#/components/schemas/ExperienceStats" }
+                  process_metrics: { $ref: "#/components/schemas/ExperienceProcessMetrics" }
         "401": { $ref: "#/components/responses/Unauthenticated" }
         "403": { $ref: "#/components/responses/Forbidden" }
         "429": { $ref: "#/components/responses/RateLimited" }
@@ -694,7 +756,7 @@ paths:
   /v1/feedback:
     post:
       tags: [feedback]
-      operationId: postFeedback
+      operationId: submitFeedback
       summary: Submit an observation about a knowledge item.
       parameters:
         - $ref: "#/components/parameters/WorkspaceID"
@@ -727,12 +789,12 @@ paths:
       summary: Page classified feedback (curator or reviewer).
       parameters:
         - $ref: "#/components/parameters/WorkspaceID"
-        - { name: kind, in: query, schema: { type: string } }
-        - { name: scope, in: query, schema: { type: string } }
-        - { name: status, in: query, schema: { type: string } }
-        - { name: authority, in: query, schema: { type: string } }
-        - { name: channel, in: query, schema: { type: string } }
-        - { name: disposition, in: query, schema: { type: string } }
+        - { name: kind, in: query, schema: { $ref: "feedback.schema.json#/$defs/classification/properties/kind" } }
+        - { name: scope, in: query, schema: { $ref: "feedback.schema.json#/$defs/classification/properties/scope" } }
+        - { name: status, in: query, schema: { $ref: "feedback.schema.json#/$defs/classification/properties/status" } }
+        - { name: authority, in: query, schema: { $ref: "feedback.schema.json#/$defs/classification/properties/authority" } }
+        - { name: channel, in: query, schema: { $ref: "feedback.schema.json#/$defs/record/properties/channel" } }
+        - { name: disposition, in: query, schema: { $ref: "feedback.schema.json#/$defs/record/properties/links/items/properties/disposition" } }
         - { name: knowledge_uri, in: query, schema: { type: string } }
         - { name: run_id, in: query, schema: { type: string } }
         - $ref: "#/components/parameters/Cursor"
@@ -752,7 +814,7 @@ paths:
   /v1/feedback/{id}:
     get:
       tags: [feedback]
-      operationId: showFeedback
+      operationId: getFeedback
       summary: One record (curator or reviewer) or the caller's acknowledgement (agent).
       parameters:
         - $ref: "#/components/parameters/WorkspaceID"
@@ -796,6 +858,7 @@ paths:
         "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
         "409": { $ref: "#/components/responses/Conflict" }
+        "413": { $ref: "#/components/responses/TooLarge" }
         "429": { $ref: "#/components/responses/RateLimited" }
         "503": { $ref: "#/components/responses/Unavailable" }
 
@@ -829,6 +892,7 @@ paths:
         "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
         "409": { $ref: "#/components/responses/Conflict" }
+        "413": { $ref: "#/components/responses/TooLarge" }
         "429": { $ref: "#/components/responses/RateLimited" }
         "503": { $ref: "#/components/responses/Unavailable" }
 
@@ -840,8 +904,8 @@ paths:
       description: Each candidate carries a derived `finding_kind` and `support` breakdown (ADR 0025). Both are reviewer labels computed on read; they do not change eligibility, and the support score is not a probability.
       parameters:
         - $ref: "#/components/parameters/WorkspaceID"
-        - { name: status, in: query, schema: { type: string } }
-        - { name: kind, in: query, schema: { type: string } }
+        - { name: status, in: query, schema: { $ref: "learning-candidate.schema.json#/$defs/candidateFields/properties/status" } }
+        - { name: kind, in: query, schema: { $ref: "learning-candidate.schema.json#/$defs/candidateFields/properties/kind" } }
         - $ref: "#/components/parameters/Cursor"
         - $ref: "#/components/parameters/Limit"
       responses:
@@ -860,7 +924,7 @@ paths:
   /v1/learning-candidates/{id}:
     get:
       tags: [learning]
-      operationId: showLearningCandidate
+      operationId: getLearningCandidate
       summary: One candidate with its evidencing event IDs.
       parameters:
         - $ref: "#/components/parameters/WorkspaceID"
@@ -870,7 +934,7 @@ paths:
           description: Candidate.
           content:
             application/json:
-              schema: { $ref: "learning-candidate.schema.json#/$defs/candidate" }
+              schema: { $ref: "learning-candidate.schema.json#/$defs/detail" }
         "401": { $ref: "#/components/responses/Unauthenticated" }
         "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
@@ -991,15 +1055,6 @@ components:
             properties:
               status: { type: string, const: pending }
               operation_id: { type: string }
-    ResultRows:
-      description: Summary rows.
-      content:
-        application/json:
-          schema:
-            type: object
-            required: [results]
-            properties:
-              results: { type: [array, "null"], items: { type: object } }
 
   schemas:
     Error:
@@ -1018,17 +1073,15 @@ components:
           description: Stable machine code, e.g. not_found, revision_changed, retrieval_unavailable.
         message: { type: string, description: Fixed text. Never echoes input. }
         request_id: { type: string, description: Same value as the X-Request-ID response header. }
-        field: { type: string, description: With invalid_report, the rejected report field. }
-        reason: { type: string, enum: [required, too_long, too_many, invalid_value], description: With invalid_report, why the field was rejected. }
-        gap_id: { type: string, description: With investigation_unavailable, the gap that was stored. }
+        field: { type: string, description: "With invalid_report, the rejected report field." }
+        reason: { type: string, enum: [required, too_long, too_many, invalid_value], description: "With invalid_report, why the field was rejected." }
+        allowed: { type: array, items: { type: string }, description: "With reason invalid_value, the values the field accepts, when they are a fixed set." }
+        gap_id: { type: string, description: "With investigation_unavailable, the gap that was stored." }
     Status:
       type: object
       required: [status]
       properties:
         status: { type: string }
-    Rows:
-      type: array
-      items: { type: object }
     Untrusted:
       type: object
       required: [untrusted_content, notice]
@@ -1037,30 +1090,30 @@ components:
         notice: { type: string }
     Hit:
       type: object
-      required: [uri, title, snippet, revision, path, type, trust_tier, stale]
+      required: [uri, title, snippet, revision, path, type, trust_tier, stale, warnings, sources, description]
       properties:
         uri: { type: string }
         title: { type: string }
         snippet: { type: string }
         revision: { type: string }
         path: { type: string }
-        type: { type: string }
+        type: { $ref: "#/components/schemas/KnowledgeType" }
         trust_tier: { type: string }
         stale: { type: boolean }
-        warnings: { type: [array, "null"], items: { type: string } }
-        sources: { type: [array, "null"], items: { type: string } }
+        warnings: { type: array, items: { type: string } }
+        sources: { type: array, items: { type: string } }
         description: { type: string }
         last_reviewed: { type: string }
         rank: { type: integer }
         section_id: { type: string }
         heading_path: { type: string }
-        lifecycle: { type: object }
+        lifecycle: { $ref: "#/components/schemas/Lifecycle" }
         data_access: { $ref: "data-access.schema.json" }
     SearchResponse:
       allOf:
         - $ref: "#/components/schemas/Untrusted"
         - type: object
-          required: [results]
+          required: [release_sha, release_session_id, policy_version, ranking_version, mode, results]
           properties:
             release_sha: { type: string }
             release_id: { type: string }
@@ -1070,7 +1123,7 @@ components:
             mode: { type: string }
             warnings: { type: array, items: { type: string } }
             results:
-              type: [array, "null"]
+              type: array
               items: { $ref: "#/components/schemas/Hit" }
     KnowledgeItem:
       allOf:
@@ -1084,13 +1137,13 @@ components:
       allOf:
         - $ref: "#/components/schemas/Untrusted"
         - type: object
-          required: [items]
+          required: [release_sha, release_session_id, items]
           properties:
             release_sha: { type: string }
             release_id: { type: string }
             release_session_id: { type: string }
             items:
-              type: [array, "null"]
+              type: array
               items: { $ref: "#/components/schemas/Hit" }
             next_cursor: { type: string }
             warnings: { type: array, items: { type: string }, description: "no-active-release when the workspace has published nothing yet" }
@@ -1099,18 +1152,18 @@ components:
       additionalProperties: false
       required: [query]
       properties:
-        query: { type: string }
-        types: { type: array, items: { type: string } }
+        query: { type: string, minLength: 1, maxLength: 200 }
+        types: { type: array, maxItems: 3, items: { $ref: "#/components/schemas/KnowledgeType" } }
         domain: { type: string }
-        task_kind: { type: string }
-        token_budget: { type: integer, minimum: 0 }
+        task_kind: { $ref: "#/components/schemas/TaskKind" }
+        token_budget: { type: integer, default: 2000, description: 0 means the default., anyOf: [{ const: 0 }, { minimum: 256, maximum: 8000 }] }
         release_session_id: { type: string, description: Keeps an agent on the release it started on. }
         include_standard_work: { type: boolean, description: "Prepend the workspace's standard work skill (reason standard), charged to token_budget first. Ignored when the operator configured none (SEARCH_STANDARD_WORK_URI)." }
     ContextBundle:
       allOf:
         - $ref: "#/components/schemas/Untrusted"
         - type: object
-          required: [release_sha, status, items, citations, token_budget, budget_used]
+          required: [release_sha, release_session_id, policy_version, ranking_version, mode, status, items, citations, warnings, token_budget, budget_used, estimator, omitted_count]
           properties:
             release_sha: { type: string }
             release_id: { type: string }
@@ -1118,11 +1171,12 @@ components:
             policy_version: { type: string }
             ranking_version: { type: string }
             mode: { type: string }
-            status: { type: string }
+            status: { type: string, enum: [ok, no_answer, conflicting] }
             items:
-              type: [array, "null"]
+              type: array
               items:
                 type: object
+                required: [citation, uri, type, title, revision, section_id, reason, text, trust_tier, stale]
                 properties:
                   citation: { type: string }
                   uri: { type: string }
@@ -1142,9 +1196,10 @@ components:
                   warnings: { type: array, items: { type: string } }
                   data_access: { $ref: "data-access.schema.json" }
             citations:
-              type: [array, "null"]
+              type: array
               items:
                 type: object
+                required: [id, uri, release_sha, section_id, byte_start, byte_end]
                 properties:
                   id: { type: string }
                   uri: { type: string }
@@ -1154,24 +1209,24 @@ components:
                   byte_end: { type: integer }
                   edge_kind: { type: string, enum: [links-to, implements, reads, shares-entity], description: Only on the citation of a related item. The kind of the knowledge edge that led to it. }
                   seed_uri: { type: string, description: Only on the citation of a related item. The matched item it was reached from. }
-            warnings: { type: [array, "null"], items: { type: string } }
+            warnings: { type: array, items: { type: string } }
             token_budget: { type: integer }
             budget_used: { type: integer }
             estimator: { type: string }
             omitted_count: { type: integer }
     Gap:
       type: object
-      required: [id, state, report]
+      required: [id, state, report, created_at, updated_at]
       properties:
         id: { type: string }
-        state: { type: string }
+        state: { type: string, enum: [new, triaged, investigating, proposal-ready, awaiting-review, accepted, rejected, published, verified, duplicate, insufficient-evidence, cancelled, failed] }
         canonical_id: { type: string }
         dedupe_signature: { type: string }
         reported_severity: { type: string }
-        report: { $ref: "gap-report.schema.json" }
+        report: { $ref: "#/components/schemas/GapRecord" }
         created_at: { type: string, format: date-time }
         updated_at: { type: string, format: date-time }
-        reason_code: { type: string, description: Stable code of the reason for the current state, when one was recorded. }
+        reason_code: { type: string, description: "Stable code of the reason for the current state, when one was recorded." }
         investigation: { type: string, enum: [queued, not_run], description: "Only on a report's answer. not_run when the deployment runs no curator (local mode)." }
         note: { type: string, description: Only on a report's answer. What investigation means for the reporter. }
         pull_request:
@@ -1188,3 +1243,367 @@ components:
           properties:
             release_id: { type: string }
             release_sha: { type: string }
+    KnowledgeType:
+      type: string
+      enum: [concept, skill, data-access]
+    TaskKind:
+      type: string
+      enum: [answer, procedure, data-access]
+    Lifecycle:
+      type: object
+      description: Owner, validity and review dates of an item, as published.
+      required: [scope, criticality, policy_version, complete]
+      properties:
+        owner: { type: string }
+        domain: { type: string }
+        entity: { type: string }
+        scope: { type: string }
+        valid_from: { type: string }
+        valid_until: { type: string }
+        review_due: { type: string }
+        last_reviewed: { type: string }
+        supersedes: { type: array, items: { type: string } }
+        criticality: { type: string }
+        policy_version: { type: string }
+        complete: { type: boolean }
+        missing: { type: array, items: { type: string } }
+    GapRecord:
+      type: object
+      description: |
+        A stored report, with the workspace the server filed it under. For the
+        canonical gap of a duplicate an agent filed, the text and identifiers
+        another agent wrote are empty.
+      required: [workspace_id, agent_run_id, task_kind, category, summary, observed, expected, client_event_id]
+      properties:
+        workspace_id: { type: string, minLength: 1 }
+        agent_run_id: { type: string }
+        task_kind: { type: string }
+        category: { $ref: "gap-report.schema.json#/properties/category" }
+        summary: { type: string }
+        observed: { type: string }
+        expected: { type: string }
+        knowledge_refs: { type: array, items: { type: string } }
+        evidence_refs: { type: array, items: { type: string } }
+        trace_ref: { type: string }
+        client_event_id: { type: string }
+        severity: { $ref: "gap-report.schema.json#/properties/severity" }
+        suggested_edit:
+          type: object
+          required: [path, old, new]
+          properties:
+            path: { type: string }
+            old: { type: string }
+            new: { type: string }
+    GapSummary:
+      type: object
+      required: [id, state, summary]
+      properties:
+        id: { type: string, format: uuid }
+        state: { $ref: "#/components/schemas/Gap/properties/state" }
+        summary: { type: string, description: Untrusted agent text. }
+    ProposalSummary:
+      type: object
+      required: [id, decision, approval_status, git_pr_url, created_at]
+      properties:
+        id: { type: string, format: uuid }
+        decision: { type: string, enum: [update, create-skill, no-change, escalate, insufficient-evidence] }
+        approval_status: { type: string, enum: [draft, open, changes-requested, approved, rejected, merged] }
+        git_pr_url: { type: string, description: Empty until the pull request is open. }
+        created_at: { type: string, format: date-time }
+    EvaluationSummary:
+      type: object
+      description: One evaluation run, or one publication receipt (phase publication).
+      required: [id, phase, passed, failed, critical_regressions, outcome, reason, knowledge_sha, proposal_id, created_at]
+      properties:
+        id: { type: string, description: "For a receipt, its operation or proposal; empty when it has neither." }
+        phase: { type: string, enum: [before, after, update, publish, publication] }
+        passed: { type: integer }
+        failed: { type: integer }
+        critical_regressions: { type: integer }
+        outcome: { type: string, enum: ["", passed, rejected], description: Empty for an evaluation run. }
+        reason: { type: string, description: Empty for an evaluation run. }
+        knowledge_sha: { type: string }
+        proposal_id: { type: string, description: Empty when no proposal is involved. }
+        created_at: { type: string, format: date-time }
+    EvidenceSummary:
+      type: object
+      required: [id, classification, verification_state, location]
+      properties:
+        id: { type: string, format: uuid }
+        classification: { type: string }
+        verification_state: { type: string, enum: [unverified, verified, rejected, forged] }
+        location: { type: string }
+    ExperienceReceipt:
+      type: object
+      required: [index, receipt_id, status]
+      properties:
+        index: { type: integer, minimum: 0, description: Position of the event in the batch. }
+        client_event_id: { type: string }
+        receipt_id: { type: string }
+        event_id: { type: string }
+        status: { type: string, enum: [accepted, duplicate, rejected] }
+        reason: { type: string, description: Stable machine code of a rejection. Never input text. }
+    ExperienceRun:
+      type: object
+      description: Summary reduced from the events of one run.
+      required: [run_id, actor_id, reducer_version, status, complete, outcome, outcome_source, reported_outcome, agent_version, model, tool_config_version, active_revision, first_occurred_at, last_occurred_at, first_received_at, last_received_at, event_count, tool_calls, tool_failures, corrections, knowledge_retrieved, knowledge_used, input_tokens, output_tokens, completion_conflict, start_conflict, sequence_conflicts, created_at, updated_at, expires_at]
+      properties:
+        run_id: { type: string }
+        actor_id: { type: string }
+        reducer_version: { type: integer }
+        status: { type: string, enum: [in_progress, completed] }
+        complete: { type: boolean }
+        missing: { type: array, items: { type: string } }
+        outcome: { $ref: "experience-envelope.schema.json#/$defs/outcome" }
+        outcome_source: { type: string, enum: [none, agent_reported, independent_check] }
+        reported_outcome: { $ref: "experience-envelope.schema.json#/$defs/outcome" }
+        check_ref: { type: string }
+        task_kind: { type: string }
+        agent_version: { type: string }
+        model: { type: string }
+        tool_config_version: { type: string }
+        active_revision: { type: string }
+        started_at: { type: string, format: date-time }
+        completed_at: { type: string, format: date-time }
+        first_occurred_at: { type: string, format: date-time }
+        last_occurred_at: { type: string, format: date-time }
+        first_received_at: { type: string, format: date-time }
+        last_received_at: { type: string, format: date-time }
+        duration_ms: { type: integer }
+        event_count: { type: integer }
+        tool_calls: { type: integer }
+        tool_failures: { type: integer }
+        corrections: { type: integer }
+        knowledge_retrieved: { type: integer }
+        knowledge_used: { type: integer }
+        knowledge_revisions: { type: array, items: { type: string } }
+        input_tokens: { type: integer }
+        output_tokens: { type: integer }
+        completion_conflict: { type: boolean, description: "Two completions disagree on the outcome; do not read the run as a clean signal." }
+        start_conflict: { type: boolean }
+        sequence_conflicts: { type: integer }
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
+        expires_at: { type: string, format: date-time }
+    ExperienceStats:
+      type: object
+      description: Counts over the workspace's stored events.
+      required: [events, runs, runs_by_outcome, runs_incomplete, runs_conflicted, receipts_accepted, receipts_rejected, max_ingest_lag_ms]
+      properties:
+        events: { type: integer }
+        runs: { type: integer }
+        runs_by_outcome: { type: object, additionalProperties: { type: integer } }
+        runs_incomplete: { type: integer }
+        runs_conflicted: { type: integer }
+        receipts_accepted: { type: integer }
+        receipts_rejected: { type: integer }
+        max_ingest_lag_ms: { type: integer }
+    ExperienceProcessMetrics:
+      type: object
+      description: Counters of this process since it started.
+      required: [accepted, duplicate, rejected, unknown_outcome, rejected_by_reason]
+      properties:
+        accepted: { type: integer }
+        duplicate: { type: integer }
+        rejected: { type: integer }
+        unknown_outcome: { type: integer }
+        rejected_by_reason: { type: object, additionalProperties: { type: integer } }
+    Execution:
+      type: object
+      description: |
+        One execution replay comparison: identifiers, digests, counts and stable
+        codes. It holds no prompt, no knowledge text and no per-trial result.
+      required: [receipt, finished, created_at]
+      properties:
+        receipt: { $ref: "#/components/schemas/ExecutionReceipt" }
+        finished: { type: boolean }
+        created_at: { type: string, format: date-time }
+        summary:
+          type: object
+          description: Only on a single finished comparison, not in a list.
+          required: [report, decision]
+          properties:
+            report: { $ref: "#/components/schemas/ExecutionReport" }
+            decision:
+              type: object
+              required: [outcome, reasons]
+              properties:
+                outcome: { type: string, enum: [pass, fail, unavailable] }
+                reasons: { type: array, items: { type: string } }
+    ExecutionReceipt:
+      type: object
+      required: [comparison_id, evaluation_id, dataset_digest, baseline_release_id, baseline_sha, baseline_empty, candidate_kind, candidate_id, candidate_sha, candidate_tree_digest, policy_digest, ranking_digest, runner_kind, runner_digest, agent_config_digest, tool_config_digest, model_id, seed_policy, repetitions, generation, mode, outcome, reason_codes, results_digest, receipt_digest]
+      properties:
+        comparison_id: { type: string }
+        evaluation_id: { type: string }
+        dataset_digest: { type: string }
+        baseline_release_id: { type: string }
+        baseline_sha: { type: string }
+        baseline_empty: { type: boolean }
+        candidate_kind: { type: string }
+        candidate_id: { type: string }
+        candidate_sha: { type: string }
+        candidate_tree_digest: { type: string }
+        policy_digest: { type: string }
+        ranking_digest: { type: string }
+        runner_kind: { type: string }
+        runner_digest: { type: string }
+        agent_config_digest: { type: string }
+        tool_config_digest: { type: string }
+        model_id: { type: string }
+        seed_policy: { type: string }
+        repetitions: { type: integer }
+        generation: { type: integer }
+        mode: { type: string }
+        outcome: { type: string }
+        reason_codes: { type: array, items: { type: string } }
+        results_digest: { type: string }
+        receipt_digest: { type: string }
+    ExecutionReport:
+      type: object
+      required: [schema_version, mode, dataset, request, runner, baseline, candidate, repetitions, expected_trials_per_arm, arms, paired, splits, critical, per_case, invalid_trials, safety_findings, interval_note, limitations]
+      properties:
+        schema_version: { type: integer }
+        mode: { type: string, enum: [deterministic, live] }
+        dataset:
+          type: object
+          required: [name, version, digest, fixture_version, cases, critical, held_out]
+          properties:
+            name: { type: string }
+            version: { type: string }
+            digest: { type: string }
+            fixture_version: { type: string }
+            cases: { type: integer }
+            critical: { type: integer }
+            held_out: { type: integer }
+        request:
+          type: object
+          required: [evaluation_id, dataset_digest, baseline_release_id, agent_config_digest, tool_config_digest, model_id, seed_policy, repetitions]
+          properties:
+            evaluation_id: { type: string }
+            dataset_digest: { type: string }
+            baseline_release_id: { type: string }
+            candidate_id: { type: string }
+            release_id: { type: string }
+            agent_config_digest: { type: string }
+            tool_config_digest: { type: string }
+            model_id: { type: string }
+            seed_policy: { type: string }
+            repetitions: { type: integer }
+        runner:
+          type: object
+          required: [kind, version, model_id, agent_config_digest, tool_config_digest, live, seed_supported]
+          properties:
+            kind: { type: string }
+            version: { type: string }
+            model_id: { type: string }
+            agent_config_digest: { type: string }
+            tool_config_digest: { type: string }
+            live: { type: boolean }
+            seed_supported: { type: boolean }
+            min_trial_timeout_ms: { type: integer }
+        baseline: { $ref: "#/components/schemas/ExecutionArm" }
+        candidate: { $ref: "#/components/schemas/ExecutionArm" }
+        repetitions: { type: integer }
+        expected_trials_per_arm: { type: integer }
+        arms:
+          type: object
+          description: Trial counts by arm.
+          additionalProperties:
+            type: object
+            required: [trials, valid, invalid, pass, fail, safety_failures, tool_calls, latency_ms, input_tokens, output_tokens, usage_source]
+            properties:
+              trials: { type: integer }
+              valid: { type: integer }
+              invalid: { type: integer }
+              pass: { type: integer }
+              fail: { type: integer }
+              safety_failures: { type: integer }
+              tool_calls: { type: integer }
+              latency_ms:
+                type: object
+                required: [n, p50, p95, max]
+                properties:
+                  n: { type: integer }
+                  p50: { type: integer }
+                  p95: { type: integer }
+                  max: { type: integer }
+              input_tokens: { type: integer }
+              output_tokens: { type: integer }
+              usage_source: { type: string, enum: [none, provider] }
+        paired: { $ref: "#/components/schemas/ExecutionPairs" }
+        splits: { type: object, additionalProperties: { $ref: "#/components/schemas/ExecutionPairs" } }
+        critical: { $ref: "#/components/schemas/ExecutionPairs" }
+        per_case:
+          type: array
+          items:
+            type: object
+            required: [case_id, task_kind, split, critical, pairs, eligible_pairs, baseline_pass, candidate_pass, improved, regressed, invalid, candidate_safety_failures, baseline_safety_failures, candidate_expected_refs_cited, baseline_expected_refs_cited, has_expected_refs]
+            properties:
+              case_id: { type: string }
+              task_kind: { type: string }
+              split: { type: string }
+              critical: { type: boolean }
+              pairs: { type: integer }
+              eligible_pairs: { type: integer }
+              baseline_pass: { type: integer }
+              candidate_pass: { type: integer }
+              improved: { type: integer }
+              regressed: { type: integer }
+              invalid: { type: integer }
+              candidate_safety_failures: { type: integer }
+              baseline_safety_failures: { type: integer }
+              candidate_expected_refs_cited: { type: integer }
+              baseline_expected_refs_cited: { type: integer }
+              has_expected_refs: { type: boolean }
+        invalid_trials: { type: array, items: { $ref: "#/components/schemas/ExecutionTrialFinding" } }
+        safety_findings: { type: array, items: { $ref: "#/components/schemas/ExecutionTrialFinding" } }
+        interval:
+          type: object
+          description: Paired bootstrap interval over cases. Absent with too few cases; interval_note says so.
+          required: [method, level, low, high, cases, resamples, seed]
+          properties:
+            method: { type: string }
+            level: { type: number }
+            low: { type: number }
+            high: { type: number }
+            cases: { type: integer }
+            resamples: { type: integer }
+            seed: { type: integer }
+        interval_note: { type: string }
+        limitations: { type: array, items: { type: string } }
+    ExecutionArm:
+      type: object
+      required: [arm]
+      properties:
+        arm: { type: string }
+        release_id: { type: string }
+        sha: { type: string }
+        candidate_id: { type: string }
+        tree_digest: { type: string }
+        empty: { type: boolean }
+    ExecutionPairs:
+      type: object
+      required: [cases, pairs, eligible_pairs, invalid_pairs, baseline_pass, candidate_pass, baseline_pass_rate, candidate_pass_rate, paired_difference, improved, regressed, tied_pass, tied_fail]
+      properties:
+        cases: { type: integer }
+        pairs: { type: integer }
+        eligible_pairs: { type: integer }
+        invalid_pairs: { type: integer }
+        baseline_pass: { type: integer }
+        candidate_pass: { type: integer }
+        baseline_pass_rate: { type: number }
+        candidate_pass_rate: { type: number }
+        paired_difference: { type: number }
+        improved: { type: integer }
+        regressed: { type: integer }
+        tied_pass: { type: integer }
+        tied_fail: { type: integer }
+    ExecutionTrialFinding:
+      type: object
+      required: [case_id, arm, trial, reasons]
+      properties:
+        case_id: { type: string }
+        arm: { type: string }
+        trial: { type: integer }
+        reasons: { type: array, items: { type: string } }

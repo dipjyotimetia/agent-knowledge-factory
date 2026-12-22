@@ -59,8 +59,9 @@ type Item struct {
 type SearchRequest struct {
 	Query string `json:"query"`
 	// Type is concept, skill or data-access.
-	Type  string `json:"type,omitempty"`
-	Limit int    `json:"limit,omitempty"`
+	Type string `json:"type,omitempty"`
+	// Limit is 1 to 20. Zero means the default, 10. Anything else is refused.
+	Limit int `json:"limit,omitempty"`
 	// Domain restricts to one lifecycle domain.
 	Domain string `json:"domain,omitempty"`
 	// TaskKind is a ranking hint (answer, procedure, data-access). It never filters.

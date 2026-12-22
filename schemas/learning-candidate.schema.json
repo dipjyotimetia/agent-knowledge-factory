@@ -11,10 +11,55 @@
     "next_cursor": { "type": "string", "maxLength": 200 }
   },
   "$defs": {
-    "candidate": {
+    "candidate": { "$ref": "#/$defs/candidateFields", "unevaluatedProperties": false },
+    "detail": {
+      "description": "GET /v1/learning-candidates/{id} response: a candidate with the events behind it.",
+      "$ref": "#/$defs/candidateFields",
+      "required": ["signals"],
+      "unevaluatedProperties": false,
+      "properties": {
+        "signals": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["event_id", "run_id", "reason_code", "counted", "release", "occurred_at"],
+            "additionalProperties": false,
+            "properties": {
+              "event_id": { "type": "string", "format": "uuid" },
+              "run_id": { "type": "string" },
+              "reason_code": { "type": "string", "pattern": "^[a-z][a-z0-9_]{1,47}$" },
+              "counted": { "type": "boolean", "description": "False for a signal kept for the record but not counted towards the threshold." },
+              "release": { "type": "string" },
+              "occurred_at": { "type": "string", "format": "date-time" }
+            }
+          }
+        },
+        "extension": { "$ref": "procedure-candidate.schema.json", "description": "Only on a procedure-opportunity candidate." },
+        "drift": {
+          "type": "array",
+          "maxItems": 50,
+          "description": "Only on a drift candidate: the source changes behind it, as versions and digests, never content.",
+          "items": {
+            "type": "object",
+            "required": ["source_id", "location", "change_kind", "old_version", "new_version", "old_digest", "new_digest"],
+            "additionalProperties": false,
+            "properties": {
+              "source_id": { "type": "string" },
+              "location": { "type": "string" },
+              "change_kind": { "type": "string" },
+              "old_version": { "type": "string" },
+              "new_version": { "type": "string" },
+              "old_digest": { "type": "string" },
+              "new_digest": { "type": "string" },
+              "detail": { "type": "string" }
+            }
+          }
+        }
+      }
+    },
+    "candidateFields": {
       "type": "object",
       "required": ["id", "detector_version", "kind", "signature", "family", "scope", "failure_class", "entity", "observed_release", "window_start", "first_seen", "last_seen", "distinct_run_count", "distinct_actor_count", "correction_run_count", "signal_count", "severity", "score", "status", "reason_codes", "created_at", "updated_at"],
-      "additionalProperties": false,
       "properties": {
         "id": { "type": "string", "format": "uuid" },
         "detector_version": { "type": "integer", "minimum": 1 },

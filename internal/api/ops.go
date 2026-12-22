@@ -148,9 +148,8 @@ func (s *Server) showGap(w http.ResponseWriter, r *http.Request) {
 const maxDecisionBody = 16 << 10
 
 func (s *Server) decideGap(w http.ResponseWriter, r *http.Request) {
-	principal, ok := auth.FromContext(r.Context())
+	principal, ok := s.principal(w, r)
 	if !ok {
-		writeError(w, http.StatusUnauthorized, "authentication required")
 		return
 	}
 	if principal.Role != auth.RoleReviewer && principal.Role != auth.RoleCurator {
@@ -165,8 +164,7 @@ func (s *Server) decideGap(w http.ResponseWriter, r *http.Request) {
 		Action string `json:"action"`
 		Reason string `json:"reason"`
 	}
-	if err := decodeJSON(w, r, maxDecisionBody, &body); err != nil {
-		writeError(w, http.StatusBadRequest, "json rejected")
+	if !decodeStrictBody(w, r, &body, maxDecisionBody, "decision") {
 		return
 	}
 	// The decision is attributed to the authenticated principal. The reason
@@ -241,58 +239,77 @@ func (s *Server) decideGap(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]string{"status": "signaled"})
 }
 
-func (s *Server) listProposals(w http.ResponseWriter, r *http.Request) {
-	principal, ok := auth.FromContext(r.Context())
+// reviewAccess authenticates a curator or reviewer for the review routes,
+// which answer 503 until a database is configured.
+func (s *Server) reviewAccess(w http.ResponseWriter, r *http.Request) (auth.Principal, *reviewview.Reader, bool) {
+	principal, ok := s.principal(w, r)
 	if !ok {
-		writeError(w, http.StatusUnauthorized, "authentication required")
-		return
+		return auth.Principal{}, nil, false
 	}
 	if principal.Role != auth.RoleCurator && principal.Role != auth.RoleReviewer {
 		writeError(w, http.StatusForbidden, "forbidden")
-		return
+		return auth.Principal{}, nil, false
 	}
-	reader := s.reviewReader()
-	if reader == nil {
+	if s.db == nil {
 		writeError(w, http.StatusServiceUnavailable, "database is not configured")
+		return auth.Principal{}, nil, false
+	}
+	return principal, &reviewview.Reader{DB: s.db}, true
+}
+
+func (s *Server) listProposals(w http.ResponseWriter, r *http.Request) {
+	principal, reader, ok := s.reviewAccess(w, r)
+	if !ok {
 		return
 	}
-	rows, err := reader.Proposals(r.Context(), principal.WorkspaceID)
-	if writeCancelled(w, err) {
-		return
-	}
-	if err != nil {
-		s.logError(r, "list proposals", err)
-		writeError(w, http.StatusInternalServerError, "internal error")
-		return
-	}
-	writeJSON(w, http.StatusOK, map[string]any{"results": rows})
+	listReview(s, w, r, "proposals", principal.WorkspaceID, reader.Proposals)
 }
 
 func (s *Server) listEvaluations(w http.ResponseWriter, r *http.Request) {
-	principal, ok := auth.FromContext(r.Context())
+	principal, reader, ok := s.reviewAccess(w, r)
 	if !ok {
-		writeError(w, http.StatusUnauthorized, "authentication required")
 		return
 	}
-	if principal.Role != auth.RoleCurator && principal.Role != auth.RoleReviewer {
-		writeError(w, http.StatusForbidden, "forbidden")
+	listReview(s, w, r, "evaluations", principal.WorkspaceID, reader.Evaluations)
+}
+
+// listReview answers one page of a review list under key.
+func listReview[T any](s *Server, w http.ResponseWriter, r *http.Request, key, workspace string,
+	load func(context.Context, string, experience.Cursor, int) ([]T, experience.Cursor, error)) {
+	after, cursorErr := uuidCursor(r.URL.Query().Get("cursor"))
+	limit, limitErr := strconv.Atoi(defaultString(r.URL.Query().Get("limit"), strconv.Itoa(reviewview.DefaultPage)))
+	if cursorErr != nil || limitErr != nil || limit < 1 || limit > reviewview.MaxPage {
+		writeCoded(w, http.StatusBadRequest, "invalid_request", "a cursor or limit is invalid")
 		return
 	}
-	reader := s.reviewReader()
-	if reader == nil {
-		writeError(w, http.StatusServiceUnavailable, "database is not configured")
-		return
-	}
-	rows, err := reader.Evaluations(r.Context(), principal.WorkspaceID)
+	rows, next, err := load(r.Context(), workspace, after, limit)
 	if writeCancelled(w, err) {
 		return
 	}
 	if err != nil {
-		s.logError(r, "list evaluations", err)
+		s.logError(r, "list "+key, err)
 		writeError(w, http.StatusInternalServerError, "internal error")
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"results": rows})
+	body := map[string]any{key: rows}
+	if !next.IsZero() {
+		body["next_cursor"] = next.String()
+	}
+	writeJSON(w, http.StatusOK, body)
+}
+
+// uuidCursor decodes the cursor of a list ordered by (time, UUID). A cursor
+// that names no UUID is the caller's mistake: it is refused here with 400, not
+// by the database, whose error would read as an outage.
+func uuidCursor(raw string) (experience.Cursor, error) {
+	after, err := experience.ParseCursor(raw)
+	if err != nil || after.IsZero() {
+		return after, err
+	}
+	if parsed, err := uuid.Parse(after.ID); err != nil || parsed.String() != after.ID {
+		return experience.Cursor{}, reviewview.ErrInvalidCursor
+	}
+	return after, nil
 }
 
 func (s *Server) writeReleaseError(w http.ResponseWriter, r *http.Request, err error) {
@@ -306,11 +323,4 @@ func (s *Server) writeReleaseError(w http.ResponseWriter, r *http.Request, err e
 		s.logError(r, "release enqueue", err)
 		writeError(w, http.StatusBadGateway, "release enqueue failed")
 	}
-}
-
-func (s *Server) reviewReader() *reviewview.Reader {
-	if s.db == nil {
-		return nil
-	}
-	return &reviewview.Reader{DB: s.db}
 }

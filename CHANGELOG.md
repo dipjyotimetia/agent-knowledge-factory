@@ -81,6 +81,13 @@ Read **Changed** before upgrading a pre-release installation: several changes re
 
 ### Changed
 
+- HTTP API (breaking):
+  - `POST /v1/gaps/{id}/approval` is now `POST /v1/gaps/{id}/decision`: it also takes a rejection.
+  - `GET /v1/proposals` and `GET /v1/evaluations` page with `cursor` and `limit` (1 to 100, default 50), return their rows as `proposals` and `evaluations` (was `results`), and add `created_at`. `GET /v1/evaluations/executions` returns `executions` (was `items`).
+  - `limit` outside 1 to 20 on `GET /v1/search` is 400 `invalid_request`. It was clamped.
+  - `allowed` in an `invalid_report` error is an array (was a comma-separated string), and `akf.Error` carries it as `Allowed`.
+  - `workspace_id` that does not match the credential is refused on every bearer route. The workspace, review, proposal, evaluation and decision routes ignored it.
+- `schemas/openapi.yaml` declares every answer field, filter value, bound and status; operation ids are a verb and a noun. The HTTP, Go SDK and showcase tests check each exchange against it (`internal/testutil/apicontract`).
 - `RankingVersion` is `kf34-sections-v3`: context assembly follows skill and data-access links more precisely, below. Receipts bound to the earlier version no longer apply.
 - `kfactory validate` and the release gate refuse a skill whose reference link (`[a][b]`, `[b]: ../../x.md`) or `<../../x.md>` target escapes the skill directory. Only plain inline links were checked before.
 - The release gate reads evidence from the source versions that sync and investigations stored, and contacts no provider ([ADR 0030](docs/adr/0030-stored-evidence-and-withheld-changes.md)). Moving a pin no longer invalidates pages that cite the old commit. A source has to be synced before a page that cites it can be released; `kfactory index --run` syncs first.
@@ -139,7 +146,7 @@ Read **Changed** before upgrading a pre-release installation: several changes re
 - Release gate: the evaluator digest moves to `retrieval-v4`, so receipts scored under the earlier golden-case rules are not reused and the next release is evaluated again.
 - An investigation step that exhausts its retries on a database, forge, source or provider failure, a timeout, an exhausted step budget or a permission/credential problem now ends the attempt `failed` with result `activity-failed-transient` and returns the gap to `triaged`, so the drain's bounded retry offers it again. Only deterministic verdicts (validation, identity, workspace, a forge refusal of the request) fail the gap. Reconciliation of a workflow that closed without recording its end, and stranded attempts under an older policy, end the same way. A forge 401 is treated as a permission problem.
 - Pinned evidence is decided per source with `source_access_allowed` before it is fetched. A denied or non-shareable source is not fetched or stored; an incomplete, oversize, NUL-bearing, secret-bearing or conflicting document, or one whose object is denied, is skipped instead of failing the attempt. Evidence revoked after it was stored is left out on read.
-- A reviewer's rejection through `POST /v1/gaps/{id}/approval` is persisted in the request, before the API answers, as `proposal-decline-requested` with the reviewer's actor id, role, request id and a reason bounded to 1000 bytes (refused on a secret match, personal data masked). The workflow is only woken. `proposal-declined` and the gap's move to `rejected` carry the same actor. An attempt whose pull request is pending can still be rejected; a merged proposal answers 409 and a gap with nothing in review 404. `merge_sha` is documented as ignored.
+- A reviewer's rejection through `POST /v1/gaps/{id}/decision` is persisted in the request, before the API answers, as `proposal-decline-requested` with the reviewer's actor id, role, request id and a reason bounded to 1000 bytes (refused on a secret match, personal data masked). The workflow is only woken. `proposal-declined` and the gap's move to `rejected` carry the same actor. An attempt whose pull request is pending can still be rejected; a merged proposal answers 409 and a gap with nothing in review 404. `merge_sha` is documented as ignored.
 - The model adapter passes on `Retry-After`; the curator waits at least that long (capped by the attempt's wall deadline, after which the step ends as unavailable), with a longer default backoff (2s, 4s, 8s) and three retries. A 200 with an unreadable body is retried as an outage instead of a permanent provider refusal.
 - The prepare step compares the default branch head with the attempt's pinned release before the curator runs; when the branch has moved past it the attempt ends `stale-base` and a new attempt waits for the next release, so no evidence or model budget is spent.
 - The open step uses the long (15 minute) activity timeout, as it runs a full release-gate evaluation.
@@ -205,7 +212,7 @@ Read **Changed** before upgrading a pre-release installation: several changes re
 - Compatibility with databases, configurations, clients and workflow executions from earlier builds; nothing had been installed. Recreate a database made from an earlier `main`:
   - Migrations `009`, `010`, `012` and `013` are folded into the baseline `001` to `008`. The resulting schema is the same.
   - `sources[].id` is required, and a pinned GitHub source needs `pin_sha`.
-  - `POST /v1/gaps/{id}/approval` no longer accepts `merge_sha`, and refuses unknown fields and trailing data.
+  - `POST /v1/gaps/{id}/decision` no longer accepts `merge_sha`, and refuses unknown fields and trailing data.
   - `kfactory knowledge lifecycle` reports `lifecycle_incomplete` (was `legacy_incomplete`), and items no longer carry `legacy`: use `complete`.
   - The release and curation policy digests cover every source, curation, data-access and lifecycle field whether or not it is set.
   - The curator cost metric counts token usage from recorded budgets only.
@@ -218,6 +225,7 @@ Read **Changed** before upgrading a pre-release installation: several changes re
 
 ### Fixed
 
+- HTTP API: a gap's `report.workspace_id` was empty on reads, and a report's answer lacked `created_at` and `updated_at`. A cursor whose time or row id the database refuses answered 500 or 503; it is 400. An oversized decision body answered 400; it is 413. A hit without warnings or sources returned `null`; it returns `[]`.
 - The conflict scan failed on any release with a data-access contract page, so that workspace recorded no claim conflict.
 - `knowledge_context` reports the open conflict of an item it reached through a link (`conflicting`, `open-conflict:<uri>`). It said `ok` before.
 - A followed skill or data-access link brings the section its fragment names, and links shown in code are not followed.
@@ -240,7 +248,7 @@ Read **Changed** before upgrading a pre-release installation: several changes re
 - A gap left `published` because its merged fix proved nothing at its own promotion is checked again at every later promotion whose head still contains the merge, so a later release that does fix it verifies it.
 - Execution proof for a gap now reads the release's active publication receipt, as reconciliation does, instead of the receipt that first installed the release.
 - `akf_publication_operations_total` labels an operation that ends superseded (release already current, PR closed, revised PR validated) `result="superseded"` instead of `promoted`.
-- A merge signal without a delivery id (`POST /v1/gaps/{id}/approval` with `action: merged`) is single-flight per proposal: repeated calls return the proposal's queued publication operation instead of queueing one validation each.
+- A merge signal without a delivery id (`POST /v1/gaps/{id}/decision` with `action: merged`) is single-flight per proposal: repeated calls return the proposal's queued publication operation instead of queueing one validation each.
 - `index.NewFixture`, which writes the published pointer without the hold and generation checks, now panics outside a test binary.
 - `suggested_edit` is persisted with the gap (`gap_reports.suggested_edit`), so the curator sees it and an idempotent replay returns it; it is secret-scanned like the other report fields and counted by erasure.
 - `query_logs` is append-only: the runtime role no longer holds UPDATE and the `query_logs_guard` trigger refuses UPDATE for every role.

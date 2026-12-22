@@ -86,7 +86,7 @@ rollback, resume, quarantine) is in the [rollback and recovery runbook](rollback
   the disable and closes the rejection under the attempt's own policy (it needs
   no free running slot and is allowed after a configuration change); or
   disable auto-merge on the PR by hand. A rejection through
-  `POST /v1/gaps/{id}/approval` is persisted in that request, before the API
+  `POST /v1/gaps/{id}/decision` is persisted in that request, before the API
   answers: the audit log records `proposal-decline-requested` with the
   reviewer's actor id, role, request id and reason (at most 1000 bytes; a
   reason that matches a secret pattern is refused, personal data is masked).

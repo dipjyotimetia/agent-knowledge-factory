@@ -2,7 +2,6 @@ package index
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"slices"
 	"strconv"
@@ -517,9 +516,11 @@ func (s *Service) fillHit(h *SectionHit, warnings, meta []byte, reviewed *time.T
 	if reviewed != nil {
 		h.LastReviewed = reviewed.UTC().Format(time.RFC3339)
 	}
-	if err := json.Unmarshal(warnings, &h.Warnings); err != nil {
+	stored, err := storedWarnings(warnings)
+	if err != nil {
 		return false
 	}
+	h.Warnings = stored
 	h.Sources = sourceRefs(meta)
 	h.Aliases = metaAliases(meta)
 	if h.Stale {

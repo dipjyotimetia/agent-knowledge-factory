@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/api"
+	"github.com/dipjyotimetia/agent-knowledge-factory/internal/testutil/apicontract"
 )
 
 // 37-G: a control API built without an authenticator serves no protected route.
@@ -18,10 +19,10 @@ func Test37G_AuthlessControlAPIDeniesEveryProtectedRoute(t *testing.T) {
 	srv := api.New(api.Deps{
 		Ready: readyFunc(func(context.Context) error { return nil }),
 	})
-	h := srv.Handler()
+	h := apicontract.Wrap(t, srv.Handler())
 	routes := []struct{ method, path string }{
 		{"GET", "/v1/workspace"}, {"GET", "/v1/search?q=x"}, {"GET", "/v1/knowledge?uri=kb://a/b"}, {"POST", "/v1/context"},
-		{"GET", "/v1/gaps"}, {"POST", "/v1/gaps"}, {"GET", "/v1/gaps/x"}, {"POST", "/v1/gaps/x/approval"}, {"GET", "/v1/proposals"},
+		{"GET", "/v1/gaps"}, {"POST", "/v1/gaps"}, {"GET", "/v1/gaps/x"}, {"POST", "/v1/gaps/x/decision"}, {"GET", "/v1/proposals"},
 		{"GET", "/v1/evaluations"}, {"GET", "/v1/review"}, {"POST", "/v1/experience/events"}, {"GET", "/v1/experience/runs"},
 		{"GET", "/v1/experience/runs/r"}, {"GET", "/v1/experience/stats"}, {"POST", "/v1/feedback"}, {"GET", "/v1/feedback"},
 		{"GET", "/v1/feedback/x"}, {"POST", "/v1/feedback/x/classification"}, {"POST", "/v1/feedback/x/dismissal"},
@@ -56,7 +57,7 @@ func Test37E_ReadyzReportsMCPStatus(t *testing.T) {
 	})
 	read := func() map[string]string {
 		rec := httptest.NewRecorder()
-		srv.Handler().ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/readyz", nil))
+		apicontract.Wrap(t, srv.Handler()).ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/readyz", nil))
 		var body map[string]string
 		if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
 			t.Fatal(err)

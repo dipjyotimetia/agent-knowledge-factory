@@ -3,11 +3,14 @@ package reviewview_test
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"maps"
 	"os"
 	"slices"
 	"testing"
+	"time"
 
+	"github.com/dipjyotimetia/agent-knowledge-factory/internal/experience"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/reviewview"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/storage/postgres"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/testutil"
@@ -25,14 +28,14 @@ func TestReaderListsEmptyWorkspace(t *testing.T) {
 		t.Fatal(err)
 	}
 	reader := reviewview.Reader{DB: app}
-	proposals, err := reader.Proposals(ctx, id)
+	proposals, _, err := reader.Proposals(ctx, id, experience.Cursor{}, 50)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if len(proposals) != 0 {
 		t.Fatalf("proposals = %d", len(proposals))
 	}
-	evals, err := reader.Evaluations(ctx, id)
+	evals, _, err := reader.Evaluations(ctx, id, experience.Cursor{}, 50)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -66,13 +69,13 @@ func TestReaderFiltersByWorkspaceWithoutRLS(t *testing.T) {
 		t.Fatal(err)
 	}
 	reader := reviewview.Reader{DB: admin}
-	if rows, err := reader.Proposals(ctx, mine); err != nil || len(rows) != 0 {
+	if rows, _, err := reader.Proposals(ctx, mine, experience.Cursor{}, 50); err != nil || len(rows) != 0 {
 		t.Fatalf("proposals of another workspace: %d %v", len(rows), err)
 	}
-	if rows, err := reader.Evaluations(ctx, mine); err != nil || len(rows) != 0 {
+	if rows, _, err := reader.Evaluations(ctx, mine, experience.Cursor{}, 50); err != nil || len(rows) != 0 {
 		t.Fatalf("evaluations of another workspace: %d %v", len(rows), err)
 	}
-	if rows, err := reader.Proposals(ctx, other); err != nil || len(rows) != 1 {
+	if rows, _, err := reader.Proposals(ctx, other, experience.Cursor{}, 50); err != nil || len(rows) != 1 {
 		t.Fatalf("own proposals: %d %v", len(rows), err)
 	}
 }
@@ -96,7 +99,7 @@ func TestProposalSummaryKeysMatchSchema(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	rows, err := reviewview.Reader{DB: app}.Proposals(ctx, id)
+	rows, _, err := reviewview.Reader{DB: app}.Proposals(ctx, id, experience.Cursor{}, 50)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -114,7 +117,7 @@ func TestProposalSummaryKeysMatchSchema(t *testing.T) {
 	if got["git_pr_url"] != prURL {
 		t.Fatalf("git_pr_url = %v in %s", got["git_pr_url"], raw)
 	}
-	want := []string{"approval_status", "decision", "git_pr_url", "id"}
+	want := []string{"approval_status", "created_at", "decision", "git_pr_url", "id"}
 	if keys := slices.Sorted(maps.Keys(got)); !slices.Equal(keys, want) {
 		t.Fatalf("summary keys = %v, want %v (row %s)", keys, want, raw)
 	}
@@ -144,4 +147,77 @@ func proposalSchemaProperties(t *testing.T) map[string]bool {
 		out[key] = true
 	}
 	return out
+}
+
+// Pages of proposals and evaluations cover every row once, newest first, even
+// when many rows share one timestamp.
+func TestReaderPages(t *testing.T) {
+	admin, app := testutil.OpenMigrated(t)
+	ctx := t.Context()
+	id := "rv-" + uuid.NewString()[:8]
+	if err := admin.CreateWorkspace(ctx, postgres.Workspace{ID: id, DisplayName: id, KnowledgeRepo: "example/knowledge", KnowledgeRoot: "knowledge"}); err != nil {
+		t.Fatal(err)
+	}
+	const rows = 7
+	err := admin.WithWorkspace(ctx, id, func(ctx context.Context, tx pgx.Tx) error {
+		for range rows {
+			if _, err := tx.Exec(ctx, `INSERT INTO proposals(id,workspace_id,gap_ids,risk_level,approval_status,decision)
+				VALUES (gen_random_uuid(),$1,'{}','low','draft','update')`, id); err != nil {
+				return err
+			}
+			if _, err := tx.Exec(ctx, `INSERT INTO evaluation_runs(id,workspace_id,phase,knowledge_sha,passed,failed,critical_regressions,results)
+				VALUES (gen_random_uuid(),$1,'before','abc',1,0,0,'{}')`, id); err != nil {
+				return err
+			}
+			// Receipts with neither an operation nor a proposal share the
+			// empty id.
+			if _, err := tx.Exec(ctx, `INSERT INTO publication_receipts(workspace_id,candidate_id,lease_token,baseline_sha,generation,git_sha,
+				tree_digest,policy_digest,dataset_digest,evaluator_digest,outcome,reason,results)
+				VALUES($1,gen_random_uuid(),1,'',0,'abc','t','p','d','e','passed','ok','[]')`, id); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	reader := reviewview.Reader{DB: app}
+	seen := map[string]bool{}
+	for after, pages := (experience.Cursor{}), 0; ; pages++ {
+		got, next, err := reader.Proposals(ctx, id, after, 3)
+		if err != nil || len(got) > 3 || pages > rows {
+			t.Fatalf("page %d: %d rows, %v", pages, len(got), err)
+		}
+		for _, p := range got {
+			seen[p.ID] = true
+		}
+		if next.IsZero() {
+			break
+		}
+		after = next
+	}
+	if len(seen) != rows {
+		t.Fatalf("proposal pages returned %d of %d rows", len(seen), rows)
+	}
+	keys := map[string]bool{}
+	for after, pages := (experience.Cursor{}), 0; ; pages++ {
+		got, next, err := reader.Evaluations(ctx, id, after, 4)
+		if err != nil || len(got) > 4 || pages > 2*rows {
+			t.Fatalf("page %d: %d rows, %v", pages, len(got), err)
+		}
+		for _, e := range got {
+			keys[e.PageKey] = true
+		}
+		if next.IsZero() {
+			break
+		}
+		after = next
+	}
+	if len(keys) != 2*rows {
+		t.Fatalf("evaluation pages returned %d of %d rows", len(keys), 2*rows)
+	}
+	if _, _, err := reader.Proposals(ctx, id, experience.Cursor{At: time.Now(), ID: "nonsense"}, 3); !errors.Is(err, reviewview.ErrInvalidCursor) {
+		t.Fatalf("malformed cursor: %v", err)
+	}
 }

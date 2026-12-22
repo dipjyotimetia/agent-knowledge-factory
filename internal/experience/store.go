@@ -10,6 +10,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/audit"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/storage/postgres"
@@ -565,14 +566,19 @@ func (c Cursor) String() string {
 	return strconv.FormatInt(c.At.UnixMicro(), 10) + "." + c.ID
 }
 
-// ParseCursor decodes Cursor.String output.
+// maxCursorMicro is the end of the year 9999. PostgreSQL refuses a time far
+// outside that range, which would answer a bad cursor as a store failure.
+const maxCursorMicro = 253402300799999999
+
+// ParseCursor decodes Cursor.String output. It refuses anything PostgreSQL
+// could not take as a time and a text value.
 func ParseCursor(s string) (Cursor, error) {
 	if s == "" {
 		return Cursor{}, nil
 	}
 	micro, id, ok := strings.Cut(s, ".")
 	n, err := strconv.ParseInt(micro, 10, 64)
-	if !ok || err != nil || id == "" || len(id) > 128 {
+	if !ok || err != nil || n < 0 || n > maxCursorMicro || id == "" || len(id) > 128 || !utf8.ValidString(id) || strings.ContainsRune(id, 0) {
 		return Cursor{}, ErrBatchInvalid
 	}
 	return Cursor{At: time.UnixMicro(n).UTC(), ID: id}, nil

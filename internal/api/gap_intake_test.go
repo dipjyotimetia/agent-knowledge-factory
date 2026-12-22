@@ -16,6 +16,7 @@ import (
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/gaps"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/storage/postgres"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/testutil"
+	"github.com/dipjyotimetia/agent-knowledge-factory/internal/testutil/apicontract"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/traces"
 	"github.com/google/uuid"
 )
@@ -41,7 +42,7 @@ func Test24HTTPTraceIntakeUsesBearerActor(t *testing.T) {
 		Authn:      az,
 		GapIntake:  gaps.NewService(app),
 	})
-	handler := srv.Handler()
+	handler := apicontract.Wrap(t, srv.Handler())
 	ref, err := (traces.Store{DB: app}).Import(ctx, auth.Principal{WorkspaceID: ws, ActorID: "operator", Role: auth.RoleCurator},
 		"run", "owner", []byte(`[{"gen_ai.human":"fixture"}]`))
 	if err != nil {

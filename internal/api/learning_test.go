@@ -20,6 +20,7 @@ import (
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/learning/learningtest"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/storage/postgres"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/testutil"
+	"github.com/dipjyotimetia/agent-knowledge-factory/internal/testutil/apicontract"
 	"github.com/google/uuid"
 	"github.com/santhosh-tekuri/jsonschema/v6"
 )
@@ -84,7 +85,7 @@ func newLearnRig(t *testing.T, enabled bool, scenarios ...string) learnRig {
 		Authn:      az,
 		Learning:   svc,
 	})
-	return learnRig{ws: ws, handler: srv.Handler(), svc: svc}
+	return learnRig{ws: ws, handler: apicontract.Wrap(t, srv.Handler()), svc: svc}
 }
 
 func (r learnRig) get(path, token string) *httptest.ResponseRecorder {

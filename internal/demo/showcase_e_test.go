@@ -26,6 +26,7 @@ import (
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/learning/learningtest"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/publish"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/storage/postgres"
+	"github.com/dipjyotimetia/agent-knowledge-factory/internal/testutil/apicontract"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/workflows"
 	"github.com/dipjyotimetia/agent-knowledge-factory/sdk/go/akf"
 	"github.com/golang-jwt/jwt/v5"
@@ -48,7 +49,7 @@ func (r *showRig) rest1(method, path, token, body string) (int, string) {
 		req.Header.Set("Content-Type", "application/json")
 	}
 	rec := httptest.NewRecorder()
-	r.rest.Handler().ServeHTTP(rec, req)
+	apicontract.Wrap(r.t, r.rest.Handler()).ServeHTTP(rec, req)
 	return rec.Code, rec.Body.String()
 }
 

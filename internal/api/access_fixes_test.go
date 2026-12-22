@@ -11,6 +11,7 @@ import (
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/auth"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/config"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/sources"
+	"github.com/dipjyotimetia/agent-knowledge-factory/internal/testutil/apicontract"
 	"github.com/jackc/pgx/v5"
 )
 
@@ -33,7 +34,7 @@ func TestReviewAndEvaluationsRefuseAgents(t *testing.T) {
 			req := httptest.NewRequest(http.MethodGet, path, nil)
 			req.Header.Set("Authorization", "Bearer "+token)
 			rec := httptest.NewRecorder()
-			srv.Handler().ServeHTTP(rec, req)
+			apicontract.Wrap(t, srv.Handler()).ServeHTTP(rec, req)
 			if rec.Code != want {
 				t.Errorf("%s with %s: status %d, want %d", path, strings.SplitN(token, "-", 2)[0], rec.Code, want)
 			}
@@ -59,7 +60,7 @@ func TestSourceWebhookRefusesAnotherWorkspaceBeforeTheDatabase(t *testing.T) {
 	req.Header.Set("X-AKF-Timestamp", "1")
 	req.Header.Set("X-AKF-Signature-256", "sha256=00")
 	rec := httptest.NewRecorder()
-	srv.Handler().ServeHTTP(rec, req)
+	apicontract.Wrap(t, srv.Handler()).ServeHTTP(rec, req)
 	if rec.Code != http.StatusUnauthorized {
 		t.Fatalf("status %d body %s", rec.Code, rec.Body)
 	}
