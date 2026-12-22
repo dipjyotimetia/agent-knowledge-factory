@@ -53,10 +53,11 @@ var Kinds = []string{KindLinksTo, KindImplements, KindReads, KindSupersedes, Kin
 func ValidKind(k string) bool { return slices.Contains(Kinds, k) }
 
 // MaxFragmentsPerTarget bounds the distinct sections of one target that the
-// links of one item name with a fragment. Context assembly takes at most two
-// sections of an item, so a third could never enter a bundle, and a table of
+// links of one section of an item name with a fragment. Context assembly takes
+// at most two sections of an item, so a third could never enter a bundle, and a table of
 // contents that names every heading of a page would otherwise spend the
-// item's edges on one page. Further fragments to that page write no edge.
+// item's edges on one page. Further fragments to that page from the same
+// section write no edge.
 const MaxFragmentsPerTarget = 2
 
 // MaxEdgesPerItem bounds the edges one item writes. Extra edges are dropped
@@ -123,6 +124,7 @@ type node struct {
 	body          string
 	links         []okf.LinkSpan
 	supersedes    []string // URIs this item replaces
+	successor     string   // URI of the item that replaces this one, or ""
 	claim         claims.Item
 }
 
@@ -181,6 +183,7 @@ func Derive(bundle *okf.Bundle, loaded []*skills.Skill, opt Options) Graph {
 		uri := prefix + "/" + c.ID
 		if next := resolve(c.SupersededBy); next != "" && next != uri {
 			byURI[next].supersedes = append(byURI[next].supersedes, uri)
+			byURI[uri].successor = next
 		}
 		for _, ref := range lifecycle.FromConcept(c, uri).Supersedes {
 			if old := resolve(ref); old != "" && old != uri {
@@ -201,7 +204,7 @@ func Derive(bundle *okf.Bundle, loaded []*skills.Skill, opt Options) Graph {
 	}
 	g := Graph{Edges: map[string][]Edge{}, Dropped: map[string]int{}, Unresolved: map[string]int{}}
 	for _, n := range nodes {
-		edges, unresolved := linkEdges(n, prefix, byURI, opt.SectionBytes)
+		edges, repeats, unresolved := linkEdges(n, prefix, byURI, opt.SectionBytes)
 		if unresolved > 0 {
 			g.Unresolved[n.uri] = unresolved
 		}
@@ -216,6 +219,7 @@ func Derive(bundle *okf.Bundle, loaded []*skills.Skill, opt Options) Graph {
 				edges = append(edges, Edge{Kind: KindSharesEntity, Target: n.uri, KeyDigest: k})
 			}
 		}
+		edges = append(edges, repeats...)
 		if len(edges) > MaxEdgesPerItem {
 			g.Dropped[n.uri] = len(edges) - MaxEdgesPerItem
 			edges = edges[:MaxEdgesPerItem]
@@ -230,58 +234,92 @@ func Derive(bundle *okf.Bundle, loaded []*skills.Skill, opt Options) Graph {
 	return g
 }
 
-// linkEdges are the link edges of n, in the order the links appear, one per
-// (kind, target, target section): two links to different sections of one page
-// are two edges (up to MaxFragmentsPerTarget per target), two links to the
-// same place are one. It also counts the links whose fragment names no
-// heading of their target. A link that is a URL, leaves the bundle, points at a path
-// that is not an item, or points at n itself writes no edge.
-func linkEdges(n *node, prefix string, byURI map[string]*node, sectionBytes int) ([]Edge, int) {
+// linkEdges are the link edges of n. The first result has one edge per (kind,
+// target, target section), in the order the links appear: two links to
+// different sections of one page are two edges (up to MaxFragmentsPerTarget
+// per target), two links to the same place are one. repeats are the links
+// another section of n makes to a place already linked, or to a further
+// section of a page, one per section and place. They say which text makes the
+// link, which is what expansion ranks by, and come after every other edge of
+// the item so that they are the first dropped at MaxEdgesPerItem.
+//
+// A link to an item that names its replacement (superseded_by) is a link to
+// the replacement: the old item is never served, and the reference is as much
+// in Git as the link. unresolved counts the links whose fragment names no
+// heading of their target. A link that is a URL, leaves the bundle, points at
+// a path that is not an item, or points at n itself writes no edge.
+func linkEdges(n *node, prefix string, byURI map[string]*node, sectionBytes int) (edges, repeats []Edge, unresolved int) {
 	if len(n.links) == 0 {
-		return nil, 0
+		return nil, nil, 0
 	}
 	secs := sections.Split(n.body, sectionBytes)
 	targetSecs := map[string][]sections.Section{}
-	seen := map[string]bool{}
-	fragments := map[string]int{} // kind and target -> distinct sections named
-	unresolved := 0
-	var out []Edge
+	seen := map[Edge]bool{}
+	fragments := map[Edge]int{} // the link without its target section -> distinct sections named
 	for _, l := range n.links {
 		if l.Kind != "bundle" {
 			continue
 		}
-		target := itemURI(prefix, l.Target)
-		to, ok := byURI[target]
-		if !ok || target == n.uri {
+		to := current(byURI[itemURI(prefix, l.Target)], byURI)
+		if to == nil || to == n {
 			continue
 		}
-		kind := classify(n.itemType, to.itemType)
+		link := Edge{Kind: classify(n.itemType, to.itemType), Target: to.uri, SectionID: sectionAt(secs, l.Start)}
 		pointed := ""
-		if _, frag, has := strings.Cut(l.Raw, "#"); has && frag != "" {
-			ts, ok := targetSecs[target]
+		if _, frag := sections.LinkPath(l.Raw); frag != "" {
+			ts, ok := targetSecs[to.uri]
 			if !ok {
 				ts = sections.Split(to.body, sectionBytes)
-				targetSecs[target] = ts
+				targetSecs[to.uri] = ts
 			}
 			var found bool
 			if pointed, found = sections.Anchor(to.body, ts, frag); !found {
 				unresolved++
 			}
 		}
-		key := kind + "\n" + target + "\n" + pointed
-		if seen[key] {
+		// place is the link from anywhere in n; edge is the link from this
+		// section.
+		place := Edge{Kind: link.Kind, Target: link.Target, TargetSection: pointed}
+		edge := link
+		edge.TargetSection = pointed
+		if seen[edge] {
+			continue
+		}
+		anywhere := Edge{Kind: link.Kind, Target: link.Target}
+		if !seen[place] && (pointed == "" || fragments[anywhere] < MaxFragmentsPerTarget) {
+			edges = append(edges, edge)
+		} else if pointed == "" || fragments[link] < MaxFragmentsPerTarget {
+			repeats = append(repeats, edge)
+		} else {
 			continue
 		}
 		if pointed != "" {
-			if fragments[kind+"\n"+target] >= MaxFragmentsPerTarget {
-				continue
+			if !seen[place] {
+				fragments[anywhere]++
 			}
-			fragments[kind+"\n"+target]++
+			fragments[link]++
 		}
-		seen[key] = true
-		out = append(out, Edge{Kind: kind, Target: target, SectionID: sectionAt(secs, l.Start), TargetSection: pointed})
+		seen[place], seen[edge] = true, true
 	}
-	return out, unresolved
+	return edges, repeats, unresolved
+}
+
+// current is the item that stands for n today: n, or the end of its chain of
+// replacements. A chain that loops has no current item, and n is returned.
+func current(n *node, byURI map[string]*node) *node {
+	if n == nil {
+		return nil
+	}
+	seen := map[string]bool{}
+	at := n
+	for at.successor != "" {
+		if seen[at.uri] {
+			return n
+		}
+		seen[at.uri] = true
+		at = byURI[at.successor]
+	}
+	return at
 }
 
 // itemURI maps a bundle-relative path to the URI of the item it would be: a

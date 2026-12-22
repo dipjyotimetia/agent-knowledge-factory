@@ -35,7 +35,10 @@ import (
 //
 // v2: an item's aliases (x-akf-aliases) are matched with its title, and a
 // query that is a whole alias is an exact symbol.
-const RankingVersion = "kf34-sections-v2"
+//
+// v3: context assembly follows a skill or data-access link to the section its
+// fragment names, in document order, and reports the conflict of every item.
+const RankingVersion = "kf34-sections-v3"
 
 // GraphVersion is the version of graph expansion (ADR 0024). It joins
 // Config.Digest only when expansion is on, so a ranking without it keeps its
@@ -51,7 +54,12 @@ const RankingVersion = "kf34-sections-v2"
 // matching sections as before. A change to that default must change this
 // version, because a zero PageSections is not in the digest
 // (TestGraphVersionPinsTheDefaults).
-const GraphVersion = "graph-v2"
+//
+// v3: neighbours are ordered by hops, then by whether the bundle holds the
+// section that makes the link, then by score. A matched page brings a section another match's link
+// names. Edges read every link form a renderer does and none in code, follow
+// superseded_by to the current page and keep each section's own links.
+const GraphVersion = "graph-v3"
 
 // Mode is how a query is ranked.
 type Mode string

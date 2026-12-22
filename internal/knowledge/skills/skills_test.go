@@ -71,6 +71,26 @@ func TestRejectsBadNameEscapeAndRunsNothing(t *testing.T) {
 	}
 }
 
+// The path check reads every link form, and the ones shown in code too.
+func TestRejectsAnEscapeInEveryLinkForm(t *testing.T) {
+	for _, link := range []string{"[limits][l]\n\n[l]: ../../limits.md", "[limits](<../../limits.md>)", "[limits](..\\/../limits.md)", "`[limits](../../limits.md)`"} {
+		dir := filepath.Join(t.TempDir(), "good")
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, "SKILL.md"), []byte("---\nname: good\ndescription: Do it. Use when asked.\n---\n\nSee "+link+"\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		skill, err := skills.Load(dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if skill.Valid() || !strings.Contains(diagnostics(skill), "escapes") {
+			t.Errorf("%q: valid %v: %s", link, skill.Valid(), diagnostics(skill))
+		}
+	}
+}
+
 func diagnostics(skill *skills.Skill) string {
 	out := ""
 	var outSb76 strings.Builder

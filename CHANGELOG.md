@@ -8,6 +8,7 @@ Read **Changed** before upgrading a pre-release installation: several changes re
 
 ### Added
 
+- `make demo-graph` and the graph correctness evaluation: a demo bundle (`examples/banking/graph-knowledge`) with every edge and 13 contexts labelled, and five execution cases (`examples/banking/tests/execution-graph-cases.json`).
 - Tracked sources supply evidence ([ADR 0030](docs/adr/0030-stored-evidence-and-withheld-changes.md)): an investigation also reads up to ten stored documents of the tracked sources that the gap is about.
 - `kfactory publication status` lists the merged files a release leaves out. Metric `akf_publication_withheld_files`, alert `AKFPublicationWithheld`, audit event `publication-withheld`, and `withheld` in the release notification.
 - `akf_background_panics_total{loop}` and alert `AKFBackgroundPanics`: a background loop that panics is restarted with backoff, and makes the process not ready if it keeps failing.
@@ -79,6 +80,8 @@ Read **Changed** before upgrading a pre-release installation: several changes re
 
 ### Changed
 
+- `RankingVersion` is `kf34-sections-v3`: context assembly follows skill and data-access links more precisely, below. Receipts bound to the earlier version no longer apply.
+- `kfactory validate` and the release gate refuse a skill whose reference link (`[a][b]`, `[b]: ../../x.md`) or `<../../x.md>` target escapes the skill directory. Only plain inline links were checked before.
 - The release gate reads evidence from the source versions that sync and investigations stored, and contacts no provider ([ADR 0030](docs/adr/0030-stored-evidence-and-withheld-changes.md)). Moving a pin no longer invalidates pages that cite the old commit. A source has to be synced before a page that cites it can be released; `kfactory index --run` syncs first.
 - A merged change without valid evidence is left out of the release and alerted on, instead of rejecting everything merged after it. Agents keep reading the last approved text, and the change is released once its evidence is valid.
 - Source sync, retention and re-embedding no longer wait for Temporal. A batch job that cannot renew its lease is stopped before the lease ends.
@@ -214,6 +217,10 @@ Read **Changed** before upgrading a pre-release installation: several changes re
 
 ### Fixed
 
+- The conflict scan failed on any release with a data-access contract page, so that workspace recorded no claim conflict.
+- `knowledge_context` reports the open conflict of an item it reached through a link (`conflicting`, `open-conflict:<uri>`). It said `ok` before.
+- A followed skill or data-access link brings the section its fragment names, and links shown in code are not followed.
+- Graph expansion ([ADR 0024](docs/adr/0024-graph-expansion-retrieval.md), still off by default): edges are read from the links Markdown renders, a link to a replaced page leads to the current one, a contents list no longer hides a later link, and links of the section in the bundle come first. Rankings with expansion on get a new digest (`graph-v3`). Re-index to rebuild the edges.
 - Erasure: the report of items that still quote an erased term now also matches their URI, path and indexed frontmatter values (not key names). An item that named the term only as an alias (`x-akf-aliases`) was missing from the report, so after the documented procedure search still returned it for the erased name. A residual-reconstruction test runs the procedure against search, context assembly with and without graph expansion, get and list; the [erasure runbook](docs/runbooks/erasure.md#make-sure-the-fact-cannot-be-put-back-together) has the steps and what they do not cover.
 - Worker schedules: the worker now updates an existing Temporal schedule when its workflow arguments or overlap policy differ from the configuration, not only its interval or task queue. Before, a changed `embeddings.batch_size` never reached the re-embed schedule, whose arguments carry it.
 - The worker starts PostgreSQL publication before connecting to Temporal. The new `/readyz/publication` probe is independent of curation readiness, and the full factory retries Temporal startup without interrupting publication.

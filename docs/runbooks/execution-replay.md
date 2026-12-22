@@ -158,8 +158,10 @@ It is an operator action like `eval replay`, because it reads pinned releases. I
 
 **Relational cases.** `examples/banking/tests/execution-relational-cases.json` is a ten-case check that expansion carries a linked fact to the agent. Each prompt reaches a hub page under `execution-corpus/relational/desks`, and the fact the task needs is on a reviewed page the hub links to. The Go test below indexes `common`, `reviewed` and `relational` together; to run it through `kfactory eval ablate`, publish a release built from those three directories. `TestRelationalCasesAreRelational` checks, with expansion off, that every prompt reaches a hub with an edge to its fact page and not the fact page itself. Because the cases are selected so the expansion-off arm fails, a regression is impossible and the sign test's p-value and keep reading for graph against context are not evidence of benefit: read the result as a mechanism check. A link to a skill or a data-access page does not make a relational case: context assembly already follows those one hop without expansion (`references()`). To add a case, write it, run that check, and only then run the graph arm; do not edit a case after seeing the graph result.
 
+**Graph cases.** `execution-graph-cases.json` with `execution-corpus/graph` is the same kind of check for five links that expansion once got wrong: a link in the section the agent reads below a list of other links, a link to a replaced page, a heading named after a contents list, a reference link, and a link below example links in code. Its cases pass `TestRelationalCasesAreRelational` too. They were written to show known defects, so they are regression checks and all are in the development split.
+
 ```bash
-# The recorded ablations of both datasets, JSON and Markdown.
+# The recorded ablations of the three datasets, JSON and Markdown.
 AKF_REPLAY_REPORT_DIR=/tmp/ablation go test ./internal/evaluations/replay -run '^TestAblationOfContextAndGraphExpansion$' -count=1 -v
 ```
 
@@ -167,6 +169,7 @@ AKF_REPLAY_REPORT_DIR=/tmp/ablation go test ./internal/evaluations/replay -run '
 |---|---|---|---|
 | shipped, 16 cases | 4 | 16 | 16 (context differed in 3 cases, none moved) |
 | relational, 10 cases (mechanism check) | 0 | 0, one safety failure | 10 (5 of 5 held-out; 8 before a link brought the section it points at, and the two that moved were known when that change was made) |
+| graph, 5 cases (mechanism check) | 0 | 0 | 5 (0 before `graph-v3`) |
 
 These are measurements of synthetic cases written with the fixtures, by the fixture runner, not targets and not evidence about a model. Expansion stays off by default; see ADR 0029 for the reading and its limits.
 
