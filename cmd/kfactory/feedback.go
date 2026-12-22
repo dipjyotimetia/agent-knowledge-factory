@@ -5,15 +5,14 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/dipjyotimetia/agent-knowledge-factory/internal/domain"
+	"github.com/dipjyotimetia/agent-knowledge-factory/internal/config"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/experience"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/feedback"
-	"github.com/dipjyotimetia/agent-knowledge-factory/internal/storage/postgres"
 	"github.com/spf13/cobra"
 )
 
 type feedbackFlags struct {
-	configPath, workspace                            string
+	format                                           string
 	kind, scope, scopeID, status, authority, channel string
 	disposition, uri, run, cursor                    string
 	reason, note, until, owner                       string
@@ -21,7 +20,10 @@ type feedbackFlags struct {
 	attest, yes                                      bool
 }
 
-func newFeedback() *cobra.Command {
+var feedbackKinds = []string{"domain-correction", "procedure-correction", "data-access-correction", "user-preference",
+	"task-context", "temporary-exception", "review-comment", "unknown"}
+
+func newFeedback(g *globals) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "feedback",
 		Short: "Review, classify and dismiss human feedback (observations, never evidence)",
@@ -32,67 +34,52 @@ operator.actor_id from the trusted config and need a reason code. A
 classification or attestation is a lead for the curator and is not Git merge
 authority. ingest stores correction text from experience events as feedback.`,
 	}
-	cmd.AddCommand(newFeedbackList(), newFeedbackShow(), newFeedbackClassify(), newFeedbackDismiss(), newFeedbackIngest())
+	cmd.AddCommand(newFeedbackList(g), newFeedbackShow(g), newFeedbackClassify(g), newFeedbackDismiss(g), newFeedbackIngest(g))
 	return cmd
 }
 
-func (f *feedbackFlags) common(cmd *cobra.Command) {
-	cmd.Flags().StringVar(&f.configPath, "config", "", "trusted workspace config file")
-	cmd.Flags().StringVar(&f.workspace, "workspace", "", "must match workspace.workspace_id in the config")
+func openFeedback(cmd *cobra.Command, g *globals) (feedback.Store, config.Config, error) {
+	cfg, db, err := g.app(cmd)
+	return feedback.Store{DB: db}, cfg, err
 }
 
-func (f *feedbackFlags) store(cmd *cobra.Command) (feedback.Store, string, string, func(), error) {
-	cfg, id, err := loadOps(f.configPath, f.workspace)
+// openReviewer confirms action and opens the store for the configured
+// operator.
+func openReviewer(cmd *cobra.Command, g *globals, action string, yes bool) (feedback.Store, feedback.Reviewer, error) {
+	cfg, err := g.bound()
 	if err != nil {
-		return feedback.Store{}, "", "", nil, err
+		return feedback.Store{}, feedback.Reviewer{}, err
 	}
-	if cfg.Workspace.ID == "" || id != cfg.Workspace.ID {
-		return feedback.Store{}, "", "", nil, errors.New("the workspace must be named in the config and match --workspace")
+	if cfg.Operator.ActorID == "" {
+		return feedback.Store{}, feedback.Reviewer{}, errors.New("this action needs operator.actor_id in the config: there is no default reviewer")
 	}
-	if err := domain.ValidateWorkspaceID(id); err != nil {
-		return feedback.Store{}, "", "", nil, err
+	if err := confirm(cmd, cfg.Workspace.ID, action, yes); err != nil {
+		return feedback.Store{}, feedback.Reviewer{}, err
 	}
-	if cfg.DatabaseURL == "" {
-		return feedback.Store{}, "", "", nil, errors.New("a database connection is not configured")
-	}
-	db, err := postgres.Open(cmd.Context(), cfg.DatabaseURL)
-	if err != nil {
-		return feedback.Store{}, "", "", nil, err
-	}
-	return feedback.Store{DB: db}, id, cfg.Operator.ActorID, db.Close, nil
+	store, cfg, err := openFeedback(cmd, g)
+	return store, feedback.Reviewer{WorkspaceID: cfg.Workspace.ID, ActorID: cfg.Operator.ActorID, Role: feedback.RoleOperator}, err
 }
 
-func (f *feedbackFlags) operator(cmd *cobra.Command) (feedback.Store, feedback.Reviewer, func(), error) {
-	store, ws, actor, closeDB, err := f.store(cmd)
-	if err != nil {
-		return store, feedback.Reviewer{}, nil, err
-	}
-	if actor == "" {
-		closeDB()
-		return store, feedback.Reviewer{}, nil, errors.New("this action needs operator.actor_id in the config: there is no default reviewer")
-	}
-	return store, feedback.Reviewer{WorkspaceID: ws, ActorID: actor, Role: feedback.RoleOperator}, closeDB, nil
-}
-
-func newFeedbackList() *cobra.Command {
+func newFeedbackList(g *globals) *cobra.Command {
 	var f feedbackFlags
 	cmd := &cobra.Command{
 		Use: "list", Args: cobra.NoArgs,
-		Short: "List feedback with its classification and dispositions, 100 per page",
+		Example: `  kfactory feedback list --status new`,
+		Short:   "List feedback with its classification and dispositions, 100 per page",
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			store, ws, _, closeDB, err := f.store(cmd)
+			after, err := experience.ParseCursor(f.cursor)
+			if err != nil {
+				return usagef("invalid --cursor")
+			}
+			store, cfg, err := openFeedback(cmd, g)
 			if err != nil {
 				return err
 			}
-			defer closeDB()
+			defer store.DB.Close()
 			filter := feedback.Filter{Kind: feedback.Kind(f.kind), Scope: feedback.Scope(f.scope), Status: feedback.Status(f.status),
 				Authority: feedback.Authority(f.authority), Channel: feedback.Channel(f.channel), Disposition: feedback.Disposition(f.disposition),
 				URI: f.uri, RunID: f.run}
-			after, err := experience.ParseCursor(f.cursor)
-			if err != nil {
-				return errors.New("invalid cursor")
-			}
-			records, err := store.List(cmd.Context(), ws, filter, after, f.limit)
+			records, err := store.List(cmd.Context(), cfg.Workspace.ID, filter, after, f.limit)
 			if err != nil {
 				return err
 			}
@@ -103,16 +90,16 @@ func newFeedbackList() *cobra.Command {
 			if len(records) > 0 && len(records) == clamp(f.limit) {
 				body["next_cursor"] = feedback.RecordCursor(records[len(records)-1]).String()
 			}
-			return printJSON(cmd.OutOrStdout(), body)
+			return emit(cmd, f.format, body, nil)
 		},
 	}
-	f.common(cmd)
-	cmd.Flags().StringVar(&f.kind, "kind", "", "classification kind")
-	cmd.Flags().StringVar(&f.scope, "scope", "", "task, actor, team or workspace")
-	cmd.Flags().StringVar(&f.status, "status", "", "new, classified, linked, dismissed or expired")
-	cmd.Flags().StringVar(&f.authority, "authority", "", "unverified, reviewer-attested or source-backed")
-	cmd.Flags().StringVar(&f.channel, "channel", "", "mcp, http, experience, pr-diff or reviewer")
-	cmd.Flags().StringVar(&f.disposition, "disposition", "", "considered, cited, merged, rejected, superseded or duplicate")
+	formatFlag(cmd, &f.format)
+	enumFlag(cmd, &f.kind, "kind", "", "classification kind", feedbackKinds...)
+	enumFlag(cmd, &f.scope, "scope", "", "scope", "task", "actor", "team", "workspace")
+	enumFlag(cmd, &f.status, "status", "", "status", "new", "classified", "linked", "dismissed", "expired")
+	enumFlag(cmd, &f.authority, "authority", "", "authority", "unverified", "reviewer-attested", "source-backed")
+	enumFlag(cmd, &f.channel, "channel", "", "channel", "mcp", "http", "experience", "pr-diff", "reviewer")
+	enumFlag(cmd, &f.disposition, "disposition", "", "disposition", "considered", "cited", "merged", "rejected", "superseded", "duplicate")
 	cmd.Flags().StringVar(&f.uri, "knowledge-uri", "", "exact knowledge URI")
 	cmd.Flags().StringVar(&f.run, "run", "", "run ID")
 	cmd.Flags().StringVar(&f.cursor, "cursor", "", "next_cursor from a previous page")
@@ -120,25 +107,26 @@ func newFeedbackList() *cobra.Command {
 	return cmd
 }
 
-func newFeedbackShow() *cobra.Command {
+func newFeedbackShow(g *globals) *cobra.Command {
 	var f feedbackFlags
 	cmd := &cobra.Command{
 		Use: "show <feedback-id>", Args: cobra.ExactArgs(1),
-		Short: "Show one feedback, its classification and its proposal links",
+		Example: `  kfactory feedback show 2f4e8a6b-7a1d-4f0f-9d55-5f0c8f1f7e21`,
+		Short:   "Show one feedback, its classification and its proposal links",
 		RunE: func(cmd *cobra.Command, args []string) error {
-			store, ws, _, closeDB, err := f.store(cmd)
+			store, cfg, err := openFeedback(cmd, g)
 			if err != nil {
 				return err
 			}
-			defer closeDB()
-			rec, err := store.Get(cmd.Context(), ws, args[0])
+			defer store.DB.Close()
+			rec, err := store.Get(cmd.Context(), cfg.Workspace.ID, args[0])
 			if err != nil {
 				return err
 			}
-			return printJSON(cmd.OutOrStdout(), rec)
+			return emit(cmd, f.format, rec, nil)
 		},
 	}
-	f.common(cmd)
+	formatFlag(cmd, &f.format)
 	return cmd
 }
 
@@ -153,101 +141,97 @@ func decisionError(err error) error {
 	return err
 }
 
-func newFeedbackClassify() *cobra.Command {
+func newFeedbackClassify(g *globals) *cobra.Command {
 	var f feedbackFlags
 	cmd := &cobra.Command{
 		Use: "classify <feedback-id>", Args: cobra.ExactArgs(1),
-		Short: "Record a classification, optionally an attestation (operator)",
+		Example: `  kfactory feedback classify 2f4e8a6b-7a1d-4f0f-9d55-5f0c8f1f7e21 --kind domain-correction --scope workspace --reason workspace-shareable`,
+		Short:   "Record a classification, optionally an attestation (operator)",
 		RunE: func(cmd *cobra.Command, args []string) error {
-			store, who, closeDB, err := f.operator(cmd)
+			var until *time.Time
+			if f.until != "" {
+				t, err := time.Parse(time.RFC3339, f.until)
+				if err != nil {
+					return usagef("--valid-until must be RFC 3339")
+				}
+				t = t.UTC()
+				until = &t
+			}
+			store, who, err := openReviewer(cmd, g, "classification of feedback "+args[0], f.yes)
 			if err != nil {
 				return err
 			}
-			defer closeDB()
-			if err := confirm(cmd, who.WorkspaceID, "classification of feedback "+args[0], f.yes); err != nil {
-				return err
-			}
+			defer store.DB.Close()
 			d := feedback.Decision{Kind: feedback.Kind(f.kind), Scope: feedback.Scope(f.scope), ScopeID: f.scopeID, Attest: f.attest,
-				ReasonCode: f.reason, Note: f.note, PolicyOwner: f.owner}
-			if f.until != "" {
-				until, err := time.Parse(time.RFC3339, f.until)
-				if err != nil {
-					return errors.New("--valid-until must be RFC 3339")
-				}
-				until = until.UTC()
-				d.ValidUntil = &until
-			}
+				ReasonCode: f.reason, Note: f.note, PolicyOwner: f.owner, ValidUntil: until}
 			rec, err := store.Decide(cmd.Context(), who, args[0], d)
 			if err != nil {
 				return decisionError(err)
 			}
-			return printJSON(cmd.OutOrStdout(), rec)
+			return emit(cmd, f.format, rec, nil)
 		},
 	}
-	f.common(cmd)
-	cmd.Flags().StringVar(&f.kind, "kind", "", "classification kind")
-	cmd.Flags().StringVar(&f.scope, "scope", "", "task, actor, team or workspace")
+	formatFlag(cmd, &f.format)
+	enumFlag(cmd, &f.kind, "kind", "", "classification kind", feedbackKinds...)
+	enumFlag(cmd, &f.scope, "scope", "", "scope", "task", "actor", "team", "workspace")
 	cmd.Flags().StringVar(&f.scopeID, "scope-id", "", "team or task id when the scope needs one")
 	cmd.Flags().StringVar(&f.until, "valid-until", "", "RFC 3339 expiry. A temporary exception needs one")
 	cmd.Flags().StringVar(&f.owner, "policy-owner", "", "named owner of a temporary exception")
 	cmd.Flags().BoolVar(&f.attest, "attest", false, "record reviewer-attested authority. A lead, not publication authority")
 	cmd.Flags().StringVar(&f.reason, "reason", "", "stable reason code, for example workspace-shareable")
 	cmd.Flags().StringVar(&f.note, "note", "", "optional note, at most 200 bytes, never a secret")
-	cmd.Flags().BoolVar(&f.yes, "yes", false, "confirm without a prompt")
-	_ = cmd.MarkFlagRequired("kind")
-	_ = cmd.MarkFlagRequired("scope")
-	_ = cmd.MarkFlagRequired("reason")
+	yesFlag(cmd, &f.yes)
+	required(cmd, "kind", "scope", "reason")
 	return cmd
 }
 
-func newFeedbackDismiss() *cobra.Command {
+func newFeedbackDismiss(g *globals) *cobra.Command {
 	var f feedbackFlags
 	cmd := &cobra.Command{
 		Use: "dismiss <feedback-id>", Args: cobra.ExactArgs(1),
-		Short: "Dismiss feedback so it is never offered again (operator)",
+		Example: `  kfactory feedback dismiss 2f4e8a6b-7a1d-4f0f-9d55-5f0c8f1f7e21 --reason not-applicable`,
+		Short:   "Dismiss feedback so it is never offered again (operator)",
 		RunE: func(cmd *cobra.Command, args []string) error {
-			store, who, closeDB, err := f.operator(cmd)
+			store, who, err := openReviewer(cmd, g, "dismissal of feedback "+args[0], f.yes)
 			if err != nil {
 				return err
 			}
-			defer closeDB()
-			if err := confirm(cmd, who.WorkspaceID, "dismissal of feedback "+args[0], f.yes); err != nil {
-				return err
-			}
+			defer store.DB.Close()
 			rec, err := store.Dismiss(cmd.Context(), who, args[0], f.reason, f.note)
 			if err != nil {
 				return decisionError(err)
 			}
-			return printJSON(cmd.OutOrStdout(), rec)
+			return emit(cmd, f.format, rec, nil)
 		},
 	}
-	f.common(cmd)
+	formatFlag(cmd, &f.format)
 	cmd.Flags().StringVar(&f.reason, "reason", "", "stable reason code")
 	cmd.Flags().StringVar(&f.note, "note", "", "optional note, at most 200 bytes, never a secret")
-	cmd.Flags().BoolVar(&f.yes, "yes", false, "confirm without a prompt")
-	_ = cmd.MarkFlagRequired("reason")
+	yesFlag(cmd, &f.yes)
+	required(cmd, "reason")
 	return cmd
 }
 
-func newFeedbackIngest() *cobra.Command {
+func newFeedbackIngest(g *globals) *cobra.Command {
 	var f feedbackFlags
 	cmd := &cobra.Command{
 		Use: "ingest", Args: cobra.NoArgs,
-		Short: "Store correction text from experience events as feedback (idempotent)",
+		Example: `  kfactory feedback ingest`,
+		Short:   "Store correction text from experience events as feedback (idempotent)",
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			store, ws, _, closeDB, err := f.store(cmd)
+			store, cfg, err := openFeedback(cmd, g)
 			if err != nil {
 				return err
 			}
-			defer closeDB()
-			res, err := store.Sync(cmd.Context(), experience.Store{DB: store.DB}, ws, f.pages)
+			defer store.DB.Close()
+			res, err := store.Sync(cmd.Context(), experience.Store{DB: store.DB}, cfg.Workspace.ID, f.pages)
 			if err != nil {
 				return err
 			}
-			return printJSON(cmd.OutOrStdout(), res)
+			return emit(cmd, f.format, res, nil)
 		},
 	}
-	f.common(cmd)
+	formatFlag(cmd, &f.format)
 	cmd.Flags().IntVar(&f.pages, "pages", 10, "pages of 100 events to read, at most 50")
 	return cmd
 }

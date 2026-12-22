@@ -38,7 +38,7 @@ type BacklogReader interface {
 // them rather than accept work that never drains. Reads stay open.
 var factoryOnlyRoutes = map[string]bool{
 	"POST /v1/gaps":                         true,
-	"POST /v1/gaps/{id}/approval":           true,
+	"POST /v1/gaps/{id}/decision":           true,
 	"POST /v1/experience/events":            true,
 	"POST /v1/feedback":                     true,
 	"POST /v1/feedback/{id}/classification": true,

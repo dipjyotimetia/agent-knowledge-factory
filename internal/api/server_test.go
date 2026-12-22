@@ -17,6 +17,7 @@ import (
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/gaps"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/publication"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/storage/postgres"
+	"github.com/dipjyotimetia/agent-knowledge-factory/internal/testutil/apicontract"
 	"github.com/google/uuid"
 )
 
@@ -47,7 +48,7 @@ func TestHealthAndWorkspaceScope(t *testing.T) {
 		}),
 		Authn: authn,
 	})
-	handler := srv.Handler()
+	handler := apicontract.Wrap(t, srv.Handler())
 
 	rec := httptest.NewRecorder()
 	handler.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/healthz", nil))
@@ -90,7 +91,7 @@ func TestAgentCannotListProposals(t *testing.T) {
 	req := httptest.NewRequest(http.MethodGet, "/v1/proposals", nil)
 	req.Header.Set("Authorization", "Bearer agent-secret")
 	rec := httptest.NewRecorder()
-	srv.Handler().ServeHTTP(rec, req)
+	apicontract.Wrap(t, srv.Handler()).ServeHTTP(rec, req)
 	if rec.Code != http.StatusForbidden {
 		t.Fatalf("status %d body %s", rec.Code, rec.Body)
 	}
@@ -134,7 +135,7 @@ func TestShowGapAndApprovalErrors(t *testing.T) {
 	req := httptest.NewRequest(http.MethodGet, "/v1/gaps/"+uuid.NewString(), nil)
 	req.Header.Set("Authorization", "Bearer review-secret")
 	rec := httptest.NewRecorder()
-	srv.Handler().ServeHTTP(rec, req)
+	apicontract.Wrap(t, srv.Handler()).ServeHTTP(rec, req)
 	if rec.Code != http.StatusInternalServerError {
 		t.Fatalf("store error status %d", rec.Code)
 	}
@@ -145,7 +146,7 @@ func TestShowGapAndApprovalErrors(t *testing.T) {
 	rec = httptest.NewRecorder()
 	req = httptest.NewRequest(http.MethodGet, "/v1/gaps/gap-1", nil)
 	req.Header.Set("Authorization", "Bearer review-secret")
-	srv.Handler().ServeHTTP(rec, req)
+	apicontract.Wrap(t, srv.Handler()).ServeHTTP(rec, req)
 	if rec.Code != http.StatusNotFound {
 		t.Fatalf("missing gap status %d", rec.Code)
 	}
@@ -154,9 +155,9 @@ func TestShowGapAndApprovalErrors(t *testing.T) {
 	})
 	srv = api.New(deps)
 	rec = httptest.NewRecorder()
-	req = httptest.NewRequest(http.MethodPost, "/v1/gaps/0b0c6e0e-9a8f-4f43-9d1e-0d6c1b2a3c4d/approval", strings.NewReader(`{"action":"reject"}`))
+	req = httptest.NewRequest(http.MethodPost, "/v1/gaps/0b0c6e0e-9a8f-4f43-9d1e-0d6c1b2a3c4d/decision", strings.NewReader(`{"action":"reject"}`))
 	req.Header.Set("Authorization", "Bearer review-secret")
-	srv.Handler().ServeHTTP(rec, req)
+	apicontract.Wrap(t, srv.Handler()).ServeHTTP(rec, req)
 	if rec.Code != http.StatusNotFound || !strings.Contains(rec.Body.String(), "unmapped_pull_request") {
 		t.Fatalf("unmapped status %d body %s", rec.Code, rec.Body)
 	}
@@ -165,9 +166,9 @@ func TestShowGapAndApprovalErrors(t *testing.T) {
 	})
 	srv = api.New(deps)
 	rec = httptest.NewRecorder()
-	req = httptest.NewRequest(http.MethodPost, "/v1/gaps/0b0c6e0e-9a8f-4f43-9d1e-0d6c1b2a3c4d/approval", strings.NewReader(`{"action":"reject"}`))
+	req = httptest.NewRequest(http.MethodPost, "/v1/gaps/0b0c6e0e-9a8f-4f43-9d1e-0d6c1b2a3c4d/decision", strings.NewReader(`{"action":"reject"}`))
 	req.Header.Set("Authorization", "Bearer review-secret")
-	srv.Handler().ServeHTTP(rec, req)
+	apicontract.Wrap(t, srv.Handler()).ServeHTTP(rec, req)
 	if rec.Code != http.StatusForbidden {
 		t.Fatalf("identity status %d body %s", rec.Code, rec.Body)
 	}
@@ -178,7 +179,7 @@ func TestReadyzFailure(t *testing.T) {
 		Ready: readyFunc(func(context.Context) error { return errors.New("down") }),
 	})
 	rec := httptest.NewRecorder()
-	srv.Handler().ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/readyz", nil))
+	apicontract.Wrap(t, srv.Handler()).ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/readyz", nil))
 	if rec.Code != http.StatusServiceUnavailable {
 		t.Fatalf("status = %d", rec.Code)
 	}

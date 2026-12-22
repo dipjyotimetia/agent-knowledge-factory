@@ -6,7 +6,6 @@ import (
 	"strconv"
 
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/auth"
-	"github.com/dipjyotimetia/agent-knowledge-factory/internal/experience"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/learning/discovery"
 )
 
@@ -45,7 +44,7 @@ func (s *Server) listLearningCandidates(w http.ResponseWriter, r *http.Request) 
 	}
 	q := r.URL.Query()
 	filter, filterErr := discovery.ParseFilter(q.Get("status"), q.Get("kind"))
-	after, cursorErr := experience.ParseCursor(q.Get("cursor"))
+	after, cursorErr := uuidCursor(q.Get("cursor"))
 	limit, limitErr := strconv.Atoi(defaultString(q.Get("limit"), "100"))
 	if filterErr != nil || cursorErr != nil || limitErr != nil || limit < 1 || limit > 100 {
 		writeCoded(w, http.StatusBadRequest, "invalid_request", "status, kind, cursor or limit is invalid")

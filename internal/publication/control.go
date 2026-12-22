@@ -125,22 +125,22 @@ type ControlRequest struct {
 
 // ControlResult describes the persisted outcome. It never contains content.
 type ControlResult struct {
-	EventID    string
-	Kind       string
-	Replayed   bool
-	NoChange   bool
-	Generation int64
-	Before     int64
+	EventID    string `json:"event_id"`
+	Kind       string `json:"kind"`
+	Replayed   bool   `json:"replayed"`
+	NoChange   bool   `json:"no_change"`
+	Generation int64  `json:"generation"`
+	Before     int64  `json:"before"`
 	// ActiveSHA and ActiveReleaseID are empty when retrieval is disabled.
-	ActiveSHA            string
-	ActiveReleaseID      string
-	RetrievalUnavailable bool
-	OperationID          string
+	ActiveSHA            string `json:"active_sha"`
+	ActiveReleaseID      string `json:"active_release_id"`
+	RetrievalUnavailable bool   `json:"retrieval_unavailable"`
+	OperationID          string `json:"operation_id"`
 	// Outcome is the stable code for a rejected command.
-	Outcome string
+	Outcome string `json:"outcome"`
 	// ActiveApplicability is "unknown" when a quarantine could not be matched
 	// to the active tree because the forge was unavailable.
-	ActiveApplicability string
+	ActiveApplicability string `json:"active_applicability"`
 }
 
 type workspaceState struct {
@@ -378,45 +378,47 @@ func (c *Control) Hold(ctx context.Context, req ControlRequest) (ControlResult, 
 
 // Status is a content-free view of the persisted control state.
 type Status struct {
-	Workspace            string
-	Mode                 string
-	Generation           int64
-	HoldReasonCode       string
-	HoldActor            string
-	HeldAt               *time.Time
-	ActiveSHA            string
-	ActiveReleaseID      string
-	LastSafeReleaseID    string
-	RetrievalUnavailable bool
-	HeadSHA              string
+	Workspace            string     `json:"workspace"`
+	Mode                 string     `json:"mode"`
+	Generation           int64      `json:"generation"`
+	HoldReasonCode       string     `json:"hold_reason_code"`
+	HoldActor            string     `json:"hold_actor"`
+	HeldAt               *time.Time `json:"held_at,omitempty"`
+	ActiveSHA            string     `json:"active_sha"`
+	ActiveReleaseID      string     `json:"active_release_id"`
+	LastSafeReleaseID    string     `json:"last_safe_release_id"`
+	RetrievalUnavailable bool       `json:"retrieval_unavailable"`
+	HeadSHA              string     `json:"head_sha"`
 	// HeadError is a stable code when the forge head could not be resolved.
-	HeadError         string
-	PendingOperations []string
-	Quarantines       []QuarantineStatus
+	HeadError         string             `json:"head_error"`
+	PendingOperations []string           `json:"pending_operations"`
+	Quarantines       []QuarantineStatus `json:"quarantines"`
 	// Withheld lists the merged files the active release does not serve.
-	Withheld []Withheld
-	Proofs   ProofCounts
+	Withheld []Withheld  `json:"withheld"`
+	Proofs   ProofCounts `json:"proofs"`
 }
 
 // QuarantineStatus names an open quarantine without content.
 type QuarantineStatus struct {
-	SHA        string
-	ReasonCode string
-	OpenedAt   time.Time
+	SHA        string    `json:"sha"`
+	ReasonCode string    `json:"reason_code"`
+	OpenedAt   time.Time `json:"opened_at"`
 	// Resolved is false when the changed content could not be identified, so
 	// all descendants stay denied until the quarantine is cleared.
-	Resolved bool
+	Resolved bool `json:"resolved"`
 }
 
 // ProofCounts separates current proof from historical proof.
 type ProofCounts struct {
-	Effective, Inactive, Invalidated int
+	Effective   int `json:"effective"`
+	Inactive    int `json:"inactive"`
+	Invalidated int `json:"invalidated"`
 }
 
 // Status returns persisted control state and best-effort forge head. It works
 // with any database role and never returns knowledge content.
 func (s *Service) Status(ctx context.Context) (Status, error) {
-	st := Status{Workspace: s.Workspace}
+	st := Status{Workspace: s.Workspace, PendingOperations: []string{}, Quarantines: []QuarantineStatus{}, Withheld: []Withheld{}}
 	err := s.DB.WithWorkspace(ctx, s.Workspace, func(ctx context.Context, tx pgx.Tx) error {
 		var releaseID string
 		if err := tx.QueryRow(ctx, `SELECT publication_mode,publication_generation,hold_reason_code,hold_actor,held_at,published_sha,

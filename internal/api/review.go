@@ -3,25 +3,16 @@ package api
 import (
 	"net/http"
 
-	"github.com/dipjyotimetia/agent-knowledge-factory/internal/auth"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/domain"
+	"github.com/dipjyotimetia/agent-knowledge-factory/internal/experience"
+	"github.com/dipjyotimetia/agent-knowledge-factory/internal/reviewview"
 )
 
 // review is a read-only view of gaps, proposals, evaluations, and evidence.
 // It does not merge. GitHub remains the merge authority.
 func (s *Server) review(w http.ResponseWriter, r *http.Request) {
-	principal, ok := auth.FromContext(r.Context())
+	principal, reader, ok := s.reviewAccess(w, r)
 	if !ok {
-		writeError(w, http.StatusUnauthorized, "authentication required")
-		return
-	}
-	if principal.Role != auth.RoleCurator && principal.Role != auth.RoleReviewer {
-		writeError(w, http.StatusForbidden, "forbidden")
-		return
-	}
-	reader := s.reviewReader()
-	if reader == nil {
-		writeError(w, http.StatusServiceUnavailable, "database is not configured")
 		return
 	}
 	ctx, ws := r.Context(), principal.WorkspaceID
@@ -32,8 +23,14 @@ func (s *Server) review(w http.ResponseWriter, r *http.Request) {
 		load func() (any, error)
 	}{
 		{"gaps", func() (any, error) { return reader.Gaps(ctx, ws) }},
-		{"proposals", func() (any, error) { return reader.Proposals(ctx, ws) }},
-		{"evaluations", func() (any, error) { return reader.Evaluations(ctx, ws) }},
+		{"proposals", func() (any, error) {
+			rows, _, err := reader.Proposals(ctx, ws, experience.Cursor{}, reviewview.DefaultPage)
+			return rows, err
+		}},
+		{"evaluations", func() (any, error) {
+			rows, _, err := reader.Evaluations(ctx, ws, experience.Cursor{}, reviewview.DefaultPage)
+			return rows, err
+		}},
 		{"evidence", func() (any, error) { return reader.Evidence(ctx, ws) }},
 	}
 	for _, section := range sections {

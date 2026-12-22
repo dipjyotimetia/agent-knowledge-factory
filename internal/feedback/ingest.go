@@ -21,11 +21,11 @@ const MaxRefsPerEvent = 3
 
 // IngestResult counts the work of one ingestion call. It carries no text.
 type IngestResult struct {
-	Events    int
-	Created   int
-	Duplicate int
-	Skipped   int
-	Withheld  int
+	Events    int `json:"events"`
+	Created   int `json:"created"`
+	Duplicate int `json:"duplicate"`
+	Skipped   int `json:"skipped"`
+	Withheld  int `json:"withheld"`
 }
 
 // IngestCorrections turns human.corrected experience events that kept their

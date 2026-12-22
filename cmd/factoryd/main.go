@@ -19,6 +19,7 @@ import (
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/api"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/audit"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/auth"
+	"github.com/dipjyotimetia/agent-knowledge-factory/internal/buildinfo"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/cliutil"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/config"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/embeddings"
@@ -162,12 +163,22 @@ func run(ctx context.Context, args []string, getenv func(string) string, stderr 
 	mcpMode := flags.Bool("mcp", false, "serve the knowledge MCP server on stdio; the HTTP API is not served unless -http is also set")
 	httpMode := flags.Bool("http", false, "with -mcp, also serve the HTTP API on AKF_HTTP_ADDR")
 	healthcheck := flags.Bool("healthcheck", false, "probe /healthz of the local server and exit 0 if it answers 200 (for container health checks in images without a shell)")
+	version := flags.Bool("version", false, "print the version and exit")
 	if err := flags.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
 			return nil
 		}
 		// The flag set has printed the error and the usage.
 		return err
+	}
+	if flags.NArg() > 0 {
+		err := fmt.Errorf("unexpected argument %q", flags.Arg(0))
+		fmt.Fprintln(stderr, "factoryd:", err)
+		return err
+	}
+	if *version {
+		fmt.Println("factoryd", buildinfo.Version)
+		return nil
 	}
 	if *healthcheck {
 		if err := probeHealth(*configPath, getenv); err != nil {

@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"slices"
 	"strings"
 	"testing"
 
@@ -69,6 +70,12 @@ func TestGapErrorsAgreeAcrossTransports(t *testing.T) {
 			if !errors.As(err, &apiErr) || apiErr.Code != "invalid_report" || apiErr.Status != 400 ||
 				apiErr.Field != "summary" || apiErr.Reason != "too_long" || apiErr.Retryable() {
 				t.Fatalf("too long = %+v", apiErr)
+			}
+			bad = gapReport("allowed-" + string(kind))
+			bad.Severity = "not-a-severity"
+			apiErr = nil
+			if _, err := c.ReportGap(ctx, bad); !errors.As(err, &apiErr) || apiErr.Field != "severity" || !slices.Contains(apiErr.Allowed, "high") {
+				t.Fatalf("invalid severity = %+v", apiErr)
 			}
 			if _, err := c.GapStatus(ctx, "not-a-uuid"); !errors.Is(err, akf.ErrNotFound) {
 				t.Fatalf("malformed id = %v", err)

@@ -58,6 +58,9 @@ learning:
 		cmd.SilenceUsage, cmd.SilenceErrors = true, true
 		cmd.SetOut(&out)
 		cmd.SetIn(strings.NewReader(stdin))
+		if args[0] != "dismiss" {
+			args = append(args, "--format", "json")
+		}
 		cmd.SetArgs(append([]string{"learning"}, args...))
 		err := cmd.Execute()
 		return strings.TrimSpace(out.String()), err
@@ -86,8 +89,11 @@ learning:
 	if err != nil {
 		t.Fatal(err)
 	}
-	var scan struct{ CandidatesCreated, BecameEligible int }
-	if err := json.Unmarshal([]byte(out), &scan); err != nil || scan.CandidatesCreated != 1 || scan.BecameEligible != 1 {
+	var scan struct {
+		Created  int `json:"candidates_created"`
+		Eligible int `json:"became_eligible"`
+	}
+	if err := json.Unmarshal([]byte(out), &scan); err != nil || scan.Created != 1 || scan.Eligible != 1 {
 		t.Fatalf("scan = %q %v", out, err)
 	}
 	// Listing works while discovery is off, so a backlog can still be reviewed.
@@ -125,7 +131,7 @@ learning:
 	if _, err := run("", "dismiss", id, "--config", cfg(true, withOperator), "--reason", "known-issue"); err == nil || !strings.Contains(err.Error(), "confirmation") {
 		t.Fatalf("no confirmation = %v", err)
 	}
-	if _, err := run("", "dismiss", id, "--config", cfg(true, withOperator), "--reason", "because", "--yes"); err == nil || !strings.Contains(err.Error(), "reason must be one of") {
+	if _, err := run("", "dismiss", id, "--config", cfg(true, withOperator), "--reason", "because", "--yes"); err == nil || !strings.Contains(err.Error(), "must be one of") {
 		t.Fatalf("bad reason = %v", err)
 	}
 	if _, err := run("", "dismiss", id, "--config", cfg(true, withOperator)); err == nil {

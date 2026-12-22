@@ -20,11 +20,11 @@ func validateTree(t *testing.T, files map[string]string) (string, error) {
 			t.Fatal(err)
 		}
 	}
-	cmd := newValidate()
+	cmd := newRoot()
 	var out bytes.Buffer
 	cmd.SetOut(&out)
 	cmd.SetErr(&out)
-	cmd.SetArgs([]string{root})
+	cmd.SetArgs([]string{"validate", root})
 	err := cmd.Execute()
 	return out.String(), err
 }

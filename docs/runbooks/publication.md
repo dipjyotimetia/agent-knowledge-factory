@@ -50,7 +50,7 @@ than 30 minutes old, that reconcile finishes `held` or `rejected` without
 staging or scoring again. A rollback therefore costs one gate run for the held
 head every 6 hours, not one a minute, and a head rejected because evidence was
 briefly unavailable (`source-access`, `claim-evidence`) is evaluated again
-within about 30 minutes. A push, an operator request (`kfactory release`), a
+within about 30 minutes. A push, an operator request (`kfactory index`), a
 resume or changed inputs evaluate at once. Changes the receipt does not bind,
 such as a newly registered source or a newly synced version, are picked up by the next
 reconcile after those windows, or at once by an operator request. Both windows

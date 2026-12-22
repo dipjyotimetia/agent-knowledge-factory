@@ -2,7 +2,6 @@ package index
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"strings"
 	"time"
@@ -102,7 +101,7 @@ func (r PublishedReader) List(ctx context.Context, workspace, itemType, after st
 			if reviewed != nil {
 				hit.LastReviewed = reviewed.UTC().Format(time.RFC3339)
 			}
-			if err := json.Unmarshal(warnings, &hit.Warnings); err != nil {
+			if hit.Warnings, err = storedWarnings(warnings); err != nil {
 				return err
 			}
 			hit.Sources = sourceRefs(meta)

@@ -66,7 +66,7 @@ func (r reviews) Signal(ctx context.Context, gapID string, signal workflows.Revi
 		}
 		if !live {
 			// The attempt ended with its pull request pending. An operator
-			// retry (kfactory curate --gap) resumes the rejection.
+			// retry (kfactory curate start) resumes the rejection.
 			return nil
 		}
 		if err := r.client.SignalWorkflow(ctx, investigation.WorkflowID(attempt), "", workflows.SignalResume, true); err != nil {

@@ -14,13 +14,14 @@ func TestVersionCommandPrintsTheStamp(t *testing.T) {
 	if buildinfo.Version != "dev" {
 		t.Fatalf("unstamped version = %s", buildinfo.Version)
 	}
-	cmd := newVersion()
+	cmd := newRoot()
 	var buf bytes.Buffer
 	cmd.SetOut(&buf)
+	cmd.SetArgs([]string{"--version"})
 	if err := cmd.Execute(); err != nil {
 		t.Fatal(err)
 	}
-	if buf.String() != "dev\n" {
+	if buf.String() != "kfactory dev\n" {
 		t.Fatalf("version command = %q", buf.String())
 	}
 	bin := filepath.Join(t.TempDir(), "kfactory")
@@ -29,11 +30,11 @@ func TestVersionCommandPrintsTheStamp(t *testing.T) {
 	if out, err := build.CombinedOutput(); err != nil {
 		t.Fatalf("build: %v\n%s", err, out)
 	}
-	out, err := exec.Command(bin, "version").CombinedOutput()
+	out, err := exec.Command(bin, "--version").CombinedOutput()
 	if err != nil {
 		t.Fatalf("run: %v\n%s", err, out)
 	}
-	if string(out) != "vtest\n" {
+	if string(out) != "kfactory vtest\n" {
 		t.Fatalf("stamped version = %q", out)
 	}
 }

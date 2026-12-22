@@ -201,7 +201,7 @@ func (s *Service) report(ctx context.Context, report domain.GapReport, agentID s
 				return ErrDailyLimit
 			}
 		}
-		if err := insertGap(ctx, tx, gap, agentID, principal, recurrenceOf); err != nil {
+		if err := insertGap(ctx, tx, &gap, agentID, principal, recurrenceOf); err != nil {
 			return err
 		}
 		if len(redacted) > 0 {
@@ -616,7 +616,8 @@ func findOpen(ctx context.Context, tx pgx.Tx, workspaceID, sig string) (domain.G
 	return loadGap(ctx, tx, workspaceID, id)
 }
 
-func insertGap(ctx context.Context, tx pgx.Tx, gap domain.Gap, agentID string, principal auth.Principal, recurrenceOf string) error {
+// insertGap stores the gap and sets the times the database gave it.
+func insertGap(ctx context.Context, tx pgx.Tx, gap *domain.Gap, agentID string, principal auth.Principal, recurrenceOf string) error {
 	report := gap.Report
 	if report.KnowledgeRefs == nil {
 		report.KnowledgeRefs = []string{}
@@ -632,7 +633,7 @@ func insertGap(ctx context.Context, tx pgx.Tx, gap domain.Gap, agentID string, p
 			return fmt.Errorf("encode suggested edit: %w", err)
 		}
 	}
-	_, err := tx.Exec(ctx, `
+	err := tx.QueryRow(ctx, `
 		INSERT INTO gap_reports (
 			id, workspace_id, agent_id, agent_run_id, task_kind, category, summary, observed, expected,
 			knowledge_refs, evidence_refs, trace_ref, client_event_id, reported_severity, state,
@@ -644,12 +645,14 @@ func insertGap(ctx context.Context, tx pgx.Tx, gap domain.Gap, agentID string, p
 			$16, $16, NULLIF($17, '')::uuid, '', CASE WHEN $12::text IS NOT NULL THEN $18::text END, $12 IS NOT NULL AND $19, NULLIF($20, '')::uuid,
 			$21::jsonb
 		)
+		RETURNING created_at, updated_at
 	`, gap.ID, report.WorkspaceID, agentID, report.AgentRunID, report.TaskKind, report.Category, report.Summary, report.Observed, report.Expected,
 		report.KnowledgeRefs, report.EvidenceRefs, report.TraceRef, report.ClientEventID, report.Severity, gap.State,
-		gap.DedupeSignature, gap.CanonicalID, principal.ActorID, principal.Role == auth.RoleCurator, recurrenceOf, suggested)
+		gap.DedupeSignature, gap.CanonicalID, principal.ActorID, principal.Role == auth.RoleCurator, recurrenceOf, suggested).Scan(&gap.CreatedAt, &gap.UpdatedAt)
 	if err != nil {
 		return fmt.Errorf("insert gap: %w", err)
 	}
+	gap.CreatedAt, gap.UpdatedAt = gap.CreatedAt.UTC(), gap.UpdatedAt.UTC()
 	return nil
 }
 
@@ -669,7 +672,7 @@ const selectGap = `
 		SELECT id, state, coalesce(canonical_gap_id::text, ''), dedupe_signature, reported_severity,
 		       agent_run_id, task_kind, category, summary, observed, expected,
 		       knowledge_refs, evidence_refs, trace_ref, client_event_id, created_at, updated_at,
-		       suggested_edit, agent_id`
+		       suggested_edit, agent_id, workspace_id`
 
 func loadGap(ctx context.Context, tx pgx.Tx, workspaceID, id string) (domain.Gap, error) {
 	return scanGap(tx.QueryRow(ctx, selectGap+` FROM gap_reports WHERE workspace_id = $1 AND id = $2`, workspaceID, id))
@@ -760,7 +763,7 @@ func scanGapOwner(row scanner) (domain.Gap, string, error) {
 	err := row.Scan(&gap.ID, &gap.State, &gap.CanonicalID, &gap.DedupeSignature, &gap.ReportedSeverity,
 		&gap.Report.AgentRunID, &gap.Report.TaskKind, &gap.Report.Category, &gap.Report.Summary, &gap.Report.Observed, &gap.Report.Expected,
 		&gap.Report.KnowledgeRefs, &gap.Report.EvidenceRefs, &trace, &gap.Report.ClientEventID, &gap.CreatedAt, &gap.UpdatedAt,
-		&suggested, &agentID)
+		&suggested, &agentID, &gap.Report.WorkspaceID)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return domain.Gap{}, "", ErrNotFound
 	}

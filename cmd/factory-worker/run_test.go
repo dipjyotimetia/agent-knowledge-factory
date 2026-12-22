@@ -91,3 +91,20 @@ func TestRunIdlesUntilItsContextEnds(t *testing.T) {
 		t.Fatalf("stderr = %q", stderr.String())
 	}
 }
+
+// A misspelled flag must not start a worker.
+func TestRunRefusesUnknownArguments(t *testing.T) {
+	keepDefaultLogger(t)
+	for _, args := range [][]string{{"--chekc"}, {"check"}} {
+		var stderr bytes.Buffer
+		if err := run(t.Context(), args, envOf(nil), &stderr); err == nil || strings.Contains(stderr.String(), "worker is idle") {
+			t.Fatalf("%v: err = %v, stderr = %q", args, err, stderr.String())
+		}
+	}
+	for _, args := range [][]string{{"--help"}, {"-version"}} {
+		var stderr bytes.Buffer
+		if err := run(t.Context(), args, envOf(nil), &stderr); err != nil || strings.Contains(stderr.String(), "worker is idle") {
+			t.Fatalf("%v: err = %v, stderr = %q", args, err, stderr.String())
+		}
+	}
+}

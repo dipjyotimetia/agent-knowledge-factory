@@ -1,7 +1,9 @@
 # Getting started: your own knowledge, no GitHub App
 
 This guide publishes a folder of Markdown and searches it from an agent over
-MCP. It needs PostgreSQL with pgvector and Go. It does not need a GitHub App,
+MCP. If you have not run the factory before, start with
+[onboarding](onboarding.md), which walks through it once; this page explains
+each part and how to use your own pages. It needs PostgreSQL with pgvector and Go. It does not need a GitHub App,
 a knowledge repository or Temporal: that is local mode
 ([ADR 0027](adr/0027-simpler-runtime-for-v0.1.md)).
 
@@ -34,15 +36,13 @@ export AKF_DEV=1     # development tokens and relaxed checks; never in productio
 
 ## 2. A knowledge folder and configuration
 
-`examples/local` holds a minimal local-mode configuration. Put it in a folder
-of its own with the banking pages and golden cases, then replace those with
-your own:
+`examples/local` is a complete starter: a minimal local-mode configuration, four
+pages in `knowledge/` that cite the contract they come from, and golden cases
+they pass. Copy it, publish it once as it is, then replace the pages, the cases
+and the pinned source with your own:
 
 ```bash
-mkdir my-kb
-cp examples/local/config.yaml my-kb/
-cp examples/banking/tests/cases.json my-kb/
-cp -r examples/banking/fixture-knowledge my-kb/knowledge
+cp -r examples/local my-kb
 ```
 
 Relative paths in the configuration (`knowledge_dir`, `curation.cases`) are
@@ -68,7 +68,7 @@ it needs two things from you before anything is published:
   agents act on has to point at the contract or policy it came from, at a
   version that cannot change under it. A page that cites only prose, or
   nothing, is rejected with `claim-evidence`. The example configuration pins
-  the `distributed-systems` repository that the banking pages cite. For your
+  the `distributed-systems` repository that the starter pages cite. For your
   own pages, add the repository that holds your API contracts, schemas or
   policies under `sources`, pin it with `pin_sha`, classify the paths, and
   cite it from the pages. Existing documents brought in with

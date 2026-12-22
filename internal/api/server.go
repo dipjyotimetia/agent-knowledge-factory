@@ -392,13 +392,8 @@ func (s *Server) readyz(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) getWorkspace(w http.ResponseWriter, r *http.Request) {
-	principal, ok := auth.FromContext(r.Context())
+	principal, ok := s.principal(w, r)
 	if !ok {
-		writeError(w, http.StatusUnauthorized, "authentication required")
-		return
-	}
-	if err := auth.RequireWorkspace(principal, r.URL.Query().Get("workspace_id")); err != nil {
-		writeError(w, http.StatusForbidden, "workspace does not match credential")
 		return
 	}
 	if s.spaces == nil {

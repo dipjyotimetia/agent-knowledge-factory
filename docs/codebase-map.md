@@ -33,7 +33,7 @@ remove a package, update this file. A `*` marks a directory with its own
 | Path | Role |
 |---|---|
 | `internal/workflows` * | The Temporal workflow and its activities: gap to investigation to PR. |
-| `internal/jobs` | The worker's batch jobs (curation drain, retention, source sync, discovery, re-embed) on a lease-fenced `scheduled_jobs` table (`kfactory jobs`). |
+| `internal/jobs` | The worker's batch jobs (curation drain, retention, source sync, discovery, re-embed) on a lease-fenced `scheduled_jobs` table (`kfactory jobs list`). |
 | `internal/investigation` | Durable investigation queue and operation leases. |
 | `internal/curator` * | Turns pinned evidence into a minimal, grounded knowledge edit, or abstains. |
 | `internal/model` | Optional chat-completions adapter. |
@@ -102,6 +102,7 @@ remove a package, update this file. A `*` marks a directory with its own
 | `internal/cliutil` | Process lifecycle shared by factoryd and factory-worker: the signal context, failure after startup, the supervisor that restarts a background loop after a panic, and the bounded join of background goroutines. |
 | `internal/buildinfo` | Release version. |
 | `internal/testutil` | Test Postgres (installer, app and operator DSNs) and the Temporal test helper. |
+| `internal/testutil/apicontract` | Checks every HTTP exchange of a test against `schemas/openapi.yaml`: status, answer fields, query parameters and accepted bodies. |
 | `internal/testutil/fakeissuer` | In-process OAuth issuer for tests: serves a JWKS and signs access tokens. |
 
 ## Fixtures, demo and docs
@@ -109,7 +110,7 @@ remove a package, update this file. A `*` marks a directory with its own
 | Path | Role |
 |---|---|
 | `examples/banking` * | Banking fixture knowledge, corpora and recorded evidence. Synthetic data only. |
-| `examples/local` | Minimal local-mode configuration used by the getting started guide. |
+| `examples/local` | Local-mode starter that the onboarding and getting started guides copy: configuration, pages and golden cases. `TestLocalStarterPublishes` puts it through the release gate. |
 | `examples/sdk` | Minimal agent built on the SDK. |
 | `internal/demo` | Banking learning-cycle and showcase tests (`make demo-v2`). |
 | `internal/demo/showcase` | Data side of the banking showcase: scenario manifest, run report and safety guard. |

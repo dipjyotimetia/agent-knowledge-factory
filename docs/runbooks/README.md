@@ -16,7 +16,7 @@ When a step has a dedicated runbook, follow that runbook.
 **Hard rules that stay in force** (see ADRs and `AGENTS.md`):
 
 - One process (and one Helm release) per workspace ([ADR 0011](../adr/0011-production-embeddings-and-process-binding.md), [one-workspace](one-workspace.md)).
-- PostgreSQL **19** with pgvector (≥ 0.8.7) and `pg_trgm` ([ADR 0022](../adr/0022-postgresql-19-and-ann-recall.md)).
+- PostgreSQL **17, 18 or 19** with pgvector (≥ 0.8.7) and `pg_trgm` ([ADR 0027](../adr/0027-simpler-runtime-for-v0.1.md)).
 - Telemetry is **OTLP** when `OTEL_EXPORTER_OTLP_ENDPOINT` is set; LangSmith / Langfuse are not integrated ([ADR 0011](../adr/0011-production-embeddings-and-process-binding.md)).
 - Skills need a human merge; non-skill auto-merge is opt-in and off by default ([ADR 0009](../adr/0009-non-skill-auto-merge.md)).
 - Publication control (hold, rollback, resume, quarantine) is **CLI-only** (`kfactory`, `akf_operator` role). Not on HTTP, MCP, workflows or the worker.
@@ -57,7 +57,7 @@ Task queue: `<TEMPORAL_TASK_QUEUE or knowledge-curator>-<workspace_id>`.
 
 The batch jobs (curation drain, retention, source sync, learning discovery,
 re-embedding) are not Temporal workflows: the worker runs them from the
-`scheduled_jobs` table under a lease. `kfactory jobs` lists them.
+`scheduled_jobs` table under a lease. `kfactory jobs list` lists them.
 
 Model and HTTP I/O run only in activities or in the lease-fenced job loop. See [temporal](temporal.md) and [investigation recovery](investigation-recovery.md).
 
@@ -74,7 +74,7 @@ Model and HTTP I/O run only in activities or in the lease-fenced job loop. See [
 
 | Tool | Used for |
 |---|---|
-| Go 1.27.5 (module language 1.26.0) | build, test, site |
+| Go 1.27.5 | build, test, site |
 | Make | all `make …` targets |
 | Docker Compose v2 | `make demo`, `make demo-postgres`, `make dev-up` |
 | `psql` | `make db-init` against an existing Postgres |
@@ -132,7 +132,7 @@ Identity: [control-api-identity](control-api-identity.md), [GitHub App](github-a
 ### Database preflight and migrations
 
 - Migrations: embedded SQL under `migrations/`, applied in name order, checksummed, advisory-locked. Applied by `kfactory init` / Helm pre-install|pre-upgrade Job (`/kfactory init`). Helm sets `AKF_MIGRATE_ON_START=0` on factoryd.
-- Hosted gate (opt-in): `AKF_DB_PREFLIGHT=1` refuses anything but PG 19 + pgvector ≥ 0.8.7 + forced RLS checks. `kfactory preflight` is read-only.
+- Hosted gate (opt-in): `AKF_DB_PREFLIGHT=1` refuses anything but PG 17 to 19 + pgvector ≥ 0.8.7 + forced RLS checks. `kfactory preflight` is read-only.
 - There are **no down migrations**. Rollback of a non-additive schema change is restore + older binary ([upgrade](upgrade.md), [backup-restore](backup-restore.md)).
 
 Bootstrap to first search: [publication](publication.md) (workspace starts held; publish a validated tree, then resume).
@@ -185,7 +185,7 @@ High-signal series (not exhaustive):
 1. Confirm worker ready and pollers: `temporal task-queue describe --task-queue knowledge-curator-<ws>`.
 2. List failures: `temporal workflow list --query "WorkflowId STARTS_WITH 'curate-<ws>-' AND ExecutionStatus='Failed'"`.
 3. Inspect one: `temporal workflow show --workflow-id curate-<ws>-<gap>-<attempt>`.
-4. Fix the cause; retry via factory: `kfactory curate --resume <attempt-id>` or `kfactory curate --gap <gap-id>` (do not hand-send signals).
+4. Fix the cause; retry via factory: `kfactory curate resume <attempt-id>` or `kfactory curate start <gap-id>` (do not hand-send signals).
 5. `temporal workflow terminate` is safe but blunt; reconciliation ends the attempt as transient. **Never** reset history to an earlier event.
 
 Detail: [temporal](temporal.md), [investigation-recovery](investigation-recovery.md).
@@ -241,7 +241,7 @@ Restore path if a non-additive migration broke the previous binary: [upgrade §R
 |---|---|
 | factoryd | Search, intake, merge-driven publication keep working; reviewer reject needs Temporal |
 | factory-worker | Not ready for Temporal work; publication starts independently after Postgres, forge and source registry checks. See `/readyz/publication`. |
-| `kfactory curate` | Dial fails |
+| `kfactory curate resume` | Dial fails |
 
 Fix address / TLS / namespace / network policy (port 7233). Do not restart workers to clear an outage. After recovery, workflows resume; queued attempts dispatch from Postgres. Lost Temporal DB: point at a fresh namespace; attempts redispatched ([temporal](temporal.md), [backup-restore](backup-restore.md)).
 
@@ -267,7 +267,7 @@ Fix address / TLS / namespace / network policy (port 7233). Do not restart worke
 2. Gate / validation receipts: OKF, skills, data-access, evaluation suite ([publication](publication.md)).
 3. GitHub App: permissions, installation, ruleset still blocking App bypass (`AKFBranchRulesetUnprotected`), webhook secret ([github-app](github-app.md)).
 4. Stale base (`stale-base`): wait for next release or fix publication lag.
-5. Parked / aged reviews: [investigation-recovery](investigation-recovery.md); resume with `kfactory curate --resume`.
+5. Parked / aged reviews: [investigation-recovery](investigation-recovery.md); resume with `kfactory curate resume`.
 
 The factory never merges skills. Non-skill auto-merge only if explicitly enabled; `AKF_AUTO_MERGE_KILL=1` stops it.
 

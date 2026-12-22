@@ -12,6 +12,7 @@ import (
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/auth"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/config"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/storage/postgres"
+	"github.com/dipjyotimetia/agent-knowledge-factory/internal/testutil/apicontract"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/testutil/fakeissuer"
 )
 
@@ -42,7 +43,7 @@ func TestOIDCBearerOnTheControlAPI(t *testing.T) {
 		BoundWorkspace: "banking-demo",
 		ActorLimits:    api.NewActorLimits(3, 0),
 	})
-	handler := srv.Handler()
+	handler := apicontract.Wrap(t, srv.Handler())
 	call := func(token, path string) *httptest.ResponseRecorder {
 		req := httptest.NewRequest(http.MethodGet, path, nil)
 		req.Header.Set("Authorization", "Bearer "+token)

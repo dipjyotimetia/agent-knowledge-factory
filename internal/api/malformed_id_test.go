@@ -20,6 +20,7 @@ import (
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/learning/discovery"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/storage/postgres"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/testutil"
+	"github.com/dipjyotimetia/agent-knowledge-factory/internal/testutil/apicontract"
 	"github.com/google/uuid"
 )
 
@@ -63,15 +64,15 @@ func TestMalformedIDOnEveryIDRouteIsNotAServerError(t *testing.T) {
 		Learning:        discovery.New(app, ws, config.Learning{DiscoveryEnabled: true}),
 		Replay:          &replay.Store{DB: app, Workspace: ws},
 	})
-	handler := srv.Handler()
+	handler := apicontract.Wrap(t, srv.Handler())
 
 	bad := []string{"not-a-uuid", "00000000-0000-0000-0000-00000000000g", "'; DROP TABLE gaps; --", "%00", "é"}
 	routes := []struct {
 		method, path, token, body string
 	}{
 		{http.MethodGet, "/v1/gaps/%s", "curator", ""},
-		{http.MethodPost, "/v1/gaps/%s/approval", "curator", `{"action":"merged"}`},
-		{http.MethodPost, "/v1/gaps/%s/approval", "reviewer", `{"action":"reject","reason":"no"}`},
+		{http.MethodPost, "/v1/gaps/%s/decision", "curator", `{"action":"merged"}`},
+		{http.MethodPost, "/v1/gaps/%s/decision", "reviewer", `{"action":"reject","reason":"no"}`},
 		{http.MethodGet, "/v1/evaluations/executions/%s", "curator", ""},
 		{http.MethodGet, "/v1/experience/runs/%s", "agent", ""},
 		{http.MethodGet, "/v1/experience/runs/%s", "curator", ""},

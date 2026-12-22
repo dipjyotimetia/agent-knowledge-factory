@@ -11,6 +11,7 @@ import (
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/auth"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/config"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/metrics/telemetry"
+	"github.com/dipjyotimetia/agent-knowledge-factory/internal/testutil/apicontract"
 )
 
 func TestRequestIDRouteAndErrorBody(t *testing.T) {
@@ -23,7 +24,7 @@ func TestRequestIDRouteAndErrorBody(t *testing.T) {
 		Authn: authn,
 	})
 	log := slog.New(slog.NewTextHandler(io.Discard, nil))
-	handler := Observe(log, srv.Handler())
+	handler := Observe(log, apicontract.Wrap(t, srv.Handler()))
 
 	req := httptest.NewRequest(http.MethodGet, "/v1/workspace", nil)
 	req.Header.Set("X-Request-ID", "req-12345678")

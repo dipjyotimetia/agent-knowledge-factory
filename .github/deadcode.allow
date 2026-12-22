@@ -98,6 +98,16 @@ internal/publish/reviewers.go Memory.RequestedReviewers
 internal/ratelimit/ratelimit.go Gate.Total
 internal/retrieval/engine.go NewEngine
 internal/sources/access.go Access.Decide
+internal/testutil/apicontract/apicontract.go Wrap
+internal/testutil/apicontract/apicontract.go closeResponses
+internal/testutil/apicontract/apicontract.go closed
+internal/testutil/apicontract/apicontract.go contract.check
+internal/testutil/apicontract/apicontract.go contract.checkQuery
+internal/testutil/apicontract/apicontract.go contract.match
+internal/testutil/apicontract/apicontract.go contract.validate
+internal/testutil/apicontract/apicontract.go contract.validateBody
+internal/testutil/apicontract/apicontract.go escape
+internal/testutil/apicontract/apicontract.go reportsRejects
 internal/testutil/db.go AdminDSN
 internal/testutil/db.go AppDSN
 internal/testutil/db.go OpenMigrated

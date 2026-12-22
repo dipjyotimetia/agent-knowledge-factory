@@ -113,6 +113,8 @@ func failureFrom(status int, header http.Header, body []byte) *Error {
 		Field     string `json:"field"`
 		Reason    string `json:"reason"`
 		GapID     string `json:"gap_id"`
+
+		Allowed []string `json:"allowed"`
 	}
 	_ = json.Unmarshal(body, &parsed)
 	e := &Error{Status: status, Code: parsed.Code, Message: parsed.Message, RequestID: parsed.RequestID}
@@ -122,6 +124,7 @@ func failureFrom(status int, header http.Header, body []byte) *Error {
 	if isCode(parsed.Reason) {
 		e.Reason = parsed.Reason
 	}
+	e.setAllowed(parsed.Allowed)
 	if isField(parsed.GapID) {
 		e.GapID = parsed.GapID
 	}

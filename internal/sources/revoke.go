@@ -41,14 +41,14 @@ type RevokeRequest struct {
 
 // RevokeResult describes what a revocation did. It holds no content.
 type RevokeResult struct {
-	EventID           string
-	NoChange          bool
-	AffectedItems     int
-	LinksComplete     bool
-	Held              bool
-	RetrievalDisabled bool
-	Purged            int
-	GenerationAfter   int64
+	EventID           string `json:"event_id"`
+	NoChange          bool   `json:"no_change"`
+	AffectedItems     int    `json:"affected_items"`
+	LinksComplete     bool   `json:"links_complete"`
+	Held              bool   `json:"held"`
+	RetrievalDisabled bool   `json:"retrieval_disabled"`
+	Purged            int    `json:"purged"`
+	GenerationAfter   int64  `json:"generation_after"`
 }
 
 // RevokeTx withdraws trust inside the caller's transaction, so a revocation

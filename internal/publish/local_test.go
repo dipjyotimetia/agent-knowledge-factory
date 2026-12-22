@@ -63,6 +63,24 @@ func TestLocalForgeNamesRevisionsByContentAndKeepsOldTrees(t *testing.T) {
 	if ok, err := forge.IsAncestor(ctx, second, first); err != nil || ok {
 		t.Fatalf("second is not before first: %v %v", ok, err)
 	}
+	// Undoing the edit moves on, as a Git revert does. Naming the old revision
+	// again would make the published one a stranger to the head.
+	writeLocal(t, root, "events/a.md", "alpha\n")
+	third, err := forge.DefaultHead(ctx)
+	if err != nil || third == first || third == second {
+		t.Fatalf("undoing the edit gave %q (%v)", third, err)
+	}
+	for _, earlier := range []string{first, second} {
+		if ok, err := forge.IsAncestor(ctx, earlier, third); err != nil || !ok {
+			t.Fatalf("%s before the undo: %v %v", earlier, ok, err)
+		}
+		if ok, err := forge.IsAncestor(ctx, third, earlier); err != nil || ok {
+			t.Fatalf("the undo is not before %s: %v %v", earlier, ok, err)
+		}
+	}
+	if restored, err := forge.Tree(ctx, third); err != nil || restored["events/a.md"] != "alpha\n" {
+		t.Fatalf("the undone tree: %v %v", restored, err)
+	}
 	if _, err := forge.Tree(ctx, "0123456789012345678901234567890123456789"); !errors.Is(err, ErrLocalForge) {
 		t.Fatalf("unknown revision: %v", err)
 	}

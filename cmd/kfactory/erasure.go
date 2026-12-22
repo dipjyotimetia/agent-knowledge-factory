@@ -7,57 +7,16 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"slices"
 	"strings"
+	"time"
 
-	"github.com/dipjyotimetia/agent-knowledge-factory/internal/config"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/erasure"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/storage/postgres"
 	"github.com/spf13/cobra"
 )
-
-// operatorFlags are the shared flags of the operator-only data commands
-// (erasure, legal hold). They use the operator identity in configuration
-// (operator.actor_id) and the akf_operator connection
-// (AKF_OPERATOR_DATABASE_URL), as publication control does.
-type operatorFlags struct {
-	configPath, workspace string
-	yes                   bool
-}
-
-func (o *operatorFlags) bind(cmd *cobra.Command, mutating bool) {
-	cmd.Flags().StringVar(&o.configPath, "config", "", "config file")
-	cmd.Flags().StringVar(&o.workspace, "workspace", "", "must match workspace.workspace_id in the config")
-	if mutating {
-		cmd.Flags().BoolVar(&o.yes, "yes", false, "confirm without a prompt")
-	}
-}
-
-// open authenticates the local operator, optionally confirms, and opens the
-// operator database connection.
-func (o *operatorFlags) open(cmd *cobra.Command, action string) (config.Config, string, *postgres.DB, error) {
-	cfg, id, err := loadOps(o.configPath, o.workspace)
-	if err != nil {
-		return cfg, "", nil, err
-	}
-	if cfg.Workspace.ID == "" || id != cfg.Workspace.ID {
-		return cfg, "", nil, errors.New("the workspace must be named in the config and match --workspace")
-	}
-	if cfg.Operator.ActorID == "" || cfg.Operator.DatabaseURL == "" {
-		return cfg, "", nil, errors.New("this command needs operator.actor_id and AKF_OPERATOR_DATABASE_URL")
-	}
-	if action != "" {
-		if err := confirm(cmd, id, action, o.yes); err != nil {
-			return cfg, "", nil, err
-		}
-	}
-	db, err := postgres.Open(cmd.Context(), cfg.Operator.DatabaseURL)
-	if err != nil {
-		return cfg, "", nil, err
-	}
-	return cfg, id, db, nil
-}
 
 func operatorError(err error) error {
 	switch {
@@ -72,7 +31,7 @@ func operatorError(err error) error {
 	}
 }
 
-func newErasure() *cobra.Command {
+func newErasure(g *globals) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "erasure",
 		Short: "Erase a source object or a term from operational state (operator only)",
@@ -85,21 +44,23 @@ the target so a human can open a pull request or rewrite history
 (docs/runbooks/erasure.md). Export the ledger after each erasure and keep it with
 the backups; after a restore run "kfactory erasure apply".`,
 	}
-	cmd.AddCommand(newErasureErase(), newErasureExport(), newErasureApply())
+	cmd.AddCommand(newErasureErase(g), newErasureExport(g), newErasureApply(g))
 	return cmd
 }
 
-func newErasureErase() *cobra.Command {
-	var o operatorFlags
-	var sourceID, location, term, reason string
-	var termStdin, dryRun bool
+func newErasureErase(g *globals) *cobra.Command {
+	var sourceID, location, term, reason, format string
+	var termStdin, dryRun, yes bool
 	cmd := &cobra.Command{
-		Use:   "erase",
+		Use:  "erase",
+		Args: cobra.NoArgs,
+		Example: `  printf '%s\n' 'Jane Q. Example' | kfactory erasure erase --term-stdin --reason data-subject-request --dry-run
+  kfactory erasure erase --source-id wiki --location pages/42 --reason takedown`,
 		Short: "Erase one target: --source-id with --location, or a term (prefer --term-stdin)",
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			if termStdin {
-				if !o.yes && !dryRun {
-					return errors.New("--term-stdin reads the term from stdin, so it needs --yes")
+				if !yes && !dryRun {
+					return usagef("--term-stdin reads the term from stdin, so it needs --yes")
 				}
 				line, err := bufio.NewReader(io.LimitReader(cmd.InOrStdin(), erasure.MaxTermBytes+2)).ReadString('\n')
 				if err != nil && !errors.Is(err, io.EOF) {
@@ -111,28 +72,34 @@ func newErasureErase() *cobra.Command {
 			if dryRun {
 				action = ""
 			}
-			cfg, id, db, err := o.open(cmd, action)
+			cfg, db, err := g.operatorDB(cmd, action, yes)
 			if err != nil {
 				return err
 			}
 			defer db.Close()
-			rep, err := erasure.Apply(cmd.Context(), db, id, erasure.Request{SourceID: sourceID, Location: location, Term: term,
+			rep, err := erasure.Apply(cmd.Context(), db, cfg.Workspace.ID, erasure.Request{SourceID: sourceID, Location: location, Term: term,
 				Reason: reason, Actor: cfg.Operator.ActorID, DryRun: dryRun})
 			if err != nil {
 				return operatorError(err)
 			}
-			printErasure(cmd.OutOrStdout(), rep)
-			return nil
+			return emit(cmd, format, rep, func(w io.Writer) error {
+				printErasure(w, rep)
+				return nil
+			})
 		},
 	}
-	o.bind(cmd, true)
+	formatFlag(cmd, &format)
+	yesFlag(cmd, &yes)
 	cmd.Flags().StringVar(&sourceID, "source-id", "", "registered source id of the object")
 	cmd.Flags().StringVar(&location, "location", "", "object location within the source")
 	cmd.Flags().StringVar(&term, "term", "", "free-text term (lands in shell history; prefer --term-stdin)")
 	cmd.Flags().BoolVar(&termStdin, "term-stdin", false, "read the term from the first line of stdin")
 	cmd.Flags().StringVar(&reason, "reason", "", "stable reason code, for example data-subject-request or takedown")
 	cmd.Flags().BoolVar(&dryRun, "dry-run", false, "report what would be erased and change nothing")
-	_ = cmd.MarkFlagRequired("reason")
+	required(cmd, "reason")
+	cmd.MarkFlagsRequiredTogether("source-id", "location")
+	cmd.MarkFlagsOneRequired("source-id", "term", "term-stdin")
+	cmd.MarkFlagsMutuallyExclusive("source-id", "term", "term-stdin")
 	return cmd
 }
 
@@ -143,12 +110,7 @@ func printErasure(out io.Writer, rep erasure.Report) {
 		fmt.Fprintf(out, "erasure %s\n", rep.ID)
 	}
 	fmt.Fprintf(out, "kind %s\ntarget-digest %s\n", rep.Kind, rep.TargetDigest)
-	keys := make([]string, 0, len(rep.Counts))
-	for k := range rep.Counts {
-		keys = append(keys, k)
-	}
-	slices.Sort(keys)
-	for _, k := range keys {
+	for _, k := range slices.Sorted(maps.Keys(rep.Counts)) {
 		fmt.Fprintf(out, "removed %s %d\n", k, rep.Counts[k])
 	}
 	for _, k := range []string{"proposals", "gap_reports", "curator_decisions", "claim_conflicts", "learning_candidates",
@@ -167,7 +129,7 @@ func printErasure(out io.Writer, rep erasure.Report) {
 		if q.Active {
 			state = "active"
 		}
-		fmt.Fprintf(out, "  %s %s %s (%s)\n", q.GitSHA, q.Path, q.URI, state)
+		fmt.Fprintf(out, "  %s %s %s (%s)\n", q.GitSHA, printable(q.Path), printable(q.URI), state)
 	}
 	if rep.Notice != "" {
 		fmt.Fprintf(out, "notice: %s\n", rep.Notice)
@@ -175,83 +137,81 @@ func printErasure(out io.Writer, rep erasure.Report) {
 	fmt.Fprintln(out, "Open a pull request that removes the content; if it must leave Git history, follow docs/runbooks/erasure.md.")
 }
 
-func newErasureExport() *cobra.Command {
-	var o operatorFlags
+func newErasureExport(g *globals) *cobra.Command {
 	var outPath string
 	cmd := &cobra.Command{
-		Use:   "export",
-		Short: "Write the erasure ledger as JSON lines (digests and row keys, never values)",
+		Use:     "export",
+		Args:    cobra.NoArgs,
+		Example: `  kfactory erasure export --out erasure-ledger.jsonl`,
+		Short:   "Write the erasure ledger as JSON lines (digests and row keys, never values)",
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			_, id, db, err := o.open(cmd, "")
+			cfg, db, err := g.operatorDB(cmd, "", false)
 			if err != nil {
 				return err
 			}
 			defer db.Close()
-			entries, err := erasure.Export(cmd.Context(), db, id)
+			entries, err := erasure.Export(cmd.Context(), db, cfg.Workspace.ID)
 			if err != nil {
 				return operatorError(err)
 			}
-			out := cmd.OutOrStdout()
-			if outPath != "" && outPath != "-" {
-				file, err := os.OpenFile(outPath, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, 0o600) // #nosec G304 -- operator-chosen output path
-				if err != nil {
-					return err
+			write := func(w io.Writer) error {
+				enc := json.NewEncoder(w)
+				for _, e := range entries {
+					if err := enc.Encode(e); err != nil {
+						return err
+					}
 				}
-				defer file.Close()
-				out = file
+				return nil
 			}
-			enc := json.NewEncoder(out)
-			for _, e := range entries {
-				if err := enc.Encode(e); err != nil {
-					return err
-				}
+			if outPath == "" || outPath == "-" {
+				return write(cmd.OutOrStdout())
 			}
-			if outPath != "" && outPath != "-" {
-				fmt.Fprintf(cmd.OutOrStdout(), "exported %d erasure entries\n", len(entries))
+			if err := writeFile(outPath, write); err != nil {
+				return fmt.Errorf("write ledger: %w", err)
 			}
-			return nil
+			_, err = fmt.Fprintf(cmd.OutOrStdout(), "exported %d erasure entries\n", len(entries))
+			return err
 		},
 	}
-	o.bind(cmd, false)
-	cmd.Flags().StringVar(&outPath, "out", "", "output file (default stdout)")
+	fileFlag(cmd, &outPath, "out", "write to this file instead of standard output")
 	return cmd
 }
 
-func newErasureApply() *cobra.Command {
-	var o operatorFlags
-	var inPath string
+func newErasureApply(g *globals) *cobra.Command {
+	var inPath, format string
+	var yes bool
 	cmd := &cobra.Command{
-		Use:   "apply",
-		Short: "Re-apply an exported erasure ledger, for example after a backup restore",
+		Use:     "apply",
+		Args:    cobra.NoArgs,
+		Example: `  kfactory erasure apply --file erasure-ledger.jsonl`,
+		Short:   "Re-apply an exported erasure ledger, for example after a backup restore",
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			entries, err := readLedger(inPath)
 			if err != nil {
 				return err
 			}
-			cfg, id, db, err := o.open(cmd, "erasure re-apply")
+			cfg, db, err := g.operatorDB(cmd, "erasure re-apply", yes)
 			if err != nil {
 				return err
 			}
 			defer db.Close()
-			res, err := erasure.Reapply(cmd.Context(), db, id, cfg.Operator.ActorID, entries)
+			res, err := erasure.Reapply(cmd.Context(), db, cfg.Workspace.ID, cfg.Operator.ActorID, entries)
 			if err != nil {
 				return operatorError(err)
 			}
-			fmt.Fprintf(cmd.OutOrStdout(), "entries %d\ninserted %d\nre-revoked %d\n", res.Entries, res.Inserted, res.Revoked)
-			keys := make([]string, 0, len(res.Counts))
-			for k := range res.Counts {
-				keys = append(keys, k)
-			}
-			slices.Sort(keys)
-			for _, k := range keys {
-				fmt.Fprintf(cmd.OutOrStdout(), "removed %s %d\n", k, res.Counts[k])
-			}
-			return nil
+			return emit(cmd, format, res, func(w io.Writer) error {
+				fmt.Fprintf(w, "entries %d\ninserted %d\nre-revoked %d\n", res.Entries, res.Inserted, res.Revoked)
+				for _, k := range slices.Sorted(maps.Keys(res.Counts)) {
+					fmt.Fprintf(w, "removed %s %d\n", k, res.Counts[k])
+				}
+				return nil
+			})
 		},
 	}
-	o.bind(cmd, true)
-	cmd.Flags().StringVar(&inPath, "file", "", "ledger file written by `kfactory erasure export`")
-	_ = cmd.MarkFlagRequired("file")
+	formatFlag(cmd, &format)
+	yesFlag(cmd, &yes)
+	fileFlag(cmd, &inPath, "file", "ledger file written by \"kfactory erasure export\"", "json", "jsonl")
+	required(cmd, "file")
 	return cmd
 }
 
@@ -275,7 +235,7 @@ func readLedger(path string) ([]erasure.Entry, error) {
 	}
 }
 
-func newLegalHold() *cobra.Command {
+func newLegalHold(g *globals) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "legal-hold",
 		Short: "Set, clear or show the workspace legal hold (operator only)",
@@ -283,27 +243,45 @@ func newLegalHold() *cobra.Command {
 the embedding purge) and refuses erasure until it is cleared. Setting and clearing
 need the akf_operator role and are written to the audit log.`,
 	}
-	var statusFlags operatorFlags
+	var format string
 	status := &cobra.Command{
-		Use:   "status",
-		Short: "Show the legal hold",
+		Use:     "status",
+		Short:   "Show the legal hold",
+		Example: "  kfactory legal-hold status",
+		Args:    cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			_, id, db, err := statusFlags.open(cmd, "")
+			cfg, db, err := g.operatorDB(cmd, "", false)
 			if err != nil {
 				return err
 			}
 			defer db.Close()
-			h, err := db.GetLegalHold(cmd.Context(), id)
+			h, err := db.GetLegalHold(cmd.Context(), cfg.Workspace.ID)
 			if err != nil {
 				return err
 			}
-			printLegalHold(cmd.OutOrStdout(), h)
-			return nil
+			return emitLegalHold(cmd, format, h, false)
 		},
 	}
-	statusFlags.bind(status, false)
-	cmd.AddCommand(status, newLegalHoldChange(true), newLegalHoldChange(false))
+	formatFlag(status, &format)
+	cmd.AddCommand(status, newLegalHoldChange(g, true), newLegalHoldChange(g, false))
 	return cmd
+}
+
+func emitLegalHold(cmd *cobra.Command, format string, h postgres.LegalHold, noChange bool) error {
+	view := struct {
+		Active   bool       `json:"active"`
+		Reason   string     `json:"reason,omitempty"`
+		Actor    string     `json:"actor,omitempty"`
+		Since    *time.Time `json:"since,omitempty"`
+		NoChange bool       `json:"no_change,omitempty"`
+	}{h.Active, h.Reason, h.Actor, h.Since, noChange}
+	return emit(cmd, format, view, func(w io.Writer) error {
+		if noChange {
+			fmt.Fprintln(w, "no-change")
+		}
+		printLegalHold(w, h)
+		return nil
+	})
 }
 
 func printLegalHold(out io.Writer, h postgres.LegalHold) {
@@ -317,39 +295,38 @@ func printLegalHold(out io.Writer, h postgres.LegalHold) {
 	}
 }
 
-func newLegalHoldChange(on bool) *cobra.Command {
-	var o operatorFlags
-	var reason string
+func newLegalHoldChange(g *globals, on bool) *cobra.Command {
+	var reason, format string
+	var yes bool
 	use, short, action := "clear", "Clear the legal hold; retention resumes on its next pass", "clearing the legal hold"
 	if on {
 		use, short, action = "set", "Set the legal hold; retention deletes and erasure stop", "setting a legal hold"
 	}
 	cmd := &cobra.Command{
-		Use:   use,
-		Short: short,
+		Use:     use,
+		Short:   short,
+		Example: "  kfactory legal-hold " + use + " --reason litigation",
+		Args:    cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			cfg, id, db, err := o.open(cmd, action)
+			cfg, db, err := g.operatorDB(cmd, action, yes)
 			if err != nil {
 				return err
 			}
 			defer db.Close()
-			changed, err := db.SetLegalHold(context.WithoutCancel(cmd.Context()), id, on, reason, cfg.Operator.ActorID)
+			changed, err := db.SetLegalHold(context.WithoutCancel(cmd.Context()), cfg.Workspace.ID, on, reason, cfg.Operator.ActorID)
 			if err != nil {
 				return operatorError(err)
 			}
-			if !changed {
-				fmt.Fprintln(cmd.OutOrStdout(), "no-change")
-			}
-			h, err := db.GetLegalHold(cmd.Context(), id)
+			h, err := db.GetLegalHold(cmd.Context(), cfg.Workspace.ID)
 			if err != nil {
 				return err
 			}
-			printLegalHold(cmd.OutOrStdout(), h)
-			return nil
+			return emitLegalHold(cmd, format, h, !changed)
 		},
 	}
-	o.bind(cmd, true)
+	formatFlag(cmd, &format)
+	yesFlag(cmd, &yes)
 	cmd.Flags().StringVar(&reason, "reason", "", "stable reason code, for example litigation or regulator-request")
-	_ = cmd.MarkFlagRequired("reason")
+	required(cmd, "reason")
 	return cmd
 }

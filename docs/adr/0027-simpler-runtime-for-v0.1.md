@@ -51,7 +51,8 @@ workflows the new worker no longer registers.
 
 `workspace.knowledge_dir` (or `AKF_KNOWLEDGE_DIR`) replaces
 `knowledge_owner` and `knowledge_repo` with `publish.Local`, a read-only forge
-over a folder. A revision is the SHA-1 of the folder's paths and bytes; each
+over a folder. A revision is the SHA-1 of the folder's paths and bytes and
+of the revision before it; each
 revision seen is kept under `.akf-state` in the folder, so a published release
 still reads after the folder changes and rollback can tell ancestry by the
 order revisions were seen in. Hidden files, symbolic links, non-UTF-8 content

@@ -30,7 +30,7 @@ var (
 	feedbackDenied     = afterWorkspace(coded("this credential may not use this feedback route"))
 	executionsDenied   = afterWorkspace(coded("this credential may not read execution evaluations"))
 	learningDenied     = afterWorkspace(coded("this credential may not read learning candidates"))
-	plainForbidden     = coded("forbidden")
+	plainForbidden     = afterWorkspace(coded("forbidden"))
 	learningMetricDeny = func(w http.ResponseWriter, r *http.Request) {
 		telemetry.LearningReports.Inc("api", "forbidden")
 		afterWorkspace(coded("this credential may not read learning metrics"))(w, r)
@@ -51,7 +51,7 @@ var routePolicies = map[string]routePolicy{
 	"GET /v1/gaps":                          {roles: everyRole},
 	"POST /v1/gaps":                         {roles: agentOrCurator, deny: afterWorkspace(coded("gap intake requires an agent or curator credential"))},
 	"GET /v1/gaps/{id}":                     {roles: everyRole},
-	"POST /v1/gaps/{id}/approval":           {roles: curatorOrReviewer, deny: coded("reviewer or curator role required")},
+	"POST /v1/gaps/{id}/decision":           {roles: curatorOrReviewer, deny: afterWorkspace(coded("reviewer or curator role required"))},
 	"GET /v1/proposals":                     {roles: curatorOrReviewer, deny: plainForbidden},
 	"GET /v1/evaluations":                   {roles: curatorOrReviewer, deny: plainForbidden},
 	"GET /v1/evaluations/executions":        {roles: curatorOrReviewer, deny: executionsDenied},
@@ -88,7 +88,7 @@ func (s *Server) protectedRoutes() []struct {
 		{"GET /v1/gaps", s.listGaps},
 		{"POST /v1/gaps", s.reportGap},
 		{"GET /v1/gaps/{id}", s.showGap},
-		{"POST /v1/gaps/{id}/approval", s.decideGap},
+		{"POST /v1/gaps/{id}/decision", s.decideGap},
 		{"GET /v1/proposals", s.listProposals},
 		{"GET /v1/evaluations", s.listEvaluations},
 		{"GET /v1/evaluations/executions", s.listExecutions},

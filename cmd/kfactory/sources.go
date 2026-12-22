@@ -3,14 +3,13 @@ package main
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
+	"strings"
 	"time"
 
-	"github.com/dipjyotimetia/agent-knowledge-factory/internal/config"
-	"github.com/dipjyotimetia/agent-knowledge-factory/internal/domain"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/runtime"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/sources"
-	"github.com/dipjyotimetia/agent-knowledge-factory/internal/storage/postgres"
 	"github.com/spf13/cobra"
 )
 
@@ -19,62 +18,36 @@ import (
 var osLookup = os.Getenv
 
 type sourcesFlags struct {
-	configPath, workspace, source, location, reason string
-	force, yes                                      bool
+	source, location, reason, format string
+	force, yes                       bool
 }
 
-func newSources() *cobra.Command {
+func newSources(g *globals) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "sources",
 		Short: "Operate incremental source connectors: sync, status, list, revoke and restore",
-		Long: `Sources are read-only evidence connectors (GitHub, Notion, Slack). sync pulls
+		Long: `Sources are read-only evidence connectors (GitHub, Notion, Slack, SharePoint). sync pulls
 changes into immutable snapshots under a request budget. status and list print
 metadata only: no content, URL, cursor or credential. revoke and restore are
 operator actions: they use operator.actor_id and the akf_operator database role
-(AKF_OPERATOR_DATABASE_URL), needs a reason code and needs --yes or an
+(AKF_OPERATOR_DATABASE_URL), take a reason code and need --yes or an
 interactive confirmation. See docs/runbooks/sources.md.`,
 	}
-	cmd.AddCommand(newSourcesSync(), newSourcesStatus(), newSourcesList(), newSourcesRevoke(), newSourcesRestore())
+	cmd.AddCommand(newSourcesSync(g), newSourcesStatus(g), newSourcesList(g), newSourcesRevoke(g), newSourcesRestore(g))
 	return cmd
 }
 
-func (f *sourcesFlags) common(cmd *cobra.Command) {
-	cmd.Flags().StringVar(&f.configPath, "config", "", "trusted workspace config file")
-	cmd.Flags().StringVar(&f.workspace, "workspace", "", "must match workspace.workspace_id in the config")
-}
-
-func (f *sourcesFlags) open(cmd *cobra.Command, operator bool) (config.Config, *postgres.DB, error) {
-	cfg, id, err := loadOps(f.configPath, f.workspace)
-	if err != nil {
-		return cfg, nil, err
-	}
-	if cfg.Workspace.ID == "" || id != cfg.Workspace.ID {
-		return cfg, nil, errors.New("the workspace must be named in the config and match --workspace")
-	}
-	if err := domain.ValidateWorkspaceID(id); err != nil {
-		return cfg, nil, err
-	}
-	dsn := cfg.DatabaseURL
-	if operator {
-		if cfg.Operator.ActorID == "" || cfg.Operator.DatabaseURL == "" {
-			return cfg, nil, errors.New("revocation needs operator.actor_id and AKF_OPERATOR_DATABASE_URL")
-		}
-		dsn = cfg.Operator.DatabaseURL
-	}
-	if dsn == "" {
-		return cfg, nil, errors.New("a database connection is not configured")
-	}
-	db, err := postgres.Open(cmd.Context(), dsn)
-	return cfg, db, err
-}
-
-func newSourcesSync() *cobra.Command {
+func newSourcesSync(g *globals) *cobra.Command {
 	var f sourcesFlags
 	cmd := &cobra.Command{
 		Use: "sync", Args: cobra.NoArgs,
-		Short: "Reconcile the source registry and sync one or every configured source",
+		Example: `  kfactory sources sync --source runbooks --force`,
+		Short:   "Reconcile the source registry and sync one or every configured source",
+		Long: `Reconcile the source registry and sync one or every configured source. Every
+source is tried and reported; the command exits with code 1 when any of them
+failed.`,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			cfg, db, err := f.open(cmd, false)
+			cfg, db, err := g.app(cmd)
 			if err != nil {
 				return err
 			}
@@ -95,22 +68,35 @@ func newSourcesSync() *cobra.Command {
 			} else if results, err = syncer.SyncAll(ctx, "operator", f.force); err != nil {
 				return friendlySources(err)
 			}
-			return printJSON(cmd.OutOrStdout(), map[string]any{"results": results})
+			if err := emit(cmd, f.format, map[string]any{"results": results}, nil); err != nil {
+				return err
+			}
+			var failed []string
+			for _, r := range results {
+				if r.Outcome == sources.OutcomeFailed {
+					failed = append(failed, r.SourceID+" ("+r.Code+")")
+				}
+			}
+			if len(failed) > 0 {
+				return fmt.Errorf("source sync failed: %s", strings.Join(failed, ", "))
+			}
+			return nil
 		},
 	}
-	f.common(cmd)
+	formatFlag(cmd, &f.format)
 	cmd.Flags().StringVar(&f.source, "source", "", "sync only this source id")
 	cmd.Flags().BoolVar(&f.force, "force", false, "ignore each source's poll interval")
 	return cmd
 }
 
-func newSourcesStatus() *cobra.Command {
+func newSourcesStatus(g *globals) *cobra.Command {
 	var f sourcesFlags
 	cmd := &cobra.Command{
 		Use: "status", Args: cobra.NoArgs,
-		Short: "Print sync lag, errors, access state and revocation counts (metadata only)",
+		Example: `  kfactory sources status`,
+		Short:   "Print sync lag, errors, access state and revocation counts (metadata only)",
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			cfg, db, err := f.open(cmd, false)
+			cfg, db, err := g.app(cmd)
 			if err != nil {
 				return err
 			}
@@ -122,20 +108,21 @@ func newSourcesStatus() *cobra.Command {
 			if list == nil {
 				list = []sources.Status{}
 			}
-			return printJSON(cmd.OutOrStdout(), map[string]any{"sources": list})
+			return emit(cmd, f.format, map[string]any{"sources": list}, nil)
 		},
 	}
-	f.common(cmd)
+	formatFlag(cmd, &f.format)
 	return cmd
 }
 
-func newSourcesList() *cobra.Command {
+func newSourcesList(g *globals) *cobra.Command {
 	var f sourcesFlags
 	cmd := &cobra.Command{
 		Use: "list", Args: cobra.NoArgs,
-		Short: "List registered sources: id, provider, mode, classification and shareability",
+		Example: `  kfactory sources list`,
+		Short:   "List registered sources: id, provider, mode, classification and shareability",
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			cfg, db, err := f.open(cmd, false)
+			cfg, db, err := g.app(cmd)
 			if err != nil {
 				return err
 			}
@@ -157,56 +144,53 @@ func newSourcesList() *cobra.Command {
 			for _, s := range list {
 				rows = append(rows, row{s.SourceID, s.Provider, s.Mode, s.Classification, s.Shareable, s.Allowed, s.Retired})
 			}
-			return printJSON(cmd.OutOrStdout(), map[string]any{"sources": rows})
+			return emit(cmd, f.format, map[string]any{"sources": rows}, nil)
 		},
 	}
-	f.common(cmd)
+	formatFlag(cmd, &f.format)
 	return cmd
 }
 
-func newSourcesRevoke() *cobra.Command {
+func newSourcesRevoke(g *globals) *cobra.Command {
 	var f sourcesFlags
 	cmd := &cobra.Command{
 		Use: "revoke", Args: cobra.NoArgs,
-		Short: "Withdraw a source (or one object) from sharing and purge its retained bodies",
+		Example: `  kfactory sources revoke --source runbooks --reason access-removed`,
+		Short:   "Withdraw a source (or one object) from sharing and purge its retained bodies",
 		Long: `revoke denies a source immediately: the next read of an item that cites it is
 withdrawn, the publication generation advances so staged promotions fail, and
 if the active release's links are incomplete the workspace is held and retrieval
 is disabled. It does not write to Git. Remediation is a reviewed removal or an
 authorised source, then "kfactory publication resume".`,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			cfg, db, err := f.open(cmd, true)
+			cfg, db, err := g.operatorDB(cmd, "revoking source "+f.source, f.yes)
 			if err != nil {
 				return err
 			}
 			defer db.Close()
-			if f.source == "" {
-				return errors.New("--source is required")
-			}
-			if err = confirm(cmd, cfg.Workspace.ID, "revoking source "+f.source, f.yes); err != nil {
-				return err
-			}
 			res, err := sources.Store{DB: db, Workspace: cfg.Workspace.ID}.Revoke(cmd.Context(), sources.RevokeRequest{
 				SourceID: f.source, Location: f.location, Kind: sources.KindOperator, Reason: f.reason, Actor: cfg.Operator.ActorID, Purge: true})
 			if err != nil {
 				return friendlySources(err)
 			}
-			return printJSON(cmd.OutOrStdout(), res)
+			return emit(cmd, f.format, res, nil)
 		},
 	}
-	f.common(cmd)
+	formatFlag(cmd, &f.format)
 	cmd.Flags().StringVar(&f.source, "source", "", "source id")
 	cmd.Flags().StringVar(&f.location, "location", "", "revoke only this object location")
 	cmd.Flags().StringVar(&f.reason, "reason", "operator-revoked", "stable reason code (lowercase letters, digits, hyphens)")
-	cmd.Flags().BoolVar(&f.yes, "yes", false, "confirm without a prompt")
+	yesFlag(cmd, &f.yes)
+	required(cmd, "source")
 	return cmd
 }
 
-func newSourcesRestore() *cobra.Command {
+func newSourcesRestore(g *globals) *cobra.Command {
 	var f sourcesFlags
 	cmd := &cobra.Command{
 		Use: "restore", Args: cobra.NoArgs,
-		Short: "Clear a whole-source operator revocation",
+		Example: `  kfactory sources restore --source runbooks`,
+		Short:   "Clear a whole-source operator revocation",
 		Long: `restore clears a whole-source revocation that an operator recorded. It does not
 allow the source: the access state becomes unknown, which still denies, and the
 source is shared again only after the next sync's provider check (or an
@@ -214,29 +198,24 @@ attestation) succeeds. It does not lift a publication hold, restore purged
 bodies or un-revoke object links. A source denied automatically by the provider
 is not operator-held and is refused.`,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			cfg, db, err := f.open(cmd, true)
+			cfg, db, err := g.operatorDB(cmd, "restoring source "+f.source, f.yes)
 			if err != nil {
 				return err
 			}
 			defer db.Close()
-			if f.source == "" {
-				return errors.New("--source is required")
-			}
-			if err = confirm(cmd, cfg.Workspace.ID, "restoring source "+f.source, f.yes); err != nil {
-				return err
-			}
 			err = sources.Store{DB: db, Workspace: cfg.Workspace.ID}.Restore(cmd.Context(), sources.RestoreRequest{
 				SourceID: f.source, Reason: f.reason, Actor: cfg.Operator.ActorID})
 			if err != nil {
 				return friendlySources(err)
 			}
-			return printJSON(cmd.OutOrStdout(), map[string]any{"source_id": f.source, "state": "unknown"})
+			return emit(cmd, f.format, map[string]any{"source_id": f.source, "state": "unknown"}, nil)
 		},
 	}
-	f.common(cmd)
+	formatFlag(cmd, &f.format)
 	cmd.Flags().StringVar(&f.source, "source", "", "source id")
 	cmd.Flags().StringVar(&f.reason, "reason", "operator-restored", "stable reason code (lowercase letters, digits, hyphens)")
-	cmd.Flags().BoolVar(&f.yes, "yes", false, "confirm without a prompt")
+	yesFlag(cmd, &f.yes)
+	required(cmd, "source")
 	return cmd
 }
 

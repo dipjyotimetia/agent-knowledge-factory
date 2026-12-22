@@ -2,8 +2,8 @@ package main
 
 import (
 	"errors"
-	"fmt"
-	"text/tabwriter"
+	"io"
+	"strconv"
 	"time"
 
 	"github.com/spf13/cobra"
@@ -16,14 +16,33 @@ import (
 // newJobs lists the worker's scheduled batch jobs (ADR 0027): re-embedding,
 // the curation drain, retention, learning discovery and source sync. It reads
 // only.
-func newJobs() *cobra.Command {
-	var configPath, workspace string
+func newJobs(g *globals) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "jobs",
-		Short: "List the worker's scheduled batch jobs and when each runs next",
-		Args:  cobra.NoArgs,
+		Short: "Inspect the worker's scheduled batch jobs",
+	}
+	cmd.AddCommand(newJobsList(g))
+	return cmd
+}
+
+type jobView struct {
+	Job         string    `json:"job"`
+	Every       string    `json:"every"`
+	NextRunAt   time.Time `json:"next_run_at"`
+	Running     bool      `json:"running"`
+	LastOutcome string    `json:"last_outcome"`
+	Runs        int64     `json:"runs"`
+}
+
+func newJobsList(g *globals) *cobra.Command {
+	var format string
+	cmd := &cobra.Command{
+		Use:     "list",
+		Short:   "List the batch jobs, how often each runs and when it runs next",
+		Example: "  kfactory jobs list",
+		Args:    cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			cfg, id, err := loadOps(configPath, workspace)
+			cfg, id, err := g.open()
 			if err != nil {
 				return err
 			}
@@ -31,7 +50,7 @@ func newJobs() *cobra.Command {
 				return err
 			}
 			if cfg.DatabaseURL == "" {
-				return errors.New("a database connection is not configured")
+				return errNoDatabase
 			}
 			db, err := postgres.Open(cmd.Context(), cfg.DatabaseURL)
 			if err != nil {
@@ -42,15 +61,19 @@ func newJobs() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			w := tabwriter.NewWriter(cmd.OutOrStdout(), 0, 4, 2, ' ', 0)
-			_, _ = fmt.Fprintln(w, "JOB\tEVERY\tNEXT RUN (UTC)\tRUNNING\tLAST OUTCOME\tRUNS")
-			for _, j := range list {
-				_, _ = fmt.Fprintf(w, "%s\t%s\t%s\t%v\t%s\t%d\n", j.Kind, j.Every, j.NextRunAt.UTC().Format(time.RFC3339), j.Running, j.LastOutcome, j.Runs)
+			views := make([]jobView, len(list))
+			for i, j := range list {
+				views[i] = jobView{j.Kind, j.Every.String(), j.NextRunAt.UTC(), j.Running, j.LastOutcome, j.Runs}
 			}
-			return w.Flush()
+			return emit(cmd, format, map[string]any{"jobs": views}, func(w io.Writer) error {
+				rows := make([][]string, len(views))
+				for i, v := range views {
+					rows[i] = []string{v.Job, v.Every, v.NextRunAt.Format(time.RFC3339), strconv.FormatBool(v.Running), v.LastOutcome, strconv.FormatInt(v.Runs, 10)}
+				}
+				return printTable(w, []string{"JOB", "EVERY", "NEXT RUN (UTC)", "RUNNING", "LAST OUTCOME", "RUNS"}, rows)
+			})
 		},
 	}
-	cmd.Flags().StringVar(&configPath, "config", "", "config file")
-	cmd.Flags().StringVar(&workspace, "workspace", "", "workspace id")
+	formatFlag(cmd, &format)
 	return cmd
 }

@@ -17,6 +17,7 @@ import (
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/feedback"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/storage/postgres"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/testutil"
+	"github.com/dipjyotimetia/agent-knowledge-factory/internal/testutil/apicontract"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 )
@@ -59,7 +60,7 @@ func newFBAPI(t *testing.T) *fbAPI {
 		Authn:    az,
 		Feedback: &feedback.Store{DB: app},
 	})
-	return &fbAPI{t: t, ws: ws, other: other, admin: admin, handler: srv.Handler()}
+	return &fbAPI{t: t, ws: ws, other: other, admin: admin, handler: apicontract.Wrap(t, srv.Handler())}
 }
 
 func (f *fbAPI) do(token, method, path string, body any) (int, map[string]any) {
@@ -313,7 +314,7 @@ func TestFeedbackRoutesAreUnavailableWithoutAStore(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	h := api.New(api.Deps{Logger: slog.New(slog.DiscardHandler), Authn: az}).Handler()
+	h := apicontract.Wrap(t, api.New(api.Deps{Logger: slog.New(slog.DiscardHandler), Authn: az}).Handler())
 	req := httptest.NewRequest(http.MethodPost, "/v1/feedback", strings.NewReader(`{}`))
 	req.Header.Set("Authorization", "Bearer alice")
 	rec := httptest.NewRecorder()

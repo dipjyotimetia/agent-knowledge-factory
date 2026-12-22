@@ -16,6 +16,7 @@ import (
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/evaluations/replay"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/storage/postgres"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/testutil"
+	"github.com/dipjyotimetia/agent-knowledge-factory/internal/testutil/apicontract"
 	"github.com/google/uuid"
 )
 
@@ -83,7 +84,7 @@ func newExecRig(t *testing.T, store bool) execRig {
 		deps.Replay = &st
 	}
 	srv := api.New(deps)
-	rig.handler = srv.Handler()
+	rig.handler = apicontract.Wrap(t, srv.Handler())
 	return rig
 }
 
@@ -115,7 +116,7 @@ func Test35GExecutionEndpointIsMetadataOnly(t *testing.T) {
 				DatasetDigest string `json:"dataset_digest"`
 			} `json:"receipt"`
 			Finished bool `json:"finished"`
-		} `json:"items"`
+		} `json:"executions"`
 		Next string `json:"next_cursor"`
 	}
 	if err := json.Unmarshal([]byte(body), &page); err != nil || len(page.Items) != 2 || !page.Items[0].Finished || page.Items[0].Receipt.DatasetDigest == "" {
@@ -133,7 +134,7 @@ func Test35GExecutionEndpointIsMetadataOnly(t *testing.T) {
 	// Pagination is by a stable cursor, at most 100 a page.
 	code, first := r.get(t, "curator", "/v1/evaluations/executions?limit=1")
 	var one struct {
-		Items []json.RawMessage `json:"items"`
+		Items []json.RawMessage `json:"executions"`
 		Next  string            `json:"next_cursor"`
 	}
 	if code != http.StatusOK || json.Unmarshal([]byte(first), &one) != nil || len(one.Items) != 1 || one.Next == "" {

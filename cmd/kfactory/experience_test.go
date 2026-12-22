@@ -57,7 +57,7 @@ traces:
 		var out bytes.Buffer
 		cmd.SilenceUsage, cmd.SilenceErrors = true, true
 		cmd.SetOut(&out)
-		cmd.SetArgs(append([]string{"experience"}, args...))
+		cmd.SetArgs(append(append([]string{"experience"}, args...), "--format", "json"))
 		err := cmd.Execute()
 		return strings.TrimSpace(out.String()), err
 	}
@@ -92,13 +92,13 @@ traces:
 	otel := fmt.Sprintf(`{"resourceSpans":[{"resource":{"attributes":[{"key":"akf.run.id","value":{"stringValue":"run-otel"}}]},"scopeSpans":[{"spans":[
 	{"traceId":"0af7651916cd43dd8448eb211c80319c","spanId":"b7ad6b7169203331","startTimeUnixNano":%q,"endTimeUnixNano":%q,
 	 "attributes":[{"key":"gen_ai.operation.name","value":{"stringValue":"invoke_agent"}}],"status":{"code":2}}]}]}]}`, nanos(0), nanos(time.Second))
-	if out, err = run("import", "--config", config(true), "--format", "otel-json", "--file", write("otel.json", otel)); err != nil || !strings.Contains(out, `"accepted":2`) {
+	if out, err = run("import", "--config", config(true), "--input-format", "otel-json", "--file", write("otel.json", otel)); err != nil || !strings.Contains(out, `"accepted":2`) {
 		t.Fatalf("otel import = %q %v", out, err)
 	}
-	if _, err = run("import", "--config", config(true), "--format", "trace-json", "--file", file); err == nil {
+	if _, err = run("import", "--config", config(true), "--input-format", "trace-json", "--file", file); err == nil {
 		t.Fatal("the removed trace-json format was accepted")
 	}
-	if _, err = run("import", "--config", config(true), "--format", "csv", "--file", file); err == nil {
+	if _, err = run("import", "--config", config(true), "--input-format", "csv", "--file", file); err == nil {
 		t.Fatal("unknown format accepted")
 	}
 	link := filepath.Join(base, "link.json")

@@ -3,6 +3,7 @@ package api
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
 	"strconv"
 
@@ -31,8 +32,8 @@ func (s *Server) search(w http.ResponseWriter, r *http.Request) {
 	limit := 0
 	if raw := query.Get("limit"); raw != "" {
 		parsed, err := strconv.Atoi(raw)
-		if err != nil {
-			writeError(w, http.StatusBadRequest, "limit must be an integer")
+		if err != nil || parsed < 1 || parsed > retrieval.MaxLimit {
+			writeError(w, http.StatusBadRequest, fmt.Sprintf("limit must be 1 to %d", retrieval.MaxLimit))
 			return
 		}
 		limit = parsed

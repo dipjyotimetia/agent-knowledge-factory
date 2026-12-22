@@ -6,7 +6,6 @@
   "type": "object",
   "additionalProperties": false,
   "required": [
-    "workspace_id",
     "agent_run_id",
     "task_kind",
     "category",
@@ -16,7 +15,7 @@
     "client_event_id"
   ],
   "properties": {
-    "workspace_id": {"type": "string", "minLength": 1, "maxLength": 64},
+    "workspace_id": {"type": "string", "minLength": 1, "maxLength": 64, "description": "Optional. The credential names the workspace; a report that names another one is refused."},
     "agent_run_id": {"type": "string", "minLength": 1, "maxLength": 200},
     "task_kind": {"type": "string", "minLength": 1, "maxLength": 100},
     "category": {

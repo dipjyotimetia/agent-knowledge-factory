@@ -29,7 +29,7 @@ A tracked GitHub source resolves `tracked_ref` once per scan to a commit SHA, di
 
 ## Running it
 
-The worker reconciles the registry at start and runs the `sources` batch job (`kfactory jobs`) at the shortest `poll_interval` of the shareable sources. The job reconciles, syncs each source in turn, then scans for drift. A source that fails never stops the next, and each source has its own checkpoint.
+The worker reconciles the registry at start and runs the `sources` batch job (`kfactory jobs list`) at the shortest `poll_interval` of the shareable sources. The job reconciles, syncs each source in turn, then scans for drift. A source that fails never stops the next, and each source has its own checkpoint.
 
 ```bash
 kfactory sources sync [--source <id>] [--force]   # run now, print counts and codes
