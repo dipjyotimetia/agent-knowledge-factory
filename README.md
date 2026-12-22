@@ -8,7 +8,7 @@
 
 ![Terminal recording of one learning cycle. An agent asks how to deduplicate movement events and the published release answers movementId. The factory files a gap and the curator opens a pull request that changes it to eventId, while agents still read the old release. After a merge, the same question answers eventId and the gap is verified.](docs/assets/learning-loop.gif)
 
-*One gap, from a stale answer to a published fix, recorded from [showcase](#try-the-banking-showcase) scenario A. The data is synthetic, the model replies are scripted, and a test fixture stands in for GitHub and the person who merges. `ask` is a small wrapper that calls `knowledge_context` over MCP; its output and the diff are trimmed.*
+*One gap, from a stale answer to a published fix, recorded from [showcase](#try-the-banking-showcase) scenario A. The data is synthetic, the model replies are scripted, and a test fixture stands in for GitHub and the person who merges. `ask` is a small wrapper that calls `knowledge_context` over MCP; its output is trimmed. The diff is the curator's proposal, copied into a Git repository under a readable branch name.*
 
 > **Status: alpha.** There is no tagged release yet; the first will be `v0.1.0`. The database schema, configuration keys and HTTP API may still change. The [changelog](CHANGELOG.md) lists each change.
 
@@ -24,7 +24,7 @@ Agents act on whatever documentation they are given, so a stale page becomes a w
 
 ## Try the banking showcase
 
-With Go, Make and Docker installed, from a fresh clone:
+With Go, Make, Docker and a C compiler (for Go's race detector) installed, from a fresh clone:
 
 ```bash
 make demo
@@ -36,11 +36,12 @@ This starts PostgreSQL 19 with pgvector, runs six scenarios through the whole lo
 
 It is a synthetic fixture run, not a live LLM benchmark. The [showcase runbook](docs/runbooks/banking-showcase.md) explains each scenario and its limits, and the [banking README](examples/banking/README.md) walks through one.
 
-If you already run PostgreSQL 17, 18 or 19 with pgvector, create the roles with `make db-init`, then:
+If you already run PostgreSQL 17, 18 or 19 with pgvector, point these at it:
 
 ```bash
 export AKF_TEST_ADMIN_DSN='postgres://akf:akf@127.0.0.1:5432/akf?sslmode=disable'
 export AKF_TEST_APP_DSN='postgres://akf_app:akf@127.0.0.1:5432/akf?sslmode=disable'
+make db-init    # creates the database and roles; not needed with make demo-postgres
 make demo-v2
 ```
 
@@ -86,6 +87,8 @@ Local mode publishes a folder of Markdown to an agent, with no GitHub App and no
 | `knowledge_list_gaps`, `knowledge_get_gap_status` | Follow what happened to a report. |
 | `knowledge_submit_feedback` | Comment on a published item. |
 
+With [experience ingestion](docs/runbooks/experience-ingestion.md) turned on, agents also get `experience_submit_events` and `knowledge_flag`.
+
 The same operations are available over [remote MCP with OAuth](docs/runbooks/remote-mcp.md), the [HTTP API](schemas/openapi.yaml) and the Go client in [`sdk/go/akf`](sdk/go/akf).
 
 ## What it refuses to do
@@ -124,9 +127,9 @@ Dashed edges are opt-in. Git holds the approved pages, Agent Skills and data-acc
 
 Temporal runs one durable workflow per investigation, which can wait days for a reviewer:
 
-![Temporal timeline of a completed InvestigateGapWorkflow: PrepareInvestigation, OpenInvestigation, the investigation-review signal, then CheckInvestigationReview](docs/assets/temporal-investigation.png)
+![Temporal timeline of a completed InvestigateGapWorkflow: PrepareInvestigation, OpenInvestigation, then CheckInvestigationReview, which succeeds on its second attempt after the investigation-review signal](docs/assets/temporal-investigation.png)
 
-*Scenario A on a local Temporal server. The review took seconds here because the showcase simulates the merge.*
+*Scenario A on a local Temporal server. The review took seconds here because the showcase simulates the merge, and Temporal retried the review check once.*
 
 ## Run the full stack
 
@@ -135,7 +138,7 @@ make dev-up
 curl --fail --silent --show-error http://localhost:8080/healthz
 ```
 
-Compose starts `factoryd`, `factory-worker`, Temporal and the databases, and creates the `banking-demo` workspace. The Temporal UI is at <http://localhost:8088>, and `make dev-down` stops everything. Compose has no GitHub credentials, so this stack cannot publish knowledge; use the showcase to see the whole loop, or local mode to publish your own pages. The [local development runbook](docs/runbooks/local-development.md) has the details.
+Compose starts `factoryd`, `factory-worker`, Temporal and the databases, and creates the `banking-demo` workspace. The Temporal UI is at <http://localhost:8088>, and `make dev-down` stops everything. Compose has no GitHub credentials, so this stack cannot publish knowledge, and search answers with the warning `no-active-release`. Use the showcase to see the whole loop, or local mode to publish your own pages. The [local development runbook](docs/runbooks/local-development.md) has the details.
 
 For a shared installation:
 
