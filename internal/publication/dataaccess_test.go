@@ -3,9 +3,7 @@ package publication
 import (
 	"context"
 	"errors"
-	"fmt"
 	"strings"
-	"sync/atomic"
 	"testing"
 
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/index"
@@ -51,29 +49,15 @@ data_access:
 `
 }
 
-var pushes atomic.Int64
-
-// push commits a tree and runs the queue once. It returns the error Process
-// returns and the reason of the newest rejected receipt for the head.
-func (f *controlFixture) push(t *testing.T, mutate func(map[string]string)) (string, error) {
+// evaluateWith runs every release gate on a proposed tree, as a pull request
+// check does. A push of the same tree would leave a contract without evidence
+// out of the release before its contract was read.
+func (f *controlFixture) evaluateWith(t *testing.T, mutate func(map[string]string)) (string, error) {
 	t.Helper()
-	ctx := t.Context()
 	files := f.forge.Files()
 	mutate(files)
-	head := f.forge.HumanCommit(files)
-	if _, err := f.svc.RequestRelease(ctx, Request{Trigger: "push", DeliveryID: fmt.Sprintf("kf32-%d", pushes.Add(1))}); err != nil {
-		t.Fatal(err)
-	}
-	done, err := f.svc.Process(ctx)
-	if !done {
-		t.Fatalf("queue did not process the push: %v", err)
-	}
-	var reason string
-	_ = f.svc.DB.WithWorkspace(ctx, f.svc.Workspace, func(ctx context.Context, tx pgx.Tx) error {
-		return tx.QueryRow(ctx, `SELECT reason FROM publication_receipts WHERE workspace_id=$1 AND git_sha=$2 AND outcome='rejected' ORDER BY created_at DESC LIMIT 1`,
-			f.svc.Workspace, head).Scan(&reason)
-	})
-	return reason, err
+	receipt, err := f.svc.EvaluateCandidate(t.Context(), "", f.baseline(t).SHA, files)
+	return receipt.Reason, err
 }
 
 // 32-D and 32-F: a contract that passes the full candidate gate is served with
@@ -161,7 +145,7 @@ func Test32BGateRefusesUnregisteredOrNonShareableSourceRef(t *testing.T) {
 			f := sourceFixture(t)
 			c.setup(t, f)
 			before := f.baseline(t)
-			reason, err := f.push(t, func(files map[string]string) {
+			reason, err := f.evaluateWith(t, func(files map[string]string) {
 				files[contractPath] = contractFile(c.connection, c.cited, "2036-11-24")
 				delete(files, "beta.md") // beta cites `other`: keep the rejection about the contract
 			})
@@ -188,7 +172,7 @@ func Test32BGateRefusesInvalidContractContent(t *testing.T) {
 	for name, page := range cases {
 		t.Run(name, func(t *testing.T) {
 			f := sourceFixture(t)
-			reason, err := f.push(t, func(files map[string]string) { files[contractPath] = page })
+			reason, err := f.evaluateWith(t, func(files map[string]string) { files[contractPath] = page })
 			if !errors.Is(err, ErrRejected) || reason != "data-access-invalid" {
 				t.Fatalf("err=%v reason=%q", err, reason)
 			}
@@ -196,7 +180,7 @@ func Test32BGateRefusesInvalidContractContent(t *testing.T) {
 	}
 	t.Run("duplicate id", func(t *testing.T) {
 		f := sourceFixture(t)
-		reason, err := f.push(t, func(files map[string]string) {
+		reason, err := f.evaluateWith(t, func(files map[string]string) {
 			files[contractPath] = contractFile("policy", policyLoc, "2036-11-24")
 			files["data-access/other/copy.md"] = contractFile("policy", policyLoc, "2036-11-24")
 		})

@@ -75,6 +75,8 @@ func Feedback(err error) (Failure, bool) {
 		return Failure{Status: http.StatusConflict, Code: "idempotency_conflict", Message: "the idempotency key was reused with different content"}, true
 	case errors.Is(err, feedback.ErrNotFound):
 		return Failure{Status: http.StatusNotFound, Code: "not_found", Message: "feedback not found"}, true
+	case errors.Is(err, feedback.ErrActorRequired):
+		return Failure{Status: http.StatusForbidden, Code: "actor_required", Message: "a stable actor identity is required"}, true
 	case errors.Is(err, feedback.ErrForbidden):
 		return Failure{Status: http.StatusForbidden, Code: "forbidden", Message: "this credential may not do that"}, true
 	case Cancelled(err):

@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/dipjyotimetia/agent-knowledge-factory/internal/config"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/curator"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/domain"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/evaluations"
@@ -18,6 +19,8 @@ import (
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/investigation"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/publication"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/publish"
+	"github.com/dipjyotimetia/agent-knowledge-factory/internal/runtime"
+	"github.com/dipjyotimetia/agent-knowledge-factory/internal/sources"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/storage/postgres"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/testutil"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/workflows"
@@ -41,7 +44,7 @@ const workflowTestTimeout = 2 * time.Minute
 // A reviewer edit inside the pull request is captured as review feedback; that
 // part of the loop is Test29AAgenticAttemptLinksItsFeedbackAndCapturesTheHumanEdit.
 func TestBankingLearningCycle(t *testing.T) {
-	bankingCycle(t, true)
+	bankingCycle(t, true, false)
 }
 
 // 35-E: the gap of the banking cycle says "eventId", as the answer of the case
@@ -49,10 +52,17 @@ func TestBankingLearningCycle(t *testing.T) {
 // fix is published, retrieval improves for the case, and the gap is not
 // verified. The same cycle with the explicit link verifies it.
 func Test35EBankingCycleNeverVerifiesAGapByItsWords(t *testing.T) {
-	bankingCycle(t, false)
+	bankingCycle(t, false, false)
 }
 
-func bankingCycle(t *testing.T, link bool) {
+// The same cycle with sources that only the sync reads. The investigation
+// finds the contract in the stored documents, and the release gate checks the
+// merge against those rows. No provider is contacted.
+func TestBankingCycleWithTrackedSources(t *testing.T) {
+	bankingCycle(t, true, true)
+}
+
+func bankingCycle(t *testing.T, link, tracked bool) {
 	ctx := t.Context()
 	admin, app := testutil.OpenMigrated(t)
 	operatorDB := testutil.OpenOperator(t)
@@ -86,9 +96,21 @@ func bankingCycle(t *testing.T, link bool) {
 	if err = os.WriteFile(casesPath, raw, 0o600); err != nil {
 		t.Fatal(err)
 	}
+	gateEvidence := func(context.Context, publication.EvidenceQuery) (publication.EvidenceSet, error) {
+		return publication.EvidenceSet(evidence), nil
+	}
+	var load workflows.EvidenceLoader
+	if tracked {
+		cfg := storeTracked(t, admin, app, ws, evidence)
+		store := sources.Store{DB: app, Workspace: ws}
+		gateEvidence = runtime.StoredEvidence(store)
+		load = func(ctx context.Context, in investigation.Input, check investigation.SourceCheck) ([]curator.Evidence, []investigation.Skip, error) {
+			return workflows.InvestigationEvidence(ctx, cfg, nil, store, in, check)
+		}
+	}
 	newRelease := func(db *postgres.DB) *publication.Service {
-		return &publication.Service{DB: db, Index: index.New(db), Workspace: ws, Forge: forge, Identity: identity,
-			CasesPath: casesPath, PolicyDigest: "fixture-policy", Sources: func(context.Context) (publication.EvidenceSet, error) { return publication.EvidenceSet(evidence), nil }}
+		return &publication.Service{EnforceSources: tracked, DB: db, Index: index.New(db), Workspace: ws, Forge: forge, Identity: identity,
+			CasesPath: casesPath, PolicyDigest: "fixture-policy", Sources: gateEvidence}
 	}
 	release := newRelease(app)
 	// Bootstrap the fixture tree under an explicit operator-equivalent resume.
@@ -162,7 +184,7 @@ func bankingCycle(t *testing.T, link bool) {
 	// No model: the bounded curator runs the configured deterministic extractor.
 	activities := &workflows.InvestigationActivities{Store: store, Agentic: &workflows.Agentic{}, Steps: workflows.Steps{
 		Workspace: ws, Gaps: gapStore, DB: app, Publication: release, Publisher: forge,
-		Rules: []curator.Rule{curator.BankingDedupeRule()}, Evidence: evidence, Feedback: &feedback.Store{DB: app}}}
+		Rules: []curator.Rule{curator.BankingDedupeRule()}, Evidence: evidence, FetchEvidence: load, Feedback: &feedback.Store{DB: app}}}
 	var suite testsuite.WorkflowTestSuite
 	env := suite.NewTestWorkflowEnvironment()
 	env.SetTestTimeout(workflowTestTimeout)
@@ -252,6 +274,48 @@ func bankingCycle(t *testing.T, link bool) {
 	if err != nil || !strings.Contains(rolled.Body, "deduplicate by `movementId`") || rolled.Revision != baseSHA {
 		t.Fatalf("rollback did not restore the previous knowledge tree: rev %s %v", rolled.Revision, err)
 	}
+}
+
+// storeTracked registers the repositories of the evidence as tracked sources
+// and stores its documents as a finished sync leaves them.
+func storeTracked(t *testing.T, admin, app *postgres.DB, ws string, evidence []curator.Evidence) config.Config {
+	t.Helper()
+	cfg := config.Config{Sources: []config.Source{
+		{ID: "policies", Provider: "github", Mode: "tracked", TrackedRef: "main", Owner: "fixture", Repo: "sources", AllowPaths: []string{"events/"},
+			Classification: map[string]string{"": "policy"}, WorkspaceShareable: true},
+		{ID: "distributed-systems", Provider: "github", Mode: "tracked", TrackedRef: "main", Owner: "dipjyotimetia", Repo: "distributed-systems", AllowPaths: []string{"contracts/avro/"},
+			Classification: map[string]string{"contracts/avro/": "contract"}, WorkspaceShareable: true},
+	}}
+	if _, err := (sources.Store{DB: app, Workspace: ws}).Reconcile(t.Context(), cfg.Sources); err != nil {
+		t.Fatal(err)
+	}
+	if err := admin.WithWorkspace(t.Context(), ws, func(ctx context.Context, tx pgx.Tx) error {
+		if _, err := tx.Exec(ctx, `INSERT INTO source_access_state(workspace_id,source_id,state,proof,checked_at,expires_at)
+			SELECT workspace_id,source_id,'allow','provider',now(),now()+interval '1 day' FROM source_connections WHERE workspace_id=$1
+			ON CONFLICT (workspace_id,source_id) DO UPDATE SET state='allow', expires_at=excluded.expires_at`, ws); err != nil {
+			return err
+		}
+		for _, ev := range evidence {
+			source := "distributed-systems"
+			if strings.HasPrefix(ev.Location, "github://fixture/") {
+				source = "policies"
+			}
+			id := uuid.NewString()
+			if _, err := tx.Exec(ctx, `INSERT INTO source_snapshots(id,workspace_id,connection_id,source_id,location,digest,revision,observed_at,content,classification,identity_state)
+				SELECT $1::uuid,$2,id,source_id,$4,$5,$6,now(),$7,$8,'proven' FROM source_connections WHERE workspace_id=$2 AND source_id=$3`,
+				id, ws, source, ev.Location, ev.Digest, ev.Revision, ev.Content, ev.Classification); err != nil {
+				return err
+			}
+			if _, err := tx.Exec(ctx, `INSERT INTO source_objects(workspace_id,source_id,location,state,version,digest,snapshot_id) VALUES($1,$2,$3,'active',$4,$5,$6::uuid)`,
+				ws, source, ev.Location, ev.Revision, ev.Digest, id); err != nil {
+				return err
+			}
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	return cfg
 }
 
 // bankingCorpus returns the fixture knowledge tree and the pinned evidence the

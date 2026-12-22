@@ -218,7 +218,7 @@ func newShowRig(t *testing.T, spec showcase.ScenarioSpec) *showRig {
 	r.evidence = showEvidence(t)
 	r.release = &publication.Service{DB: r.app, Index: index.New(r.app), Workspace: r.ws, Forge: r.forge, Identity: r.identity,
 		CasesPath: files.retrievalPath, PolicyDigest: "demo-v2-policy",
-		Sources: func(context.Context) (publication.EvidenceSet, error) {
+		Sources: func(context.Context, publication.EvidenceQuery) (publication.EvidenceSet, error) {
 			return publication.EvidenceSet(r.evidence), nil
 		}}
 	// The explicit dev bootstrap gate: a workspace that has no release starts

@@ -38,6 +38,8 @@ type GitHub struct {
 	// defaults in config.Forge.
 	Limits config.Forge
 
+	recent recentTrees
+
 	// sleep and now are replaced in tests.
 	sleep func(context.Context, time.Duration) error
 	now   func() time.Time
@@ -86,11 +88,16 @@ func (g *GitHub) Tree(ctx context.Context, sha string) (map[string]string, error
 	if files, ok := cache.get(g.cacheKey(tree)); ok {
 		return files, nil
 	}
+	if files, ok := g.recent.get(g.cacheKey(tree)); ok {
+		cache.put(g.cacheKey(tree), files)
+		return maps.Clone(files), nil
+	}
 	files, err := g.completeTree(ctx, tree, sha)
 	if err != nil {
 		return nil, err
 	}
 	cache.put(g.cacheKey(tree), files)
+	g.recent.put(g.cacheKey(tree), files)
 	return maps.Clone(files), nil
 }
 

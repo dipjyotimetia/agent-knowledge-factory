@@ -14,7 +14,7 @@ import (
 func TestServableFollowsTheReadPredicate(t *testing.T) {
 	_, app, ws := snapWorkspace(t)
 	ctx := context.Background()
-	fixture := index.NewFixture(app)
+	fixture := index.NewFixture(t, app)
 	strict := index.New(app)
 	check := func(svc *index.Service, workspace string, want bool) {
 		t.Helper()

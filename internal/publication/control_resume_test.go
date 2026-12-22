@@ -21,6 +21,14 @@ func redAlpha(files map[string]string) {
 	files["alpha.md"] = strings.ReplaceAll(files["alpha.md"], "`teal`", "`red`")
 }
 
+// dropPages removes every page a critical case needs. A removal is not
+// withheld, so the whole head fails the retrieval gate.
+func dropPages(files map[string]string) {
+	for _, name := range []string{"alpha.md", "beta.md", "gamma.md"} {
+		delete(files, name)
+	}
+}
+
 func restoreAlpha(files map[string]string) {
 	files["alpha.md"] = strings.ReplaceAll(files["alpha.md"], "`blue`", "`teal`")
 }
@@ -151,10 +159,10 @@ func Test25EFailedEvaluationStaysHeld(t *testing.T) {
 	f := newControlFixture(t)
 	ctx := t.Context()
 	held, _ := f.rolledBack(t)
-	f.commit(redAlpha)
+	f.commit(dropPages)
 	res, err := f.control.Resume(ctx, f.req(held.Generation, "remediation-reviewed", ""))
-	if !errors.Is(err, ErrResumeRejected) || res.Outcome == "" {
-		t.Fatalf("ungrounded head: %+v %v", res, err)
+	if !errors.Is(err, ErrResumeRejected) || res.Outcome != "critical-retrieval" {
+		t.Fatalf("failing head: %+v %v", res, err)
 	}
 	if after := f.baseline(t); after != held {
 		t.Fatalf("state changed: %+v", after)
@@ -179,7 +187,7 @@ func Test25EWorkerReentersHoldWhenResumedEvaluationFails(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	f.commit(redAlpha)
+	f.commit(dropPages)
 	worker := f.restart(t)
 	if done, err := worker.Process(ctx); !done || !errors.Is(err, ErrRejected) {
 		t.Fatalf("worker: %t %v", done, err)
@@ -251,7 +259,7 @@ func Test25EClearQuarantineNeedsPassingValidation(t *testing.T) {
 	}
 	gen := f.baseline(t).Generation
 	res, err := f.control.ClearQuarantine(ctx, f.req(gen, "false-positive", bad))
-	if !errors.Is(err, ErrClearRejected) || res.Outcome == "" {
+	if !errors.Is(err, ErrClearRejected) || res.Outcome != WithheldClaims {
 		t.Fatalf("clear: %+v %v", res, err)
 	}
 	if f.count(t, `SELECT count(*) FROM release_quarantines WHERE workspace_id=$1 AND git_sha=$2 AND cleared_at IS NULL`, bad) != 1 {

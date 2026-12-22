@@ -185,14 +185,13 @@ func Test29CFeedbackAPIDerivesIdentityAndRejectsForgery(t *testing.T) {
 	if code, _ := f.do("alice", http.MethodPost, "/v1/feedback", strings.Repeat("a", 20<<10)); code != http.StatusRequestEntityTooLarge {
 		t.Fatalf("oversize: %d", code)
 	}
-	// A legacy credential without an actor stores the observation as unknown and
-	// cannot read it back.
-	_, legacy := f.do("legacy", http.MethodPost, "/v1/feedback", body(map[string]any{"observation": "The refund procedure is outdated: the approval step must come first."}))
-	if got := f.text(`SELECT actor_id FROM feedback WHERE id::text=$1`, legacy["id"].(string)); got != "unknown" {
-		t.Fatalf("legacy actor = %s", got)
+	// A credential without an actor is refused, and stores nothing.
+	before = f.text(`SELECT count(*)::text FROM feedback WHERE workspace_id=$1`, f.ws)
+	if code, out := f.do("legacy", http.MethodPost, "/v1/feedback", body(map[string]any{"observation": "The refund procedure is outdated: the approval step must come first."})); code != http.StatusForbidden || out["code"] != "actor_required" {
+		t.Fatalf("a credential without an actor: %d %v", code, out)
 	}
-	if code, _ := f.do("legacy", http.MethodGet, "/v1/feedback/"+legacy["id"].(string), nil); code != http.StatusNotFound {
-		t.Fatalf("an unknown owner read an acknowledgement: %d", code)
+	if after := f.text(`SELECT count(*)::text FROM feedback WHERE workspace_id=$1`, f.ws); after != before {
+		t.Fatalf("a refused observation was stored: %s, was %s", after, before)
 	}
 }
 

@@ -67,7 +67,7 @@ func TestDatasetAndBeforeAfter(t *testing.T) {
 	if err := admin.CreateWorkspace(ctx, postgres.Workspace{ID: "banking-demo", DisplayName: "Banking", KnowledgeRepo: "knowledge", KnowledgeRoot: root}); err != nil {
 		t.Fatal(err)
 	}
-	svc := index.NewFixture(app)
+	svc := index.NewFixture(t, app)
 	if err := svc.Reindex(ctx, "banking-demo", "before", root); err != nil {
 		t.Fatal(err)
 	}

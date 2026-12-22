@@ -70,7 +70,9 @@ func Test25LiveRollbackSurvivesWorkerRestartAndResume(t *testing.T) {
 		Digest: "test-digest", Classification: "policy", Content: "The pipeline protocol marker is `blue`."}}
 	newService := func(db *postgres.DB) *publication.Service {
 		return &publication.Service{DB: db, Index: index.New(db), Forge: forge, Workspace: ws, Identity: identity, CasesPath: cases,
-			PolicyDigest: "fixture-policy", Sources: func(context.Context) (publication.EvidenceSet, error) { return evidence, nil }}
+			PolicyDigest: "fixture-policy", Sources: func(context.Context, publication.EvidenceQuery) (publication.EvidenceSet, error) {
+				return evidence, nil
+			}}
 	}
 	release := newService(app)
 	// Bootstrap A under an explicit operator-equivalent resume of the fixture.

@@ -222,7 +222,9 @@ func newAgenticFixtureWith(t *testing.T, model curator.Completer, budget curator
 		t.Fatal(err)
 	}
 	f.release = &publication.Service{DB: app, Index: index.New(app), Workspace: f.ws, Forge: f.forge, Identity: identity,
-		CasesPath: casesPath, PolicyDigest: "fixture-policy", Sources: func(context.Context) (publication.EvidenceSet, error) { return publication.EvidenceSet(evidence), nil }}
+		CasesPath: casesPath, PolicyDigest: "fixture-policy", Sources: func(context.Context, publication.EvidenceQuery) (publication.EvidenceSet, error) {
+			return publication.EvidenceSet(evidence), nil
+		}}
 	if err = admin.WithWorkspace(ctx, f.ws, func(ctx context.Context, tx pgx.Tx) error {
 		_, err := tx.Exec(ctx, `UPDATE workspaces SET publication_hold=false WHERE id=$1`, f.ws)
 		return err
@@ -552,8 +554,8 @@ func Test28FDeterministicBankingFlowThroughTheAttemptPath(t *testing.T) {
 		t.Fatal(err)
 	}
 	var claims []curator.Claim
-	if err = json.Unmarshal([]byte(body), &claims); err != nil || len(claims) == 0 || curator.Structured(claims) {
-		t.Fatalf("extractor claims must keep the legacy shape: %s %v", body, err)
+	if err = json.Unmarshal([]byte(body), &claims); err != nil || !curator.Structured(claims) || claims[0].Value != "eventId" {
+		t.Fatalf("extractor claims do not quote their evidence: %s %v", body, err)
 	}
 	if _, err = f.forge.HumanMerge(1); err != nil {
 		t.Fatal(err)

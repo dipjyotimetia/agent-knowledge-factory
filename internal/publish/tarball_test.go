@@ -134,6 +134,8 @@ func (f *fakeTreeForge) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		f.requests["tarball"]++
 	case strings.HasPrefix(p, base+"/git/trees/"):
 		f.requests["tree"]++
+	case strings.HasPrefix(p, base+"/git/commits/"):
+		f.requests["commit"]++
 	}
 	f.mu.Unlock()
 	switch {
@@ -282,7 +284,9 @@ func TestTreeTamperedTarballBlobIsNeverAccepted(t *testing.T) {
 	if f.count("blob") != 1 {
 		t.Fatalf("blob refetches = %d", f.count("blob"))
 	}
-	// The blob API answer is checked too.
+	// The blob API answer is checked too. A new client, because one keeps the
+	// tree it already verified.
+	client = treeClient(t, f)
 	f.blobOverride = map[string]string{gitBlobID("alpha body\n"): "ALPHA BODY\n"}
 	if _, err := client.Tree(t.Context(), f.commit); !errors.Is(err, ErrUnsafeTree) {
 		t.Fatalf("tampered blob accepted: %v", err)
@@ -440,9 +444,36 @@ func TestTreeCacheReadsEachTreeOncePerRun(t *testing.T) {
 	if f.count("tarball") != 1 || f.count("tree") != 1 {
 		t.Fatalf("tarball=%d tree=%d", f.count("tarball"), f.count("tree"))
 	}
-	// Without the cache context every call reads again.
-	if _, err := client.Tree(t.Context(), f.commit); err != nil || f.count("tarball") != 2 {
-		t.Fatalf("uncached read: %v tarball=%d", err, f.count("tarball"))
+	// A later run asks for the commit again, and reuses the tree it names.
+	commits := f.count("commit")
+	third, err := client.Tree(WithTreeCache(t.Context()), f.commit)
+	if err != nil || third["README.md"] != "# knowledge\n" {
+		t.Fatalf("a later run read %q %v", third["README.md"], err)
+	}
+	if f.count("commit") != commits+1 || f.count("tarball") != 1 {
+		t.Fatalf("a later run made commit=%d tarball=%d requests", f.count("commit")-commits, f.count("tarball"))
+	}
+}
+
+func TestRecentTreesAreBounded(t *testing.T) {
+	var recent recentTrees
+	third := strings.Repeat("x", recentTreeBytes/3)
+	for _, key := range []string{"a", "b"} {
+		recent.put(key, map[string]string{"f": third})
+	}
+	if _, ok := recent.get("a"); !ok {
+		t.Fatal("a tree under the limit was not kept")
+	}
+	recent.put("c", map[string]string{"f": third})
+	if _, ok := recent.get("b"); ok {
+		t.Fatal("the least recently used tree was kept over the limit")
+	}
+	if _, ok := recent.get("a"); !ok || recent.bytes > recentTreeBytes {
+		t.Fatalf("kept %d bytes, a=%t", recent.bytes, ok)
+	}
+	recent.put("huge", map[string]string{"f": third + third + third + "xxxx"})
+	if _, ok := recent.get("huge"); ok || len(recent.trees) != 2 {
+		t.Fatal("a tree over the limit was kept or evicted others")
 	}
 }
 

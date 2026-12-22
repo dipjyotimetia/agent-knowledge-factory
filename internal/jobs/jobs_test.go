@@ -3,6 +3,7 @@ package jobs_test
 import (
 	"context"
 	"errors"
+	"log/slog"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -117,5 +118,76 @@ func TestRunnersRunADueJobOnceAndSkipPaused(t *testing.T) {
 	b.Tick(ctx)
 	if runs.Load() != 1 || paused.Load() != 0 {
 		t.Fatalf("runs=%d paused=%d", runs.Load(), paused.Load())
+	}
+}
+
+// A job that panics is a failed run. It does not end the process or keep
+// another job from running.
+func TestAPanickingJobFailsAlone(t *testing.T) {
+	ctx := t.Context()
+	store, _ := newStore(t)
+	var ran atomic.Bool
+	r := &jobs.Runner{Store: store, Log: slog.New(slog.DiscardHandler), Jobs: []jobs.Job{
+		{Kind: jobs.KindSources, Every: time.Hour, Run: func(context.Context) error { panic("bad document") }},
+		{Kind: jobs.KindRetention, Every: time.Hour, Run: func(context.Context) error { ran.Store(true); return nil }},
+	}}
+	if err := r.Register(ctx); err != nil {
+		t.Fatal(err)
+	}
+	r.Tick(ctx)
+	status, err := store.List(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	outcome := map[string]string{}
+	for _, s := range status {
+		outcome[s.Kind] = s.LastOutcome
+	}
+	if !ran.Load() || outcome[jobs.KindSources] != "failed" || outcome[jobs.KindRetention] != "succeeded" {
+		t.Fatalf("ran=%t outcomes %v", ran.Load(), outcome)
+	}
+}
+
+// When the lease cannot be renewed, the job stops while it still holds it. A
+// lock on the row makes the renewal hang, as a stalled database would.
+func TestAJobStopsBeforeAnUnrenewedLeaseExpires(t *testing.T) {
+	ctx := t.Context()
+	store, admin := newStore(t)
+	const ttl = 3 * time.Second
+	started, release := make(chan time.Time, 1), make(chan struct{})
+	var stopped time.Time
+	r := &jobs.Runner{Store: store, LeaseTTL: ttl, Log: slog.New(slog.DiscardHandler), Jobs: []jobs.Job{
+		{Kind: jobs.KindSources, Every: time.Hour, Run: func(ctx context.Context) error {
+			started <- time.Now()
+			<-ctx.Done()
+			stopped = time.Now()
+			close(release)
+			return ctx.Err()
+		}},
+	}}
+	if err := r.Register(ctx); err != nil {
+		t.Fatal(err)
+	}
+	locked := make(chan error, 1)
+	go func() {
+		<-started
+		locked <- admin.WithWorkspace(ctx, store.Workspace, func(ctx context.Context, tx pgx.Tx) error {
+			if _, err := tx.Exec(ctx, `SELECT 1 FROM scheduled_jobs WHERE workspace_id=$1 FOR UPDATE`, store.Workspace); err != nil {
+				return err
+			}
+			select {
+			case <-release:
+			case <-time.After(2 * ttl):
+			}
+			return nil
+		})
+	}()
+	before := time.Now()
+	r.Tick(ctx)
+	if err := <-locked; err != nil {
+		t.Fatal(err)
+	}
+	if held := stopped.Sub(before); stopped.IsZero() || held >= ttl || held < ttl/3 {
+		t.Fatalf("the job stopped after %s of a %s lease", held, ttl)
 	}
 }

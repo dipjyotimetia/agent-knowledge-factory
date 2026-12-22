@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"maps"
 	"os"
 	"path/filepath"
@@ -50,7 +51,7 @@ func Test22DurableLeaseHoldAndCandidateIsolation(t *testing.T) {
 		t.Fatal(err)
 	}
 	svc := &Service{DB: app, Index: index.New(app), Forge: forge, Workspace: ws, Identity: identity, CasesPath: cases, PolicyDigest: "policy",
-		Sources: func(context.Context) (EvidenceSet, error) {
+		Sources: func(context.Context, EvidenceQuery) (EvidenceSet, error) {
 			return EvidenceSet{{ID: "policy", Location: "github://fixture/sources/policy.md", Revision: strings.Repeat("b", 40), Digest: "fixture", Classification: "policy", Content: "The pipeline protocol marker is teal."}}, nil
 		}}
 	id, err := svc.RequestRelease(ctx, Request{Trigger: "push", DeliveryID: "22-F"})
@@ -141,12 +142,16 @@ func Test22DurableLeaseHoldAndCandidateIsolation(t *testing.T) {
 	if _, err := svc.RequestRelease(ctx, Request{Trigger: "operator"}); err != nil {
 		t.Fatal(err)
 	}
-	if done, err := svc.Process(ctx); !done || !errors.Is(err, ErrRejected) {
-		t.Fatalf("regression: %t %v", done, err)
+	if done, err := svc.Process(ctx); !done || err != nil {
+		t.Fatalf("merge without evidence: %t %v", done, err)
 	}
 	base, err = svc.Baseline(ctx)
-	if err != nil || base.SHA != strings.Repeat("a", 40) {
-		t.Fatalf("changed after rejection: %+v %v", base, err)
+	if err != nil {
+		t.Fatal(err)
+	}
+	served, withheld, err := svc.servedTree(ctx, base)
+	if err != nil || served["note.md"] != files["note.md"] || len(withheld) != 1 || withheld[0].Reason != WithheldClaims {
+		t.Fatalf("a merge without evidence is served: %+v %v", withheld, err)
 	}
 }
 
@@ -162,9 +167,9 @@ func Test22ExactMergedPRAndRecoveryAtCurrentHead(t *testing.T) {
 		ids[i] = id
 		prop := curator.Proposal{
 			Decision:        "update",
-			Edits:           []curator.Edit{{Path: name, Old: "`teal`", New: "`blue`"}},
-			Claims:          []curator.Claim{{Claim: "Update the protocol marker", EvidenceIDs: []string{"policy"}}},
-			SourceRevisions: []curator.Source{{Location: "github://fixture/sources/policy.md", Revision: strings.Repeat("b", 40), Digest: "test-digest"}},
+			Edits:           []curator.Edit{{Path: name, Old: "marker is `teal`", New: "marker is `blue`", ClaimIDs: []string{"c1"}}},
+			Claims:          []curator.Claim{quoteClaim("policy", bluePolicy, "blue")},
+			SourceRevisions: []curator.Source{{Location: "github://fixture/sources/policy.md", Revision: strings.Repeat("b", 40), Digest: curator.DigestOf(bluePolicy)}},
 		}
 		// Create all proposals from the same approved base. Git can later merge
 		// each independently because none of the updates overlap.
@@ -190,6 +195,9 @@ func Test22ExactMergedPRAndRecoveryAtCurrentHead(t *testing.T) {
 	}
 	final := forge.Files()
 	final["gamma.md"] = files["gamma.md"]
+	// The text of pull request 2 reached the branch another way, and the
+	// forge no longer has that pull request as it was recorded.
+	final["beta.md"] = strings.ReplaceAll(files["beta.md"], "`teal`", "`blue`")
 	head := forge.HumanCommit(final)
 	opID, err := svc.RequestRelease(ctx, Request{Trigger: "pr-merge", PRNumber: 1})
 	if err != nil {
@@ -226,6 +234,10 @@ func Test22ExactMergedPRAndRecoveryAtCurrentHead(t *testing.T) {
 			if state != want {
 				t.Errorf("%s gap state %q, want %q", notes[i], state, want)
 			}
+		}
+		var retargeted string
+		if err := tx.QueryRow(ctx, "SELECT approval_status FROM proposals WHERE id=$1", ids[1]).Scan(&retargeted); err != nil || retargeted != "changes-requested" {
+			t.Errorf("the retargeted pull request is %q %v", retargeted, err)
 		}
 		var merge string
 		if err := tx.QueryRow(ctx, "SELECT merge_sha FROM proposal_merge_links WHERE pr_number=1").Scan(&merge); err != nil {
@@ -369,17 +381,23 @@ func heldPublicationService(t *testing.T) (*Service, map[string]string) {
 		t.Fatal(err)
 	}
 	svc := &Service{DB: app, Index: index.New(app), Forge: forge, Workspace: ws, Identity: identity, CasesPath: cases, PolicyDigest: "policy",
-		Sources: func(context.Context) (EvidenceSet, error) {
+		Sources: func(context.Context, EvidenceQuery) (EvidenceSet, error) {
 			return EvidenceSet{{ID: "policy", Location: "github://fixture/sources/policy.md", Revision: strings.Repeat("b", 40),
-				Digest: "test-digest", Classification: "policy", Content: "The pipeline protocol marker is `blue`."}}, nil
+				Digest: curator.DigestOf(bluePolicy), Classification: "policy", Content: bluePolicy}}, nil
 		}}
 	return svc, files
 }
 
 func publicationFixture(t *testing.T) (*Service, Baseline, map[string]string) {
 	t.Helper()
-	ctx := t.Context()
 	svc, files := heldPublicationService(t)
+	return svc, bootstrapped(t, svc), files
+}
+
+// bootstrapped installs the first release of a held fixture.
+func bootstrapped(t *testing.T, svc *Service) Baseline {
+	t.Helper()
+	ctx := t.Context()
 	admin, _ := testutil.OpenMigrated(t)
 	ws := svc.Workspace
 	if err := admin.WithWorkspace(ctx, ws, func(ctx context.Context, tx pgx.Tx) error {
@@ -398,7 +416,17 @@ func publicationFixture(t *testing.T) (*Service, Baseline, map[string]string) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return svc, base, files
+	return base
+}
+
+// bluePolicy is the policy text the fixtures' proposals quote.
+const bluePolicy = "The pipeline protocol marker is `blue`."
+
+// quoteClaim is claim c1: value, quoted from the whole of content.
+func quoteClaim(evidence, content, value string) curator.Claim {
+	return curator.Claim{ID: "c1", Claim: "Update the protocol marker", EvidenceIDs: []string{evidence}, Subject: "marker", Predicate: "is",
+		Value: value, Scope: "workspace", Spans: []curator.EvidenceSpan{{EvidenceID: evidence, Digest: curator.DigestOf(content),
+			EndByte: len(content), QuoteSHA256: curator.Sha256Hex([]byte(content))}}}
 }
 
 func seedProposal(t *testing.T, svc *Service, id, base string, prop curator.Proposal, pr publish.Result) {
@@ -622,5 +650,74 @@ func TestMergeSignalIsSingleFlightPerProposal(t *testing.T) {
 	}
 	if next, err := svc.RequestRelease(ctx, Request{Trigger: "pr-merge", GapID: id}); err != nil || next == first {
 		t.Fatalf("after the run: %s %v", next, err)
+	}
+}
+
+type countedPRForge struct {
+	*publish.Memory
+	pulls int
+}
+
+func (f *countedPRForge) PullRequest(ctx context.Context, number int) (publish.PullRequest, error) {
+	f.pulls++
+	return f.Memory.PullRequest(ctx, number)
+}
+
+// A scheduled pass runs every minute, so its forge requests must not grow with
+// the pull requests that wait for a person.
+func TestReconcileAsksTheForgeOnlyAboutMergedText(t *testing.T) {
+	svc, base, files := publicationFixture(t)
+	ctx := t.Context()
+	memory := svc.Forge.(*publish.Memory)
+	forge := &countedPRForge{Memory: memory}
+	svc.Forge = forge
+	source := curator.Source{Location: "github://fixture/sources/policy.md", Revision: strings.Repeat("b", 40), Digest: curator.DigestOf(bluePolicy)}
+	var merged int
+	for i := range 200 {
+		id := uuid.NewString()
+		edit := curator.Edit{Path: "alpha.md", Old: "marker is `teal`", New: fmt.Sprintf("marker is `shade-%d`", i), ClaimIDs: []string{"c1"}}
+		if i == 150 {
+			edit.New = "marker is `blue`"
+		}
+		headNow, err := memory.DefaultHead(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		pr, err := memory.CreatePullRequest(ctx, publish.Request{ExpectedBase: headNow, Branch: "curator/" + id,
+			Files: map[string]string{edit.Path: strings.ReplaceAll(files[edit.Path], edit.Old, edit.New)}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if i == 150 {
+			merged = pr.Number
+		}
+		seedProposal(t, svc, id, base.SHA, curator.Proposal{Decision: "update", Edits: []curator.Edit{edit},
+			Claims: []curator.Claim{quoteClaim("policy", bluePolicy, "blue")}, SourceRevisions: []curator.Source{source}}, pr)
+	}
+	run := func() {
+		t.Helper()
+		if _, err := svc.RequestRelease(ctx, Request{Trigger: "reconcile"}); err != nil {
+			t.Fatal(err)
+		}
+		if done, err := svc.Process(ctx); !done || err != nil {
+			t.Fatalf("reconcile: %t %v", done, err)
+		}
+	}
+	run()
+	if forge.pulls != 0 {
+		t.Fatalf("200 unmerged pull requests cost %d requests", forge.pulls)
+	}
+	if _, err := memory.HumanMerge(merged); err != nil {
+		t.Fatal(err)
+	}
+	run()
+	var links int
+	if err := svc.DB.WithWorkspace(ctx, svc.Workspace, func(ctx context.Context, tx pgx.Tx) error {
+		return tx.QueryRow(ctx, "SELECT count(*) FROM proposal_merge_links WHERE workspace_id=$1 AND pr_number=$2", svc.Workspace, merged).Scan(&links)
+	}); err != nil || links != 1 {
+		t.Fatalf("the merged pull request was not completed: links=%d %v", links, err)
+	}
+	if forge.pulls > 2 {
+		t.Fatalf("one merged pull request cost %d requests", forge.pulls)
 	}
 }

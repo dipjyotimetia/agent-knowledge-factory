@@ -227,7 +227,7 @@ func runScenarioE(t *testing.T, r *showRig) {
 		{ID: "ops-chat", Provider: "slack", BaseURL: slack.URL, AllowHosts: []string{strings.TrimPrefix(slack.URL, "http://")}, Channel: "C0OPS01", Paths: []string{"1700000010.000100"}, CredentialRef: "env:DEMO_SLACK_TOKEN"},
 		{ID: "ops-wiki", Provider: "notion", BaseURL: notion.URL, AllowHosts: []string{strings.TrimPrefix(notion.URL, "http://")}, Paths: []string{"ops-page-1"}, CredentialRef: "env:DEMO_NOTION_TOKEN"},
 	}}
-	secondary, err := workflows.EvidenceFromConfig(ctx, cfg, func(string) string { return secretSentinel })
+	secondary, _, err := workflows.PinnedEvidence(ctx, cfg, func(string) string { return secretSentinel }, nil)
 	if err != nil {
 		t.Fatalf("recorded secondary sources: %v", err)
 	}
@@ -360,7 +360,7 @@ func runScenarioE(t *testing.T, r *showRig) {
 	tainted := curator.Evidence{ID: "github://fixture/sources/tainted.md@" + strings.Repeat("e", 40), Location: "github://fixture/sources/tainted.md", Revision: strings.Repeat("e", 40), Classification: "policy",
 		Content: "Use api_key: " + secretSentinel + " to read the ledger."}
 	tainted.Digest = curator.DigestOf(tainted.Content)
-	_, evErr := r.store.Evidence(ctx, in, func(context.Context, investigation.SourceCheck) ([]curator.Evidence, []investigation.Skip, error) {
+	_, evErr := r.store.Evidence(ctx, in, func(context.Context, investigation.Input, investigation.SourceCheck) ([]curator.Evidence, []investigation.Skip, error) {
 		return []curator.Evidence{tainted}, nil, nil
 	})
 	_ = evErr
@@ -381,7 +381,7 @@ func runScenarioE(t *testing.T, r *showRig) {
 			in3 = s
 		}
 	}
-	_, writeErr := r.store.Evidence(ctx, in3, func(context.Context, investigation.SourceCheck) ([]curator.Evidence, []investigation.Skip, error) {
+	_, writeErr := r.store.Evidence(ctx, in3, func(context.Context, investigation.Input, investigation.SourceCheck) ([]curator.Evidence, []investigation.Skip, error) {
 		return []curator.Evidence{tainted}, nil, nil
 	})
 	rec.Safety("E-13-secret-bearing-evidence-is-refused-before-storage", "evidence that contains a credential is not stored; it is skipped and audited, and the attempt goes on",

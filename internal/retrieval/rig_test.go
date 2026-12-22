@@ -87,7 +87,7 @@ func (r *rig) reader(cfg retrieval.Config) *index.Service {
 }
 
 func (r *rig) stager() *index.Service {
-	svc := index.NewFixture(r.app)
+	svc := index.NewFixture(r.t, r.app)
 	svc.Now = func() time.Time { return clock }
 	svc.Lifecycle = r.pol
 	return svc

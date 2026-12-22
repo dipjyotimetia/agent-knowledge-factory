@@ -68,7 +68,7 @@ func newDBRig(t *testing.T) *dbRig {
 			t.Fatal(err)
 		}
 	}
-	d.svc = index.NewFixture(app)
+	d.svc = index.NewFixture(t, app)
 	d.svc.Now = fixedNow
 	cfg := retrieval.DefaultConfig()
 	cfg.Mode = retrieval.ModeSections

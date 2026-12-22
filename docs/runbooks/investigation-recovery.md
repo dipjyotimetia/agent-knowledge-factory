@@ -100,12 +100,12 @@ rollback, resume, quarantine) is in the [rollback and recovery runbook](rollback
   auto-merge was enabled by hand), the proposal stays `rejected` and no merge
   link is recorded for it. The attempt's next check sees the merge and ends
   the attempt `merge-observed`, but the release gate treats the merged diff as
-  an unapproved direct push: it rejects it (`claim-evidence`) unless each
-  change is grounded in pinned contract or policy evidence. The published
-  pointer does not move, and every later release is rejected too until the
-  merge is reverted. The gap stays `awaiting-review`. To recover, open a pull
-  request that reverts the merge commit on the default branch and merge it;
-  the next release then passes the gate. Then decide the gap (reject it with
+  an unapproved direct push: it leaves it out (`claim-evidence`) unless each
+  change is grounded in current contract or policy evidence. Agents keep
+  reading the last approved text and other changes are released
+  ([withheld changes](publication.md#a-change-is-left-out-of-a-release-withheld)).
+  The gap stays `awaiting-review`. To clean up, merge a pull request that
+  reverts the merge commit on the default branch. Then decide the gap (reject it with
   the gap approval endpoint, or start a new attempt with `kfactory curate
   --gap <gap-id>` if the knowledge is still wanted).
 - Curator budget reservations (`curator_budgets`) and PR requests are written

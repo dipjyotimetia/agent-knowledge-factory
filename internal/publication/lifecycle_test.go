@@ -167,9 +167,9 @@ func Test33DLiftedWithdrawalStillDeniesTheWithdrawnText(t *testing.T) {
 	f.withdraw(t, "kb://release/alpha")
 	f.publish(t, blueAlpha)
 	// The restore is grounded too, so only the withdrawal decides it.
-	f.svc.Sources = func(context.Context) (EvidenceSet, error) {
+	f.svc.Sources = func(context.Context, EvidenceQuery) (EvidenceSet, error) {
 		return EvidenceSet{{ID: "policy", Location: "github://fixture/sources/policy.md", Revision: strings.Repeat("b", 40),
-			Digest: "test-digest", Classification: "policy", Content: "The pipeline protocol marker is `teal`."}}, nil
+			Digest: "teal-digest", Classification: "policy", Content: "The pipeline protocol marker is `teal`."}}, nil
 	}
 	f.publish(t, restoreAlpha)
 	if _, err := f.svc.Index.Get(ctx, f.svc.Workspace, "kb://release/alpha", ""); !errors.Is(err, index.ErrNotFound) {

@@ -447,8 +447,9 @@ func Test31FDeletionPurgeAndAuditProof(t *testing.T) {
 	}
 }
 
-// 31-F: retention removes snapshot bodies with the workspace retention window
-// and keeps the digest receipts. Expiry never fetches the version again.
+// 31-F: retention removes the bodies of superseded versions with the workspace
+// retention window and keeps the digest receipts. The current version of a live
+// object stays whole however old it is, because the release gate reads it.
 func Test31FRetentionRemovesBodiesAndKeepsReceipts(t *testing.T) {
 	r := newRig(t)
 	f := newFakeGitHub(t)
@@ -456,6 +457,10 @@ func Test31FRetentionRemovesBodiesAndKeepsReceipts(t *testing.T) {
 	f.commit(a, map[string]string{"docs/a.md": "retained for a while\n"})
 	f.point("main", a)
 	s := r.syncer([]config.Source{trackedGitHub(f, "kb")})
+	mustSync(t, s, "kb")
+	b := sha(2)
+	f.commit(b, map[string]string{"docs/a.md": "the current text\n"})
+	f.point("main", b)
 	mustSync(t, s, "kb")
 	if err := r.admin.WithWorkspace(t.Context(), r.ws, func(ctx context.Context, tx pgx.Tx) error {
 		_, err := tx.Exec(ctx, `UPDATE source_snapshots SET observed_at = now() - interval '90 days' WHERE workspace_id=$1`, r.ws)
@@ -466,11 +471,11 @@ func Test31FRetentionRemovesBodiesAndKeepsReceipts(t *testing.T) {
 	if err := r.app.EnforceRetention(t.Context(), r.ws, postgres.RetentionOptions{}); err != nil {
 		t.Fatal(err)
 	}
-	if got := r.snapshots(""); len(got) != 0 {
-		t.Fatalf("snapshot bodies outlived retention: %+v", got)
+	if got := r.snapshots(""); len(got) != 1 || got[0].Content != "the current text\n" {
+		t.Fatalf("only the current body should outlive retention: %+v", got)
 	}
 	changes := r.changes("kb")
-	if len(changes) != 1 || changes[0].Digest == "" {
+	if len(changes) != 2 || changes[0].Digest == "" {
 		t.Fatalf("the digest receipt did not outlive the body: %+v", changes)
 	}
 	if got := r.objectState("kb", loc+"docs/a.md"); got != "active" {

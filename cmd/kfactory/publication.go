@@ -331,6 +331,12 @@ func printStatus(out io.Writer, st publication.Status) {
 	for _, q := range st.Quarantines {
 		fmt.Fprintf(out, "quarantine %s %s resolved=%t\n", q.SHA, q.ReasonCode, q.Resolved)
 	}
+	fmt.Fprintf(out, "withheld %d\n", len(st.Withheld))
+	for _, w := range st.Withheld {
+		// The path is a repository file name, so it is quoted: it reaches a
+		// terminal.
+		fmt.Fprintf(out, "withheld_file %q reason=%s serving=%s proposal=%s\n", w.Path, w.Reason, none(w.ServedSHA), none(w.ProposalID))
+	}
 	fmt.Fprintf(out, "proofs effective=%d inactive=%d invalidated=%d\n",
 		st.Proofs.Effective, st.Proofs.Inactive, st.Proofs.Invalidated)
 }

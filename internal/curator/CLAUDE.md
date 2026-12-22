@@ -4,7 +4,9 @@ Turns pinned evidence into a minimal knowledge edit or abstains. It is the
 only place model output becomes a proposed change.
 
 - Every edit is grounded in a pinned evidence span (`grounding.go`). If the
-  evidence does not support the change, the curator abstains. Do not loosen
+  evidence does not support the change, the curator abstains. Every stored proposal
+  carries spans, an extractor's too; `checkEvidence` only screens text that
+  has none yet and a person's direct edit. Do not loosen
   grounding or quality checks to get a proposal through.
 - Source, knowledge and trace text that goes into a prompt, source
   descriptors and the echo of what the model requested are wrapped with

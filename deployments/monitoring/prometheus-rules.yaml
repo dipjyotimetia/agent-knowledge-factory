@@ -131,6 +131,14 @@ groups:
         annotations:
           summary: "Several publication operations were rejected in the last hour"
           runbook: docs/runbooks/publication.md
+      - alert: AKFPublicationWithheld
+        expr: max by (namespace, job) (akf_publication_withheld_files) > 0
+        for: 5m
+        labels: {severity: warning}
+        annotations:
+          summary: "The active release leaves out merged files that have no valid evidence"
+          description: "Agents read the last approved text of each file. Run kfactory publication status for the paths and reasons."
+          runbook: docs/runbooks/publication.md
       - alert: AKFPublicationHeld
         expr: max by (namespace, job) (akf_publication_queue_depth{state="held"}) > 0
         for: 24h
@@ -148,6 +156,13 @@ groups:
 
   - name: akf-worker
     rules:
+      - alert: AKFBackgroundPanics
+        expr: sum by (namespace, job, loop) (increase(akf_background_panics_total[1h])) > 0
+        labels: {severity: warning}
+        annotations:
+          summary: "A background loop or scheduled job panicked and was restarted"
+          description: "Search the logs for background work panicked; the entry has the stack."
+          runbook: docs/runbooks/README.md
       - alert: AKFWorkerNotReady
         expr: max by (namespace, job, pod) (akf_process_ready) == 0
         for: 15m

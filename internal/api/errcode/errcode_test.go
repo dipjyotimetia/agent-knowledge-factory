@@ -41,6 +41,7 @@ func TestClassify(t *testing.T) {
 		{"experience too many", Experience, experience.ErrTooMany, http.StatusBadRequest, "invalid_batch"},
 		{"experience conflict", Experience, experience.ErrConflict, http.StatusConflict, "idempotency_conflict"},
 		{"experience rate", Experience, experience.ErrRateLimited, http.StatusTooManyRequests, "rate_limited"},
+		{"feedback actor", Feedback, feedback.ErrActorRequired, http.StatusForbidden, "actor_required"},
 		{"experience forbidden", Experience, experience.ErrForbidden, http.StatusForbidden, "actor_required"},
 		{"experience actor", Experience, experience.ErrActorRequired, http.StatusForbidden, "actor_required"},
 		{"experience not found", Experience, experience.ErrNotFound, http.StatusNotFound, "not_found"},

@@ -3,12 +3,13 @@ package curator
 import (
 	"context"
 	"fmt"
+	"slices"
 	"strings"
 )
 
 // extract runs the explicitly configured deterministic extractors. They are
-// plain data (Rule), never defaults, and their output passes the same
-// legacy validator as before. It reads every allowed source, so it is charged
+// plain data (Rule), never defaults, and their output passes the grounding
+// check every proposal passes. It reads every allowed source, so it is charged
 // to the source-fetch budget up front under one idempotent key.
 func (r *run) extract(ctx context.Context) (ProposalDecision, bool, error) {
 	ids := r.ic.AllowedSourceIDs
@@ -50,6 +51,13 @@ func (r *run) extract(ctx context.Context) (ProposalDecision, bool, error) {
 		return r.stop(ReasonValidation, "extractor-error"), true, nil
 	}
 	dec := r.fromProposal(prop, evs)
+	if dec.Actionable() {
+		if err := Validate(req, dec.Proposal()); err != nil {
+			row.Outcome, row.Reason = OutcomeRejected, "extractor-ungrounded"
+			r.recordStop(ctx, row)
+			return r.stop(ReasonValidation, "extractor-ungrounded"), true, nil
+		}
+	}
 	row.Outcome, row.OutputDigest, row.Reason = OutcomeOK, "sha256:"+dec.Digest(), prop.Decision
 	if err := r.record(ctx, row); err != nil {
 		return ProposalDecision{}, false, err
@@ -83,10 +91,11 @@ func lastConflict(p Proposal) string {
 	return p.Conflicts[len(p.Conflicts)-1]
 }
 
-// fromProposal lifts a legacy extractor proposal into the structured shape.
-// Spans are located by value and recorded for provenance. The persisted
-// claim stays in the legacy shape, because the extractor, not a quote, is the
-// authority for these edits and the legacy validator already checked them.
+// fromProposal turns an extractor proposal into a decision. The extractor names
+// the evidence it read, not the place in it, so the claims of each edit are
+// located here: a claim with a verified span for each thing the edit takes
+// from its evidence. What cannot be located is not claimed, and the grounding
+// check then refuses the edit.
 func (r *run) fromProposal(prop Proposal, evs []Evidence) ProposalDecision {
 	d := ProposalDecision{SchemaVersion: SchemaVersion, Decision: prop.Decision, Method: "extractor", Risk: prop.Risk,
 		Model: "deterministic", PromptVersion: PromptVersion, Conflicts: prop.Conflicts, Sources: prop.SourceRevisions,
@@ -129,26 +138,34 @@ func (r *run) fromProposal(prop Proposal, evs []Evidence) ProposalDecision {
 		d.Summary = fmt.Sprintf("Deterministic data-access synthesis proposed %d file change(s) from %d descriptor(s).", len(d.Edits), len(d.Claims))
 		return d
 	}
-	ids := make([]string, 0, len(prop.Claims))
-	for i, c := range prop.Claims {
-		id := fmt.Sprintf("c%d", i+1)
-		ids = append(ids, id)
-		sc := Claim{Claim: c.Claim, EvidenceIDs: c.EvidenceIDs, ID: id, Subject: clip(strings.Join(prop.TargetPaths, ","), 300),
-			Predicate: "extractor-supported", Value: clip(normSpace(c.Claim), 300), Scope: "workspace"}
-		for _, evID := range c.EvidenceIDs {
-			if ev, ok := byID[evID]; ok {
-				if span, ok := provenanceSpan(ev, prop.Edits, r.sess.byID[evID].SnapshotID); ok {
-					sc.Spans = append(sc.Spans, span)
-				}
+	var cited []Evidence
+	text := ""
+	for _, c := range prop.Claims {
+		if text == "" {
+			text = c.Claim
+		}
+		for _, id := range c.EvidenceIDs {
+			if ev, ok := byID[id]; ok && Authoritative(ev) && !slices.ContainsFunc(cited, func(have Evidence) bool { return have.ID == id }) {
+				cited = append(cited, ev)
 			}
 		}
-		d.Claims = append(d.Claims, sc)
 	}
 	d.Edits = make([]Edit, len(prop.Edits))
 	for i, e := range prop.Edits {
-		e.ClaimIDs = ids
+		e.ClaimIDs = nil
+		for _, c := range r.locateClaims(e, cited) {
+			// The extractor's own words open the review; each further claim
+			// says only which value or sentence it quotes.
+			c.ID, c.Claim, c.Scope = fmt.Sprintf("c%d", len(d.Claims)+1), text, "workspace"
+			if len(d.Claims) > 0 {
+				c.Claim = "The evidence states: " + c.Value
+			}
+			c.Subject, c.Predicate = clip(fmt.Sprintf("%s#%s", e.Path, c.ID), 300), "extractor-supported"
+			e.ClaimIDs = append(e.ClaimIDs, c.ID)
+			d.Claims = append(d.Claims, c)
+		}
 		d.Edits[i] = e
-		op := Operation{Kind: "replace", Path: e.Path, NewDigest: DigestOf(e.New), Bytes: len(e.New), ClaimIDs: ids, Hunks: 1}
+		op := Operation{Kind: "replace", Path: e.Path, NewDigest: DigestOf(e.New), Bytes: len(e.New), ClaimIDs: e.ClaimIDs, Hunks: 1}
 		if e.Old == "" {
 			op.Kind, op.Hunks = "create", 0
 		} else if body, ok := r.sess.Base.Files[e.Path]; ok {
@@ -161,23 +178,45 @@ func (r *run) fromProposal(prop Proposal, evs []Evidence) ProposalDecision {
 	return d
 }
 
-// provenanceSpan locates the evidence line that carries a token of the edit.
-func provenanceSpan(ev Evidence, edits []Edit, snapshot string) (EvidenceSpan, bool) {
-	var tokens []string
-	for _, e := range edits {
-		tokens = append(tokens, backtickTokens(e.New)...)
-	}
-	offset := 0
-	for _, line := range strings.SplitAfter(ev.Content, "\n") {
-		trimmed := strings.TrimRight(line, "\r\n")
-		for _, tok := range tokens {
-			if len(strings.TrimSpace(trimmed)) >= 12 && strings.Contains(trimmed, tok) {
-				span := EvidenceSpan{SnapshotID: snapshot, EvidenceID: ev.ID, Digest: ev.Digest, StartByte: offset,
-					EndByte: offset + len(trimmed), QuoteSHA256: Sha256Hex([]byte(trimmed))}
-				return fillLines(span, ev.Content), true
-			}
+// locateClaims returns the claims an edit takes from its evidence: one for each
+// backtick token it adds, quoted by the source sentences that contain the
+// token, and one for each whole source sentence it adds.
+func (r *run) locateClaims(e Edit, evs []Evidence) []Claim {
+	var claims []Claim
+	old := backtickTokens(e.Old)
+	for _, tok := range backtickTokens(e.New) {
+		if slices.Contains(old, tok) || slices.ContainsFunc(claims, func(c Claim) bool { return c.Value == tok }) {
+			continue
 		}
-		offset += len(line)
+		if c := r.claimFrom(evs, tok, func(sentence string) bool { return strings.Contains(sentence, tok) }); len(c.Spans) > 0 {
+			claims = append(claims, c)
+		}
 	}
-	return EvidenceSpan{}, false
+	for _, added := range multisetDiff(splitSentences(e.New), splitSentences(e.Old)) {
+		want := []string{strings.TrimRight(added, ".")}
+		// A sentence a token's claim already quotes needs no claim of its own.
+		if c := r.claimFrom(evs, clip(want[0], 300), func(sentence string) bool { return quoted(sentence, want) }); len(c.Spans) > 0 &&
+			!slices.ContainsFunc(claims, func(have Claim) bool { return slices.Contains(have.Spans, c.Spans[0]) }) {
+			claims = append(claims, c)
+		}
+	}
+	return claims
+}
+
+// claimFrom quotes the source sentences that match, up to the limit a claim
+// may carry.
+func (r *run) claimFrom(evs []Evidence, value string, match func(string) bool) Claim {
+	c := Claim{Value: value}
+	lim := DefaultLimits()
+	for _, ev := range evs {
+		for _, s := range logicalSentences(ev.Content) {
+			if len(c.Spans) == lim.MaxSpansPerClaim || s.end-s.start > lim.MaxQuoteBytes || !match(s.text) {
+				continue
+			}
+			c.Spans = append(c.Spans, fillLines(EvidenceSpan{SnapshotID: r.sess.byID[ev.ID].SnapshotID, EvidenceID: ev.ID, Digest: ev.Digest,
+				StartByte: s.start, EndByte: s.end, QuoteSHA256: Sha256Hex([]byte(ev.Content[s.start:s.end]))}, ev.Content))
+			c.EvidenceIDs = appendUnique(c.EvidenceIDs, ev.ID)
+		}
+	}
+	return c
 }

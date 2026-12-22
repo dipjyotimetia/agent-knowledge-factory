@@ -398,10 +398,14 @@ func (a *Adapter) hostAllowed(u *url.URL) bool {
 	return false
 }
 
-func (a *Adapter) classify(path string) string {
+func (a *Adapter) classify(path string) string { return ClassifyPath(a.Allow.ClassByPrefix, path) }
+
+// ClassifyPath is the class of the longest configured prefix that holds path,
+// or "secondary" when none does.
+func ClassifyPath(byPrefix map[string]string, path string) string {
 	best := "secondary"
 	bestLen := -1
-	for prefix, class := range a.Allow.ClassByPrefix {
+	for prefix, class := range byPrefix {
 		if PathUnder(path, prefix) && len(prefix) > bestLen {
 			best = class
 			bestLen = len(prefix)

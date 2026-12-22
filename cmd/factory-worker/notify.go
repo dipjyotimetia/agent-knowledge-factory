@@ -3,9 +3,10 @@ package main
 import (
 	"context"
 	"log/slog"
-	"sync"
 
+	"github.com/dipjyotimetia/agent-knowledge-factory/internal/cliutil"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/config"
+	"github.com/dipjyotimetia/agent-knowledge-factory/internal/metrics/telemetry"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/notify"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/storage/postgres"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/workflows"
@@ -23,7 +24,7 @@ func reviewEscalation(cfg config.Config) workflows.ReviewEscalation {
 
 // startNotifications starts the release notification delivery loop when
 // notifications are configured. It does nothing otherwise.
-func startNotifications(ctx context.Context, log *slog.Logger, cfg config.Config, db *postgres.DB, loops *sync.WaitGroup, getenv func(string) string) error {
+func startNotifications(ctx context.Context, log *slog.Logger, cfg config.Config, db *postgres.DB, background *cliutil.Supervisor, getenv func(string) string) error {
 	if !cfg.Notifications.Enabled() {
 		return nil
 	}
@@ -33,6 +34,6 @@ func startNotifications(ctx context.Context, log *slog.Logger, cfg config.Config
 	}
 	deliverer.Log = log
 	log.Info("release notifications", "webhooks", len(deliverer.Subscribers))
-	loops.Go(func() { deliverer.Run(ctx) })
+	background.Go(ctx, telemetry.LoopNotifications, deliverer.Run)
 	return nil
 }

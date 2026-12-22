@@ -508,7 +508,7 @@ func (c *Control) appliesToActive(ctx context.Context, st workspaceState, pendin
 	case st.sha == pending.sha:
 		return true, false
 	case pending.digests != nil:
-		files, err := c.svc.Forge.Tree(ctx, st.sha)
+		files, _, err := c.svc.servedTree(ctx, Baseline{SHA: st.sha, ReleaseID: st.releaseID})
 		if err != nil {
 			return false, true
 		}

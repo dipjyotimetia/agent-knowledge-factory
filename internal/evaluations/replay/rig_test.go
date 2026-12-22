@@ -42,7 +42,7 @@ func newRig(t *testing.T) *rig {
 }
 
 func (r *rig) stager() *index.Service {
-	svc := index.NewFixture(r.app)
+	svc := index.NewFixture(r.t, r.app)
 	svc.Now = func() time.Time { return fixedClock }
 	return svc
 }

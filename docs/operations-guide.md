@@ -642,7 +642,7 @@ Config and workspace flags are `--config` and `--workspace` on every command tha
 | `kfactory init --workspace <id>` | Migrate with the installer DSN and insert the workspace, or apply a changed display name and retention window to it. |
 | `kfactory validate <path>` | Validate an OKF bundle, the skills under it and any data-access contracts. |
 | `kfactory search <query> --type concept\|skill --limit 10` | Search the published index. |
-| `kfactory index --bootstrap` | Queue validation of the authoritative default-branch tree. `--run` runs it in this process (local mode, which has no worker). |
+| `kfactory index --bootstrap` | Queue validation of the authoritative default-branch tree. `--run` syncs the sources and runs it in this process (local mode, which has no worker). |
 | `kfactory jobs` | List the worker's batch jobs, their interval, next run, last outcome and current lease. |
 | `kfactory gaps list` | List gaps. |
 | `kfactory gaps show <id>` | One gap and linked submissions. |
@@ -728,7 +728,7 @@ Every error has one shape, including the 503 `timeout` from the `/v1` handler de
 | `POST /v1/experience/events` | bearer, agent with actor ID | Batch of up to 100 events and 1 MiB. Per-event receipts. See [Experience ingestion](runbooks/experience-ingestion.md). Disabled answers 503. |
 | `GET /v1/experience/runs`, `GET /v1/experience/runs/{run_id}` | bearer, agent (own) or curator | Run summaries with a cursor. Another actor's run is 404. |
 | `GET /v1/experience/stats` | bearer, curator | Counters. No IDs or payloads. |
-| `POST /v1/feedback` | bearer, agent, curator or reviewer | One observation. Body: `knowledge_uri`, `revision`, `observation`, optional `agent_run_id`, `source_event_id`, `kind`, `scope`, `scope_id`, `valid_until`. Any other field is 400. `201` with `{id,status}`, `200` with `duplicate` on a replay, `400` with a stable code (`unknown_release`, `invalid_uri`, `run_not_owned`, `secret_detected`, `observation_too_long`), `409` for a reused key with other content. |
+| `POST /v1/feedback` | bearer, agent, curator or reviewer, with an `actor_id` | One observation. Body: `knowledge_uri`, `revision`, `observation`, optional `agent_run_id`, `source_event_id`, `kind`, `scope`, `scope_id`, `valid_until`. Any other field is 400. `201` with `{id,status}`, `200` with `duplicate` on a replay, `400` with a stable code (`unknown_release`, `invalid_uri`, `run_not_owned`, `secret_detected`, `observation_too_long`), `409` for a reused key with other content. |
 | `GET /v1/feedback?kind=&scope=&status=&authority=&channel=&disposition=&knowledge_uri=&run_id=&cursor=&limit=` | bearer, curator or reviewer | Classified feedback with links and dispositions, 100 per page. Agents get 403. |
 | `GET /v1/feedback/{id}` | bearer | A curator or reviewer reads the record. An agent reads only its own acknowledgement. Another actor's and another workspace's feedback is 404. |
 | `POST /v1/feedback/{id}/classification` | bearer, reviewer with `actor_id` | `kind`, `scope`, `reason_code` required. Optional `scope_id`, `valid_until`, `attest`, `note`, `policy_owner`. Records a classification or attestation. It is not Git merge authority. |

@@ -406,9 +406,9 @@ func Test25FReconciledProofIsBoundToItsReleaseAndWithdrawnByRollback(t *testing.
 	id := uuid.NewString()
 	prop := curator.Proposal{
 		Decision:        "update",
-		Edits:           []curator.Edit{{Path: "alpha.md", Old: "`teal`", New: "`blue`"}},
-		Claims:          []curator.Claim{{Claim: "Update the protocol marker", EvidenceIDs: []string{"policy"}}},
-		SourceRevisions: []curator.Source{{Location: "github://fixture/sources/policy.md", Revision: strings.Repeat("b", 40), Digest: "test-digest"}},
+		Edits:           []curator.Edit{{Path: "alpha.md", Old: "marker is `teal`", New: "marker is `blue`", ClaimIDs: []string{"c1"}}},
+		Claims:          []curator.Claim{quoteClaim("policy", bluePolicy, "blue")},
+		SourceRevisions: []curator.Source{{Location: "github://fixture/sources/policy.md", Revision: strings.Repeat("b", 40), Digest: curator.DigestOf(bluePolicy)}},
 	}
 	headNow, err := f.forge.DefaultHead(ctx)
 	if err != nil {

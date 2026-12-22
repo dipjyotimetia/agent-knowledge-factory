@@ -61,7 +61,7 @@ func TestLaterPromotionReverifiesAPublishedGap(t *testing.T) {
 		t.Fatal(err)
 	}
 	f.tamper(t, `UPDATE publication_receipts r SET results=$2 FROM workspaces w WHERE w.id=$1 AND r.workspace_id=w.id AND r.candidate_id=w.active_publication_receipt_id`, string(raw))
-	if err := f.svc.reconcile(ctx, later.ReleaseID, later.Generation, later.SHA, f.forge.Files()); err != nil {
+	if err := f.svc.reconcile(ctx, later.ReleaseID, later.Generation, later.SHA, f.forge.Files(), nil); err != nil {
 		t.Fatal(err)
 	}
 	state := func(id string) string {

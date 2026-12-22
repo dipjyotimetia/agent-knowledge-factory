@@ -393,7 +393,9 @@ type Status struct {
 	HeadError         string
 	PendingOperations []string
 	Quarantines       []QuarantineStatus
-	Proofs            ProofCounts
+	// Withheld lists the merged files the active release does not serve.
+	Withheld []Withheld
+	Proofs   ProofCounts
 }
 
 // QuarantineStatus names an open quarantine without content.
@@ -424,6 +426,13 @@ func (s *Service) Status(ctx context.Context) (Status, error) {
 			return err
 		}
 		st.ActiveReleaseID = releaseID
+		if releaseID != "" {
+			withheld, err := withheldTx(ctx, tx, s.Workspace, releaseID)
+			if err != nil {
+				return err
+			}
+			st.Withheld = withheld
+		}
 		rows, err := tx.Query(ctx, `SELECT id::text FROM publication_operations WHERE workspace_id=$1
             AND state IN ('queued','validating','staged') ORDER BY created_at,id LIMIT 50`, s.Workspace)
 		if err != nil {

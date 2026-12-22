@@ -103,8 +103,8 @@ func TestFetchRendersPaginatedNestedBlocks(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(pinned) != 1 || pinned[0].ID != "wiki" || pinned[0].Location != "notion://page-1" || pinned[0].Version != "2026-11-01T00:00:00.000Z" ||
-		pinned[0].Classification != "secondary" || pinned[0].Digest != ingestion.DigestOf(pinned[0].Content) ||
+	if len(pinned) != 1 || pinned[0].Location != "notion://page-1" || pinned[0].Version != "2026-11-01T00:00:00.000Z" ||
+		pinned[0].Digest != ingestion.DigestOf(pinned[0].Content) ||
 		!strings.Contains(string(pinned[0].Content), "Do not copy rows.") || strings.Contains(string(pinned[0].Content), "UNTRUSTED SOURCE DATA") {
 		t.Fatalf("pinned = %+v", pinned)
 	}

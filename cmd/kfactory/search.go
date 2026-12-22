@@ -14,6 +14,7 @@ import (
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/publication"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/retrieval"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/runtime"
+	"github.com/dipjyotimetia/agent-knowledge-factory/internal/sources"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/storage/postgres"
 	"github.com/spf13/cobra"
 )
@@ -140,6 +141,9 @@ func newIndexCmd() *cobra.Command {
 			if !run {
 				return nil
 			}
+			if err := syncForRun(cmd, runtime.NewSyncer(cfg, db, os.Getenv)); err != nil {
+				return err
+			}
 			return processReleases(cmd, releases)
 		},
 	}
@@ -149,6 +153,24 @@ func newIndexCmd() *cobra.Command {
 	cmd.Flags().BoolVar(&bootstrap, "bootstrap", false, "queue held bootstrap")
 	cmd.Flags().BoolVar(&run, "run", false, "run the queued validation here instead of waiting for factory-worker (local mode)")
 	return cmd
+}
+
+// syncForRun stores the current version of every configured source, which the
+// release gate reads. factory-worker does this on a schedule. It ignores the
+// poll interval, because a source pinned again a minute ago is what the next
+// run is about. A source that cannot be read is named and does not stop the
+// run: the gate decides on what is stored.
+func syncForRun(cmd *cobra.Command, syncer *sources.Syncer) error {
+	results, err := syncer.SyncAll(cmd.Context(), "operator", true)
+	if err != nil {
+		return friendlySources(err)
+	}
+	for _, r := range results {
+		if r.Outcome != sources.OutcomeComplete {
+			fmt.Fprintf(cmd.OutOrStdout(), "source %s %s: %s\n", r.SourceID, r.Outcome, r.Code)
+		}
+	}
+	return nil
 }
 
 // processReleases runs queued publication operations in this process until
@@ -173,6 +195,9 @@ func processReleases(cmd *cobra.Command, releases *publication.Service) error {
 	st, err := releases.Status(cmd.Context())
 	if err != nil {
 		return err
+	}
+	for _, w := range st.Withheld {
+		fmt.Fprintf(out, "left out %q: %s\n", w.Path, w.Reason)
 	}
 	published := st.ActiveSHA
 	if published == "" {

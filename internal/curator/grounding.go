@@ -134,7 +134,7 @@ type GroundEnv struct {
 	Paths    PathPolicy
 	Limits   Limits
 	// StrictDigest requires every cited digest to be the SHA-256 of the
-	// snapshot bytes. spans-v1 proposals always use it.
+	// snapshot bytes. Validate always uses it.
 	StrictDigest bool
 	// DataAccess configures the structured data-access contract check (data-access contracts).
 	// Nil means the default policy and no registry: structure, content and

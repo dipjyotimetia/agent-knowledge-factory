@@ -171,7 +171,7 @@ func (r *rig) install(files map[string]string) (releaseID, sha string) {
 	}
 	r.releases++
 	sha = fmt.Sprintf("%040x", r.releases*7919)
-	fixture := index.NewFixture(r.app)
+	fixture := index.NewFixture(r.t, r.app)
 	fixture.Now, fixture.Lifecycle = r.clock, r.pol
 	if err := fixture.Stage(ctx, r.ws, sha, dir); err != nil {
 		r.t.Fatal(err)

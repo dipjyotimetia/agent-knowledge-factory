@@ -21,9 +21,9 @@ func TestNotionSourceIsAllowlistedAndPinned(t *testing.T) {
 	}))
 	defer srv.Close()
 	host := strings.TrimPrefix(strings.TrimPrefix(srv.URL, "https://"), "http://")
-	got, err := workflows.EvidenceFromConfig(t.Context(), config.Config{Dev: true, Sources: []config.Source{{
+	got, _, err := workflows.PinnedEvidence(t.Context(), config.Config{Dev: true, Sources: []config.Source{{
 		ID: "notes", Provider: "notion", BaseURL: srv.URL, Paths: []string{"page-1"}, AllowHosts: []string{host},
-	}}}, func(string) string { return "" })
+	}}}, func(string) string { return "" }, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

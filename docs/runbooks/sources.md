@@ -63,7 +63,15 @@ Entra app registration, done by the owner, not by this service:
 
 A token's `authz_tags` must use the same `user:`, `group:` and `spgroup:` ids the Graph permission objects carry. Membership of a SharePoint site group is not expanded: give a caller `spgroup:<web-id>:<group-id>` only if it belongs to that group. A token with no tags does not see mapped SharePoint objects.
 
-First use: run `kfactory sources sync` (or start the worker) so the registry and the access state exist, then `kfactory publication resume`. Until a source has a successful permission check it denies, and publication rejects trees that cite it with `source-revoked` or `source-unregistered`.
+First use: run `kfactory sources sync` (or start the worker) so the registry and the access state exist, then `kfactory publication resume`. Until a source has a successful permission check it denies, and publication does not release a page that cites it.
+
+## Sources as evidence
+
+A sync stores each version of a document once, by digest. Those stored versions are what the release gate and investigations read; neither the gate nor a promotion contacts a provider, so an outage there does not stop a release ([ADR 0030](../adr/0030-stored-evidence-and-withheld-changes.md)).
+
+- **Pinned sources** are the documents an operator listed one by one at a commit. Every investigation reads all of them. Moving `pin_sha` takes effect at the next sync; pages that cite the old commit stay valid, because its versions stay stored.
+- **Tracked sources** follow a branch, a page tree or a channel. An investigation reads at most ten of their documents, 512 KiB in all: first those cited by the pages the gap names, then those whose text matches the gap, contract and policy before secondary. They share the attempt's source budget with the pinned sources. A tracked document is as current as its last sync.
+- **Classification** decides what may justify a change. Only `contract` and `policy` can. Changing it in the configuration applies to every stored version at the next reconcile.
 
 ## The permission decision
 
@@ -97,7 +105,7 @@ The check only ever removes noise: deletions and permission changes, a previous 
 
 ## Retention and deletion
 
-`kfactory retain` and the daily retention workflow empty snapshot bodies past `retention_days` and keep the row with its digests as a receipt. A revocation purge is final: a purged body is never restored, not even by refetching the same version. Deleting a provider object at the provider and syncing purges its bodies the same way for Notion and Slack. Receipts hold digests, not content. A digest is not anonymous.
+`kfactory retain` and the daily retention workflow empty snapshot bodies past `retention_days` and keep the row with its digests as a receipt. A revocation purge is final: a purged body is never restored, not even by refetching the same version. Deleting a provider object at the provider and syncing purges its bodies the same way for Notion and Slack. Receipts hold digests, not content. A digest is not anonymous. The current version of an active object keeps its body whatever its age, because the release gate reads it. An older version that an installed release cites keeps its row: it still proves that citation by its digest, and can support no new text.
 
 ## Limits
 

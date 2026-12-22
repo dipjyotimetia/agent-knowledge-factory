@@ -600,10 +600,10 @@ func Test28FConfiguredExtractorProposesWithoutAModel(t *testing.T) {
 	if !strings.Contains(dec.Edits[0].New, "`sscc_code`") || len(dec.Claims[0].Spans) == 0 {
 		t.Fatalf("extractor decision: %+v", dec)
 	}
-	// The persisted claim keeps the legacy shape and the legacy validator.
+	// The persisted claim quotes the evidence it was read from, like any other.
 	prop := dec.Proposal()
-	if curator.Structured(prop.Claims) || len(prop.Claims[0].Spans) != 0 {
-		t.Fatalf("extractor claims must stay legacy: %+v", prop.Claims)
+	if !curator.Structured(prop.Claims) || prop.Claims[0].Value != "sscc_code" {
+		t.Fatalf("extractor claims carry no spans: %+v", prop.Claims)
 	}
 	if err := curator.Validate(curator.Request{Files: r.backend.base.Files, Evidence: []curator.Evidence{r.backend.evidence["labelling-policy"]}}, prop); err != nil {
 		t.Fatal(err)

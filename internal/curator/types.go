@@ -22,7 +22,7 @@ const (
 	DecisionEscalate     = "escalate"
 )
 
-// SchemaVersion of ProposalDecision and of the spans-v1 claim shape.
+// SchemaVersion of ProposalDecision and of its claim shape.
 const SchemaVersion = 2
 
 // PromptVersion names the prompt and output contract. It changes whenever the
@@ -174,24 +174,11 @@ func (d ProposalDecision) Proposal() Proposal {
 	}
 	p.Edits = append([]Edit(nil), d.Edits...)
 	p.Claims = append([]Claim(nil), d.Claims...)
-	if d.Method == "extractor" && !declaresContracts(d.Claims) {
-		// Extractor edits keep the legacy claim shape and validator. A
-		// data-access proposal is already spans-v1 and keeps its spans.
-		for i := range p.Edits {
-			p.Edits[i].ClaimIDs = nil
-		}
-		for i, c := range p.Claims {
-			p.Claims[i] = Claim{Claim: c.Claim, EvidenceIDs: c.EvidenceIDs}
-		}
-	}
-	if d.Method != "extractor" {
-		p.InputTokens = int(min(d.Budget.Tokens, 1<<30))
-	}
 	return p
 }
 
 // PredicateDeclaredBy marks a claim that a pinned descriptor declares a
-// data-access contract (data-access contracts). Such a proposal is spans-v1 from the start.
+// data-access contract (data-access contracts). Its synthesizer writes the spans.
 const PredicateDeclaredBy = "is-declared-by"
 
 func declaresContracts(claims []Claim) bool {

@@ -339,7 +339,8 @@ func serve(parent context.Context, log *slog.Logger, getenv func(string) string,
 	var metricsHealth telemetry.Health
 	if appDB != nil {
 		metricsHealth.Ready = appDB.Ping
-		proc.Loops.Go(func() { telemetry.WatchPool(ctx, 15*time.Second, appDB.PoolSnapshot) })
+		background := &cliutil.Supervisor{Log: log, Loops: &proc.Loops}
+		background.Go(ctx, telemetry.LoopPool, func(ctx context.Context) { telemetry.WatchPool(ctx, 15*time.Second, appDB.PoolSnapshot) })
 	}
 	if err := telemetry.Serve(ctx, &proc.Loops, proc.Fail, log, cfg.Process.MetricsAddr, cfg.Process.MetricsToken.Reveal(), metricsHealth); err != nil {
 		return fail("metrics endpoint", err)

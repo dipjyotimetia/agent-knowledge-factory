@@ -184,7 +184,9 @@ func (db *DB) retain(ctx context.Context, workspaceID, active string, days int, 
 	}
 	if _, err = db.deleteInBatches(ctx, workspaceID, "source_snapshots", `DELETE FROM source_snapshots p WHERE p.ctid IN (
 		SELECT p.ctid FROM source_snapshots p WHERE workspace_id=$1 AND observed_at < now() - make_interval(days => $2)
-		AND NOT EXISTS (SELECT 1 FROM attempt_evidence e WHERE (e.workspace_id,e.snapshot_id)=(p.workspace_id,p.id)) LIMIT $3)`, opts, workspaceID, snapshotDays); err != nil {
+		AND NOT EXISTS (SELECT 1 FROM attempt_evidence e WHERE (e.workspace_id,e.snapshot_id)=(p.workspace_id,p.id))
+		AND NOT EXISTS (SELECT 1 FROM knowledge_source_links l WHERE (l.workspace_id,l.snapshot_id)=(p.workspace_id,p.id))
+		AND NOT `+currentSnapshot+` LIMIT $3)`, opts, workspaceID, snapshotDays); err != nil {
 		return err
 	}
 	if err = enforceExperienceRetention(ctx, db, workspaceID, retention.override(ClassExperience), opts); err != nil {
@@ -300,10 +302,22 @@ func (db *DB) deleteCandidates(ctx context.Context, workspaceID, active string, 
 	}
 }
 
+// currentSnapshot is true for the version a live source object holds now. It
+// is not history: the release gate reads it to check what a page cites, and a
+// sync would only fetch it again. Retention starts when a newer version
+// replaces it, or the object is deleted or revoked.
+const currentSnapshot = `EXISTS (SELECT 1 FROM source_objects o JOIN source_connections c ON (c.workspace_id,c.source_id)=(o.workspace_id,o.source_id)
+	WHERE (o.workspace_id,o.snapshot_id)=(p.workspace_id,p.id) AND o.state='active' AND c.retired_at IS NULL)`
+
+// scrubSnapshots empties expired source text and keeps the row while an
+// attempt or an installed release still refers to it, so the version a page
+// cites stays provable by its digest after its text is gone.
 func (db *DB) scrubSnapshots(ctx context.Context, workspaceID string, days int, opts RetentionOptions) error {
 	query := `UPDATE source_snapshots p SET content='' WHERE p.ctid IN (
 		SELECT p.ctid FROM source_snapshots p WHERE p.workspace_id=$1 AND p.content<>'' AND p.observed_at<now()-make_interval(days=>$2)
-		AND EXISTS(SELECT 1 FROM attempt_evidence e WHERE (e.workspace_id,e.snapshot_id)=(p.workspace_id,p.id))
+		AND NOT ` + currentSnapshot + `
+		AND (EXISTS(SELECT 1 FROM attempt_evidence e WHERE (e.workspace_id,e.snapshot_id)=(p.workspace_id,p.id))
+			OR EXISTS(SELECT 1 FROM knowledge_source_links l WHERE (l.workspace_id,l.snapshot_id)=(p.workspace_id,p.id)))
 		AND NOT EXISTS(SELECT 1 FROM attempt_evidence e JOIN investigation_attempts a
 			ON (a.workspace_id,a.id)=(e.workspace_id,e.attempt_id)
 			WHERE (e.workspace_id,e.snapshot_id)=(p.workspace_id,p.id) AND a.state IN ('queued','running','review','parked'))

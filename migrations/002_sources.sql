@@ -59,6 +59,10 @@ CREATE TABLE source_snapshots (
     batch_id uuid,
     purged_at timestamptz,
     purge_reason text NOT NULL DEFAULT '' CHECK (purge_reason ~ '^[a-z0-9-]{0,48}$'),
+    -- The words of the body, to find the documents a gap is about. It is
+    -- generated, so emptying the body empties it too. The length keeps it
+    -- under PostgreSQL's 1 MiB limit whatever the script of the text.
+    search tsvector NOT NULL GENERATED ALWAYS AS (to_tsvector('english'::regconfig, left(content, 100000))) STORED,
     CONSTRAINT source_snapshots_workspace_id_unique UNIQUE (workspace_id, id),
     FOREIGN KEY (workspace_id, source_id) REFERENCES source_connections (workspace_id, source_id)
 );
@@ -66,14 +70,16 @@ CREATE UNIQUE INDEX source_snapshots_unconnected ON source_snapshots (workspace_
 CREATE UNIQUE INDEX source_snapshots_identity ON source_snapshots (workspace_id, connection_id, location, revision) WHERE connection_id IS NOT NULL;
 CREATE INDEX source_snapshots_source ON source_snapshots (workspace_id, source_id, location);
 
--- A stored version never changes. Retention and revocation may empty the body.
+-- A stored version never changes. Its classification is the operator's, not the
+-- source's, and follows the configuration. Retention and revocation may empty
+-- the body.
 -- An emptied body is restored only after retention (purged_at stays NULL); a
 -- revocation purge is final.
 CREATE FUNCTION source_snapshots_guard() RETURNS trigger
 LANGUAGE plpgsql AS $$
 BEGIN
-    IF (OLD.workspace_id, OLD.location, OLD.revision, OLD.digest, OLD.classification, OLD.connection_id, OLD.source_id, OLD.identity_state)
-        IS DISTINCT FROM (NEW.workspace_id, NEW.location, NEW.revision, NEW.digest, NEW.classification, NEW.connection_id, NEW.source_id, NEW.identity_state) THEN
+    IF (OLD.workspace_id, OLD.location, OLD.revision, OLD.digest, OLD.connection_id, OLD.source_id, OLD.identity_state)
+        IS DISTINCT FROM (NEW.workspace_id, NEW.location, NEW.revision, NEW.digest, NEW.connection_id, NEW.source_id, NEW.identity_state) THEN
         RAISE EXCEPTION 'a source snapshot version is immutable' USING ERRCODE = '23514';
     END IF;
     IF OLD.content <> '' AND NEW.content <> '' AND OLD.content <> NEW.content THEN

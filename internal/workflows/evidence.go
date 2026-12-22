@@ -44,22 +44,44 @@ func BudgetFromConfig(cfg config.Config) (curator.Budget, error) {
 		MaxWall: wall, MaxEvidenceBytes: cfg.Curation.MaxEvidenceBytes, MaxOutputTokens: cfg.Curation.MaxOutputTokens}.Normalize(), nil
 }
 
-// EvidenceFromConfig fetches each configured source at its pinned revision.
-// Tracked sources are read by the sync workflow, not here, so a tracked source
-// contributes nothing to a pinned fetch. Every HTTP request, including the
-// repository visibility check, retries and redirects, reserves the fetch
-// budget first, and the planned requests are checked before the first one.
-// It asks no access question; an investigation uses PinnedEvidence.
-func EvidenceFromConfig(ctx context.Context, cfg config.Config, lookup func(string) string) ([]curator.Evidence, error) {
-	out, _, err := PinnedEvidence(ctx, cfg, lookup, nil)
-	return out, err
+// InvestigationEvidence is the evidence of one attempt: every pinned source,
+// fetched at its revision, and the stored documents of the tracked sources
+// that the gap is about. Both count against the attempt's source budget.
+func InvestigationEvidence(ctx context.Context, cfg config.Config, lookup func(string) string, store sources.Store, in investigation.Input, check investigation.SourceCheck) ([]curator.Evidence, []investigation.Skip, error) {
+	out, skipped, err := PinnedEvidence(ctx, cfg, lookup, check)
+	if err != nil {
+		return nil, nil, err
+	}
+	_, fetches, _ := cfg.Curation.Limits()
+	stored, err := store.GapEvidence(ctx, in.GapID, in.BaseReleaseID, fetches-len(out))
+	if err != nil {
+		return nil, nil, err
+	}
+	have := make(map[string]bool, len(out))
+	for _, ev := range out {
+		have[ev.ID] = true
+	}
+	for _, doc := range stored {
+		// A pinned and a tracked source may cover the same version.
+		id := curator.EvidenceID(doc.Location, doc.Revision)
+		if have[id] {
+			continue
+		}
+		have[id] = true
+		out = append(out, curator.Evidence{SourceID: doc.SourceID, ID: id, Location: doc.Location, Revision: doc.Revision,
+			Digest: doc.Digest, Classification: doc.Classification, Content: doc.Content})
+	}
+	return out, skipped, nil
 }
 
-// PinnedEvidence is EvidenceFromConfig for an investigation attempt. check is
-// asked for each pinned source before its credential is read or any request is
-// made. A denied source is not fetched, does not count against the fetch
-// budget and is returned as skipped with the check's reason, so one source
-// whose shareability lapsed never blocks the others. A nil check allows all.
+// PinnedEvidence fetches each configured pinned source at its revision. Every
+// HTTP request, including the repository visibility check, retries and
+// redirects, reserves the fetch budget first, and the planned requests are
+// checked before the first one. check is asked for each source before its
+// credential is read or any request is made. A denied source is not fetched,
+// does not count against the fetch budget and is returned as skipped with the
+// check's reason, so one source whose shareability lapsed never blocks the
+// others. A nil check allows all.
 //
 // Each source is read by its provider's registered connector
 // (sources.NewPinnedFetcher), so a provider needs no entry here. A provider
@@ -92,7 +114,7 @@ func PinnedEvidence(ctx context.Context, cfg config.Config, lookup func(string) 
 	// Every connector is built, which makes no request, so the whole plan is
 	// checked before the first request leaves the process.
 	type pinnedSource struct {
-		id      string
+		src     config.Source
 		fetcher akfsource.PinnedFetcher
 	}
 	fetchers := make([]pinnedSource, 0, len(pinned))
@@ -107,7 +129,7 @@ func PinnedEvidence(ctx context.Context, cfg config.Config, lookup func(string) 
 			return nil, nil, fmt.Errorf("source %s: %w", src.ID, err)
 		}
 		planned += fetcher.PinnedRequests()
-		fetchers = append(fetchers, pinnedSource{id: src.ID, fetcher: fetcher})
+		fetchers = append(fetchers, pinnedSource{src: src, fetcher: fetcher})
 	}
 	if planned > fetches {
 		return nil, nil, fmt.Errorf("source fetch budget exceeded: %d planned requests > %d", planned, fetches)
@@ -116,12 +138,12 @@ func PinnedEvidence(ctx context.Context, cfg config.Config, lookup func(string) 
 	for _, p := range fetchers {
 		docs, err := p.fetcher.FetchPinned(ctx)
 		if err != nil {
-			return nil, nil, fmt.Errorf("source %s: %w", p.id, err)
+			return nil, nil, fmt.Errorf("source %s: %w", p.src.ID, err)
 		}
 		for _, doc := range docs {
 			out = append(out, curator.Evidence{
-				SourceID: p.id, ID: doc.ID, Location: doc.Location, Revision: doc.Version,
-				Digest: doc.Digest, Classification: doc.Classification, Content: string(doc.Content),
+				SourceID: p.src.ID, ID: curator.EvidenceID(doc.Location, doc.Version), Location: doc.Location, Revision: doc.Version,
+				Digest: doc.Digest, Classification: sources.Classify(p.src, doc.Location), Content: string(doc.Content),
 			})
 		}
 	}

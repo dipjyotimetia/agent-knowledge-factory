@@ -325,14 +325,17 @@ func Test32CInventedContractFieldsFailTheEvidenceGate(t *testing.T) {
 			}
 		})
 	}
-	t.Run("a legacy style claim cannot launder a contract", func(t *testing.T) {
-		legacy := []curator.Claim{{Claim: "Movement events can be read.", EvidenceIDs: []string{ev.ID}}}
-		prop := curator.Proposal{Decision: "update", Edits: honest.Edits, Claims: legacy}
-		prop.Edits[0].ClaimIDs = nil
+	t.Run("a direct edit cannot launder a contract", func(t *testing.T) {
+		claims := []curator.Claim{{Claim: "Movement events can be read.", EvidenceIDs: []string{ev.ID}}}
 		invented := strings.Replace(page, "auth_ref: payments-read-policy", "auth_ref: payments-admin-policy", 1)
-		prop.Edits = []curator.Edit{{Path: honest.Edits[0].Path, New: invented}}
+		edits := []curator.Edit{{Path: honest.Edits[0].Path, New: invented}}
+		if _, err := curator.Manual(curator.Request{Evidence: []curator.Evidence{ev}}, edits, claims); err == nil {
+			t.Fatal("a direct edit with an invented auth_ref was accepted")
+		}
+		// A proposal has to quote its evidence, whatever wrote it.
+		prop := curator.Proposal{Decision: "update", Edits: honest.Edits, Claims: claims}
 		if err := curator.Validate(curator.Request{Evidence: []curator.Evidence{ev}}, prop); err == nil {
-			t.Fatal("a legacy-shaped proposal accepted an invented auth_ref")
+			t.Fatal("a proposal without evidence spans was accepted")
 		}
 	})
 }

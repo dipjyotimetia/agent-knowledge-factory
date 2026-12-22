@@ -178,6 +178,7 @@ func workWithPublication(parent context.Context, log *slog.Logger, getenv func(s
 	defer proc.Stop()
 	workerCtx := proc.Context()
 	loops := &proc.Loops
+	background := &cliutil.Supervisor{Log: log, Loops: loops}
 	join := func() { proc.Join(log, loopStopTimeout) }
 	defer join()
 	stopOTEL, err := otelx.Start(workerCtx, "factory-worker", getenv)
@@ -239,7 +240,7 @@ func workWithPublication(parent context.Context, log *slog.Logger, getenv func(s
 	// database when it closes.
 	defer join()
 	db.Retention = runtime.RetentionPolicy(cfg.Retention)
-	loops.Go(func() { telemetry.WatchPool(workerCtx, 15*time.Second, db.PoolSnapshot) })
+	background.Go(workerCtx, telemetry.LoopPool, func(ctx context.Context) { telemetry.WatchPool(ctx, 15*time.Second, db.PoolSnapshot) })
 	if err := db.CheckUnprivileged(ctx); err != nil && !cfg.Dev {
 		return fail("database role", err)
 	}
@@ -282,13 +283,44 @@ func workWithPublication(parent context.Context, log *slog.Logger, getenv func(s
 		return fail("reconcile sources", err)
 	}
 	log.Info("sources", "registered", reg.Registered, "updated", reg.Updated, "retired", reg.Retired, "revoked", reg.Revoked)
-	if err := startNotifications(workerCtx, log, cfg, db, loops, getenv); err != nil {
+	if err := startNotifications(workerCtx, log, cfg, db, background, getenv); err != nil {
 		return fail("notifications", err)
 	}
-	loops.Go(func() { pollPublications(workerCtx, log, releases) })
-	loops.Go(func() { samplePublicationQueue(workerCtx, log, db, cfg.Workspace.ID, 30*time.Second) })
-	loops.Go(func() { enqueueReconciliation(workerCtx, log, releases, rulesetPolicyOf(cfg)) })
-	publicationGate.setCheck(db.Ping)
+	background.Go(workerCtx, telemetry.LoopPublication, func(ctx context.Context) { pollPublications(ctx, log, releases) })
+	background.Go(workerCtx, telemetry.LoopPublicationQueue, func(ctx context.Context) {
+		samplePublicationQueue(ctx, log, db, cfg.Workspace.ID, 30*time.Second)
+	})
+	background.Go(workerCtx, telemetry.LoopReconcile, func(ctx context.Context) { enqueueReconciliation(ctx, log, releases, rulesetPolicyOf(cfg)) })
+	pauseIntake := cfg.Switches.PauseIntake
+	// Batch work runs from the lease-fenced scheduled_jobs table (ADR 0027),
+	// not from Temporal schedules. Only the investigation, with its review
+	// wait, is a Temporal workflow. The jobs that do not start one run from
+	// here on: a permission change at a source has to withdraw knowledge, and
+	// retention has to delete, whether or not Temporal is reachable.
+	standalone := &jobs.Runner{Store: jobs.Store{DB: db, Workspace: cfg.Workspace.ID}, Log: log}
+	if cfg.Embeddings.Provider != "" {
+		standalone.Jobs = append(standalone.Jobs, jobs.Job{Kind: jobs.KindReembed, Every: cfg.Embeddings.Interval,
+			Run: jobs.Reembed{Index: knowledge, Engine: engine, Workspace: cfg.Workspace.ID, Batch: cfg.Embeddings.BatchSize}.Run})
+	}
+	standalone.Jobs = append(standalone.Jobs, jobs.Job{Kind: jobs.KindRetention, Every: 24 * time.Hour,
+		Run: jobs.Retention{DB: db, Workspace: cfg.Workspace.ID, Batch: cfg.Process.RetentionBatch}.Run})
+	if every, ok := sourcesInterval(cfg, syncer); ok {
+		// The drift scan only records candidates, so it needs none of the
+		// parts of discovery that start investigations.
+		var drift *discovery.Service
+		if cfg.Learning.DiscoveryEnabled {
+			drift = discovery.New(db, cfg.Workspace.ID, cfg.Learning)
+		}
+		standalone.Jobs = append(standalone.Jobs, jobs.Job{Kind: jobs.KindSources, Every: every, Paused: pauseIntake,
+			Run: jobs.Sources{Syncer: syncer, Drift: drift}.Run})
+	}
+	background.Go(workerCtx, telemetry.LoopJobs, standalone.Run)
+	publicationGate.setCheck(func(ctx context.Context) error {
+		if err := background.Ready(ctx); err != nil {
+			return err
+		}
+		return db.Ping(ctx)
+	})
 
 	// Publication is already running. Retry Temporal until shutdown, even
 	// when the database/forge startup retry budget is finite. Otherwise a
@@ -323,19 +355,10 @@ func workWithPublication(parent context.Context, log *slog.Logger, getenv func(s
 		}
 		return nil
 	}
-	pauseIntake := cfg.Switches.PauseIntake
 	queue := workflows.AttemptQueue(cfg.Temporal.TaskQueue, cfg.Workspace.ID)
 	w := buildWorker(temporalClient, queue, cfg.Process.WorkerStopTimeout)
-	// Batch work runs from the lease-fenced scheduled_jobs table (ADR 0027),
-	// not from Temporal schedules. Only the investigation, with its review
-	// wait, is a Temporal workflow.
+	// These jobs start investigations, so they wait for Temporal.
 	batch := &jobs.Runner{Store: jobs.Store{DB: db, Workspace: cfg.Workspace.ID}, Log: log}
-	if cfg.Embeddings.Provider != "" {
-		batch.Jobs = append(batch.Jobs, jobs.Job{Kind: jobs.KindReembed, Every: cfg.Embeddings.Interval,
-			Run: jobs.Reembed{Index: knowledge, Engine: engine, Workspace: cfg.Workspace.ID, Batch: cfg.Embeddings.BatchSize}.Run})
-	}
-	batch.Jobs = append(batch.Jobs, jobs.Job{Kind: jobs.KindRetention, Every: 24 * time.Hour,
-		Run: jobs.Retention{DB: db, Workspace: cfg.Workspace.ID, Batch: cfg.Process.RetentionBatch}.Run})
 	attempts, err := runtime.InvestigationStore(cfg, db)
 	if err != nil {
 		return fail("investigation store", err)
@@ -362,8 +385,8 @@ func workWithPublication(parent context.Context, log *slog.Logger, getenv func(s
 		Publisher:        releases.Forge,
 		Rules:            rules,
 		MaxSourceFetches: fetches,
-		FetchEvidence: func(ctx context.Context, check investigation.SourceCheck) ([]curator.Evidence, []investigation.Skip, error) {
-			return workflows.PinnedEvidence(ctx, cfg, getenv, check)
+		FetchEvidence: func(ctx context.Context, in investigation.Input, check investigation.SourceCheck) ([]curator.Evidence, []investigation.Skip, error) {
+			return workflows.InvestigationEvidence(ctx, cfg, getenv, syncer.Store, in, check)
 		},
 		Feedback: &feedback.Store{DB: db},
 	}
@@ -407,10 +430,6 @@ func workWithPublication(parent context.Context, log *slog.Logger, getenv func(s
 		batch.Jobs = append(batch.Jobs, jobs.Job{Kind: jobs.KindDiscovery, Every: discoverer.Settings.Interval, Paused: pauseIntake,
 			Run: jobs.Discovery{Service: discoverer}.Run})
 	}
-	if every, ok := sourcesInterval(cfg, syncer); ok {
-		batch.Jobs = append(batch.Jobs, jobs.Job{Kind: jobs.KindSources, Every: every, Paused: pauseIntake,
-			Run: jobs.Sources{Syncer: syncer, Drift: driftScanner}.Run})
-	}
 	// The curation drain pages open gaps into the investigation queue.
 	// AKF_PAUSE_INTAKE pauses it with the other intake jobs.
 	batch.Jobs = append(batch.Jobs, jobs.Job{Kind: jobs.KindCuration, Every: cfg.Switches.CurationInterval, Paused: pauseIntake,
@@ -419,15 +438,16 @@ func workWithPublication(parent context.Context, log *slog.Logger, getenv func(s
 	if err := reconcile("scheduled jobs", batch.Register); err != nil {
 		return err
 	}
-	loops.Go(func() { batch.Run(workerCtx) })
+	background.Go(workerCtx, telemetry.LoopCurationJobs, batch.Run)
 	w.RegisterActivity(&workflows.InvestigationActivities{Store: attempts, Steps: steps, Starter: starter, Reminder: reminder, ParkAfter: park, PauseIntake: pauseIntake, Agentic: agentic, BoundWorkspace: cfg.Workspace.ID, Escalation: reviewEscalation(cfg)})
 	if !pauseIntake {
-		loops.Go(func() { pollInvestigations(workerCtx, log, starter) })
+		background.Go(workerCtx, telemetry.LoopInvestigations, func(ctx context.Context) { pollInvestigations(ctx, log, starter) })
 	}
 	log.Info("polling", "queue", queue, "rules", len(rules))
 
-	// From here /readyz pings the database and Temporal and returns no detail.
-	gate.set(workerReady(db, temporalClient))
+	// From here /readyz checks the loops, the database and Temporal and
+	// returns no detail.
+	gate.set(workerReady(background.Ready, db, temporalClient))
 	// The worker stops when the process context ends, whatever ended it: a
 	// signal, or a listener that failed. worker.InterruptCh would install a
 	// second signal handler that nothing else could trigger.
@@ -518,8 +538,11 @@ type pinger interface {
 	Ping(context.Context) error
 }
 
-func workerReady(db pinger, temporal client.Client) func(context.Context) error {
+func workerReady(loops func(context.Context) error, db pinger, temporal client.Client) func(context.Context) error {
 	return func(ctx context.Context) error {
+		if err := loops(ctx); err != nil {
+			return err
+		}
 		ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
 		defer cancel()
 		if err := db.Ping(ctx); err != nil {

@@ -31,7 +31,7 @@ func TestStaleIsDecidedAtReadTime(t *testing.T) {
 	mustWorkspace(t, admin, postgres.Workspace{ID: "stale-read", DisplayName: "Stale", KnowledgeRepo: "stale", KnowledgeRoot: dir})
 
 	clock := time.Date(2029, 6, 1, 0, 0, 0, 0, time.UTC)
-	svc := index.NewFixture(app)
+	svc := index.NewFixture(t, app)
 	svc.Now = func() time.Time { return clock }
 	if err := svc.Reindex(ctx, "stale-read", "stale-sha", dir); err != nil {
 		t.Fatal(err)

@@ -100,7 +100,7 @@ func Test25CRollbackTargetSelection(t *testing.T) {
 			return a.SHA
 		}, "history-diverged"},
 		{"source authority revoked since install", func(t *testing.T, f *controlFixture, a, _ Baseline) string {
-			f.ops.Sources = func(context.Context) (EvidenceSet, error) { return EvidenceSet{}, nil }
+			f.ops.Sources = func(context.Context, EvidenceQuery) (EvidenceSet, error) { return EvidenceSet{}, nil }
 			return a.SHA
 		}, "revalidation-source-access"},
 		{"already active", func(t *testing.T, f *controlFixture, _, b Baseline) string { return b.SHA }, "already-active"},

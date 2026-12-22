@@ -74,6 +74,11 @@ CREATE TABLE publication_receipts (
     outcome text NOT NULL CHECK (outcome IN ('passed','rejected')),
     reason text NOT NULL,
     results jsonb NOT NULL,
+    -- The tree served from git_sha, and the merged files it leaves out because
+    -- their change has no valid evidence: path, digest of the text left out,
+    -- the commit whose approved text is served instead, and the reason.
+    served_digest text NOT NULL DEFAULT '',
+    withheld jsonb NOT NULL DEFAULT '[]' CHECK (jsonb_typeof(withheld) = 'array'),
     created_at timestamptz NOT NULL DEFAULT now(),
     PRIMARY KEY (workspace_id, candidate_id),
     FOREIGN KEY (workspace_id, operation_id) REFERENCES publication_operations(workspace_id, id),
@@ -93,10 +98,11 @@ CREATE TABLE knowledge_releases (
     policy_digest text NOT NULL,
     dataset_digest text NOT NULL,
     receipt_id uuid NOT NULL,
+    served_digest text NOT NULL DEFAULT '',
     installed_at timestamptz NOT NULL DEFAULT now(),
     pruned_at timestamptz,
     PRIMARY KEY (workspace_id, id),
-    UNIQUE (workspace_id, repository, git_sha, tree_digest, policy_digest, dataset_digest),
+    UNIQUE (workspace_id, repository, git_sha, tree_digest, served_digest, policy_digest, dataset_digest),
     FOREIGN KEY (workspace_id, receipt_id) REFERENCES publication_receipts(workspace_id, candidate_id)
 );
 
@@ -249,6 +255,7 @@ CREATE TABLE release_notifications (
     release_id uuid NOT NULL,
     git_sha text NOT NULL CHECK (git_sha <> ''),
     generation bigint NOT NULL,
+    withheld integer NOT NULL DEFAULT 0 CHECK (withheld >= 0),
     published_at timestamptz NOT NULL DEFAULT now(),
     PRIMARY KEY (workspace_id, id)
 );
@@ -292,13 +299,14 @@ CREATE TABLE knowledge_source_links (
     revoked_at timestamptz,
     revocation_id uuid,
     created_at timestamptz NOT NULL DEFAULT now(),
-    PRIMARY KEY (workspace_id, release_id, knowledge_uri, source_id, location),
+    PRIMARY KEY (workspace_id, release_id, knowledge_uri, source_id, location, version),
     FOREIGN KEY (workspace_id, release_id) REFERENCES knowledge_releases (workspace_id, id),
     FOREIGN KEY (workspace_id, source_id) REFERENCES source_connections (workspace_id, source_id),
     FOREIGN KEY (workspace_id, snapshot_id) REFERENCES source_snapshots (workspace_id, id) ON DELETE SET NULL (snapshot_id),
     CHECK ((link_state = 'revoked') = (revoked_at IS NOT NULL))
 );
 CREATE INDEX knowledge_source_links_source ON knowledge_source_links (workspace_id, source_id, location);
+CREATE INDEX knowledge_source_links_snapshot ON knowledge_source_links (workspace_id, snapshot_id) WHERE snapshot_id IS NOT NULL;
 CREATE INDEX knowledge_source_links_release ON knowledge_source_links (workspace_id, release_id);
 
 -- A release has a manifest only when every item's cited source was resolved to

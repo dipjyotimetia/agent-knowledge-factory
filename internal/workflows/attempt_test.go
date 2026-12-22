@@ -28,10 +28,10 @@ func TestAttemptStateIsNotShared(t *testing.T) {
 
 	load := a.evidenceLoader()
 	var err error
-	if first.evidence, _, err = load(t.Context(), nil); err != nil {
+	if first.evidence, _, err = load(t.Context(), investigation.Input{}, nil); err != nil {
 		t.Fatal(err)
 	}
-	if second.evidence, _, err = load(t.Context(), nil); err != nil {
+	if second.evidence, _, err = load(t.Context(), investigation.Input{}, nil); err != nil {
 		t.Fatal(err)
 	}
 	first.evidence = append(first.evidence, curator.Evidence{ID: "first"})
