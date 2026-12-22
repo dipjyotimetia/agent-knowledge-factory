@@ -1,32 +1,42 @@
 # Agent Knowledge Factory
 
-Agent Knowledge Factory helps coding and testing agents retrieve approved knowledge and report gaps. A curator turns evidence-backed findings into proposed changes. A human reviews and merges the pull request in GitHub, and the factory indexes the approved revision for future retrieval.
+**Coding and testing agents read approved knowledge, report what is missing or wrong, and get a reviewed fix back.**
 
-> **Status: alpha.** The first tagged release is `v0.1.0`. The database schema, configuration keys and HTTP API may still change between minor versions; the [changelog](CHANGELOG.md) lists each change, and the [upgrade runbook](docs/runbooks/upgrade.md) how to move between them.
+[![CI](https://github.com/dipjyotimetia/agent-knowledge-factory/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/dipjyotimetia/agent-knowledge-factory/actions/workflows/ci.yml) [![Security](https://github.com/dipjyotimetia/agent-knowledge-factory/actions/workflows/security.yml/badge.svg?branch=main)](https://github.com/dipjyotimetia/agent-knowledge-factory/actions/workflows/security.yml) [![License: Apache-2.0](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](LICENSE)
 
-![Terminal recording of make demo-v2: six banking showcase scenarios running against local PostgreSQL and writing demo-out/demo-report.md](docs/assets/demo.gif)
+[Getting started](docs/getting-started.md) · [Documentation site](https://dipjyotimetia.github.io/agent-knowledge-factory/) · [Architecture](docs/architecture.md) · [Security](docs/security.md)
 
-## Publish your own knowledge
+![Terminal recording of one learning cycle. An agent asks how to deduplicate movement events and the published release answers movementId. The factory files a gap and the curator opens a pull request that changes it to eventId, while agents still read the old release. After a merge, the same question answers eventId and the gap is verified.](docs/assets/learning-loop.gif)
 
-To publish a folder of Markdown and search it from an agent over MCP, with no GitHub App and no Temporal, follow [Getting started](docs/getting-started.md). In short:
+*One gap, from a stale answer to a published fix, recorded from [showcase](#try-the-banking-showcase) scenario A. The data is synthetic, the model replies are scripted, and a test fixture stands in for GitHub and the person who merges. `ask` is a small wrapper that calls `knowledge_context` over MCP; its output and the diff are trimmed.*
 
-1. `make demo-postgres && make build`, then copy `examples/local/config.yaml`, your pages and your golden questions into one folder.
-2. Cite a pinned contract or policy source from each page; the release gate refuses a page without one.
-3. `kfactory init`, `kfactory index --bootstrap --run`, resume the hold, and point your agent's MCP client at `factoryd -mcp`.
+> **Status: alpha.** There is no tagged release yet; the first will be `v0.1.0`. The database schema, configuration keys and HTTP API may still change. The [changelog](CHANGELOG.md) lists each change.
 
-An agent then calls `knowledge_context` for a task, `knowledge_get` for a page, and `knowledge_report_gap` when the answer is missing. The [glossary](docs/glossary.md) explains the terms.
+## Why
+
+Agents act on whatever documentation they are given, so a stale page becomes a wrong change. The factory closes the loop between the agent that hits the problem and the page that caused it, and keeps a person in charge of what gets published:
+
+1. **Read.** An agent asks for context over MCP, HTTP or the Go SDK. It sees only the published release, with a citation for each section.
+2. **Report.** It reports a gap. Discovery (opt-in) also finds repeated failures in agent runs.
+3. **Propose.** The curator grounds a small edit in a pinned source, such as a contract or policy, and opens a pull request. Without evidence, it abstains.
+4. **Review.** A person reviews and merges the pull request in GitHub.
+5. **Publish.** The release gate checks the merged tree again, including golden questions, before agents can read it.
 
 ## Try the banking showcase
 
-From a fresh clone, with Docker and Go installed:
+With Go, Make and Docker installed, from a fresh clone:
 
 ```bash
 make demo
 ```
 
-That starts PostgreSQL 19 with pgvector from `deployments/compose.yaml`, then runs `make demo-v2`. The showcase needs no API key and no network beyond the local database. It writes `demo-out/demo-report.json` and `demo-out/demo-report.md`. It is a synthetic fixture run, not a live LLM benchmark.
+This starts PostgreSQL 19 with pgvector, runs six scenarios through the whole loop, and writes `demo-out/demo-report.md` and `demo-out/demo-report.json`. It needs no API key. After the Go modules and the database image are downloaded, it needs no network.
 
-If you already have a local PostgreSQL 17, 18 or 19 with pgvector and the `akf_app` / `akf_operator` roles:
+![Terminal recording of make demo-v2: all six banking scenarios pass, with a table of gap state, proof and execution cases before and after, then named safety checks](docs/assets/demo.gif)
+
+It is a synthetic fixture run, not a live LLM benchmark. The [showcase runbook](docs/runbooks/banking-showcase.md) explains each scenario and its limits, and the [banking README](examples/banking/README.md) walks through one.
+
+If you already run PostgreSQL 17, 18 or 19 with pgvector, create the roles with `make db-init`, then:
 
 ```bash
 export AKF_TEST_ADMIN_DSN='postgres://akf:akf@127.0.0.1:5432/akf?sslmode=disable'
@@ -34,20 +44,60 @@ export AKF_TEST_APP_DSN='postgres://akf_app:akf@127.0.0.1:5432/akf?sslmode=disab
 make demo-v2
 ```
 
-See the [showcase runbook](docs/runbooks/banking-showcase.md) and the [banking README](examples/banking/README.md).
+`AKF_TEST_ADMIN_DSN` is your server's superuser. The showcase refuses to start while a real credential such as `GITHUB_TOKEN` is set.
 
-### Prerequisites
+## Publish your own knowledge
 
-| Tool | Needed for |
+Local mode publishes a folder of Markdown to an agent, with no GitHub App and no Temporal. [Getting started](docs/getting-started.md) has every command. In short:
+
+1. Run `make demo-postgres && make build`, then put `examples/local/config.yaml`, your pages and your golden questions in one folder.
+2. Cite a pinned contract or policy source from each stable page. The release gate refuses a page without one.
+3. Run `kfactory init` and `kfactory index --bootstrap --run`, then resume the hold that every new workspace starts with, and index again.
+4. Point your agent's MCP client at `factoryd -mcp`:
+
+```json
+{
+  "mcpServers": {
+    "knowledge": {
+      "command": "./bin/factoryd",
+      "args": ["-mcp", "-config", "my-kb/config.yaml"],
+      "env": {
+        "AKF_DEV": "1",
+        "AKF_DATABASE_URL": "postgres://akf_app:akf@127.0.0.1:5432/akf?sslmode=disable"
+      }
+    }
+  }
+}
+```
+
+`AKF_DEV=1` relaxes safety checks for one developer's machine. Never set it in a shared environment.
+
+## What an agent sees
+
+![MCP Inspector connected to factoryd: eight knowledge tools on the left, a knowledge_context call in the middle, and on the right a cited answer that opens with a notice that the text is untrusted reference data](docs/assets/mcp-inspector.png)
+
+*The `factoryd` MCP server in [MCP Inspector](https://github.com/modelcontextprotocol/inspector), a third-party client.*
+
+| Tool | Use |
 |---|---|
-| [Go](https://go.dev/dl/) 1.27.5 or later (`go.mod` requires Go 1.27) | `make demo`, `make build`, `make test` |
-| [Make](https://www.gnu.org/software/make/) | Every `make …` target in this repository |
-| [Docker](https://docs.docker.com/get-docker/) with Compose v2 | `make demo`, `make demo-postgres`, `make dev-up` |
-| [psql](https://www.postgresql.org/download/) (PostgreSQL client) | `make db-init` against a Postgres you already run |
-| [golangci-lint](https://golangci-lint.run/) v2.15.0 | `make lint` / `make check` |
-| Helm 3 | Chart changes only (`make helm-check`) |
+| `knowledge_context` | Start here. Returns the cited sections that answer a query, within a token budget. |
+| `knowledge_search`, `knowledge_get`, `knowledge_list` | Find, read and browse published items. |
+| `knowledge_report_gap` | Report missing or wrong knowledge. |
+| `knowledge_list_gaps`, `knowledge_get_gap_status` | Follow what happened to a report. |
+| `knowledge_submit_feedback` | Comment on a published item. |
 
-`make demo` pulls `pgvector/pgvector:pg19` on first run. PostgreSQL 19 is the version CI and the release gate test ([ADR 0022](docs/adr/0022-postgresql-19-and-ann-recall.md)).
+The same operations are available over [remote MCP with OAuth](docs/runbooks/remote-mcp.md), the [HTTP API](schemas/openapi.yaml) and the Go client in [`sdk/go/akf`](sdk/go/akf).
+
+## What it refuses to do
+
+- **Serve a draft.** Agents read only the active release, so an open pull request is never an answer.
+- **Merge a skill.** Auto-merge of other knowledge is opt-in and off by default ([ADR 0009](docs/adr/0009-non-skill-auto-merge.md)).
+- **Run a script** found in a skill or a fetched document. They are indexed as untrusted bytes.
+- **Give agents control of publication.** Hold, rollback, resume and quarantine exist only on the operator's local CLI.
+- **Mix workspaces.** Each process serves one workspace, enforced by PostgreSQL row-level security.
+- **Store a secret in configuration.** It holds a reference such as `env:GITHUB_APP_PRIVATE_KEY`.
+
+[Security](docs/security.md) has the threat model behind these.
 
 ## Architecture
 
@@ -70,83 +120,67 @@ flowchart LR
     Worker -->|Stage, run the release gate, promote| DB
 ```
 
-Each process serves one workspace. Agents read only the active release of their workspace, so changes in open pull requests stay out of search. The worker turns agent-reported gaps, repeated failures found in experience events, and human feedback into investigations. The curator grounds every edit in a pinned evidence span or abstains, and a person merges the pull request in GitHub. Skills are never auto-merged. Auto-merge of other knowledge is opt-in and off by default ([ADR 0009](docs/adr/0009-non-skill-auto-merge.md)). Publication re-reads the merged tree, runs the release gate and promotes it. Publication control (hold, rollback, resume, quarantine) is available only to an operator on the local CLI. Dashed edges are opt-in.
+Dashed edges are opt-in. Git holds the approved pages, Agent Skills and data-access contracts. PostgreSQL holds operational state and a search index that can be rebuilt from Git. The [architecture guide](docs/architecture.md) covers the lifecycle and the release gate, and the [decision records](docs/adr/README.md) explain the choices.
 
-`make build` stamps the binary version from `git describe` (a tag such as `v0.1.0` when you are on that tag, otherwise the short commit). An unstamped `go build` without those ldflags reports `dev`. Pushing a `v*` tag on `main` runs the [release workflow](.github/workflows/release.yml). See the [release checklist](docs/release-checklist.md).
+Temporal runs one durable workflow per investigation, which can wait days for a reviewer:
 
-Git holds the approved OKF concepts, Agent Skills, and data-access pages. PostgreSQL holds operational state and a rebuildable search index. Neither a graph database nor a model reranker is used: relationships are explicit rows, and a ranking change needs a held-out gain first ([ADR 0002](docs/adr/0002-knowledge-storage.md), [ADR 0006](docs/adr/0006-retrieval-sections-and-vector.md)). The banking repository, `dipjyotimetia/distributed-systems`, is a read-only evidence source.
+![Temporal timeline of a completed InvestigateGapWorkflow: PrepareInvestigation, OpenInvestigation, the investigation-review signal, then CheckInvestigationReview](docs/assets/temporal-investigation.png)
 
-See the [architecture guide](docs/architecture.md) for the knowledge lifecycle, publication gates, and interactive Archify diagram.
+*Scenario A on a local Temporal server. The review took seconds here because the showcase simulates the merge.*
 
-## Local stack (API and worker)
-
-With Docker running, start the local stack and check the HTTP service.
+## Run the full stack
 
 ```bash
 make dev-up
 curl --fail --silent --show-error http://localhost:8080/healthz
 ```
 
-The stack starts `factoryd`, `factory-worker`, Temporal, and the databases, and a one-shot `factory-init` service creates the `banking-demo` workspace first (it is safe to re-run). Temporal UI is at <http://localhost:8088>. See the [local development runbook](docs/runbooks/local-development.md) to attach an MCP client and stop the stack.
+Compose starts `factoryd`, `factory-worker`, Temporal and the databases, and creates the `banking-demo` workspace. The Temporal UI is at <http://localhost:8088>, and `make dev-down` stops everything. Compose has no GitHub credentials, so this stack cannot publish knowledge; use the showcase to see the whole loop, or local mode to publish your own pages. The [local development runbook](docs/runbooks/local-development.md) has the details.
 
-Compose has no GitHub credentials, so it cannot publish knowledge and search returns no results with the warning `no-active-release` until something is published. To see the whole loop without GitHub, run `make demo` (or the [banking demo](#banking-demo) tests below); they use an in-memory forge.
+For a shared installation:
 
-### Database for tests
+1. Prepare PostgreSQL with the `vector` and `pg_trgm` extensions, and a Temporal server.
+2. Create a knowledge repository, install a GitHub App on it, and protect its default branch with a ruleset the App cannot bypass ([GitHub App runbook](docs/runbooks/github-app.md)).
+3. Install the Helm chart ([Kubernetes](docs/runbooks/install-kubernetes.md)). Its migration job creates the workspace. [Serverless platforms](docs/runbooks/install-serverless.md) can run `factoryd`.
+4. Queue the first release with `kfactory index --bootstrap`, inspect the result, then run `kfactory publication resume` ([publication runbook](docs/runbooks/publication.md)).
 
-Against a Postgres you already run (not Compose):
+## Development
 
-```bash
-make db-init
-export AKF_TEST_ADMIN_DSN="postgres:///akf?host=/var/run/postgresql&sslmode=disable"
-export AKF_TEST_APP_DSN="postgres://akf_app:akf@127.0.0.1:5432/akf?sslmode=disable"
-make test
-```
-
-`make db-init` creates the `akf` database when it is missing, then the `akf_app` and `akf_operator` roles. It respects `AKF_TEST_ADMIN_DSN`, `AKF_INSTALLER_DATABASE_URL`, `DATABASE_URL`, and standard `PG*` variables. With Compose, prefer `make demo-postgres` (roles come from `deployments/postgres-init`).
-
-### First search on a real installation
-
-Search returns only a published release, and every new workspace starts held. The path from nothing to an agent's first search:
-
-1. PostgreSQL with the `vector` and `pg_trgm` extensions, the `akf_app` runtime role and an installer role.
-2. Temporal, reachable from the factory.
-3. A GitHub knowledge repository, a GitHub App installed on it, and a default-branch ruleset the App cannot bypass ([GitHub App runbook](docs/runbooks/github-app.md)).
-4. Install the chart, or run the binaries, with the workspace id, the repository and the App credentials. The migration job runs `kfactory init` ([install on Kubernetes](docs/runbooks/install-kubernetes.md)).
-5. `kfactory index --bootstrap` queues a held bootstrap. The worker validates the default branch.
-6. An operator inspects the receipt and runs `kfactory publication resume` from a workstation ([publication runbook](docs/runbooks/publication.md)).
-7. An agent searches with its bearer token: `GET /v1/search?q=...`, or `knowledge_search` over MCP.
-
-For local builds and tests, the repository uses Go 1.27.5 in CI, PostgreSQL 17 to 19 with pgvector for integration tests (CI runs all three), and golangci-lint v2.15.0 for linting. After configuring the test database as described in the runbook, run `make test`. Use `make build` to build the three binaries into `bin/`, and `make site` to render the documentation site into `site/out`.
-
-## Banking demo
-
-With the test database configured, run the learning-cycle integration test.
+| Tool | Needed for |
+|---|---|
+| [Go](https://go.dev/dl/) 1.27.5 or later (`go.mod` requires Go 1.27) | `make demo`, `make build`, `make test` |
+| [Make](https://www.gnu.org/software/make/) | Every `make …` target in this repository |
+| [Docker](https://docs.docker.com/get-docker/) with Compose v2 | `make demo`, `make demo-postgres`, `make dev-up` |
+| [psql](https://www.postgresql.org/download/) (PostgreSQL client) | `make db-init` against a Postgres you already run |
+| [golangci-lint](https://golangci-lint.run/) v2.15.0 | `make lint` / `make check` |
+| Helm 3 | Chart changes only (`make helm-check`) |
 
 ```bash
-go test ./internal/demo -run '^TestBankingLearningCycle$' -count=1
+make build          # factoryd, factory-worker and kfactory into bin/
+scripts/check.sh    # what a pull request must pass, scoped to what changed
+make test           # every test; needs the test database
+make site           # render the documentation site into site/out
 ```
 
-Two agents report stale movement-event deduplication guidance, and the second report is linked as a duplicate. `InvestigateGapWorkflow` runs the bounded curator, which grounds its edit in a recorded Avro contract and proposes changing the key from `movementId` to `eventId`. The test simulates a human merge, confirms search sees the correction only after the publication service publishes it, checks targeted retrieval improvement with no critical regression, and then uses an operator rollback to restore the original revision. The test uses PostgreSQL and runs with recorded evidence, an in-memory publisher, and Temporal's test environment.
-
-### Banking showcase
-
-`make demo-v2` runs six synthetic scenarios (contract evolution, a mined test procedure, workflow behaviour, data access and drift, adversarial policy, publication recovery) through the public flows against PostgreSQL under the RLS application role, and writes `demo-out/demo-report.json` and a Markdown summary of what it measured. It needs no credential and no network. It is a synthetic fixture run, not a live LLM benchmark. From a fresh clone, `make demo` starts Compose Postgres and then runs it. See the [showcase runbook](docs/runbooks/banking-showcase.md), the [banking README](examples/banking/README.md) for the diagram and walkthrough, and the [release checklist](docs/release-checklist.md).
+[Local development](docs/runbooks/local-development.md) sets up the test database, with or without Docker. CI tests PostgreSQL 17, 18 and 19. Read [CONTRIBUTING](CONTRIBUTING.md) before opening a pull request; [AGENTS.md](AGENTS.md) has the rules for people and agents, and the [codebase map](docs/codebase-map.md) has one line per package.
 
 ## Documentation
 
-The [documentation index](docs/README.md) lists every guide and runbook by area. The same documentation is published as a reading site at <https://dipjyotimetia.github.io/agent-knowledge-factory/>.
+[![Home page of the documentation site, headed Agents retrieve approved knowledge, not draft pull requests](docs/assets/docs-site.png)](https://dipjyotimetia.github.io/agent-knowledge-factory/)
 
-- [Operator runbook](docs/runbooks/README.md) for install, day-2 ops, incidents, backup and release (links the topic runbooks).
-- [Codebase map](docs/codebase-map.md) for one line per package, and [AGENTS.md](AGENTS.md) for contributor and agent rules.
-- [Operations guide](docs/operations-guide.md) for environment variables, workspace setup, CLI commands, and HTTP endpoints.
-- [Install on Kubernetes](docs/runbooks/install-kubernetes.md) and [upgrade](docs/runbooks/upgrade.md) for the Helm chart in `deployments/helm/akf`; [serverless platforms](docs/runbooks/install-serverless.md) (Cloud Run, Fargate, Container Apps) for factoryd.
-- [Contributing](CONTRIBUTING.md), [security policy](SECURITY.md) and the [changelog](CHANGELOG.md).
-- [Bulk import runbook](docs/runbooks/bulk-import.md) to seed a knowledge checkout from existing Markdown, HTML, text, docx and PDF files as draft concepts (`kfactory import`), for review in one pull request.
-- [OpenAPI 3.1 spec](schemas/openapi.yaml) for every `/v1` route, its auth scheme, request and response shapes and the single error shape (`code`, `message`, `request_id`).
-- [Release notifications](docs/runbooks/release-notifications.md) (signed webhooks when a release publishes) and the [review SLA](docs/runbooks/review-sla.md) (escalation of a pull request waiting for review). Both are off unless configured.
-- [Security](docs/security.md) and the [GitHub App runbook](docs/runbooks/github-app.md) before configuring a live knowledge repository or credentials.
-- [Architecture decisions](docs/adr/README.md), and [evaluation](docs/evaluation.md) for design context and coverage.
-- [Banking showcase runbook](docs/runbooks/banking-showcase.md) and the [release checklist](docs/release-checklist.md).
+The [documentation site](https://dipjyotimetia.github.io/agent-knowledge-factory/) and the [documentation index](docs/README.md) hold the same pages.
+
+| To | Read |
+|---|---|
+| Learn the terms | [Glossary](docs/glossary.md) |
+| Install, operate and recover | [Operator runbook](docs/runbooks/README.md), [upgrade](docs/runbooks/upgrade.md) |
+| Look up a setting, command or endpoint | [Operations guide](docs/operations-guide.md), [OpenAPI 3.1 spec](schemas/openapi.yaml) |
+| Import existing Markdown, HTML, docx or PDF files | [Bulk import](docs/runbooks/bulk-import.md) |
+| Read evidence from GitHub, Notion, Slack or SharePoint | [Source connectors](docs/runbooks/sources.md) |
+| Get notified of releases and late reviews | [Release notifications](docs/runbooks/release-notifications.md), [review SLA](docs/runbooks/review-sla.md) |
+| Understand what the tests measure | [Evaluation](docs/evaluation.md) |
+| Cut a release | [Release checklist](docs/release-checklist.md) |
+| Report a vulnerability | [Security policy](SECURITY.md) |
 
 ## Credits
 

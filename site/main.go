@@ -96,6 +96,10 @@ var titles = map[string]string{
 var copied = []string{
 	"docs/diagrams/architecture.html",
 	"docs/assets/demo.gif",
+	"docs/assets/docs-site.png",
+	"docs/assets/learning-loop.gif",
+	"docs/assets/mcp-inspector.png",
+	"docs/assets/temporal-investigation.png",
 }
 
 type heading struct {
