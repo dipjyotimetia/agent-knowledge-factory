@@ -21,7 +21,8 @@ import (
 // started guides tell a newcomer to copy, examples/local, passes the real
 // release gate with its own configuration and golden cases. The recorded
 // contract files stand in for the sync that reads them from GitHub. It also
-// checks the guides' second step: an edit with no evidence is left out.
+// follows the onboarding guide's next step: an edit with no evidence is left
+// out, and undoing the edit clears it.
 func TestLocalStarterPublishes(t *testing.T) {
 	ctx := t.Context()
 	admin, app := testutil.OpenMigrated(t)
@@ -60,7 +61,7 @@ func TestLocalStarterPublishes(t *testing.T) {
 		t.Fatal(err)
 	}
 	if err = admin.WithWorkspace(ctx, ws, func(ctx context.Context, tx pgx.Tx) error {
-		// Stands in for the operator's resume.
+		// The rows an operator's resume and a source sync leave behind.
 		if _, err := tx.Exec(ctx, `UPDATE workspaces SET publication_hold=false WHERE id=$1`, ws); err != nil {
 			return err
 		}
@@ -108,7 +109,9 @@ func TestLocalStarterPublishes(t *testing.T) {
 
 	const page = "events/movement-fields.md"
 	path := filepath.Join(dir, "knowledge", page)
-	edited := mustRead(t, path) + "\nUngrounded claim: consumers retry for 90 seconds.\n"
+	original := mustRead(t, path)
+	// The sentence the guide appends with echo.
+	edited := original + "Consumers retry for 90 seconds.\n"
 	if err = os.WriteFile(path, []byte(edited), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -117,7 +120,14 @@ func TestLocalStarterPublishes(t *testing.T) {
 		t.Fatalf("an edit without evidence was not left out: %+v", second.Withheld)
 	}
 	item, err := knowledge.Get(ctx, ws, "kb://my-knowledge/events/movement-fields", "")
-	if err != nil || strings.Contains(item.Body, "Ungrounded claim") {
+	if err != nil || strings.Contains(item.Body, "90 seconds") {
 		t.Fatalf("agents read an edit without evidence: %v", err)
+	}
+
+	if err = os.WriteFile(path, []byte(original), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if third := publish("operator"); len(third.Withheld) != 0 || third.ActiveSHA == second.ActiveSHA {
+		t.Fatalf("undoing the edit did not clear it: %+v", third)
 	}
 }

@@ -106,7 +106,7 @@ rollback, resume, quarantine) is in the [rollback and recovery runbook](rollback
   ([withheld changes](publication.md#a-change-is-left-out-of-a-release-withheld)).
   The gap stays `awaiting-review`. To clean up, merge a pull request that
   reverts the merge commit on the default branch. Then decide the gap (reject it with
-  the gap approval endpoint, or start a new attempt with `kfactory curate start <gap-id>` if the knowledge is still wanted).
+  the gap decision endpoint, or start a new attempt with `kfactory curate start <gap-id>` if the knowledge is still wanted).
 - Curator budget reservations (`curator_budgets`) and PR requests are written
   before their external calls. An interrupted model call stays counted, and a
   retry takes a new reservation within the attempt's budget. The PR title and

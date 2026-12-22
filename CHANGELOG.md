@@ -240,6 +240,7 @@ Read **Changed** before upgrading a pre-release installation: several changes re
 
 ### Fixed
 
+- Local mode: undoing an edit can be published. The folder went back to an earlier revision name, and the release was refused with `history diverged`. A revision now names its parent too, as a Git commit does.
 - HTTP API: a gap's `report.workspace_id` was empty on reads, and a report's answer lacked `created_at` and `updated_at`. A cursor whose time or row id the database refuses answered 500 or 503; it is 400. An oversized decision body answered 400; it is 413. A hit without warnings or sources returned `null`; it returns `[]`.
 - The conflict scan failed on any release with a data-access contract page, so that workspace recorded no claim conflict.
 - `knowledge_context` reports the open conflict of an item it reached through a link (`conflicting`, `open-conflict:<uri>`). It said `ok` before.

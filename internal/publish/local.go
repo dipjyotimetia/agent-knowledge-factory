@@ -33,10 +33,13 @@ const LocalRepository = config.LocalKnowledgeRepo
 // approved knowledge, and an operator publishes it with kfactory. It opens no
 // pull request, so the curator does not run in local mode.
 //
-// A revision is the SHA-1 of the folder's content (paths and bytes). Each
-// revision the forge has seen is kept in StateDir, with the order it was seen
-// in, so the publication service can still read a published release's tree
-// after the folder changes, and rollback can tell ancestry.
+// A revision is the SHA-1 of the folder's content (paths and bytes) and of the
+// revision seen before it, as a Git commit names its tree and its parent. So
+// undoing an edit is a new revision after the edit, not a return to the old
+// one, which the publication service would refuse as diverged history. Each
+// revision is kept in StateDir, with the order it was seen in, so the service
+// can still read a published release's tree after the folder changes, and
+// rollback can tell ancestry.
 type Local struct {
 	Root     string
 	StateDir string
@@ -81,7 +84,15 @@ func LocalFromConfig(cfg config.Config) (*Local, error) {
 	return &Local{Root: root, StateDir: filepath.Join(root, ".akf-state"), Branch: cfg.Workspace.DefaultBranch, Limits: cfg.Forge}, nil
 }
 
-// DefaultHead reads the folder, records the revision and returns it.
+// localTree is one recorded revision: the folder's files and the revision
+// that was the head before it, empty for the first.
+type localTree struct {
+	Parent string            `json:"parent"`
+	Files  map[string]string `json:"files"`
+}
+
+// DefaultHead reads the folder and returns its revision. A folder that differs
+// from the last recorded revision is recorded as a new one.
 func (l *Local) DefaultHead(context.Context) (string, error) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
@@ -89,8 +100,23 @@ func (l *Local) DefaultHead(context.Context) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	sha := localRevision(files)
-	if err := l.record(sha, files); err != nil {
+	order, err := l.history()
+	if err != nil {
+		return "", err
+	}
+	next := localTree{Files: files}
+	if len(order) > 0 {
+		next.Parent = order[len(order)-1]
+		head, err := l.load(next.Parent)
+		if err != nil {
+			return "", err
+		}
+		if maps.Equal(head.Files, files) {
+			return next.Parent, nil
+		}
+	}
+	sha := localRevision(next)
+	if err := l.record(sha, next); err != nil {
 		return "", err
 	}
 	return sha, nil
@@ -98,26 +124,36 @@ func (l *Local) DefaultHead(context.Context) (string, error) {
 
 // Tree returns the files of a revision this forge has seen.
 func (l *Local) Tree(_ context.Context, sha string) (map[string]string, error) {
-	if !validSHA(sha) {
-		return nil, ErrUnsafeTree
-	}
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	raw, err := os.ReadFile(filepath.Join(l.StateDir, "trees", sha+".json")) // #nosec G304 -- sha is 40 hex characters, checked above
-	if errors.Is(err, fs.ErrNotExist) {
-		return nil, fmt.Errorf("revision %s: %w", sha, ErrLocalForge)
-	}
+	tree, err := l.load(sha)
 	if err != nil {
 		return nil, err
 	}
-	var files map[string]string
-	if err := json.Unmarshal(raw, &files); err != nil {
-		return nil, fmt.Errorf("revision %s: %w", sha, ErrUnsafeTree)
+	return tree.Files, nil
+}
+
+// load reads a recorded revision and checks that its content still has its
+// name.
+func (l *Local) load(sha string) (localTree, error) {
+	if !validSHA(sha) {
+		return localTree{}, ErrUnsafeTree
 	}
-	if localRevision(files) != sha {
-		return nil, fmt.Errorf("revision %s changed on disk: %w", sha, ErrUnsafeTree)
+	raw, err := os.ReadFile(filepath.Join(l.StateDir, "trees", sha+".json")) // #nosec G304 -- sha is 40 hex characters, checked above
+	if errors.Is(err, fs.ErrNotExist) {
+		return localTree{}, fmt.Errorf("revision %s: %w", sha, ErrLocalForge)
 	}
-	return files, nil
+	if err != nil {
+		return localTree{}, err
+	}
+	var tree localTree
+	if err := json.Unmarshal(raw, &tree); err != nil {
+		return localTree{}, fmt.Errorf("revision %s: %w", sha, ErrUnsafeTree)
+	}
+	if localRevision(tree) != sha {
+		return localTree{}, fmt.Errorf("revision %s changed on disk: %w", sha, ErrUnsafeTree)
+	}
+	return tree, nil
 }
 
 // IsAncestor reports whether ancestor was seen before (or is) descendant.
@@ -213,30 +249,29 @@ func (l *Local) read() (map[string]string, error) {
 	return files, nil
 }
 
-// localRevision names a tree by its content: SHA-1 over each path and body,
-// in path order, length-prefixed so no two trees share a name by
-// concatenation.
-func localRevision(files map[string]string) string {
+// localRevision names a revision by its parent and content: SHA-1 over the
+// parent, then each path and body in path order, length-prefixed so no two
+// trees share a name by concatenation.
+func localRevision(tree localTree) string {
 	h := sha1.New() // #nosec G401 -- see the import comment
-	for _, p := range slices.Sorted(maps.Keys(files)) {
-		_, _ = fmt.Fprintf(h, "%d:%s\x00%d:", len(p), p, len(files[p]))
-		_, _ = h.Write([]byte(files[p]))
+	_, _ = fmt.Fprintf(h, "parent:%s\x00", tree.Parent)
+	for _, p := range slices.Sorted(maps.Keys(tree.Files)) {
+		_, _ = fmt.Fprintf(h, "%d:%s\x00%d:", len(p), p, len(tree.Files[p]))
+		_, _ = h.Write([]byte(tree.Files[p]))
 	}
 	return hex.EncodeToString(h.Sum(nil))
 }
 
-// record stores a revision's tree and appends it to the history the first
-// time it is seen.
-func (l *Local) record(sha string, files map[string]string) error {
+// record stores a new revision's tree, then appends it to the history. A crash
+// between the two leaves a tree no history names, which the next call writes
+// again.
+func (l *Local) record(sha string, tree localTree) error {
 	dir := filepath.Join(l.StateDir, "trees")
 	if err := os.MkdirAll(dir, 0o750); err != nil {
 		return err
 	}
 	name := filepath.Join(dir, sha+".json")
-	if _, err := os.Stat(name); err == nil {
-		return nil
-	}
-	raw, err := json.Marshal(files)
+	raw, err := json.Marshal(tree)
 	if err != nil {
 		return err
 	}

@@ -87,14 +87,15 @@ and the ten questions those pages must answer (`cases.json`). Git ignores the
 folder.
 
 Set these in your shell. The passwords are the ones the local Docker database
-uses:
+uses. `AKF_DEV=1` relaxes checks for one developer's machine, so never set it in
+a shared environment:
 
 ```bash
 export AKF_CONFIG="$PWD/my-kb/config.yaml"
 export AKF_INSTALLER_DATABASE_URL='postgres://akf:akf@127.0.0.1:5432/akf?sslmode=disable'
 export AKF_DATABASE_URL='postgres://akf_app:akf@127.0.0.1:5432/akf?sslmode=disable'
 export AKF_OPERATOR_DATABASE_URL='postgres://akf_operator:akf@127.0.0.1:5432/akf?sslmode=disable'
-export AKF_DEV=1   # relaxed checks for one developer's machine; never in a shared environment
+export AKF_DEV=1
 ```
 
 There are three database URLs because there are three levels of trust: the
@@ -228,13 +229,14 @@ a GitHub App, Temporal and the worker. Do these in order:
    then [CONTRIBUTING](../CONTRIBUTING.md).
 2. Find your package in the [codebase map](codebase-map.md), and read the
    `CLAUDE.md` in its directory if it has one.
-3. Point the tests at the database from step 2:
+3. Point the tests at the database from step 2. The first package below needs no
+   database, the second needs one:
 
    ```bash
    export AKF_TEST_ADMIN_DSN='postgres://akf:akf@127.0.0.1:5432/akf?sslmode=disable'
    export AKF_TEST_APP_DSN='postgres://akf_app:akf@127.0.0.1:5432/akf?sslmode=disable'
-   go test -count=1 ./internal/knowledge/...      # needs no database
-   go test -count=1 ./internal/storage/postgres/  # needs one
+   go test -count=1 ./internal/knowledge/...
+   go test -count=1 ./internal/storage/postgres/
    ```
 
 4. Before a pull request, run `scripts/check.sh`. It checks what you changed
@@ -248,9 +250,10 @@ a GitHub App, Temporal and the worker. Do these in order:
 |---|---|
 | `make demo` says the port is in use | Another PostgreSQL has port 5432. Stop it, or use it as in [local development](runbooks/local-development.md#database-for-tests). |
 | The showcase refuses to start and names a variable | It will not run beside real credentials. Unset the variable for that command, for example `env -u GITHUB_TOKEN make demo`. |
-| `source distributed-systems failed: rate-limited`, then `rejected: source-revoked` | The source was not revoked: GitHub refused the read, and the gate rejects what it cannot check. GitHub allows 60 anonymous requests an hour from one address. Wait and run the same command again, or add `credential_ref: env:GITHUB_READONLY_TOKEN` to the source in `my-kb/config.yaml` and export a read-only token. |
-| `publication candidate rejected: claim-evidence` | A page cites no pinned `contract` or `policy` source. |
+| `source distributed-systems failed: rate-limited` or `partial: rate-limited`, then a rejection | GitHub refused the read, and the gate rejects what it cannot check, as `source-revoked` or `claim-evidence`. Your pages are not the problem. GitHub allows 60 anonymous requests an hour from one address. Wait and run the same command again, or add `credential_ref: env:GITHUB_READONLY_TOKEN` to the source in `my-kb/config.yaml` and export a read-only token. |
+| `publication candidate rejected: claim-evidence` | If a line above it says a source failed or is partial, fix that first. Otherwise a page cites no pinned `contract` or `policy` source. |
 | `publication candidate rejected: critical-retrieval` | The pages do not answer a question marked `critical` in `cases.json`. |
+| `publication candidate rejected: history diverged` | The database remembers a release that this folder does not, usually because `my-kb` was deleted and copied again. Set a new `workspace_id` in `my-kb/config.yaml` and repeat step 3. |
 | `resume` refuses the generation | Something changed since you looked. Run `publication status` and use the generation it prints. |
 | `search` prints `no results`, or the agent gets the warning `no-active-release` | Nothing is published yet. Finish step 3. |
 | The agent's MCP server exits with `the factory schema is not installed` | `kfactory init` has not run against that database. |
@@ -258,11 +261,15 @@ a GitHub App, Temporal and the worker. Do these in order:
 
 ## Clean up
 
-```bash
-make demo-down   # stops the database and keeps its data
-rm -rf my-kb
-```
+`make demo-down` stops the database and keeps its data, so you can pick up later
+where you left off.
 
-To delete the database's data as well, run
-`docker compose -f deployments/compose.yaml down --volumes`. That removes every
-local workspace, and the data of `make dev-up`.
+To start over, delete the folder and the database together. The database
+remembers what was published from the folder, and refuses a fresh copy under the
+same workspace. This removes every local workspace, and the data of
+`make dev-up`:
+
+```bash
+rm -rf my-kb
+docker compose -f deployments/compose.yaml down --volumes
+```
