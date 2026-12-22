@@ -63,6 +63,7 @@ var sources = []struct {
 }{
 	{"guides", "README.md"},
 	{"guides", "docs/README.md"},
+	{"guides", "docs/onboarding.md"},
 	{"guides", "docs/getting-started.md"},
 	{"guides", "docs/glossary.md"},
 	{"guides", "docs/architecture.md"},

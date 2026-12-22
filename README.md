@@ -4,7 +4,7 @@
 
 [![CI](https://github.com/dipjyotimetia/agent-knowledge-factory/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/dipjyotimetia/agent-knowledge-factory/actions/workflows/ci.yml) [![Security](https://github.com/dipjyotimetia/agent-knowledge-factory/actions/workflows/security.yml/badge.svg?branch=main)](https://github.com/dipjyotimetia/agent-knowledge-factory/actions/workflows/security.yml) [![License: Apache-2.0](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](LICENSE)
 
-[Getting started](docs/getting-started.md) · [Documentation site](https://dipjyotimetia.github.io/agent-knowledge-factory/) · [Architecture](docs/architecture.md) · [Security](docs/security.md)
+[Onboarding](docs/onboarding.md) · [Getting started](docs/getting-started.md) · [Documentation site](https://dipjyotimetia.github.io/agent-knowledge-factory/) · [Architecture](docs/architecture.md) · [Security](docs/security.md)
 
 ![Terminal recording of one learning cycle. An agent asks how to deduplicate movement events and the published release answers movementId. The factory files a gap and the curator opens a pull request that changes it to eventId, while agents still read the old release. After a merge, the same question answers eventId and the gap is verified.](docs/assets/learning-loop.gif)
 
@@ -51,8 +51,8 @@ make demo-v2
 
 Local mode publishes a folder of Markdown to an agent, with no GitHub App and no Temporal. [Getting started](docs/getting-started.md) has every command. In short:
 
-1. Run `make demo-postgres && make build`, then put `examples/local/config.yaml`, your pages and your golden questions in one folder.
-2. Cite a pinned contract or policy source from each stable page. The release gate refuses a page without one.
+1. Run `make demo-postgres && make build`, then copy the starter folder: `cp -r examples/local my-kb`.
+2. Replace its pages and golden questions with your own. Cite a pinned contract or policy source from each stable page: the release gate refuses a page without one.
 3. Run `kfactory init` and `kfactory index --bootstrap --run`, then resume the hold that every new workspace starts with, and index again.
 4. Point your agent's MCP client at `factoryd -mcp`:
 
@@ -175,6 +175,7 @@ The [documentation site](https://dipjyotimetia.github.io/agent-knowledge-factory
 
 | To | Read |
 |---|---|
+| Go from nothing to a working setup, then on by role | [Onboarding](docs/onboarding.md) |
 | Learn the terms | [Glossary](docs/glossary.md) |
 | Install, operate and recover | [Operator runbook](docs/runbooks/README.md), [upgrade](docs/runbooks/upgrade.md) |
 | Look up a setting, command or endpoint | [Operations guide](docs/operations-guide.md), [OpenAPI 3.1 spec](schemas/openapi.yaml) |

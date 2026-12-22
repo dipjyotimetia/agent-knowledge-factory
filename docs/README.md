@@ -1,6 +1,6 @@
 # Documentation
 
-New here? [Getting started](getting-started.md) publishes your own folder of Markdown with no GitHub App, and the [glossary](glossary.md) explains the terms.
+New here? [Onboarding](onboarding.md) takes you from nothing to a working setup and then on by role. [Getting started](getting-started.md) publishes your own folder of Markdown with no GitHub App, and the [glossary](glossary.md) explains the terms.
 
 Start with the [architecture guide](architecture.md) and [security](security.md).
 The [codebase map](codebase-map.md) gives one line per package.

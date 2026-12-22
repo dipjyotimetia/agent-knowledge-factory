@@ -1,5 +1,5 @@
-# Minimal local-mode configuration (docs/getting-started.md, ADR 0027).
-# Copy it next to your knowledge folder. Relative paths that do not exist in
+# Local-mode starter (docs/onboarding.md, docs/getting-started.md, ADR 0027).
+# Copy this whole folder. Relative paths that do not exist in
 # the working directory are read next to this file.
 workspace:
   workspace_id: my-knowledge
@@ -15,11 +15,11 @@ stdio:
 operator:
   actor_id: operator
 # The release gate's golden questions: at least 10 documentation-gap cases,
-# 3 of them critical. Start from examples/banking/tests/cases.json.
+# 3 of them critical. Replace these with questions about your own pages.
 curation:
   cases: cases.json
 # Every stable page must cite a pinned source classified contract or policy.
-# This one is the source the banking fixture pages cite. Replace it with the
+# This one is the source the starter pages cite. Replace it with the
 # repository that holds your own contracts or policies.
 sources:
   - id: distributed-systems
