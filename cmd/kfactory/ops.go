@@ -3,6 +3,7 @@ package main
 import (
 	"errors"
 	"fmt"
+	"io"
 
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/runtime"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/storage/postgres"
@@ -10,18 +11,24 @@ import (
 	"github.com/spf13/cobra"
 )
 
-func newRetain() *cobra.Command {
-	var configPath, workspace string
+func newRetain(g *globals) *cobra.Command {
+	var format string
 	cmd := &cobra.Command{
 		Use:   "retain",
 		Short: "Delete operational rows older than the workspace retention window",
+		Long: `Run one retention pass now: delete query logs, source snapshots and expired
+experience content older than the workspace's retention window. The worker does
+the same on a schedule. Audit rows are kept, and nothing is deleted while the
+workspace is under a legal hold.`,
+		Example: "  kfactory retain",
+		Args:    cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			cfg, id, err := loadOps(configPath, workspace)
+			ctx := cmd.Context()
+			cfg, id, err := g.open()
 			if err != nil {
 				return err
 			}
-			ctx := cmd.Context()
-			svc, _, err := openIndex(ctx, configPath, workspace)
+			svc, err := openIndex(ctx, cfg, id)
 			if err != nil {
 				return err
 			}
@@ -31,35 +38,42 @@ func newRetain() *cobra.Command {
 				return fmt.Errorf("enforce retention: %w", err)
 			}
 			hold, err := svc.DB.GetLegalHold(ctx, id)
+			suspended := false
 			switch {
 			case errors.Is(err, postgres.ErrNotFound), errors.Is(err, pgx.ErrNoRows):
 				// No workspace row means no hold to report.
 			case err != nil:
 				return fmt.Errorf("read legal hold: %w", err)
 			case hold.Active:
-				fmt.Fprintln(cmd.OutOrStdout(), "retention suspended: the workspace is under a legal hold")
-				return nil
+				suspended = true
 			}
-			fmt.Fprintln(cmd.OutOrStdout(), "retention applied")
-			return nil
+			return emit(cmd, format, map[string]any{"workspace": id, "applied": !suspended, "legal_hold": suspended}, func(w io.Writer) error {
+				if suspended {
+					_, err := fmt.Fprintln(w, "retention suspended: the workspace is under a legal hold")
+					return err
+				}
+				_, err := fmt.Fprintln(w, "retention applied")
+				return err
+			})
 		},
 	}
-	cmd.Flags().StringVar(&configPath, "config", "", "config file")
-	cmd.Flags().StringVar(&workspace, "workspace", "", "workspace id")
+	formatFlag(cmd, &format)
 	return cmd
 }
 
-func newExport() *cobra.Command {
-	var configPath, workspace string
+func newExport(g *globals) *cobra.Command {
+	var out string
 	cmd := &cobra.Command{
-		Use:   "export",
-		Short: "Write gap metadata to stdout. Snapshot bodies are omitted.",
+		Use:     "export",
+		Short:   "Write the workspace's gap metadata as JSON, without snapshot bodies",
+		Example: "  kfactory export --out gaps.json",
+		Args:    cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			_, id, err := loadOps(configPath, workspace)
+			cfg, id, err := g.open()
 			if err != nil {
 				return err
 			}
-			svc, _, err := openIndex(cmd.Context(), configPath, workspace)
+			svc, err := openIndex(cmd.Context(), cfg, id)
 			if err != nil {
 				return err
 			}
@@ -68,11 +82,9 @@ func newExport() *cobra.Command {
 			if err != nil {
 				return fmt.Errorf("export: %w", err)
 			}
-			_, err = cmd.OutOrStdout().Write(raw)
-			return err
+			return writeReport(cmd, out, raw)
 		},
 	}
-	cmd.Flags().StringVar(&configPath, "config", "", "config file")
-	cmd.Flags().StringVar(&workspace, "workspace", "", "workspace id")
+	fileFlag(cmd, &out, "out", "write to this file instead of standard output")
 	return cmd
 }

@@ -168,7 +168,7 @@ func Test35FReplayCommandNeedsTheOperatorAndExplicitLiveOptIn(t *testing.T) {
 // The markdown report names the limits and the exact command.
 func Test35AReplayCommandReportsAndIsRepeatable(t *testing.T) {
 	h := newReplayHarness(t, "operator:\n  actor_id: ops-alice\n")
-	args := []string{"replay", "--config", h.config, "--baseline", h.baseline, "--candidate", h.candidate, "--dataset", dataset, "--runner", "fixture", "--repetitions", "1", "--evaluation-id", "cli-1"}
+	args := []string{"replay", "--config", h.config, "--baseline", h.baseline, "--candidate", h.candidate, "--dataset", dataset, "--runner", "fixture", "--repetitions", "1", "--evaluation-id", "cli-1", "--format", "json"}
 	// The stale release against the reviewed one.
 	out, err := h.run(args...)
 	if err != nil {
@@ -219,7 +219,7 @@ func Test35AReplayCommandReportsAndIsRepeatable(t *testing.T) {
 		}
 	}
 	// An empty baseline is explicit and the report says what it compared against.
-	if out, err = h.run("replay", "--config", h.config, "--empty-baseline", "--candidate", h.candidate, "--dataset", dataset, "--evaluation-id", "cli-3"); err != nil || !strings.Contains(out, `"empty":true`) {
+	if out, err = h.run("replay", "--config", h.config, "--empty-baseline", "--candidate", h.candidate, "--dataset", dataset, "--evaluation-id", "cli-3", "--format", "json"); err != nil || !strings.Contains(out, `"empty":true`) {
 		t.Fatalf("%v %s", err, out)
 	}
 }
@@ -236,17 +236,17 @@ func Test35ELinkCommandRecordsAnExplicitLinkOnly(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	out, err := h.run("link", "--config", h.config, "--gap", gap, "--case", "exec-dedupe-key", "--dataset", dataset)
+	out, err := h.run("link", "--format", "json", "--config", h.config, "--gap", gap, "--case", "exec-dedupe-key", "--dataset", dataset)
 	if err != nil || !strings.Contains(out, `"created":true`) {
 		t.Fatalf("%v %s", err, out)
 	}
-	if out, err = h.run("link", "--config", h.config, "--gap", gap, "--case", "exec-dedupe-key", "--dataset", dataset); err != nil || !strings.Contains(out, `"created":false`) {
+	if out, err = h.run("link", "--format", "json", "--config", h.config, "--gap", gap, "--case", "exec-dedupe-key", "--dataset", dataset); err != nil || !strings.Contains(out, `"created":false`) {
 		t.Fatalf("a repeated link: %v %s", err, out)
 	}
-	if _, err = h.run("link", "--config", h.config, "--gap", gap, "--case", "no-such-case", "--dataset", dataset); err == nil || !strings.Contains(err.Error(), "no such case") {
+	if _, err = h.run("link", "--format", "json", "--config", h.config, "--gap", gap, "--case", "no-such-case", "--dataset", dataset); err == nil || !strings.Contains(err.Error(), "no such case") {
 		t.Fatalf("an unknown case: %v", err)
 	}
-	if _, err = h.run("link", "--config", h.config, "--gap", uuid.NewString(), "--case", "exec-dedupe-key", "--dataset", dataset); err == nil || !strings.Contains(err.Error(), "no such gap") {
+	if _, err = h.run("link", "--format", "json", "--config", h.config, "--gap", uuid.NewString(), "--case", "exec-dedupe-key", "--dataset", dataset); err == nil || !strings.Contains(err.Error(), "no such gap") {
 		t.Fatalf("an unknown gap: %v", err)
 	}
 	var actor string
@@ -273,17 +273,17 @@ func TestLinkRetrievalCommandValidatesCaseAgainstBenchmark(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	out, err := h.run("link", "--config", h.config, "--retrieval", "--gap", gap, "--case", "id-eventid")
+	out, err := h.run("link", "--format", "json", "--config", h.config, "--retrieval", "--gap", gap, "--case", "id-eventid")
 	if err != nil || !strings.Contains(out, `"created":true`) {
 		t.Fatalf("%v %s", err, out)
 	}
-	if out, err = h.run("link", "--config", h.config, "--retrieval", "--gap", gap, "--case", "id-eventid"); err != nil || !strings.Contains(out, `"created":false`) {
+	if out, err = h.run("link", "--format", "json", "--config", h.config, "--retrieval", "--gap", gap, "--case", "id-eventid"); err != nil || !strings.Contains(out, `"created":false`) {
 		t.Fatalf("a repeated link: %v %s", err, out)
 	}
-	if _, err = h.run("link", "--config", h.config, "--retrieval", "--gap", gap, "--case", "no-such-case"); err == nil || !strings.Contains(err.Error(), "not in the retrieval benchmark") {
+	if _, err = h.run("link", "--format", "json", "--config", h.config, "--retrieval", "--gap", gap, "--case", "no-such-case"); err == nil || !strings.Contains(err.Error(), "not in the retrieval benchmark") {
 		t.Fatalf("an unknown case: %v", err)
 	}
-	if _, err = h.run("link", "--config", h.config, "--retrieval", "--gap", uuid.NewString(), "--case", "id-eventid"); err == nil || !strings.Contains(err.Error(), "gap was not found") {
+	if _, err = h.run("link", "--format", "json", "--config", h.config, "--retrieval", "--gap", uuid.NewString(), "--case", "id-eventid"); err == nil || !strings.Contains(err.Error(), "gap was not found") {
 		t.Fatalf("an unknown gap: %v", err)
 	}
 	var n int
@@ -297,7 +297,7 @@ func TestLinkRetrievalCommandValidatesCaseAgainstBenchmark(t *testing.T) {
 // 35-G: show prints metadata only.
 func Test35GShowCommandPrintsMetadataOnly(t *testing.T) {
 	h := newReplayHarness(t, "operator:\n  actor_id: ops-alice\n")
-	out, err := h.run("replay", "--config", h.config, "--baseline", h.baseline, "--candidate", h.candidate, "--dataset", dataset, "--evaluation-id", "show-1")
+	out, err := h.run("replay", "--config", h.config, "--baseline", h.baseline, "--candidate", h.candidate, "--dataset", dataset, "--evaluation-id", "show-1", "--format", "json")
 	if err != nil {
 		t.Fatalf("%v %s", err, out)
 	}
@@ -309,7 +309,7 @@ func Test35GShowCommandPrintsMetadataOnly(t *testing.T) {
 	if err := json.Unmarshal([]byte(out), &made); err != nil {
 		t.Fatal(err)
 	}
-	shown, err := h.run("show", "--config", h.config, made.Receipt.ComparisonID)
+	shown, err := h.run("show", "--format", "json", "--config", h.config, made.Receipt.ComparisonID)
 	if err != nil || !strings.Contains(shown, made.Receipt.ComparisonID) {
 		t.Fatalf("%v %s", err, shown)
 	}
@@ -318,7 +318,7 @@ func Test35GShowCommandPrintsMetadataOnly(t *testing.T) {
 			t.Errorf("show printed %q", leak)
 		}
 	}
-	if _, err := h.run("show", "--config", h.config, uuid.NewString()); err == nil {
+	if _, err := h.run("show", "--format", "json", "--config", h.config, uuid.NewString()); err == nil {
 		t.Fatal("an unknown comparison was shown")
 	}
 }

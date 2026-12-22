@@ -14,6 +14,7 @@ The same pages are published as a typeset reading site on GitHub Pages: <https:/
 - [Security](security.md): trust boundaries, untrusted content, secrets and the gates that must not be weakened.
 - [Operator runbook](runbooks/README.md): entry point for install, day-2 ops, incident playbooks, backup, release and routine checks.
 - [Operations guide](operations-guide.md): environment variables, workspace configuration, CLI commands, HTTP endpoints and CI jobs.
+- [CLI reference](cli-reference.md): every `kfactory` command and flag, generated from the binary.
 - [Evaluation](evaluation.md): what the tests, benchmarks and the showcase measure.
 - [Release checklist](release-checklist.md): the gates a release tag must pass.
 - [Changelog](../CHANGELOG.md), [contributing](../CONTRIBUTING.md) and the [security policy](../SECURITY.md) for reporting a vulnerability.

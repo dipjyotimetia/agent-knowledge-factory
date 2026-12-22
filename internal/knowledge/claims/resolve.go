@@ -91,10 +91,10 @@ type Conflict struct {
 
 // Summary counts what a scan classified, by relation.
 type Summary struct {
-	Duplicates       int
-	VersionChanges   int
-	ScopedExceptions int
-	Conflicts        int
+	Duplicates       int `json:"duplicates"`
+	VersionChanges   int `json:"version_changes"`
+	ScopedExceptions int `json:"scoped_exceptions"`
+	Conflicts        int `json:"conflicts"`
 }
 
 // Detect groups claims by identity, classifies each pair and returns the

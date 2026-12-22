@@ -9,6 +9,7 @@ import (
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/config"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/sources"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/storage/postgres"
+	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 )
 
@@ -144,7 +145,7 @@ func TestGapEvidenceSelectsTrackedDocuments(t *testing.T) {
 		t.Fatal(err)
 	}
 	release := r.release(map[string][]string{"kb://synthetic/audit": {loc + "docs/cited.md"}})
-	gap := "33333333-3333-4333-8333-333333333333"
+	gap := uuid.NewString()
 	r.tx(func(ctx context.Context, tx pgx.Tx) error {
 		_, err := tx.Exec(ctx, `INSERT INTO gap_reports(id,workspace_id,agent_id,task_kind,category,summary,observed,expected,knowledge_refs,client_event_id,state,dedupe_signature,failure_signature)
 			VALUES($2::uuid,$1,'agent','test','stale-instruction','Settlement cutoff is wrong','it says ''noon'' | & !','the current cutoff',ARRAY['kb://synthetic/audit'],'e1','new','d1','f1')`, r.ws, gap)

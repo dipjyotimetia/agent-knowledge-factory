@@ -6,6 +6,7 @@ package main
 import (
 	"context"
 	"errors"
+	"flag"
 	"fmt"
 	"io"
 	"log/slog"
@@ -48,13 +49,34 @@ func main() {
 	}
 }
 
-// run runs the worker until ctx ends or the process is signalled. args is
-// empty or "--check", which only logs the version. getenv is the only way run
-// and what it calls read the environment, and stderr receives the log. run
-// reports its own error on stderr before it returns it. It returns instead of
-// exiting so its deferred closes (signal handler, telemetry flush, Temporal
-// client, database pool) run first.
+// run runs the worker until ctx ends or the process is signalled. The only
+// flags are -check, which logs the version, and -version; the configuration
+// file comes from AKF_CONFIG. getenv is the only way run and what it calls read
+// the environment, and stderr receives the log. run reports its own error on
+// stderr before it returns it. It returns instead of exiting so its deferred
+// closes (signal handler, telemetry flush, Temporal client, database pool) run
+// first.
 func run(ctx context.Context, args []string, getenv func(string) string, stderr io.Writer) error {
+	flags := flag.NewFlagSet("factory-worker", flag.ContinueOnError)
+	flags.SetOutput(stderr)
+	check := flags.Bool("check", false, "log the version and exit without dialing Temporal or the database")
+	version := flags.Bool("version", false, "print the version and exit")
+	if err := flags.Parse(args); err != nil {
+		if errors.Is(err, flag.ErrHelp) {
+			return nil
+		}
+		// The flag set has printed the error and the usage.
+		return err
+	}
+	if flags.NArg() > 0 {
+		err := fmt.Errorf("unexpected argument %q", flags.Arg(0))
+		fmt.Fprintln(stderr, "factory-worker:", err)
+		return err
+	}
+	if *version {
+		fmt.Println("factory-worker", buildinfo.Version)
+		return nil
+	}
 	logH, levelOK := logHandler(stderr, getenv("AKF_LOG_FORMAT"), getenv("AKF_LOG_LEVEL"))
 	log := slog.New(logH)
 	// Code that has no handler logger in scope (source sync, discovery
@@ -65,7 +87,7 @@ func run(ctx context.Context, args []string, getenv func(string) string, stderr 
 		log.Warn("AKF_LOG_LEVEL is not debug, info, warn or error; logging at info")
 	}
 	log.Info("factory-worker", "version", buildinfo.Version)
-	if len(args) > 0 && args[0] == "--check" {
+	if *check {
 		return nil
 	}
 	if err := work(ctx, log, getenv); err != nil {

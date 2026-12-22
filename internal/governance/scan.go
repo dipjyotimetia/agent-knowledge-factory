@@ -22,18 +22,18 @@ const MaxScanItems = 5000
 
 // ScanResult reports one Scan. It carries counts and identifiers, no text.
 type ScanResult struct {
-	ReleaseID string
-	Items     int
-	Truncated bool
-	Claims    int
-	Stats     claims.Stats
-	Summary   claims.Summary
+	ReleaseID string         `json:"release_id"`
+	Items     int            `json:"items"`
+	Truncated bool           `json:"truncated"`
+	Claims    int            `json:"claims"`
+	Stats     claims.Stats   `json:"stats"`
+	Summary   claims.Summary `json:"summary"`
 	// Opened counts conflicts seen for the first time or reopened.
-	Opened int
+	Opened int `json:"opened"`
 	// Seen is the number of conflicts present in this release.
-	Seen     int
-	Resolved int
-	Tasks    int
+	Seen     int `json:"seen"`
+	Resolved int `json:"resolved"`
+	Tasks    int `json:"tasks"`
 }
 
 type scanItem struct {

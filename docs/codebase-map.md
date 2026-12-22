@@ -33,7 +33,7 @@ remove a package, update this file. A `*` marks a directory with its own
 | Path | Role |
 |---|---|
 | `internal/workflows` * | The Temporal workflow and its activities: gap to investigation to PR. |
-| `internal/jobs` | The worker's batch jobs (curation drain, retention, source sync, discovery, re-embed) on a lease-fenced `scheduled_jobs` table (`kfactory jobs`). |
+| `internal/jobs` | The worker's batch jobs (curation drain, retention, source sync, discovery, re-embed) on a lease-fenced `scheduled_jobs` table (`kfactory jobs list`). |
 | `internal/investigation` | Durable investigation queue and operation leases. |
 | `internal/curator` * | Turns pinned evidence into a minimal, grounded knowledge edit, or abstains. |
 | `internal/model` | Optional chat-completions adapter. |

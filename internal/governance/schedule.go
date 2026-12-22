@@ -12,18 +12,18 @@ import (
 
 // ScheduleResult reports one Schedule. Counts only.
 type ScheduleResult struct {
-	ReleaseID string
-	Items     int
+	ReleaseID string `json:"release_id"`
+	Items     int    `json:"items"`
 	// Truncated is set when the release has more lifecycle items than one
 	// run reads. Tasks are then never closed as item-removed: an unread item
 	// is not a removed one.
-	Truncated   bool
-	TasksOpened int
-	TasksClosed int
-	ReviewDue   int
-	Overdue     int
-	Expired     int
-	EventsAdded int
+	Truncated   bool `json:"truncated"`
+	TasksOpened int  `json:"tasks_opened"`
+	TasksClosed int  `json:"tasks_closed"`
+	ReviewDue   int  `json:"review_due"`
+	Overdue     int  `json:"overdue"`
+	Expired     int  `json:"expired"`
+	EventsAdded int  `json:"events_added"`
 }
 
 // Schedule is the lifecycle scheduler. It reads the active release and the

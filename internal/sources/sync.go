@@ -53,19 +53,19 @@ const (
 
 // Result is what one source sync did. It carries counts and stable codes only.
 type Result struct {
-	SourceID string
+	SourceID string `json:"source_id"`
 	// Outcome is complete, partial, failed, skipped or revoked.
-	Outcome    string
-	Code       string
-	Flag       string
-	Pages      int
-	Changes    int
-	Snapshots  int
-	Rejected   int
-	Skipped    int
-	Tombstones int
-	Requests   int
-	Complete   bool
+	Outcome    string `json:"outcome"`
+	Code       string `json:"code"`
+	Flag       string `json:"flag"`
+	Pages      int    `json:"pages"`
+	Changes    int    `json:"changes"`
+	Snapshots  int    `json:"snapshots"`
+	Rejected   int    `json:"rejected"`
+	Skipped    int    `json:"skipped"`
+	Tombstones int    `json:"tombstones"`
+	Requests   int    `json:"requests"`
+	Complete   bool   `json:"complete"`
 }
 
 // Syncer pulls changes from the configured sources into the registry. One

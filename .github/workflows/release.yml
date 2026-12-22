@@ -90,6 +90,11 @@ jobs:
           CGO_ENABLED=0 go build -trimpath -ldflags "$flags" -o dist/factoryd ./cmd/factoryd
           CGO_ENABLED=0 go build -trimpath -ldflags "$flags" -o dist/factory-worker ./cmd/factory-worker
           CGO_ENABLED=0 go build -trimpath -ldflags "$flags" -o dist/kfactory ./cmd/kfactory
+          # The operator CLI also runs on operators' own machines.
+          for target in linux/arm64 darwin/amd64 darwin/arm64; do
+            CGO_ENABLED=0 GOOS="${target%/*}" GOARCH="${target#*/}" \
+              go build -trimpath -ldflags "$flags" -o "dist/kfactory-${target%/*}-${target#*/}" ./cmd/kfactory
+          done
           go version -m dist/factoryd > dist/factoryd.version
           go version -m dist/factory-worker > dist/factory-worker.version
           go version -m dist/kfactory > dist/kfactory.version
@@ -104,7 +109,7 @@ jobs:
       - name: checksums
         run: |
           cd dist
-          sha256sum factoryd factory-worker kfactory sbom.spdx.json > SHA256SUMS
+          sha256sum factoryd factory-worker kfactory kfactory-* sbom.spdx.json > SHA256SUMS
       - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
       - name: sign binaries
         run: |

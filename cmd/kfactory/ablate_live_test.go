@@ -223,7 +223,7 @@ func TestLiveAblationHarnessMatchesTheFixtureRun(t *testing.T) {
 	}
 	for _, s := range liveAblationSets() {
 		h := newLiveAblationHarness(t, "", s.overlays)
-		out, err := h.run("ablate", "--config", h.config, "--dataset", s.dataset, "--evaluation-id", "live-ablation-"+s.name)
+		out, err := h.run("ablate", "--config", h.config, "--dataset", s.dataset, "--evaluation-id", "live-ablation-"+s.name, "--format", "json")
 		if err != nil {
 			t.Fatalf("%s: %v %s", s.name, err, out)
 		}

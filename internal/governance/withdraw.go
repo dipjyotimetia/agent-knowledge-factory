@@ -20,10 +20,10 @@ type WithdrawRequest struct {
 
 // WithdrawResult holds no text.
 type WithdrawResult struct {
-	ID              string
-	NoChange        bool
-	InActiveRelease bool
-	GenerationAfter int64
+	ID              string `json:"id"`
+	NoChange        bool   `json:"no_change"`
+	InActiveRelease bool   `json:"in_active_release"`
+	GenerationAfter int64  `json:"generation_after"`
 }
 
 // Withdraw denies a URI in every read, release and historical revision until a

@@ -309,7 +309,7 @@ const (
 
 // Automatic re-investigation of a transient abstention is bounded: a gap gets
 // at most MaxAutoAttempts attempts from the drain, at least MinRetryDelay
-// apart. An operator can still enqueue one with kfactory curate --gap.
+// apart. An operator can still enqueue one with kfactory curate start.
 const (
 	MaxAutoAttempts = 3
 	MinRetryDelay   = time.Hour

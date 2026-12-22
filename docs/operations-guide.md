@@ -435,7 +435,7 @@ File: path in `AKF_CONFIG`. Sample: `examples/banking/config.yaml`.
 | `curation.model.allow_personal_data` | Send personal data to the model. Off masks it in prompts and the client refuses a prompt that still holds it. See [security](security.md#personal-data-and-provider-egress) | `false` |
 | `embeddings.allowed_hosts` | Hosts the embedding base URL may name. Same rules as the model list | empty (warning outside dev) |
 | `embeddings.allow_personal_data` | Send personal data to the embedding provider. Off sends the redacted view | `false` |
-| `curation.cases` | Required publication retrieval suite. `kfactory eval` uses it by default. Only `documentation-gap` cases are scored by the gate; the file needs at least 10 of them, 3 critical. See [Evaluation](evaluation.md#the-release-gate-suite) | empty |
+| `curation.cases` | Required publication retrieval suite. `kfactory eval retrieval` uses it by default. Only `documentation-gap` cases are scored by the gate; the file needs at least 10 of them, 3 critical. See [Evaluation](evaluation.md#the-release-gate-suite) | empty |
 | `curation.non_critical_regression_budget` | How many non-critical `curation.cases` may move from pass to fail in one release before the gate rejects it (`critical-retrieval`). A critical regression always rejects. Joins the dataset digest when above 0 | 0 |
 | `curation.retrieval_cases` | Optional labelled retrieval benchmark (section retrieval). The release gate scores the baseline and the candidate on it with one ranking configuration and rejects a held-out regression or any forbidden result. Joins the dataset digest. | empty |
 | `curation.max_investigations` | Workspace slots for running attempts. Attempts in review or parked do not take a slot. | 4 |
@@ -536,7 +536,7 @@ go run ./cmd/kfactory gaps report \
   --file schemas/examples/gap-report.json
 ```
 
-`kfactory curate --gap <gap-id>` returns the same pending attempt for an
+`kfactory curate start <gap-id>` returns the same pending attempt for an
 already queued or running investigation. The Temporal UI is at
 `http://127.0.0.1:8088`.
 
@@ -634,27 +634,33 @@ parked or stuck investigation.
 
 ### CLI
 
-Config and workspace flags are `--config` and `--workspace` on every command that needs them. An empty `--config` uses `AKF_CONFIG`. An empty `--workspace` uses `workspace.workspace_id`. `experience import`, `experience stats` and `traces import` take only `--config` and always use `workspace.workspace_id`.
+The [CLI reference](cli-reference.md) lists every command and flag; it is generated from the binary. These rules hold for all of them:
+
+- `--config` (`-c`) and `--workspace` (`-w`) are global flags. An empty `--config` uses `AKF_CONFIG`. An empty `--workspace` uses `workspace.workspace_id`. Operator actions (publication control, revoking or restoring a source, withdrawing knowledge, erasure, legal holds, and resolving or dismissing findings) act only on the configured workspace and refuse a different `--workspace`.
+- Output is text for people. `--format json` prints one JSON document for scripts, and reports take `--format markdown` (default) or `json`. Text layouts may change between releases; use JSON in scripts. Results go to stdout; errors, warnings and prompts go to stderr.
+- Exit codes: 0 success, 1 the command failed or refused, 2 a usage error (nothing ran), 130 interrupted.
+- An operator action asks for the workspace id on a terminal, and needs `--yes` (`-y`) without one.
+- `kfactory completion bash|zsh|fish|powershell` prints a shell completion script.
 
 | Command | Purpose |
 |---|---|
-| `kfactory version` | Print the version. |
+| `kfactory version` | Print the version, commit, Go version and platform. `kfactory --version` prints the version alone. |
 | `kfactory init --workspace <id>` | Migrate with the installer DSN and insert the workspace, or apply a changed display name and retention window to it. |
 | `kfactory validate <path>` | Validate an OKF bundle, the skills under it and any data-access contracts. |
 | `kfactory search <query> --type concept\|skill --limit 10` | Search the published index. |
 | `kfactory index --bootstrap` | Queue validation of the authoritative default-branch tree. `--run` syncs the sources and runs it in this process (local mode, which has no worker). |
-| `kfactory jobs` | List the worker's batch jobs, their interval, next run, last outcome and current lease. |
+| `kfactory jobs list` | List the worker's batch jobs, their interval, next run, last outcome and current lease. |
 | `kfactory gaps list` | List gaps. |
 | `kfactory gaps show <id>` | One gap and linked submissions. |
 | `kfactory gaps triage <id> --reason <text>` | Move a `new` gap to `triaged`. |
 | `kfactory gaps report --file <json> --agent cli` | Store a report and enqueue its canonical attempt. |
-| `kfactory curate --gap <id>` | Enqueue an investigation or return its current attempt ID. For a gap blocked by a `pending-pr-*` attempt it reopens that attempt's open step. `--resume <attempt-id>` resumes a parked attempt instead. See [Investigation recovery](runbooks/investigation-recovery.md). |
-| `kfactory eval --cases <file>` | Score cases against the published index. Defaults to `curation.cases`. |
-| `kfactory eval replay --baseline <release> --candidate <candidate-id\|release> --dataset <file> --runner fixture\|model --repetitions <n>` | execution replay operator replay. Replays the dataset against a pinned baseline and a candidate or release, records the trials and a receipt, and prints the report (`--format json\|markdown`, `--out`). `--empty-baseline` compares against no knowledge. `--evaluation-id` makes it idempotent and resumable. `--runner model` is live and needs `--live`, `--repetitions` and `--pass-threshold`. Needs `operator.actor_id`. See [Execution replay](runbooks/execution-replay.md). |
+| `kfactory curate start <id>` | Enqueue an investigation or return its current attempt ID. For a gap blocked by a `pending-pr-*` attempt it reopens that attempt's open step. `kfactory curate resume <attempt-id>` resumes a parked attempt instead. See [Investigation recovery](runbooks/investigation-recovery.md). |
+| `kfactory eval retrieval --cases <file>` | Score cases against the published index. Defaults to `curation.cases`. Exits 1 when a critical case fails. |
+| `kfactory eval replay --baseline <release> --candidate <candidate-id\|release> --dataset <file> --runner fixture\|model --repetitions <n>` | Operator replay. Replays the dataset against a pinned baseline and a candidate or release, records the trials and a receipt, and prints the report (`--format markdown\|json`, `--out`). `--empty-baseline` compares against no knowledge. `--evaluation-id` makes it idempotent and resumable. `--runner model` is live and needs `--live`, `--repetitions` and `--pass-threshold`. Needs `operator.actor_id`. See [Execution replay](runbooks/execution-replay.md). |
 | `kfactory eval link --gap <id> --case <case-id> --dataset <file>` | Record the explicit link that lets an execution case prove a gap. Immutable, audited, operator only. |
 | `kfactory eval show <comparison-id>` | Receipt and summary of a recorded comparison. Metadata only. |
-| `kfactory metrics learning --from <time> --to <time> [--task-kind <kind>] [--release <sha>] [--breakdown task_kind\|release] --format json\|markdown` | learning metrics learning effectiveness report for the window `[from,to)` in UTC, at most 90 days, default the last 30. Needs `operator.actor_id`. Audited. Prints nothing and fails if the database cannot answer. See [Learning metrics](runbooks/learning-metrics.md). |
-| `kfactory experience import --format native\|otel-json --file <path>` | Operator import of experience events under the configured operator and run owners. Prints counts and reason codes. |
+| `kfactory metrics learning --from <time> --to <time> [--task-kind <kind>] [--release <sha>] [--breakdown task_kind\|release] --format markdown\|json` | Learning effectiveness report for the window `[from,to)` in UTC, at most 90 days, default the last 30. Needs `operator.actor_id`. Audited. Prints nothing and fails if the database cannot answer. See [Learning metrics](runbooks/learning-metrics.md). |
+| `kfactory experience import --input-format native\|otel-json --file <path>` | Operator import of experience events under the configured operator and run owners. Prints counts and reason codes. |
 | `kfactory experience stats` | Event, run, outcome-coverage and receipt counters for the workspace. |
 | `kfactory learning list [--status eligible] [--kind <kind>] [--cursor <c>] [--limit 100]` | Candidate metadata, 100 per page. `--status eligible` is the quota backlog. |
 | `kfactory learning show <id>` | One candidate and its evidencing event IDs. |
@@ -662,7 +668,7 @@ Config and workspace flags are `--config` and `--workspace` on every command tha
 | `kfactory learning scan` | Run one bounded scan now. Records candidates, creates no gap. Needs `learning.discovery_enabled`. |
 | `kfactory learning dismiss <id> --reason <code> [--note <text>] --yes` | Operator dismissal of an observed or eligible candidate. Uses `operator.actor_id` and the operator database role. Audited. |
 | `kfactory learning resolve <id> --reason <code> --yes` | Operator resolution of the counterexamples that block a `procedure-opportunity` candidate, then a re-evaluation. They stay on record as resolved. Audited by the database trigger and the candidate state. |
-| `kfactory sources sync [--source <id>] [--force]` | Reconcile the source registry and sync one or every configured source now. Prints counts and codes. Credentials come from the environment. |
+| `kfactory sources sync [--source <id>] [--force]` | Reconcile the source registry and sync one or every configured source now. Prints counts and codes. Exits 1 when a source fails. Credentials come from the environment. |
 | `kfactory sources status` | Per source: access state and expiry, lag, last error code, failures, scans, full rescans, tombstones, rejected changes and revocations. Metadata only. |
 | `kfactory sources list` | Registered sources: id, provider, mode, classification, shareable, allowed. |
 | `kfactory sources revoke --source <id> [--location <loc>] --reason <code> --yes` | Operator withdrawal of a source or one object, with purge. Uses `operator.actor_id` and the operator database role. Audited. See [Source connectors](runbooks/sources.md). |
@@ -686,8 +692,8 @@ Config and workspace flags are `--config` and `--workspace` on every command tha
 | `kfactory publication quarantine --sha <sha> --reason <code> --expected-generation <n> --yes` | Persistently deny a commit and its invalid content. If it affects the active release, move atomically to a safe release or disable retrieval. |
 | `kfactory knowledge scan` | Extract claims from the active release, record conflicts, run the review scheduler. Idempotent. |
 | `kfactory knowledge lifecycle [--after <uri>] [--limit n]` | Lifecycle state per item (served, withdrawn, source-withdrawn, expired, not-yet-valid, narrow-scope, review-overdue) and low-cardinality counts. Metadata only. |
-| `kfactory knowledge conflicts [--status open\|acknowledged\|resolved]`, `conflicts acknowledge <id> --yes` | List conflicts (entity, predicate, resolution, reason, owners). Acknowledging is an operator action and resolves nothing. |
-| `kfactory knowledge review-due`, `review-due acknowledge <id> --yes` | Open review tasks. A task closes only when a release shows the review. |
+| `kfactory knowledge conflicts list [--status open\|acknowledged\|resolved]`, `conflicts acknowledge <id> --yes` | List conflicts (entity, predicate, resolution, reason, owners). Acknowledging is an operator action and resolves nothing. |
+| `kfactory knowledge reviews list`, `reviews acknowledge <id> --yes` | Open review tasks. A task closes only when a release shows the review. |
 | `kfactory knowledge withdraw --uri <kb://...> --reason <code> --yes` | Operator action. Deny the item everywhere until a reviewed release changes its text. |
 | `kfactory publication clear-quarantine --sha <sha> --reason <code> --expected-generation <n> --yes` | Revalidate the quarantined commit with the quarantine suspended, then clear it. Does not publish or resume. |
 
@@ -910,7 +916,7 @@ Release runs on tags `v*`. A `verify` job first requires the tag to be an ancest
 cosign sign-blob --yes --bundle dist/factoryd.bundle dist/factoryd
 ```
 
-The same form is used for `factory-worker` and `kfactory`. The job also writes `dist/sbom.spdx.json` (SPDX) and `dist/SHA256SUMS`, and signs the checksums the same way. The job has `id-token: write` for keyless signing. The same job builds `deployments/Dockerfile` for linux/amd64 and linux/arm64, pushes `ghcr.io/<repository>:<tag>` with provenance and an SBOM, and signs the image digest with `cosign sign`. It then packages the chart with version `<tag without v>` and appVersion `<tag>` and pushes it to `oci://ghcr.io/<owner>/charts/akf`, then signs the pushed chart digest with `cosign sign`. Files upload as the `factory-binaries` artifact. A last job, `github-release`, the only one with `contents: write`, attaches them (binaries for linux/amd64, `.bundle` files, `.version` files, checksums, SBOM and the chart archive) to a GitHub Release for the tag. A tag with a `-` is marked a pre-release.
+The same form is used for `factory-worker` and `kfactory`. The operator CLI is also built for linux/arm64, darwin/amd64 and darwin/arm64 as `kfactory-<os>-<arch>`, covered by the signed checksums. The job also writes `dist/sbom.spdx.json` (SPDX) and `dist/SHA256SUMS`, and signs the checksums the same way. The job has `id-token: write` for keyless signing. The same job builds `deployments/Dockerfile` for linux/amd64 and linux/arm64, pushes `ghcr.io/<repository>:<tag>` with provenance and an SBOM, and signs the image digest with `cosign sign`. It then packages the chart with version `<tag without v>` and appVersion `<tag>` and pushes it to `oci://ghcr.io/<owner>/charts/akf`, then signs the pushed chart digest with `cosign sign`. Files upload as the `factory-binaries` artifact. A last job, `github-release`, the only one with `contents: write`, attaches them (binaries for linux/amd64, `kfactory` also for linux/arm64 and macOS, `.bundle` files, `.version` files, checksums, SBOM and the chart archive) to a GitHub Release for the tag. A tag with a `-` is marked a pre-release.
 
 ## 11. Security checklist
 
@@ -944,7 +950,7 @@ These are settings outside this repository that the code checks or depends on. D
 
 | Symptom | What it means |
 |---|---|
-| `kfactory curate` requests `AKF_DATABASE_URL` | Configure the workspace app database connection. |
+| `kfactory` says a database connection is not configured | Configure the workspace app database connection. |
 | Worker logs that Temporal is unset | Set `TEMPORAL_ADDRESS` and restart the worker. |
 | Webhook 401 | Check the webhook secret and signature. |
 | Webhook 403 | Check the repository and installation identity. |

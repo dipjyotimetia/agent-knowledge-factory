@@ -8,6 +8,10 @@ Read **Changed** before upgrading a pre-release installation: several changes re
 
 ### Added
 
+- `kfactory`: `--format json` on every command that prints a result, short flags `-c`, `-w` and `-y`, examples in every help page, `--version`, shell completion of flag values, and a generated [CLI reference](docs/cli-reference.md). Exit codes are 0 success, 1 failure or refusal, 2 usage error, 130 interrupted.
+- `kfactory gaps report --file -` reads the report from standard input.
+- Release binaries of `kfactory` for linux/arm64, darwin/amd64 and darwin/arm64.
+- `factoryd -version` and `factory-worker -version`.
 - `make demo-graph` and the graph correctness evaluation: a demo bundle (`examples/banking/graph-knowledge`) with every edge and 13 contexts labelled, and five execution cases (`examples/banking/tests/execution-graph-cases.json`).
 - Tracked sources supply evidence ([ADR 0030](docs/adr/0030-stored-evidence-and-withheld-changes.md)): an investigation also reads up to ten stored documents of the tracked sources that the gap is about.
 - `kfactory publication status` lists the merged files a release leaves out. Metric `akf_publication_withheld_files`, alert `AKFPublicationWithheld`, audit event `publication-withheld`, and `withheld` in the release notification.
@@ -26,7 +30,7 @@ Read **Changed** before upgrading a pre-release installation: several changes re
 - Search, context and list answer with the warning `no-active-release` before the first release; `sdk/go/akf` exposes `ListResponse.Warnings`.
 
 - Local mode: `workspace.knowledge_dir` (or `AKF_KNOWLEDGE_DIR`) publishes a folder of Markdown with no GitHub App, no pull requests and no worker. `kfactory index --bootstrap --run` validates it in-process; the release gate, evidence rules and hold are unchanged. See [getting started](docs/getting-started.md) and [ADR 0027](docs/adr/0027-simpler-runtime-for-v0.1.md).
-- `kfactory jobs` lists the worker's batch jobs, their interval, next run, last outcome and current lease.
+- `kfactory jobs list` lists the worker's batch jobs, their interval, next run, last outcome and current lease.
 - [Getting started](docs/getting-started.md), a [glossary](docs/glossary.md) and a [code of conduct](CODE_OF_CONDUCT.md).
 - `kfactory explain QUERY --target URI` says why one item does or does not come back for a query (`returned`, `below-limit`, `not-eligible`, `not-in-pool`, `not-visible`), with the section coverage, matched terms, vector rank and cosine, and the items just above it. Read-only; it records nothing in the query log. See [retrieval](docs/runbooks/retrieval.md).
 - `x-akf-aliases` frontmatter (at most 16, 80 characters each): other names for a concept, indexed with the title's weight and matched as a name. Invalid aliases fail the release gate.
@@ -80,6 +84,17 @@ Read **Changed** before upgrading a pre-release installation: several changes re
 
 ### Changed
 
+- `kfactory` commands and output. Nothing accepts the old spelling:
+  - `curate --gap ID` is `curate start ID`, and `curate --resume ID` is `curate resume ID`.
+  - `eval` is `eval retrieval`, and it exits 1 when a critical case fails. `sources sync` exits 1 when a source fails. `jobs` is `jobs list`. `knowledge conflicts` is `knowledge conflicts list`. `knowledge review-due` is `knowledge reviews list`, with `reviews acknowledge ID`.
+  - `experience import --format` is `--input-format`; `--format` is the output format everywhere.
+  - Text is the default output. Commands that printed JSON need `--format json`; `eval replay`, `eval ablate` and `metrics learning` default to Markdown. JSON keys are snake_case throughout (`sources sync`, `sources revoke`, `knowledge scan`, `knowledge withdraw` and `learning scan` printed Go field names).
+  - An unknown subcommand, a bad flag value or a missing flag is refused with exit code 2 before anything is read. An unknown subcommand used to print the help and exit 0.
+  - `gaps report` refuses unknown fields in the report file.
+  - `experience` and `traces` commands honour `--workspace` like the others: it must match the config.
+  - `erasure erase` refuses more than one target.
+  - Control characters in text from agents and sources are escaped in text output.
+- `factoryd` and `factory-worker` refuse arguments they do not know. The worker used to start and ignore them, `--help` included.
 - `RankingVersion` is `kf34-sections-v3`: context assembly follows skill and data-access links more precisely, below. Receipts bound to the earlier version no longer apply.
 - `kfactory validate` and the release gate refuse a skill whose reference link (`[a][b]`, `[b]: ../../x.md`) or `<../../x.md>` target escapes the skill directory. Only plain inline links were checked before.
 - The release gate reads evidence from the source versions that sync and investigations stored, and contacts no provider ([ADR 0030](docs/adr/0030-stored-evidence-and-withheld-changes.md)). Moving a pin no longer invalidates pages that cite the old commit. A source has to be synced before a page that cites it can be released; `kfactory index --run` syncs first.

@@ -88,9 +88,9 @@ type Item struct {
 
 // Stats counts what extraction skipped. Counts only, never values.
 type Stats struct {
-	Unscoped       int
-	RejectedSecret int
-	RejectedModel  int
+	Unscoped       int `json:"unscoped"`
+	RejectedSecret int `json:"rejected_secret"`
+	RejectedModel  int `json:"rejected_model"`
 }
 
 // Proposal is a claim tuple a model proposes for an item.

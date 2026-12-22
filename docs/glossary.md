@@ -27,7 +27,7 @@ explains how they fit together.
 | Investigation, attempt | One run of `InvestigateGapWorkflow` for a gap: gather evidence, propose a change, wait for review. Attempts are rows in PostgreSQL; Temporal runs them. |
 | Curator | The bounded component that turns evidence into a proposed edit and opens a pull request. It can never merge a skill or, by default, anything. |
 | Proposal | The curator's change, mapped to its pull request and base revision. An open pull request is never published knowledge. |
-| Batch job | A periodic worker task (curation drain, retention, source sync, discovery, re-embed) run from the lease-fenced `scheduled_jobs` table (`kfactory jobs`). |
+| Batch job | A periodic worker task (curation drain, retention, source sync, discovery, re-embed) run from the lease-fenced `scheduled_jobs` table (`kfactory jobs list`). |
 | Experience | Agent run events imported for learning discovery. Observations, never evidence. |
 | Learning candidate | A repeated failure pattern found in experience. When it crosses its threshold it becomes a gap; it cannot publish anything. |
 | Feedback | An agent's or person's observation about a published item. Never evidence. |

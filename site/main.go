@@ -69,6 +69,7 @@ var sources = []struct {
 	{"guides", "docs/security.md"},
 	{"guides", "docs/codebase-map.md"},
 	{"guides", "docs/operations-guide.md"},
+	{"guides", "docs/cli-reference.md"},
 	{"guides", "docs/evaluation.md"},
 	{"guides", "docs/release-checklist.md"},
 	{"runbooks", "docs/runbooks/*.md"},

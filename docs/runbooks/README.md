@@ -57,7 +57,7 @@ Task queue: `<TEMPORAL_TASK_QUEUE or knowledge-curator>-<workspace_id>`.
 
 The batch jobs (curation drain, retention, source sync, learning discovery,
 re-embedding) are not Temporal workflows: the worker runs them from the
-`scheduled_jobs` table under a lease. `kfactory jobs` lists them.
+`scheduled_jobs` table under a lease. `kfactory jobs list` lists them.
 
 Model and HTTP I/O run only in activities or in the lease-fenced job loop. See [temporal](temporal.md) and [investigation recovery](investigation-recovery.md).
 
@@ -185,7 +185,7 @@ High-signal series (not exhaustive):
 1. Confirm worker ready and pollers: `temporal task-queue describe --task-queue knowledge-curator-<ws>`.
 2. List failures: `temporal workflow list --query "WorkflowId STARTS_WITH 'curate-<ws>-' AND ExecutionStatus='Failed'"`.
 3. Inspect one: `temporal workflow show --workflow-id curate-<ws>-<gap>-<attempt>`.
-4. Fix the cause; retry via factory: `kfactory curate --resume <attempt-id>` or `kfactory curate --gap <gap-id>` (do not hand-send signals).
+4. Fix the cause; retry via factory: `kfactory curate resume <attempt-id>` or `kfactory curate start <gap-id>` (do not hand-send signals).
 5. `temporal workflow terminate` is safe but blunt; reconciliation ends the attempt as transient. **Never** reset history to an earlier event.
 
 Detail: [temporal](temporal.md), [investigation-recovery](investigation-recovery.md).
@@ -241,7 +241,7 @@ Restore path if a non-additive migration broke the previous binary: [upgrade §R
 |---|---|
 | factoryd | Search, intake, merge-driven publication keep working; reviewer reject needs Temporal |
 | factory-worker | Not ready for Temporal work; publication starts independently after Postgres, forge and source registry checks. See `/readyz/publication`. |
-| `kfactory curate` | Dial fails |
+| `kfactory curate resume` | Dial fails |
 
 Fix address / TLS / namespace / network policy (port 7233). Do not restart workers to clear an outage. After recovery, workflows resume; queued attempts dispatch from Postgres. Lost Temporal DB: point at a fresh namespace; attempts redispatched ([temporal](temporal.md), [backup-restore](backup-restore.md)).
 
@@ -267,7 +267,7 @@ Fix address / TLS / namespace / network policy (port 7233). Do not restart worke
 2. Gate / validation receipts: OKF, skills, data-access, evaluation suite ([publication](publication.md)).
 3. GitHub App: permissions, installation, ruleset still blocking App bypass (`AKFBranchRulesetUnprotected`), webhook secret ([github-app](github-app.md)).
 4. Stale base (`stale-base`): wait for next release or fix publication lag.
-5. Parked / aged reviews: [investigation-recovery](investigation-recovery.md); resume with `kfactory curate --resume`.
+5. Parked / aged reviews: [investigation-recovery](investigation-recovery.md); resume with `kfactory curate resume`.
 
 The factory never merges skills. Non-skill auto-merge only if explicitly enabled; `AKF_AUTO_MERGE_KILL=1` stops it.
 
