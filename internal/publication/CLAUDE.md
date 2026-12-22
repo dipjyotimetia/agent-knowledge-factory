@@ -17,6 +17,11 @@ quarantine and clearing (`control*.go`, `quarantine.go`).
   a rollback (`pruned`) or replay target; do not serve or switch to one.
 - An open pull request is never published knowledge. Publication starts from
   the default-branch head.
+- Evidence comes from stored source versions (`Service.Sources`); nothing here
+  contacts a provider. A merged file without valid evidence is withheld
+  (`withhold.go`, ADR 0030): what is served instead must be the text of a Git
+  commit, and the quarantine gate reads both the raw Git tree and the served tree. Do not extend
+  withholding to another gate, and do not serve a withheld file.
 - Control actions are written to the append-only audit log (`internal/audit`).
 
 Test: `go test -count=1 ./internal/publication/` (needs PostgreSQL with the

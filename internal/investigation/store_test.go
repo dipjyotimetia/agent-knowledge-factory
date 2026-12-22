@@ -78,7 +78,7 @@ func Test23InterleavedEvidenceAndExpiredLease(t *testing.T) {
 			}
 			leased := store.Fence(ctx, lease)
 			ev := curator.Evidence{ID: "document", Location: "github://fixture/source/" + in.GapID, Revision: "pin", Digest: in.GapID, Classification: "contract", Content: in.GapID}
-			rows, err := store.Evidence(leased, in, func(context.Context, SourceCheck) ([]curator.Evidence, []Skip, error) {
+			rows, err := store.Evidence(leased, in, func(context.Context, Input, SourceCheck) ([]curator.Evidence, []Skip, error) {
 				entered <- struct{}{}
 				<-release
 				return []curator.Evidence{ev}, nil, nil
@@ -87,7 +87,7 @@ func Test23InterleavedEvidenceAndExpiredLease(t *testing.T) {
 				errs[i] = errors.New("wrong attempt evidence")
 				return
 			}
-			rows, err = store.Evidence(leased, in, func(context.Context, SourceCheck) ([]curator.Evidence, []Skip, error) {
+			rows, err = store.Evidence(leased, in, func(context.Context, Input, SourceCheck) ([]curator.Evidence, []Skip, error) {
 				return nil, nil, errors.New("refetched")
 			})
 			if err != nil || len(rows) != 1 || rows[0] != ev {

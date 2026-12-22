@@ -458,19 +458,17 @@ func (c *Connector) PinnedRequests() int { return 1 + len(c.cfg.Paths) }
 
 // FetchPinned reads each configured path at the pin, for an investigation
 // of a pinned source. Every request, including the repository visibility
-// check, retries and redirects, reserves the budget first. The evidence id is
-// location@revision.
+// check, retries and redirects, reserves the budget first. It returns the same
+// sanitised bytes and digest as a sync of the same version, so the two agree
+// on the stored version.
 func (c *Connector) FetchPinned(ctx context.Context) ([]akfsource.Pinned, error) {
 	out := make([]akfsource.Pinned, 0, len(c.cfg.Paths))
 	for _, path := range c.cfg.Paths {
-		snap, err := c.a.Fetch(ctx, path, c.cfg.PinSHA, "")
+		snap, err := c.Fetch(ctx, ingestion.ImmutableSourceRef{SourceID: c.cfg.SourceID, Location: c.a.location(path), Version: c.cfg.PinSHA})
 		if err != nil {
 			return nil, fmt.Errorf("fetch %s: %w", path, err)
 		}
-		out = append(out, akfsource.Pinned{
-			ID: snap.Location + "@" + snap.Revision, Location: snap.Location, Version: snap.Revision,
-			Digest: snap.Digest, Classification: snap.Classification, Content: snap.Content,
-		})
+		out = append(out, akfsource.Pinned{Location: snap.Location, Version: snap.Version, Digest: snap.Digest, Content: snap.Content})
 	}
 	return out, nil
 }

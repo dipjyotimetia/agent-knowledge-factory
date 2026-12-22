@@ -398,17 +398,10 @@ func Test29CSubmissionIdentityAndReleaseAreServerDecided(t *testing.T) {
 	if got := r.text(`SELECT actor_id||'/'||actor_role||'/'||channel FROM feedback WHERE id::text=$1`, ack.ID); got != "agent-a/agent/mcp" {
 		t.Fatalf("stored identity = %s", got)
 	}
-	// A principal with no stable actor is stored as unknown, never as another actor.
-	anon, err := r.store.Submit(ctx, feedback.Submission{WorkspaceID: r.ws, Principal: auth.Principal{WorkspaceID: r.ws, Role: auth.RoleAgent}, Channel: feedback.ChannelMCP,
-		KnowledgeURI: "kb://fixture/a", Revision: release, Observation: durable + " Anonymous."})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if got := r.text(`SELECT actor_id FROM feedback WHERE id::text=$1`, anon.ID); got != "unknown" {
-		t.Fatalf("actor = %s", got)
-	}
-	if _, err := r.store.Acknowledge(ctx, r.ws, "unknown", anon.ID); !errors.Is(err, feedback.ErrNotFound) {
-		t.Fatalf("an unknown owner read an acknowledgement: %v", err)
+	// A principal with no stable actor is refused.
+	if _, err := r.store.Submit(ctx, feedback.Submission{WorkspaceID: r.ws, Principal: auth.Principal{WorkspaceID: r.ws, Role: auth.RoleAgent}, Channel: feedback.ChannelMCP,
+		KnowledgeURI: "kb://fixture/a", Revision: release, Observation: durable + " Anonymous."}); !errors.Is(err, feedback.ErrActorRequired) {
+		t.Fatalf("an anonymous observation: %v", err)
 	}
 	bad := []struct {
 		name string

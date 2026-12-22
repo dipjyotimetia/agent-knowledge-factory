@@ -40,7 +40,7 @@ func sourceFixtureWith(t *testing.T, extra map[string]string) *controlFixture {
 	files["beta.md"] = strings.ReplaceAll(files["beta.md"], policyLoc, otherLoc)
 	maps.Copy(files, extra)
 	forge.HumanCommit(files)
-	svc.Sources = func(context.Context) (EvidenceSet, error) {
+	svc.Sources = func(context.Context, EvidenceQuery) (EvidenceSet, error) {
 		return EvidenceSet{
 			{ID: "policy", Location: policyLoc, Revision: strings.Repeat("b", 40), Digest: "d1", Classification: "policy", Content: "The pipeline protocol marker is `blue`."},
 			{ID: "other", Location: otherLoc, Revision: strings.Repeat("c", 40), Digest: "d2", Classification: "policy", Content: "The pipeline protocol marker is `blue`."},

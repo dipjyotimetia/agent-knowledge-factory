@@ -155,7 +155,7 @@ func newProcedureFixture(t *testing.T) *procedureFixture {
 		t.Fatal(err)
 	}
 	f.release = &publication.Service{DB: app, Index: index.New(app), Workspace: f.ws, Forge: f.forge, Identity: identity,
-		CasesPath: casesPath, PolicyDigest: "fixture-policy", Sources: func(context.Context) (publication.EvidenceSet, error) {
+		CasesPath: casesPath, PolicyDigest: "fixture-policy", Sources: func(context.Context, publication.EvidenceQuery) (publication.EvidenceSet, error) {
 			return publication.EvidenceSet(f.evidence), nil
 		}}
 	if err = admin.WithWorkspace(ctx, f.ws, func(ctx context.Context, tx pgx.Tx) error {

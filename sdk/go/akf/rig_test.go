@@ -88,7 +88,7 @@ func newRigWith(t *testing.T, experienceOn bool) *rig {
 			t.Fatal(err)
 		}
 	}
-	r.svc = index.NewFixture(app)
+	r.svc = index.NewFixture(t, app)
 	rcfg := retrieval.DefaultConfig()
 	rcfg.Mode = retrieval.ModeSections
 	rcfg.Apply(r.svc)

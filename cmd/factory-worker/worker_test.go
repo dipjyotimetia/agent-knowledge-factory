@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/dipjyotimetia/agent-knowledge-factory/internal/cliutil"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/config"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/feedback"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/investigation"
@@ -70,12 +71,12 @@ func TestWorkerHelpers(t *testing.T) {
 		t.Fatalf("a sources job every %s with no source configured", every)
 	}
 
-	ready := workerReady(pingFunc(func(context.Context) error { return errors.New("down") }), c)
+	ready := workerReady((&cliutil.Supervisor{}).Ready, pingFunc(func(context.Context) error { return errors.New("down") }), c)
 	if err := ready(context.Background()); err == nil || err.Error() != "down" {
 		t.Fatal(err)
 	}
 	c.On("CheckHealth", mock.Anything, mock.Anything).Return(&client.CheckHealthResponse{}, nil)
-	ready = workerReady(pingFunc(func(context.Context) error { return nil }), c)
+	ready = workerReady((&cliutil.Supervisor{}).Ready, pingFunc(func(context.Context) error { return nil }), c)
 	if err := ready(context.Background()); err != nil {
 		t.Fatal(err)
 	}

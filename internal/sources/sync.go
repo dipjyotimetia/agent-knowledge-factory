@@ -917,10 +917,7 @@ func (a *objectApply) upsert(ctx context.Context) error {
 	if len(meta) > 3000 {
 		meta = []byte("{}")
 	}
-	class := snap.Classification
-	if class != "contract" && class != "policy" {
-		class = "secondary"
-	}
+	class := Classify(src, ch.Location)
 	status, proof := string(snap.Permission.Status), string(snap.Permission.Proof)
 	if status != "granted" && status != "denied" {
 		status = "unknown"

@@ -94,8 +94,10 @@ kf init                                        # migrate and create the workspac
 kf index --workspace my-knowledge --bootstrap --run
 ```
 
-`--run` validates the folder in this process, because local mode has no
-worker. A new workspace is held, so the output ends with
+`--run` does the worker's part in this process, because local mode has no
+worker: it stores the current version of each configured source, which is what
+the release gate reads, and then validates the folder. A source that cannot be
+read is named, for example `source distributed-systems failed: rate-limited`. A new workspace is held, so the output ends with
 `validated; the workspace is held`. Lift the hold, then process the queued
 release:
 
@@ -152,9 +154,10 @@ content ([operations guide](operations-guide.md#mcp-client)).
 Edit the folder and run `kf index --workspace my-knowledge --run`. After the
 first release an edit is checked like a direct push to a protected branch: a
 changed page is published only when its new claims are grounded in a pinned
-`contract` or `policy` source. Otherwise the release is rejected with
-`claim-evidence` and the previous release keeps serving. Add or re-pin the
-source that supports the change, then run it again.
+`contract` or `policy` source. Otherwise the page is left out: the output says
+`left out "page.md": claim-evidence`, its last published text keeps being
+served, and the other changes are published. Add or re-pin the source that
+supports the change, then run it again.
 
 `kf publication hold`, `rollback` and `quarantine` work as in any deployment
 ([rollback runbook](runbooks/rollback.md)).

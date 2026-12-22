@@ -13,11 +13,13 @@
 // curation drain or retention behind it.
 //
 // The lease token fences the claim and the outcome, not the job's own writes.
-// If renewal fails for a reason other than a lost lease (a database blip), the
-// job keeps running while another worker may claim it once the lease expires,
-// so two runs can overlap for up to a third of the lease. Every job body must
-// therefore be idempotent, as each workflow's activities were: a new job keeps
-// that property or takes its own row lock.
+// A job whose lease cannot be renewed is cancelled while the lease still has
+// a sixth of its time left, so it has stopped before another worker can claim
+// it. That holds for a job that returns when its context ends, which every job
+// has to do. A paused process can still wake up after its lease expired, so a
+// job body also stays idempotent or takes its own row lock.
+//
+// A job that panics counts as a failed run and is retried like one.
 package jobs
 
 import (
@@ -31,6 +33,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 
+	"github.com/dipjyotimetia/agent-knowledge-factory/internal/cliutil"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/storage/postgres"
 )
 
@@ -265,9 +268,14 @@ func (r *Runner) tickOne(ctx context.Context, j Job) {
 	if ctx.Err() != nil || j.Paused {
 		return
 	}
-	if err := r.runOne(ctx, j); err != nil && !errors.Is(err, context.Canceled) {
+	if err := r.guard(j, func() error { return r.runOne(ctx, j) }); err != nil && !errors.Is(err, context.Canceled) {
 		r.log().Warn("scheduled job incomplete", "job", j.Kind, "err", err)
 	}
+}
+
+// guard keeps a panic in one job from ending the process.
+func (r *Runner) guard(j Job, fn func() error) error {
+	return cliutil.Guard("job-"+j.Kind, r.log(), fn)
 }
 
 func (r *Runner) runOne(ctx context.Context, j Job) error {
@@ -275,6 +283,9 @@ func (r *Runner) runOne(ctx context.Context, j Job) error {
 	if ttl <= 0 {
 		ttl = 2 * time.Minute
 	}
+	// The lease is timed from before the claim, so this process never counts
+	// on more of it than the database gave.
+	claimed := time.Now()
 	lease, ok, err := r.Store.Claim(ctx, j.Kind, ttl)
 	if err != nil || !ok {
 		return err
@@ -285,31 +296,16 @@ func (r *Runner) runOne(ctx context.Context, j Job) error {
 	}
 	runCtx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
-	// The lease is renewed while the job runs. Losing it cancels the job:
-	// someone else holds it now.
 	renewed := make(chan struct{})
 	go func() {
 		defer close(renewed)
-		t := time.NewTicker(ttl / 3)
-		defer t.Stop()
-		for {
-			select {
-			case <-runCtx.Done():
-				return
-			case <-t.C:
-				if err := r.Store.Extend(runCtx, lease, ttl); err != nil {
-					if errors.Is(err, ErrLeaseLost) {
-						r.log().Warn("scheduled job lease lost", "job", j.Kind)
-						cancel()
-						return
-					}
-					r.log().Warn("scheduled job lease renewal incomplete", "job", j.Kind, "err", err)
-				}
-			}
+		if err := r.guard(j, func() error { return r.renew(runCtx, lease, claimed, ttl) }); err != nil {
+			r.log().Warn("scheduled job stopped: its lease was not renewed", "job", j.Kind, "err", err)
+			cancel()
 		}
 	}()
 	start := time.Now()
-	runErr := j.Run(runCtx)
+	runErr := r.guard(j, func() error { return j.Run(runCtx) })
 	cancel()
 	<-renewed
 	if runErr != nil {
@@ -326,6 +322,48 @@ func (r *Runner) runOne(ctx context.Context, j Job) error {
 	finishCtx, cancelFinish := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
 	defer cancelFinish()
 	return r.Store.Finish(finishCtx, lease, runErr, retry)
+}
+
+// renew extends the lease every third of ttl until ctx ends, when it returns
+// nil. It returns an error when the lease is lost, or when it could not be
+// renewed and less than a sixth of it is left: the job has to stop before
+// another worker may claim it. Each attempt has its own deadline, so a
+// database that accepts the call and never answers cannot use up the lease.
+func (r *Runner) renew(ctx context.Context, lease Lease, claimed time.Time, ttl time.Duration) error {
+	stopAt := claimed.Add(ttl - ttl/6)
+	t := time.NewTimer(ttl / 3)
+	defer t.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return nil
+		case <-t.C:
+		}
+		asked := time.Now()
+		attempt, cancel := context.WithDeadline(ctx, earlier(asked.Add(ttl/6), stopAt))
+		err := r.Store.Extend(attempt, lease, ttl)
+		cancel()
+		switch {
+		case err == nil:
+			stopAt = asked.Add(ttl - ttl/6)
+			t.Reset(ttl / 3)
+			continue
+		case ctx.Err() != nil:
+			return nil
+		case errors.Is(err, ErrLeaseLost), !time.Now().Before(stopAt):
+			return err
+		}
+		r.log().Warn("scheduled job lease renewal incomplete", "job", lease.Kind, "err", err)
+		// Try again soon, and once more right before the deadline.
+		t.Reset(min(ttl/12, time.Until(stopAt)))
+	}
+}
+
+func earlier(a, b time.Time) time.Time {
+	if a.Before(b) {
+		return a
+	}
+	return b
 }
 
 func (r *Runner) log() *slog.Logger {

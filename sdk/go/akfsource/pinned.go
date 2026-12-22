@@ -3,16 +3,15 @@ package akfsource
 import "context"
 
 // Pinned is one object a pinned source names, read for an investigation.
-// Content is the sanitised bytes and Digest their digest
-// (sha256:<hex>). ID is the evidence id a proposal cites; it is stable for
-// the object, so a re-read of the same version cites the same id.
+// Content is the sanitised bytes and Digest their digest (sha256:<hex>), the
+// same bytes and digest Fetch returns for the version. It has no
+// classification: what a source is an authority for is operator
+// configuration, never the connector's answer.
 type Pinned struct {
-	ID             string
-	Location       string
-	Version        string
-	Digest         string
-	Classification string
-	Content        []byte
+	Location string
+	Version  string
+	Digest   string
+	Content  []byte
 }
 
 // PinnedFetcher is the optional capability of a connector whose source can

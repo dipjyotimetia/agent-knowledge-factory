@@ -28,8 +28,8 @@ func TestFetchPinsARecordedMessage(t *testing.T) {
 	defer srv.Close()
 	host := strings.TrimPrefix(strings.TrimPrefix(srv.URL, "https://"), "http://")
 	msg := fetchPinned(t, srv.URL, host)
-	if msg.Version != "1700000000.000100" || msg.ID != "chat" || msg.Location != "slack://C1/1700000000.000100" ||
-		string(msg.Content) != "Use eventId in the header" || msg.Classification != "secondary" || msg.Digest != ingestion.DigestOf(msg.Content) {
+	if msg.Version != "1700000000.000100" || msg.Location != "slack://C1/1700000000.000100" ||
+		string(msg.Content) != "Use eventId in the header" || msg.Digest != ingestion.DigestOf(msg.Content) {
 		t.Fatalf("message = %+v", msg)
 	}
 }

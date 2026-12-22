@@ -3,6 +3,7 @@ package publish
 import (
 	"context"
 	"maps"
+	"slices"
 	"strings"
 	"sync"
 )
@@ -20,7 +21,8 @@ type treeCache struct {
 // WithTreeCache returns a context in which GitHub.Tree reads each Git tree at
 // most once. Use it for one bounded unit of work, such as one publication
 // run, so the head, base and PR base are not downloaded again. The cache dies
-// with the context; it is never shared between runs.
+// with the context, so it has no size limit of its own; recentTrees is the
+// bounded one that outlives a run.
 func WithTreeCache(ctx context.Context) context.Context {
 	if treeCacheFrom(ctx) != nil {
 		return ctx
@@ -58,4 +60,58 @@ func (c *treeCache) put(key string, files map[string]string) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.trees[key] = files
+}
+
+// recentTreeBytes bounds the trees one forge keeps between runs.
+const recentTreeBytes = 64 << 20
+
+// recentTrees keeps the last trees a forge read, up to recentTreeBytes, so a
+// scheduled pass over an unchanged release does not download it again. It is
+// keyed like treeCache, and Tree still asks GitHub for the commit first, so a
+// lost installation or a deleted repository is noticed. A tree larger than
+// the limit is never kept.
+type recentTrees struct {
+	mu    sync.Mutex
+	trees []recentTree // least recently used first
+	bytes int
+}
+
+type recentTree struct {
+	key   string
+	files map[string]string
+	bytes int
+}
+
+func (r *recentTrees) get(key string) (map[string]string, bool) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	i := slices.IndexFunc(r.trees, func(t recentTree) bool { return t.key == key })
+	if i < 0 {
+		return nil, false
+	}
+	tree := r.trees[i]
+	r.trees = append(slices.Delete(r.trees, i, i+1), tree)
+	return maps.Clone(tree.files), true
+}
+
+func (r *recentTrees) put(key string, files map[string]string) {
+	size := 0
+	for name, body := range files {
+		size += len(name) + len(body)
+	}
+	if size > recentTreeBytes {
+		return
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if slices.ContainsFunc(r.trees, func(t recentTree) bool { return t.key == key }) {
+		return
+	}
+	r.trees = append(r.trees, recentTree{key: key, files: files, bytes: size})
+	r.bytes += size
+	drop := 0
+	for ; r.bytes > recentTreeBytes; drop++ {
+		r.bytes -= r.trees[drop].bytes
+	}
+	r.trees = slices.Delete(r.trees, 0, drop)
 }

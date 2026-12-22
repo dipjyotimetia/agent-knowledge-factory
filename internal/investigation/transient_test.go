@@ -143,7 +143,7 @@ func TestEvidenceSkipsDeniedSourcesAndUnusableDocuments(t *testing.T) {
 		return ev
 	}
 	var asked []string
-	evidence, err := f.store.Evidence(ctx, in, func(ctx context.Context, check SourceCheck) ([]curator.Evidence, []Skip, error) {
+	evidence, err := f.store.Evidence(ctx, in, func(ctx context.Context, _ Input, check SourceCheck) ([]curator.Evidence, []Skip, error) {
 		var out []curator.Evidence
 		var skipped []Skip
 		for _, source := range []string{"open", "closed"} {

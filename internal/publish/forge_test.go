@@ -60,6 +60,8 @@ func Test22CompleteImmutableTreeAndUnsafeSubtree(t *testing.T) {
 		t.Fatalf("full tree %v %v", files, err)
 	}
 	unsafe.Store(true)
+	// A new client, because one keeps the tree it already verified.
+	forge = &GitHub{BaseURL: server.URL, Owner: "fixture", Repo: "knowledge"}
 	if _, err := forge.Tree(ctx, sha); !errors.Is(err, ErrUnsafeTree) {
 		t.Fatalf("unsafe subtree accepted: %v", err)
 	}

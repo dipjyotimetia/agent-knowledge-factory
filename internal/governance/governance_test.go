@@ -655,7 +655,7 @@ func Test33FNarrowOrUnknownScopeIsNotServed(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, "bad.md"), []byte(note("Bad", owned+"x-akf-scope: not a scope\n", "x")), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	fixture := index.NewFixture(r.app)
+	fixture := index.NewFixture(t, r.app)
 	if err := fixture.Stage(ctx, r.ws, strings.Repeat("e", 40), dir); !errors.Is(err, index.ErrInvalidBundle) {
 		t.Fatalf("malformed scope was indexed: %v", err)
 	}

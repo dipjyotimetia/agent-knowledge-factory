@@ -213,10 +213,7 @@ func (s Store) Reconcile(ctx context.Context, cfg []config.Source) (RegisterResu
 				return err
 			}
 			digest := configDigest(src, provider, ref, raw)
-			class := "secondary"
-			if v := src.Classification[""]; v == "contract" || v == "policy" {
-				class = v
-			}
+			class := defaultClass(src)
 			if !found {
 				if _, err := tx.Exec(ctx, `INSERT INTO source_connections(id,workspace_id,provider,scope,credential_ref,source_id,connection_ref,mode,
 					default_classification,workspace_shareable,shareable_until,permission_ttl_seconds,poll_interval_seconds,withdraw_on_delete,config_digest,acl_enforced,webhook_secret_ref,updated_at)
@@ -246,6 +243,9 @@ func (s Store) Reconcile(ctx context.Context, cfg []config.Source) (RegisterResu
 			if tag.RowsAffected() > 0 {
 				res.Updated++
 				if err := retagStatic(ctx, tx, s.Workspace, provider, src); err != nil {
+					return err
+				}
+				if err := reclassifyTx(ctx, tx, s.Workspace, src); err != nil {
 					return err
 				}
 			}
@@ -353,6 +353,16 @@ func (s Store) Connections(ctx context.Context) ([]Connection, error) {
 }
 
 var githubBlob = regexp.MustCompile(`^https://github\.com/([^/]+)/([^/]+)/blob/([0-9a-f]{40})/(.+)$`)
+
+// githubPath is the path of a github://owner/repo/path location.
+func githubPath(location string) (string, bool) {
+	rest, ok := strings.CutPrefix(location, "github://")
+	parts := strings.SplitN(rest, "/", 3)
+	if !ok || len(parts) != 3 {
+		return "", false
+	}
+	return parts[2], true
+}
 
 // Resolve maps a knowledge item's cited resource to a registered source
 // object. It never contacts the provider. A resource that no registered,

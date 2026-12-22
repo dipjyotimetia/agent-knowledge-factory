@@ -72,6 +72,10 @@ fast burn (14.4x the budget over 1h and 5m) pages; a slow burn (6x over 6h and
 - `AKFPublicationRejections`: read the receipts; a rejected operation is a
   gate doing its job, but several in an hour usually mean a broken tree on the
   default branch.
+- `AKFPublicationWithheld`: a merged change is not being served, because it has
+  no valid evidence; everything else is. `kfactory publication status` names
+  the file and the reason. See
+  [withheld changes](publication.md#a-change-is-left-out-of-a-release-withheld).
 - `AKFPublicationHeld` (info, after a day): an operator must resume or roll
   back (see [rollback](rollback.md)). Publication control is CLI only.
 - `AKFBranchRulesetUnprotected` (critical): the knowledge repository ruleset
@@ -141,6 +145,9 @@ signal.
 
 ### Other
 
+- `AKFBackgroundPanics`: a background loop (`loop`) panicked and was restarted.
+  After three panics in a row the process is not ready until the loop has run
+  for five minutes. The log has the stack; it is a bug to report.
 - `AKFRetentionFailing`: a retention pass failed; it retries daily. Check the
   worker log for the table.
 - `AKFEmbeddingErrors`: more than 20% of embedding calls fail. Lexical search
@@ -159,6 +166,8 @@ signal.
 | `akf_retrieval_seconds` | factoryd | `mode`, `op` (search, context), `result` |
 | `akf_embedding_requests_total`, `akf_embedding_texts_total`, `akf_embedding_request_seconds` | both | `provider` (hash, openai), `result` |
 | `akf_process_ready` | worker | none |
+| `akf_publication_withheld_files` | worker | none |
+| `akf_background_panics_total` | both | `loop` |
 | `akf_startup_retries_total` | worker | `dependency`: database, forge, temporal |
 | `akf_source_sync_runs_total` | worker | `provider` (github, notion, slack, sharepoint), `outcome` (complete, partial, failed, skipped, revoked), `code` (a stable code, `none` on success) |
 | `akf_source_objects_rejected_total` | worker | `provider` |

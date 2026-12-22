@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"log/slog"
 	"time"
 
@@ -14,6 +15,8 @@ import (
 type publicationQueue struct {
 	depth  map[string]int64
 	oldest float64
+	// withheld is how many merged files the active release leaves out.
+	withheld int64
 }
 
 // readPublicationQueue counts unfinished publication operations under the
@@ -42,7 +45,15 @@ func readPublicationQueue(ctx context.Context, db *postgres.DB, workspace string
 				q.oldest = age
 			}
 		}
-		return rows.Err()
+		if err := rows.Err(); err != nil {
+			return err
+		}
+		err = tx.QueryRow(ctx, `SELECT coalesce(jsonb_array_length(r.withheld), 0) FROM workspaces w JOIN publication_receipts r
+			ON (r.workspace_id, r.candidate_id) = (w.id, w.active_publication_receipt_id) WHERE w.id = $1`, workspace).Scan(&q.withheld)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil
+		}
+		return err
 	})
 	return q, err
 }
@@ -52,6 +63,7 @@ func (q publicationQueue) record() {
 		telemetry.PublicationQueueDepth.Set(float64(q.depth[state]), state)
 	}
 	telemetry.PublicationQueueOldestSeconds.Set(q.oldest)
+	telemetry.PublicationWithheld.Set(float64(q.withheld))
 }
 
 // samplePublicationQueue keeps the publication queue gauges current. A failed

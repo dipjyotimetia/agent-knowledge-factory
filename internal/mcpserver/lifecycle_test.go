@@ -37,7 +37,7 @@ func Test33DMCPDoesNotServeAWithdrawnItem(t *testing.T) {
 	if err := admin.CreateWorkspace(ctx, postgres.Workspace{ID: ws, DisplayName: ws, KnowledgeRepo: "k", KnowledgeRoot: root}); err != nil {
 		t.Fatal(err)
 	}
-	knowledge := index.NewFixture(app)
+	knowledge := index.NewFixture(t, app)
 	if err := knowledge.Reindex(ctx, ws, "mcp-lc-sha", root); err != nil {
 		t.Fatal(err)
 	}

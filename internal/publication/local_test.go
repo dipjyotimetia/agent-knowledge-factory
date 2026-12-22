@@ -75,10 +75,15 @@ func TestLocalFolderPublishesThroughTheSameGates(t *testing.T) {
 	if _, err := svc.RequestRelease(ctx, Request{Trigger: "operator"}); err != nil {
 		t.Fatal(err)
 	}
-	if done, err := svc.Process(ctx); !done || !errors.Is(err, ErrRejected) {
-		t.Fatalf("an ungrounded edit is rejected: processed=%t err=%v", done, err)
+	if done, err := svc.Process(ctx); !done || err != nil {
+		t.Fatalf("an ungrounded edit is left out: processed=%t err=%v", done, err)
 	}
-	if after, err := svc.Baseline(ctx); err != nil || after != base {
-		t.Fatalf("publication changed on rejection: %+v %v", after, err)
+	after, err := svc.Baseline(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	served, withheld, err := svc.servedTree(ctx, after)
+	if err != nil || served["alpha.md"] != files["alpha.md"] || len(withheld) != 1 || withheld[0].Path != "alpha.md" || withheld[0].ServedSHA != base.SHA {
+		t.Fatalf("an ungrounded edit is served: %+v %v", withheld, err)
 	}
 }

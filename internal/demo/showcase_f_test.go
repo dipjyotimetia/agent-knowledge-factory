@@ -4,7 +4,6 @@ import (
 	"errors"
 	"fmt"
 	"maps"
-	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -147,9 +146,9 @@ func runScenarioF(t *testing.T, r *showRig) {
 	rec.Assert("F-05-restart-keeps-the-release", "a restarted worker revalidates the same head and the active release and its generation are unchanged",
 		afterRestart.SHA == r1.SHA && afterRestart.ReleaseID == r1.ReleaseID, "")
 
-	// A person pushes a change that breaks a critical case. The gate refuses it.
+	// A person removes a page a critical case needs. The gate refuses it.
 	bad := r.forge.Files()
-	bad["payments/payment-limits.md"] = strings.Replace(mustRead(t, filepath.Join(repoRoot(t), "examples/banking/tests/execution-corpus/stale/payments/payment-limits.md")), "\n---\n", "\nsources:\n  - resource: "+policyResource+"\n---\n", 1)
+	delete(bad, "payments/payment-limits.md")
 	badSHA := r.forge.HumanCommit(bad)
 	r.pushed(badSHA, "delivery-f-bad")
 	badRejected := r.processAll()

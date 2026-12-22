@@ -3,6 +3,7 @@ package publication
 import (
 	"context"
 	"encoding/json"
+	"maps"
 
 	"github.com/jackc/pgx/v5"
 )
@@ -46,9 +47,10 @@ func (s *Service) openQuarantines(ctx context.Context) ([]quarantineRecord, erro
 // quarantineGate denies a tree that is, or still contains, quarantined content.
 // A descendant is not denied because of Git ancestry alone. It is denied while
 // it carries the invalid change, and evaluated normally once that change is
-// gone. When the invalid content could not be identified, every descendant
+// gone. trees are the Git tree and the tree that would be served; the content
+// is denied in either. When the invalid content could not be identified, every descendant
 // stays denied until an operator clears the quarantine.
-func (s *Service) quarantineGate(ctx context.Context, op operation, sha string, files map[string]string) (string, error) {
+func (s *Service) quarantineGate(ctx context.Context, op operation, sha string, trees ...map[string]string) (string, error) {
 	open, err := s.openQuarantines(ctx)
 	if err != nil {
 		return "", err
@@ -64,7 +66,10 @@ func (s *Service) quarantineGate(ctx context.Context, op operation, sha string, 
 		}
 		if q.digests != nil {
 			if carried == nil {
-				carried = treeDigests(files)
+				carried = map[string]bool{}
+				for _, files := range trees {
+					maps.Copy(carried, treeDigests(files))
+				}
 			}
 			// The invalid content is denied at any path: moving or copying
 			// it unchanged does not make it valid.
@@ -87,6 +92,40 @@ func (s *Service) quarantineGate(ctx context.Context, op operation, sha string, 
 		}
 	}
 	return "", nil
+}
+
+// withheldFromClearing refuses to clear a quarantine whose own content the
+// release would leave out. The gates below it read the served tree, so without
+// this check they would pass a tree that does not contain what is being
+// cleared.
+func (s *Service) withheldFromClearing(ctx context.Context, sha string, withheld []Withheld) (string, error) {
+	if len(withheld) == 0 {
+		return "", nil
+	}
+	open, err := s.openQuarantines(ctx)
+	if err != nil {
+		return "", err
+	}
+	for _, q := range open {
+		if q.sha != sha {
+			continue
+		}
+		for _, w := range withheld {
+			if q.digests == nil || containsDigest(q.digests, w.Digest) {
+				return w.Reason, nil
+			}
+		}
+	}
+	return "", nil
+}
+
+func containsDigest(digests map[string]string, digest string) bool {
+	for _, d := range digests {
+		if d == digest {
+			return true
+		}
+	}
+	return false
 }
 
 // quarantineDigests identifies the content a commit introduced relative to a

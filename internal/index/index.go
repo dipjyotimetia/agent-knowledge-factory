@@ -14,7 +14,6 @@ import (
 	"regexp"
 	"slices"
 	"strings"
-	"testing"
 	"time"
 	"unicode/utf8"
 
@@ -80,13 +79,16 @@ func New(db *postgres.DB) *Service {
 }
 
 // NewFixture permits direct pointer writes for isolated local fixtures. Those
-// writes skip the publication hold and generation checks, so it refuses to
-// run outside a test binary: production moves the pointer only through
-// internal/publication.
-func NewFixture(db *postgres.DB) *Service {
-	if !testing.Testing() {
-		panic("index: NewFixture is for tests only")
-	}
+// writes skip the publication hold and generation checks, so it asks for the
+// running test: production moves the pointer only through
+// internal/publication. The dead-code check in CI fails if a binary reaches
+// it. t is a testing.TB, named by its methods so that no binary links the
+// testing package.
+func NewFixture(t interface {
+	Helper()
+	Cleanup(func())
+}, db *postgres.DB) *Service {
+	t.Helper()
 	svc := New(db)
 	svc.fixture = true
 	return svc

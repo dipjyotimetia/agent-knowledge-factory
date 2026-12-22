@@ -27,7 +27,7 @@ func TestSearchIsPublishedWorkspaceScoped(t *testing.T) {
 	mustWorkspace(t, admin, postgres.Workspace{ID: "banking-demo", DisplayName: "Banking", KnowledgeRepo: "knowledge-factory-demo-knowledge", KnowledgeRoot: root})
 	mustWorkspace(t, admin, postgres.Workspace{ID: "other-demo", DisplayName: "Other", KnowledgeRepo: "other", KnowledgeRoot: otherRoot(t)})
 
-	svc := index.NewFixture(app)
+	svc := index.NewFixture(t, app)
 	if err := svc.Reindex(ctx, "banking-demo", "fixture-sha", root); err != nil {
 		t.Fatal(err)
 	}
@@ -172,7 +172,7 @@ func TestFixtureAnswersSurviveRanking(t *testing.T) {
 	root := filepath.Join(repoRoot(t), "examples/banking/fixture-knowledge")
 	reset(t, "rank-demo")
 	mustWorkspace(t, admin, postgres.Workspace{ID: "rank-demo", DisplayName: "Rank", KnowledgeRepo: "knowledge", KnowledgeRoot: root})
-	svc := index.NewFixture(app)
+	svc := index.NewFixture(t, app)
 	if err := svc.Reindex(ctx, "rank-demo", "fixture-sha", root); err != nil {
 		t.Fatal(err)
 	}
@@ -221,7 +221,7 @@ func Test25LegacyIndexRollbackIsRemoved(t *testing.T) {
 	root := filepath.Join(repoRoot(t), "examples/banking/fixture-knowledge")
 	reset(t, "rollback-demo")
 	mustWorkspace(t, admin, postgres.Workspace{ID: "rollback-demo", DisplayName: "Rollback", KnowledgeRepo: "knowledge", KnowledgeRoot: root})
-	if _, ok := any(index.NewFixture(app)).(interface {
+	if _, ok := any(index.NewFixture(t, app)).(interface {
 		Rollback(context.Context, string, string, string) error
 	}); ok {
 		t.Fatal("index.Service must not expose a direct rollback")
@@ -284,7 +284,7 @@ func TestSearchArmsKeepKnownHits(t *testing.T) {
 	ws := "arms-" + strings.ReplaceAll(strings.ToLower(t.Name()), "/", "-")
 	reset(t, ws)
 	mustWorkspace(t, admin, postgres.Workspace{ID: ws, DisplayName: ws, KnowledgeRepo: "knowledge", KnowledgeRoot: root})
-	svc := index.NewFixture(app)
+	svc := index.NewFixture(t, app)
 	if err := svc.Reindex(ctx, ws, "fixture-sha", root); err != nil {
 		t.Fatal(err)
 	}
@@ -343,7 +343,7 @@ func TestLexicalSearchReadsOnlyTheSearchedRevision(t *testing.T) {
 	}
 	old, current := bundle(200), bundle(2)
 	mustWorkspace(t, admin, postgres.Workspace{ID: ws, DisplayName: ws, KnowledgeRepo: "k", KnowledgeRoot: current})
-	svc := index.NewFixture(app)
+	svc := index.NewFixture(t, app)
 	if err := svc.Reindex(ctx, ws, "old-sha", old); err != nil {
 		t.Fatal(err)
 	}
@@ -427,7 +427,7 @@ func TestSectionIdentifierIsMatchedLiterally(t *testing.T) {
 	write("exact.md", "---\ntype: Note\ntitle: Exact\nstatus: stable\n---\n\nThe field is acct_id here.\n")
 	write("near.md", "---\ntype: Note\ntitle: Near\nstatus: stable\n---\n\nThe field is acctXid here.\n")
 	mustWorkspace(t, admin, postgres.Workspace{ID: ws, DisplayName: ws, KnowledgeRepo: "k", KnowledgeRoot: dir})
-	svc := index.NewFixture(app)
+	svc := index.NewFixture(t, app)
 	if err := svc.Reindex(ctx, ws, "ident-sha", dir); err != nil {
 		t.Fatal(err)
 	}

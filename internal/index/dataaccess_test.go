@@ -87,7 +87,7 @@ func daFixture(t *testing.T, ws string, files map[string]string) (*index.Service
 	reset(t, ws)
 	root := writeTree(t, files)
 	mustWorkspace(t, admin, postgres.Workspace{ID: ws, DisplayName: ws, KnowledgeRepo: "k", KnowledgeRoot: root})
-	svc := index.NewFixture(app)
+	svc := index.NewFixture(t, app)
 	if err := svc.Reindex(t.Context(), ws, "da-sha", root); err != nil {
 		t.Fatal(err)
 	}
@@ -222,7 +222,7 @@ func Test32DContractsAreWorkspaceIsolated(t *testing.T) {
 		"data-access/secretco/vault-audit.md": page("vault-audit", "secretco", "observability", "observability.query", "signal-read", "audit-signals", "vault_audit_events", "stable", day(-5), day(60)),
 	})
 	mustWorkspace(t, admin, postgres.Workspace{ID: "da-iso-b", DisplayName: "b", KnowledgeRepo: "k", KnowledgeRoot: rootB})
-	other := index.NewFixture(app)
+	other := index.NewFixture(t, app)
 	if err := other.Reindex(ctx, "da-iso-b", "iso-b-sha", rootB); err != nil {
 		t.Fatal(err)
 	}
@@ -332,7 +332,7 @@ func Test32BInvalidContractIsNotIndexed(t *testing.T) {
 	}
 	root := writeTree(t, map[string]string{"data-access/ok.md": good})
 	mustWorkspace(t, admin, postgres.Workspace{ID: "da-bad", DisplayName: "bad", KnowledgeRepo: "k", KnowledgeRoot: root})
-	svc := index.NewFixture(app)
+	svc := index.NewFixture(t, app)
 	for name, text := range cases {
 		t.Run(name, func(t *testing.T) {
 			bad := writeTree(t, map[string]string{"data-access/bad.md": text})
@@ -420,7 +420,7 @@ func Test32CBankingFixtureKeepsRetrievalCompatible(t *testing.T) {
 	reset(t, "da-banking")
 	root := filepath.Join(repoRoot(t), "examples/banking/fixture-knowledge")
 	mustWorkspace(t, admin, postgres.Workspace{ID: "da-banking", DisplayName: "b", KnowledgeRepo: "k", KnowledgeRoot: root})
-	svc := index.NewFixture(app)
+	svc := index.NewFixture(t, app)
 	if err := svc.Reindex(ctx, "da-banking", "banking-sha", root); err != nil {
 		t.Fatal(err)
 	}

@@ -99,13 +99,13 @@ func TestDeliversSignedReleaseNotificationOnce(t *testing.T) {
 	if state, attempts, _, _ := f.delivery(id, "consumers"); state != "delivered" || attempts != 1 {
 		t.Fatalf("state %s attempts %d", state, attempts)
 	}
-	want := map[string]bool{"event": true, "notification_id": true, "workspace_id": true, "release_sha": true, "generation": true, "published_at": true}
+	want := map[string]bool{"event": true, "notification_id": true, "workspace_id": true, "release_sha": true, "generation": true, "published_at": true, "withheld": true}
 	for k := range got {
 		if !want[k] {
 			t.Errorf("payload carries unexpected field %q", k)
 		}
 	}
-	if got["release_sha"] != sha || got["workspace_id"] != f.ws || got["generation"] != float64(7) || got["notification_id"] != id {
+	if got["release_sha"] != sha || got["workspace_id"] != f.ws || got["generation"] != float64(7) || got["withheld"] != float64(0) || got["notification_id"] != id {
 		t.Fatalf("payload %v", got)
 	}
 }

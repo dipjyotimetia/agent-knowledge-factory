@@ -53,12 +53,29 @@ func TestPublicationQueueGauges(t *testing.T) {
 	if q.oldest < 590 || q.oldest > 1200 {
 		t.Fatalf("oldest %v, want about 600s (held and other workspaces excluded)", q.oldest)
 	}
+	if q.withheld != 0 {
+		t.Fatalf("withheld %d without a release", q.withheld)
+	}
+	receipt := uuid.New()
+	if err := admin.WithWorkspace(ctx, ws, func(ctx context.Context, tx pgx.Tx) error {
+		if _, err := tx.Exec(ctx, `INSERT INTO publication_receipts(workspace_id,candidate_id,lease_token,baseline_sha,generation,git_sha,tree_digest,policy_digest,dataset_digest,evaluator_digest,outcome,reason,results,withheld)
+			VALUES($1,$2,1,'',0,$3,'tree','policy','dataset','eval','passed','validated','{}','[{"path":"a.md"},{"path":"b.md"}]')`, ws, receipt, strings.Repeat("a", 40)); err != nil {
+			return err
+		}
+		_, err := tx.Exec(ctx, `UPDATE workspaces SET active_publication_receipt_id=$2 WHERE id=$1`, ws, receipt)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if q, err = readPublicationQueue(ctx, app, ws); err != nil || q.withheld != 2 {
+		t.Fatalf("withheld %d, want 2: %v", q.withheld, err)
+	}
 	q.record()
 	var out bytes.Buffer
 	if err := telemetry.Default.WriteText(&out); err != nil {
 		t.Fatal(err)
 	}
-	for _, line := range []string{`akf_publication_queue_depth{state="queued"} 2`, `akf_publication_queue_depth{state="staged"} 0`} {
+	for _, line := range []string{`akf_publication_queue_depth{state="queued"} 2`, `akf_publication_queue_depth{state="staged"} 0`, "akf_publication_withheld_files 2"} {
 		if !strings.Contains(out.String(), line) {
 			t.Errorf("exposition lacks %s", line)
 		}

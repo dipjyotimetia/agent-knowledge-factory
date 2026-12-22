@@ -12,6 +12,7 @@ import (
 
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/api"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/config"
+	"github.com/dipjyotimetia/agent-knowledge-factory/internal/curator"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/embeddings"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/evaluations/replay"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/governance"
@@ -178,11 +179,29 @@ func NewPublication(cfg config.Config, db *postgres.DB, knowledge *index.Service
 		Retrieval: engine, RetrievalCasesPath: cfg.Curation.RetrievalCasesPath,
 		NonCriticalRegressionBudget: cfg.Curation.NonCriticalRegressionBudget,
 		NotifyReleases:              cfg.Notifications.Enabled(),
-		Sources: func(ctx context.Context) (publication.EvidenceSet, error) {
-			values, err := workflows.EvidenceFromConfig(ctx, cfg, lookup)
-			return publication.EvidenceSet(values), err
-		},
+		Sources:                     StoredEvidence(sources.Store{DB: db, Workspace: cfg.Workspace.ID}),
 	}, nil
+}
+
+// StoredEvidence reads the release gate's evidence from the versions source
+// sync and investigations stored. The gate contacts no provider.
+func StoredEvidence(store sources.Store) func(context.Context, publication.EvidenceQuery) (publication.EvidenceSet, error) {
+	return func(ctx context.Context, q publication.EvidenceQuery) (publication.EvidenceSet, error) {
+		versions := make([]sources.StoredVersion, 0, len(q.Versions))
+		for _, v := range q.Versions {
+			versions = append(versions, sources.StoredVersion{Location: v.Location, Revision: v.Revision})
+		}
+		stored, err := store.CitedEvidence(ctx, q.Resources, versions)
+		if err != nil {
+			return nil, err
+		}
+		out := make(publication.EvidenceSet, 0, len(stored))
+		for _, e := range stored {
+			out = append(out, curator.Evidence{SourceID: e.SourceID, ID: curator.EvidenceID(e.Location, e.Revision), Location: e.Location,
+				Revision: e.Revision, Digest: e.Digest, Classification: e.Classification, Content: e.Content, Superseded: e.Superseded})
+		}
+		return out, nil
+	}
 }
 
 // InvestigationStore binds queue claims to the workspace and curation

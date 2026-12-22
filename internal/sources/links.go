@@ -89,11 +89,12 @@ func BuildLinksTx(ctx context.Context, tx pgx.Tx, workspace, releaseID, itemSHA,
 			}
 		}
 		for _, ref := range refs {
-			key := Ref{SourceID: ref.SourceID, Location: ref.Location}
-			if seen[key] {
+			// An item may cite two versions of one object: each has its own
+			// link, so retention keeps both versions while it is served.
+			if seen[ref] {
 				continue
 			}
-			seen[key] = true
+			seen[ref] = true
 			var snapshot *string
 			var version, digest string
 			var sid string

@@ -65,7 +65,10 @@ type Service struct {
 	// move from pass to fail before the gate rejects a candidate. The zero
 	// value blocks any regression; a critical regression always blocks.
 	NonCriticalRegressionBudget int
-	Sources                     func(context.Context) (EvidenceSet, error)
+	// Sources returns the evidence a query names: only versions that are
+	// registered and shareable now, from storage, never from a provider. What
+	// it leaves out counts as no evidence.
+	Sources func(context.Context, EvidenceQuery) (EvidenceSet, error)
 	// EnforceSources makes the shared source permission decision part of the
 	// release gate (source connectors): every source a tree cites must be registered and
 	// shareable at evaluation, at promotion and at rollback, and the release's
@@ -145,6 +148,10 @@ type Receipt struct {
 	SHA, TreeDigest, PolicyDigest, DatasetDigest, EvaluatorDigest string
 	Outcome, Reason                                               string
 	Before, After                                                 evaluations.Report
+	// TreeDigest is the digest of the Git tree and ServedDigest of the tree
+	// served from it. They differ only while files are withheld.
+	ServedDigest string
+	Withheld     []Withheld
 }
 
 // RequestRelease validates req and enqueues a durable publication operation.
@@ -385,15 +392,22 @@ func (s *Service) saveReceipt(ctx context.Context, op operation, proposal string
 	if err != nil {
 		return err
 	}
+	withheld := []byte("[]")
+	if len(receipt.Withheld) > 0 {
+		if withheld, err = json.Marshal(receipt.Withheld); err != nil {
+			return err
+		}
+	}
 	return s.DB.WithWorkspace(ctx, s.Workspace, func(ctx context.Context, tx pgx.Tx) error {
 		if err := s.lockOperation(ctx, tx, op); err != nil {
 			return err
 		}
 		_, err := tx.Exec(ctx, `INSERT INTO publication_receipts(workspace_id,candidate_id,operation_id,proposal_id,lease_token,
-            baseline_sha,generation,git_sha,tree_digest,policy_digest,dataset_digest,evaluator_digest,outcome,reason,results)
-            VALUES ($1,$2,NULLIF($3,'')::uuid,NULLIF($4,'')::uuid,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15)`,
+            baseline_sha,generation,git_sha,tree_digest,policy_digest,dataset_digest,evaluator_digest,outcome,reason,results,served_digest,withheld)
+            VALUES ($1,$2,NULLIF($3,'')::uuid,NULLIF($4,'')::uuid,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17)`,
 			s.Workspace, receipt.CandidateID, op.id, proposal, op.token, receipt.Baseline.SHA, receipt.Generation, receipt.SHA,
-			receipt.TreeDigest, receipt.PolicyDigest, receipt.DatasetDigest, receipt.EvaluatorDigest, receipt.Outcome, receipt.Reason, raw)
+			receipt.TreeDigest, receipt.PolicyDigest, receipt.DatasetDigest, receipt.EvaluatorDigest, receipt.Outcome, receipt.Reason, raw,
+			receipt.ServedDigest, withheld)
 		if err != nil || op.id == "" {
 			return err
 		}
@@ -405,13 +419,17 @@ func (s *Service) saveReceipt(ctx context.Context, op operation, proposal string
 func (s *Service) promote(ctx context.Context, claim operation, candidateID string, expectedGeneration int64) (string, error) {
 	var receipt Receipt
 	var op operation
+	var withheld []byte
 	err := s.DB.WithWorkspace(ctx, s.Workspace, func(ctx context.Context, tx pgx.Tx) error {
 		return tx.QueryRow(ctx, `SELECT coalesce(operation_id::text,''),lease_token,baseline_sha,generation,git_sha,tree_digest,
-            policy_digest,dataset_digest,evaluator_digest,outcome FROM publication_receipts WHERE workspace_id=$1 AND candidate_id=$2`, s.Workspace, candidateID).
+            policy_digest,dataset_digest,evaluator_digest,outcome,served_digest,withheld FROM publication_receipts WHERE workspace_id=$1 AND candidate_id=$2`, s.Workspace, candidateID).
 			Scan(&op.id, &op.token, &receipt.Baseline.SHA, &receipt.Generation, &receipt.SHA, &receipt.TreeDigest, &receipt.PolicyDigest,
-				&receipt.DatasetDigest, &receipt.EvaluatorDigest, &receipt.Outcome)
+				&receipt.DatasetDigest, &receipt.EvaluatorDigest, &receipt.Outcome, &receipt.ServedDigest, &withheld)
 	})
 	if err != nil {
+		return "", err
+	}
+	if err := json.Unmarshal(withheld, &receipt.Withheld); err != nil {
 		return "", err
 	}
 	if op.id == "" || receipt.Outcome != "passed" || receipt.Generation != expectedGeneration || receipt.PolicyDigest != s.PolicyDigest {
@@ -457,8 +475,8 @@ func (s *Service) promote(ctx context.Context, claim operation, candidateID stri
 	}
 	err = s.DB.WithWorkspace(ctx, s.Workspace, func(ctx context.Context, tx pgx.Tx) error {
 		var current Baseline
-		if err := tx.QueryRow(ctx, `SELECT published_sha,publication_generation,publication_hold FROM workspaces WHERE id=$1 FOR UPDATE`,
-			s.Workspace).Scan(&current.SHA, &current.Generation, &current.Held); err != nil {
+		if err := tx.QueryRow(ctx, `SELECT published_sha,publication_generation,publication_hold,coalesce(active_release_id::text,'')
+            FROM workspaces WHERE id=$1 FOR UPDATE`, s.Workspace).Scan(&current.SHA, &current.Generation, &current.Held, &current.ReleaseID); err != nil {
 			return err
 		}
 		// The persisted control state is read under the workspace row lock, so a
@@ -490,12 +508,12 @@ func (s *Service) promote(ctx context.Context, claim operation, candidateID stri
 			return ErrStale
 		}
 		id = uuid.NewString()
-		if err := tx.QueryRow(ctx, `INSERT INTO knowledge_releases(workspace_id,id,repository,git_sha,tree_digest,policy_digest,dataset_digest,receipt_id)
-            VALUES ($1,$2,$3,$4,$5,$6,$7,$8) ON CONFLICT DO NOTHING RETURNING id::text`, s.Workspace, id, s.Identity.Repository, receipt.SHA, receipt.TreeDigest,
-			receipt.PolicyDigest, receipt.DatasetDigest, candidateID).Scan(&id); errors.Is(err, pgx.ErrNoRows) {
+		if err := tx.QueryRow(ctx, `INSERT INTO knowledge_releases(workspace_id,id,repository,git_sha,tree_digest,policy_digest,dataset_digest,receipt_id,served_digest)
+            VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9) ON CONFLICT DO NOTHING RETURNING id::text`, s.Workspace, id, s.Identity.Repository, receipt.SHA, receipt.TreeDigest,
+			receipt.PolicyDigest, receipt.DatasetDigest, candidateID, receipt.ServedDigest).Scan(&id); errors.Is(err, pgx.ErrNoRows) {
 			if err := tx.QueryRow(ctx, `SELECT id::text FROM knowledge_releases WHERE workspace_id=$1 AND repository=$2 AND git_sha=$3
-                AND tree_digest=$4 AND policy_digest=$5 AND dataset_digest=$6`, s.Workspace, s.Identity.Repository, receipt.SHA,
-				receipt.TreeDigest, receipt.PolicyDigest, receipt.DatasetDigest).Scan(&id); err != nil {
+                AND tree_digest=$4 AND policy_digest=$5 AND dataset_digest=$6 AND served_digest=$7`, s.Workspace, s.Identity.Repository, receipt.SHA,
+				receipt.TreeDigest, receipt.PolicyDigest, receipt.DatasetDigest, receipt.ServedDigest).Scan(&id); err != nil {
 				return err
 			}
 		} else if err != nil {
@@ -517,13 +535,24 @@ func (s *Service) promote(ctx context.Context, claim operation, candidateID stri
 		if err := installIndex(ctx, tx, s.Workspace, candidateID, current.SHA, receipt.SHA); err != nil {
 			return err
 		}
+		if len(receipt.Withheld) > 0 {
+			var before []Withheld
+			if current.ReleaseID != "" {
+				if before, err = withheldTx(ctx, tx, s.Workspace, current.ReleaseID); err != nil {
+					return err
+				}
+			}
+			if err := auditWithheldTx(ctx, tx, s.Workspace, receipt.SHA, before, receipt.Withheld); err != nil {
+				return err
+			}
+		}
 		if _, err := tx.Exec(ctx, `UPDATE workspaces SET published_sha=$2,last_safe_release_id=coalesce(active_release_id,last_safe_release_id),
             active_release_id=$3,active_publication_receipt_id=$4,retrieval_unavailable=false,publication_generation=publication_generation+1
             WHERE id=$1`, s.Workspace, receipt.SHA, id, candidateID); err != nil {
 			return err
 		}
 		if s.NotifyReleases {
-			if err := insertReleaseNotification(ctx, tx, s.Workspace, id, receipt.SHA); err != nil {
+			if err := insertReleaseNotification(ctx, tx, s.Workspace, id, receipt.SHA, len(receipt.Withheld)); err != nil {
 				return err
 			}
 		}
@@ -577,12 +606,12 @@ func (s *Service) priorReceipt(ctx context.Context, op operation, receipt Receip
 		err := tx.QueryRow(ctx, `SELECT r.candidate_id::text FROM publication_receipts r
             JOIN publication_candidates c ON (c.workspace_id,c.id)=(r.workspace_id,r.candidate_id)
             WHERE r.workspace_id=$1 AND r.operation_id=$2 AND r.baseline_sha=$3 AND r.generation=$4
-            AND r.git_sha=$5 AND r.tree_digest=$6 AND r.policy_digest=$7 AND r.dataset_digest=$8 AND r.evaluator_digest=$9
+            AND r.git_sha=$5 AND r.tree_digest=$6 AND r.policy_digest=$7 AND r.dataset_digest=$8 AND r.evaluator_digest=$9 AND r.served_digest=$10
             AND r.outcome='passed' AND c.expires_at>clock_timestamp()
             AND EXISTS(SELECT 1 FROM knowledge_items k WHERE k.workspace_id=r.workspace_id AND k.git_sha='candidate:'||r.candidate_id::text)
             ORDER BY r.created_at DESC LIMIT 1`,
 			s.Workspace, op.id, receipt.Baseline.SHA, receipt.Generation, receipt.SHA, receipt.TreeDigest,
-			receipt.PolicyDigest, receipt.DatasetDigest, receipt.EvaluatorDigest).Scan(&previous)
+			receipt.PolicyDigest, receipt.DatasetDigest, receipt.EvaluatorDigest, receipt.ServedDigest).Scan(&previous)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return nil
 		}

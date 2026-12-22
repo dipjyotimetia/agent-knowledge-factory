@@ -59,7 +59,7 @@ func importInto(t *testing.T, files map[string]string) (map[string]string, []str
 
 // ADR 0021: a reviewed bulk import of drafts publishes. The drafts carry no
 // sources and are not served. Promoting one to stable without grounding it is
-// rejected like any other ungrounded change.
+// left out of the release like any other ungrounded change.
 func TestImportedDraftsPublishAndPromotionNeedsGrounding(t *testing.T) {
 	f := newControlFixture(t)
 	ctx := t.Context()
@@ -92,11 +92,14 @@ func TestImportedDraftsPublishAndPromotionNeedsGrounding(t *testing.T) {
 	if _, err := f.svc.RequestRelease(ctx, Request{Trigger: "operator"}); err != nil {
 		t.Fatal(err)
 	}
-	if done, err := f.svc.Process(ctx); !done || !errors.Is(err, ErrRejected) {
+	if done, err := f.svc.Process(ctx); !done || err != nil {
 		t.Fatalf("ungrounded promotion: done=%t err=%v", done, err)
 	}
-	if n := f.count(t, `SELECT count(*) FROM publication_receipts WHERE workspace_id=$1 AND git_sha=$2 AND reason='claim-evidence'`, promoted); n != 1 {
-		t.Fatalf("claim-evidence receipts %d", n)
+	if got := f.withheld(t, promoted); len(got) != 1 || got[0].Path != path || got[0].Reason != WithheldClaims || got[0].ServedSHA != head {
+		t.Fatalf("withheld %+v", got)
+	}
+	if _, err := f.svc.Index.Get(ctx, f.svc.Workspace, uri, ""); !errors.Is(err, index.ErrNotFound) {
+		t.Fatalf("an ungrounded promotion is served: %v", err)
 	}
 }
 

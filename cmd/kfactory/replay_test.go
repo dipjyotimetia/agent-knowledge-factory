@@ -66,7 +66,7 @@ func newReplayHarness(t *testing.T, operator string) *replayHarness {
 	}
 	h := &replayHarness{t: t, ws: ws, admin: admin, app: app}
 	clock := time.Date(2026, 11, 30, 0, 0, 0, 0, time.UTC)
-	stager := index.NewFixture(app)
+	stager := index.NewFixture(t, app)
 	stager.Now = func() time.Time { return clock }
 	sha := fmt.Sprintf("%040x", 4242)
 	if err := stager.Stage(ctx, ws, sha, execCorpus(t, "stale")); err != nil {

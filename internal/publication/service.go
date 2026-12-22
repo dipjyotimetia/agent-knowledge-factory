@@ -13,10 +13,12 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 	"unicode/utf8"
 
+	"github.com/dipjyotimetia/agent-knowledge-factory/internal/cliutil"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/curator"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/evaluations"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/index"
@@ -39,6 +41,22 @@ var shaPattern = regexp.MustCompile(`^[a-f0-9]{40}$`)
 
 // EvidenceSet is the evidence a release candidate cites.
 type EvidenceSet []curator.Evidence
+
+// EvidenceQuery names the source versions one gate decision needs.
+type EvidenceQuery struct {
+	// Resources are cited resources, as pages name them. One without a
+	// version asks for the current version.
+	Resources []string
+	// Versions are exact versions, as proposals recorded them.
+	Versions []curator.Source
+}
+
+// newEvidenceQuery sorts and deduplicates resources.
+func newEvidenceQuery(resources []string, versions []curator.Source) EvidenceQuery {
+	resources = slices.Clone(resources)
+	slices.Sort(resources)
+	return EvidenceQuery{Resources: slices.Compact(resources), Versions: versions}
+}
 
 // Digest returns the lowercase hex SHA-256 of data.
 func Digest(data []byte) string {
@@ -231,9 +249,67 @@ func (s *Service) evaluate(ctx context.Context, op operation, proposal string, b
 		return reject("policy-unavailable")
 	}
 	receipt.TreeDigest = publish.TreeDigest(files)
-	reason, err := s.quarantineGate(ctx, op, sha, files)
+	// raw is the Git tree. files becomes the tree that would be served, and
+	// every gate below reads only that.
+	raw := files
+	var proposed mapping
+	if proposal != "" {
+		if proposed, err = s.getMapping(ctx, proposal); err != nil {
+			return receipt, err
+		}
+	}
+	releasing := (op.id != "" || op.full) && op.trigger != "pr-head" && sha != ""
+	var before map[string]string
+	if base.ReleaseID != "" && base.SHA != "" {
+		var carried []Withheld
+		if before, carried, err = s.servedTree(ctx, base); err != nil {
+			return receipt, err
+		}
+		switch {
+		case op.trigger == "rollback":
+			// The baseline is the target itself, with what it left out.
+			files, receipt.Withheld = before, carried
+		case releasing:
+			plan, err := s.planRelease(ctx, base, sha, raw)
+			if err != nil {
+				return receipt, err
+			}
+			files, receipt.Withheld = plan.served, plan.withheld
+		default:
+			var ok bool
+			if files, ok, err = s.carryWithheld(ctx, raw, proposed.base, carried); err != nil {
+				return receipt, err
+			}
+			if !ok {
+				return reject("withheld-path")
+			}
+			receipt.Withheld = carried
+		}
+	} else if releasing {
+		// Without a release there is no approved text to fall back to, so an
+		// unproven change stops the candidate.
+		unproven, err := s.unprovenWithoutBaseline(ctx, sha, raw)
+		if err != nil {
+			return receipt, err
+		}
+		if unproven {
+			return reject("claim-evidence")
+		}
+	}
+	receipt.ServedDigest = publish.TreeDigest(files)
+	// A quarantine is an operator's denial of the commit, so it reads the Git
+	// tree: content that is only withheld still has to leave Git first. It
+	// reads the served tree too, because the text served in place of a
+	// withheld file comes from an older commit.
+	reason, err := s.quarantineGate(ctx, op, sha, raw, files)
 	if err != nil {
 		return receipt, err
+	}
+	if reason == "" && op.clearing != "" {
+		reason, err = s.withheldFromClearing(ctx, op.clearing, receipt.Withheld)
+		if err != nil {
+			return receipt, err
+		}
 	}
 	if reason != "" {
 		return reject(reason)
@@ -254,16 +330,10 @@ func (s *Service) evaluate(ctx context.Context, op operation, proposal string, b
 	if err != nil {
 		return reject("invalid-bundle")
 	}
-	if base.ReleaseID != "" && base.SHA != "" && !s.AllowURIPrefixChange {
-		previous, err := s.Forge.Tree(ctx, base.SHA)
-		if err != nil {
-			return receipt, err
-		}
-		// index.md is outside the merge-evidence check, so the prefix is
-		// pinned here: a new prefix gives every item a new URI.
-		if curator.URIPrefix(previous) != curator.URIPrefix(files) {
-			return reject("uri-prefix-changed")
-		}
+	// index.md is outside the merge-evidence check, so the prefix is pinned
+	// here: a new prefix gives every item a new URI.
+	if before != nil && !s.AllowURIPrefixChange && curator.URIPrefix(before) != curator.URIPrefix(files) {
+		return reject("uri-prefix-changed")
 	}
 	// Every item that cites a source, concept or skill, is gated on it: a
 	// mined skill quotes its source as a concept does.
@@ -281,7 +351,7 @@ func (s *Service) evaluate(ctx context.Context, op operation, proposal string, b
 	for _, sk := range loaded {
 		cited = append(cited, skills.SourceResources(sk))
 	}
-	evidence, err := s.Sources(ctx)
+	evidence, err := s.Sources(ctx, newEvidenceQuery(slices.Concat(cited...), proposed.proposal.SourceRevisions))
 	if err != nil {
 		return receipt, err
 	}
@@ -309,24 +379,10 @@ func (s *Service) evaluate(ctx context.Context, op operation, proposal string, b
 			return reject(reason)
 		}
 	}
-	allowed := map[string]bool{}
-	authoritative := map[string]bool{}
+	cites := citableFrom(evidence)
 	hasAuthority := false
-	for _, source := range evidence {
-		if shaPattern.MatchString(source.Revision) && source.Digest != "" && source.Content != "" && policy.Redact(source.Content) == source.Content {
-			approved := source.Classification == "contract" || source.Classification == "policy"
-			hasAuthority = hasAuthority || approved
-			allowed[source.Location] = true
-			authoritative[source.Location] = approved
-			if repoPath, ok := strings.CutPrefix(source.Location, "github://"); ok {
-				parts := strings.SplitN(repoPath, "/", 3)
-				if len(parts) == 3 {
-					resource := "https://github.com/" + parts[0] + "/" + parts[1] + "/blob/" + source.Revision + "/" + parts[2]
-					allowed[resource] = true
-					authoritative[resource] = approved
-				}
-			}
-		}
+	for _, approved := range cites.authoritative {
+		hasAuthority = hasAuthority || approved
 	}
 	if base.ReleaseID == "" && !hasAuthority {
 		return reject("claim-evidence")
@@ -334,10 +390,10 @@ func (s *Service) evaluate(ctx context.Context, op operation, proposal string, b
 	for i, list := range cited {
 		grounded := false
 		for _, resource := range list {
-			if !allowed[resource] {
+			if !cites.allowed[resource] {
 				return reject("source-access")
 			}
-			grounded = grounded || authoritative[resource]
+			grounded = grounded || cites.authoritative[resource]
 		}
 		// At bootstrap every concept must be grounded. A skill that cites
 		// sources must cite an authoritative one; a skill that cites none is
@@ -350,23 +406,15 @@ func (s *Service) evaluate(ctx context.Context, op operation, proposal string, b
 			return reject("claim-evidence")
 		}
 	}
-	reason, err = s.checkLifecycle(ctx, bundle, loaded, base, authoritative)
-	if err != nil {
-		return receipt, err
-	}
-	if reason != "" {
+	if reason := s.checkLifecycle(bundle, loaded, before, cites.authoritative); reason != "" {
 		return reject(reason)
 	}
 	if proposal != "" {
-		mapping, err := s.getMapping(ctx, proposal)
+		original, err := s.Forge.Tree(ctx, proposed.base)
 		if err != nil {
 			return receipt, err
 		}
-		original, err := s.Forge.Tree(ctx, mapping.base)
-		if err != nil {
-			return receipt, err
-		}
-		if !grounded(mapping, original, files, evidence) {
+		if !grounded(proposed, original, raw, evidence) {
 			return reject("claim-evidence")
 		}
 	}
@@ -441,14 +489,6 @@ func (s *Service) evaluate(ctx context.Context, op operation, proposal string, b
 		}
 		if reason != "" {
 			return reject(reason)
-		}
-	}
-	if (op.id != "" || op.full) && op.trigger != "pr-head" && sha != "" {
-		if err := s.checkMergeEvidence(ctx, base, sha, files, evidence); err != nil {
-			if errors.Is(err, ErrRejected) {
-				return reject("claim-evidence")
-			}
-			return receipt, err
 		}
 	}
 	receipt.Outcome, receipt.Reason = "passed", "validated"
@@ -661,7 +701,10 @@ func (s *Service) Process(ctx context.Context) (bool, error) {
 	// context detached from that deadline, so a run that times out still
 	// records its retry, rejection or hold instead of being reclaimed forever.
 	run, cancel := context.WithTimeout(ctx, runDeadline)
-	err = s.process(publish.WithTreeCache(run), op)
+	// A panic is a failed attempt, so a tree that breaks a parser ends
+	// retry-exhausted like any other failure. Left to unwind, the operation
+	// would be claimed again after each lease, for good.
+	err = cliutil.Guard(telemetry.LoopPublication, nil, func() error { return s.process(publish.WithTreeCache(run), op) })
 	cancel()
 	// The caller cancelled (worker shutdown), as opposed to the run or the
 	// caller hitting a deadline: the failure says nothing about the release.
@@ -784,20 +827,13 @@ func (s *Service) process(ctx context.Context, op operation) error {
 				return err
 			}
 			if current {
-				ids, err := s.pendingMappings(ctx)
+				again, err := s.currentRelease(ctx, base)
 				if err != nil {
 					return err
 				}
-				if len(ids) > 0 {
-					files, err := s.Forge.Tree(ctx, head)
-					if err != nil {
-						return err
-					}
-					if err = s.reconcile(ctx, base.ReleaseID, base.Generation, head, files); err != nil {
-						return err
-					}
+				if !again {
+					return s.supersede(ctx, op, "release already current")
 				}
-				return s.supersede(ctx, op, "release already current")
 			}
 		}
 	}
@@ -823,7 +859,39 @@ func (s *Service) process(ctx context.Context, op operation) error {
 		return err
 	}
 	// Recovery uses the active release receipt if the worker stops here.
-	return s.reconcile(ctx, release, base.Generation+1, head, files)
+	return s.reconcile(ctx, release, base.Generation+1, head, files, receipt.Withheld)
+}
+
+// currentRelease completes merged proposals for a head that is already
+// released. It reports true when the head has to be released again, because
+// a file the release left out can be served now. That is decided from sources
+// and proposals, which change without a new commit.
+func (s *Service) currentRelease(ctx context.Context, base Baseline) (bool, error) {
+	ids, err := s.pendingMappings(ctx)
+	if err != nil {
+		return false, err
+	}
+	withheld, err := s.withheldOf(ctx, base.ReleaseID)
+	if err != nil {
+		return false, err
+	}
+	if len(ids) == 0 && len(withheld) == 0 {
+		return false, nil
+	}
+	files, err := s.Forge.Tree(ctx, base.SHA)
+	if err != nil {
+		return false, err
+	}
+	if len(withheld) > 0 {
+		plan, err := s.planRelease(ctx, base, base.SHA, files)
+		if err != nil {
+			return false, err
+		}
+		if !slices.Equal(plan.withheld, withheld) {
+			return true, nil
+		}
+	}
+	return false, s.reconcile(ctx, base.ReleaseID, base.Generation, base.SHA, files, withheld)
 }
 
 // reconcileRecheck is how long a scheduled reconcile reuses an earlier
@@ -936,15 +1004,7 @@ func (s *Service) checkContracts(ctx context.Context, bundle *okf.Bundle) (strin
 // baseline release does not have) must also have an owner, and a declared claim
 // must cite a registered authoritative source. An item without metadata is not rejected for
 // lacking metadata: a reviewed pull request migrates it.
-func (s *Service) checkLifecycle(ctx context.Context, bundle *okf.Bundle, loaded []*skills.Skill, base Baseline, authoritative map[string]bool) (string, error) {
-	var existing map[string]string
-	if s.Lifecycle.Configured && base.SHA != "" {
-		tree, err := s.Forge.Tree(ctx, base.SHA)
-		if err != nil {
-			return "", err
-		}
-		existing = tree
-	}
+func (s *Service) checkLifecycle(bundle *okf.Bundle, loaded []*skills.Skill, existing map[string]string, authoritative map[string]bool) string {
 	// A skill that declares itself mined (procedure mining) must also pass the procedure
 	// rules, whoever proposed it: no scripts or tool grants, use conditions,
 	// owner, review date, sources and the required sections. This is the one
@@ -958,7 +1018,7 @@ func (s *Service) checkLifecycle(ctx context.Context, bundle *okf.Bundle, loaded
 		}
 		for _, d := range skills.ValidateStandardWork(sk) {
 			if d.Severity == skills.SeverityError {
-				return "invalid-standard-work", nil
+				return "invalid-standard-work"
 			}
 		}
 	}
@@ -968,7 +1028,7 @@ func (s *Service) checkLifecycle(ctx context.Context, bundle *okf.Bundle, loaded
 		}
 		for _, d := range skills.ValidateProcedure(sk) {
 			if d.Severity == skills.SeverityError {
-				return "invalid-procedure-skill", nil
+				return "invalid-procedure-skill"
 			}
 		}
 	}
@@ -986,7 +1046,7 @@ func (s *Service) checkLifecycle(ctx context.Context, bundle *okf.Bundle, loaded
 	})
 	findings := lifecycle.Check(items, lifecycle.CheckOptions{Policy: s.Lifecycle, Authoritative: func(resource string) bool { return authoritative[resource] }})
 	if len(lifecycle.Errors(findings)) > 0 {
-		return "invalid-lifecycle", nil
+		return "invalid-lifecycle"
 	}
-	return "", nil
+	return ""
 }

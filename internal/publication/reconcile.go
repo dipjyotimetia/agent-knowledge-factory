@@ -4,9 +4,9 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"log/slog"
 	"maps"
+	"slices"
 	"strings"
 	"time"
 
@@ -14,7 +14,6 @@ import (
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/curator"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/domain"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/evaluations"
-	"github.com/dipjyotimetia/agent-knowledge-factory/internal/knowledge/okf"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/publish"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
@@ -84,7 +83,7 @@ func grounded(item mapping, original, actual map[string]string, evidence Evidenc
 	for _, ev := range evidence {
 		for _, source := range item.proposal.SourceRevisions {
 			if ev.Location == source.Location && ev.Revision == source.Revision && ev.Digest == source.Digest &&
-				shaPattern.MatchString(ev.Revision) && ev.Digest != "" {
+				ev.Revision != "" && ev.Digest != "" {
 				pinned = append(pinned, ev)
 				break
 			}
@@ -105,51 +104,74 @@ func grounded(item mapping, original, actual map[string]string, evidence Evidenc
 	return maps.Equal(expected, actual)
 }
 
-func (s *Service) pendingMappings(ctx context.Context) ([]string, error) {
+// openMappings is the filter of the proposals a merge may still complete.
+const openMappings = `approval_status IN ('open','approved','changes-requested')
+            AND NOT EXISTS (SELECT 1 FROM proposal_merge_links l WHERE l.workspace_id=p.workspace_id AND l.proposal_id=p.id)`
+
+// mappings lists mapped proposals by filter, which may use $5 for a release.
+func (s *Service) mappings(ctx context.Context, filter, release string) ([]string, error) {
 	var ids []string
 	err := s.DB.WithWorkspace(ctx, s.Workspace, func(ctx context.Context, tx pgx.Tx) error {
 		rows, err := tx.Query(ctx, `SELECT id::text FROM proposals p WHERE p.workspace_id=$1 AND forge_repository=$2
-            AND forge_installation=$3 AND forge_base_branch=$4 AND git_pr_number>0 AND approval_status IN ('open','approved','changes-requested')
-            AND NOT EXISTS (SELECT 1 FROM proposal_merge_links l WHERE l.workspace_id=p.workspace_id AND l.proposal_id=p.id)
-            ORDER BY created_at,id`, s.Workspace, s.Identity.Repository, s.Identity.Installation, s.Identity.Branch)
+            AND forge_installation=$3 AND forge_base_branch=$4 AND git_pr_number>0 AND $5::text IS NOT NULL AND (`+filter+`)
+            ORDER BY created_at,id`, s.Workspace, s.Identity.Repository, s.Identity.Installation, s.Identity.Branch, release)
 		if err != nil {
 			return err
 		}
-		defer rows.Close()
-		for rows.Next() {
-			var id string
-			if err := rows.Scan(&id); err != nil {
-				return err
-			}
-			ids = append(ids, id)
-		}
-		return rows.Err()
+		ids, err = pgx.CollectRows(rows, pgx.RowTo[string])
+		return err
 	})
 	return ids, err
 }
 
+func (s *Service) pendingMappings(ctx context.Context) ([]string, error) {
+	return s.mappings(ctx, openMappings, "")
+}
+
+// mergeMatch is a curator pull request whose merged change is in a head.
 type mergeMatch struct {
 	item mapping
 	pr   publish.PullRequest
+	// grounded is false when the change does not validate against the
+	// evidence the proposal recorded.
+	grounded bool
 }
 
-func (s *Service) matches(ctx context.Context, head string, files map[string]string) ([]mergeMatch, error) {
-	ids, err := s.pendingMappings(ctx)
-	if err != nil || len(ids) == 0 {
+// mergedProposals lists the curator pull requests that explain a difference
+// between the baseline and a head: those a merge has not completed yet, and
+// those that a release newer than the baseline already completed, which
+// matter when the baseline is a rollback.
+func (s *Service) mergedProposals(ctx context.Context, base Baseline, head string, files map[string]string) ([]mergeMatch, error) {
+	ids, err := s.mappings(ctx, openMappings+` OR EXISTS (SELECT 1 FROM proposal_merge_links l
+            JOIN knowledge_releases r ON (r.workspace_id,r.id)=(l.workspace_id,l.release_id)
+            JOIN knowledge_releases b ON b.workspace_id=l.workspace_id AND b.id::text=$5
+            WHERE l.workspace_id=p.workspace_id AND l.proposal_id=p.id AND r.installed_at>b.installed_at)`, base.ReleaseID)
+	if err != nil {
 		return nil, err
+	}
+	return s.matches(ctx, ids, head, files)
+}
+
+func (s *Service) matches(ctx context.Context, ids []string, head string, files map[string]string) ([]mergeMatch, error) {
+	if len(ids) == 0 {
+		return nil, nil
 	}
 	if s.Sources == nil {
 		return nil, ErrRejected
 	}
-	evidence, err := s.Sources(ctx)
-	if err != nil {
-		return nil, err
-	}
 	var matches []mergeMatch
+	var versions []curator.Source
 	for _, id := range ids {
 		item, err := s.getMapping(ctx, id)
 		if err != nil {
 			return nil, err
+		}
+		// The proposed patch has to be in the head tree. One that is not was
+		// not merged, or a person has replaced it since and it is an ordinary
+		// change. Checked first, because it needs no forge request: most
+		// proposals here are pull requests that nobody merged yet.
+		if !survivingEdits(item.proposal.Edits, files) {
+			continue
 		}
 		pr, err := s.exactPR(ctx, item)
 		if errors.Is(err, publish.ErrPRMismatch) || errors.Is(err, ErrIdentity) {
@@ -171,32 +193,34 @@ func (s *Service) matches(ctx context.Context, head string, files map[string]str
 		if !contained {
 			continue
 		}
-		original, err := s.Forge.Tree(ctx, item.base)
-		if err != nil {
-			return nil, err
-		}
-		reviewed, err := s.Forge.Tree(ctx, pr.HeadSHA)
-		if err != nil {
-			return nil, err
-		}
 		merged, err := s.Forge.Tree(ctx, pr.MergeSHA)
 		if err != nil {
 			return nil, err
 		}
-		// Authenticate the proposed patch before checking if its exact change
-		// survives both the forge-reported merge and the current default tree.
+		// It has to be in the merge the forge reports as well.
 		if !survivingEdits(item.proposal.Edits, merged) {
 			continue
 		}
-		if !grounded(item, original, reviewed, evidence) {
-			if survivingEdits(item.proposal.Edits, files) {
-				return nil, fmt.Errorf("%w: merged PR has unvalidated claims", ErrRejected)
-			}
-			continue
+		matches = append(matches, mergeMatch{item: item, pr: pr})
+		versions = append(versions, item.proposal.SourceRevisions...)
+	}
+	if len(matches) == 0 {
+		return nil, nil
+	}
+	evidence, err := s.Sources(ctx, newEvidenceQuery(nil, versions))
+	if err != nil {
+		return nil, err
+	}
+	for i, m := range matches {
+		original, err := s.Forge.Tree(ctx, m.item.base)
+		if err != nil {
+			return nil, err
 		}
-		if survivingEdits(item.proposal.Edits, files) {
-			matches = append(matches, mergeMatch{item, pr})
+		reviewed, err := s.Forge.Tree(ctx, m.pr.HeadSHA)
+		if err != nil {
+			return nil, err
 		}
+		matches[i].grounded = grounded(m.item, original, reviewed, evidence)
 	}
 	return matches, nil
 }
@@ -217,58 +241,13 @@ func survivingEdits(edits []curator.Edit, files map[string]string) bool {
 	return true
 }
 
-func (s *Service) checkMergeEvidence(ctx context.Context, base Baseline, head string, files map[string]string, evidence EvidenceSet) error {
-	matches, err := s.matches(ctx, head, files)
-	if err != nil || base.ReleaseID == "" {
-		return err
-	}
-	original, err := s.Forge.Tree(ctx, base.SHA)
-	if err != nil {
-		return err
-	}
-	// Apply known approved patches to the previous tree. Metadata and other
-	// claims remaining in a direct push still have to be grounded.
-	expected := maps.Clone(original)
-	for _, match := range matches {
-		for _, edit := range match.item.proposal.Edits {
-			if edit.Old == "" {
-				if _, exists := expected[edit.Path]; !exists {
-					expected[edit.Path] = edit.New
-				}
-			} else {
-				expected[edit.Path] = strings.Replace(expected[edit.Path], edit.Old, edit.New, 1)
-			}
-		}
-	}
-	knownText := map[string]bool{}
-	for _, body := range original {
-		knownText[body] = true
-	}
-	for name, body := range files {
-		if body == expected[name] || knownText[body] || name == "index.md" || name == "log.md" {
-			continue
-		}
-		// An import draft is not served: it is grounded when a reviewed
-		// change promotes it to stable, which this check then sees.
-		if concept, _, ok := okf.ParseConcept(name, []byte(body), time.Time{}); ok && importDraft(concept) {
-			continue
-		}
-		edit := curator.Edit{Path: name, Old: expected[name], New: body}
-		if !groundedChange(expected, edit, evidence) {
-			return fmt.Errorf("%w: changed content has no grounded claims", ErrRejected)
-		}
-	}
-	return nil
-}
-
+// groundedChange reports whether one source of evidence supports the whole
+// change. evidence is what supporting returned for it.
 func groundedChange(base map[string]string, edit curator.Edit, evidence EvidenceSet) bool {
 	if edit.Old == "" {
 		return false
 	}
 	for _, ev := range evidence {
-		if (ev.Classification != "contract" && ev.Classification != "policy") || !shaPattern.MatchString(ev.Revision) || ev.Digest == "" {
-			continue
-		}
 		claims := []curator.Claim{{Claim: "Knowledge update", EvidenceIDs: []string{ev.ID}}}
 		if _, err := curator.Manual(curator.Request{Files: base, Evidence: []curator.Evidence{ev}}, []curator.Edit{edit}, claims); err == nil {
 			return true
@@ -277,11 +256,21 @@ func groundedChange(base map[string]string, edit curator.Edit, evidence Evidence
 	return false
 }
 
-func (s *Service) reconcile(ctx context.Context, release string, generation int64, head string, files map[string]string) error {
-	matches, err := s.matches(ctx, head, files)
+// reconcile completes the proposals whose merged change the release serves. A
+// proposal with a withheld file stays open: its gap is not fixed until a
+// release serves the fix.
+func (s *Service) reconcile(ctx context.Context, release string, generation int64, head string, files map[string]string, withheld []Withheld) error {
+	ids, err := s.pendingMappings(ctx)
 	if err != nil {
 		return err
 	}
+	matches, err := s.matches(ctx, ids, head, files)
+	if err != nil {
+		return err
+	}
+	matches = slices.DeleteFunc(matches, func(m mergeMatch) bool {
+		return !m.grounded || touchesWithheld(m.item.proposal.Edits, withheld)
+	})
 	recheck, err := s.unverifiedMergedGaps(ctx, head)
 	if err != nil || (len(matches) == 0 && len(recheck) == 0) {
 		return err

@@ -52,7 +52,7 @@ head every 6 hours, not one a minute, and a head rejected because evidence was
 briefly unavailable (`source-access`, `claim-evidence`) is evaluated again
 within about 30 minutes. A push, an operator request (`kfactory release`), a
 resume or changed inputs evaluate at once. Changes the receipt does not bind,
-such as a newly registered source or new evidence, are picked up by the next
+such as a newly registered source or a newly synced version, are picked up by the next
 reconcile after those windows, or at once by an operator request. Both windows
 are constants in `internal/publication/service.go`, not configuration.
 
@@ -88,11 +88,58 @@ substantive reviewer edit before relying on it for gap reconciliation.
 A normal default-head advance requeues evaluation against the newest tree.
 Divergent history needs operator review. Default-branch direct changes still
 pass the corpus, source, claim and retrieval gates. New claims without an
-approved proposal or pinned support are rejected.
+approved proposal or contract or policy support are left out, as the next
+section says.
 
+## A change is left out of a release (`withheld`)
 
-Bootstrap requires each indexed concept to cite an available, pinned source
-classified as contract or policy. When the suite, source policy, or evaluator
+The gate compares each merged file with what the active release serves. A
+file whose change has no valid evidence is left out, and everything else is
+released ([ADR 0030](../adr/0030-stored-evidence-and-withheld-changes.md)).
+Agents keep reading the file's last approved text; a new file is not served.
+`AKFPublicationWithheld` fires while any file is left out.
+
+```sh
+kfactory publication status --config CONFIG
+# withheld 1
+# withheld_file "runbooks/refunds.md" reason=claim-evidence serving=<sha> proposal=none
+```
+
+| Reason | Meaning | What to do |
+|---|---|---|
+| `claim-evidence` | No current contract or policy source supports the new text | Register or sync the source that does, or correct the page |
+| `source-access` | The page cites a version that is not stored, registered or shareable | `kfactory sources status`, fix the source, then `kfactory sources sync`; or cite another source |
+| `unvalidated-proposal` | A merged curator pull request no longer validates against the evidence it recorded | Restore access to that evidence, or revert the merge and let the gap be investigated again |
+
+When the evidence is valid again, the next reconcile releases the file at the
+same commit, within about a minute; no new commit is needed. A pull request
+that edits a withheld file is refused with `withheld-path` until then, because
+it builds on text nobody could validate: revert the text or make its evidence
+valid first. A pull request opened before the withheld text was merged, and
+that does not touch the file, is evaluated normally. The gap behind a withheld curator change stays open.
+
+How a page cites its evidence decides what happens when a source moves:
+
+- `github://owner/repo/path` (no commit) means the current version. New text
+  is checked against the version last synced.
+- `https://github.com/owner/repo/blob/<commit>/path` means exactly that
+  version. It keeps supporting the page after the pin or the branch moves.
+
+These are not left out but reject the whole release: a page that did not
+change and cites a revoked source (`source-revoked`: merge a change that
+removes the page or the citation), quarantined text that is still in Git or
+that would be served in place of a withheld file, a failed retrieval, structure
+or secret check, and any ungrounded page in the first release. After a
+quarantine that left nothing to serve, the next release counts as a first one:
+text that an earlier release left out rejects it with `claim-evidence` until
+its evidence is valid or it is reverted. A deleted page is not left out: the critical retrieval cases
+decide.
+
+## The first release
+
+Bootstrap requires each indexed concept to cite an available source classified
+as contract or policy. The gate reads stored versions, so the worker or
+`kfactory sources sync` has to have stored them first. When the suite, source policy, or evaluator
 changes, the worker evaluates the current Git SHA against the new inputs and
 records a new receipt before treating it as current.
 
@@ -127,7 +174,9 @@ Caps (`AKF_FORGE_MAX_TREE_NODES`, `AKF_FORGE_MAX_TREE_BYTES`,
 
 Memory: a verified tree is held as one in-memory map of path to contents. A
 release can hold the head tree, the active base tree and, for a pull request,
-its base tree; identical Git trees are read once per run. Budget roughly
+its base tree; identical Git trees are read once per run. Up to 64 MiB of the
+last trees are kept between runs, so the reconcile that runs every minute does
+not download an unchanged release again. Budget roughly
 3 x `AKF_FORGE_MAX_TREE_BYTES` plus the index build for the worker, or lower
 the cap. Streaming publication off the full map is not done yet.
 

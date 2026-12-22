@@ -106,7 +106,7 @@ func (a *InvestigationActivities) evidenceLoader() EvidenceLoader {
 	if a.Steps.FetchEvidence != nil {
 		return a.Steps.FetchEvidence
 	}
-	return func(context.Context, investigation.SourceCheck) ([]curator.Evidence, []investigation.Skip, error) {
+	return func(context.Context, investigation.Input, investigation.SourceCheck) ([]curator.Evidence, []investigation.Skip, error) {
 		return slices.Clone(a.Steps.Evidence), nil, nil
 	}
 }

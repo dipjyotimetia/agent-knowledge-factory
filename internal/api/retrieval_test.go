@@ -39,7 +39,7 @@ func newHTTPRig(t *testing.T, mode retrieval.Mode, withRetrieval bool) *httpRig 
 	if err := admin.CreateWorkspace(ctx, postgres.Workspace{ID: ws, DisplayName: ws}); err != nil {
 		t.Fatal(err)
 	}
-	svc := index.NewFixture(app)
+	svc := index.NewFixture(t, app)
 	svc.Now = func() time.Time { return time.Date(2026, 11, 30, 0, 0, 0, 0, time.UTC) }
 	cfg := retrieval.DefaultConfig()
 	cfg.Mode = mode

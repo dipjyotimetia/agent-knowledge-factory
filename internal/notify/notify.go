@@ -58,6 +58,10 @@ type Payload struct {
 	ReleaseSHA     string    `json:"release_sha"`
 	Generation     int64     `json:"generation"`
 	PublishedAt    time.Time `json:"published_at"`
+	// Withheld counts the merged files this release does not serve because
+	// their change has no valid evidence. Above zero, an operator should look
+	// at kfactory publication status.
+	Withheld int `json:"withheld"`
 }
 
 // Subscriber is one webhook. The secret is resolved from its env reference at
@@ -182,7 +186,7 @@ func (d *Deliverer) Tick(ctx context.Context) (int, error) {
                 SELECT notification_id, subscriber FROM release_notification_deliveries
                 WHERE workspace_id=$1 AND state='pending' AND next_attempt_at<=now() AND subscriber=ANY($2::text[])
                 ORDER BY next_attempt_at LIMIT $4 FOR UPDATE SKIP LOCKED)
-            RETURNING d.notification_id::text, d.subscriber, d.attempts, n.git_sha, n.generation, n.published_at`,
+            RETURNING d.notification_id::text, d.subscriber, d.attempts, n.git_sha, n.generation, n.published_at, n.withheld`,
 			d.Workspace, names, claimLease.Seconds(), claimBatch)
 		if err != nil {
 			return err
@@ -190,7 +194,7 @@ func (d *Deliverer) Tick(ctx context.Context) (int, error) {
 		defer rows.Close()
 		for rows.Next() {
 			c := claimed{payload: Payload{Event: Event, WorkspaceID: d.Workspace}}
-			if err := rows.Scan(&c.id, &c.subscriber, &c.attempts, &c.payload.ReleaseSHA, &c.payload.Generation, &c.payload.PublishedAt); err != nil {
+			if err := rows.Scan(&c.id, &c.subscriber, &c.attempts, &c.payload.ReleaseSHA, &c.payload.Generation, &c.payload.PublishedAt, &c.payload.Withheld); err != nil {
 				return err
 			}
 			c.payload.NotificationID = c.id

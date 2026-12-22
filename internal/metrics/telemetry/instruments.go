@@ -76,6 +76,15 @@ var (
 	// operations wait for an operator and are not counted.
 	PublicationQueueOldestSeconds = Default.NewGauge("akf_publication_queue_oldest_seconds",
 		"Age in seconds of the oldest queued, validating or staged publication operation.")
+	// PublicationWithheld is the number of merged files the active release
+	// leaves out because their change has no valid evidence. Agents read the
+	// last approved text of each, so a person has to fix the page or its source.
+	PublicationWithheld = Default.NewGauge("akf_publication_withheld_files",
+		"Merged files the active release leaves out for lack of valid evidence.")
+	// LoopPanics counts panics recovered from the process's background loops
+	// and scheduled jobs. The loop or job is started again after a delay.
+	LoopPanics = Default.NewCounter("akf_background_panics_total", "Recovered panics of background loops and scheduled jobs.",
+		Label{"loop", loops})
 	// DBPoolConnections is the Postgres pool of this process by state.
 	DBPoolConnections = Default.NewGauge("akf_db_pool_connections", "Postgres pool connections of this process by state.",
 		Label{"state", poolStates})
@@ -138,6 +147,22 @@ var sourceCodes = []string{"none", "unauthorized", "rate-limited", "provider-una
 	"content-rejected", "checkpoint-moved", "canceled", "not-found", "internal", "not-shareable", "operator-revoked"}
 
 var publicationQueueStates = []string{"queued", "validating", "staged", "held"}
+
+// Loops a process supervises. A scheduled job is counted as "job-" and its
+// kind.
+const (
+	LoopPool             = "db-pool"
+	LoopPublication      = "publication"
+	LoopPublicationQueue = "publication-queue"
+	LoopReconcile        = "publication-reconcile"
+	LoopNotifications    = "notifications"
+	LoopJobs             = "jobs"
+	LoopCurationJobs     = "curation-jobs"
+	LoopInvestigations   = "investigations"
+)
+
+var loops = []string{LoopPool, LoopPublication, LoopPublicationQueue, LoopReconcile, LoopNotifications, LoopJobs, LoopCurationJobs, LoopInvestigations,
+	"job-reembed", "job-curation", "job-retention", "job-discovery", "job-sources"}
 
 var poolStates = []string{"acquired", "idle", "constructing", "total", "max"}
 

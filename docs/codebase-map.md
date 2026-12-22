@@ -45,7 +45,7 @@ remove a package, update this file. A `*` marks a directory with its own
 
 | Path | Role |
 |---|---|
-| `internal/publication` * | Validates and installs complete Git releases. Hold, rollback, quarantine control. |
+| `internal/publication` * | Validates and installs complete Git releases. Leaves out merged changes without evidence. Hold, rollback, quarantine control. |
 | `internal/index` | Rebuildable Postgres full-text index from a Git tree. |
 | `internal/retrieval` | The one retrieval engine behind search, context and evaluation gates. |
 | `internal/embeddings` | Pluggable embedding provider. |
@@ -70,7 +70,7 @@ remove a package, update this file. A `*` marks a directory with its own
 | `internal/ingestion` * | Provider-neutral connector contract. |
 | `internal/ingestion/safehttp` | The only outbound HTTP path of the connectors. |
 | `internal/ingestion/{github,notion,slack,sharepoint}` | Allowlisted connectors. |
-| `internal/sources` | Source registry and the single permission state. |
+| `internal/sources` | Source registry, the single permission state, and the stored versions the release gate and investigations read as evidence. |
 | `internal/secretref` | The one resolver for secret references (`env:`, `oauth:`, `file:`) and the redacting `Secret` type. |
 | `internal/traces` | Imports sanitized agent traces. |
 
@@ -99,7 +99,7 @@ remove a package, update this file. A `*` marks a directory with its own
 | `internal/audit` | Hash-chained, append-only audit records. |
 | `internal/policy` | Input gates that need no database (secret redaction). |
 | `internal/otelx`, `internal/metrics/telemetry` | OTLP export and Prometheus counters. |
-| `internal/cliutil` | Process lifecycle shared by factoryd and factory-worker: the signal context, failure after startup, and the bounded join of background goroutines. |
+| `internal/cliutil` | Process lifecycle shared by factoryd and factory-worker: the signal context, failure after startup, the supervisor that restarts a background loop after a panic, and the bounded join of background goroutines. |
 | `internal/buildinfo` | Release version. |
 | `internal/testutil` | Test Postgres (installer, app and operator DSNs) and the Temporal test helper. |
 | `internal/testutil/fakeissuer` | In-process OAuth issuer for tests: serves a JWKS and signs access tokens. |

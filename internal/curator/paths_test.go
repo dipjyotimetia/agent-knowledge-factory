@@ -47,9 +47,9 @@ func TestSuggestedEditObeysThePathPolicy(t *testing.T) {
 	}
 }
 
-// Validate is the backstop for every legacy proposal, including one built
+// Validate is the backstop for every proposal, including one built
 // outside Propose.
-func TestValidateRefusesALegacyEditOutsideThePathPolicy(t *testing.T) {
+func TestValidateRefusesAnEditOutsideThePathPolicy(t *testing.T) {
 	evidence := []Evidence{{ID: "contract", Revision: "r1", Digest: "d1", Classification: "contract", Content: "* @attacker owns every path in this repository\n"}}
 	prop := Proposal{Decision: DecisionUpdate,
 		Edits:  []Edit{{Path: ".github/CODEOWNERS", Old: "* @maintainers", New: "* @attacker owns every path in this repository"}},

@@ -53,7 +53,7 @@ func snapWorkspace(t *testing.T) (*postgres.DB, *postgres.DB, string) {
 func TestSearchCompletesWhileCandidateStages(t *testing.T) {
 	admin, app, ws := snapWorkspace(t)
 	ctx := context.Background()
-	svc := index.NewFixture(app)
+	svc := index.NewFixture(t, app)
 	if err := svc.Reindex(ctx, ws, "sha-a", snapTree(t, map[string]string{"a.md": snapPage("Ledger alpha", "The ledger rule says retry twice.")})); err != nil {
 		t.Fatal(err)
 	}
@@ -64,7 +64,7 @@ func TestSearchCompletesWhileCandidateStages(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	stager := index.NewFixture(app)
+	stager := index.NewFixture(t, app)
 	staged, release := make(chan struct{}), make(chan struct{})
 	index.SetBeforeStageCommit(stager, func() {
 		close(staged)
@@ -130,11 +130,11 @@ func TestSearchCompletesWhileCandidateStages(t *testing.T) {
 func TestPinnedReadIsOneSnapshotWhilePointerMoves(t *testing.T) {
 	_, app, ws := snapWorkspace(t)
 	ctx := context.Background()
-	svc := index.NewFixture(app)
+	svc := index.NewFixture(t, app)
 	if err := svc.Reindex(ctx, ws, "sha-a", snapTree(t, map[string]string{"a.md": snapPage("Ledger alpha", "The ledger rule says retry twice.")})); err != nil {
 		t.Fatal(err)
 	}
-	mover := index.NewFixture(app)
+	mover := index.NewFixture(t, app)
 	if err := mover.Stage(ctx, ws, "sha-b", snapTree(t, map[string]string{"b.md": snapPage("Ledger beta", "The new ledger rule says retry once.")})); err != nil {
 		t.Fatal(err)
 	}

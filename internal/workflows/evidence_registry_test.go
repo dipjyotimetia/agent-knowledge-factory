@@ -31,8 +31,8 @@ func (p pinnedFixture) FetchPinned(ctx context.Context) ([]akfsource.Pinned, err
 			return nil, err
 		}
 		p.fetched.Add(1)
-		out = append(out, akfsource.Pinned{ID: p.cfg.SourceID + "/" + path, Location: "fixture://" + path, Version: "v1",
-			Digest: "sha256:" + strings.Repeat("ab", 32), Classification: p.cfg.Classification, Content: []byte("body of " + path)})
+		out = append(out, akfsource.Pinned{Location: "fixture://" + path, Version: "v1",
+			Digest: "sha256:" + strings.Repeat("ab", 32), Content: []byte("body of " + path)})
 	}
 	return out, nil
 }
@@ -49,17 +49,17 @@ func TestPinnedEvidenceUsesTheSourceRegistry(t *testing.T) {
 	}
 	src := config.Source{ID: "fx", Provider: "pinned-fixture", Paths: []string{"a", "b"}, Classification: map[string]string{"": "contract"}}
 	over := config.Config{Sources: []config.Source{src}, Curation: config.Curation{MaxSourceFetches: 1}}
-	if _, err := workflows.EvidenceFromConfig(t.Context(), over, nil); err == nil || !strings.Contains(err.Error(), "fetch budget") {
+	if _, _, err := workflows.PinnedEvidence(t.Context(), over, nil, nil); err == nil || !strings.Contains(err.Error(), "fetch budget") {
 		t.Fatalf("over-budget plan: %v", err)
 	}
 	if fetched.Load() != 0 {
 		t.Fatal("a fetch ran before the budget check")
 	}
-	got, err := workflows.EvidenceFromConfig(t.Context(), config.Config{Sources: []config.Source{src}}, nil)
+	got, _, err := workflows.PinnedEvidence(t.Context(), config.Config{Sources: []config.Source{src}}, nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(got) != 2 || got[0].SourceID != "fx" || got[0].ID != "fx/a" || got[1].Location != "fixture://b" ||
+	if len(got) != 2 || got[0].SourceID != "fx" || got[0].ID != "fixture://a@v1" || got[1].Location != "fixture://b" ||
 		got[0].Revision != "v1" || got[0].Classification != "contract" || got[1].Content != "body of b" {
 		t.Fatalf("evidence = %+v", got)
 	}
@@ -78,7 +78,7 @@ func TestPinnedSharePointFailsWithATypedReason(t *testing.T) {
 		ID: "sp", Provider: "sharepoint", BaseURL: srv.URL + "/v1.0", TenantID: "tenant", ClientID: "client", SiteID: "site",
 		CredentialRef: "env:SP_SECRET", Paths: []string{"item-1"},
 	}}}
-	_, err := workflows.EvidenceFromConfig(t.Context(), cfg, func(string) string { return "client-secret" })
+	_, _, err := workflows.PinnedEvidence(t.Context(), cfg, func(string) string { return "client-secret" }, nil)
 	if !errors.Is(err, akfsource.ErrNoPinnedFetch) {
 		t.Fatalf("err = %v, want ErrNoPinnedFetch", err)
 	}

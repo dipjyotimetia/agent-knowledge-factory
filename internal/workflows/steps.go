@@ -311,10 +311,9 @@ func (t *attempt) upsertProposal(ctx context.Context, prepared Prepared) error {
 		_, err = tx.Exec(ctx, `
 			INSERT INTO proposals (
 				id, workspace_id, gap_ids, source_revisions, target_paths, diff, edits,
-				claim_evidence_map, conflicts, risk_level, approval_status, decision, model_name,
-				input_tokens, output_tokens
+				claim_evidence_map, conflicts, risk_level, approval_status, decision
 			) VALUES (
-				$1, $2, ARRAY[$3]::uuid[], $4, $5, $6, $7, $8, $9, $10, 'draft', $11, $12, $13, $14
+				$1, $2, ARRAY[$3]::uuid[], $4, $5, $6, $7, $8, $9, $10, 'draft', $11
 			)
 			ON CONFLICT (id) DO UPDATE SET
 				edits = EXCLUDED.edits,
@@ -324,12 +323,9 @@ func (t *attempt) upsertProposal(ctx context.Context, prepared Prepared) error {
 				diff = EXCLUDED.diff,
 				conflicts = EXCLUDED.conflicts,
 				decision = EXCLUDED.decision,
-				model_name = EXCLUDED.model_name,
-				input_tokens = EXCLUDED.input_tokens,
-				output_tokens = EXCLUDED.output_tokens,
 				updated_at = now()
 		`, prepared.PropID, s.Workspace, prepared.GapID, revisions, paths, diff, edits, claims, conflicts,
-			prepared.Proposal.Risk, prepared.Decision, prepared.Proposal.Model, prepared.Proposal.InputTokens, prepared.Proposal.OutputTokens)
+			prepared.Proposal.Risk, prepared.Decision)
 		if err != nil {
 			return err
 		}
@@ -667,8 +663,9 @@ func (s *Steps) withdrawnOrQuarantined(ctx context.Context) func(string) bool {
 	}
 }
 
-// autoMergeArmed reports whether the audit log shows auto-merge enabled for
-// the proposal and not disabled since. It is read only when the opt-in is off.
+// autoMergeArmed reports whether the curator enabled auto-merge for the
+// proposal and has not disabled it since. It is read only when the opt-in is
+// off, so that switching the opt-in off still disarms what was armed before.
 // Callers that act on the answer use mayBeArmed, which fails safe.
 func (s *Steps) autoMergeArmed(ctx context.Context, proposalID string) (bool, error) {
 	if s.DB == nil || s.Workspace == "" || proposalID == "" {
@@ -676,10 +673,11 @@ func (s *Steps) autoMergeArmed(ctx context.Context, proposalID string) (bool, er
 	}
 	var armed bool
 	err := s.DB.WithWorkspace(ctx, s.Workspace, func(ctx context.Context, tx pgx.Tx) error {
-		return tx.QueryRow(ctx, `SELECT coalesce((SELECT action='non-skill-auto-merge-enabled' FROM audit_events
-			WHERE workspace_id=$1 AND object_type='proposal' AND object_id=$2
-			AND action IN ('non-skill-auto-merge-enabled','non-skill-auto-merge-disabled')
-			ORDER BY created_at DESC, id DESC LIMIT 1), false)`, s.Workspace, proposalID).Scan(&armed)
+		err := tx.QueryRow(ctx, `SELECT auto_merge_armed FROM proposals WHERE workspace_id=$1 AND id=$2`, s.Workspace, proposalID).Scan(&armed)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil
+		}
+		return err
 	})
 	if err != nil {
 		return false, fmt.Errorf("read auto-merge state: %w", err)
@@ -708,11 +706,19 @@ func (s *Steps) auditAutoMerge(ctx context.Context, proposalID string, res publi
 	}
 }
 
+// auditAutoMergeErr records an auto-merge outcome and the state it leaves the
+// proposal in, in one transaction.
 func (s *Steps) auditAutoMergeErr(ctx context.Context, proposalID string, res publish.AutoMergeResult) error {
 	if s == nil || s.DB == nil || s.Workspace == "" {
 		return nil
 	}
 	return s.DB.WithWorkspace(ctx, s.Workspace, func(ctx context.Context, tx pgx.Tx) error {
+		if res.Action == "enabled" || res.Action == "disabled" {
+			if _, err := tx.Exec(ctx, `UPDATE proposals SET auto_merge_armed=$3 WHERE workspace_id=$1 AND id=$2`,
+				s.Workspace, proposalID, res.Action == "enabled"); err != nil {
+				return err
+			}
+		}
 		_, err := audit.Append(ctx, tx, s.Workspace, audit.Event{
 			Actor: "curator", Action: "non-skill-auto-merge-" + res.Action, ObjectType: "proposal", ObjectID: proposalID,
 			Details: map[string]any{"reason": res.Reason, "pr": res.Number, "files": res.Files, "bytes": res.Bytes},

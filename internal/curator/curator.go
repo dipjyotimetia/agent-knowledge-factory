@@ -26,11 +26,20 @@ type Evidence struct {
 	Digest         string
 	Classification string
 	Content        string
+	// Superseded marks a stored version that is no longer the source's current
+	// one. The release gate lets it support only text that cites exactly that
+	// version. It is never stored with a proposal.
+	Superseded bool `json:"-"`
 }
+
+// EvidenceID names one version of one source object. An investigation and the
+// release gate derive it the same way, so a claim recorded against a version
+// resolves to that version whichever of them reads it.
+func EvidenceID(location, revision string) string { return location + "@" + revision }
 
 // Edit replaces one exact occurrence of Old with New in Path. An empty Old on
 // a path that is not in the tree creates the file. ClaimIDs names the claims
-// that justify this edit. It is set on grounded (spans-v1) proposals only.
+// that justify this edit.
 type Edit struct {
 	Path     string   `json:"path"`
 	Old      string   `json:"old"`
@@ -38,11 +47,12 @@ type Edit struct {
 	ClaimIDs []string `json:"claim_ids,omitempty"`
 }
 
-// Claim ties one statement to evidence. The first two fields are the legacy
-// shape. A spans-v1 claim also carries a structured subject, predicate, value
-// and scope, and exact evidence spans. Ack lists sentences the author could
-// not tie to a quote. A reviewer must confirm each one. They are never
-// described as verified.
+// Claim ties one statement to evidence: a subject, predicate, value and scope,
+// and the exact evidence spans that carry the value. Ack lists sentences the
+// author could not tie to a quote. A reviewer must confirm each one. They are
+// never described as verified. A rule's or a person's claim has only the first
+// two fields until its spans are located, and no such claim is ever stored in
+// a proposal.
 type Claim struct {
 	Claim       string         `json:"claim"`
 	EvidenceIDs []string       `json:"evidence_ids"`
@@ -64,8 +74,6 @@ type Proposal struct {
 	Conflicts       []string `json:"conflicts"`
 	Risk            string   `json:"risk_level"`
 	Model           string   `json:"model"`
-	InputTokens     int      `json:"input_tokens"`
-	OutputTokens    int      `json:"output_tokens"`
 	TargetPaths     []string `json:"target_knowledge_paths"`
 	SourceRevisions []Source `json:"source_revisions"`
 }
@@ -275,13 +283,19 @@ func Propose(ctx context.Context, req Request) (Proposal, error) {
 	if prop.Decision != "create-skill" {
 		prop.Decision = "update"
 	}
-	if err := Validate(req, prop); err != nil {
+	check := checkEvidence
+	if declaresContracts(prop.Claims) {
+		// Data-access synthesis locates its own spans.
+		check = Validate
+	}
+	if err := check(req, prop); err != nil {
 		return Proposal{}, err
 	}
 	return prop, nil
 }
 
-// Manual builds a proposal from a human edit. It still has to pass Validate.
+// Manual builds a proposal from a person's edit. The edit has to pass
+// checkEvidence: a person cites a source, not a place in it.
 func Manual(req Request, edits []Edit, claims []Claim) (Proposal, error) {
 	prop := Proposal{
 		Decision: "update",
@@ -295,13 +309,14 @@ func Manual(req Request, edits []Edit, claims []Claim) (Proposal, error) {
 			Location: ev.Location, Revision: ev.Revision, Digest: ev.Digest,
 		})
 	}
-	if err := Validate(req, prop); err != nil {
+	if err := checkEvidence(req, prop); err != nil {
 		return Proposal{}, err
 	}
 	return prop, nil
 }
 
-// Validate rejects edits that are not grounded in the cited evidence.
+// Validate rejects a proposal whose edits are not grounded in the cited
+// evidence. Every claim has to carry spans that verify against it.
 func Validate(req Request, prop Proposal) error {
 	for _, edit := range prop.Edits {
 		if v := req.Paths.CheckPath(edit.Path); v != nil {
@@ -320,13 +335,28 @@ func Validate(req Request, prop Proposal) error {
 	if len(prop.Claims) == 0 {
 		return errors.New("update has no claim-to-evidence map")
 	}
-	if Structured(prop.Claims) {
-		// spans-v1: every claim carries verified spans. Token occurrence is
-		// not enough, so the legacy token checks below do not apply.
-		if v := GroundEdits(GroundEnv{Files: req.Files, Evidence: req.Evidence, Paths: req.Paths, StrictDigest: true, Limits: DefaultLimits(), DataAccess: req.DataAccess}, prop.Edits, prop.Claims); v != nil {
+	if !Structured(prop.Claims) {
+		return errors.New("claim has no evidence span")
+	}
+	if v := GroundEdits(GroundEnv{Files: req.Files, Evidence: req.Evidence, Paths: req.Paths, StrictDigest: true, Limits: DefaultLimits(), DataAccess: req.DataAccess}, prop.Edits, prop.Claims); v != nil {
+		return v
+	}
+	return nil
+}
+
+// checkEvidence rejects an edit whose new text its cited evidence does not
+// contain. It screens text that has no spans yet: what an extractor or a
+// reporter's hint proposes, before the spans are located, and a person's
+// direct edit, which never has them. A proposal is only ever accepted by
+// Validate.
+func checkEvidence(req Request, prop Proposal) error {
+	for _, edit := range prop.Edits {
+		if v := req.Paths.CheckPath(edit.Path); v != nil {
 			return v
 		}
-		return nil
+	}
+	if len(prop.Claims) == 0 {
+		return errors.New("update has no claim-to-evidence map")
 	}
 	byID := map[string]Evidence{}
 	for _, ev := range req.Evidence {
@@ -429,7 +459,7 @@ func retireReasonOf(body string) string {
 	return ""
 }
 
-// Structured reports whether every claim carries evidence spans (spans-v1).
+// Structured reports whether every claim carries evidence spans.
 func Structured(claims []Claim) bool {
 	if len(claims) == 0 {
 		return false
@@ -478,13 +508,13 @@ func applySuggested(req Request, authoritative []Evidence, prop *Proposal) {
 		Claim:       "Suggested edit matches pinned evidence. Observed: " + oneLine(req.Observed) + " Expected: " + oneLine(req.Expected),
 		EvidenceIDs: ids,
 	}
-	// The hint is untrusted. It becomes a proposal only if the legacy
-	// validator accepts it in the context of the file it changes (whole
+	// The hint is untrusted. It becomes a proposal only if
+	// checkEvidence accepts it in the context of the file it changes (whole
 	// evidence sentences on sentence boundaries, or a token swap that keeps
 	// the evidence's negation). Otherwise the curator abstains instead of
 	// failing the run.
 	trial := Proposal{Decision: DecisionUpdate, Edits: []Edit{edit}, Claims: []Claim{claim}}
-	if Validate(req, trial) != nil {
+	if checkEvidence(req, trial) != nil {
 		return
 	}
 	prop.Edits = append(prop.Edits, edit)
@@ -675,7 +705,7 @@ func changedTokens(old, newText string) []string {
 
 // swapAgrees reports whether sentence, after a token swap, has the negation
 // of some cited evidence sentence that carries the swapped-in tokens it
-// contains, as tokenSwap requires of spans-v1 proposals.
+// contains, as tokenSwap requires of proposals.
 func swapAgrees(sentence string, changed []string, cited map[string]Evidence) bool {
 	var mine []string
 	for _, tok := range changed {

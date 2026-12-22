@@ -39,8 +39,7 @@ func (c *Connector) FetchPinned(ctx context.Context) ([]akfsource.Pinned, error)
 		return nil, err
 	}
 	return []akfsource.Pinned{{
-		ID: c.cfg.SourceID, Location: "notion://" + id, Version: p.Edited,
-		Digest: ingestion.DigestOf(clean), Classification: c.cfg.Classification, Content: clean,
+		Location: "notion://" + id, Version: p.Edited, Digest: ingestion.DigestOf(clean), Content: clean,
 	}}, nil
 }
 

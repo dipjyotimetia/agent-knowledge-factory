@@ -28,9 +28,9 @@ type Skip struct {
 	Reason   string
 }
 
-// EvidenceLoad fetches an attempt's pinned evidence. It asks check before it
+// EvidenceLoad collects an attempt's evidence. It asks check before it
 // contacts a source and reports the sources it skipped.
-type EvidenceLoad func(ctx context.Context, check SourceCheck) ([]curator.Evidence, []Skip, error)
+type EvidenceLoad func(ctx context.Context, in Input, check SourceCheck) ([]curator.Evidence, []Skip, error)
 
 // AuditEvidenceSkipped is the audit action that records a source or document
 // an attempt skipped.
@@ -69,7 +69,7 @@ func (s Store) Evidence(ctx context.Context, in Input, load EvidenceLoad) ([]cur
 		return nil, fmt.Errorf("read evidence state: %w", err)
 	}
 	if !ready {
-		evidence, skipped, err := load(ctx, s.SourceAllowed)
+		evidence, skipped, err := load(ctx, in, s.SourceAllowed)
 		if err != nil {
 			return nil, fmt.Errorf("load evidence: %w", err)
 		}

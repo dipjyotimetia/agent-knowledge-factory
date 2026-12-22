@@ -176,6 +176,8 @@ High-signal series (not exhaustive):
 | `akf_db_pool_*`, `AKFDBPool*` | Connection pool saturation |
 | `akf_embedding_*`, `AKFEmbeddingErrors` | Opt-in vector path |
 | `akf_investigation_steps_total`, `AKFInvestigationErrors` | Curator / investigation failures |
+| `akf_publication_withheld_files`, `AKFPublicationWithheld` | A merged change without valid evidence is not served |
+| `akf_background_panics_total`, `AKFBackgroundPanics` | A worker or factoryd loop keeps crashing |
 | `akf_source_*`, `AKFSourceSyncFailing` | Connector / credential problems |
 
 ### Temporal: stuck or failed workflows

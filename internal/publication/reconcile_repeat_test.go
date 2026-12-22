@@ -90,7 +90,7 @@ func TestReconcileDoesNotRepeatTheGateForAHeldHead(t *testing.T) {
 // later scheduled reconciles end as rejected without re-running the gate.
 func TestReconcileDoesNotRepeatTheGateForARejectedHead(t *testing.T) {
 	f := newControlFixture(t)
-	f.commit(redAlpha)
+	f.commit(dropPages)
 	if err := f.reconcileOnce(t); !errors.Is(err, ErrRejected) {
 		t.Fatalf("first reconcile: %v", err)
 	}

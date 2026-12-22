@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -18,6 +19,7 @@ import (
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/config"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/evaluations"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/index"
+	"github.com/dipjyotimetia/agent-knowledge-factory/internal/jobs"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/publication"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/publish"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/storage/postgres"
@@ -68,7 +70,7 @@ func TestColdWorkerPublishesWithoutTemporal(t *testing.T) {
 	}
 	newService := func(db *postgres.DB, reader *index.Service) *publication.Service {
 		return &publication.Service{DB: db, Index: reader, Forge: forge, Workspace: ws, Identity: identity, CasesPath: suite, PolicyDigest: "fixture-policy",
-			Sources: func(context.Context) (publication.EvidenceSet, error) {
+			Sources: func(context.Context, publication.EvidenceQuery) (publication.EvidenceSet, error) {
 				return publication.EvidenceSet{{ID: "policy", Location: "github://fixture/sources/policy.md", Revision: strings.Repeat("b", 40), Digest: "fixture", Classification: "policy", Content: "The pipeline protocol marker is teal."}}, nil
 			}}
 	}
@@ -115,7 +117,34 @@ func TestColdWorkerPublishesWithoutTemporal(t *testing.T) {
 	}
 	addr := health.Addr().String()
 	_ = health.Close()
+	// The provider refuses every request. The sync has to ask it anyway.
+	var asked atomic.Int32
+	provider := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		asked.Add(1)
+		w.WriteHeader(http.StatusForbidden)
+	}))
+	defer provider.Close()
+	conf := filepath.Join(t.TempDir(), "config.yaml")
+	if err := os.WriteFile(conf, []byte(`workspace:
+  workspace_id: `+ws+`
+  display_name: Cold start
+sources:
+  - id: policy
+    provider: github
+    mode: tracked
+    owner: fixture
+    repo: sources
+    tracked_ref: main
+    credential_ref: env:FIXTURE_SOURCE_KEY
+    base_url: `+provider.URL+`
+    allow_hosts: ["`+strings.TrimPrefix(provider.URL, "http://")+`"]
+    allow_paths: ["policy.md"]
+    workspace_shareable: true
+`), 0o600); err != nil {
+		t.Fatal(err)
+	}
 	env := map[string]string{
+		"AKF_CONFIG": conf, "FIXTURE_SOURCE_KEY": "synthetic",
 		"AKF_DEV": "1", "AKF_REQUIRE_BRANCH_RULESET": "0", "AKF_WORKSPACE_ID": ws,
 		"AKF_DATABASE_URL": testutil.AppDSN(), "TEMPORAL_ADDRESS": temporal.Addr().String(),
 		"AKF_HEALTH_ADDR": addr, "AKF_STARTUP_RETRY_TIMEOUT": "5s",
@@ -142,7 +171,37 @@ func TestColdWorkerPublishesWithoutTemporal(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		published = got.SHA == sha && got.Generation == before.Generation+1
+		published = got.SHA == sha && got.Generation > before.Generation
+	}
+	// Permission changes and retention do not wait for Temporal either, and
+	// the jobs that start investigations do.
+	store := jobs.Store{DB: app, Workspace: ws}
+	for finished := 0; finished < 2; {
+		select {
+		case err := <-done:
+			t.Fatalf("cold worker stopped before its jobs ran: %v", err)
+		case <-ctx.Done():
+			t.Fatal("source sync and retention did not run without Temporal")
+		case <-time.After(50 * time.Millisecond):
+		}
+		status, err := store.List(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		finished = 0
+		for _, s := range status {
+			switch s.Kind {
+			case jobs.KindSources, jobs.KindRetention:
+				if s.Runs > 0 {
+					finished++
+				}
+			default:
+				t.Fatalf("job %s was scheduled without Temporal", s.Kind)
+			}
+		}
+	}
+	if asked.Load() == 0 {
+		t.Fatal("the source sync did not check the provider")
 	}
 	client := &http.Client{Timeout: 2 * time.Second}
 	for path, want := range map[string]int{"/readyz/publication": 200, "/readyz": 503} {

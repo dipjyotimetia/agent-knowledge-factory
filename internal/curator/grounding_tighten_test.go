@@ -54,9 +54,9 @@ func TestSuggestedFragmentThatDropsANegationIsRefused(t *testing.T) {
 	}
 }
 
-// A legacy token swap must agree on negation with the evidence sentence
+// A token swap in a direct edit must agree on negation with the evidence sentence
 // that carries the new token.
-func TestLegacyTokenSwapMustKeepTheEvidenceNegation(t *testing.T) {
+func TestDirectTokenSwapMustKeepTheEvidenceNegation(t *testing.T) {
 	const contract = "# Payments contract\n\nOperators must never retry a payout by `payout_id` alone.\n"
 	ev := []curator.Evidence{{ID: "e1", Location: "contracts/payments/README.md", Revision: "r1", Classification: "contract",
 		Content: contract, Digest: curator.DigestOf(contract)}}

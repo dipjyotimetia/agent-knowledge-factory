@@ -30,6 +30,11 @@ type controlFixture struct {
 func newControlFixture(t *testing.T) *controlFixture {
 	t.Helper()
 	svc, base, files := publicationFixture(t)
+	return controlFixtureOn(t, svc, base, files)
+}
+
+func controlFixtureOn(t *testing.T, svc *Service, base Baseline, files map[string]string) *controlFixture {
+	t.Helper()
 	admin, _ := testutil.OpenMigrated(t)
 	f := &controlFixture{svc: svc, forge: svc.Forge.(*publish.Memory), admin: admin, files: files, base: base}
 	f.ops = f.operatorService(t, svc.Forge)
@@ -366,4 +371,18 @@ func Test25BConcurrentPromotionsAndHoldSerialise(t *testing.T) {
 	if (promoted == 1) != (final.SHA == head) {
 		t.Fatalf("pointer %s inconsistent with %d promotions", final.SHA, promoted)
 	}
+}
+
+// withheld is what the release receipt of a commit says it left out.
+func (f *controlFixture) withheld(t *testing.T, sha string) []Withheld {
+	t.Helper()
+	base := f.baseline(t)
+	if base.SHA != sha {
+		t.Fatalf("active %s, want %s", base.SHA, sha)
+	}
+	out, err := f.svc.withheldOf(t.Context(), base.ReleaseID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return out
 }

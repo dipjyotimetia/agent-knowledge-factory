@@ -13,7 +13,8 @@ explains how they fit together.
 | Skill | An Agent Skill (`SKILL.md` and its folder). Indexed as untrusted bytes; its scripts are never run, and it is never auto-merged. |
 | Data-access contract | A page with a `data_access` block that describes a read-only query an agent may run ([data access](runbooks/data-access.md)). |
 | Source | A pinned or tracked external system (GitHub, Notion, Slack, SharePoint) read as evidence. An operator classifies its paths (`contract`, `policy`, ...) and decides whether it is workspace-shareable. |
-| Evidence, grounding | A claim is grounded when it cites a pinned source classified `contract` or `policy`. The release gate rejects ungrounded stable content (`claim-evidence`). |
+| Evidence, grounding | A claim is grounded when it cites a pinned source classified `contract` or `policy`. The first release is rejected with `claim-evidence` if it holds ungrounded stable content; later, an ungrounded change is withheld. |
+| Withheld | A merged file that a release leaves out because its change has no valid evidence. The last approved text keeps being served and an operator is alerted ([ADR 0030](adr/0030-stored-evidence-and-withheld-changes.md)). |
 | Golden cases | `curation.cases`: questions the published knowledge must answer. The release gate scores the candidate against them and refuses a critical failure or a regression. |
 | Release gate | The checks a tree passes before it can be published: bundle validity, evidence, lifecycle, golden cases, and optionally execution replay ([publication](runbooks/publication.md)). |
 | Candidate | A tree the release gate is evaluating, staged in a private index no agent can read. |

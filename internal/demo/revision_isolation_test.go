@@ -51,7 +51,7 @@ func Test24HTTPAndMCPUseTheActiveRelease(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	idx, fixture := index.New(app), index.NewFixture(app)
+	idx, fixture := index.New(app), index.NewFixture(t, app)
 	authn, err := auth.New([]config.Token{
 		{Token: "scoped", WorkspaceID: workspace, Role: auth.RoleAgent},
 		{Token: "other", WorkspaceID: other, Role: auth.RoleAgent},
@@ -102,7 +102,7 @@ func Test24HTTPAndMCPUseTheActiveRelease(t *testing.T) {
 		t.Fatal(err)
 	}
 	releases := publication.Service{DB: app, Index: idx, Forge: forge, Workspace: workspace, Identity: identity,
-		CasesPath: caseFile, PolicyDigest: "fixture-policy", Sources: func(context.Context) (publication.EvidenceSet, error) {
+		CasesPath: caseFile, PolicyDigest: "fixture-policy", Sources: func(context.Context, publication.EvidenceQuery) (publication.EvidenceSet, error) {
 			return publication.EvidenceSet{{ID: "policy", Location: authoritative, Classification: "policy",
 				Revision: strings.Repeat("d", 40), Digest: "fixture", Content: "The pipeline protocol is approved."}}, nil
 		}}

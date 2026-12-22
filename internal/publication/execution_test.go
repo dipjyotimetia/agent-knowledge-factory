@@ -69,9 +69,11 @@ func execTree(t testing.TB, release string) map[string]string {
 	return files
 }
 
+const dedupePolicy = "External consumers must deduplicate by `eventId` before any side effect."
+
 func execEvidence() (EvidenceSet, error) {
 	return EvidenceSet{
-		{ID: "policy", Location: "github://fixture/sources/policy.md", Revision: strings.Repeat("b", 40), Digest: "test-digest", Classification: "policy", Content: "External consumers must deduplicate by `eventId` before any side effect."},
+		{ID: "policy", Location: "github://fixture/sources/policy.md", Revision: strings.Repeat("b", 40), Digest: curator.DigestOf(dedupePolicy), Classification: "policy", Content: dedupePolicy},
 		{ID: "contract", Location: "github://example/contracts/contracts/avro/movement-lifecycle-event.avsc", Revision: "8e6680d683ac728f0f089bd60e4a96576ab4ed45", Digest: "contract-digest", Classification: "contract", Content: "avro contract"},
 	}, nil
 }
@@ -110,7 +112,7 @@ func newExecFx(t *testing.T, release string, gate bool) *execFx {
 	if err := os.WriteFile(cases, raw, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	svc := &Service{DB: app, Index: index.New(app), Forge: forge, Workspace: ws, Identity: identity, CasesPath: cases, PolicyDigest: "policy", Sources: func(context.Context) (EvidenceSet, error) { return execEvidence() }}
+	svc := &Service{DB: app, Index: index.New(app), Forge: forge, Workspace: ws, Identity: identity, CasesPath: cases, PolicyDigest: "policy", Sources: func(context.Context, EvidenceQuery) (EvidenceSet, error) { return execEvidence() }}
 	if err := admin.WithWorkspace(ctx, ws, func(ctx context.Context, tx pgx.Tx) error {
 		_, err := tx.Exec(ctx, `UPDATE workspaces SET publication_hold=false WHERE id=$1`, ws)
 		return err
@@ -188,9 +190,16 @@ func Test35BExecutionRegressionRejectsAndKeepsTheActiveRevision(t *testing.T) {
 	if err != nil || after != f.base {
 		t.Fatalf("the active revision moved: %+v -> %+v (%v)", f.base, after, err)
 	}
-	// The same candidate through the real release path is rejected too and the
-	// pointer stays.
-	f.forge.HumanCommit(execTree(t, "stale"))
+	// A pushed head that regresses the same tasks is rejected by the release
+	// path too and the pointer stays. The pages are removed: a rewrite without
+	// evidence would be left out of the release and never reach this gate.
+	pushed, stale := execTree(t, "reviewed"), execTree(t, "stale")
+	for name, body := range pushed {
+		if stale[name] != body {
+			delete(pushed, name)
+		}
+	}
+	f.forge.HumanCommit(pushed)
 	if _, err := f.svc.RequestRelease(ctx, Request{Trigger: "operator"}); err != nil {
 		t.Fatal(err)
 	}
@@ -335,11 +344,11 @@ func (f *execFx) fix(t *testing.T, linked string) fix {
 			t.Fatal(err)
 		}
 		files[e.path] = strings.Replace(body[e.path], e.old, e.new, 1)
-		prop.Edits = append(prop.Edits, curator.Edit{Path: e.path, Old: e.old, New: e.new})
+		prop.Edits = append(prop.Edits, curator.Edit{Path: e.path, Old: e.old, New: e.new, ClaimIDs: []string{"c1"}})
 	}
 	prop.Decision = "update"
-	prop.Claims = []curator.Claim{{Claim: "The consumers deduplicate by eventId", EvidenceIDs: []string{"policy"}}}
-	prop.SourceRevisions = []curator.Source{{Location: "github://fixture/sources/policy.md", Revision: strings.Repeat("b", 40), Digest: "test-digest"}}
+	prop.Claims = []curator.Claim{quoteClaim("policy", dedupePolicy, "eventId")}
+	prop.SourceRevisions = []curator.Source{{Location: "github://fixture/sources/policy.md", Revision: strings.Repeat("b", 40), Digest: curator.DigestOf(dedupePolicy)}}
 	headNow, err := f.forge.DefaultHead(ctx)
 	if err != nil {
 		t.Fatal(err)

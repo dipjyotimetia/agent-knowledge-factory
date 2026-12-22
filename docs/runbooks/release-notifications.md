@@ -39,8 +39,11 @@ X-AKF-Timestamp: 1767225600            # Unix seconds of this attempt
 X-AKF-Signature-256: sha256=9b1d...
 
 {"event":"release.published","notification_id":"6f1c0f0e-...","workspace_id":"banking",
- "release_sha":"<40-hex>","generation":42,"published_at":"2026-01-01T00:00:00Z"}
+ "release_sha":"<40-hex>","generation":42,"published_at":"2026-01-01T00:00:00Z","withheld":0}
 ```
+
+`withheld` counts the merged files the release leaves out because they have no
+valid evidence ([publication](publication.md#a-change-is-left-out-of-a-release-withheld)).
 
 Verify before acting:
 

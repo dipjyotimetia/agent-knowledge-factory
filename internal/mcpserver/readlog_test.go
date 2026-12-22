@@ -50,7 +50,7 @@ func TestMCPReadsAreAttributed(t *testing.T) {
 	if err := admin.CreateWorkspace(ctx, postgres.Workspace{ID: ws, DisplayName: "mcp", KnowledgeRepo: "k", KnowledgeRoot: root}); err != nil {
 		t.Fatal(err)
 	}
-	knowledge := index.NewFixture(app)
+	knowledge := index.NewFixture(t, app)
 	if err := knowledge.Reindex(ctx, ws, "rl-sha", root); err != nil {
 		t.Fatal(err)
 	}

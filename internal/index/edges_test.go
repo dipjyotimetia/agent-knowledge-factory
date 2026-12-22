@@ -42,7 +42,7 @@ func edgesOf(t *testing.T, db *postgres.DB, ws, sha string) int {
 func TestEdgesFollowStagingPromotionAndRollback(t *testing.T) {
 	_, app, ws := snapWorkspace(t)
 	ctx := context.Background()
-	svc := index.NewFixture(app)
+	svc := index.NewFixture(t, app)
 	if err := svc.Reindex(ctx, ws, "sha-a", edgeTree(t, "Ledger a")); err != nil {
 		t.Fatal(err)
 	}
@@ -85,7 +85,7 @@ func TestEdgesFollowStagingPromotionAndRollback(t *testing.T) {
 func TestCandidateEdgesAreStagedPromotedAndDropped(t *testing.T) {
 	admin, app, ws := snapWorkspace(t)
 	ctx := context.Background()
-	svc := index.NewFixture(app)
+	svc := index.NewFixture(t, app)
 	stage := func() string {
 		id := uuid.NewString()
 		if err := admin.WithWorkspace(ctx, ws, func(ctx context.Context, tx pgx.Tx) error {
@@ -134,7 +134,7 @@ func TestEdgesAreWorkspaceIsolated(t *testing.T) {
 	if err := admin.CreateWorkspace(ctx, postgres.Workspace{ID: other, DisplayName: other}); err != nil {
 		t.Fatal(err)
 	}
-	svc := index.NewFixture(app)
+	svc := index.NewFixture(t, app)
 	if err := svc.Reindex(ctx, ws, "sha-a", edgeTree(t, "Ledger a")); err != nil {
 		t.Fatal(err)
 	}
@@ -168,7 +168,7 @@ func neighbourQuery(seeds ...string) index.SectionQuery {
 func TestNeighbourReadFollowsEdges(t *testing.T) {
 	_, app, ws := snapWorkspace(t)
 	ctx := context.Background()
-	svc := index.NewFixture(app)
+	svc := index.NewFixture(t, app)
 	if err := svc.Reindex(ctx, ws, "sha-a", edgeTree(t, "Ledger a")); err != nil {
 		t.Fatal(err)
 	}
@@ -203,11 +203,11 @@ func TestNeighbourReadFollowsEdges(t *testing.T) {
 func TestNeighbourReadIsOneSnapshotWhilePointerMoves(t *testing.T) {
 	_, app, ws := snapWorkspace(t)
 	ctx := context.Background()
-	svc := index.NewFixture(app)
+	svc := index.NewFixture(t, app)
 	if err := svc.Reindex(ctx, ws, "sha-a", edgeTree(t, "Ledger a")); err != nil {
 		t.Fatal(err)
 	}
-	mover := index.NewFixture(app)
+	mover := index.NewFixture(t, app)
 	if err := mover.Stage(ctx, ws, "sha-b", snapTree(t, map[string]string{
 		"a.md": snapPage("Ledger a2", "The ledger rule is in [c](c.md)."),
 		"c.md": snapPage("Ledger c", "Retry the ledger once."),

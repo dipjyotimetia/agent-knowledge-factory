@@ -41,8 +41,8 @@ var safeCode = regexp.MustCompile(`^[a-z0-9-]{1,48}$`)
 // checkDataAccess applies the contract rules to the files an edit set
 // produces. quotesByEdit holds, per edit, the verified authoritative quotes of
 // the claims the edit cites. It is the data-access arm of GroundEdits and runs
-// for every proposal path: the deterministic synthesizer, the model, the
-// legacy adapter and human manual edits.
+// for every proposal path: the deterministic synthesizer, the model, an
+// extractor and a person's direct edit.
 func checkDataAccess(env GroundEnv, edits []Edit, quotesByEdit [][]string) *Violation {
 	gate := env.DataAccess
 	var reg dataaccess.Registry

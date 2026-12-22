@@ -184,9 +184,23 @@ func SourceResources(s *Skill) []string {
 	if s == nil {
 		return nil
 	}
+	return resourcesIn(s.Front)
+}
+
+// CitedIn is SourceResources for the text of a SKILL.md that is not on disk.
+func CitedIn(text string) []string {
+	fm, _, has := splitFrontmatter(text)
+	if !has {
+		return nil
+	}
+	meta, _ := parseFrontmatter(fm)
+	return resourcesIn(meta)
+}
+
+func resourcesIn(front map[string]any) []string {
 	var out []string
 	seen := map[string]bool{}
-	for _, r := range frontSources(s.Front["sources"]) {
+	for _, r := range frontSources(front["sources"]) {
 		r = strings.TrimSpace(r)
 		if i := strings.Index(r, "?revision="); i >= 0 {
 			r = r[:i]

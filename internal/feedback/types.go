@@ -236,6 +236,8 @@ var (
 	ErrConflict = errors.New("feedback idempotency key reused with different content")
 	// ErrSecret means the text held a credential. Only a redacted audit row was kept.
 	ErrSecret = errors.New("feedback contained a secret and was rejected")
+	// ErrActorRequired is a credential without a stable actor identity.
+	ErrActorRequired = errors.New("a stable actor identity is required")
 	// ErrForbidden is a caller that may not do this.
 	ErrForbidden = errors.New("feedback action is not permitted")
 	// ErrNotConfigured means the store is missing.

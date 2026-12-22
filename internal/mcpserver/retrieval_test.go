@@ -53,7 +53,7 @@ func newRetrievalRigConfig(t *testing.T, cfg retrieval.Config) *retrievalRig {
 	if err := admin.CreateWorkspace(ctx, postgres.Workspace{ID: ws, DisplayName: ws}); err != nil {
 		t.Fatal(err)
 	}
-	svc := index.NewFixture(app)
+	svc := index.NewFixture(t, app)
 	svc.Now = fixedNow
 	r := &retrievalRig{t: t, svc: svc, ws: ws}
 	r.reindex = func(sha string, files map[string]string) {

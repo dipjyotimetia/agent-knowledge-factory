@@ -86,7 +86,7 @@ func Test32DMCPSearchFilterAndGetReturnStructuredContract(t *testing.T) {
 	if err := admin.CreateWorkspace(ctx, postgres.Workspace{ID: "mcp-da", DisplayName: "mcp", KnowledgeRepo: "k", KnowledgeRoot: root}); err != nil {
 		t.Fatal(err)
 	}
-	knowledge := index.NewFixture(app)
+	knowledge := index.NewFixture(t, app)
 	if err := knowledge.Reindex(ctx, "mcp-da", "mcp-sha", root); err != nil {
 		t.Fatal(err)
 	}

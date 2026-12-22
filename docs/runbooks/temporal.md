@@ -96,8 +96,10 @@ runs on it.
 ### Batch jobs (not Temporal)
 
 The worker registers these in `scheduled_jobs` at start and runs each when it
-is due. A job holds a two-minute lease that it renews while it runs; a worker
-that loses the lease stops the run, and a crashed worker's lease expires and
+is due. The `sources`, `retention` and `reembed` jobs do not wait for Temporal;
+`curation` and `discovery` start investigations, so they do. A job holds a
+two-minute lease that it renews while it runs. A run that cannot renew it is
+stopped before the lease ends, and a crashed worker's lease expires and
 another replica takes the job. A failed run is retried after five minutes.
 
 | Job | Interval | When |
@@ -193,8 +195,9 @@ a pull request or wrote rows would run again.
   registry checks pass, and continues during an outage; check
   `/readyz/publication` and the queue age independently. On a worker that was
   already running, the batch jobs keep running, though the curation job
-  cannot start investigations; a worker that starts during the outage waits
-  for Temporal before it runs them. The Temporal
+  cannot start investigations. A worker that starts during the outage runs
+  source sync, retention and re-embedding, and waits for Temporal before it
+  runs `curation` and `discovery`. The Temporal
   dial retries until recovery or shutdown. Do not restart a worker
   to clear a Temporal outage.
 - Once Temporal is back, running workflows continue where they were and

@@ -82,9 +82,11 @@ func (s Store) Submit(ctx context.Context, sub Submission) (Ack, error) {
 	default:
 		return Ack{}, ErrForbidden
 	}
+	// An observation is owned by who made it: an agent reads back only its own,
+	// and one without an owner could never be followed up.
 	actor := p.ActorID
 	if !domain.ValidActorID(actor) {
-		actor = "unknown"
+		return Ack{}, ErrActorRequired
 	}
 	if sub.Channel != ChannelMCP && sub.Channel != ChannelHTTP {
 		return Ack{}, ErrForbidden
@@ -182,7 +184,7 @@ func (s Store) checkRelease(ctx context.Context, tx pgx.Tx, r newRow) error {
 	if known {
 		return nil
 	}
-	if !releasePattern.MatchString(r.revision) || r.run == "" || r.actor == "unknown" {
+	if !releasePattern.MatchString(r.revision) || r.run == "" {
 		return invalid(CodeUnknownRelease)
 	}
 	known, err := experience.RunCitesRevision(ctx, tx, r.ws, r.run, r.actor, r.revision)
