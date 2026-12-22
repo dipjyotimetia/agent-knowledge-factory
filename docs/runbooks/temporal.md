@@ -121,7 +121,7 @@ outcome and whether a worker holds it now.
 
 Signals on `InvestigateGapWorkflow`: `investigation-review` (a reviewer's
 decision) and `resume-investigation`. Do not send them by hand: use the API
-(`POST /v1/gaps/{id}/approval`) or `kfactory curate --resume <attempt-id>`,
+(`POST /v1/gaps/{id}/decision`) or `kfactory curate --resume <attempt-id>`,
 which record the decision in PostgreSQL first.
 
 ## Inspect

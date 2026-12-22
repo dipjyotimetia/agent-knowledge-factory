@@ -261,8 +261,9 @@ func validCommon(domain, task, session string) error {
 	return nil
 }
 
-// Validate checks a search request: a 200 character
-// query and a limit that is clamped to 1..20 with a default of 10.
+// Validate checks a search request: a 200 character query and a limit of 1 to
+// 20 with a default of 10. The HTTP and MCP servers refuse a larger limit; for
+// other callers it is clamped here.
 func (r SearchRequest) Validate() (SearchRequest, error) {
 	q, err := validQuery(r.Query)
 	if err != nil {

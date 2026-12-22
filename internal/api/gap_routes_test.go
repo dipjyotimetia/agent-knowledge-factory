@@ -19,6 +19,7 @@ import (
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/retrieval"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/storage/postgres"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/testutil"
+	"github.com/dipjyotimetia/agent-knowledge-factory/internal/testutil/apicontract"
 	"github.com/google/uuid"
 )
 
@@ -54,14 +55,14 @@ func newGapRig(t *testing.T) *gapRig {
 		Gaps:            intake,
 		ReviewWorkspace: ws,
 	}
-	return &gapRig{t: t, ws: ws, handler: api.New(deps).Handler(), deps: deps}
+	return &gapRig{t: t, ws: ws, handler: apicontract.Wrap(t, api.New(deps).Handler()), deps: deps}
 }
 
 // withStart serves the rig's routes from a new server whose StartGap is
 // start.
 func (g *gapRig) withStart(start func(context.Context, string) error) {
 	g.deps.StartGap = start
-	g.handler = api.New(g.deps).Handler()
+	g.handler = apicontract.Wrap(g.t, api.New(g.deps).Handler())
 }
 
 func (g *gapRig) do(token, method, path string, body any) *httptest.ResponseRecorder {
@@ -172,7 +173,7 @@ func TestGapValidationNamesTheField(t *testing.T) {
 	bad := g.report("bad")
 	bad.Category = "ECHO-ME-NOT"
 	got := g.do("alice", http.MethodPost, "/v1/gaps", bad)
-	var body map[string]string
+	var body map[string]any
 	decodeInto(t, got, &body)
 	if got.Code != http.StatusBadRequest || body["code"] != "invalid_report" || body["field"] != "category" ||
 		body["reason"] != domain.ReasonInvalidValue || body["request_id"] == "" || strings.Contains(got.Body.String(), "ECHO-ME-NOT") {
@@ -276,7 +277,7 @@ func TestUnmatchedRoutesAndTimeoutAreJSON(t *testing.T) {
 	req := httptest.NewRequest(http.MethodGet, "/v1/search?q=x", nil)
 	req.Header.Set("Authorization", "Bearer slow")
 	timed := httptest.NewRecorder()
-	srv.Handler().ServeHTTP(timed, req)
+	apicontract.Wrap(t, srv.Handler()).ServeHTTP(timed, req)
 	check(timed, http.StatusServiceUnavailable, "timeout")
 }
 

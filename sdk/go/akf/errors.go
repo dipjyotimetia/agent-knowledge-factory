@@ -26,6 +26,8 @@ type Error struct {
 	// invalid_report. Reason is required, too_long, too_many or invalid_value.
 	Field  string
 	Reason string
+	// Allowed lists the values the field takes, when it has a fixed set.
+	Allowed []string
 	// GapID is the gap that was stored, for code investigation_unavailable:
 	// the report is recorded and a retry with the same client_event_id
 	// returns it.
@@ -164,6 +166,32 @@ func codeFromStatus(status int) string {
 	return "error"
 }
 
+// setDetail reads the "field=<name> reason=<reason> allowed=<a>,<b>" words of a
+// tool error.
+func (e *Error) setDetail(detail string) {
+	for kv := range strings.FieldsSeq(detail) {
+		k, v, _ := strings.Cut(kv, "=")
+		switch {
+		case k == "field" && isField(v):
+			e.Field = v
+		case k == "reason" && isCode(v):
+			e.Reason = v
+		case k == "allowed":
+			e.setAllowed(strings.Split(v, ","))
+		}
+	}
+}
+
+// setAllowed keeps the values only when each is a plain name.
+func (e *Error) setAllowed(values []string) {
+	for _, v := range values {
+		if !isField(v) {
+			return
+		}
+	}
+	e.Allowed = values
+}
+
 // parseToolError turns the text of an MCP tool error into an Error. The server
 // writes tool errors as "code: message" or "<noun> rejected: code". The text is
 // server-authored and safe; it is bounded and never mixed with caller input.
@@ -185,15 +213,7 @@ func parseToolError(op, text string) *Error {
 		code, rest, _ := strings.Cut(detail, " ")
 		if isCode(code) {
 			e.Code, e.Message = code, ""
-			for kv := range strings.FieldsSeq(rest) {
-				k, v, _ := strings.Cut(kv, "=")
-				switch {
-				case k == "field" && isField(v):
-					e.Field = v
-				case k == "reason" && isCode(v):
-					e.Reason = v
-				}
-			}
+			e.setDetail(rest)
 		}
 	default:
 		if code, rest, ok := strings.Cut(text, ": "); ok && isCode(code) {
@@ -201,15 +221,7 @@ func parseToolError(op, text string) *Error {
 			if code == "invalid_request" {
 				// "...: field=<name> reason=<reason>", built from the tool's
 				// input schema; the server never puts a sent value there.
-				for kv := range strings.FieldsSeq(rest) {
-					k, v, _ := strings.Cut(kv, "=")
-					switch {
-					case k == "field" && isField(v):
-						e.Field = v
-					case k == "reason" && isCode(v):
-						e.Reason = v
-					}
-				}
+				e.setDetail(rest)
 			}
 			if code == "investigation_unavailable" {
 				// "gap <id> was recorded ..."

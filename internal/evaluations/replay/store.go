@@ -831,7 +831,7 @@ func (s Store) Get(ctx context.Context, id string) (View, error) {
 			return err
 		}
 		v.Receipt, v.Finished = rec, finished
-		return tx.QueryRow(ctx, `SELECT c.created_at, coalesce(r.summary, 'null'::jsonb) FROM execution_comparisons c
+		return tx.QueryRow(ctx, `SELECT c.created_at, r.summary FROM execution_comparisons c
 			LEFT JOIN execution_receipts r ON (r.workspace_id,r.comparison_id)=(c.workspace_id,c.id) WHERE c.workspace_id=$1 AND c.id=$2::uuid`, s.Workspace, id).
 			Scan(&v.CreatedAt, &v.Summary)
 	})
@@ -843,7 +843,7 @@ func (s Store) Get(ctx context.Context, id string) (View, error) {
 
 // Page is a stable page of comparisons.
 type Page struct {
-	Items      []View `json:"items"`
+	Items      []View `json:"executions"`
 	NextCursor string `json:"next_cursor,omitempty"`
 }
 

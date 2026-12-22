@@ -16,6 +16,7 @@ import (
 
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/api"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/sources"
+	"github.com/dipjyotimetia/agent-knowledge-factory/internal/testutil/apicontract"
 	"github.com/jackc/pgx/v5"
 )
 
@@ -24,7 +25,7 @@ import (
 // unaffected.
 func TestWebhookRoutesAreThrottledPerPeer(t *testing.T) {
 	srv := api.New(api.Deps{})
-	handler := srv.Handler()
+	handler := apicontract.Wrap(t, srv.Handler())
 	for _, path := range []string{"/v1/github/webhook", "/v1/sources/src/events"} {
 		var limited *httptest.ResponseRecorder
 		for range 400 {
@@ -59,7 +60,7 @@ func TestWebhookThrottleBehindTrustedProxy(t *testing.T) {
 	srv := api.New(api.Deps{
 		TrustedProxies: []netip.Prefix{netip.MustParsePrefix("10.0.0.0/8")},
 	})
-	handler := srv.Handler()
+	handler := apicontract.Wrap(t, srv.Handler())
 	send := func(remote string, forwarded ...string) int {
 		req := httptest.NewRequest(http.MethodPost, "/v1/github/webhook", strings.NewReader("{}"))
 		req.RemoteAddr = remote
@@ -113,7 +114,7 @@ func TestSourceWebhookRefusesMalformedSignatureWithoutTheDatabase(t *testing.T) 
 	srv := api.New(api.Deps{
 		SourceEvents: &sources.WebhookIngest{DB: db},
 	})
-	handler := srv.Handler()
+	handler := apicontract.Wrap(t, srv.Handler())
 	now := strconv.FormatInt(time.Now().Unix(), 10)
 	for _, sig := range []string{"", "sha256=zz", "sha1=" + strings.Repeat("a", 64), "sha256=" + strings.Repeat("A", 64)} {
 		req := httptest.NewRequest(http.MethodPost, "/v1/sources/src/events", strings.NewReader(`{"kind":"upsert"}`))
@@ -136,7 +137,7 @@ func TestWebhookOversizedBodyIs413(t *testing.T) {
 	srv := api.New(api.Deps{
 		WebhookSecret: "secret",
 	})
-	handler := srv.Handler()
+	handler := apicontract.Wrap(t, srv.Handler())
 	for path, size := range map[string]int{"/v1/github/webhook": 1<<20 + 1, "/v1/sources/src/events": 64<<10 + 1} {
 		req := httptest.NewRequest(http.MethodPost, path, strings.NewReader(strings.Repeat("a", size)))
 		req.RemoteAddr = "203.0.113.20:4000"
@@ -155,7 +156,7 @@ func TestGitHubWebhookSlowSendersDoNotStarveRoute(t *testing.T) {
 	srv := api.New(api.Deps{
 		WebhookSecret: "secret",
 	})
-	handler := srv.Handler()
+	handler := apicontract.Wrap(t, srv.Handler())
 	var wg sync.WaitGroup
 	writers := make([]*io.PipeWriter, 0, 12)
 	for i := range 12 {
@@ -185,7 +186,7 @@ func TestGitHubWebhookSlowSendersDoNotStarveRoute(t *testing.T) {
 // The source route caps one peer's requests in flight before the body read.
 func TestSourceWebhookPerPeerInFlight(t *testing.T) {
 	srv := api.New(api.Deps{})
-	handler := srv.Handler()
+	handler := apicontract.Wrap(t, srv.Handler())
 	var wg sync.WaitGroup
 	writers := make([]*io.PipeWriter, 0, 4)
 	for range 4 {

@@ -15,6 +15,7 @@ import (
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/retrieval"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/storage/postgres"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/testutil"
+	"github.com/dipjyotimetia/agent-knowledge-factory/internal/testutil/apicontract"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 )
@@ -42,7 +43,7 @@ func controlServer(t *testing.T) (*postgres.DB, *postgres.DB, string, http.Handl
 		Knowledge:  svc.Published(),
 		Retrieval:  retrieval.NewPublic(svc, retrieval.Engine{Config: retrieval.DefaultConfig()}),
 	})
-	return admin, app, ws, srv.Handler()
+	return admin, app, ws, apicontract.Wrap(t, srv.Handler())
 }
 
 // 25-G: no HTTP route performs a publication control action for any role.
@@ -89,7 +90,7 @@ func Test25GAgentCuratorAndReviewerCannotControlPublication(t *testing.T) {
 		}
 		// A reviewer decision endpoint does not accept control fields either.
 		rec := httptest.NewRecorder()
-		req := httptest.NewRequest(http.MethodPost, "/v1/gaps/"+uuid.NewString()+"/approval", strings.NewReader(body))
+		req := httptest.NewRequest(http.MethodPost, "/v1/gaps/"+uuid.NewString()+"/decision", strings.NewReader(body))
 		req.Header.Set("Authorization", "Bearer "+role+"-token")
 		handler.ServeHTTP(rec, req)
 		if rec.Code < 400 {

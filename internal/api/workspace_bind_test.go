@@ -8,6 +8,7 @@ import (
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/api"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/auth"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/config"
+	"github.com/dipjyotimetia/agent-knowledge-factory/internal/testutil/apicontract"
 )
 
 func TestBoundProcessRefusesAnotherWorkspace(t *testing.T) {
@@ -22,7 +23,7 @@ func TestBoundProcessRefusesAnotherWorkspace(t *testing.T) {
 		Authn:          az,
 		BoundWorkspace: "banking-demo",
 	})
-	h := srv.Handler()
+	h := apicontract.Wrap(t, srv.Handler())
 	req := httptest.NewRequest(http.MethodGet, "/v1/workspace", nil)
 	req.Header.Set("Authorization", "Bearer away")
 	rec := httptest.NewRecorder()

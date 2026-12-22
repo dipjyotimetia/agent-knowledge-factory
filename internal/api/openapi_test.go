@@ -15,6 +15,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/dipjyotimetia/agent-knowledge-factory/internal/testutil/apicontract"
 	"go.yaml.in/yaml/v3"
 )
 
@@ -245,7 +246,7 @@ func TestOpenAPIStructure(t *testing.T) {
 func TestOpenAPIErrorShapeMatchesServer(t *testing.T) {
 	srv := New(Deps{})
 	rec := httptest.NewRecorder()
-	srv.Handler().ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/readyz", nil))
+	apicontract.Wrap(t, srv.Handler()).ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/readyz", nil))
 	var body map[string]any
 	if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
 		t.Fatal(err)
@@ -298,4 +299,149 @@ func walkRefs(node any, fn func(string)) {
 			walkRefs(child, fn)
 		}
 	}
+}
+
+// Every operation follows the same conventions, so a client written for one
+// route works for the next: a unique camelCase operationId, a summary and a
+// declared tag; a body limit that answers 413; a workspace_id parameter on
+// each protected route; and one paging shape on each list.
+func TestOpenAPIOperationConventions(t *testing.T) {
+	spec := loadSpec(t)
+	tags := map[string]bool{}
+	for _, raw := range spec["tags"].([]any) {
+		tag := raw.(map[string]any)
+		if tag["description"] == nil {
+			t.Errorf("tag %v has no description", tag["name"])
+		}
+		tags[tag["name"].(string)] = true
+	}
+	operationID := regexp.MustCompile(`^(get|list|search|submit|report|receive|decide|classify|dismiss)[A-Z][A-Za-z]*$`)
+	seen := map[string]string{}
+	lists := 0
+	for path, item := range spec["paths"].(map[string]any) {
+		for method, raw := range item.(map[string]any) {
+			if !httpMethods[method] {
+				continue
+			}
+			name := strings.ToUpper(method) + " " + path
+			op := raw.(map[string]any)
+			id, _ := op["operationId"].(string)
+			if !operationID.MatchString(id) {
+				t.Errorf("%s: operationId %q is not a verb and a noun", name, id)
+			}
+			if other := seen[id]; other != "" {
+				t.Errorf("%s and %s share the operationId %q", name, other, id)
+			}
+			seen[id] = name
+			if s, _ := op["summary"].(string); s == "" {
+				t.Errorf("%s has no summary", name)
+			}
+			used, _ := op["tags"].([]any)
+			if len(used) != 1 || !tags[used[0].(string)] {
+				t.Errorf("%s: tags %v, want one declared tag", name, used)
+			}
+			responses := op["responses"].(map[string]any)
+			if op["requestBody"] != nil {
+				for _, code := range []string{"400", "413"} {
+					if responses[code] == nil {
+						t.Errorf("%s takes a body and does not document %s", name, code)
+					}
+				}
+			}
+			params := map[string]map[string]any{}
+			list, _ := op["parameters"].([]any)
+			for _, p := range list {
+				param := p.(map[string]any)
+				if ref, ok := param["$ref"].(string); ok {
+					param = dig(t, spec, ref)
+				}
+				params[param["name"].(string)] = param
+			}
+			if _, protected := routePolicies[name]; protected && params["workspace_id"] == nil {
+				t.Errorf("%s does not document workspace_id, which every protected route checks", name)
+			}
+			if !strings.HasPrefix(id, "list") {
+				continue
+			}
+			lists++
+			if params["cursor"] == nil || params["limit"] == nil {
+				t.Errorf("%s is a list without cursor and limit", name)
+				continue
+			}
+			limit := params["limit"]["schema"].(map[string]any)
+			if limit["minimum"] != 1 || limit["maximum"] == nil || limit["default"] == nil {
+				t.Errorf("%s: limit %v needs minimum 1, a maximum and a default", name, limit)
+			}
+			page := schemaOf(t, spec, responses["200"])
+			parts, _ := page["allOf"].([]any)
+			paged := slices.ContainsFunc(append(parts, page), func(part any) bool {
+				props, _ := part.(map[string]any)["properties"].(map[string]any)
+				return props["next_cursor"] != nil
+			})
+			if !paged {
+				t.Errorf("%s: the page has no next_cursor", name)
+			}
+		}
+	}
+	if len(seen) < 25 || lists < 7 {
+		t.Fatalf("checked only %d operations and %d lists", len(seen), lists)
+	}
+}
+
+// A schema says what an object holds, and an array is empty, never null, so a
+// client can range over it without a check.
+func TestOpenAPISchemasAreTyped(t *testing.T) {
+	var walk func(at string, node any)
+	walk = func(at string, node any) {
+		switch v := node.(type) {
+		case map[string]any:
+			if v["type"] == "object" && !hasAny(v, "properties", "additionalProperties", "allOf", "oneOf", "anyOf") {
+				t.Errorf("%s is an object with no declared fields", at)
+			}
+			if types, ok := v["type"].([]any); ok && slices.Contains(types, any("array")) && slices.Contains(types, any("null")) {
+				t.Errorf("%s is an array that may be null", at)
+			}
+			for key, child := range v {
+				if child == nil {
+					t.Errorf("%s/%s has no value: an unquoted comma ends a description in a flow mapping", at, key)
+				}
+				walk(at+"/"+key, child)
+			}
+		case []any:
+			for i, child := range v {
+				walk(at+"/"+strconv.Itoa(i), child)
+			}
+		}
+	}
+	walk("#", loadSpec(t))
+}
+
+func hasAny(m map[string]any, keys ...string) bool {
+	return slices.ContainsFunc(keys, func(k string) bool { return m[k] != nil })
+}
+
+func schemaOf(t *testing.T, spec map[string]any, response any) map[string]any {
+	t.Helper()
+	content := response.(map[string]any)["content"].(map[string]any)
+	schema := content["application/json"].(map[string]any)["schema"].(map[string]any)
+	ref, ok := schema["$ref"].(string)
+	if !ok {
+		return schema
+	}
+	file, pointer, _ := strings.Cut(ref, "#")
+	if file != "" {
+		raw, err := os.ReadFile(filepath.Join(filepath.Dir(specPath), file))
+		if err != nil {
+			t.Fatal(err)
+		}
+		var doc map[string]any
+		if err := json.Unmarshal(raw, &doc); err != nil {
+			t.Fatal(err)
+		}
+		if pointer == "" {
+			return doc
+		}
+		return dig(t, doc, "#"+pointer)
+	}
+	return dig(t, spec, "#"+pointer)
 }

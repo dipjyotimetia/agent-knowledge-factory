@@ -12,6 +12,7 @@ import (
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/auth"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/config"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/ratelimit"
+	"github.com/dipjyotimetia/agent-knowledge-factory/internal/testutil/apicontract"
 )
 
 func TestEveryProtectedRouteHasAPolicy(t *testing.T) {
@@ -77,7 +78,7 @@ var routeRoleStatus = map[string][3]int{
 	"GET /v1/gaps":                        {503, 503, 503},
 	"POST /v1/gaps":                       {503, 503, 403},
 	"GET /v1/gaps/x1":                     {503, 503, 503},
-	"POST /v1/gaps/x1/approval":           {403, 503, 503},
+	"POST /v1/gaps/x1/decision":           {403, 503, 503},
 	"GET /v1/proposals":                   {403, 503, 503},
 	"GET /v1/evaluations":                 {403, 503, 503},
 	"GET /v1/evaluations/executions":      {403, 503, 503},
@@ -117,7 +118,7 @@ func TestRouteRolePolicyMatchesInlineChecks(t *testing.T) {
 	s := New(Deps{
 		Authn: authn,
 	})
-	withPolicy := s.Handler()
+	withPolicy := apicontract.Wrap(t, s.Handler())
 	bare := http.NewServeMux()
 	for _, rt := range s.protectedRoutes() {
 		bare.Handle(rt.pattern, rt.handler)
@@ -152,7 +153,7 @@ func TestRateLimitPerActor(t *testing.T) {
 		Authn:       roleTokens(t),
 		ActorLimits: ActorLimits{Quota: ratelimit.NewLimiter(2, clock)},
 	})
-	h := s.Handler()
+	h := apicontract.Wrap(t, s.Handler())
 	for i := range 2 {
 		if rec := serve(h, "GET /v1/workspace", "agent", ""); rec.Code == http.StatusTooManyRequests {
 			t.Fatalf("call %d limited", i)

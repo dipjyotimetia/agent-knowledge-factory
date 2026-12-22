@@ -21,6 +21,7 @@ import (
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/metrics/telemetry"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/storage/postgres"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/testutil"
+	"github.com/dipjyotimetia/agent-knowledge-factory/internal/testutil/apicontract"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/santhosh-tekuri/jsonschema/v6"
@@ -65,7 +66,7 @@ func newMetricsRig(t *testing.T, configure func(*api.Deps, *postgres.DB, string)
 	if configure != nil {
 		configure(&deps, app, r.ws)
 	}
-	r.handler = api.New(deps).Handler()
+	r.handler = apicontract.Wrap(t, api.New(deps).Handler())
 	return r
 }
 

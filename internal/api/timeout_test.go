@@ -15,6 +15,7 @@ import (
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/metrics/telemetry"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/ratelimit"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/retrieval"
+	"github.com/dipjyotimetia/agent-knowledge-factory/internal/testutil/apicontract"
 )
 
 // slowRetrieval blocks a search long enough to trip a short request timeout.
@@ -43,7 +44,7 @@ func TestRequestTimeoutReturnsJSON(t *testing.T) {
 	req := httptest.NewRequest(http.MethodGet, "/v1/search?q=x", nil)
 	req.Header.Set("Authorization", "Bearer "+token)
 	rec := httptest.NewRecorder()
-	srv.Handler().ServeHTTP(rec, req)
+	apicontract.Wrap(t, srv.Handler()).ServeHTTP(rec, req)
 	if rec.Code != http.StatusServiceUnavailable || !strings.Contains(rec.Body.String(), `"code":"timeout"`) {
 		t.Fatalf("status %d body %s", rec.Code, rec.Body)
 	}
@@ -61,7 +62,7 @@ func TestRouteLabelSurvivesTheTimeoutWrapper(t *testing.T) {
 		Authn:          authn,
 		RequestTimeout: 5 * time.Second,
 	})
-	handler := Observe(slog.New(slog.NewTextHandler(io.Discard, nil)), srv.Handler())
+	handler := Observe(slog.New(slog.NewTextHandler(io.Discard, nil)), apicontract.Wrap(t, srv.Handler()))
 	req := httptest.NewRequest(http.MethodGet, "/v1/workspace", nil)
 	req.Header.Set("Authorization", "Bearer "+token)
 	class := func(code int) string { return telemetry.CodeClass(code) }
@@ -86,7 +87,7 @@ func TestTimedOutRequestHoldsInFlightSlot(t *testing.T) {
 		RequestTimeout: 20 * time.Millisecond,
 		ActorLimits:    ActorLimits{InFlight: ratelimit.NewGate(1)},
 	})
-	handler := srv.Handler()
+	handler := apicontract.Wrap(t, srv.Handler())
 	do := func() *httptest.ResponseRecorder {
 		req := httptest.NewRequest(http.MethodGet, "/v1/search?q=x", nil)
 		req.Header.Set("Authorization", "Bearer "+token)

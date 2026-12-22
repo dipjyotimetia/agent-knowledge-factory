@@ -25,6 +25,7 @@ import (
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/retrieval"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/storage/postgres"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/testutil"
+	"github.com/dipjyotimetia/agent-knowledge-factory/internal/testutil/apicontract"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
@@ -67,7 +68,7 @@ func Test24HTTPAndMCPUseTheActiveRelease(t *testing.T) {
 		Knowledge:  idx.Published(),
 		DB:         app,
 	})
-	handler := srv.Handler()
+	handler := apicontract.Wrap(t, srv.Handler())
 	get := func(route, token string) *httptest.ResponseRecorder {
 		req := httptest.NewRequest(http.MethodGet, route, nil)
 		req.Header.Set("Authorization", "Bearer "+token)

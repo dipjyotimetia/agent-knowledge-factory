@@ -14,6 +14,7 @@ import (
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/config"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/storage/postgres"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/testutil"
+	"github.com/dipjyotimetia/agent-knowledge-factory/internal/testutil/apicontract"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 )
@@ -31,7 +32,7 @@ func TestProposalSummaryKeysOnTheWire(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	handler := api.New(api.Deps{Ready: app, Workspaces: app, Authn: authn, DB: app}).Handler()
+	handler := apicontract.Wrap(t, api.New(api.Deps{Ready: app, Workspaces: app, Authn: authn, DB: app}).Handler())
 	const prURL = "https://github.com/fixture/knowledge/pull/3"
 	err = admin.WithWorkspace(context.Background(), ws, func(ctx context.Context, tx pgx.Tx) error {
 		_, err := tx.Exec(ctx, `INSERT INTO proposals(id,workspace_id,gap_ids,risk_level,approval_status,decision,git_pr_number,git_pr_url)
@@ -65,7 +66,7 @@ func TestProposalSummaryKeysOnTheWire(t *testing.T) {
 		if len(rows) != 1 {
 			t.Fatalf("%s: %d rows", where, len(rows))
 		}
-		want := []string{"approval_status", "decision", "git_pr_url", "id"}
+		want := []string{"approval_status", "created_at", "decision", "git_pr_url", "id"}
 		if keys := slices.Sorted(maps.Keys(rows[0])); !slices.Equal(keys, want) {
 			t.Fatalf("%s keys = %v, want %v", where, keys, want)
 		}
@@ -73,7 +74,7 @@ func TestProposalSummaryKeysOnTheWire(t *testing.T) {
 			t.Fatalf("%s git_pr_url = %v", where, rows[0]["git_pr_url"])
 		}
 	}
-	check("/v1/proposals", get("/v1/proposals")["results"])
+	check("/v1/proposals", get("/v1/proposals")["proposals"])
 	review := get("/v1/review")
 	check("/v1/review proposals", review["proposals"])
 	for _, key := range []string{"gaps", "evaluations", "evidence"} {

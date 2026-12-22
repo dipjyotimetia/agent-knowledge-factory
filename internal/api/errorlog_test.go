@@ -13,6 +13,7 @@ import (
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/api"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/auth"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/config"
+	"github.com/dipjyotimetia/agent-knowledge-factory/internal/testutil/apicontract"
 	"github.com/jackc/pgx/v5"
 )
 
@@ -36,7 +37,7 @@ func TestSwallowedStoreErrorsAreLoggedWithRequestID(t *testing.T) {
 		Authn:  authn,
 		DB:     failingDB{},
 	})
-	handler := api.Observe(log, srv.Handler())
+	handler := api.Observe(log, apicontract.Wrap(t, srv.Handler()))
 	for _, path := range []string{"/v1/review", "/v1/proposals", "/v1/evaluations"} {
 		buf.Reset()
 		req := httptest.NewRequest(http.MethodGet, path, nil)

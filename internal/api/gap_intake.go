@@ -128,22 +128,25 @@ func writeInvalidReport(w http.ResponseWriter, err error) {
 		writeCoded(w, http.StatusBadRequest, "invalid_report", "invalid gap report")
 		return
 	}
-	body := map[string]string{
-		"code": "invalid_report", "message": "gap report field " + invalid.Field + " " + reasonText[invalid.Reason],
-		"request_id": responseRequestID(w), "field": invalid.Field, "reason": invalid.Reason,
+	message := "gap report field " + invalid.Field + " " + reasonText[invalid.Reason]
+	body := map[string]any{
+		"code": "invalid_report", "request_id": responseRequestID(w), "field": invalid.Field, "reason": invalid.Reason,
 	}
 	// The allowed values are constants, never the submitted value.
 	if invalid.Reason == domain.ReasonInvalidValue {
+		var allowed []string
 		switch invalid.Field {
 		case "category":
-			body["allowed"] = strings.Join(domain.GapCategories(), ",")
+			allowed = domain.GapCategories()
 		case "severity":
-			body["allowed"] = strings.Join(domain.GapSeverities(), ",")
+			allowed = domain.GapSeverities()
 		}
-		if allowed := body["allowed"]; allowed != "" {
-			body["message"] += "; allowed: " + allowed
+		if allowed != nil {
+			body["allowed"] = allowed
+			message += "; allowed: " + strings.Join(allowed, ",")
 		}
 	}
+	body["message"] = message
 	writeJSON(w, http.StatusBadRequest, body)
 }
 
