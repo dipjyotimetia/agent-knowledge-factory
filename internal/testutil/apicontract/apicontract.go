@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"maps"
 	"mime"
 	"net/http"
@@ -53,8 +54,12 @@ var load = sync.OnceValues(func() (*contract, error) {
 	if !ok {
 		return nil, errors.New("no caller")
 	}
-	dir := filepath.Join(filepath.Dir(file), "..", "..", "..", "schemas")
-	raw, err := os.ReadFile(filepath.Join(dir, "openapi.yaml"))
+	root, err := os.OpenRoot(filepath.Join(filepath.Dir(file), "..", "..", "..", "schemas"))
+	if err != nil {
+		return nil, err
+	}
+	defer root.Close()
+	raw, err := root.ReadFile("openapi.yaml")
 	if err != nil {
 		return nil, err
 	}
@@ -84,20 +89,20 @@ var load = sync.OnceValues(func() (*contract, error) {
 	if err := c.compiler.AddResource(specURL, doc); err != nil {
 		return nil, err
 	}
-	siblings, err := filepath.Glob(filepath.Join(dir, "*.schema.json"))
+	siblings, err := fs.Glob(root.FS(), "*.schema.json")
 	if err != nil {
 		return nil, err
 	}
-	for _, path := range siblings {
-		raw, err := os.ReadFile(path)
+	for _, name := range siblings {
+		raw, err := root.ReadFile(name)
 		if err != nil {
 			return nil, err
 		}
 		schema, err := jsonschema.UnmarshalJSON(bytes.NewReader(raw))
 		if err != nil {
-			return nil, fmt.Errorf("%s: %w", path, err)
+			return nil, fmt.Errorf("%s: %w", name, err)
 		}
-		if err := c.compiler.AddResource("file:///schemas/"+filepath.Base(path), schema); err != nil {
+		if err := c.compiler.AddResource("file:///schemas/"+name, schema); err != nil {
 			return nil, err
 		}
 		// A schema refers to a sibling relative to its own $id.
