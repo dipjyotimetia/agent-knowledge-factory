@@ -6,30 +6,28 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/dipjyotimetia/agent-knowledge-factory/internal/domain"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/experience"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/storage/postgres"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/traces"
 	"github.com/spf13/cobra"
 )
 
-func newExperience() *cobra.Command {
+func newExperience(g *globals) *cobra.Command {
 	cmd := &cobra.Command{Use: "experience", Short: "Import and inspect experience events"}
-	cmd.AddCommand(newExperienceImport(), newExperienceStats())
+	cmd.AddCommand(newExperienceImport(g), newExperienceStats(g))
 	return cmd
 }
 
-func newExperienceImport() *cobra.Command {
-	var configPath, path, format string
+func newExperienceImport(g *globals) *cobra.Command {
+	var path, inputFormat, format string
 	cmd := &cobra.Command{
 		Use: "import", Args: cobra.NoArgs,
+		Example: `  kfactory experience import --file events.json
+  kfactory experience import --file spans.json --input-format otel-json`,
 		Short: "Import a local file of experience events (operator, audited)",
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			cfg, workspace, err := loadOps(configPath, "")
+			cfg, err := g.bound()
 			if err != nil {
-				return err
-			}
-			if err := domain.ValidateWorkspaceID(workspace); err != nil {
 				return err
 			}
 			if cfg.Traces.OperatorActorID == "" || cfg.DatabaseURL == "" {
@@ -48,12 +46,12 @@ func newExperienceImport() *cobra.Command {
 			if !svc.Enabled() {
 				return experience.ErrDisabled
 			}
-			events, source, err := loadExperience(raw, format)
+			events, source, err := loadExperience(raw, inputFormat)
 			if err != nil {
 				return err
 			}
 			result, err := svc.Import(cmd.Context(), experience.Import{
-				WorkspaceID: workspace, OperatorActor: cfg.Traces.OperatorActorID, Source: source,
+				WorkspaceID: cfg.Workspace.ID, OperatorActor: cfg.Traces.OperatorActorID, Source: source,
 				Owners: cfg.Traces.RunOwners, Events: events,
 			})
 			if err != nil {
@@ -66,18 +64,13 @@ func newExperienceImport() *cobra.Command {
 					reasons[receipt.Reason]++
 				}
 			}
-			out, err := json.Marshal(map[string]any{"accepted": accepted, "duplicate": duplicate, "rejected": rejected, "reasons": reasons})
-			if err != nil {
-				return err
-			}
-			_, err = fmt.Fprintln(cmd.OutOrStdout(), string(out))
-			return err
+			return emit(cmd, format, map[string]any{"accepted": accepted, "duplicate": duplicate, "rejected": rejected, "reasons": reasons}, nil)
 		},
 	}
-	cmd.Flags().StringVar(&configPath, "config", "", "trusted workspace config file")
-	cmd.Flags().StringVar(&path, "file", "", "local input file")
-	cmd.Flags().StringVar(&format, "format", "native", "native or otel-json")
-	_ = cmd.MarkFlagRequired("file")
+	fileFlag(cmd, &path, "file", "local input file", "json", "jsonl")
+	enumFlag(cmd, &inputFormat, "input-format", "native", "format of the input file", "native", "otel-json")
+	formatFlag(cmd, &format)
+	required(cmd, "file")
 	return cmd
 }
 
@@ -100,36 +93,25 @@ func loadExperience(raw []byte, format string) ([]json.RawMessage, experience.So
 	}
 }
 
-func newExperienceStats() *cobra.Command {
-	var configPath string
+func newExperienceStats(g *globals) *cobra.Command {
+	var format string
 	cmd := &cobra.Command{
 		Use: "stats", Args: cobra.NoArgs,
-		Short: "Print experience counters for the workspace",
+		Example: `  kfactory experience stats`,
+		Short:   "Print experience counters for the workspace",
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			cfg, workspace, err := loadOps(configPath, "")
-			if err != nil {
-				return err
-			}
-			if err := domain.ValidateWorkspaceID(workspace); err != nil {
-				return err
-			}
-			db, err := postgres.Open(cmd.Context(), cfg.DatabaseURL)
+			cfg, db, err := g.app(cmd)
 			if err != nil {
 				return err
 			}
 			defer db.Close()
-			stats, err := (experience.Store{DB: db}).Stats(cmd.Context(), workspace, time.Now())
+			stats, err := (experience.Store{DB: db}).Stats(cmd.Context(), cfg.Workspace.ID, time.Now())
 			if err != nil {
 				return err
 			}
-			out, err := json.Marshal(stats)
-			if err != nil {
-				return err
-			}
-			_, err = fmt.Fprintln(cmd.OutOrStdout(), string(out))
-			return err
+			return emit(cmd, format, stats, nil)
 		},
 	}
-	cmd.Flags().StringVar(&configPath, "config", "", "trusted workspace config file")
+	formatFlag(cmd, &format)
 	return cmd
 }

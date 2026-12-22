@@ -80,7 +80,7 @@ It ends only in the promotion transaction of a release that carries the URI with
 
 ## Inspect
 
-`kfactory knowledge lifecycle`, `conflicts`, `review-due`: metadata only. History is in `knowledge_lifecycle_events` (append-only) and the audit chain, with reason codes and the policy version (`lifecycle.Policy.Version()`, recorded on claims, conflicts and events).
+`kfactory knowledge lifecycle`, `conflicts list`, `reviews list`: metadata only. History is in `knowledge_lifecycle_events` (append-only) and the audit chain, with reason codes and the policy version (`lifecycle.Policy.Version()`, recorded on claims, conflicts and events).
 
 ## For section retrieval, execution replay, remote MCP and the showcase
 

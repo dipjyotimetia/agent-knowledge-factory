@@ -1,14 +1,11 @@
 package main
 
 import (
-	"context"
 	"errors"
 	"fmt"
-	"os"
+	"io"
 
-	"github.com/dipjyotimetia/agent-knowledge-factory/internal/audit"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/config"
-	"github.com/dipjyotimetia/agent-knowledge-factory/internal/evaluations"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/investigation"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/runtime"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/storage/postgres"
@@ -16,149 +13,121 @@ import (
 	"github.com/spf13/cobra"
 )
 
-func newCurate() *cobra.Command {
-	var configPath, workspace, gapID, resumeID string
+func newCurate(g *globals) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "curate",
-		Short: "Queue or resume an investigation attempt",
-		RunE: func(cmd *cobra.Command, _ []string) error {
-			cfg, id, err := loadOps(configPath, workspace)
-			if err != nil {
-				return err
-			}
-			if id != cfg.Workspace.ID {
-				return investigation.ErrMismatch
-			}
-			if cfg.DatabaseURL == "" {
-				return errors.New("AKF_DATABASE_URL is required to queue investigations")
-			}
-			if cfg.Switches.PauseIntake {
-				return errors.New("investigation intake is paused")
-			}
-			ctx := cmd.Context()
-			db, err := postgres.Open(ctx, cfg.DatabaseURL)
+		Short: "Start or resume the investigation of a gap",
+		Long: `An investigation turns pinned evidence into a proposed knowledge edit, which a
+person reviews as a pull request. These commands queue the work; factory-worker
+does it. Nothing here merges or publishes.`,
+	}
+	cmd.AddCommand(newCurateStart(g), newCurateResume(g))
+	return cmd
+}
+
+// openCurate opens the investigation queue. The caller closes the database.
+func openCurate(cmd *cobra.Command, g *globals) (config.Config, investigation.Store, *postgres.DB, error) {
+	cfg, err := g.bound()
+	if err != nil {
+		return cfg, investigation.Store{}, nil, err
+	}
+	if cfg.DatabaseURL == "" {
+		return cfg, investigation.Store{}, nil, errNoDatabase
+	}
+	if cfg.Switches.PauseIntake {
+		return cfg, investigation.Store{}, nil, errors.New("investigation intake is paused (AKF_PAUSE_INTAKE)")
+	}
+	db, err := postgres.Open(cmd.Context(), cfg.DatabaseURL)
+	if err != nil {
+		return cfg, investigation.Store{}, nil, err
+	}
+	store, err := runtime.InvestigationStore(cfg, db)
+	if err != nil {
+		db.Close()
+		return cfg, investigation.Store{}, nil, err
+	}
+	return cfg, store, db, nil
+}
+
+func emitAttempt(cmd *cobra.Command, format, status, attemptID string) error {
+	return emit(cmd, format, map[string]any{"status": status, "attempt_id": attemptID}, func(w io.Writer) error {
+		_, err := fmt.Fprintln(w, status, attemptID)
+		return err
+	})
+}
+
+func newCurateStart(g *globals) *cobra.Command {
+	var format string
+	cmd := &cobra.Command{
+		Use:   "start <gap-id>",
+		Short: "Queue an investigation of a gap, or return the one already queued",
+		Long: `Queue an investigation of a gap and print its attempt id. When the gap already
+has a live attempt, that attempt is returned. When the gap is blocked by an
+attempt whose pull request could not be opened, that step is retried
+("retrying-pr").`,
+		Example: "  kfactory curate start 0b9d6c1e-6f0f-4b54-9d0a-3f1f6f0c2a11",
+		Args:    cobra.ExactArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			_, store, db, err := openCurate(cmd, g)
 			if err != nil {
 				return err
 			}
 			defer db.Close()
-			store, err := runtime.InvestigationStore(cfg, db)
-			if err != nil {
-				return err
-			}
-			if resumeID != "" {
-				temporalClient, err := workflows.Dial(workflows.TemporalFromConfig(cfg.Temporal))
-				if err != nil {
-					return err
-				}
-				defer temporalClient.Close()
-				attempt, err := store.Resume(ctx, resumeID)
-				if err != nil {
-					return err
-				}
-				if err = temporalClient.SignalWorkflow(ctx, investigation.WorkflowID(attempt), "", workflows.SignalResume, true); err != nil {
-					return err
-				}
-				fmt.Fprintln(cmd.OutOrStdout(), "resumed", attempt.AttemptID)
-				return nil
-			}
-			if gapID == "" {
-				return errors.New("gap id is required")
-			}
-			attempt, err := store.Enqueue(ctx, gapID)
+			ctx := cmd.Context()
+			attempt, err := store.Enqueue(ctx, args[0])
 			if errors.Is(err, investigation.ErrTerminal) {
 				// A gap blocked by a pending pull request reopens that attempt's
 				// open step, which adopts the PR on its deterministic branch or
 				// opens it. Any other terminal gap keeps the original error.
-				retried, retryErr := store.RetryPendingPR(ctx, gapID)
+				retried, retryErr := store.RetryPendingPR(ctx, args[0])
 				if errors.Is(retryErr, investigation.ErrMismatch) {
 					return err
 				}
 				if retryErr != nil {
 					return retryErr
 				}
-				fmt.Fprintln(cmd.OutOrStdout(), "retrying-pr", retried.AttemptID)
-				return nil
+				return emitAttempt(cmd, format, "retrying-pr", retried.AttemptID)
 			}
 			if err != nil {
 				return err
 			}
-			fmt.Fprintln(cmd.OutOrStdout(), "pending", attempt.AttemptID)
-			return nil
+			return emitAttempt(cmd, format, "pending", attempt.AttemptID)
 		},
 	}
-	cmd.Flags().StringVar(&configPath, "config", "", "config file")
-	cmd.Flags().StringVar(&workspace, "workspace", "", "workspace id")
-	cmd.Flags().StringVar(&gapID, "gap", "", "canonical gap id")
-	cmd.Flags().StringVar(&resumeID, "resume", "", "parked attempt id")
-	cmd.MarkFlagsMutuallyExclusive("gap", "resume")
+	formatFlag(cmd, &format)
 	return cmd
 }
 
-func newEval() *cobra.Command {
-	var configPath, workspace, cases string
+func newCurateResume(g *globals) *cobra.Command {
+	var format string
 	cmd := &cobra.Command{
-		Use:   "eval",
-		Short: "Score the golden case file against the published index",
-		RunE: func(cmd *cobra.Command, _ []string) error {
-			cfg, id, err := loadOps(configPath, workspace)
+		Use:     "resume <attempt-id>",
+		Short:   "Resume a parked investigation attempt",
+		Long:    "Resume an attempt that is parked waiting for a person. It needs a reachable Temporal server.",
+		Example: "  kfactory curate resume 5c3b7a52-2a55-4b2e-8a43-0d3f0a7a9b10",
+		Args:    cobra.ExactArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			cfg, store, db, err := openCurate(cmd, g)
 			if err != nil {
 				return err
 			}
-			if cases == "" {
-				cases = cfg.Curation.CasesPath
-			}
-			loaded, err := evaluations.Load(cases)
+			defer db.Close()
+			ctx := cmd.Context()
+			temporalClient, err := workflows.Dial(workflows.TemporalFromConfig(cfg.Temporal))
 			if err != nil {
 				return err
 			}
-			svc, _, err := openIndex(cmd.Context(), configPath, workspace)
+			defer temporalClient.Close()
+			attempt, err := store.Resume(ctx, args[0])
 			if err != nil {
 				return err
 			}
-			defer svc.DB.Close()
-			report, err := evaluations.RunRetrieval(cmd.Context(), loaded, func(ctx context.Context, query string) ([]evaluations.Hit, error) {
-				hits, err := svc.Search(ctx, id, query, "", 3)
-				if err != nil {
-					return nil, err
-				}
-				var out []evaluations.Hit
-				for _, hit := range hits {
-					item, err := svc.Get(ctx, id, hit.URI, "")
-					if err != nil {
-						return nil, err
-					}
-					out = append(out, evaluations.Hit{URI: item.URI, Body: item.Body})
-				}
-				return out, nil
-			})
-			if err != nil {
+			if err = temporalClient.SignalWorkflow(ctx, investigation.WorkflowID(attempt), "", workflows.SignalResume, true); err != nil {
 				return err
 			}
-			fmt.Fprintf(cmd.OutOrStdout(), "passed=%d failed=%d critical_failures=%d\n", report.Passed, report.Failed, report.CriticalFailures)
-			return nil
+			return emitAttempt(cmd, format, "resumed", attempt.AttemptID)
 		},
 	}
-	cmd.Flags().StringVar(&configPath, "config", "", "config file")
-	cmd.Flags().StringVar(&workspace, "workspace", "", "workspace id")
-	cmd.Flags().StringVar(&cases, "cases", "", "case file")
-	cmd.AddCommand(newEvalReplay(), newEvalAblate(), newEvalLink(), newEvalShow())
+	formatFlag(cmd, &format)
 	return cmd
-}
-
-func loadOps(configPath, workspace string) (config.Config, string, error) {
-	if configPath == "" {
-		configPath = os.Getenv("AKF_CONFIG")
-	}
-	cfg, err := runtime.LoadConfig(configPath, os.Getenv)
-	if err != nil {
-		return config.Config{}, "", fmt.Errorf("load config: %w", err)
-	}
-	if err := audit.Setup(audit.KeyConfig(cfg.Audit), os.Getenv); err != nil {
-		return config.Config{}, "", fmt.Errorf("audit key: %w", err)
-	}
-	id := workspace
-	if id == "" {
-		id = cfg.Workspace.ID
-	}
-	return cfg, id, nil
 }

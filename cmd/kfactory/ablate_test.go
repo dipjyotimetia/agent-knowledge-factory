@@ -14,7 +14,7 @@ import (
 // default, compares the three arms and records nothing.
 func TestEvalAblateComparesStrategiesAndRecordsNothing(t *testing.T) {
 	h := newReplayHarness(t, "operator:\n  actor_id: ops-alice\n")
-	out, err := h.run("ablate", "--config", h.config, "--dataset", dataset, "--evaluation-id", "abl-cli-1")
+	out, err := h.run("ablate", "--config", h.config, "--dataset", dataset, "--evaluation-id", "abl-cli-1", "--format", "json")
 	if err != nil {
 		t.Fatalf("%v %s", err, out)
 	}
@@ -92,8 +92,8 @@ func TestEvalAblateRefusals(t *testing.T) {
 		"model budget too small": {[]string{"--runner", "model", "--live", "--repetitions", "3", "--max-model-calls", "575"}, "576"},
 		"model one repetition":   {[]string{"--runner", "model", "--live", "--repetitions", "1", "--max-model-calls", "1000"}, "repetitions"},
 		"budget without model":   {[]string{"--max-model-calls", "10"}, "only for --runner model"},
-		"unknown runner":         {[]string{"--runner", "shell"}, "not fixture or model"},
-		"bad format":             {[]string{"--format", "xml"}, "not json or markdown"},
+		"unknown runner":         {[]string{"--runner", "shell"}, "must be one of fixture, model"},
+		"bad format":             {[]string{"--format", "xml"}, "must be one of markdown, json"},
 		"bad seed":               {[]string{"--seed-policy", "random"}, "seed"},
 	} {
 		out, err := h.run(append(append([]string{}, base...), tc.extra...)...)

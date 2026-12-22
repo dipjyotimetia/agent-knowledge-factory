@@ -1,13 +1,15 @@
 package main
 
 import (
-	"context"
+	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/auth"
+	"github.com/dipjyotimetia/agent-knowledge-factory/internal/config"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/domain"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/gaps"
 	"github.com/dipjyotimetia/agent-knowledge-factory/internal/runtime"
@@ -15,19 +17,21 @@ import (
 	"github.com/spf13/cobra"
 )
 
-func newGaps() *cobra.Command {
+func newGaps(g *globals) *cobra.Command {
 	cmd := &cobra.Command{Use: "gaps", Short: "List and triage gap reports"}
-	cmd.AddCommand(newGapsList(), newGapsShow(), newGapsTriage(), newGapsReport())
+	cmd.AddCommand(newGapsList(g), newGapsShow(g), newGapsTriage(g), newGapsReport(g))
 	return cmd
 }
 
-func newGapsList() *cobra.Command {
-	var configPath, workspace string
+func newGapsList(g *globals) *cobra.Command {
+	var format string
 	cmd := &cobra.Command{
-		Use:   "list",
-		Short: "List gap reports for a workspace",
+		Use:     "list",
+		Example: `  kfactory gaps list --format json`,
+		Short:   "List gap reports",
+		Args:    cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			svc, id, err := openGaps(cmd.Context(), configPath, workspace)
+			_, svc, id, err := openGaps(cmd, g)
 			if err != nil {
 				return err
 			}
@@ -36,25 +40,35 @@ func newGapsList() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			for _, gap := range list {
-				fmt.Fprintf(cmd.OutOrStdout(), "%s\t%s\t%s\n", gap.ID, gap.State, gap.Report.Summary)
+			if list == nil {
+				list = []domain.Gap{}
 			}
-			return nil
+			return emit(cmd, format, map[string]any{"gaps": list}, func(w io.Writer) error {
+				if len(list) == 0 {
+					_, err := fmt.Fprintln(w, "no gaps")
+					return err
+				}
+				rows := make([][]string, len(list))
+				for i, gap := range list {
+					rows[i] = []string{gap.ID, gap.State, gap.Report.Summary}
+				}
+				return printTable(w, []string{"ID", "STATE", "SUMMARY"}, rows)
+			})
 		},
 	}
-	cmd.Flags().StringVar(&configPath, "config", "", "config file")
-	cmd.Flags().StringVar(&workspace, "workspace", "", "workspace id")
+	formatFlag(cmd, &format)
 	return cmd
 }
 
-func newGapsShow() *cobra.Command {
-	var configPath, workspace string
+func newGapsShow(g *globals) *cobra.Command {
+	var format string
 	cmd := &cobra.Command{
-		Use:   "show [id]",
-		Short: "Show one gap and the submissions linked to its investigation",
-		Args:  cobra.ExactArgs(1),
+		Use:     "show <gap-id>",
+		Example: `  kfactory gaps show 0b9d6c1e-6f0f-4b54-9d0a-3f1f6f0c2a11`,
+		Short:   "Show one gap and the submissions linked to its investigation",
+		Args:    cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			svc, id, err := openGaps(cmd.Context(), configPath, workspace)
+			_, svc, id, err := openGaps(cmd, g)
 			if err != nil {
 				return err
 			}
@@ -63,60 +77,51 @@ func newGapsShow() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			enc := json.NewEncoder(cmd.OutOrStdout())
-			enc.SetIndent("", "  ")
-			return enc.Encode(map[string]any{"canonical": canonical, "linked": related})
+			return emit(cmd, format, map[string]any{"canonical": canonical, "linked": related}, nil)
 		},
 	}
-	cmd.Flags().StringVar(&configPath, "config", "", "config file")
-	cmd.Flags().StringVar(&workspace, "workspace", "", "workspace id")
+	formatFlag(cmd, &format)
 	return cmd
 }
 
-func newGapsTriage() *cobra.Command {
-	var configPath, workspace, reason string
+func newGapsTriage(g *globals) *cobra.Command {
+	var reason, format string
 	cmd := &cobra.Command{
-		Use:   "triage [id]",
-		Short: "Move a new gap to triaged",
-		Args:  cobra.ExactArgs(1),
+		Use:     "triage <gap-id>",
+		Example: `  kfactory gaps triage 0b9d6c1e-6f0f-4b54-9d0a-3f1f6f0c2a11 --reason "owned by payments"`,
+		Short:   "Move a new gap to triaged",
+		Args:    cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			svc, id, err := openGaps(cmd.Context(), configPath, workspace)
+			_, svc, id, err := openGaps(cmd, g)
 			if err != nil {
 				return err
 			}
 			defer svc.DB.Close()
-			if reason == "" {
-				reason = "triaged from the CLI"
-			}
 			gap, err := svc.Transition(cmd.Context(), id, args[0], domain.StateTriaged, "cli", reason)
 			if err != nil {
 				return err
 			}
-			fmt.Fprintf(cmd.OutOrStdout(), "%s\t%s\n", gap.ID, gap.State)
-			return nil
+			return emitGap(cmd, format, gap)
 		},
 	}
-	cmd.Flags().StringVar(&configPath, "config", "", "config file")
-	cmd.Flags().StringVar(&workspace, "workspace", "", "workspace id")
-	cmd.Flags().StringVar(&reason, "reason", "", "why the gap is triaged")
+	formatFlag(cmd, &format)
+	cmd.Flags().StringVar(&reason, "reason", "triaged from the CLI", "why the gap is triaged")
 	return cmd
 }
 
-func newGapsReport() *cobra.Command {
-	var configPath, workspace, file, agent string
+func newGapsReport(g *globals) *cobra.Command {
+	var file, agent, format string
 	cmd := &cobra.Command{
-		Use:   "report",
-		Short: "Submit a gap report JSON file",
+		Use:     "report",
+		Example: `  kfactory gaps report --file gap.json`,
+		Short:   "Record a gap report and queue its investigation",
+		Args:    cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			raw, err := os.ReadFile(file) // #nosec G304 -- path is the operator --file flag, not request input
+			report, err := readGapReport(cmd, file)
 			if err != nil {
 				return err
 			}
-			var report domain.GapReport
-			if err := json.Unmarshal(raw, &report); err != nil {
-				return err
-			}
-			svc, id, err := openGaps(cmd.Context(), configPath, workspace)
+			cfg, svc, id, err := openGaps(cmd, g)
 			if err != nil {
 				return err
 			}
@@ -126,13 +131,6 @@ func newGapsReport() *cobra.Command {
 			}
 			if report.WorkspaceID != id {
 				return errors.New("gap report workspace mismatch")
-			}
-			if agent == "" {
-				agent = "cli"
-			}
-			cfg, _, err := loadOps(configPath, id)
-			if err != nil {
-				return err
 			}
 			principal := auth.Principal{WorkspaceID: id}
 			if report.TraceRef != nil && cfg.Workspace.ID == id {
@@ -158,21 +156,65 @@ func newGapsReport() *cobra.Command {
 					}
 				}
 			}
-			fmt.Fprintln(cmd.OutOrStdout(), gap.ID, gap.State)
-			return nil
+			return emitGap(cmd, format, gap)
 		},
 	}
-	cmd.Flags().StringVar(&configPath, "config", "", "config file")
-	cmd.Flags().StringVar(&workspace, "workspace", "", "workspace id")
-	cmd.Flags().StringVar(&file, "file", "", "gap report JSON")
+	formatFlag(cmd, &format)
+	fileFlag(cmd, &file, "file", "gap report JSON file, or - for standard input", "json")
+	required(cmd, "file")
 	cmd.Flags().StringVar(&agent, "agent", "cli", "agent id stored with the report")
 	return cmd
 }
 
-func openGaps(ctx context.Context, configPath, workspace string) (*gaps.Service, string, error) {
-	svc, id, err := openIndex(ctx, configPath, workspace)
-	if err != nil {
-		return nil, "", err
+// maxGapReport bounds the report file. The service applies the field limits.
+const maxGapReport = 1 << 20
+
+// readGapReport reads one report. An unknown field is refused, so a misspelled
+// one is not silently dropped from the record.
+func readGapReport(cmd *cobra.Command, path string) (domain.GapReport, error) {
+	var report domain.GapReport
+	in := cmd.InOrStdin()
+	if path != "-" {
+		file, err := os.Open(path) // #nosec G304 -- path is the operator --file flag, not request input
+		if err != nil {
+			return report, err
+		}
+		defer file.Close()
+		in = file
 	}
-	return gaps.NewService(svc.DB), id, nil
+	raw, err := io.ReadAll(io.LimitReader(in, maxGapReport+1))
+	if err != nil {
+		return report, fmt.Errorf("read gap report: %w", err)
+	}
+	if len(raw) > maxGapReport {
+		return report, fmt.Errorf("the gap report is larger than %d bytes", maxGapReport)
+	}
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&report); err != nil {
+		return report, fmt.Errorf("gap report: %w", err)
+	}
+	if dec.More() {
+		return report, errors.New("gap report: the file holds more than one JSON value")
+	}
+	return report, nil
+}
+
+func emitGap(cmd *cobra.Command, format string, gap domain.Gap) error {
+	return emit(cmd, format, gap, func(w io.Writer) error {
+		_, err := fmt.Fprintln(w, gap.ID, gap.State)
+		return err
+	})
+}
+
+func openGaps(cmd *cobra.Command, g *globals) (config.Config, *gaps.Service, string, error) {
+	cfg, id, err := g.open()
+	if err != nil {
+		return cfg, nil, "", err
+	}
+	svc, err := openIndex(cmd.Context(), cfg, id)
+	if err != nil {
+		return cfg, nil, "", err
+	}
+	return cfg, gaps.NewService(svc.DB), id, nil
 }

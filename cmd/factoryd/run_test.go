@@ -74,6 +74,14 @@ func TestRunHealthcheckUsesGetenv(t *testing.T) {
 		t.Fatalf("err = %v, stderr = %q", err, stderr.String())
 	}
 	stderr.Reset()
+	if err := run(t.Context(), []string{"mcp"}, envOf(nil), &stderr); err == nil || !strings.Contains(stderr.String(), "unexpected argument") {
+		t.Fatalf("stray argument: %v, %q", err, stderr.String())
+	}
+	stderr.Reset()
+	if err := run(t.Context(), []string{"-version"}, envOf(nil), &stderr); err != nil || strings.Contains(stderr.String(), "msg=") {
+		t.Fatalf("-version: %v, %q", err, stderr.String())
+	}
+	stderr.Reset()
 	if err := run(t.Context(), []string{"-no-such-flag"}, envOf(nil), &stderr); err == nil || !strings.Contains(stderr.String(), "no-such-flag") {
 		t.Fatalf("unknown flag: %v, %q", err, stderr.String())
 	}

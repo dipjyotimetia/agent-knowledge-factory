@@ -16,7 +16,7 @@ The periodic batch jobs (the curation drain, retention, source sync, learning
 discovery and re-embedding) do not use Temporal. They run in the worker from
 the `scheduled_jobs` table under a lease, so two replicas never run the same
 job at once ([ADR 0027](../adr/0027-simpler-runtime-for-v0.1.md)). List them
-with `kfactory jobs`.
+with `kfactory jobs list`.
 
 Temporal is **not** a source of truth:
 
@@ -34,7 +34,7 @@ no decision ([backup and restore](backup-restore.md#consistency-across-git-postg
 |---|---|---|
 | `factory-worker` | Everything it runs | Not ready (`/readyz` 503, `akf_process_ready 0`); retries with backoff and logs `dependency not ready; retrying` with `dependency=temporal` |
 | `factoryd` | Waking a workflow on a reviewer's reject | Connects lazily: search, context, intake and merge-driven releases keep working; a reject answers an error until Temporal is back. `TEMPORAL_ADDRESS` unset turns reviewer rejects off (503) |
-| `kfactory curate` | `--resume` and dispatch | Fails with the dial error |
+| `kfactory curate resume` | Signals the parked workflow | Fails with the dial error |
 
 ## Run Temporal
 
@@ -110,18 +110,18 @@ another replica takes the job. A failed run is retried after five minutes.
 | `discovery` | `learning.interval` (15m) | Learning discovery on; paused by `AKF_PAUSE_INTAKE` |
 | `reembed` | `AKF_EMBEDDINGS_INTERVAL` (1h) | An embeddings provider configured |
 
-`kfactory jobs --workspace <ws>` lists each job's interval, next run, last
+`kfactory jobs list --workspace <ws>` lists each job's interval, next run, last
 outcome and whether a worker holds it now.
 
 ### Workflows
 
 | Workflow | ID | Started by |
 |---|---|---|
-| `InvestigateGapWorkflow` | `curate-<ws>-<gap>-<attempt>` | The worker's attempt dispatch (from the PostgreSQL queue), the curation job and `kfactory curate` |
+| `InvestigateGapWorkflow` | `curate-<ws>-<gap>-<attempt>` | The worker's attempt dispatch (from the PostgreSQL queue), the curation job and `kfactory curate start` |
 
 Signals on `InvestigateGapWorkflow`: `investigation-review` (a reviewer's
 decision) and `resume-investigation`. Do not send them by hand: use the API
-(`POST /v1/gaps/{id}/decision`) or `kfactory curate --resume <attempt-id>`,
+(`POST /v1/gaps/{id}/decision`) or `kfactory curate resume <attempt-id>`,
 which record the decision in PostgreSQL first.
 
 ## Inspect
@@ -145,7 +145,7 @@ temporal workflow show --workflow-id "curate-$WS-<gap>-<attempt>"
 ```
 
 Prefer the factory's own view for decisions: `GET /v1/gaps/{id}`,
-`GET /v1/review`, `kfactory curate` and the attempt rows
+`GET /v1/review`, `kfactory gaps list` and the attempt rows
 ([investigation recovery](investigation-recovery.md)).
 
 ## Operate
@@ -161,8 +161,8 @@ the curation, sources and discovery jobs and attempt dispatch.
 
 1. `temporal workflow show` on its ID to find the failing activity and error.
 2. Fix the cause (credentials, source access, model provider, budget).
-3. Resume or retry through the factory: `kfactory curate --resume <attempt-id>`
-   or `kfactory curate --gap <gap-id>`. The drain also retries transient
+3. Resume or retry through the factory: `kfactory curate resume <attempt-id>`
+   or `kfactory curate start <gap-id>`. The drain also retries transient
    failures on its next run.
 
 Terminating a workflow (`temporal workflow terminate`) is safe but blunt:
@@ -222,6 +222,6 @@ safety checks before accepting traffic.
 | `x509: certificate signed by unknown authority` | Set `TEMPORAL_TLS_CA` to the CA that signed the frontend certificate, and `TEMPORAL_TLS_SERVER_NAME` if you dial by IP or a different name |
 | `TEMPORAL_TLS_CERT and TEMPORAL_TLS_KEY must be set together` at start | Set both or neither |
 | `task-queue describe` shows no pollers | No worker is running for that workspace, it is not ready, or it uses another `TEMPORAL_TASK_QUEUE` or namespace |
-| A batch job never runs | `kfactory jobs` shows it: it is paused (`AKF_PAUSE_INTAKE`), its feature is off (see the job table), or no worker is ready |
+| A batch job never runs | `kfactory jobs list` shows it: it is paused (`AKF_PAUSE_INTAKE`), its feature is off (see the job table), or no worker is ready |
 | Reviewer reject answers an error | factoryd cannot reach Temporal; check its logs. Retry once Temporal answers |
 | Temporal container exits at start (Compose, kind) | `DB` must be `postgres12` or `postgres12_pgx`; do not point `DYNAMIC_CONFIG_FILE_PATH` at a file the image lacks |

@@ -18,18 +18,18 @@ import (
 
 // ScanResult reports one bounded Scan call. It carries counts only.
 type ScanResult struct {
-	EventsRead        int
-	RunsEvaluated     int
-	RunsSkipped       int
-	SignalsAttached   int
-	CandidatesTouched int
-	CandidatesCreated int
-	BecameEligible    int
+	EventsRead        int `json:"events_read"`
+	RunsEvaluated     int `json:"runs_evaluated"`
+	RunsSkipped       int `json:"runs_skipped"`
+	SignalsAttached   int `json:"signals_attached"`
+	CandidatesTouched int `json:"candidates_touched"`
+	CandidatesCreated int `json:"candidates_created"`
+	BecameEligible    int `json:"became_eligible"`
 	// More is true when the call stopped at a bound and unread events or
 	// unevaluated runs remain.
-	More bool
+	More bool `json:"more"`
 	// Cursor is the checkpoint after the call.
-	Cursor string
+	Cursor string `json:"cursor"`
 }
 
 // add merges the figures of one committed page into r. More and Cursor are

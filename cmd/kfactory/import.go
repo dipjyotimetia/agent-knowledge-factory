@@ -1,8 +1,6 @@
 package main
 
 import (
-	"encoding/json"
-	"errors"
 	"fmt"
 	"io"
 	"slices"
@@ -29,11 +27,11 @@ skipped, or with --redact-secrets has the matching lines replaced. Nothing is
 written unless every generated concept validates; --dry-run writes nothing.
 Review the result, commit it on a branch and open a pull request.
 See docs/runbooks/bulk-import.md.`,
-		Args: cobra.MinimumNArgs(1),
+		Example: `  kfactory import ./wiki-export --out ./knowledge --owner docs-team --domain payments --dry-run
+  kfactory import ./wiki-export --out ./knowledge --mapping import-map.yaml`,
+		Args:              cobra.MinimumNArgs(1),
+		ValidArgsFunction: completeFiles,
 		RunE: func(cmd *cobra.Command, args []string) error {
-			if format != "text" && format != "json" {
-				return errors.New("--format must be text or json")
-			}
 			opt.Inputs = args
 			if mappingPath != "" {
 				m, err := importer.LoadMapping(mappingPath)
@@ -46,14 +44,11 @@ See docs/runbooks/bulk-import.md.`,
 			if err != nil {
 				return err
 			}
-			if format == "json" {
-				enc := json.NewEncoder(cmd.OutOrStdout())
-				enc.SetIndent("", "  ")
-				if err := enc.Encode(rep); err != nil {
-					return err
-				}
-			} else {
-				printImport(cmd.OutOrStdout(), rep)
+			if err := emit(cmd, format, rep, func(w io.Writer) error {
+				printImport(w, rep)
+				return nil
+			}); err != nil {
+				return err
 			}
 			if !rep.Valid {
 				return importer.ErrInvalid
@@ -68,14 +63,15 @@ See docs/runbooks/bulk-import.md.`,
 	cmd.Flags().StringVar(&opt.Flags.Domain, "domain", "", "x-akf-domain for every item without a mapping rule")
 	cmd.Flags().StringVar(&opt.Flags.Type, "type", "", "OKF type (default "+importer.DefaultType+")")
 	cmd.Flags().StringSliceVar(&opt.Flags.Tags, "tag", nil, "extra tag, repeatable")
-	cmd.Flags().StringVar(&mappingPath, "mapping", "", "YAML file mapping source path prefixes to owner, domain, type and tags")
+	fileFlag(cmd, &mappingPath, "mapping", "YAML file mapping source path prefixes to owner, domain, type and tags", "yaml", "yml")
 	cmd.Flags().BoolVar(&opt.RedactSecrets, "redact-secrets", false, "replace lines that match a secret rule instead of skipping the file")
 	cmd.Flags().BoolVar(&opt.DryRun, "dry-run", false, "convert and validate, print the report, write nothing")
-	cmd.Flags().StringVar(&format, "format", "text", "report format: text or json")
+	formatFlag(cmd, &format)
 	cmd.Flags().Int64Var(&opt.MaxFileBytes, "max-file-bytes", importer.DefaultMaxFileBytes, "skip input files larger than this")
 	cmd.Flags().IntVar(&opt.MaxFiles, "max-files", importer.DefaultMaxFiles, "refuse to run when more candidate files are found")
 	cmd.Flags().StringVar(&opt.BundleTitle, "bundle-title", "", "title of index.md when --out has none")
-	_ = cmd.MarkFlagRequired("out")
+	required(cmd, "out")
+	_ = cmd.MarkFlagDirname("out")
 	return cmd
 }
 
@@ -94,27 +90,27 @@ func printImport(w io.Writer, rep *importer.Report) {
 		fmt.Fprintf(w, "  %s: %d\n", f, rep.ByFormat[f])
 	}
 	for _, it := range rep.Items {
-		fmt.Fprintf(w, "%s %s <- %s (%s)", it.Action, it.Path, it.Source, it.Format)
+		fmt.Fprintf(w, "%s %s <- %s (%s)", it.Action, printable(it.Path), printable(it.Source), it.Format)
 		if len(it.Redacted) > 0 {
 			fmt.Fprintf(w, " redacted:%v", it.Redacted)
 		}
 		if len(it.Warnings) > 0 {
-			fmt.Fprintf(w, " warnings:%v", it.Warnings)
+			fmt.Fprintf(w, " warnings:%s", printable(fmt.Sprint(it.Warnings)))
 		}
 		fmt.Fprintln(w)
 	}
 	for _, s := range rep.Skips {
 		if s.Detail != "" {
-			fmt.Fprintf(w, "skip %s: %s (%s)\n", s.Source, s.Reason, s.Detail)
+			fmt.Fprintf(w, "skip %s: %s (%s)\n", printable(s.Source), s.Reason, printable(s.Detail))
 		} else {
-			fmt.Fprintf(w, "skip %s: %s\n", s.Source, s.Reason)
+			fmt.Fprintf(w, "skip %s: %s\n", printable(s.Source), s.Reason)
 		}
 	}
 	for _, msg := range rep.Warnings {
-		fmt.Fprintf(w, "warning: %s\n", msg)
+		fmt.Fprintf(w, "warning: %s\n", printable(msg))
 	}
 	for _, d := range rep.Diagnostics {
-		fmt.Fprintln(w, d)
+		fmt.Fprintln(w, printable(d))
 	}
 	switch {
 	case !rep.Valid && rep.Written:

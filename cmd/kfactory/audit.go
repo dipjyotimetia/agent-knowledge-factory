@@ -14,21 +14,24 @@ import (
 	"github.com/spf13/cobra"
 )
 
-func newAudit() *cobra.Command {
+func newAudit(g *globals) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "audit",
 		Short: "Inspect the hash-chained audit log",
 	}
-	cmd.AddCommand(newAuditVerify(), newAuditCheckpoint())
+	cmd.AddCommand(newAuditVerify(g), newAuditCheckpoint(g))
 	return cmd
 }
 
-func newAuditVerify() *cobra.Command {
-	var configPath, workspace, checkpointPath string
+func newAuditVerify(g *globals) *cobra.Command {
+	var checkpointPath, format string
 	var allowUnsigned bool
 	cmd := &cobra.Command{
 		Use:   "verify",
 		Short: "Check every audit hash, and optionally that the chain still holds stored checkpoints",
+		Example: `  kfactory audit verify
+  kfactory audit verify --checkpoint checkpoints.jsonl`,
+		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			var checkpoints []audit.Checkpoint
 			if checkpointPath != "" {
@@ -37,7 +40,11 @@ func newAuditVerify() *cobra.Command {
 					return err
 				}
 			}
-			svc, id, err := openIndex(cmd.Context(), configPath, workspace)
+			cfg, id, err := g.open()
+			if err != nil {
+				return err
+			}
+			svc, err := openIndex(cmd.Context(), cfg, id)
 			if err != nil {
 				return err
 			}
@@ -68,30 +75,37 @@ func newAuditVerify() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			out := cmd.OutOrStdout()
-			fmt.Fprintf(out, "audit chain ok: %d rows (%d keyed), head chain_seq %d\n", rep.Rows, rep.KeyedRows, rep.HeadSeq)
-			if len(checkpoints) > 0 {
-				fmt.Fprintf(out, "%d checkpoint(s) match, %d of them unsigned\n", len(checkpoints), unsigned)
-			} else {
-				fmt.Fprintln(out, "no checkpoint given: deletion of the newest rows is not detectable without one")
-			}
-			return nil
+			view := map[string]any{"workspace": id, "rows": rep.Rows, "keyed_rows": rep.KeyedRows, "head_seq": rep.HeadSeq,
+				"checkpoints": len(checkpoints), "unsigned_checkpoints": unsigned}
+			return emit(cmd, format, view, func(w io.Writer) error {
+				fmt.Fprintf(w, "audit chain ok: %d rows (%d keyed), head chain_seq %d\n", rep.Rows, rep.KeyedRows, rep.HeadSeq)
+				if len(checkpoints) > 0 {
+					fmt.Fprintf(w, "%d checkpoint(s) match, %d of them unsigned\n", len(checkpoints), unsigned)
+				} else {
+					fmt.Fprintln(w, "no checkpoint given: deletion of the newest rows is not detectable without one")
+				}
+				return nil
+			})
 		},
 	}
-	cmd.Flags().StringVar(&configPath, "config", "", "config file")
-	cmd.Flags().StringVar(&workspace, "workspace", "", "workspace id")
-	cmd.Flags().StringVar(&checkpointPath, "checkpoint", "", "file of one or more JSON checkpoints from 'kfactory audit checkpoint'")
+	formatFlag(cmd, &format)
+	fileFlag(cmd, &checkpointPath, "checkpoint", "file of one or more JSON checkpoints from \"kfactory audit checkpoint\"", "json", "jsonl")
 	cmd.Flags().BoolVar(&allowUnsigned, "allow-unsigned", false, "accept unsigned checkpoints while an audit key is configured (checkpoints taken before the key was set)")
 	return cmd
 }
 
-func newAuditCheckpoint() *cobra.Command {
-	var configPath, workspace string
+func newAuditCheckpoint(g *globals) *cobra.Command {
 	cmd := &cobra.Command{
-		Use:   "checkpoint",
-		Short: "Verify the chain and print its signed head as JSON, for write-once storage",
+		Use:     "checkpoint",
+		Short:   "Verify the chain and print its signed head as JSON, for write-once storage",
+		Example: "  kfactory audit checkpoint >> checkpoints.jsonl",
+		Args:    cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			svc, id, err := openIndex(cmd.Context(), configPath, workspace)
+			cfg, id, err := g.open()
+			if err != nil {
+				return err
+			}
+			svc, err := openIndex(cmd.Context(), cfg, id)
 			if err != nil {
 				return err
 			}
@@ -108,12 +122,9 @@ func newAuditCheckpoint() *cobra.Command {
 			if cp.MACAlg == audit.MACNone {
 				fmt.Fprintln(cmd.ErrOrStderr(), "warning: audit.hmac_key_ref is not set; the checkpoint is unsigned")
 			}
-			enc := json.NewEncoder(cmd.OutOrStdout())
-			return enc.Encode(cp)
+			return printJSON(cmd.OutOrStdout(), cp)
 		},
 	}
-	cmd.Flags().StringVar(&configPath, "config", "", "config file")
-	cmd.Flags().StringVar(&workspace, "workspace", "", "workspace id")
 	return cmd
 }
 

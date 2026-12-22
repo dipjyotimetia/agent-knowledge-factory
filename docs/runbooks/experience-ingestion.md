@@ -78,7 +78,7 @@ A run summary has no free text: status, completeness and `missing` events, outco
 
 ```bash
 kfactory experience import --config examples/banking/config.yaml \
-  --format native|otel-json --file batch.json
+  --input-format native|otel-json --file batch.json
 kfactory experience stats --config examples/banking/config.yaml
 ```
 

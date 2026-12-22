@@ -31,10 +31,10 @@ func Test22CLIIndexReturnsDurableOperation(t *testing.T) {
 	t.Setenv("GITHUB_APP_INSTALLATION_ID", "42")
 	t.Setenv("GITHUB_KNOWLEDGE_OWNER", "")
 	t.Setenv("GITHUB_KNOWLEDGE_REPO", "")
-	cmd := newIndexCmd()
+	cmd := newRoot()
 	var out bytes.Buffer
 	cmd.SetOut(&out)
-	cmd.SetArgs([]string{"--config", config, "--bootstrap"})
+	cmd.SetArgs([]string{"index", "--config", config, "--bootstrap"})
 	if err := cmd.Execute(); err != nil {
 		t.Fatal(err)
 	}

@@ -68,7 +68,7 @@ func Test36FMetricsLearningCommand(t *testing.T) {
 	wantJSON, _ := learningmetrics.Render(report, learningmetrics.FormatJSON)
 	wantMD, _ := learningmetrics.Render(report, learningmetrics.FormatMarkdown)
 
-	out, err := run(append([]string{"--config", withOperator}, window...)...)
+	out, err := run(append([]string{"--config", withOperator, "--format", "json"}, window...)...)
 	if err != nil {
 		t.Fatal(err)
 	}

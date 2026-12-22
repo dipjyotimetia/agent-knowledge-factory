@@ -16,14 +16,15 @@ import (
 type ablateFlags struct {
 	replayFlags
 	release    string
-	strategies string
+	strategies []string
 }
 
-func newEvalAblate() *cobra.Command {
+func newEvalAblate(g *globals) *cobra.Command {
 	var f ablateFlags
 	cmd := &cobra.Command{
 		Use: "ablate", Args: cobra.NoArgs,
-		Short: "Compare retrieval strategies over one release on agent task outcomes (advisory)",
+		Example: `  kfactory eval ablate --dataset cases.json --strategies none,context`,
+		Short:   "Compare retrieval strategies over one release on agent task outcomes (advisory)",
 		Long: `Ablate runs the same task cases against several ways of reading one pinned
 release, and compares them pairwise on task outcomes:
 
@@ -52,10 +53,10 @@ allow_data_transfer, AKF_MODEL_API_KEY, --repetitions of 2 to 10 and
 --max-model-calls large enough for the worst case (cases x repetitions x arms
 x 4, the model's turns per trial).`,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			if f.format != "" && f.format != "json" && f.format != "markdown" {
-				return fmt.Errorf("--format %q is not json or markdown", f.format)
+			if err := f.checkRunner(); err != nil {
+				return err
 			}
-			cfg, svc, db, err := f.open(cmd)
+			cfg, svc, db, err := openReplay(cmd, g)
 			if err != nil {
 				return err
 			}
@@ -74,11 +75,9 @@ x 4, the model's turns per trial).`,
 			if ds, err = selectReplayCases(ds, f.heldOutOnly); err != nil {
 				return err
 			}
-			var strategies []string
-			if f.strategies != "" {
-				for s := range strings.SplitSeq(f.strategies, ",") {
-					strategies = append(strategies, strings.TrimSpace(s))
-				}
+			strategies := make([]string, len(f.strategies))
+			for i, s := range f.strategies {
+				strategies[i] = strings.TrimSpace(s)
 			}
 			arms := len(strategies)
 			if arms == 0 {
@@ -91,19 +90,12 @@ x 4, the model's turns per trial).`,
 			if job.EvaluationID == "" {
 				job.EvaluationID = "ablation:" + uuid.NewString()
 			}
-			switch f.runner {
-			case "", "fixture":
-			case "model":
-				if !f.live {
-					return errors.New("--runner model is a live run: pass --live to confirm it")
-				}
+			if f.runner == "model" {
 				runner, err := runtime.ModelRunner(cfg, os.Getenv)
 				if err != nil {
 					return err
 				}
 				job.Runner = runner
-			default:
-				return fmt.Errorf("--runner %q is not fixture or model", f.runner)
 			}
 			report, err := svc.Ablate(cmd.Context(), job)
 			if err != nil {
@@ -115,16 +107,15 @@ x 4, the model's turns per trial).`,
 			return writeAblation(cmd, f, report)
 		},
 	}
-	f.common(cmd)
 	cmd.Flags().StringVar(&f.release, "release", "", "release id every arm reads (default the active release)")
-	cmd.Flags().StringVar(&f.strategies, "strategies", "", "comma-separated arms: none, context, graph (default all three)")
-	cmd.Flags().StringVar(&f.dataset, "dataset", "", "execution dataset (default execution_replay.dataset)")
-	cmd.Flags().StringVar(&f.runner, "runner", "fixture", "fixture (deterministic) or model (live, opt-in)")
+	cmd.Flags().StringSliceVar(&f.strategies, "strategies", nil, "comma-separated arms: none, context, graph (default all three)")
+	fileFlag(cmd, &f.dataset, "dataset", "execution dataset (default execution_replay.dataset in the config)", "json")
+	enumFlag(cmd, &f.runner, "runner", "fixture", "deterministic fixture runner, or a live model run (opt-in)", "fixture", "model")
 	cmd.Flags().IntVar(&f.repetitions, "repetitions", 0, "repetitions per case and arm, 1 to 10 (default 1; a live run needs 2 to 10)")
 	cmd.Flags().StringVar(&f.seed, "seed-policy", "none", "none, per-trial or fixed:<n>; recorded, and unsupported by most providers")
 	cmd.Flags().StringVar(&f.evaluationID, "evaluation-id", "", "names the run; it seeds the arm order and the bootstrap")
-	cmd.Flags().StringVar(&f.format, "format", "json", "json or markdown")
-	cmd.Flags().StringVar(&f.out, "out", "", "write the report to this file instead of standard output")
+	reportFormatFlag(cmd, &f.format)
+	fileFlag(cmd, &f.out, "out", "write the report to this file instead of standard output")
 	cmd.Flags().BoolVar(&f.live, "live", false, "confirm a live model run")
 	cmd.Flags().BoolVar(&f.heldOutOnly, "held-out-only", false, "use only the cases marked held-out")
 	cmd.Flags().IntVar(&f.maxModelCalls, "max-model-calls", 0, "required for a live run; admit it only if the worst-case call count fits")
@@ -153,22 +144,12 @@ func checkAblationBudget(f ablateFlags, cases, arms int) error {
 }
 
 func writeAblation(cmd *cobra.Command, f ablateFlags, report replay.AblationReport) error {
-	var body []byte
-	switch f.format {
-	case "markdown":
-		body = []byte(report.Markdown())
-	case "json", "":
-		raw, err := replay.Canonical(report)
-		if err != nil {
-			return err
-		}
-		body = append(raw, '\n')
-	default:
-		return fmt.Errorf("--format %q is not json or markdown", f.format)
+	if f.format == formatMarkdown {
+		return writeReport(cmd, f.out, []byte(report.Markdown()))
 	}
-	if f.out != "" {
-		return os.WriteFile(f.out, body, 0o600)
+	raw, err := replay.Canonical(report)
+	if err != nil {
+		return err
 	}
-	_, err := cmd.OutOrStdout().Write(body)
-	return err
+	return writeReport(cmd, f.out, append(raw, '\n'))
 }
