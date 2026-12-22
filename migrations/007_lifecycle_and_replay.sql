@@ -433,7 +433,9 @@ CREATE TABLE execution_reservations (
     case_id text NOT NULL,
     arm text NOT NULL CHECK (arm IN ('baseline', 'candidate')),
     trial integer NOT NULL CHECK (trial BETWEEN 1 AND 10),
-    attempt integer NOT NULL CHECK (attempt BETWEEN 1 AND 2),
+    -- One reservation per model turn: MaxModelTurns (4) for each of the at most
+    -- two runs of a trial.
+    attempt integer NOT NULL CHECK (attempt BETWEEN 1 AND 8),
     request_digest text NOT NULL CHECK (request_digest ~ '^[a-f0-9]{64}$'),
     created_at timestamptz NOT NULL DEFAULT now(),
     PRIMARY KEY (workspace_id, comparison_id, case_id, arm, trial, attempt),

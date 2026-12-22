@@ -23,8 +23,8 @@ func (f Finding) Diagnostic() okf.Diagnostic {
 }
 
 // Item is one concept or skill of a candidate tree. New is true for a file the
-// baseline release does not have. Only new items must be complete: a legacy
-// item is migrated by a reviewed pull request, not rejected for its age.
+// baseline release does not have. Only new items must be complete: a
+// published item without metadata gains it in a reviewed pull request.
 type Item struct {
 	Path    string
 	URI     string
@@ -49,7 +49,7 @@ type CheckOptions struct {
 // scope, a declared claim whose quote is not in the item. Missing completeness
 // (owner, a source for a declared claim, an authoritative source) is an error
 // for a new item when the operator configured a lifecycle policy, and a
-// warning otherwise and for legacy items.
+// warning otherwise and for items without metadata.
 func Check(items []Item, opt CheckOptions) []Finding {
 	var out []Finding
 	add := func(it Item, code string, sev okf.Severity, msg string) {

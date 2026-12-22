@@ -49,9 +49,9 @@ func Test34BPublicTypeHasNoCandidateCapability(t *testing.T) {
 	}
 }
 
-// 34-A: an item indexed before sections existed is one labelled legacy section.
-// It is served under the same gates and says so, and the next index replaces it.
-func Test34ALegacyItemWithoutSectionsIsServedAndLabelled(t *testing.T) {
+// 34-A: an item with no section rows is served as one labelled section, under
+// the same gates.
+func Test34AItemWithoutSectionsIsServedAndLabelled(t *testing.T) {
 	r := newRig(t)
 	r.install(ledgerTree())
 	svc := r.reader(retrieval.DefaultConfig())
@@ -67,19 +67,19 @@ func Test34ALegacyItemWithoutSectionsIsServedAndLabelled(t *testing.T) {
 		t.Fatalf("section rows %d", n)
 	}
 	r.exec(`DELETE FROM knowledge_sections WHERE workspace_id=$1`, r.ws)
-	legacy, err := e.Search(ctx, src, retrieval.SearchRequest{Query: "retail daily limit"})
-	if err != nil || len(legacy.Results) == 0 || legacy.Results[0].URI != "kb://t/limits" || !contains(legacy.Results[0].Warnings, "sections-not-indexed") {
-		t.Fatalf("a legacy item: %+v %v", legacy.Results, err)
+	bare, err := e.Search(ctx, src, retrieval.SearchRequest{Query: "retail daily limit"})
+	if err != nil || len(bare.Results) == 0 || bare.Results[0].URI != "kb://t/limits" || !contains(bare.Results[0].Warnings, "sections-not-indexed") {
+		t.Fatalf("an unsectioned item: %+v %v", bare.Results, err)
 	}
 	bundle, err := e.Context(ctx, src, retrieval.ContextRequest{Query: "retail daily limit"})
 	if err != nil || len(bundle.Items) == 0 || !contains(bundle.Warnings, "sections-not-indexed:kb://t/limits") {
-		t.Fatalf("legacy context: %+v %v", bundle, err)
+		t.Fatalf("unsectioned context: %+v %v", bundle, err)
 	}
 	// The same gates apply to it.
 	r.withdraw("kb://t/limits")
 	after, err := e.Search(ctx, src, retrieval.SearchRequest{Query: "retail daily limit"})
 	if err != nil || contains(uris(after.Results), "kb://t/limits") {
-		t.Fatalf("a withdrawn legacy item: %+v %v", after.Results, err)
+		t.Fatalf("a withdrawn unsectioned item: %+v %v", after.Results, err)
 	}
 }
 

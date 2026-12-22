@@ -261,7 +261,7 @@ func validCommon(domain, task, session string) error {
 	return nil
 }
 
-// Validate checks a search request. The legacy rules hold: a 200 character
+// Validate checks a search request: a 200 character
 // query and a limit that is clamped to 1..20 with a default of 10.
 func (r SearchRequest) Validate() (SearchRequest, error) {
 	q, err := validQuery(r.Query)

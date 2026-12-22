@@ -25,7 +25,7 @@ workspace-isolation, secret-redaction or publication-control gate.
 The curation drain, retention, source sync, learning discovery and
 re-embedding were Temporal schedules that started a workflow each tick. They
 are now jobs in [`internal/jobs`](../../internal/jobs/jobs.go), run by the
-worker from `scheduled_jobs` (`migrations/012_scheduled_jobs.sql`), one row
+worker from `scheduled_jobs` (`migrations/001_foundation.sql`), one row
 per workspace and kind, under forced row-level security.
 
 - A claim succeeds only when the job is due and holds no live lease; it sets

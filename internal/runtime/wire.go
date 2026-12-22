@@ -325,25 +325,16 @@ func NewReplay(cfg config.Config, db *postgres.DB, lookup func(string) string) (
 		Retrieval: retrieval.Engine{Config: ranking}, Execution: execution}, nil
 }
 
-// releasePolicyDigest identifies the release policy of a workspace. The
-// data-access policy joins it only when it is set, so a workspace that does not
-// use it keeps its existing digest and receipts. The lifecycle policy joins it
-// on the same terms (knowledge lifecycle). The gate and an operator replay use one digest.
+// releasePolicyDigest identifies the release policy of a workspace: its
+// sources, extractor rules, data-access policy and lifecycle policy. The gate
+// and an operator replay use one digest.
 func releasePolicyDigest(cfg config.Config) (string, error) {
-	var dataPolicy *config.DataAccess
-	if cfg.DataAccess.ReviewGrace != "" || len(cfg.DataAccess.Tools) > 0 {
-		dataPolicy = &cfg.DataAccess
-	}
-	var lifecyclePolicy *config.Lifecycle
-	if cfg.Lifecycle.Set() {
-		lifecyclePolicy = &cfg.Lifecycle
-	}
 	raw, err := json.Marshal(struct {
 		Sources    []config.Source
 		Rules      []string
-		DataAccess *config.DataAccess `json:",omitempty"`
-		Lifecycle  *config.Lifecycle  `json:",omitempty"`
-	}{cfg.Sources, cfg.Curation.Rules, dataPolicy, lifecyclePolicy})
+		DataAccess config.DataAccess
+		Lifecycle  config.Lifecycle
+	}{cfg.Sources, cfg.Curation.Rules, cfg.DataAccess, cfg.Lifecycle})
 	if err != nil {
 		return "", fmt.Errorf("release policy digest: %w", err)
 	}

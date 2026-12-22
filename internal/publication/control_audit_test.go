@@ -189,7 +189,7 @@ func Test25GRuntimeRoleCannotControlPublication(t *testing.T) {
 		t.Fatalf("runtime role rewrote the event log: %v", err)
 	}
 	// While held it cannot move the active release or re-enable retrieval
-	// (migration 009), even without lifting the hold.
+	// (workspaces_held_pointer_guard), even without lifting the hold.
 	for name, statement := range map[string]string{
 		"cleared the active release":    `UPDATE workspaces SET active_release_id=NULL,active_publication_receipt_id=NULL WHERE id=$1`,
 		"rewrote the last safe release": `UPDATE workspaces SET last_safe_release_id=gen_random_uuid() WHERE id=$1`,

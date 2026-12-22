@@ -20,11 +20,11 @@ All fields are optional OKF extensions under the `x-akf-` namespace, so an OKF v
 
 `last_reviewed` is not a field. It is the newest `verified` event whose `by` starts with `human:` and is not older than `generated`. Indexing never sets it.
 
-An item without these fields is **legacy**: it is served, holds no authority, and `kfactory knowledge lifecycle` reports it with `complete: false` and counts it in `legacy_incomplete`. `legacy: true` appears only for a row indexed without a lifecycle block. Add the fields to an item by a pull request.
+An item without these fields is served, holds no authority, and `kfactory knowledge lifecycle` reports it with `complete: false` and counts it in `lifecycle_incomplete`. Add the fields to an item by a pull request.
 
 ## Release gate
 
-The structural checks run for every item of a candidate tree: interval, scope and date syntax, dangling or cyclic `x-akf-supersedes`, duplicate id or URI, a declared claim whose quote is not in the item. They reject with the receipt reason `invalid-lifecycle` and the diagnostic code (see `kfactory validate`). With any `lifecycle` field configured, a **new** item (a path the baseline release does not have) must also have an owner, and a declared claim must cite a registered `contract` or `policy` source. Without a `lifecycle` section these two are warnings. An edit of a legacy item is never rejected for missing metadata.
+The structural checks run for every item of a candidate tree: interval, scope and date syntax, dangling or cyclic `x-akf-supersedes`, duplicate id or URI, a declared claim whose quote is not in the item. They reject with the receipt reason `invalid-lifecycle` and the diagnostic code (see `kfactory validate`). With any `lifecycle` field configured, a **new** item (a path the baseline release does not have) must also have an owner, and a declared claim must cite a registered `contract` or `policy` source. Without a `lifecycle` section these two are warnings. An edit of an item without metadata is never rejected for missing metadata.
 
 ## Authority
 

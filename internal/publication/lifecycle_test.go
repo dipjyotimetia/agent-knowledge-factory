@@ -182,7 +182,7 @@ func Test33DLiftedWithdrawalStillDeniesTheWithdrawnText(t *testing.T) {
 }
 
 // 33-E: the release gate rejects invalid lifecycle metadata for any item, and
-// with a configured policy a new item without an owner. A legacy item is edited
+// with a configured policy a new item without an owner. An item without metadata is edited
 // without complaint. A new item is evaluated the way the curator's proposal is.
 func Test33EReleaseGateChecksLifecycleMetadata(t *testing.T) {
 	evaluate := func(t *testing.T, f *controlFixture, mutate func(map[string]string)) (Receipt, error) {
@@ -233,7 +233,7 @@ func Test33EReleaseGateChecksLifecycleMetadata(t *testing.T) {
 	// Without a configured policy a new item is accepted with a warning only.
 	f.svc.Lifecycle = lifecycle.Policy{}
 	if receipt, err := evaluate(t, f, func(m map[string]string) { m["fresh3.md"] = m["alpha.md"] }); err != nil {
-		t.Fatalf("legacy mode rejected a new item: %q %v", receipt.Reason, err)
+		t.Fatalf("an unconfigured policy rejected a new item: %q %v", receipt.Reason, err)
 	}
 }
 

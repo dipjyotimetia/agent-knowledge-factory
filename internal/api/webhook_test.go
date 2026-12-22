@@ -67,7 +67,7 @@ func TestApprovalRequiresReviewerOrCurator(t *testing.T) {
 	if rec.Code != http.StatusForbidden || reviews.signals != 1 {
 		t.Fatalf("curator reject status %d signals %d", rec.Code, reviews.signals)
 	}
-	merged := httptest.NewRequest(http.MethodPost, "/v1/gaps/0b0c6e0e-9a8f-4f43-9d1e-0d6c1b2a3c4d/approval", bytes.NewReader([]byte(`{"action":"merged","merge_sha":"abc"}`)))
+	merged := httptest.NewRequest(http.MethodPost, "/v1/gaps/0b0c6e0e-9a8f-4f43-9d1e-0d6c1b2a3c4d/approval", bytes.NewReader([]byte(`{"action":"merged"}`)))
 	merged.Header.Set("Authorization", "Bearer curator-token")
 	rec = httptest.NewRecorder()
 	srv.Handler().ServeHTTP(rec, merged)

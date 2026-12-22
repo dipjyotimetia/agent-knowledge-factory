@@ -787,7 +787,7 @@ func (s *Steps) declineProposal(ctx context.Context, proposalID string) error {
 }
 
 // declineActor is who requested the proposal's rejection: the reviewer the
-// API recorded, or "reviewer" for a rejection that predates attribution.
+// API recorded, or "reviewer" when the pull request was closed on the forge.
 func (s *Steps) declineActor(ctx context.Context, proposalID string) (string, error) {
 	if s == nil || s.DB == nil || s.Workspace == "" || proposalID == "" {
 		return "reviewer", nil

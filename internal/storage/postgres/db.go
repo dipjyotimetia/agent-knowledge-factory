@@ -34,8 +34,8 @@ type DB struct {
 	installer        bool
 	StatementTimeout time.Duration
 	// Retention is the per-class retention policy EnforceRetention applies
-	// when its options carry none. The zero value is the historical behavior
-	// plus release pruning and the embedding purge at their defaults.
+	// when its options carry none. The zero value applies every
+	// class at its default.
 	Retention RetentionPolicy
 }
 
@@ -45,12 +45,12 @@ type Options struct {
 	StatementTimeout time.Duration
 }
 
-// Open connects to Postgres with the historical pool size.
+// Open connects to Postgres with the default pool size.
 func Open(ctx context.Context, databaseURL string) (*DB, error) {
 	return OpenWith(ctx, databaseURL, Options{MaxConns: 8})
 }
 
-// OpenInstaller connects with the historical pool size and marks the pool as
+// OpenInstaller connects with the default pool size and marks the pool as
 // the installer for migration and bootstrap. Use it only for the migration
 // role, never for a pool that serves requests.
 func OpenInstaller(ctx context.Context, databaseURL string) (*DB, error) {
@@ -351,11 +351,9 @@ func (db *DB) GrantAppRole(ctx context.Context, role string) error {
 			evaluation_runs, feedback, webhook_deliveries
 		TO akf_app`,
 		// Read attribution is append-only for the runtime role: retention and
-		// erasure delete rows, nothing rewrites one. The REVOKE clears an UPDATE
-		// grant an earlier build gave; the query_logs_guard trigger refuses
-		// UPDATE for every role.
+		// erasure delete rows, nothing rewrites one. The query_logs_guard
+		// trigger refuses UPDATE for every role.
 		"GRANT SELECT, INSERT, DELETE ON query_logs TO akf_app",
-		"REVOKE UPDATE ON query_logs FROM akf_app",
 		// The audit log is append-only for the runtime role: no UPDATE or DELETE.
 		"GRANT SELECT, INSERT ON audit_events TO akf_app",
 		"GRANT SELECT, INSERT, UPDATE ON publication_operations TO akf_app",

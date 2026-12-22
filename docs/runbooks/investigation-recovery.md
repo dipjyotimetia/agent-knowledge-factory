@@ -94,8 +94,8 @@ rollback, resume, quarantine) is in the [rollback and recovery runbook](rollback
   hourly check. `proposal-declined` and the gap's move to `rejected` carry the
   same actor. An attempt that already ended `pending-pr-*` can still be
   rejected; `kfactory curate --gap` then completes it. A merged proposal
-  answers 409, a gap with nothing in review 404. `merge_sha` on a `merged`
-  decision is ignored: the release queue verifies the merge from the forge.
+  answers 409, a gap with nothing in review 404. A `merged` decision
+  names no commit: the release queue verifies the merge from the forge.
 - If GitHub auto-merges a declined PR anyway (every disable failed, or
   auto-merge was enabled by hand), the proposal stays `rejected` and no merge
   link is recorded for it. The attempt's next check sees the merge and ends

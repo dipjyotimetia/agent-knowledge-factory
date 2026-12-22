@@ -52,6 +52,10 @@ func TestRejectIsAttributedAndItsReasonScreened(t *testing.T) {
 	if rec := post(`{"action":"reject","reason":"token ghp_` + strings.Repeat("A", 36) + `"}`); rec.Code != http.StatusBadRequest {
 		t.Fatalf("secret reason status %d", rec.Code)
 	}
+	// The merge commit comes from the forge: a request that names one is refused.
+	if rec := post(`{"action":"merged","merge_sha":"abc"}`); rec.Code != http.StatusBadRequest {
+		t.Fatalf("unknown field status %d", rec.Code)
+	}
 	if len(got) != 1 {
 		t.Fatalf("a refused reason reached the signaler: %d", len(got))
 	}

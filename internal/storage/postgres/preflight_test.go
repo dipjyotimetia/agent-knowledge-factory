@@ -182,12 +182,12 @@ func TestPreflightInstallerSchemaChecks(t *testing.T) {
 	// An older image: the database has a migration this build does not ship.
 	older := fstest.MapFS{}
 	maps.Copy(older, files)
-	delete(older, "010_human_flag.sql")
+	delete(older, "008_row_level_security.sql")
 	report, err := installer.Preflight(ctx, postgres.PreflightOptions{Migrations: older})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if c := check(t, report, "schema"); !c.OK || !strings.Contains(c.Detail, "010_human_flag.sql") {
+	if c := check(t, report, "schema"); !c.OK || !strings.Contains(c.Detail, "008_row_level_security.sql") {
 		t.Fatalf("older image schema check = %+v", c)
 	}
 

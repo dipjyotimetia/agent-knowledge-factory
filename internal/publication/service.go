@@ -934,7 +934,7 @@ func (s *Service) checkContracts(ctx context.Context, bundle *okf.Bundle) (strin
 // duplicate stable URI or id and a declared claim whose quote is not in the item
 // always reject. With a configured lifecycle policy a NEW item (a path the
 // baseline release does not have) must also have an owner, and a declared claim
-// must cite a registered authoritative source. A legacy item is not rejected for
+// must cite a registered authoritative source. An item without metadata is not rejected for
 // lacking metadata: a reviewed pull request migrates it.
 func (s *Service) checkLifecycle(ctx context.Context, bundle *okf.Bundle, loaded []*skills.Skill, base Baseline, authoritative map[string]bool) (string, error) {
 	var existing map[string]string

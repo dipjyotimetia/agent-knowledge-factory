@@ -437,8 +437,8 @@ paths:
         `reason` (at most 1000 bytes, refused if it matches a secret pattern),
         before this answers; the workflow is then only woken. It answers 404
         when no proposal awaits review for the gap and 409 when the proposal
-        is already merged. `merge_sha` is accepted and ignored: the release
-        queue reads the merge from the default branch.
+        is already merged. The release queue reads the merge from the default
+        branch, so a request cannot name one.
       parameters:
         - $ref: "#/components/parameters/ID"
       requestBody:
@@ -447,10 +447,10 @@ paths:
           application/json:
             schema:
               type: object
+              additionalProperties: false
               required: [action]
               properties:
                 action: { type: string, enum: [reject, merged] }
-                merge_sha: { type: string, description: "Accepted and ignored." }
                 reason: { type: string, maxLength: 1000 }
       responses:
         "200":

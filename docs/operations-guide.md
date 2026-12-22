@@ -838,8 +838,8 @@ Items may carry optional `x-akf-*` fields: `owner`, `domain`, `entity`, `scope`,
 
 - **Worker:** the daily curation pass runs the scan and the scheduler, and the discovery scan turns each distinct open conflict into one gap through the shared outbox. Without `learning.discovery_enabled`, conflicts are recorded and listed and no gap is made.
 - **Withdraw:** `kfactory knowledge withdraw` needs `operator.actor_id` and `AKF_OPERATOR_DATABASE_URL`. The next read of the item, by any path, is denied, and staged promotions fail. There is no command to lift it: promote a reviewed release that changes the item's text. A rollback to a release that carries the item is refused with `withdrawn`.
-- **Items without metadata:** an item with no `x-akf-*` fields is served and reported `legacy`, with no authority. `last_reviewed_at` is derived at index time from human verification events in Git. Add metadata to an item by a reviewed pull request.
-- **Metrics:** `kfactory knowledge lifecycle` prints `conflicts_open`, `conflicts_acknowledged`, `conflicts_escalated`, `review_tasks_open`, `review_overdue`, `withdrawn_active`, `expired` and `legacy_incomplete`. They are counts and say nothing about causes.
+- **Items without metadata:** an item with no `x-akf-*` fields is served and reported with `complete: false`, with no authority. `last_reviewed_at` is derived at index time from human verification events in Git. Add metadata to an item by a reviewed pull request.
+- **Metrics:** `kfactory knowledge lifecycle` prints `conflicts_open`, `conflicts_acknowledged`, `conflicts_escalated`, `review_tasks_open`, `review_overdue`, `withdrawn_active`, `expired` and `lifecycle_incomplete`. They are counts and say nothing about causes.
 
 ### Retrieval and context
 

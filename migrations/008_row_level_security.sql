@@ -24,7 +24,7 @@ BEGIN
         'source_connections', 'source_snapshots', 'knowledge_items', 'knowledge_search_index',
         'agent_runs', 'gap_reports', 'gap_events', 'evidence_links', 'proposals', 'validation_runs',
         'evaluation_cases', 'evaluation_runs', 'audit_events', 'feedback', 'webhook_deliveries',
-        'query_logs',
+        'query_logs', 'scheduled_jobs',
         -- sources
         'source_checkpoints', 'source_objects', 'source_changes', 'source_sync_runs', 'source_access_state',
         'source_webhook_receipts', 'source_sync_requests',

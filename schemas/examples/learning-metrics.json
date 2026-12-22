@@ -1227,7 +1227,7 @@
       "unit": "micros",
       "evidence": "observational",
       "formula": "priced known model token usage of the attempts linked to merged proposals / merged proposals",
-      "cohort": "distinct proposals merged in [from, to) at or before as_of; usage is known when the linked attempt has a recorded budget (or a legacy proposal records a model and tokens)",
+      "cohort": "distinct proposals merged in [from, to) at or before as_of; usage is known when the linked attempt has a recorded budget",
       "sources": [
         "proposals",
         "proposal_merge_links",

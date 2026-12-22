@@ -140,7 +140,7 @@ func InvestigateGapWorkflow(ctx workflow.Context, run InvestigationRun) error {
 		} else if ctx.Err() != nil {
 			return ctx.Err()
 		} else {
-			if reviewCheckRefused(err) && workflow.GetVersion(ctx, reviewCheckRefusedChange, workflow.DefaultVersion, 1) == 1 {
+			if reviewCheckRefused(err) {
 				// The attempt's identity or workspace was refused: no later
 				// check can pass, so do not hold the slot for a day.
 				return failInvestigation(ctx, run.Input, err)
@@ -202,11 +202,6 @@ func deterministic(err error) bool {
 	var appErr *temporal.ApplicationError
 	return errors.As(err, &appErr) && deterministicFailures[appErr.Type()]
 }
-
-// reviewCheckRefusedChange versions the early end of the review wait on a
-// refused identity or workspace. Histories recorded before it keep waiting
-// out the 24 failed checks on replay.
-const reviewCheckRefusedChange = "review-check-refused-fails-at-once"
 
 // reviewCheckRefused reports a review-check failure that no retry can
 // change: the attempt's identity or the bound workspace was refused. Other

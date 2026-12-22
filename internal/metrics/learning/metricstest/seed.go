@@ -307,9 +307,9 @@ func (f Fixture) seedProposals(ctx context.Context, tx pgx.Tx, ws string, ids *I
 		if p.PR == nil {
 			status = "draft"
 		}
-		if _, err := tx.Exec(ctx, `INSERT INTO proposals(id,workspace_id,gap_ids,risk_level,approval_status,decision,model_name,input_tokens,output_tokens,git_pr_number,created_at,updated_at)
-			VALUES($1,$2,$3::uuid[],'low',$4,'update',$5,$6,$7,$8,$9,$9)`,
-			pid, ws, gapIDs, status, p.Model, p.InputTokens, p.OutputTokens, pr, p.CreatedAt); err != nil {
+		if _, err := tx.Exec(ctx, `INSERT INTO proposals(id,workspace_id,gap_ids,risk_level,approval_status,decision,git_pr_number,created_at,updated_at)
+			VALUES($1,$2,$3::uuid[],'low',$4,'update',$5,$6,$6)`,
+			pid, ws, gapIDs, status, pr, p.CreatedAt); err != nil {
 			return err
 		}
 		if p.MergedAt != nil {

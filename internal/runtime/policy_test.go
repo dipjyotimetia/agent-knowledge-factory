@@ -169,7 +169,7 @@ func TestReleasePolicyDigestIsStable(t *testing.T) {
 			StructuredClaims: true, GraphStopEntities: []string{"customer"}},
 	}
 	digest, err := releasePolicyDigest(cfg)
-	if err != nil || digest != "a46f98fa45027d948d5add8c4afde732e885cef96d710416ae5ce349173551b3" {
+	if err != nil || digest != "bc9eaaf8fc371bc2ee81a4255624f3f3ea2bb0b1a8468589c640d5e8babd2415" {
 		t.Fatalf("release policy digest = %s, %v", digest, err)
 	}
 	pol, err := LifecyclePolicy(cfg.Lifecycle)
